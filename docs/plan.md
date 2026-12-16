@@ -11,8 +11,8 @@ Based on [`enedi/rust-core` at 2b9a4b9](https://github.com/jfrench-GDC/DungeonMa
 | Phase | Focus | Status |
 |---|---|---|
 | P0 | Correctness and stability | Complete at 3fc9fdf. Rules core is green on macOS and Windows. |
-| P1A | Rust engine migration | R2 through R6 are in. A new campaign requires Rust. An older pin stays where it was saved. |
-| P1B | Architecture and refactoring | Next |
+| P1A | Rust engine migration | R1–R6 cover the supported procedure lifecycle. `engine/tests/test_rust_authority.py` runs that lifecycle with Python gameplay evaluation disabled. Items 09–12, 22, and 24 are still open. |
+| P1B | Architecture and refactoring | After 22. Not while Python still has to be able to run a pinned campaign alone. |
 | P1C | Complete executable rules systems | Partially implemented |
 | P2 | Rules editor and v1.3 parity | Outstanding pass |
 | P3 | Wider Studio UI and usability | Outstanding pass |
@@ -50,11 +50,11 @@ This is the highest priority after P0.
 
 ## Engine authority
 
-- [x] **R1** — Audit every remaining Python-owned gameplay responsibility. The audit named offers, seating, faces, settle, the command log, and replay comparison.
-- [x] **R2** — Establish a single versioned Rust command and result interface. Play, answer, cancel, and end_turn return one receipt. The bridge draws the faces that receipt names, and the host persists the campaign.
-- [x] **R3** — Transfer all gameplay evaluation and resolution into Rust. The receipt carries grants, the hit or failure, the waiting label, the state to keep, and the faces drawn. Rust refuses an illegal die before it pauses. The host persists that receipt. Older Python-pinned saves still run on the legacy executor.
-- [x] **R4** — Transfer legal actions, visibility and seat projections into Rust. A pinned seat gets its actions, blocked reasons, waiting text, zone counts, resource totals, and clocks from Rust. Legacy pins and the GM desk prompt stay on the host.
-- [x] **R5** — Transfer deterministic replay and canonical state comparison into Rust. Rust builds the canonical fingerprint, including seat visibility, and returns the replay verdict. The host executes each logged command through that command interface so the saved roller stream stays intact.
+- [x] **R1** — The ownership ledger is [docs/ownership.md](ownership.md). Each row names the Python caller, the Rust owner, the regression, and the condition for deleting the Python path.
+- [x] **R2** — Command schema is 1. `play`, `answer`, `cancel`, and `end_turn` return one receipt carrying `schema`, `digest`, and, when the caller sent one, `id`. The same id with the same payload returns the stored result. A different payload is a conflict. Any other schema is refused.
+- [x] **R3** — A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution. `Runner.start`, `Runner.tick`, and `Runner._truth` raise if called while Python gameplay evaluation is disabled. A Python pin still uses that legacy path.
+- [x] **R4** — The executor is recorded before the first seat projection. That projection's actions, blocked reasons, resources, and clocks come from Rust. Legacy pins and the GM desk prompt stay on the host.
+- [x] **R5** — Replay of the supported lifecycle passes while Python gameplay evaluation is disabled. Rust builds the fingerprint and returns the verdict. The host still walks the action log so the saved roller stream stays intact.
 - [x] **R6** — Make Rust mandatory for supported new campaigns, with explicit legacy compatibility. A new campaign requires the Rust core. A save already pinned to Python, including played progress that never recorded an executor, stays on Python. An unknown pin is refused.
 
 ## Compiler and runtime architecture
@@ -63,7 +63,7 @@ This is the highest priority after P0.
 - [ ] **10** — Compile the complete editable Studio document.
 - [ ] **11** — Reconcile the v1 executor and v2 rehearsal engine.
 - [ ] **12** — Prove that every executable authoring field has a functioning runtime consumer.
-- [ ] **22** — Establish atomic command execution, persistence and retry handling.
+- [ ] **22** — Establish atomic command execution, persistence and retry handling. A seated command that carries an id is stored once, and repeating that id does not tick again. A command with no id, and a crash between the roll and the commit, are still open.
 - [ ] **24** — Audit remaining native dependencies in Dicebound and other game families.
 
 ### Target architecture
@@ -88,7 +88,7 @@ This is the highest priority after P0.
 | AI and voice integrations | Python host |
 | Authoring interface | Studio |
 
-**Exit requirement:** A supported game can be authored, compiled, rehearsed, played, interrupted, restarted and replayed with Python gameplay evaluation disabled.
+**Exit requirement:** Not met for the whole of P1A. The supported procedure lifecycle — project, refuse, play, end the turn, retry the same command, and replay — runs with Python gameplay evaluation disabled in `engine/tests/test_rust_authority.py`, which the rules-core job runs. Authoring, compilation, rehearsal, and items 09–12, 22, and 24 are still open. Do not start P1B on the strength of R1–R6 alone.
 
 A rules-core pull request publishes that run as a **Rules core** artifact: the installed-bridge pytest output and the reference-tape result, tied to the commit. Enable Pull Request Artifacts in GitHub Feature Preview to see the Artifacts tab.
 
@@ -475,4 +475,4 @@ I'd apply these throughout development.
 11. Preserve existing campaigns throughout migration.
 12. Complete the dedicated visual overhaul after the underlying architecture stabilises.
 
-**My recommended immediate instruction to Cursor is to finish P0-A and P0-B, then undertake R1 — the complete Python-to-Rust ownership audit — before implementing further engine features.** That audit will establish how much of the migration genuinely remains and prevent the refactor from preserving unnecessary duplication.
+**The current instruction is to keep P1A open through item 22.** R1–R6 now have the independent lifecycle test. The next engine work is atomic commands for submissions that carry no id, then the authoring schema. P1B stays parked until a pinned campaign no longer needs the Python rules path.

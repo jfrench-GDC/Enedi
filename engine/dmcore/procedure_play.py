@@ -145,6 +145,7 @@ def _inputs(runner, row, actor):
 
 
 def _blocked(engine, runner, actor, row):
+    core_bridge.require_python_gameplay("eligibility")
     if engine.campaign.procedure_state.get("pending"):
         return _waiting(engine.campaign.procedure_state["pending"], actor)
     entity = engine.campaign.entities.get(actor)
@@ -189,10 +190,12 @@ def _options(pending, actor):
 
 
 def panel(engine, pc):
+    """The seat's actions. The executor is chosen before this projection is built."""
+    pinned = ensure_executor(engine, persist=getattr(engine, "store", None) is not None)
     runner = TableRunner(engine)
     pending = engine.campaign.procedure_state.get("pending")
     cancel = _cancel_row(pending, pc.id)
-    return _seat_projection(engine, runner, pc, pending, cancel)
+    return _seat_projection(engine, runner, pc, pending, cancel, executor=pinned)
 
 
 END_TURN_ACTION = "end-turn"
@@ -200,9 +203,10 @@ _TURN_BLOCKED = "Resolve the open choice before the turn ends"
 _PLAYED = ("values", "done_procs", "pending", "zones", "conditions", "effects")
 
 
-def _seat_projection(engine, runner, pc, pending, cancel) -> dict:
+def _seat_projection(engine, runner, pc, pending, cancel, executor=None) -> dict:
     """Actions, resources, and clocks. Rust owns them once the campaign is pinned."""
-    if engine.campaign.procedure_state.get("executor") == core_bridge.RUST and core_bridge.rust_available():
+    pinned = executor or (engine.campaign.procedure_state or {}).get("executor")
+    if pinned == core_bridge.RUST and core_bridge.rust_available():
         projected = core_bridge.offers(_offer_view(engine, runner, pc.id, pending))
         return {
             "waiting": projected["waiting"],
@@ -263,6 +267,7 @@ def _offer_view(engine, runner, actor, pending) -> dict:
 
 def _panel_actions(engine, runner, pc, pending, cancel):
     """Player actions, then End turn. A procedure named end-turn keeps its own row."""
+    core_bridge.require_python_gameplay("projection")
     actions = ([cancel] if cancel else []) + [
         {"id": key, "label": item.get("label") or item["id"], "target": "self",
          "cost": {}, "targets": [], "blocked": ""}
@@ -300,6 +305,76 @@ def _campaign_executor(engine) -> str:
     return _executor_pin(state)
 
 
+def ensure_executor(engine, *, persist: bool = True) -> str:
+    """Record the executor before the first projection or command uses it.
+
+    A projection that cannot save, such as a fingerprint, still receives the pin
+    and leaves the campaign unchanged.
+    """
+    raw = engine.campaign.procedure_state if isinstance(engine.campaign.procedure_state, dict) else None
+    pinned = _executor_pin(raw or {})
+    if isinstance(raw, dict) and raw.get("executor") == pinned:
+        return pinned
+    if not persist:
+        return pinned
+    if isinstance(raw, dict):
+        raw["executor"] = pinned
+        state = raw
+    else:
+        state = {"executor": pinned}
+        engine.campaign.procedure_state = state
+    store = getattr(engine, "store", None)
+    save = getattr(store, "save", None)
+    if (
+        store is not None
+        and not getattr(store, "_tx_depth", 0)
+        and callable(save)
+        and getattr(engine, "persist", True)
+    ):
+        try:
+            save(engine.campaign)
+        except Exception:
+            if isinstance(raw, dict):
+                raw.pop("executor", None)
+            else:
+                engine.campaign.procedure_state = raw or {}
+            raise
+    return pinned
+
+
+def _command_session(engine, runner) -> dict:
+    """The runner snapshot plus the command identities already applied."""
+    session = runner.to_dict()
+    state = engine.campaign.procedure_state if isinstance(engine.campaign.procedure_state, dict) else {}
+    log = state.get("command_log")
+    if isinstance(log, dict) and log:
+        session["command_log"] = log
+    pending = state.get("pending")
+    if isinstance(pending, dict) and not isinstance(session.get("pause"), dict):
+        pause = (pending.get("session") or {}).get("pause")
+        if isinstance(pause, dict):
+            session["pause"] = pause
+    return session
+
+
+def _keep_command_log(state, session, result) -> None:
+    """Remember a finished command so the same id cannot change the table again."""
+    if not isinstance(state, dict) or result.get("duplicate"):
+        return
+    log = {}
+    for source in (session, result):
+        found = source.get("command_log") if isinstance(source, dict) else None
+        if isinstance(found, dict):
+            log.update(found)
+    receipt = result.get("receipt") if isinstance(result.get("receipt"), dict) else {}
+    command_id = receipt.get("id")
+    digest = receipt.get("digest")
+    if isinstance(command_id, str) and command_id and isinstance(digest, str) and digest:
+        log[command_id] = {"digest": digest}
+    if log:
+        state["command_log"] = log
+
+
 def seed_replay_executor(engine, original) -> None:
     """Replay starts on the executor the saved campaign finished with."""
     state = original.procedure_state if isinstance(original.procedure_state, dict) else {}
@@ -334,22 +409,41 @@ def advance_turn(engine) -> dict:
     return execute_action({"type": "advance_turn"}, engine)
 
 
-def _apply_turn(engine) -> dict:
+def _apply_turn(engine, command_id=None) -> dict:
     """Count down timed effects and conditions. The caller records the command."""
     from .engine import EngineError
 
-    if engine.campaign.procedure_state.get("pending"):
+    executor = ensure_executor(engine)
+    if executor != core_bridge.RUST and engine.campaign.procedure_state.get("pending"):
         raise EngineError(_TURN_BLOCKED)
-    executor = _campaign_executor(engine)
     runner = TableRunner(engine)
     if executor == core_bridge.RUST:
         runner.external_roller = True
-    ticked = core_bridge.apply_command(executor, runner.to_dict(), {"type": "end_turn"})
+    command = {"schema": core_bridge.COMMAND_SCHEMA, "type": "end_turn"}
+    if command_id:
+        command["id"] = str(command_id)
+    session_in = _command_session(engine, runner)
+    try:
+        ticked = core_bridge.apply_command(executor, session_in, command)
+    except ProcedureError as exc:
+        raise EngineError(str(exc)) from exc
+    if ticked.get("duplicate"):
+        state = engine.campaign.procedure_state if isinstance(engine.campaign.procedure_state, dict) else {}
+        return {
+            "kind": "advance_turn",
+            "label": "End turn",
+            "outcome": {"id": "turn", "label": "Turn ended"},
+            "conditions": list(state.get("conditions") or []),
+            "effects": list(state.get("effects") or []),
+            "events": [],
+            "duplicate": True,
+        }
     session = ticked.get("session") if isinstance(ticked.get("session"), dict) else {}
     state = dict(engine.campaign.procedure_state or {})
     for key in ("conditions", "effects"):
         state[key] = deepcopy(session.get(key) if key in session else ticked.get(key) or [])
     state["executor"] = executor
+    _keep_command_log(state, session_in, ticked)
     previous = engine.campaign.procedure_state
     engine.campaign.procedure_state = state
     try:
@@ -377,49 +471,84 @@ def _cancel_row(pending, actor):
     return {"id": "cancel", "label": "Cancel", "target": "self", "cost": {}, "targets": [], "blocked": ""}
 
 
-def perform(engine, actor, name):
+def perform(engine, actor, name, command_id=None):
     from .engine import EngineError
 
+    executor = ensure_executor(engine)
     if name == END_TURN_ACTION:
-        return _apply_turn(engine)
+        return _apply_turn(engine, command_id=command_id)
     pending = engine.campaign.procedure_state.get("pending")
     if pending and name == "cancel":
         row = _cancel_row(pending, actor)
         if not row:
             raise EngineError(_waiting(pending, actor))
-        return _resume(engine, pending, {"option": "cancel"})
+        return _resume(engine, pending, {"option": "cancel"}, command_id=command_id)
     if pending:
         item = _options(pending, actor).get(name) if isinstance(name, str) else None
         if not item:
             raise EngineError(_waiting(pending, actor))
-        return _resume(engine, pending, {"option": item["id"]})
+        return _resume(engine, pending, {"option": item["id"]}, command_id=command_id)
     runner = TableRunner(engine)
     row = runner.procedures.get(name) if isinstance(name, str) else None
+    if executor == core_bridge.RUST:
+        return _play_rust(engine, runner, actor, name, row, command_id)
     if not row or row.get("player_action") is not True:
         raise EngineError("Unknown action")
     reason = _blocked(engine, runner, actor, row)
     if reason:
         raise EngineError(reason)
-    executor = _campaign_executor(engine)
     try:
-        if executor == core_bridge.RUST:
-            runner.external_roller = True
-            result = core_bridge.apply_command(executor, runner.to_dict(), {
-                "type": "play",
-                "procedure": name,
-                "inputs": _inputs(runner, row, actor),
-                "actor": actor,
-                "listeners": runner.listeners,
-                "break_after_pay": bool(runner.break_after_pay),
-                "facts": _fact_ids(engine),
-            }, roller=engine.roller)
-        else:
-            result = runner.start(name, _inputs(runner, row, actor), actor=actor)
+        result = runner.start(name, _inputs(runner, row, actor), actor=actor)
     except ProcedureError as exc:
         raise EngineError(str(exc)) from exc
     except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
         raise EngineError("Check the action bindings in Studio") from exc
     return _settle(engine, runner, row, actor, result, executor)
+
+
+def _play_rust(engine, runner, actor, name, row, command_id):
+    """Submit the action. Rust accepts or refuses it; Python does not decide."""
+    from .engine import EngineError
+
+    pending = engine.campaign.procedure_state.get("pending")
+    command = {
+        "schema": core_bridge.COMMAND_SCHEMA,
+        "type": "play",
+        "procedure": name if isinstance(name, str) else "",
+        "actor": actor,
+        "view": _offer_view(engine, runner, actor, pending),
+        "inputs": _inputs(runner, row, actor) if row is not None else {"actor": actor},
+        "listeners": runner.listeners,
+        "break_after_pay": bool(runner.break_after_pay),
+        "facts": _fact_ids(engine),
+    }
+    if command_id:
+        command["id"] = str(command_id)
+    runner.external_roller = True
+    try:
+        result = core_bridge.apply_command(
+            core_bridge.RUST, _command_session(engine, runner), command, roller=engine.roller,
+        )
+    except ProcedureError as exc:
+        raise EngineError(str(exc)) from exc
+    except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+        raise EngineError("Check the action bindings in Studio") from exc
+    if result.get("duplicate"):
+        resolution = (result.get("receipt") or {}).get("resolution") or {}
+        return {
+            "kind": "kernel_action",
+            "actor": actor,
+            "action": name if isinstance(name, str) else "",
+            "label": row["label"] if row else name,
+            "outcome": {
+                "id": resolution.get("id") or "resolved",
+                "label": resolution.get("label") or "Resolved",
+            },
+            "duplicate": True,
+        }
+    if not row or row.get("player_action") is not True:
+        raise EngineError("Unknown action")
+    return _settle(engine, runner, row, actor, result, core_bridge.RUST)
 
 
 def gm_prompt(campaign):
@@ -501,21 +630,32 @@ def _note_gm_answer(engine, pending, value) -> None:
     )
 
 
-def _resume(engine, pending, choice):
+def _resume(engine, pending, choice, command_id=None):
     session = deepcopy(pending["session"])
     session["document"] = engine.procedure_doc
-    executor = _campaign_executor(engine)
+    state = engine.campaign.procedure_state if isinstance(engine.campaign.procedure_state, dict) else {}
+    if isinstance(state.get("command_log"), dict):
+        session["command_log"] = state["command_log"]
+    executor = ensure_executor(engine)
     if executor == core_bridge.RUST:
         runner = TableRunner(engine)
         runner.draws = list(pending.get("draws") or [])
         kind = "cancel" if (choice or {}).get("option") == "cancel" else "answer"
-        result = core_bridge.apply_command(
-            executor, session, {
-                "type": kind, "choice": choice, "facts": _fact_ids(engine),
-            },
-            roller=engine.roller,
-            drawn=runner.draws,
-        )
+        command = {
+            "schema": core_bridge.COMMAND_SCHEMA,
+            "type": kind,
+            "choice": choice,
+            "facts": _fact_ids(engine),
+        }
+        if command_id:
+            command["id"] = str(command_id)
+        try:
+            result = core_bridge.apply_command(
+                executor, session, command, roller=engine.roller, drawn=runner.draws,
+            )
+        except ProcedureError as exc:
+            from .engine import EngineError
+            raise EngineError(str(exc)) from exc
         return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], result, executor)
     runner = TableRunner(engine)
     runner.__dict__.update(procedures.Runner.from_dict(session).__dict__)
@@ -538,6 +678,7 @@ def _settle(engine, runner, row, actor, result, executor):
     drawn = ([(row["sides"], list(row["faces"])) for row in receipt["rolls"]]
              if isinstance(receipt.get("rolls"), list) else list(runner.draws))
     state = _state_patch(session, receipt, executor)
+    _keep_command_log(state, session, result)
     if result["status"] in ("waiting_choice", "waiting_participant"):
         state["pending"] = {"decision": new_id("decision"), "actor": actor, "name": name,
                             "draws": drawn,

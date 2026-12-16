@@ -1328,6 +1328,8 @@ class Runner:
                 setattr(self, name, set(state[name]))
 
     def start(self, procedure_id: str, inputs: dict | None = None, *, actor: str = "table") -> dict:
+        from .core_bridge import require_python_gameplay
+        require_python_gameplay("procedure")
         self.snapshots.append(self._snapshot_state())
         frame = self._open(procedure_id, inputs or {}, actor=actor, parent=None)
         if frame["status"] == "refused":
@@ -1576,6 +1578,8 @@ class Runner:
         return node
 
     def _truth(self, frame, node) -> bool:
+        from .core_bridge import require_python_gameplay
+        require_python_gameplay("expression")
         if isinstance(node, dict) and "below" in node:
             track = node["below"]["track"]
             than = self._eval(frame, node["below"].get("than") or {"lit": node["below"].get("than", 0)})
@@ -2685,6 +2689,8 @@ class Runner:
 
     def tick(self) -> None:
         """End one turn. Timed effects and conditions count down together."""
+        from .core_bridge import require_python_gameplay
+        require_python_gameplay("turn")
         surviving = []
         for effect in self.effects:
             if effect.get("rounds") is None:

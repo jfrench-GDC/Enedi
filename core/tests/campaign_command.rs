@@ -1,6 +1,26 @@
 use enedi_core::executor::{apply_command, complete_command, resume};
 use serde_json::json;
 
+fn submit(session: &str, command: &str) -> Result<String, String> {
+    let mut value: serde_json::Value = serde_json::from_str(command).unwrap();
+    value
+        .as_object_mut()
+        .unwrap()
+        .entry("schema")
+        .or_insert(json!(1));
+    apply_command(session, &value.to_string())
+}
+
+fn finish(body: &str, command: &str) -> Result<String, String> {
+    let mut value: serde_json::Value = serde_json::from_str(command).unwrap();
+    value
+        .as_object_mut()
+        .unwrap()
+        .entry("schema")
+        .or_insert(json!(1));
+    complete_command(body, &value.to_string())
+}
+
 fn session(extra: serde_json::Value) -> String {
     let mut body = json!({"document": {"procedures": []}});
     for (key, value) in extra.as_object().unwrap() {
@@ -11,7 +31,7 @@ fn session(extra: serde_json::Value) -> String {
 
 #[test]
 fn end_turn_expires_a_one_turn_condition_and_names_the_command() {
-    let out = apply_command(
+    let out = submit(
         &session(json!({
             "conditions": [{
                 "id": "frightened",
@@ -30,7 +50,7 @@ fn end_turn_expires_a_one_turn_condition_and_names_the_command() {
 
 #[test]
 fn end_turn_refuses_an_open_pause() {
-    let err = apply_command(
+    let err = submit(
         &session(json!({"pause": {"kind": "choice", "participant": "player"}})),
         r#"{"type":"end_turn"}"#,
     )
@@ -40,7 +60,7 @@ fn end_turn_refuses_an_open_pause() {
 
 #[test]
 fn play_runs_the_named_procedure_and_names_the_command() {
-    let out = apply_command(
+    let out = submit(
         &session(json!({
             "document": {
                 "procedures": [{
@@ -68,7 +88,7 @@ fn play_runs_the_named_procedure_and_names_the_command() {
 
 #[test]
 fn play_reports_a_boolean_success_on_the_receipt() {
-    let out = apply_command(
+    let out = submit(
         &session(json!({
             "document": {
                 "procedures": [{
@@ -106,13 +126,13 @@ fn play_refuses_a_fact_the_scenario_does_not_hold() {
             }]
         }
     }));
-    let err = apply_command(
+    let err = submit(
         &session,
         r#"{"type":"play","procedure":"learn","actor":"pc","inputs":{},"facts":[]}"#,
     )
     .expect_err("unknown fact");
     assert!(err.contains("Missing scenario fact"), "{err}");
-    let out = apply_command(
+    let out = submit(
         &session,
         r#"{"type":"play","procedure":"learn","actor":"pc","inputs":{},"facts":["map"]}"#,
     )
@@ -123,13 +143,13 @@ fn play_refuses_a_fact_the_scenario_does_not_hold() {
 
 #[test]
 fn an_unknown_command_is_refused() {
-    let err = apply_command(&session(json!({})), r#"{"type":"invent"}"#).expect_err("unknown");
+    let err = submit(&session(json!({})), r#"{"type":"invent"}"#).expect_err("unknown");
     assert!(err.contains("unknown command"), "{err}");
 }
 
 #[test]
 fn an_external_roll_refuses_an_illegal_die_before_it_pauses() {
-    let err = apply_command(
+    let err = submit(
         &session(json!({
             "external_roller": true,
             "document": {
@@ -147,7 +167,7 @@ fn an_external_roll_refuses_an_illegal_die_before_it_pauses() {
 
 #[test]
 fn a_finished_roll_keeps_its_faces_on_the_receipt() {
-    let paused = apply_command(
+    let paused = submit(
         &session(json!({
             "external_roller": true,
             "document": {
@@ -163,7 +183,7 @@ fn a_finished_roll_keeps_its_faces_on_the_receipt() {
     let waiting: serde_json::Value = serde_json::from_str(&paused).unwrap();
     assert_eq!(waiting["status"], "waiting_roll");
     let continued = resume(&paused, r#"{"faces":[4]}"#, false).expect("faces");
-    let out = complete_command(
+    let out = finish(
         &continued,
         r#"{"type":"play","rolls":[{"sides":6,"faces":[4]}]}"#,
     )
@@ -175,4 +195,122 @@ fn a_finished_roll_keeps_its_faces_on_the_receipt() {
         json!([{"sides": 6, "faces": [4]}])
     );
     assert_eq!(body["receipt"]["resolution"]["id"], "resolved");
+    assert_eq!(body["receipt"]["schema"], 1);
+}
+
+#[test]
+fn a_repeated_command_does_not_tick_again_and_a_changed_payload_conflicts() {
+    let started = session(json!({
+        "conditions": [{
+            "id": "frightened",
+            "owner": "pc",
+            "duration": {"turns": 2}
+        }]
+    }));
+    let command = r#"{"schema":1,"id":"same-turn","type":"end_turn"}"#;
+    let first: serde_json::Value =
+        serde_json::from_str(&submit(&started, command).expect("first")).unwrap();
+    assert_eq!(first["receipt"]["schema"], 1);
+    assert_eq!(first["receipt"]["id"], "same-turn");
+    assert_eq!(first["conditions"][0]["duration"]["turns"], 1);
+    let mut again: serde_json::Value = serde_json::from_str(&started).unwrap();
+    again["conditions"] = first["conditions"].clone();
+    again["command_log"] = first["command_log"].clone();
+    let second: serde_json::Value =
+        serde_json::from_str(&submit(&again.to_string(), command).expect("retry")).unwrap();
+    assert_eq!(second["duplicate"], true);
+    assert_eq!(second["conditions"][0]["duration"]["turns"], 1);
+    let conflict = submit(
+        &again.to_string(),
+        r#"{"schema":1,"id":"same-turn","type":"end_turn","note":"other"}"#,
+    )
+    .expect_err("conflict");
+    assert!(conflict.contains("payload conflict"), "{conflict}");
+}
+
+#[test]
+fn command_schema_is_required_and_unknown_versions_are_refused() {
+    let missing = apply_command(&session(json!({})), r#"{"type":"end_turn"}"#).expect_err("bare");
+    assert!(missing.contains("schema 1 is required"), "{missing}");
+    let future = apply_command(&session(json!({})), r#"{"schema":2,"type":"end_turn"}"#)
+        .expect_err("future");
+    assert!(future.contains("unsupported command schema"), "{future}");
+}
+
+#[test]
+fn play_asks_rust_whether_the_seat_can_afford_the_action() {
+    let view = json!({
+        "actor": "pc",
+        "kind": "pc",
+        "present": true,
+        "alive": false,
+        "ended": false,
+        "procedures": [{
+            "id": "search",
+            "label": "Search",
+            "player_action": true,
+            "cost": [{"resource": "light", "amount": 1}],
+            "steps": [{"op": "set", "name": "note", "type": "boolean", "value": {"lit": true}}]
+        }],
+        "resources": {"light": {"label": "Light", "min": 0}},
+        "values": {"[\"pc\", \"light\"]": 0},
+        "tracks": {},
+        "zones": {},
+        "profile": {},
+        "known_facts": [],
+        "scenario_facts": [],
+        "done_procs": []
+    });
+    let dead = submit(
+        &session(json!({})),
+        &json!({"type": "play", "procedure": "search", "actor": "pc", "inputs": {}, "view": view})
+            .to_string(),
+    )
+    .expect_err("dead");
+    assert!(dead.contains("Actor unavailable"), "{dead}");
+    let mut broke = json!({
+        "actor": "pc",
+        "kind": "pc",
+        "present": true,
+        "alive": true,
+        "ended": false,
+        "procedures": [{
+            "id": "search",
+            "label": "Search",
+            "player_action": true,
+            "cost": [{"resource": "light", "amount": 1}],
+            "steps": [{"op": "set", "name": "note", "type": "boolean", "value": {"lit": true}}]
+        }],
+        "resources": {"light": {"label": "Light", "min": 0}},
+        "values": {"[\"pc\", \"light\"]": 0},
+        "tracks": {},
+        "zones": {},
+        "profile": {},
+        "known_facts": [],
+        "scenario_facts": [],
+        "done_procs": []
+    });
+    let poor = submit(
+        &session(json!({})),
+        &json!({"type": "play", "procedure": "search", "actor": "pc", "inputs": {}, "view": broke.clone()}).to_string(),
+    )
+    .expect_err("cost");
+    assert!(poor.contains("Insufficient Light"), "{poor}");
+    broke["values"] = json!({"[\"pc\", \"light\"]": 1});
+    // The gate passes. The session still has to contain the procedure the command runs.
+    let played = submit(
+        &session(json!({
+            "document": {
+                "procedures": [{
+                    "id": "search",
+                    "player_action": true,
+                    "steps": [{"op": "set", "name": "note", "type": "boolean", "value": {"lit": true}}]
+                }]
+            }
+        })),
+        &json!({"type": "play", "procedure": "search", "actor": "pc", "inputs": {}, "view": broke}).to_string(),
+    )
+    .expect("legal");
+    let body: serde_json::Value = serde_json::from_str(&played).unwrap();
+    assert_eq!(body["status"], "completed");
 }

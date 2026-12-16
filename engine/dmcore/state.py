@@ -1064,6 +1064,40 @@ class StateStore:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def seated_command(self, campaign_id: str, command_id: str) -> dict | None:
+        """The stored result of a seated command, if this id was already applied."""
+        row = self.conn.execute(
+            """SELECT request_digest, result FROM procedure_commands
+               WHERE campaign_id = ? AND command_id = ?""",
+            (campaign_id, command_id),
+        ).fetchone()
+        if row is None:
+            return None
+        return {"digest": row["request_digest"], "result": json.loads(row["result"])}
+
+    def remember_seated_command(
+        self, campaign_id: str, command_id: str, kind: str, digest: str, result: dict,
+    ) -> None:
+        """Persist a seated command. A second insert of the same id conflicts."""
+        payload = (
+            campaign_id, command_id, str(kind or ""), digest,
+            json.dumps(result, sort_keys=True, default=str), command_id,
+        )
+
+        def write() -> None:
+            self.conn.execute(
+                """INSERT INTO procedure_commands
+                   (campaign_id, command_id, kind, request_digest, result, receipt)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                payload,
+            )
+
+        if self._tx_depth:
+            write()
+            return
+        with self.conn:
+            write()
+
     def append_action(
         self, campaign_id: str, spec: dict, *, ok: bool = True,
         error: str | None = None, chooser: str | None = None,

@@ -22,6 +22,35 @@ from .procedures import ProcedureError, Runner, _checked, resume as python_resum
 PYTHON = "python"
 RUST = "rust"
 EXECUTORS = (PYTHON, RUST)
+COMMAND_SCHEMA = 1
+RECEIPT_SCHEMA = 1
+
+_python_gameplay_enabled = True
+
+
+def python_gameplay_enabled() -> bool:
+    """False only while a test is proving Rust can run a campaign alone."""
+    return _python_gameplay_enabled
+
+
+def require_python_gameplay(step: str) -> None:
+    """Legacy evaluation stays available until a campaign is pinned to Rust."""
+    if not _python_gameplay_enabled:
+        raise ProcedureError(f"PYTHON_GAMEPLAY_DISABLED: {step}")
+
+
+class python_gameplay_disabled:
+    """Run a block with Python gameplay evaluation refused."""
+
+    def __enter__(self):
+        global _python_gameplay_enabled
+        self._previous = _python_gameplay_enabled
+        _python_gameplay_enabled = False
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        global _python_gameplay_enabled
+        _python_gameplay_enabled = self._previous
 
 
 def rust_available() -> bool:
@@ -102,6 +131,7 @@ def start_runner(executor: str, runner: Runner, procedure_id: str, inputs: dict 
                  actor: str = "table") -> dict:
     """``runner.start(...)`` on the chosen executor. The runner is not changed by Rust."""
     if check(executor) == PYTHON:
+        require_python_gameplay("procedure")
         return runner.start(procedure_id, inputs or {}, actor=actor)
     core = _core()
     return _call(
@@ -119,6 +149,7 @@ def resume(executor: str, session: dict, choice: dict | None = None, *,
            break_after_pay: bool = False) -> dict:
     """``procedures.resume`` on the chosen executor."""
     if check(executor) == PYTHON:
+        require_python_gameplay("answer")
         return python_resume(session, choice, break_after_pay=break_after_pay)
     data = session["session"] if (
         isinstance(session, dict) and "document" not in session and "session" in session
@@ -130,6 +161,7 @@ def tick(executor: str, session: dict) -> dict:
     """End one turn on the chosen executor. The session keeps the remaining duration."""
     data = _session_body(session)
     if check(executor) == PYTHON:
+        require_python_gameplay("turn")
         runner = Runner.from_dict(data)
         runner.tick()
         return runner._result({"status": "completed", "outputs": {}, "id": ""})
@@ -142,24 +174,29 @@ def apply_command(executor: str, session: dict, command: dict, *, roller=None, d
     When ``roller`` is set, this draws every face the command asks for and
     returns the finished receipt. The table does not interpret the pause.
     """
-    kind = str((command or {}).get("type") or "")
+    command = dict(command or {})
+    command.setdefault("schema", COMMAND_SCHEMA)
+    if command.get("schema") != COMMAND_SCHEMA:
+        raise ProcedureError(f"unsupported command schema {command.get('schema')}")
+    kind = str(command.get("type") or "")
     if kind not in ("play", "answer", "cancel", "end_turn"):
         raise ProcedureError(f"unknown command {kind or 'missing'}")
     data = _session_body(session)
-    if kind == "end_turn" and isinstance(data.get("pause"), dict):
-        raise ProcedureError("Resolve the open choice before the turn ends")
     if check(executor) == PYTHON:
         result = _python_command(data, command, kind)
     else:
         result = _call(_core().apply_command, json.dumps(data), json.dumps(command))
-        if roller is not None:
+        if roller is not None and not result.get("duplicate"):
             result = _supply_faces(result, roller, command, list(drawn or []))
     result["command"] = kind
     result["ok"] = True
-    result["receipt"] = result.get("receipt") or {
-        "command": kind,
-        "status": result.get("status"),
-    }
+    receipt = result.get("receipt") if isinstance(result.get("receipt"), dict) else {}
+    receipt.setdefault("schema", RECEIPT_SCHEMA)
+    receipt.setdefault("command", kind)
+    receipt.setdefault("status", result.get("status"))
+    if command.get("id") and "id" not in receipt:
+        receipt["id"] = command["id"]
+    result["receipt"] = receipt
     return result
 
 
@@ -217,7 +254,10 @@ def _supply_faces(result: dict, roller, command: dict, draws: list) -> dict:
 
 def _python_command(session: dict, command: dict, kind: str) -> dict:
     """The legacy executor, behind the same four commands."""
+    require_python_gameplay(kind)
     if kind == "end_turn":
+        if isinstance(session.get("pause"), dict):
+            raise ProcedureError("Resolve the open choice before the turn ends")
         return tick(PYTHON, session)
     if kind == "play":
         runner = Runner.from_dict(session)

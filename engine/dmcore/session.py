@@ -13,10 +13,12 @@ commit-button on a phone (decision D-010): "say your action, commit it."
 from __future__ import annotations
 
 import re
+import sqlite3
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 
+from .contract import digest_of
 from .dice import DiceError
 from .engine import Engine, EngineError
 from .engines.quorum import MOVES as QUORUM_MOVES
@@ -779,11 +781,22 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
     caller), which is how a rejected action is surfaced *without* changing state.
     When ``engine.store`` is set, the resulting state and the action log commit
     in one transaction. A log failure rolls the state back and is not a success.
+
+    A repeated ``command_id`` returns the stored result. The same id with a
+    different payload is a conflict and does not run again.
     """
+    command_id, digest = _command_identity(spec)
+    prior = _stored_command(engine, command_id) if command_id else None
+    if prior is not None:
+        if prior["digest"] != digest:
+            raise EngineError("command payload conflict")
+        return prior["result"]
     try:
         with atomic_play(engine):
             result = _execute_action_body(spec, engine)
             _log_action(engine, spec, ok=True, chooser=chooser)
+            if command_id:
+                _remember_command(engine, command_id, spec.get("type") or "", digest, result)
         return result
     except Exception as exc:
         try:
@@ -791,6 +804,33 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
         except Exception:
             raise exc
         raise
+
+
+def _command_identity(spec: dict) -> tuple[str | None, str | None]:
+    command_id = spec.get("command_id") if isinstance(spec, dict) else None
+    if not isinstance(command_id, str) or not command_id:
+        return None, None
+    payload = {key: value for key, value in spec.items() if key != "command_id"}
+    return command_id, digest_of(payload)
+
+
+def _stored_command(engine: Engine, command_id: str):
+    store = getattr(engine, "store", None)
+    campaign = getattr(engine, "campaign", None)
+    if store is None or campaign is None or not hasattr(store, "seated_command"):
+        return None
+    return store.seated_command(campaign.id, command_id)
+
+
+def _remember_command(engine: Engine, command_id: str, kind: str, digest: str, result: dict) -> None:
+    store = getattr(engine, "store", None)
+    campaign = getattr(engine, "campaign", None)
+    if store is None or campaign is None or not hasattr(store, "remember_seated_command"):
+        return
+    try:
+        store.remember_seated_command(campaign.id, command_id, kind, digest, result)
+    except sqlite3.IntegrityError as exc:
+        raise EngineError("command payload conflict") from exc
 
 
 def _fingerprint(campaign) -> dict | None:
@@ -817,8 +857,10 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
     """Dispatch one action spec. Raises EngineError on rejection."""
     t = spec.get("type")
     if t == "kernel_action":
-        return {"ok": True, **engine.kernel_action(spec.get("actor", "pc"), spec.get("action"),
-                                                   target=spec.get("target"))}
+        return {"ok": True, **engine.kernel_action(
+            spec.get("actor", "pc"), spec.get("action"), target=spec.get("target"),
+            command_id=spec.get("command_id"),
+        )}
     if t == "procedure_answer":
         from .procedure_play import answer
         pending = engine.campaign.procedure_state.get("pending") if isinstance(
@@ -835,7 +877,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         return {"ok": True, **cancel(engine, pending.get("decision"))}
     if t == "advance_turn":
         from .procedure_play import _apply_turn
-        return {"ok": True, **_apply_turn(engine)}
+        return {"ok": True, **_apply_turn(engine, command_id=spec.get("command_id"))}
     if t == "roll":
         r = engine.roll(spec.get("formula", "1d20"), actor=spec.get("actor", "gm"),
                         purpose=spec.get("purpose"))

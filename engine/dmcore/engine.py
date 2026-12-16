@@ -845,13 +845,14 @@ class Engine:
         return [{"id": target.id, "name": target.name, "kind": target.kind}
                 for target in self._kernel_targets(ent).values()]
 
-    def kernel_action(self, actor: str, action_id: str | None, target: str | None = None) -> dict:
+    def kernel_action(self, actor: str, action_id: str | None, target: str | None = None, *,
+                      command_id: str | None = None) -> dict:
         """Resolve a player action against pinned rules and the authoritative scene."""
         if self.procedure_doc is not None:
             from .procedure_play import perform
             if target not in (None, "", actor):
                 raise EngineError("This action targets yourself")
-            return perform(self, actor, action_id)
+            return perform(self, actor, action_id, command_id=command_id)
         spec = self._kernel_spec
         if spec is None:
             raise EngineError("This campaign has no authored actions")

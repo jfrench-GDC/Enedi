@@ -134,9 +134,17 @@ pub fn tick(session: &str) -> Result<String, String> {
     completed_tick(session).map(|body| body.to_string())
 }
 
+/// Campaign commands and their receipts. The host sends this, and every receipt carries it.
+pub const COMMAND_SCHEMA: i64 = 1;
+
 /// One campaign command. The live table submits play, answer, cancel, and end_turn.
 pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
     let command: Value = serde_json::from_str(command).map_err(|e| e.to_string())?;
+    let session_value: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+    require_schema(&command)?;
+    if let Some(prior) = matching_command(&session_value, &command)? {
+        return Ok(duplicate_body(&session_value, prior).to_string());
+    }
     let kind = command
         .get("type")
         .and_then(Value::as_str)
@@ -149,22 +157,131 @@ pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
         other => return Err(format!("unknown command {other}")),
     };
     require_known_facts(&body, &command)?;
-    Ok(with_receipt(body, kind).to_string())
+    Ok(finish_command(body, &session_value, &command).to_string())
 }
 
 /// Stamp the receipt on a finished body, after the host has supplied any faces.
 pub fn complete_command(body: &str, command: &str) -> Result<String, String> {
     let body: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
     let command: Value = serde_json::from_str(command).map_err(|e| e.to_string())?;
-    let kind = command.get("type").and_then(Value::as_str).unwrap_or("");
+    require_schema(&command)?;
     require_known_facts(&body, &command)?;
-    let mut finished = with_receipt(body, kind);
+    let mut finished = with_receipt(body, &command);
     if let Some(rolls) = command.get("rolls") {
         if let Some(receipt) = finished.get_mut("receipt") {
             receipt["rolls"] = rolls.clone();
         }
     }
+    let session = finished.get("session").cloned().unwrap_or(json!({}));
+    if terminal(&finished) {
+        finished = remember_command(finished, &session, &command);
+    }
     Ok(finished.to_string())
+}
+
+fn require_schema(command: &Value) -> Result<(), String> {
+    match command.get("schema").and_then(i64_of) {
+        Some(COMMAND_SCHEMA) => Ok(()),
+        Some(other) => Err(format!("unsupported command schema {other}")),
+        None => Err("command schema 1 is required".into()),
+    }
+}
+
+fn command_identity(command: &Value) -> Option<String> {
+    for key in ["id", "command_id"] {
+        if let Some(id) = command
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        {
+            return Some(id.to_string());
+        }
+    }
+    None
+}
+
+fn matching_command<'a>(session: &'a Value, command: &Value) -> Result<Option<&'a Value>, String> {
+    let Some(id) = command_identity(command) else {
+        return Ok(None);
+    };
+    let Some(prior) = session.get("command_log").and_then(|log| log.get(&id)) else {
+        return Ok(None);
+    };
+    let stored = prior.get("digest").and_then(Value::as_str).unwrap_or("");
+    if stored != command_digest(command) {
+        return Err("command payload conflict".into());
+    }
+    Ok(Some(prior))
+}
+
+fn duplicate_body(session: &Value, prior: &Value) -> Value {
+    json!({
+        "duplicate": true,
+        "ok": true,
+        "command": prior.get("command").cloned().unwrap_or(Value::Null),
+        "status": prior.get("status").cloned().unwrap_or(Value::Null),
+        "receipt": prior.get("receipt").cloned().unwrap_or(json!({})),
+        "conditions": prior.get("conditions").cloned().unwrap_or(json!([])),
+        "effects": prior.get("effects").cloned().unwrap_or(json!([])),
+        "events": prior.get("events").cloned().unwrap_or(json!([])),
+        "command_log": session.get("command_log").cloned().unwrap_or(json!({})),
+    })
+}
+
+fn finish_command(body: Value, session: &Value, command: &Value) -> Value {
+    let finished = with_receipt(body, command);
+    if terminal(&finished) {
+        remember_command(finished, session, command)
+    } else {
+        carry_log(finished, session)
+    }
+}
+
+fn terminal(body: &Value) -> bool {
+    !matches!(
+        body.get("status").and_then(Value::as_str),
+        Some("waiting_roll")
+    )
+}
+
+fn carry_log(mut finished: Value, session: &Value) -> Value {
+    if let Some(log) = session.get("command_log") {
+        finished["command_log"] = log.clone();
+    }
+    finished
+}
+
+fn remember_command(mut finished: Value, session: &Value, command: &Value) -> Value {
+    let Some(id) = command_identity(command) else {
+        return carry_log(finished, session);
+    };
+    let mut log = session
+        .get("command_log")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    log.insert(
+        id,
+        json!({
+            "digest": command_digest(command),
+            "command": finished.get("command").cloned().unwrap_or(Value::Null),
+            "status": finished.get("status").cloned().unwrap_or(Value::Null),
+            "receipt": finished.get("receipt").cloned().unwrap_or(json!({})),
+            "conditions": finished.get("conditions").cloned().unwrap_or(json!([])),
+            "effects": finished.get("effects").cloned().unwrap_or(json!([])),
+            "events": finished.get("events").cloned().unwrap_or(json!([])),
+        }),
+    );
+    finished["command_log"] = Value::Object(log);
+    finished
+}
+
+fn command_digest(command: &Value) -> String {
+    let mut payload = command.as_object().cloned().unwrap_or_default();
+    for key in ["id", "command_id", "rolls", "digest"] {
+        payload.remove(key);
+    }
+    digest(&Value::Object(payload))
 }
 
 fn refuse_illegal_dice(count: i64, sides: i64, supply: bool) -> Result<(), String> {
@@ -188,6 +305,12 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
         .ok_or_else(|| "a play command needs a procedure".to_string())?;
+    if let Some(view) = command.get("view").filter(|view| view.is_object()) {
+        let reason = crate::offers::action_blocked(view, procedure)?;
+        if !reason.is_empty() {
+            return Err(reason);
+        }
+    }
     let inputs = command.get("inputs").cloned().unwrap_or_else(|| json!({}));
     let actor = command
         .get("actor")
@@ -330,7 +453,8 @@ fn state_patch(body: &Value) -> Value {
     })
 }
 
-fn with_receipt(mut body: Value, command: &str) -> Value {
+fn with_receipt(mut body: Value, command: &Value) -> Value {
+    let kind = command.get("type").and_then(Value::as_str).unwrap_or("");
     let expired: Vec<Value> = body
         .get("events")
         .and_then(Value::as_array)
@@ -342,17 +466,22 @@ fn with_receipt(mut body: Value, command: &str) -> Value {
         })
         .unwrap_or_default();
     let mut receipt = json!({
-        "command": command,
+        "schema": COMMAND_SCHEMA,
+        "command": kind,
+        "digest": command_digest(command),
         "status": body.get("status").cloned().unwrap_or(Value::Null),
         "grants": learn_facts(&body),
         "resolution": resolution_of(&body),
         "state": state_patch(&body),
     });
-    if command == "end_turn" {
+    if let Some(id) = command_identity(command) {
+        receipt["id"] = json!(id);
+    }
+    if kind == "end_turn" {
         receipt["expired"] = json!(expired);
     }
     if let Some(map) = body.as_object_mut() {
-        map.insert("command".into(), json!(command));
+        map.insert("command".into(), json!(kind));
         map.insert("ok".into(), json!(true));
         map.insert("receipt".into(), receipt);
     }

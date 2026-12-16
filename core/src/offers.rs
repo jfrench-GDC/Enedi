@@ -16,6 +16,23 @@ pub fn offers(view: &str) -> Result<String, String> {
     serde_json::to_string(&body).map_err(|err| err.to_string())
 }
 
+/// The player-facing reason a play command must be refused. An empty string means it may run.
+pub fn action_blocked(view: &Value, action_id: &str) -> Result<String, String> {
+    if action_id.is_empty() {
+        return Ok("Unknown action".into());
+    }
+    let Some(row) = procedures(view)
+        .into_iter()
+        .find(|row| text(row.get("id")) == action_id)
+    else {
+        return Ok("Unknown action".into());
+    };
+    if row.get("player_action") != Some(&Value::Bool(true)) {
+        return Ok("Unknown action".into());
+    }
+    blocked(view, text(view.get("actor")).as_str(), &row)
+}
+
 fn resource_rows(view: &Value) -> Vec<Value> {
     let actor = text(view.get("actor"));
     view.get("resources")
