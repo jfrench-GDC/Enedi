@@ -298,7 +298,7 @@ def _apply_turn(engine) -> dict:
     runner = TableRunner(engine)
     if executor == core_bridge.RUST:
         runner.external_roller = True
-    ticked = core_bridge.tick(executor, runner.to_dict())
+    ticked = core_bridge.apply_command(executor, runner.to_dict(), {"type": "end_turn"})
     session = ticked.get("session") if isinstance(ticked.get("session"), dict) else {}
     state = dict(engine.campaign.procedure_state or {})
     for key in ("conditions", "effects"):

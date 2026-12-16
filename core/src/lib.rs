@@ -107,6 +107,10 @@ mod python {
     fn tick(session: &str) -> PyResult<String> {
         executor::tick(session).map_err(PyValueError::new_err)
     }
+    #[pyfunction]
+    fn apply_command(session: &str, command: &str) -> PyResult<String> {
+        executor::apply_command(session, command).map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
@@ -117,6 +121,7 @@ mod python {
         m.add_function(wrap_pyfunction!(start, m)?)?;
         m.add_function(wrap_pyfunction!(resume, m)?)?;
         m.add_function(wrap_pyfunction!(tick, m)?)?;
+        m.add_function(wrap_pyfunction!(apply_command, m)?)?;
         Ok(())
     }
 }

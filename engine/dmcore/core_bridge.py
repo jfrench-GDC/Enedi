@@ -126,11 +126,34 @@ def resume(executor: str, session: dict, choice: dict | None = None, *,
 
 def tick(executor: str, session: dict) -> dict:
     """End one turn on the chosen executor. The session keeps the remaining duration."""
-    data = session["session"] if (
-        isinstance(session, dict) and "document" not in session and "session" in session
-    ) else session
+    data = _session_body(session)
     if check(executor) == PYTHON:
         runner = Runner.from_dict(data)
         runner.tick()
         return runner._result({"status": "completed", "outputs": {}, "id": ""})
     return _call(_core().tick, json.dumps(data))
+
+
+def apply_command(executor: str, session: dict, command: dict) -> dict:
+    """Submit one campaign command. End turn is the first command on this interface."""
+    kind = str((command or {}).get("type") or "")
+    if kind != "end_turn":
+        raise ProcedureError(f"unknown command {kind or 'missing'}")
+    data = _session_body(session)
+    if isinstance(data.get("pause"), dict):
+        raise ProcedureError("Resolve the open choice before the turn ends")
+    if check(executor) == PYTHON:
+        ticked = tick(executor, data)
+    else:
+        ticked = _call(_core().apply_command, json.dumps(data), json.dumps({"type": kind}))
+    expired = [event.get("expired") for event in ticked.get("events") or [] if event.get("expired")]
+    ticked["command"] = kind
+    ticked["ok"] = True
+    ticked["receipt"] = ticked.get("receipt") or {"command": kind, "expired": expired}
+    return ticked
+
+
+def _session_body(session: dict) -> dict:
+    if isinstance(session, dict) and "document" not in session and isinstance(session.get("session"), dict):
+        return session["session"]
+    return session

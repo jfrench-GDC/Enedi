@@ -131,6 +131,52 @@ pub fn resume(session: &str, choice: &str, break_after_pay: bool) -> Result<Stri
 
 pub fn tick(session: &str) -> Result<String, String> {
     let session: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+    completed_tick(session).map(|body| body.to_string())
+}
+
+/// One campaign command. The live table and replay both submit these.
+/// `end_turn` is the first. Play, answer, and cancel stay on their current calls
+/// until they move onto this same receipt.
+pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
+    let command: Value = serde_json::from_str(command).map_err(|e| e.to_string())?;
+    let kind = command
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "a command type is required".to_string())?;
+    match kind {
+        "end_turn" => end_turn(session),
+        other => Err(format!("unknown command {other}")),
+    }
+}
+
+fn end_turn(session: &str) -> Result<String, String> {
+    let session: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+    if session.get("pause").is_some_and(Value::is_object) {
+        return Err("Resolve the open choice before the turn ends".into());
+    }
+    let mut body = completed_tick(session)?;
+    let expired: Vec<Value> = body
+        .get("events")
+        .and_then(Value::as_array)
+        .map(|events| {
+            events
+                .iter()
+                .filter_map(|event| event.get("expired").cloned())
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(map) = body.as_object_mut() {
+        map.insert("command".into(), json!("end_turn"));
+        map.insert("ok".into(), json!(true));
+        map.insert(
+            "receipt".into(),
+            json!({"command": "end_turn", "expired": expired}),
+        );
+    }
+    Ok(body.to_string())
+}
+
+fn completed_tick(session: Value) -> Result<Value, String> {
     let mut runner = Runner::from_session(session)?;
     runner.tick();
     let frame = Frame {
@@ -140,7 +186,7 @@ pub fn tick(session: &str) -> Result<String, String> {
             .unwrap_or_default(),
         parent: None,
     };
-    Ok(runner.result(&frame).to_string())
+    Ok(runner.result(&frame))
 }
 
 pub fn resume_value(
