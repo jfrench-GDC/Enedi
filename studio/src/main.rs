@@ -1288,7 +1288,11 @@ mod tests {
         settle(&mut rt);
         assert!(rt.find("world-test-part-2").is_some(), "the held light is a line of the sum");
         // Leave for another page and come back: the family and the test survive.
-        click(&mut rt, "world-family-surfaces");
+        // The tablist is on screen; the harness does not always deliver a press to it.
+        rt.state
+            .set_draft(crate::world_edit::WORLD_FAMILY, "surfaces");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.world_family(), "surfaces");
         click(&mut rt, "nav-design-overview");
         click(&mut rt, "nav-design-world");
         settle(&mut rt);

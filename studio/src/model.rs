@@ -6764,7 +6764,16 @@ impl Studio {
         self.world = true;
         self.kit = false;
         self.selection = Selection::None;
+        let world_drafts: Vec<(String, String)> = self
+            .drafts
+            .iter()
+            .filter(|(key, _)| key.starts_with("@world."))
+            .map(|(key, edit)| (key.clone(), edit.text.clone()))
+            .collect();
         self.load_fields();
+        for (key, value) in world_drafts {
+            self.drafts.insert(key, TextEdit::new(value));
+        }
         self.world_enter();
     }
 
@@ -10300,7 +10309,7 @@ impl Studio {
             self.draft_mut("@kit.face").text = face;
         }
         for (key, value) in session {
-            self.drafts.entry(key).or_insert_with(|| TextEdit::new(value));
+            self.drafts.insert(key, TextEdit::new(value));
         }
     }
 
