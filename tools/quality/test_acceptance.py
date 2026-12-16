@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from tools.quality.acceptance import acceptance_sha, check, load, validate
+from tools.quality.evidence import run_evidence
 
 
 class AcceptanceRegister(unittest.TestCase):
@@ -189,7 +190,12 @@ def _save(root: Path, acceptance: list[str], categories: list[str] | None = None
     _dump(root, requirements, locks, current if approvals is None else approvals)
 
 
-def _complete(root: Path, evidence: dict[str, str], sources: dict[str, str]) -> list[str]:
+def _complete(
+    root: Path,
+    evidence: dict[str, str],
+    sources: dict[str, str],
+    run_test=run_evidence,
+) -> list[str]:
     for spec in evidence.values():
         file = spec.split("::", 1)[0]
         for prefix in ("cargo:", "playwright:"):
@@ -222,7 +228,7 @@ def _complete(root: Path, evidence: dict[str, str], sources: dict[str, str]) -> 
             "required_evidence": categories,
         }
     }
-    return validate(requirements, locks, {"approvals": []}, root)
+    return validate(requirements, locks, {"approvals": []}, root, run_test=run_test)
 
 
 class TrustedBase(unittest.TestCase):
@@ -392,6 +398,81 @@ class EvidenceExecution(unittest.TestCase):
             self.assertEqual(errors, [])
             for kind in evidence:
                 self.assertEqual((root / f"ran-{kind}").read_text(), "ok")
+
+    def test_the_same_collected_test_cannot_satisfy_two_categories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = (
+                "def test_math():\n"
+                "    assert 'FIXTURE-1' == 'FIXTURE-1'\n"
+                "\n"
+                "def test_other():\n"
+                "    assert 'FIXTURE-1' == 'FIXTURE-1'\n"
+            )
+            evidence = {
+                "behavioural_test": "tests/test_behavior.py",
+                "persistence_test": "tests/test_behavior.py::test_math",
+            }
+            errors = _complete(root, evidence, {spec: source for spec in evidence.values()})
+        self.assertEqual(
+            errors,
+            ["FIXTURE-1: persistence_test reuses a test already collected for behavioural_test"],
+        )
+
+    def test_a_shorter_test_name_is_a_different_test(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = (
+                "def test_math():\n"
+                "    assert 'FIXTURE-1' == 'FIXTURE-1'\n"
+                "\n"
+                "def test_math_extra():\n"
+                "    assert 'FIXTURE-1' == 'FIXTURE-1'\n"
+            )
+            evidence = {
+                "behavioural_test": "tests/test_behavior.py::test_math",
+                "persistence_test": "tests/test_behavior.py::test_math_extra",
+            }
+            errors = _complete(root, evidence, {spec: source for spec in evidence.values()})
+        self.assertEqual(errors, [])
+
+    def test_a_playwright_file_and_a_title_inside_it_are_not_two_tests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = "test('joins', () => {\n  // FIXTURE-1\n});\n"
+            evidence = {
+                "behavioural_test": "playwright:e2e/tests/journey.spec.ts",
+                "persistence_test": "playwright:e2e/tests/journey.spec.ts::joins",
+            }
+            errors = _complete(
+                root,
+                evidence,
+                {spec: source for spec in evidence.values()},
+                run_test=lambda *_args: True,
+            )
+        self.assertEqual(
+            errors,
+            ["FIXTURE-1: persistence_test reuses a test already collected for behavioural_test"],
+        )
+
+    def test_the_same_rust_test_under_two_paths_is_not_two_tests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = "fn saves() {\n    let _name = \"FIXTURE-1\";\n}\n"
+            evidence = {
+                "behavioural_test": "cargo:core/tests/saves.rs::saves",
+                "persistence_test": "cargo:core/./tests/saves.rs::saves",
+            }
+            errors = _complete(
+                root,
+                evidence,
+                {spec: source for spec in evidence.values()},
+                run_test=lambda *_args: True,
+            )
+        self.assertEqual(
+            errors,
+            ["FIXTURE-1: persistence_test reuses a test already collected for behavioural_test"],
+        )
 
     def test_a_failing_persistence_test_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -6,10 +6,10 @@ GitHub). Rewriting a requirement and its lock together is rejected. A new
 approval can name the replacement hash, the approver, and the reason. That
 file is still the same change; code-owner review is what makes it independent.
 
-A requirement may be marked complete only when every required evidence file
-is a distinct test that names the requirement, and each of those tests is
-collected and passes. A skip, an empty file, or a missing test id does not
-count.
+A requirement may be marked complete only when every required evidence
+category collects a different test that names the requirement, and each of
+those tests passes. Two evidence strings that collect the same test do not
+count. A skip, an empty file, or a missing test id does not count.
 """
 
 from __future__ import annotations
@@ -24,7 +24,14 @@ from pathlib import Path
 
 import yaml
 
-from tools.quality.evidence import EvidenceResult, looks_like_test, run_evidence, split_spec
+from tools.quality.evidence import (
+    EvidenceResult,
+    collect_identities,
+    identities_overlap,
+    looks_like_test,
+    run_evidence,
+    split_spec,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 _REV = re.compile(r"[A-Za-z0-9._/-]+")
@@ -247,20 +254,30 @@ def validate(
         if req.get("status") != "complete":
             continue
         evidence = req.get("evidence") or {}
-        seen_paths: set[str] = set()
+        seen_specs: set[str] = set()
+        collected: list[tuple[str, set[str]]] = []
         for kind in categories:
             spec = evidence.get(kind)
             if not spec:
                 errors.append(f"{ident}: marked complete without {kind}")
                 continue
-            if spec in seen_paths:
+            if spec in seen_specs:
                 errors.append(f"{ident}: {kind} reuses evidence already used for another category")
                 continue
-            seen_paths.add(spec)
+            seen_specs.add(spec)
             problem = _evidence_error(ident, kind, spec, root)
             if problem:
                 errors.append(problem)
                 continue
+            nodes = collect_identities(root, spec)
+            prior = next(
+                (name for name, earlier in collected if identities_overlap(nodes, earlier)),
+                None,
+            )
+            if prior:
+                errors.append(f"{ident}: {kind} reuses a test already collected for {prior}")
+                continue
+            collected.append((kind, nodes))
             if run_test is None:
                 continue
             result = _as_result(run_test(root, spec))

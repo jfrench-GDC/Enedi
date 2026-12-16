@@ -34,7 +34,8 @@ Semgrep and markdownlint are optional later. They are not a reason to block a fe
 
 | Command | What a passing run means |
 | --- | --- |
-| `verify` | Acceptance, contrast, `tools/quality`, `cargo test` for `core/`, and the Playwright suite passed. Six commands below are listed as `unbuilt` and do not turn this green |
+| `verify` | Acceptance, contrast, `tools/quality`, `cargo test` for `core/`, and the Playwright suite passed. Six commands below are listed as `unbuilt` and do not turn this green. This is the everyday command |
+| `verify-release` | Every stage in `verify` passed, and the six unbuilt commands passed too. An unbuilt stage fails it. It is not green today. The Quality workflow does not run it |
 | `verify-acceptance` | The quality unit tests, the acceptance register, and the contrast pairs |
 | `verify-engine` | `cargo test --locked` for `core/` |
 | `verify-browser` | The Playwright suite in `e2e/` |
@@ -42,18 +43,22 @@ Semgrep and markdownlint are optional later. They are not a reason to block a fe
 
 `verify-studio`, `verify-visual`, `verify-accessibility`, `verify-architecture`, `capture-studio`, and `compare-reference` exit 1. The Studio inspection CLI, approved application screenshots, axe scans of the player and GM desks, and an architecture gate are not built. Their JSON status is `unbuilt`, not `passed`.
 
-`just verify` does not run on the Quality workflow. That workflow runs `verify-acceptance` and `verify-browser` and uploads the JSON. The Rules core workflow runs the Rust tests on macOS and Windows.
+`just verify` does not run on the Quality workflow. That workflow runs `verify-acceptance` and `verify-browser` and uploads the JSON. The Rules core workflow runs the Rust tests on macOS and Windows. `just verify-release` is the release gate: it runs the same checks as `just verify` and fails while any of those six stages is still unbuilt.
+
+A completed requirement's evidence categories have to collect different tests. `tests/test_behavior.py` and `tests/test_behavior.py::test_math` are one test. Rust evidence runs `cargo test --test <file> <name> -- --exact`, and that named test has to be the one that passed. Playwright `-g` is anchored to the full title. A longer title that merely contains the name does not count.
 
 ## Enforcement
 
 The acceptance checker reads `origin/main` (the pull-request base on GitHub). A local `ACCEPTANCE_BASE` value is ignored while that ref exists. Moving `origin/main` in a local clone is still possible. GitHub is what stops that ref from moving on the real repository.
 
-`.github/CODEOWNERS` names `@jfrench-GDC` for `docs/acceptance/`, `tools/quality/`, the Quality workflow, `justfile`, and the acceptance rule. **Branch protection on `main` is not enabled.** Until it is, a direct push can still change those files without a second person. Turn it on after this file is on `main`:
+`.github/CODEOWNERS` names `@jfrench-GDC` for `docs/acceptance/`, `tools/quality/`, the Quality workflow, `justfile`, and the acceptance rule. **Branch protection on `main` is not enabled, and the repository has no rulesets.** A direct push can still change those files. A ruleset for `main` should:
 
 - Require a pull request before merging.
-- Require a review from code owners.
-- Require the Quality workflow's `standards` job to pass.
-- Do not allow force pushes, and apply the rule to administrators.
+- Require the Quality `standards` job, the Rules core tests, and the Studio build to pass.
+- Dismiss stale approvals when new commits are pushed.
+- Block force pushes and branch deletion, including for administrators.
+
+Code-owner review is named in CODEOWNERS. With one human maintainer, requiring that review either blocks their own pull requests or accepts their own approval. Leave it off until a second person can approve.
 
 `python -m tools.quality.visual_diff before.png after.png --report diff.json` writes a pixel count. It does not compare the Studio application with `design/references/workbench-v1.3/`. Those captures are the approved mockup. Application baselines are not stored, and `verify-visual` stays unbuilt until they are.
 
