@@ -2,6 +2,14 @@
 
 Index of concept, decisions, experiments, and platform design notes.
 
+Agent instructions start at `AGENTS.md`. The visual source of truth is `design/DESIGN.md` (marketing light press and `site/assets/enedi/`).
+
+## Quality
+
+| Doc | What it is |
+| --- | --- |
+| [quality/README.md](./quality/README.md) | Review evidence, roles, screenshots, tools |
+
 ## Core
 
 | Doc | What it is |

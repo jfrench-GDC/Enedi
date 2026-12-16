@@ -1,0 +1,19 @@
+---
+description: Tests, golden tapes, and screenshot evidence
+globs:
+  - "**/*test*"
+  - "core/tests/**"
+  - "engine/tests/**"
+  - "e2e/**"
+  - "studio/src/main.rs"
+alwaysApply: false
+---
+
+# Testing
+
+- Assert the user-visible outcome: a pass and a miss, a boundary, a refusal that keeps prior state, save and reload, and one neighbour that must stay unchanged.
+- Golden procedure tapes are the cross-executor contract. Check Python and `--executor rust` when resolution changes.
+- Property tests (`proptest` in Rust, Hypothesis in Python) belong on parsers, cost arithmetic, and state transitions where examples will not cover the combinations.
+- Native UI: drive the Rune runtime. Ignored `shoot_*` tests write PNGs; open them. See `design/baselines/README.md`.
+- Browser UI: Playwright in `e2e/`. Do not treat a Studio screenshot as proof of the player site, or the reverse.
+- Do not weaken a test to match a narrower implementation. If a requirement is deferred, say so in the pull request limitations.

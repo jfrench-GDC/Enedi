@@ -1,0 +1,133 @@
+# Enedi visual identity
+
+The product should feel like one illustrated rulebook wherever you are in it: a tabletop game-design studio with the usability of a professional creative application.
+
+**The marketing site in light mode is the brand reference.** `site/index.html` loads with `body.press`. Tokens, type, and assets below are taken from that page and from `site/assets/enedi/`. Studio already uses the same ink, bone, and oxblood. It does not yet use the light paper page as its working ground.
+
+## Which source wins
+
+| Source | Standing |
+| --- | --- |
+| `site/index.html` `body.press`, `site/sections.css`, `site/page.css` | Canonical public light surface |
+| `site/assets/enedi/` | Canonical marks, woodcuts, dice, and illustrated controls |
+| `studio/src/shell.rs` and `studio/src/paper.rs` | Canonical native tokens. Dark chrome, paper reading column |
+| `engine/dmcore/web/DESIGN.md` | Retired player theme (navy, brass, Fraunces, Outfit). Do not extend it |
+| `brand/enedi/README.md`, `studio/assets/brand/` | Retired wedge-die kit. Spacing notes for that die only |
+| `site/sketch-gothic.html` | Exploration. Not the system |
+| `site/assets/enedi/brand/icon.svg` | Still the old die on navy `#1B2838`. Not the light-mode mark |
+
+When a hex in older Studio call sites still says navy or gold, `shell::color` remaps it onto this palette. New code passes the folk hex, or calls `ink`, `bone`, and `brass` (the function is oxblood).
+
+## Two surfaces, one palette
+
+Light is the public and reading surface. Dark is for play, inverted bands, and Studio chrome.
+
+| Surface | Ground | Type | Where it ships |
+| --- | --- | --- | --- |
+| Light press | Bone `#F5E8D0` plus `ui/paper-speckle.png` | Ink `#181511` | Marketing page, FAQ, privacy, Book column |
+| Dark ink | Ink `#181511` | Bone `#F5E8D0` | `.ink` bands, the playable demo, Studio rails and inspectors |
+
+On bone, the nav is bone with a 1px ink rule. It is not a frosted navy bar.
+
+## Colour
+
+| Token | Hex | Use |
+| --- | --- | --- |
+| Ink | `#181511` | Light-surface text, rules, dark grounds |
+| Ink deep | `#100E0C` | Studio plates under ink |
+| Ink raise | `#2A2622` | Studio borders and raised dark plates |
+| Bone | `#F5E8D0` | Paper, light text on ink |
+| Bone 2 | `#FBF3E4` | A card sitting on bone |
+| Oxblood | `#851F1B` | The only brand accent: rules, links, primary action, focus |
+| Muted, on bone | `#5C5348` | Secondary copy on paper |
+| Muted, on ink | `#C9BBA8` | Secondary type on Studio ink plates (`shell::muted`) |
+| Dark kicker | `#C4AA88` | Kickers inside a marketing `.ink` band |
+| Reading ink | `#2B2119` | Body type on the Book column (`paper::ink`) |
+| Reading soft | `#715F4D` | Secondary type on the Book column |
+| Success | `#3d7a52` | Status text for a verified or saved state |
+| Warning | `#C6A15A` | Status text only. `folk_hex` turns this gold into oxblood when it is used as a fill |
+| Danger | `#c44a3a` | Status text for a refusal or broken state |
+
+Oxblood is the accent. Do not add a second brass call-to-action. `#C6A15A` is a warning tint, not a brand colour.
+
+## Typography
+
+The wordmark is a drawing. Use `wordmark.svg` or `lockup.svg`. Do not reset “Enedi” in a webfont and call it the logo.
+
+| Role | Face | Where |
+| --- | --- | --- |
+| Section titles (`h2`) and the hero duty line | Fraunces 600, IM Fell English as the fallback | Marketing site only. Later rules in `site/index.html` override the earlier Fell assignment |
+| Other marketing headings, and every Studio headline | IM Fell English, weight 400 | `var(--serif)`, `shell::serif` |
+| Kickers, issue numbers, navigation | IM Fell English SC | Do not also uppercase a string set in the small-caps face |
+| Body, decks, buttons, dice, money, counts | Alegreya | Lining, tabular figures for odds, prices, and die results. Fell’s old-style figures are wrong for those |
+| IDs and diagnostics | `ui-monospace` | Selectively |
+| Handwritten notes in the demo | Caveat | `.hand` only |
+
+Outfit, Unifraktur, and Fraunces-inside-Studio are not product faces. Studio bundles `Fraunces.ttf` and `Outfit.ttf` and does not use them for chrome.
+
+## Marks and illustrations
+
+Assets live in `site/assets/enedi/`.
+
+| File | Ground it belongs on |
+| --- | --- |
+| `lockup.svg`, `wordmark.svg`, `mark.svg` | Bone. Fills are ink `#181511`, with an oxblood rule on the lockup and wordmark |
+| `lockup-dark.svg` | Ink. Use this, or mask `mark.svg` to bone, on a dark bar |
+| `hero-woodcut.svg`, `closing-stones.svg` | Light hero and close. Alt text stays on the hero stones |
+| `ui/button-primary.svg`, `button-black.svg`, `button-outline.svg` | Light controls. Square, illustrated edges, no CSS radius |
+| `ui/panel-frame.svg`, `card-frame.svg`, `chip-frame.svg` | Light modules |
+| `ui/paper-speckle.png` | Light page texture, under a bone wash |
+| `dice/d20/bone-*.svg`, `dice/d20/obsidian-*.svg` | Player die and opposition die |
+| `play/`, `icons/` | Demo and desk metaphors. Use them with a text label |
+
+Latin “Enedi” is what people read. The Sumerian source is provenance, not chrome.
+
+## Light-page controls
+
+Taken from `body.press`:
+
+- Corners are square. Pills are not the default control shape.
+- Primary and filled buttons use the illustrated SVG frames, bone type on ink or oxblood, minimum height 48px (52px for `.btn-primary`).
+- Outline buttons use `button-outline.svg` as a border image.
+- Pressed chips swap to `button-black.svg` with bone type.
+- Panels and cards use the frame SVGs, not a soft shadow and a large radius.
+- Focus on the information pages is a 2px oxblood outline, 3px offset (`site/page.css`).
+- Links that move you onward are oxblood with an oxblood underline (`.link-go`).
+
+## Studio layouts
+
+Work inside the layout the screen already has. Selection drives the inspector.
+
+| Screen | Layout |
+| --- | --- |
+| Overview | Health, authoring progress, dependencies, next action |
+| Engine | Procedure catalogue, procedure workspace, inspector |
+| Engine values | Value library, definition, consumers, preview |
+| Characters | Library, sheet preview, field inspector |
+| Kit | Object library, definition, abilities and effects |
+| World | Hierarchy, selected editor, relationships |
+| Book | Chapter navigation, readable page, linked mechanics |
+| Table Designer | Component library, canvas, properties |
+| Scenario | Board, navigation, inspector |
+| Try It | Starting state, execution, results, trace |
+| Review | Issue list, selected issue, repair |
+
+The Book column is a paper page: illustrated header, bone ground, reading ink. Tools stay on the dark rail, toolbar, and inspector. `paper.rs` is that shared page, not a one-off per screen.
+
+## What to refuse in new UI
+
+- A second palette (navy `#1B2838`, gold CTAs, Outfit labels).
+- The wedge-die lockup from `studio/assets/brand/` on new screens.
+- Decorative type on dense controls, IDs, or die results.
+- Cards, badges, and nested frames that do not name a real object or action.
+- Large empty heroes inside a working editor.
+- Colour as the only signal of success, warning, or danger.
+- An illustrated asset with no accessible name when it conveys state.
+
+## Spacing
+
+Marketing uses the scale in `site/sections.css`: `--sp-1` 0.25rem through `--sp-7` 3.25rem. Studio control padding already clusters around 4, 6, 8, 12, and 16. Stay on that scale. Do not invent a one-off 10, 14, or 18.
+
+## Accessibility target
+
+Web surfaces aim at WCAG 2.2 AA. Native Studio follows the same interaction principles: full keyboard access, visible focus, contrast on both the bone page and the ink chrome, names on controls, and a path that is not drag-only. See `.cursor/rules/08-accessibility.mdc`.

@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Complete features
 
-When asked to implement a feature, deliver it as a **complete, deployable** change end-to-end.
+When asked to implement a feature, deliver it as a **complete, deployable** change end-to-end. The lifecycle evidence is `.cursor/rules/01-definition-of-done.mdc`. A compiling control or a passing happy path is not done.
 
 - Bound Studio controls (catalog selects, asset pickers, typed params) — not free-text stand-ins for structured data.
 - Engine + YAML + Studio + tests wired together so the feature works in play and authoring without a follow-up pass.

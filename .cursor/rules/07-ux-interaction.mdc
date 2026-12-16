@@ -1,0 +1,24 @@
+---
+description: Studio and table interaction — orientation, controls, recovery
+globs:
+  - "studio/src/**/*.rs"
+  - "site/**/*.css"
+  - "site/**/*.html"
+  - "engine/dmcore/web/**/*.css"
+  - "engine/dmcore/web/**/*.html"
+  - "engine/dmcore/web/**/*.js"
+alwaysApply: false
+---
+
+# UX interaction
+
+The screen answers: where am I, what am I editing, what can I do next, what will this change affect, and is my work saved and verified.
+
+- A button does a real action. A disabled button says why. A dropdown lists valid choices.
+- A reference binds a real definition. A count opens the filtered entries. A preview shows the current draft.
+- An error explains the problem and the repair, next to the control.
+- The inspector follows the selection. Changing selection keeps useful workspace context.
+- Back restores position. Scroll positions are independent. Unsaved work is visible.
+- Deleting a dependency states the impact. Destructive actions can be recovered when that is practical.
+- Empty states name the next useful action. Long lists search. Advanced options stay behind progressive disclosure.
+- Common tasks take few steps. Status text matches system state, and is not repeated beside a button that already says it.

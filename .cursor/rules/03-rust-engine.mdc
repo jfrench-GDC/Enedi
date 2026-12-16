@@ -1,0 +1,18 @@
+---
+description: Rust gameplay core — commands, diagnostics, tapes
+globs:
+  - "core/**/*.rs"
+  - "studio/**/*.rs"
+alwaysApply: false
+---
+
+# Rust engine
+
+- Model executable fields on the typed authoring document. Do not smuggle rules through strings.
+- Diagnostics keep `path`, `code`, and `message`. A semantic failure suppresses the plan and digest.
+- Refusals drop tentative writes and random draws. Do not publish rehearsal traces on the campaign API.
+- An illegal die is refused by Rust. The host only supplies faces Rust asked for.
+- After a procedure-resolution change, check golden tapes with `--executor rust`.
+- Regenerate `core/ruleset.schema.json` when the saved shape changes.
+- `cargo fmt --check` and `cargo clippy -- -D warnings` already gate `core/`. Match them locally.
+- A test that still passes after the behaviour is broken is a gap. Prefer a behavioural assertion over a digest-only check. `cargo-mutants` is the tool when you need to prove the tests bite; it is not in CI yet.

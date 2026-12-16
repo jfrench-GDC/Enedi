@@ -1,6 +1,8 @@
 # Enedi mark kit
 
-**Canonical** — wedge-die lockup from the approved sheet + spacing proof.
+**Retired for product UI.** The live brand is the light marketing page and the standing-stone assets in `site/assets/enedi/`. Tokens, type, and which file to use are in `design/DESIGN.md`. This folder is the older wedge-die spacing proof only.
+
+**Historical** — wedge-die lockup from the approved sheet + spacing proof.
 
 Source DNA: Sumerian **e-ne-di** → 𒂊𒉈𒁲 (play / game / dance).
 
@@ -47,7 +49,7 @@ Studio copies: `studio/assets/brand/`. In-app mark: `icons::ENEDI`. Sidebar uses
 | Muted | `#C4B7A4` | Secondary type |
 | Field | `#1B2838` | App icon ground |
 
-Type: **Fraunces** (display), **Outfit** (UI). Same as `site/index.html`.
+Type on this retired sheet: **Fraunces** (display), **Outfit** (UI). The live site does not use Outfit. See `design/DESIGN.md`.
 
 ## Rules
 

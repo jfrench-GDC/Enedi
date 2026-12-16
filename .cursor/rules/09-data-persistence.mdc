@@ -1,0 +1,17 @@
+---
+description: Campaign saves, command identity, and reproducible resume
+globs:
+  - "engine/dmcore/**/*.py"
+  - "core/src/**/*.rs"
+alwaysApply: false
+---
+
+# Data persistence
+
+- The host store is the campaign record. Rust does not open a second campaign database for a migrated action.
+- A command outcome and its replay entry commit together. A failed save is absent from the log until the retry succeeds.
+- A stored refusal stays stored. Later edits to the table do not make that command id succeed.
+- Reopening a save reproduces the mechanical state: pins, dice stream, open decisions, learned facts.
+- Do not write `seed` or `force` onto the live command path. Forcing a face belongs to Try It.
+- Built-in catalog documents stay locked. Copies keep the source designer and publisher.
+- Private facts stay on the seat that learned them. A player view receives only what that seat may see.

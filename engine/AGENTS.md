@@ -1,0 +1,25 @@
+# Engine host
+
+Python hosts persistence, the table server, integration, and legacy execution. It is not a second authority for a campaign pinned to Rust.
+
+Read `docs/ownership.md` before moving a decision across the boundary. A row stays until its regression passes with the Python caller deleted and no campaign still pins `executor: python`.
+
+## Rules that bind this tree
+
+- The engine validates and records mutations. A rejected action leaves the campaign unchanged (`engine/README.md`).
+- New campaigns pin Rust. Played progress with no pin stays on Python. Do not silently re-pin an old save.
+- `StateStore` remains the host. Rust does not own campaign persistence.
+- Player and GM desks attach a command id before the request. The same id is idempotent. A missing id is a separate submission.
+- Dice faces are supplied by the host when Rust returns `waiting_roll`.
+- Catalog rulesets (`book.built_in`) and scenarios (`scenario.built_in`) are read-only. Edits go through a copy. Credits stay structured: see `.cursor/rules/shop-metadata-ui.mdc`.
+- Unsupported mechanics produce an actionable diagnostic. They do not fail open into a partial write.
+
+## Authoring content
+
+Ship playable behaviour in `engine/rulesets/` and `engine/scenarios/` when that is what the table runs. Studio must be able to produce the same shape. A YAML or JSON edit that the editor cannot round-trip is unfinished.
+
+Golden tapes live with the procedure runner. Update them by recording, then check both executors when a shared resolution changes.
+
+## Web table
+
+`engine/dmcore/web/` is the player and GM browser. Behavioural parity with Studio is tracked in `docs/studio-parity.md`. Paint for new web UI follows `design/DESIGN.md`. The token sheet inside `engine/dmcore/web/DESIGN.md` describes the retired navy and brass theme.
