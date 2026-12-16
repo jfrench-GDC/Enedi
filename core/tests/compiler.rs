@@ -112,6 +112,77 @@ fn price_reaches_the_action_via_the_template_ability() {
     assert!(!hits.contains("port.procedure.warn"));
 }
 #[test]
+fn costs_guards_helpers_and_book_links_compile_when_the_references_exist() {
+    let compiled = report(fixture());
+    assert!(
+        compiled.diagnostics.is_empty(),
+        "{:?}",
+        compiled.diagnostics
+    );
+    let rules = &compiled.plan.unwrap()["rules"];
+    assert_eq!(
+        rules["procedures"][0]["costs"][0]["account"],
+        "ada.resource.oil"
+    );
+    assert_eq!(rules["procedures"][0]["available"]["kind"], "compare");
+    assert_eq!(
+        rules["procedures"][0]["steps"][3]["pass"][0]["procedure"],
+        "port.procedure.warn"
+    );
+    assert_eq!(rules["procedures"][1]["access"], "helper");
+    assert_eq!(
+        rules["procedures"][2]["available"]["procedure"],
+        "port.procedure.warn"
+    );
+    assert_eq!(
+        rules["procedures"][4]["available"]["fact"],
+        "port.fact.chart"
+    );
+    assert_eq!(rules["book_links"][0]["entry"], "board");
+    assert_eq!(rules["book_entries"][0]["chapter"], "play");
+}
+
+#[test]
+fn broken_cost_guard_helper_and_book_link_are_reference_diagnostics() {
+    for (ptr, bad) in [
+        (
+            "/rules/procedures/0/costs/0/account",
+            json!("ada.resource.missing"),
+        ),
+        (
+            "/rules/procedures/0/available/left/read",
+            json!("ada.track.missing"),
+        ),
+        (
+            "/rules/procedures/2/available/procedure",
+            json!("port.procedure.missing"),
+        ),
+        (
+            "/rules/procedures/4/available/fact",
+            json!("port.fact.missing"),
+        ),
+        (
+            "/rules/procedures/0/steps/3/pass/0/procedure",
+            json!("port.procedure.missing"),
+        ),
+        ("/rules/book_links/0/entry", json!("missing")),
+    ] {
+        let mut input = fixture();
+        *input.pointer_mut(ptr).unwrap() = bad;
+        let result = report(input);
+        assert!(result.plan.is_none() && result.actions.is_empty(), "{ptr}");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "INVALID_REFERENCE" && ptr.starts_with(&d.path)),
+            "{ptr} {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
 fn automation_and_cycles_are_checked_through_calls() {
     let mut v = fixture();
     v["rules"]["procedures"][1]["automation_level"] = json!("manual");

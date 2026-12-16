@@ -50,12 +50,12 @@ record!(Ruleset {
     presentation: Presentation,
 });
 record!(#[derive(Default)] Rules {
-    owners: Vec<Owner>, fields: Vec<Field>, tracks: Vec<Balance>, resources: Vec<Balance>,
+    owners: Vec<Owner>, fields: Vec<Field>, facts: Vec<Fact>, tracks: Vec<Balance>, resources: Vec<Balance>,
     dice: Vec<Die>, zones: Vec<Zone>, decks: Vec<Deck>, object_types: Vec<ObjectType>,
     templates: Vec<Template>, places: Vec<Place>, connections: Vec<Connection>,
     climates: Vec<Climate>, conditions: Vec<Condition>, clocks: Vec<Clock>,
     tables: Vec<Table>, values: Vec<Field>, procedures: Vec<Procedure>,
-    actions: Vec<Action>, seats: Vec<Seat>,
+    actions: Vec<Action>, seats: Vec<Seat>, book_entries: Vec<BookEntry>, book_links: Vec<BookLink>,
 });
 record!(Owner {
     id: String,
@@ -65,6 +65,19 @@ record!(Field {
     id: String,
     owner: String,
     initial: TypedValue
+});
+record!(Fact {
+    id: String,
+    owner: String
+});
+record!(BookEntry {
+    chapter: String,
+    id: String
+});
+record!(BookLink {
+    procedure: String,
+    chapter: String,
+    entry: String
 });
 record!(Balance {
     id: String,
@@ -130,6 +143,12 @@ pub struct Procedure {
     #[serde(default)]
     pub automation_level: Automation,
     pub steps: Vec<Step>,
+    /// Paid when the procedure opens. Empty when the author set no cost.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub costs: Vec<Cost>,
+    /// When the procedure may be offered. Absent when it is always available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available: Option<Guard>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -153,6 +172,31 @@ pub enum TypedValue {
 pub enum Amount {
     Literal(i64),
     Read(String),
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Rel {
+    Eq,
+    Gt,
+    Lt,
+    Gte,
+    Lte,
+}
+/// A procedure is offered only while this holds.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Guard {
+    Compare {
+        op: Rel,
+        left: Amount,
+        right: Amount,
+    },
+    Fact {
+        fact: String,
+    },
+    After {
+        procedure: String,
+    },
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]

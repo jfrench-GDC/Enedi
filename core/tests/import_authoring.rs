@@ -1,3 +1,4 @@
+use enedi_core::compile;
 use enedi_core::migration::import_checks;
 use enedi_core::rehearsal::rehearse;
 use serde_json::{json, Value};
@@ -152,6 +153,137 @@ fn null_optional_lists_are_absent() {
             .len(),
         1
     );
+}
+
+fn linked_rules() -> Value {
+    let mut source = profile(json!({
+        "version": 1,
+        "revision": "1",
+        "resources": [{"id":"hope","label":"Hope","min":0,"max":6,"initial":2,"owner":"personal"}],
+        "tracks": [{"id":"clues","label":"Clues","min":0,"max":4,"initial":1}],
+        "facts": ["map"],
+        "presents": {"studio_book": {"search": {"chapter":"play","entry":"bell"}}},
+        "procedures": [
+            {
+                "id": "search",
+                "label": "Search",
+                "player_action": true,
+                "automation_level": "automated",
+                "actor": "self",
+                "cost": [{"resource":"hope","amount":1}],
+                "available": {"calc":"gte","of":[{"ref":"track.clues"},{"lit":1}]},
+                "steps": [{"op":"call","procedure":"assist","max_depth":4,"source":"search"}]
+            },
+            {
+                "id": "assist",
+                "label": "Assist",
+                "player_action": false,
+                "automation_level": "automated",
+                "steps": [{"op":"adjust","resource":"hope","amount":{"lit":1}}]
+            },
+            {
+                "id": "follow",
+                "label": "Follow",
+                "player_action": true,
+                "available": {"after":"search"},
+                "steps": [{"op":"adjust","resource":"hope","amount":{"lit":1}}]
+            },
+            {
+                "id": "recall",
+                "label": "Recall",
+                "player_action": true,
+                "available": {"fact":"map"},
+                "steps": [{"op":"adjust","resource":"hope","amount":{"lit":1}}]
+            }
+        ]
+    }));
+    source["book"] =
+        json!({"play": [{"id":"bell","kind":"rule","title":"Bell","text":"Sound it."}]});
+    source
+}
+
+#[test]
+fn costs_guards_helpers_and_book_links_survive_import_and_compile() {
+    let imported = import_checks(&linked_rules()).expect("import");
+    assert!(imported["outside_scope"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|key| key == "book"));
+    let rules = compile(&serde_json::from_value(imported["draft"].clone()).unwrap());
+    assert!(rules.diagnostics.is_empty(), "{:?}", rules.diagnostics);
+    let plan = rules.plan.expect("plan");
+    let procedures = plan["rules"]["procedures"].as_array().unwrap();
+    let search = procedures.iter().find(|row| row["id"] == "search").unwrap();
+    let assist = procedures.iter().find(|row| row["id"] == "assist").unwrap();
+    assert_eq!(search["costs"][0]["account"], "actor.resource.hope");
+    assert_eq!(search["costs"][0]["amount"]["literal"], 1);
+    assert_eq!(search["available"]["kind"], "compare");
+    assert_eq!(search["available"]["left"]["read"], "actor.track.clues");
+    assert_eq!(
+        search["steps"][0]["effect"]["procedure"],
+        "actor.procedure.assist"
+    );
+    assert_eq!(assist["access"], "helper");
+    assert_eq!(
+        procedures.iter().find(|row| row["id"] == "follow").unwrap()["available"]["procedure"],
+        "actor.procedure.search"
+    );
+    assert_eq!(
+        procedures.iter().find(|row| row["id"] == "recall").unwrap()["available"]["fact"],
+        "actor.fact.map"
+    );
+    assert_eq!(plan["rules"]["book_links"][0]["chapter"], "play");
+    assert_eq!(plan["rules"]["book_links"][0]["entry"], "bell");
+    assert_eq!(
+        plan["rules"]["book_links"][0]["procedure"],
+        "actor.procedure.search"
+    );
+    assert_eq!(plan["rules"]["book_entries"][0]["id"], "bell");
+    let actions = plan["rules"]["actions"].as_array().unwrap();
+    assert!(actions.iter().any(|row| row["id"] == "search"));
+    assert!(actions.iter().all(|row| row["id"] != "assist"));
+}
+
+#[test]
+fn broken_references_are_diagnostics_and_a_manual_helper_stays_external() {
+    for (pointer, replacement, code) in [
+        (
+            "/procedures/procedures/0/cost/0/resource",
+            json!("missing"),
+            "INVALID_REFERENCE",
+        ),
+        (
+            "/procedures/procedures/0/available/of/0/ref",
+            json!("track.missing"),
+            "INVALID_REFERENCE",
+        ),
+        (
+            "/procedures/procedures/0/steps/0/procedure",
+            json!("ghost"),
+            "INVALID_REFERENCE",
+        ),
+        (
+            "/procedures/procedures/3/available/fact",
+            json!("missing"),
+            "INVALID_REFERENCE",
+        ),
+        (
+            "/procedures/presents/studio_book/search/entry",
+            json!("nope"),
+            "INVALID_REFERENCE",
+        ),
+    ] {
+        let mut source = linked_rules();
+        *source.pointer_mut(pointer).unwrap() = replacement;
+        let err = import_checks(&source).unwrap_err();
+        assert!(err.contains(code), "{pointer} {err}");
+    }
+    let mut source = linked_rules();
+    source["procedures"]["procedures"][1]["automation_level"] = json!("manual");
+    let err = import_checks(&source).unwrap_err();
+    assert!(err.contains("EXTERNAL_DECISION"), "{err}");
+    assert!(!err.contains("cannot infer"), "{err}");
 }
 
 #[test]

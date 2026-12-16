@@ -1,8 +1,9 @@
 //! Import the procedure section only. Never overwrite an original profile.
 //!
 //! A written blank profile may contain numeric checks, named dice, player
-//! choices and conditional effects. Anything else is refused. The live runner
-//! is not modified and still rolls `sides`.
+//! choices, conditional effects, costs, availability guards, helper calls and
+//! Book links. Anything else is refused. The live runner is not modified and
+//! still rolls `sides`.
 use crate::{compile, model::*};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -153,71 +154,272 @@ fn balance(
     Ok(())
 }
 
+fn effect_one(step: &Value, at: &str, owned: &Owned) -> Result<Option<Effect>, String> {
+    let op = step["op"].as_str().unwrap_or("");
+    if op == "commit" {
+        keys(step, &["op"], at)?;
+        return Ok(None);
+    }
+    if op == "adjust" || op == "advance" {
+        let (field, kind) = if op == "adjust" {
+            ("resource", "resource")
+        } else {
+            ("track", "track")
+        };
+        keys(step, &["op", field, "amount"], at)?;
+        let id = ident(&step[field], &format!("{at}/{field}"))?;
+        let key = format!("actor.{kind}.{id}");
+        let known = if kind == "resource" {
+            owned.resources.contains_key(&key)
+        } else {
+            owned.tracks.contains_key(&key)
+        };
+        if !known {
+            return Err(format!("{at}/{field}: missing {kind} {id}"));
+        }
+        keys(&step["amount"], &["lit"], &format!("{at}/amount"))?;
+        return Ok(Some(Effect::Adjust {
+            account: key,
+            delta: Amount::Literal(whole(&step["amount"]["lit"], &format!("{at}/amount/lit"))?),
+        }));
+    }
+    if op == "condition" {
+        keys(step, &["op", "id", "target", "duration"], at)?;
+        if step["target"] != "self" {
+            return Err(format!("{at}/target: expected the acting character"));
+        }
+        keys(&step["duration"], &["turns"], &format!("{at}/duration"))?;
+        let turns = u32::try_from(whole(
+            &step["duration"]["turns"],
+            &format!("{at}/duration/turns"),
+        )?)
+        .map_err(|_| format!("{at}/duration/turns: expected a positive duration"))?;
+        if turns == 0 {
+            return Err(format!("{at}/duration/turns: expected a positive duration"));
+        }
+        let id = ident(&step["id"], &format!("{at}/id"))?;
+        let key = format!("actor.condition.{id}");
+        match owned.conditions.get(&key).copied() {
+            Some(declared) if declared == turns => {}
+            Some(_) => {
+                return Err(format!("{at}/duration/turns: does not match the condition"));
+            }
+            None => return Err(format!("{at}/id: missing condition {id}")),
+        }
+        return Ok(Some(Effect::Apply { condition: key }));
+    }
+    if op == "call" {
+        return helper_call(step, at).map(Some);
+    }
+    Err(format!("{at}: unsupported effect"))
+}
+
+fn helper_call(step: &Value, at: &str) -> Result<Effect, String> {
+    keys(
+        step,
+        &[
+            "op",
+            "procedure",
+            "inputs",
+            "max_depth",
+            "as",
+            "label",
+            "source",
+        ],
+        at,
+    )?;
+    if step
+        .get("inputs")
+        .is_some_and(|v| !(v.is_null() || v == &json!({})))
+    {
+        return Err(format!("{at}/inputs: a helper call has no inputs"));
+    }
+    if let Some(depth) = step.get("max_depth").filter(|v| !v.is_null()) {
+        let n = whole(depth, &format!("{at}/max_depth"))?;
+        if !(1..=32).contains(&n) {
+            return Err(format!("{at}/max_depth: expected a depth from 1 to 32"));
+        }
+    }
+    let id = ident(&step["procedure"], &format!("{at}/procedure"))?;
+    Ok(Effect::Call {
+        procedure: format!("actor.procedure.{id}"),
+    })
+}
+
 fn effects(rows: &Value, path: &str, owned: &Owned) -> Result<Vec<Effect>, String> {
     let rows = rows
         .as_array()
         .ok_or_else(|| format!("{path}: expected a list"))?;
     let mut out = Vec::new();
     for (i, step) in rows.iter().enumerate() {
-        let at = format!("{path}/{i}");
-        let op = step["op"].as_str().unwrap_or("");
-        if op == "commit" {
-            keys(step, &["op"], &at)?;
-            continue;
+        if let Some(effect) = effect_one(step, &format!("{path}/{i}"), owned)? {
+            out.push(effect);
         }
-        if op == "adjust" || op == "advance" {
-            let (field, kind) = if op == "adjust" {
-                ("resource", "resource")
-            } else {
-                ("track", "track")
-            };
-            keys(step, &["op", field, "amount"], &at)?;
-            let id = ident(&step[field], &format!("{at}/{field}"))?;
-            let key = format!("actor.{kind}.{id}");
-            let known = if kind == "resource" {
-                owned.resources.contains_key(&key)
-            } else {
-                owned.tracks.contains_key(&key)
-            };
-            if !known {
-                return Err(format!("{at}/{field}: missing {kind} {id}"));
-            }
-            keys(&step["amount"], &["lit"], &format!("{at}/amount"))?;
-            out.push(Effect::Adjust {
-                account: key,
-                delta: Amount::Literal(whole(&step["amount"]["lit"], &format!("{at}/amount/lit"))?),
-            });
-            continue;
-        }
-        if op == "condition" {
-            keys(step, &["op", "id", "target", "duration"], &at)?;
-            if step["target"] != "self" {
-                return Err(format!("{at}/target: expected the acting character"));
-            }
-            keys(&step["duration"], &["turns"], &format!("{at}/duration"))?;
-            let turns = u32::try_from(whole(
-                &step["duration"]["turns"],
-                &format!("{at}/duration/turns"),
-            )?)
-            .map_err(|_| format!("{at}/duration/turns: expected a positive duration"))?;
-            if turns == 0 {
-                return Err(format!("{at}/duration/turns: expected a positive duration"));
-            }
-            let id = ident(&step["id"], &format!("{at}/id"))?;
-            let key = format!("actor.condition.{id}");
-            match owned.conditions.get(&key).copied() {
-                Some(declared) if declared == turns => {}
-                Some(_) => {
-                    return Err(format!("{at}/duration/turns: does not match the condition"));
-                }
-                None => return Err(format!("{at}/id: missing condition {id}")),
-            }
-            out.push(Effect::Apply { condition: key });
-            continue;
-        }
-        return Err(format!("{at}: unsupported effect"));
     }
     Ok(out)
+}
+
+fn positive_cost(v: &Value, path: &str) -> Result<i64, String> {
+    let n = if v.is_object() {
+        keys(v, &["lit"], path)?;
+        whole(&v["lit"], &format!("{path}/lit"))?
+    } else {
+        whole(v, path)?
+    };
+    if n < 1 {
+        return Err(format!("{path}: a cost is a positive amount"));
+    }
+    Ok(n)
+}
+
+fn procedure_costs(row: &Value, at: &str) -> Result<Vec<Cost>, String> {
+    let Some(raw) = row.get("cost").filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let rows = raw
+        .as_array()
+        .ok_or_else(|| format!("{at}/cost: expected a list"))?;
+    let mut out = Vec::new();
+    for (i, cost) in rows.iter().enumerate() {
+        let path = format!("{at}/cost/{i}");
+        keys(cost, &["resource", "amount"], &path)?;
+        let id = ident(&cost["resource"], &format!("{path}/resource"))?;
+        let amount = positive_cost(&cost["amount"], &format!("{path}/amount"))?;
+        out.push(Cost {
+            account: format!("actor.resource.{id}"),
+            amount: Amount::Literal(amount),
+        });
+    }
+    Ok(out)
+}
+
+fn amount_of(v: &Value, path: &str) -> Result<Amount, String> {
+    if v.get("lit").is_some() {
+        keys(v, &["lit", "type"], path)?;
+        if v.get("type").is_some_and(|t| t != "number") {
+            return Err(format!("{path}/type: expected a number"));
+        }
+        return Ok(Amount::Literal(whole(&v["lit"], &format!("{path}/lit"))?));
+    }
+    if let Some(name) = v.get("ref").and_then(Value::as_str) {
+        keys(v, &["ref"], path)?;
+        let (kind, id) = name
+            .split_once('.')
+            .ok_or_else(|| format!("{path}/ref: expected a reference"))?;
+        if !atom(id) {
+            return Err(format!("{path}/ref: expected a short name"));
+        }
+        let key = match kind {
+            "resource" => format!("actor.resource.{id}"),
+            "track" => format!("actor.track.{id}"),
+            "value" => format!("settings.value.{id}"),
+            _ => return Err(format!("{path}/ref: unsupported condition")),
+        };
+        return Ok(Amount::Read(key));
+    }
+    Err(format!("{path}: unsupported condition"))
+}
+
+fn parse_guard(value: &Value, at: &str) -> Result<Guard, String> {
+    let path = format!("{at}/available");
+    if value.get("after").is_some() {
+        keys(value, &["after"], &path)?;
+        let id = ident(&value["after"], &format!("{path}/after"))?;
+        return Ok(Guard::After {
+            procedure: format!("actor.procedure.{id}"),
+        });
+    }
+    if value.get("fact").is_some() {
+        keys(value, &["fact"], &path)?;
+        let id = ident(&value["fact"], &format!("{path}/fact"))?;
+        return Ok(Guard::Fact {
+            fact: format!("actor.fact.{id}"),
+        });
+    }
+    if let Some(op) = value.get("calc").and_then(Value::as_str) {
+        keys(value, &["calc", "of"], &path)?;
+        let rel = match op {
+            "eq" => Rel::Eq,
+            "gt" => Rel::Gt,
+            "lt" => Rel::Lt,
+            "gte" => Rel::Gte,
+            "lte" => Rel::Lte,
+            _ => return Err(format!("{path}/calc: unsupported condition")),
+        };
+        let args = value["of"]
+            .as_array()
+            .filter(|args| args.len() == 2)
+            .ok_or_else(|| format!("{path}/of: expected two values"))?;
+        return Ok(Guard::Compare {
+            op: rel,
+            left: amount_of(&args[0], &format!("{path}/of/0"))?,
+            right: amount_of(&args[1], &format!("{path}/of/1"))?,
+        });
+    }
+    Err(format!("{path}: unsupported condition"))
+}
+
+fn automation_of(row: &Value, at: &str) -> Result<Automation, String> {
+    match row.get("automation_level") {
+        None | Some(Value::Null) => Ok(Automation::Automated),
+        Some(Value::String(level)) => match level.as_str() {
+            "automated" | "Automated" => Ok(Automation::Automated),
+            "assisted" | "Assisted" => Ok(Automation::Assisted),
+            "adjudicated" | "Adjudicated" => Ok(Automation::Adjudicated),
+            "manual" | "Manual" => Ok(Automation::Manual),
+            _ => Err(format!(
+                "{at}/automation_level: expected automated, assisted, adjudicated or manual"
+            )),
+        },
+        Some(_) => Err(format!(
+            "{at}/automation_level: expected automated, assisted, adjudicated or manual"
+        )),
+    }
+}
+
+fn import_book(source: &Value, presents: &Value, doc: &mut Ruleset) -> Result<(), String> {
+    keys(presents, &["studio_book"], "/procedures/presents")?;
+    let Some(links) = presents.get("studio_book").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let links = links
+        .as_object()
+        .ok_or_else(|| "/procedures/presents/studio_book: expected an object".to_string())?;
+    let book = source.get("book").filter(|v| v.is_object());
+    for (proc_id, link) in links {
+        let path = format!("/procedures/presents/studio_book/{proc_id}");
+        if !atom(proc_id) {
+            return Err(format!("{path}: expected a short name"));
+        }
+        keys(link, &["chapter", "entry"], &path)?;
+        let chapter = ident(&link["chapter"], &format!("{path}/chapter"))?;
+        let entry = ident(&link["entry"], &format!("{path}/entry"))?;
+        let present = book
+            .and_then(|rows| rows.get(chapter))
+            .and_then(Value::as_array)
+            .is_some_and(|rows| {
+                rows.iter()
+                    .any(|row| row.get("id").and_then(Value::as_str) == Some(entry))
+            });
+        if present
+            && !doc
+                .rules
+                .book_entries
+                .iter()
+                .any(|known| known.chapter == chapter && known.id == entry)
+        {
+            doc.rules.book_entries.push(BookEntry {
+                chapter: chapter.into(),
+                id: entry.into(),
+            });
+        }
+        doc.rules.book_links.push(BookLink {
+            procedure: format!("actor.procedure.{proc_id}"),
+            chapter: chapter.into(),
+            entry: entry.into(),
+        });
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -370,6 +572,9 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
             "steps",
             "player_action",
             "automation_level",
+            "actor",
+            "cost",
+            "available",
         ],
         at,
     )?;
@@ -380,13 +585,20 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
     {
         return Err(format!("{at}/inputs: expected only actor"));
     }
-    if row.get("player_action").is_some_and(|v| v != true)
-        || row
-            .get("automation_level")
-            .is_some_and(|v| v != "Automated")
-    {
-        return Err(format!("{at}: cannot infer an automated public entry"));
+    if row.get("actor").is_some_and(|actor| actor != "self") {
+        return Err(format!("{at}/actor: expected the acting character"));
     }
+    let public = match row.get("player_action") {
+        None | Some(Value::Null) => true,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => return Err(format!("{at}/player_action: expected true or false")),
+    };
+    let automation_level = automation_of(row, at)?;
+    let costs = procedure_costs(row, at)?;
+    let available = match row.get("available") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(parse_guard(value, at)?),
+    };
     let steps = row["steps"]
         .as_array()
         .filter(|s| !s.is_empty())
@@ -523,6 +735,12 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                 }
                 cursor += 1;
             }
+            "adjust" | "advance" | "condition" | "call" => {
+                let effect = effect_one(step, &path, owned)?
+                    .ok_or_else(|| format!("{path}: unsupported effect"))?;
+                pieces.push(Piece::Always(vec![effect]));
+                cursor += 1;
+            }
             _ => return Err(format!("{path}: unsupported operation")),
         }
     }
@@ -638,16 +856,24 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
     doc.rules.procedures.push(Procedure {
         owner: "actor".into(),
         id: id.into(),
-        access: Access::Player,
-        automation_level: Automation::Automated,
+        access: if public {
+            Access::Player
+        } else {
+            Access::Helper
+        },
+        automation_level,
         steps: typed,
+        costs,
+        available,
     });
-    doc.rules.actions.push(Action {
-        owner: "actor".into(),
-        id: id.into(),
-        procedure,
-        seat: "actor.seat.player".into(),
-    });
+    if public {
+        doc.rules.actions.push(Action {
+            owner: "actor".into(),
+            id: id.into(),
+            procedure,
+            seat: "actor.seat.player".into(),
+        });
+    }
     Ok(())
 }
 
@@ -673,6 +899,8 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
             "tracks",
             "conditions",
             "instruments",
+            "facts",
+            "presents",
         ],
         "/procedures",
     )?;
@@ -769,6 +997,30 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
             sources.insert(key, path);
         }
     }
+    if let Some(rows) = optional_rows(body, "facts")? {
+        for (i, row) in rows.iter().enumerate() {
+            let path = format!("/procedures/facts/{i}");
+            let id = if row.is_string() {
+                ident(row, &path)?
+            } else {
+                keys(row, &["id", "label"], &path)?;
+                ident(&row["id"], &format!("{path}/id"))?
+            };
+            if draft.rules.facts.iter().any(|fact| fact.id == id) {
+                return Err(format!("{path}: duplicate fact"));
+            }
+            draft.rules.facts.push(Fact {
+                owner: "actor".into(),
+                id: id.into(),
+            });
+            if let Some(label) = row.get("label").and_then(Value::as_str) {
+                draft
+                    .presentation
+                    .labels
+                    .insert(format!("actor.fact.{id}"), label.into());
+            }
+        }
+    }
     if let Some(rows) = optional_rows(body, "instruments")? {
         for (i, row) in rows.iter().enumerate() {
             let path = format!("/procedures/instruments/{i}");
@@ -812,6 +1064,9 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
             }
         }
         sources.insert(format!("actor.procedure.{id}"), path);
+    }
+    if let Some(presents) = body.get("presents").filter(|v| !v.is_null()) {
+        import_book(source, presents, &mut draft)?;
     }
     let result = compile(&draft);
     if !result.diagnostics.is_empty() {

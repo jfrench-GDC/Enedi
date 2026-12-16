@@ -62,11 +62,29 @@ impl Checks {
         }
     }
     fn amount(&mut self, src: &str, path: &str, a: &Amount) {
-        if let Amount::Read(k) = a {
-            if !self.numeric.contains(k) {
-                self.error(path, "NON_NUMERIC", k);
-            } else {
-                self.link(src, path, k, &["value", "field", "resource", "track"]);
+        let Amount::Read(k) = a else {
+            return;
+        };
+        let accepted = &["value", "field", "resource", "track"];
+        if !self.kinds.contains_key(k) {
+            self.link(src, path, k, accepted);
+            return;
+        }
+        if !self.numeric.contains(k) {
+            self.error(path, "NON_NUMERIC", k);
+            return;
+        }
+        self.link(src, path, k, accepted);
+    }
+    fn guard(&mut self, src: &str, path: &str, guard: &Guard) {
+        match guard {
+            Guard::Compare { left, right, .. } => {
+                self.amount(src, &format!("{path}/left"), left);
+                self.amount(src, &format!("{path}/right"), right);
+            }
+            Guard::Fact { fact } => self.link(src, &format!("{path}/fact"), fact, &["fact"]),
+            Guard::After { procedure } => {
+                self.link(src, &format!("{path}/procedure"), procedure, &["procedure"])
             }
         }
     }
@@ -154,6 +172,7 @@ pub fn compile(doc: &Ruleset) -> Report {
     }
     register!(
         fields => "field",
+        facts => "fact",
         values => "value",
         tracks => "track",
         resources => "resource",
@@ -293,6 +312,12 @@ pub fn compile(doc: &Ruleset) -> Report {
     each!(procedures, "procedure", |x, key, path| {
         if x.steps.is_empty() {
             c.error(path, "EMPTY_PROCEDURE", key)
+        }
+        for (k, cost) in x.costs.iter().enumerate() {
+            c.cost(key, &format!("{path}/costs/{k}"), cost);
+        }
+        if let Some(guard) = &x.available {
+            c.guard(key, &format!("{path}/available"), guard);
         }
         let mut names = BTreeSet::new();
         for (j, s) in x.steps.iter().enumerate() {
@@ -440,6 +465,39 @@ pub fn compile(doc: &Ruleset) -> Report {
                 c.error(&format!("{path}/bindings/{j}"), "INVALID_BINDING", k)
             }
         }
+    }
+    for (i, entry) in r.book_entries.iter().enumerate() {
+        let path = format!("/rules/book_entries/{i}");
+        if !atom(&entry.chapter) || !atom(&entry.id) {
+            c.error(
+                &format!("{path}/id"),
+                "INVALID_ID",
+                format!("{}.{}", entry.chapter, entry.id),
+            );
+            continue;
+        }
+        c.register(
+            format!("book.{}.{}", entry.chapter, entry.id),
+            "entry",
+            path,
+        );
+    }
+    for (i, link) in r.book_links.iter().enumerate() {
+        let path = format!("/rules/book_links/{i}");
+        // The procedure reads the entry. Its own reference is checked separately.
+        if c.kinds.get(&link.procedure) != Some(&"procedure") {
+            c.error(
+                &format!("{path}/procedure"),
+                "INVALID_REFERENCE",
+                format!("{} must refer to procedure", link.procedure),
+            );
+        }
+        c.link(
+            &link.procedure,
+            &format!("{path}/entry"),
+            &format!("book.{}.{}", link.chapter, link.entry),
+            &["entry"],
+        );
     }
     // Direct readers retain the first edge for the inspector. The closure also
     // includes consumers reached through a helper, clock, place or ability.
