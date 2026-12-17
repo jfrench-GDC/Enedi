@@ -15,7 +15,10 @@
 //! a person at a place the file does not name, a place nothing can reach, or a
 //! feature or person without the name the file already gives is refused, and
 //! nothing is imported. It does not fill a title, a ruleset, a kit row, or a
-//! character. A fact keeps the text and the people the file already names.
+//! character. Dialogue keeps the lines the file already wrote. A blank line is
+//! not authored, and a value that is not a line is not turned into one. The
+//! party sheet is not read, and a missing hit-point total is not filled. A fact
+//! keeps the text and the people the file already names.
 //! An objective keeps the name the file already gives. An item keeps the
 //! template id and does not gain an effect the file left out.
 //! PDF extraction and pack conversion stay outside this reader: they would
@@ -24,7 +27,7 @@
 use crate::compiler::Diagnostic;
 use crate::model::{Presentation, Rules, Version, AUTHORING_FORMAT};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
@@ -707,6 +710,7 @@ const PERSON_FIELDS: &[&str] = &[
     "relationships",
     "location",
     "portrait",
+    "lines",
 ];
 const PLACE_FIELDS: &[&str] = &["id", "name", "description", "exits", "features"];
 const FEATURE_FIELDS: &[&str] = &["id", "name", "text", "description", "words"];
@@ -766,6 +770,8 @@ struct ScenarioPerson {
     location: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     portrait: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    lines: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -928,6 +934,9 @@ fn scenario_shape(value: &mut Value) -> Option<Diagnostic> {
         ));
     }
     let object = value.as_object_mut().expect("mapping");
+    // The party is a character sheet. Skip it: do not read the rows and do not
+    // fill a hit-point total the file left out.
+    object.remove("party");
     if let Some(problem) = unsupported_key(object, SCENARIO_FIELDS, "") {
         return Some(problem);
     }
@@ -1285,6 +1294,54 @@ fn person_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
                 return Some(problem);
             }
         }
+        if let Some(problem) = dialogue_lines(person, &path) {
+            return Some(problem);
+        }
+    }
+    None
+}
+
+fn dialogue_lines(person: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
+    drop_if_null(person, "lines");
+    let lines = person.get_mut("lines")?;
+    let Some(map) = lines.as_object_mut() else {
+        return Some(diagnostic(
+            &format!("{path}/lines"),
+            "INVALID_PERSON",
+            "lines must be the lines this file already gives. This file was not imported.",
+        ));
+    };
+    let keys: Vec<String> = map.keys().cloned().collect();
+    let mut spoken = Map::new();
+    for key in keys {
+        let topic = key.trim();
+        if topic.is_empty() {
+            return Some(diagnostic(
+                &format!("{path}/lines"),
+                "MISSING_FIELD",
+                "each line needs the name this file already gives. This file was not imported.",
+            ));
+        }
+        if spoken.contains_key(topic) {
+            return Some(diagnostic(
+                &format!("{path}/lines/{topic}"),
+                "DUPLICATE_LINE",
+                format!(
+                    "duplicate line \"{topic}\". Keep the line this file already wrote. This file was not imported."
+                ),
+            ));
+        }
+        if let Some(Value::String(text)) = map.get(&key) {
+            let text = text.trim();
+            if !text.is_empty() {
+                spoken.insert(topic.to_string(), json!(text));
+            }
+        }
+    }
+    if spoken.is_empty() {
+        person.remove("lines");
+    } else {
+        *lines = Value::Object(spoken);
     }
     None
 }
@@ -2707,5 +2764,93 @@ mod tests {
             "DUPLICATE_ITEM"
         );
         assert_eq!(refused_duplicate["diagnostics"][0]["path"], "/items/1/id");
+    }
+
+    fn with_lines(mut source: Value) -> Value {
+        source["npcs"] = json!([{
+            "id": "halven",
+            "name": "Guard Halven",
+            "location": "bridge",
+            "lines": {
+                "ask": "Orders forbid passage past the bridge.",
+                "stay": "You tell him to go.",
+                "plea_fail": "  ",
+                "knife_dc": 12
+            }
+        }]);
+        source["party"] = json!([{
+            "id": "pc",
+            "name": "Vessa"
+        }]);
+        source
+    }
+
+    #[test]
+    fn dialogue_lines_round_trip_without_authoring_a_missing_line() {
+        let imported = parsed(&import_scenario(&with_lines(corridor()).to_string()));
+        assert_eq!(imported["ok"], true, "{imported}");
+        let document = &imported["document"];
+        let lines = &document["npcs"][0]["lines"];
+        assert_eq!(lines["ask"], "Orders forbid passage past the bridge.");
+        assert_eq!(lines["stay"], "You tell him to go.");
+        assert!(lines.get("plea_fail").is_none());
+        assert!(lines.get("knife_dc").is_none());
+        assert!(lines.get("knife_force").is_none());
+        assert_eq!(lines.as_object().unwrap().len(), 2);
+        assert!(document["npcs"][0].get("hp").is_none());
+        assert!(document.get("party").is_none());
+
+        let mut only_blank = corridor();
+        only_blank["npcs"] = json!([{
+            "id": "halven",
+            "name": "Guard Halven",
+            "lines": {"plea_fail": " "}
+        }]);
+        let kept = parsed(&import_scenario(&only_blank.to_string()));
+        assert_eq!(kept["ok"], true, "{kept}");
+        assert!(kept["document"]["npcs"][0].get("lines").is_none());
+
+        let exported = parsed(&export_scenario(&document.to_string(), "yaml"));
+        assert_eq!(
+            parsed(&import_scenario(exported["body"].as_str().unwrap()))["document"],
+            *document
+        );
+        let compiled = parsed(&crate::compile_json(&document.to_string()).unwrap());
+        assert_eq!(compiled["plan"], Value::Null);
+    }
+
+    #[test]
+    fn a_line_without_a_name_or_a_list_of_lines_is_not_imported() {
+        let mut missing_name = with_lines(corridor());
+        let lines = missing_name["npcs"][0]["lines"].as_object_mut().unwrap();
+        let ask = lines.remove("ask").unwrap();
+        lines.insert(" ".to_string(), ask);
+        let refused_name = parsed(&import_scenario(&missing_name.to_string()));
+        assert_eq!(refused_name["ok"], json!(false));
+        assert!(refused_name.get("document").is_none());
+        assert_eq!(refused_name["diagnostics"][0]["path"], "/npcs/0/lines");
+        assert_eq!(refused_name["diagnostics"][0]["code"], "MISSING_FIELD");
+
+        let mut listed = with_lines(corridor());
+        listed["npcs"][0]["lines"] = json!(["Orders forbid passage past the bridge."]);
+        let refused_list = parsed(&import_scenario(&listed.to_string()));
+        assert_eq!(refused_list["ok"], json!(false));
+        assert!(refused_list.get("document").is_none());
+        assert_eq!(refused_list["diagnostics"][0]["code"], "INVALID_PERSON");
+        assert_eq!(refused_list["diagnostics"][0]["path"], "/npcs/0/lines");
+
+        let mut duplicate = with_lines(corridor());
+        duplicate["npcs"][0]["lines"]["ask "] = json!("A second ask.");
+        let refused_duplicate = parsed(&import_scenario(&duplicate.to_string()));
+        assert_eq!(refused_duplicate["ok"], json!(false));
+        assert!(refused_duplicate.get("document").is_none());
+        assert_eq!(
+            refused_duplicate["diagnostics"][0]["code"],
+            "DUPLICATE_LINE"
+        );
+        assert_eq!(
+            refused_duplicate["diagnostics"][0]["path"],
+            "/npcs/0/lines/ask"
+        );
     }
 }

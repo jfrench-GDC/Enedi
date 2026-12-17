@@ -784,3 +784,78 @@ def test_an_item_without_a_name_or_an_unknown_place_is_not_imported():
     assert "document" not in refused_duplicate
     assert refused_duplicate["diagnostics"][0]["code"] == "DUPLICATE_ITEM"
     assert refused_duplicate["diagnostics"][0]["path"] == "/items/1/id"
+
+
+def with_lines(source):
+    document = json.loads(json.dumps(source))
+    document["npcs"] = [
+        {
+            "id": "halven",
+            "name": "Guard Halven",
+            "location": "bridge",
+            "lines": {
+                "ask": "Orders forbid passage past the bridge.",
+                "stay": "You tell him to go.",
+                "plea_fail": "  ",
+                "knife_dc": 12,
+            },
+        }
+    ]
+    document["party"] = [{"id": "pc", "name": "Vessa"}]
+    return document
+
+
+def test_dialogue_lines_round_trip_without_authoring_a_missing_line():
+    imported = scenario_report(json.dumps(with_lines(corridor())))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    lines = document["npcs"][0]["lines"]
+    assert lines["ask"] == "Orders forbid passage past the bridge."
+    assert lines["stay"] == "You tell him to go."
+    assert "plea_fail" not in lines
+    assert "knife_dc" not in lines
+    assert "knife_force" not in lines
+    assert len(lines) == 2
+    assert "hp" not in document["npcs"][0]
+    assert "party" not in document
+
+    only_blank = corridor()
+    only_blank["npcs"] = [
+        {"id": "halven", "name": "Guard Halven", "lines": {"plea_fail": " "}}
+    ]
+    kept = scenario_report(json.dumps(only_blank))
+    assert kept["ok"] is True, kept
+    assert "lines" not in kept["document"]["npcs"][0]
+
+    exported = json.loads(enedi_core.export_scenario(json.dumps(document), "yaml"))
+    assert exported["ok"] is True, exported
+    assert scenario_report(exported["body"])["document"] == document
+    compiled = compile_authoring(document)
+    assert compiled["plan"] is None
+
+
+def test_a_line_without_a_name_or_a_list_of_lines_is_not_imported():
+    missing_name = with_lines(corridor())
+    ask = missing_name["npcs"][0]["lines"].pop("ask")
+    missing_name["npcs"][0]["lines"][" "] = ask
+    refused_name = scenario_report(json.dumps(missing_name))
+    assert refused_name["ok"] is False
+    assert "document" not in refused_name
+    assert refused_name["diagnostics"][0]["path"] == "/npcs/0/lines"
+    assert refused_name["diagnostics"][0]["code"] == "MISSING_FIELD"
+
+    listed = with_lines(corridor())
+    listed["npcs"][0]["lines"] = ["Orders forbid passage past the bridge."]
+    refused_list = scenario_report(json.dumps(listed))
+    assert refused_list["ok"] is False
+    assert "document" not in refused_list
+    assert refused_list["diagnostics"][0]["code"] == "INVALID_PERSON"
+    assert refused_list["diagnostics"][0]["path"] == "/npcs/0/lines"
+
+    duplicate = with_lines(corridor())
+    duplicate["npcs"][0]["lines"]["ask "] = "A second ask."
+    refused_duplicate = scenario_report(json.dumps(duplicate))
+    assert refused_duplicate["ok"] is False
+    assert "document" not in refused_duplicate
+    assert refused_duplicate["diagnostics"][0]["code"] == "DUPLICATE_LINE"
+    assert refused_duplicate["diagnostics"][0]["path"] == "/npcs/0/lines/ask"
