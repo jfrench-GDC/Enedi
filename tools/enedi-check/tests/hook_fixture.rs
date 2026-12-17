@@ -1238,6 +1238,43 @@ fn migration_and_design_trailers_do_not_cross_categories() {
 }
 
 #[test]
+fn rewritten_feature_push_fetches_the_old_tip_without_moving_main() {
+    let origin = scratch();
+    init_repo(&origin);
+    let main = sha(&origin, "HEAD");
+    assert!(git(&origin, &["checkout", "-b", "feature"])
+        .status
+        .success());
+    fs::write(origin.join("old.txt"), "old feature tip\n").unwrap();
+    assert!(git(&origin, &["add", "old.txt"]).status.success());
+    commit_staged(&origin, "Record the original feature tip.", None);
+    let before = sha(&origin, "HEAD");
+    assert!(git(&origin, &["reset", "--hard", "main"]).status.success());
+    let dir = scratch();
+    init_repo(&dir);
+    assert!(
+        git(&dir, &["remote", "add", "origin", origin.to_str().unwrap()])
+            .status
+            .success()
+    );
+    assert!(!git(&dir, &["cat-file", "-e", &before]).status.success());
+    let script = Command::new("sh")
+        .arg(source_root().join("tools/enedi-check/ci-base.sh"))
+        .current_dir(&dir)
+        .env("GITHUB_EVENT_NAME", "push")
+        .env("GITHUB_REF", "refs/heads/feature")
+        .env("ENEDI_CI_DEFAULT_BRANCH", "main")
+        .env("ENEDI_CI_BEFORE", &before)
+        .output()
+        .unwrap();
+    assert!(script.status.success(), "{}", output_text(&script));
+    assert!(git(&dir, &["cat-file", "-e", &before]).status.success());
+    assert_eq!(sha(&dir, "refs/remotes/origin/main"), main);
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&origin);
+}
+
+#[test]
 fn ci_checks_the_pull_request_head_and_the_commits_a_push_added() {
     let workflow = fs::read_to_string(source_root().join(".github/workflows/quality.yml")).unwrap();
     assert!(workflow.contains("tools/enedi-check/ci-base.sh"));
