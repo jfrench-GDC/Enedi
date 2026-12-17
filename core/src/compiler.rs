@@ -19,6 +19,10 @@ pub struct Report {
     pub actions: BTreeMap<String, Vec<String>>,
     pub digest: Option<String>,
     pub plan: Option<Value>,
+    /// Procedure document the installed host can publish. Absent when a step
+    /// cannot be played there. It is not part of the ruleset digest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<Value>,
 }
 #[derive(Default)]
 struct Checks {
@@ -657,6 +661,9 @@ pub fn compile(doc: &Ruleset) -> Report {
             Sha256::digest(serde_json::to_vec(&plan).unwrap())
         ));
         c.report.plan = Some(plan);
+        if let Some(host) = crate::document::lower_host(doc) {
+            c.report.host = Some(host);
+        }
     } else {
         c.report.actions.clear()
     }

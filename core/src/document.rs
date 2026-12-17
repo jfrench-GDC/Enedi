@@ -1331,7 +1331,11 @@ fn push_resource(
     Ok(())
 }
 
-fn lower_host(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
+pub(crate) fn lower_host(ruleset: &Ruleset) -> Option<Value> {
+    host_document(ruleset).ok()
+}
+
+fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
     let rules = &ruleset.rules;
     if rules.procedures.is_empty() {
         return Err(vec![fault(
@@ -1463,12 +1467,23 @@ fn lower_host(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
 /// format is refused before a plan is published. `migration::import_checks`
 /// is not called.
 pub fn host_plan(source: &Value) -> Value {
-    if let Some(report) = crate::unknown_format(source) {
+    let format_message = match source.get("format") {
+        Some(value) if value.as_str() == Some(AUTHORING_FORMAT) => None,
+        None => Some(format!("missing format; expected {AUTHORING_FORMAT}")),
+        Some(found) => Some(format!(
+            "unknown format {found}; expected {AUTHORING_FORMAT}"
+        )),
+    };
+    if let Some(message) = format_message {
         return json!({
             "ok": false,
             "plan": Value::Null,
             "ruleset": Value::Null,
-            "diagnostics": report.diagnostics,
+            "diagnostics": [{
+                "path": "/format",
+                "code": "UNKNOWN_FORMAT",
+                "message": message,
+            }],
         });
     }
     let ruleset: Ruleset = match serde_json::from_value(source.clone()) {
@@ -1495,7 +1510,7 @@ pub fn host_plan(source: &Value) -> Value {
             "diagnostics": report.diagnostics,
         });
     }
-    match lower_host(&ruleset) {
+    match host_document(&ruleset) {
         Ok(plan) => json!({
             "ok": true,
             "diagnostics": [],

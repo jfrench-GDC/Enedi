@@ -49,7 +49,7 @@ pub fn schema() -> Value {
 
 /// Missing or non-`authoring_v2` format is a compile diagnostic. Other parse
 /// failures stay serde errors. The diagnostic object is `{path, code, message}`.
-pub(crate) fn unknown_format(value: &Value) -> Option<Report> {
+fn unknown_format(value: &Value) -> Option<Report> {
     if value.get("format").and_then(Value::as_str) == Some(AUTHORING_FORMAT) {
         return None;
     }
@@ -107,11 +107,6 @@ mod python {
     fn compile_bundle(source: &str) -> PyResult<String> {
         let value: Value = decode(source)?;
         Ok(document::compile_bundle(&value).to_string())
-    }
-    #[pyfunction]
-    fn host_plan(source: &str) -> PyResult<String> {
-        let value: Value = decode(source)?;
-        Ok(document::host_plan(&value).to_string())
     }
     #[pyfunction]
     fn margin(total: i64, against: i64) -> PyResult<i64> {
@@ -195,7 +190,6 @@ mod python {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(compile_bundle, m)?)?;
-        m.add_function(wrap_pyfunction!(host_plan, m)?)?;
         m.add_function(wrap_pyfunction!(margin, m)?)?;
         m.add_function(wrap_pyfunction!(succeeds, m)?)?;
         m.add_function(wrap_pyfunction!(can_afford, m)?)?;

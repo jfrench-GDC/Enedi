@@ -89,14 +89,17 @@ def compile_bundle(document: dict) -> dict:
 def host_plan(document: dict) -> dict:
     """Lower a saved ``authoring_v2`` document to the plan the host installs.
 
-    The procedure-only importer is not this path. A missing or unknown format
-    is the same ``UNKNOWN_FORMAT`` diagnostic as ``compile_authoring``.
+    The Rust compiler report carries that plan. The procedure-only importer is
+    not this path. A missing or unknown format is the same ``UNKNOWN_FORMAT``
+    diagnostic as ``compile_authoring``.
     """
-    try:
-        from enedi_core import host_plan as lower
-    except ImportError as exc:
-        raise ProcedureError("COMPILER_UNAVAILABLE: install the Rust authoring module") from exc
-    return _call(lower, json.dumps(document, allow_nan=False))
+    report = compile_authoring(document)
+    diagnostics = list(report.get("diagnostics") or [])
+    ruleset = report.get("plan")
+    plan = report.get("host")
+    if diagnostics or not isinstance(plan, dict):
+        return {"ok": False, "plan": None, "ruleset": ruleset, "diagnostics": diagnostics}
+    return {"ok": True, "diagnostics": [], "ruleset": ruleset, "plan": plan}
 
 
 def import_checks(profile: dict) -> dict:
