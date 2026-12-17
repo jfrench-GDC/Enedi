@@ -807,6 +807,7 @@ Hit: 4 (1d4 + 2) piercing damage.
 
     def test_redistributable_pdf_body_completeness(self):
         pdf_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, pdf_dir, ignore_errors=True)
         pdf = pdf_dir / "lantern-ferry.pdf"
         write_redistributable_adventure_pdf(pdf)
         text = pi.extract_pdf_text(pdf)
@@ -833,7 +834,9 @@ Hit: 4 (1d4 + 2) piercing damage.
         self.assertGreaterEqual(len(harvest["objectives"]), 1, harvest["objectives"])
         # Full scan should validate and extract handout/map images.
         stage_root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, stage_root, ignore_errors=True)
         scenarios = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, scenarios, ignore_errors=True)
         try:
             with mock.patch.object(pi, "staging_root", lambda: stage_root):
                 result = pi.scan_pack(
