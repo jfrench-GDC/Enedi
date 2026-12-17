@@ -1159,11 +1159,364 @@ pub fn compile_bundle(source: &Value) -> Value {
     })
 }
 
+fn automation_name(level: Automation) -> &'static str {
+    match level {
+        Automation::Manual => "manual",
+        Automation::Assisted => "assisted",
+        Automation::Adjudicated => "adjudicated",
+        Automation::Automated => "automated",
+    }
+}
+
+fn qualified(owner: &str, id: &str) -> String {
+    format!("{owner}.{id}")
+}
+
+/// `owner.kind.local` becomes the host id `owner.local`. The kind says whether
+/// the host step spends a resource or advances a track.
+fn hosted_balance(account: &str) -> Option<(&'static str, String)> {
+    let mut parts = account.split('.');
+    let owner = parts.next().filter(|text| !text.is_empty())?;
+    let kind = parts.next()?;
+    let id = parts.next().filter(|text| !text.is_empty())?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let kind = match kind {
+        "resource" => "resource",
+        "track" => "track",
+        _ => return None,
+    };
+    Some((kind, qualified(owner, id)))
+}
+
+fn procedure_label(ruleset: &Ruleset, procedure: &Procedure) -> String {
+    let key = format!("{}.procedure.{}", procedure.owner, procedure.id);
+    ruleset
+        .presentation
+        .labels
+        .get(&key)
+        .filter(|label| !label.is_empty())
+        .cloned()
+        .unwrap_or_else(|| procedure.id.clone())
+}
+
+fn lower_effect(path: &str, effect: &Effect) -> Result<Value, Fault> {
+    match effect {
+        Effect::Adjust { account, delta } => {
+            let Amount::Literal(amount) = delta else {
+                return Err(fault(
+                    path,
+                    "NOT_EXECUTABLE",
+                    "a host adjustment reads a stored amount",
+                ));
+            };
+            let Some((kind, id)) = hosted_balance(account) else {
+                return Err(fault(
+                    path,
+                    "NOT_EXECUTABLE",
+                    format!("unknown account {account}"),
+                ));
+            };
+            if kind == "track" {
+                Ok(json!({"op": "advance", "track": id, "amount": {"lit": amount}}))
+            } else {
+                Ok(json!({"op": "adjust", "resource": id, "amount": {"lit": amount}}))
+            }
+        }
+        _ => Err(fault(
+            path,
+            "NOT_EXECUTABLE",
+            "this effect is not on the host plan",
+        )),
+    }
+}
+
+fn lower_step(procedure: &Procedure, index: usize, step: &Step) -> Result<Value, Fault> {
+    let path = format!("/rules/procedures/{}/steps/{index}", procedure.id);
+    match step {
+        Step::Effect { effect } => lower_effect(&path, effect),
+        _ => Err(fault(
+            &path,
+            "NOT_EXECUTABLE",
+            "this step is not on the host plan",
+        )),
+    }
+}
+
+fn lower_cost(procedure: &Procedure, index: usize, cost: &Cost) -> Result<Value, Fault> {
+    let path = format!("/rules/procedures/{}/costs/{index}", procedure.id);
+    let Amount::Literal(amount) = cost.amount else {
+        return Err(fault(
+            &path,
+            "NOT_EXECUTABLE",
+            "a host cost reads a stored amount",
+        ));
+    };
+    if amount < 1 {
+        return Err(fault(
+            &path,
+            "NOT_EXECUTABLE",
+            "a cost is a positive amount",
+        ));
+    }
+    let Some((kind, id)) = hosted_balance(&cost.account) else {
+        return Err(fault(
+            &path,
+            "NOT_EXECUTABLE",
+            format!("unknown account {}", cost.account),
+        ));
+    };
+    if kind != "resource" {
+        return Err(fault(
+            &path,
+            "NOT_EXECUTABLE",
+            "a host cost spends a resource",
+        ));
+    }
+    Ok(json!({"resource": id, "amount": amount}))
+}
+
+fn lower_procedure(ruleset: &Ruleset, procedure: &Procedure) -> Result<Value, Fault> {
+    let mut steps = Vec::new();
+    for (index, step) in procedure.steps.iter().enumerate() {
+        steps.push(lower_step(procedure, index, step)?);
+    }
+    let mut costs = Vec::new();
+    for (index, cost) in procedure.costs.iter().enumerate() {
+        costs.push(lower_cost(procedure, index, cost)?);
+    }
+    let mut row = json!({
+        "id": procedure.id,
+        "label": procedure_label(ruleset, procedure),
+        "player_action": matches!(procedure.access, Access::Player),
+        "automation_level": automation_name(procedure.automation_level),
+        "steps": steps,
+    });
+    if !costs.is_empty() {
+        row["cost"] = Value::Array(costs);
+    }
+    Ok(row)
+}
+
+fn push_resource(
+    resources: &mut Vec<Value>,
+    seen: &mut BTreeMap<String, i64>,
+    balance: (&str, &str, i64, i64, i64),
+    path: &str,
+) -> Result<(), Fault> {
+    let (owner, id, initial, min, max) = balance;
+    let ident = qualified(owner, id);
+    let min = min.min(initial);
+    let max = max.max(initial);
+    if let Some(previous) = seen.get(&ident) {
+        if *previous != initial {
+            return Err(fault(
+                path,
+                "DUPLICATE_ID",
+                format!("{ident} already starts at {previous}"),
+            ));
+        }
+        return Ok(());
+    }
+    seen.insert(ident.clone(), initial);
+    resources.push(json!({
+        "id": ident,
+        "label": ident,
+        "min": min,
+        "max": max,
+        "initial": initial,
+        "owner": "shared",
+    }));
+    Ok(())
+}
+
+fn lower_host(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
+    let rules = &ruleset.rules;
+    if rules.procedures.is_empty() {
+        return Err(vec![fault(
+            "/rules/procedures",
+            "INVALID",
+            "a ruleset needs a procedure",
+        )]);
+    }
+    let mut seen_procedures = BTreeSet::new();
+    for procedure in &rules.procedures {
+        if !seen_procedures.insert(procedure.id.as_str()) {
+            return Err(vec![fault(
+                &format!("/rules/procedures/{}", procedure.id),
+                "DUPLICATE_ID",
+                format!("procedure {} is already on the host plan", procedure.id),
+            )]);
+        }
+    }
+    let mut resources = Vec::new();
+    let mut seen = BTreeMap::new();
+    let mut faults = Vec::new();
+    for balance in &rules.resources {
+        if let Err(error) = push_resource(
+            &mut resources,
+            &mut seen,
+            (
+                &balance.owner,
+                &balance.id,
+                balance.initial,
+                balance.min,
+                balance.max,
+            ),
+            &format!("/rules/resources/{}.{}", balance.owner, balance.id),
+        ) {
+            faults.push(error);
+        }
+    }
+    for field in &rules.fields {
+        let TypedValue::Number(initial) = field.initial else {
+            faults.push(fault(
+                &format!("/rules/fields/{}.{}", field.owner, field.id),
+                "NOT_EXECUTABLE",
+                "a host resource starts from a number",
+            ));
+            continue;
+        };
+        if let Err(error) = push_resource(
+            &mut resources,
+            &mut seen,
+            (
+                &field.owner,
+                &field.id,
+                initial,
+                initial.min(0),
+                initial.max(0),
+            ),
+            &format!("/rules/fields/{}.{}", field.owner, field.id),
+        ) {
+            faults.push(error);
+        }
+    }
+    let mut tracks = Vec::new();
+    let mut seen_tracks = BTreeSet::new();
+    for track in &rules.tracks {
+        let ident = qualified(&track.owner, &track.id);
+        if !seen_tracks.insert(ident.clone()) {
+            faults.push(fault(
+                &format!("/rules/tracks/{ident}"),
+                "DUPLICATE_ID",
+                format!("{ident} is already on the host plan"),
+            ));
+            continue;
+        }
+        tracks.push(json!({
+            "id": ident,
+            "label": ident,
+            "min": track.min.min(track.initial),
+            "max": track.max.max(track.initial),
+            "initial": track.initial,
+        }));
+    }
+    let mut values = Vec::new();
+    for field in &rules.values {
+        let TypedValue::Number(initial) = field.initial else {
+            faults.push(fault(
+                &format!("/rules/values/{}.{}", field.owner, field.id),
+                "NOT_EXECUTABLE",
+                "a host value starts from a number",
+            ));
+            continue;
+        };
+        values.push(json!({
+            "id": qualified(&field.owner, &field.id),
+            "type": "number",
+            "initial": initial,
+        }));
+    }
+    let mut procedures = Vec::new();
+    for procedure in &rules.procedures {
+        match lower_procedure(ruleset, procedure) {
+            Ok(row) => procedures.push(row),
+            Err(error) => faults.push(error),
+        }
+    }
+    if !faults.is_empty() {
+        return Err(faults);
+    }
+    Ok(json!({
+        "version": 1,
+        "revision": "authoring",
+        "resources": resources,
+        "tracks": tracks,
+        "values": values,
+        "procedures": procedures,
+        "presents": {
+            "format": AUTHORING_FORMAT,
+            "owners": rules.owners,
+            "actions": rules.actions,
+            "seats": rules.seats,
+            "book_entries": rules.book_entries,
+            "book_links": rules.book_links,
+        },
+    }))
+}
+
+/// The plan the installed host stores and plays.
+///
+/// Identities stay qualified by their authoring owner. A missing or unknown
+/// format is refused before a plan is published. `migration::import_checks`
+/// is not called.
+pub fn host_plan(source: &Value) -> Value {
+    if let Some(report) = crate::unknown_format(source) {
+        return json!({
+            "ok": false,
+            "plan": Value::Null,
+            "ruleset": Value::Null,
+            "diagnostics": report.diagnostics,
+        });
+    }
+    let ruleset: Ruleset = match serde_json::from_value(source.clone()) {
+        Ok(ruleset) => ruleset,
+        Err(error) => {
+            return json!({
+                "ok": false,
+                "plan": Value::Null,
+                "ruleset": Value::Null,
+                "diagnostics": [{
+                    "path": "",
+                    "code": "INVALID",
+                    "message": error.to_string(),
+                }],
+            });
+        }
+    };
+    let report = compile(&ruleset);
+    if !report.diagnostics.is_empty() {
+        return json!({
+            "ok": false,
+            "plan": Value::Null,
+            "ruleset": Value::Null,
+            "diagnostics": report.diagnostics,
+        });
+    }
+    match lower_host(&ruleset) {
+        Ok(plan) => json!({
+            "ok": true,
+            "diagnostics": [],
+            "ruleset": report.plan,
+            "plan": plan,
+        }),
+        Err(errors) => json!({
+            "ok": false,
+            "plan": Value::Null,
+            "ruleset": report.plan,
+            "diagnostics": errors,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::Ruleset;
     use crate::rehearsal::rehearse;
+    use std::collections::BTreeMap;
 
     fn bundle(source: Value) -> Value {
         compile_bundle(&source)
@@ -1441,6 +1794,117 @@ mod tests {
                 .iter()
                 .any(|message| message.contains("lists the controls")),
             "{messages:?}"
+        );
+    }
+
+    fn lamp_book() -> Value {
+        json!({
+            "id": "lamp",
+            "name": "Lamp",
+            "family": "blank",
+            "sheet": "written",
+            "characters": [{"id": "ada", "name": "Ada", "nerve": 2}],
+            "kit": {"items": {"lamp": {
+                "id": "lamp", "name": "Lamp", "light": 2,
+                "plays": [{
+                    "name": "Shine",
+                    "cost": {"resource": "light", "amount": 1},
+                    "effect": {
+                        "operation": "move", "target": "ally",
+                        "amount": 1, "parameters": {}
+                    }
+                }]
+            }}},
+            "world": {"climates": {"fog": {"label": "Fog", "severity": 1}}},
+            "rules": {"target": 11},
+            "procedures": {
+                "version": 1,
+                "revision": "compare",
+                "resources": [{
+                    "id": "light", "label": "Light", "min": 0, "max": 6,
+                    "initial": 1, "owner": "personal"
+                }],
+                "procedures": [{
+                    "id": "search", "label": "Search", "player_action": true,
+                    "steps": [{"op": "adjust", "resource": "light", "amount": {"lit": -1}}]
+                }]
+            },
+            "layout": {
+                "player": {"play": ["actions"]},
+                "gm": {"scene": ["actions"]}
+            },
+            "book": {"advice": [{"id": "bell", "rule": "search", "text": "Sound it."}]}
+        })
+    }
+
+    #[test]
+    fn a_saved_document_keeps_identities_on_the_host_plan() {
+        let bundle = compile_bundle(&lamp_book());
+        assert_eq!(bundle["ok"], json!(true), "{}", bundle["diagnostics"]);
+        let saved = bundle["draft"].clone();
+        let lowered = host_plan(&saved);
+        assert_eq!(lowered["ok"], json!(true), "{}", lowered["diagnostics"]);
+        assert_eq!(lowered["ruleset"]["rules"], saved["rules"]);
+        let rules = &saved["rules"];
+        let plan = &lowered["plan"];
+        let presents = &plan["presents"];
+        assert_eq!(presents["owners"], rules["owners"]);
+        assert_eq!(presents["actions"], rules["actions"]);
+        assert_eq!(presents["seats"], rules["seats"]);
+        assert_eq!(presents["book_links"], rules["book_links"]);
+        let hosted: BTreeMap<String, i64> = plan["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["id"].as_str().unwrap().to_string(),
+                    row["initial"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(hosted["ada.nerve"], 2);
+        assert_eq!(hosted["lamp.light"], 2);
+        assert_eq!(hosted["fog.severity"], 1);
+        assert_eq!(hosted["actor.light"], 1);
+        let procedures: Vec<&str> = plan["procedures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(procedures, vec!["search", "lamp-shine"]);
+        assert_eq!(plan["values"][0]["id"], "settings.target");
+        assert_eq!(plan["values"][0]["initial"], 11);
+        let imported = migration::import_checks(&lamp_book()).expect("procedure importer");
+        assert_eq!(imported["scope"], "procedures_only");
+        assert!(imported["draft"]["rules"]["fields"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(imported["draft"]["rules"]["book_links"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn an_unknown_format_is_refused_before_a_host_plan() {
+        let mut saved = compile_bundle(&lamp_book())["draft"].clone();
+        saved["format"] = json!("authoring_v1");
+        let refused = host_plan(&saved);
+        assert_eq!(refused["ok"], json!(false));
+        assert!(refused["plan"].is_null());
+        assert_eq!(refused["diagnostics"][0]["code"], "UNKNOWN_FORMAT");
+        assert_eq!(
+            refused["diagnostics"][0]["message"],
+            "unknown format \"authoring_v1\"; expected authoring_v2"
+        );
+        saved.as_object_mut().unwrap().remove("format");
+        let missing = host_plan(&saved);
+        assert_eq!(
+            missing["diagnostics"][0]["message"],
+            "missing format; expected authoring_v2"
         );
     }
 }

@@ -86,6 +86,19 @@ def compile_bundle(document: dict) -> dict:
     return _call(compile_json, json.dumps(document, allow_nan=False))
 
 
+def host_plan(document: dict) -> dict:
+    """Lower a saved ``authoring_v2`` document to the plan the host installs.
+
+    The procedure-only importer is not this path. A missing or unknown format
+    is the same ``UNKNOWN_FORMAT`` diagnostic as ``compile_authoring``.
+    """
+    try:
+        from enedi_core import host_plan as lower
+    except ImportError as exc:
+        raise ProcedureError("COMPILER_UNAVAILABLE: install the Rust authoring module") from exc
+    return _call(lower, json.dumps(document, allow_nan=False))
+
+
 def import_checks(profile: dict) -> dict:
     """Return a reversible, procedure-only draft without changing the saved profile."""
     try:
