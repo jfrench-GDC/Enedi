@@ -8,7 +8,7 @@ alwaysApply: true
 Preserve the original product requirement. You may improve the implementation. You may not silently shrink the acceptance criteria to match what you built. Completion requires observable evidence of the intended user outcome.
 
 - The engine decides gameplay. Narration does not own state. A refused action leaves state unchanged.
-- Rust owns migrated gameplay semantics. Python hosts persistence, transport, and legacy execution. Studio consumes engine results.
+- Follow `docs/plan.md` M0–M8. Move all first-party implementation to Rust, including gameplay, storage, hosting, services, browser behaviour and tools. Python is transitional. Preserve old campaigns and verify each replacement before removal.
 - Creators finish supported work in Studio, without JSON, internal ids, or hand-written expressions.
 - Human authorship stays with the creator. The product does not write their narrative, dialogue, mechanics, or character sheets.
 - Authored rules govern outcomes. AI stays inside the author's rules, knowledge, constraints, and direction.

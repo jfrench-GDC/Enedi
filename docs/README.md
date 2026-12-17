@@ -1,4 +1,4 @@
-# DungeonMaster docs
+# Enedi docs
 
 Index of concept, decisions, experiments, and platform design notes.
 
@@ -15,6 +15,7 @@ The founding statement and creative principles are the opening of `../README.md`
 
 | Doc | What it is |
 | --- | --- |
+| [plan.md](./plan.md) | Full Rust platform destination, milestones M0–M8 and the product backlog |
 | [concept.md](./concept.md) | Earlier concept notes. Where they conflict with the README, the README wins |
 | [experiment-a.md](./experiment-a.md) | Experiment A — listening / adaptation gate |
 | [decision-log.md](./decision-log.md) | Accepted, deferred, and reframed decisions |

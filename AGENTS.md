@@ -40,8 +40,10 @@ A feature is done when the user can find it, configure it, save it, have the eng
 
 ## Ownership
 
-- Rust (`core/`) owns executable gameplay semantics for migrated systems. New campaigns pin `executor: rust`. `apply_command` is the supported mutation path.
-- Python (`engine/`) hosts persistence, transport, integration, and legacy execution for saves still pinned to Python. It does not decide a Rust-pinned action.
+Follow [the full Rust platform plan](docs/plan.md). All first-party implementation, including the host, storage, services, application logic and tools, is moving to Rust. Use Rust for new implementation. Limit changes in legacy languages to compatibility, tests and migration work. Keep current behaviour until the replacement passes its gates.
+
+- Rust (`core/`) owns executable gameplay semantics for migrated systems. New supported procedure campaigns pin `executor: rust`. `apply_command` is the supported mutation path.
+- During migration Python (`engine/`) hosts persistence, transport, integration, and legacy execution for saves still pinned to Python. It does not decide a Rust-pinned action.
 - Studio consumes authoritative engine results. Rehearsal and live play must produce the same mechanical outcome for a migrated mechanic.
 - A refused action leaves gameplay state unchanged.
 - Every executable field has an identifiable runtime consumer. Every supported mechanic has a structured authoring route.
@@ -60,7 +62,7 @@ Shared patterns and the token generator live in `design/system/`. Read that cata
 - Golden tapes: `python engine/tools/record_procedure_tapes.py --check` and `--executor rust`
 - Engine and Studio tests: see `core/README.md` and `.github/workflows/`
 - Native screenshots: ignored `shoot_*` tests in `studio/src/main.rs` (see `design/baselines/README.md`)
-- Acceptance register: `python -m tools.quality.acceptance`. It compares locks with `origin/main` and runs every evidence test. P1A-12 stays partial until behaviour, a negative control, and save/reload exist.
+- Acceptance register: `python -m tools.quality.acceptance`. It compares locks with `origin/main` and runs evidence for requirements marked complete. P1A-12 stays partial until behaviour, a negative control, and save/reload exist.
 - Contrast: `python -m tools.quality.contrast`
 - Screenshot diff: `python -m tools.quality.visual_diff before.png after.png`
 - Browser journeys and axe: `e2e/`. The Quality workflow runs them.

@@ -1,14 +1,14 @@
 # Engine host
 
-Python hosts persistence, the table server, integration, and legacy execution. It is not a second authority for a campaign pinned to Rust.
+During the transition in [the full Rust roadmap](../docs/plan.md), Python hosts persistence, the table server, integration, and legacy execution. It is not a second authority for a campaign pinned to Rust.
 
 Read `docs/ownership.md` before moving a decision across the boundary. A row stays until its regression passes with the Python caller deleted and no campaign still pins `executor: python`.
 
 ## Rules that bind this tree
 
 - The engine validates and records mutations. A rejected action leaves the campaign unchanged (`engine/README.md`).
-- New campaigns pin Rust. Played progress with no pin stays on Python. Do not silently re-pin an old save.
-- `StateStore` remains the host. Rust does not own campaign persistence.
+- New supported procedure campaigns pin Rust. Played progress with no pin stays on Python. Do not silently re-pin an old save.
+- Today `StateStore` persists campaigns. M3 moves that responsibility to Rust. Keep one writer and prove transactional recovery and save compatibility before switching.
 - Player and GM desks attach a command id before the request. The same id is idempotent. A missing id is a separate submission.
 - Dice faces are supplied by the host when Rust returns `waiting_roll`.
 - Catalog rulesets (`book.built_in`) and scenarios (`scenario.built_in`) are read-only. Edits go through a copy. Credits stay structured: see `.cursor/rules/shop-metadata-ui.mdc`.
