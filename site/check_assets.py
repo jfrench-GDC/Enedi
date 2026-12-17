@@ -1,5 +1,9 @@
 """Every local file the homepage and its demo point at must exist: python3 site/check_assets.py
 
+The same missing-file and outside-site results, without the vendor or git notes below, are:
+    cargo run --locked --manifest-path site/asset-check/Cargo.toml -- --site site
+build_minster.py still runs this script. Vendor staleness stays here.
+
 Reads index.html, faq.html, privacy.html, the stylesheets, minster.js and minster-data.js, and lists each local
 src / href / poster / srcset / data-src* / url() / script it finds. It also expands the demo's built names (the dice
 pack's marks, a d20 per result, the row icons) so a renamed or deleted picture cannot go unnoticed.

@@ -45,3 +45,9 @@ The host may assemble a snapshot, draw the faces Rust requests, and persist the 
 `Runner.start`, `Runner.tick`, and `Runner._truth` raise `PYTHON_GAMEPLAY_DISABLED` while that block is active. A Python-pinned save does not enter that block and still uses the legacy executor.
 
 A command that arrives without an id is applied once per submission and replayed as its own step. The player and GM browsers attach an id before the request. Each unanswered request keeps its id when another command is sent.
+
+## Tools
+
+| Responsibility | Python today | Rust today | Remaining Python callers | Status | Regression | Removal criteria |
+|---|---|---|---|---|---|---|
+| Site asset check | `site/check_assets.py` reads pages, styles, and the demo, and fails when a named file is missing, empty, or outside `site/` | `site/asset-check` (`check-assets`) reports those same missing and outside references. It does not copy artwork or rewrite generated files | `site/build_minster.py` still calls `check_assets.missing`. Vendor staleness and untracked git notes stay on the Python script | Rust check matches the Python missing and outside lists. The build has not switched | `the_published_site_matches_the_python_checker`, `a_missing_picture_is_named_with_its_page`, `a_path_that_leaves_the_site_is_reported`, `the_check_does_not_write` | Point the site build at `check-assets` after a run where both commands agree, including a deleted picture and a `../` reference. Keep `sync_vendor.py` until vendor synchronisation moves |

@@ -22,6 +22,7 @@
 | `proptest` / Hypothesis | Combinations of rules state the examples miss |
 | cargo-llvm-cov | Untested Rust after a mechanic lands |
 | cargo-deny, cargo-machete | Dependency licence and unused crates, when you add a crate |
+| `cargo run --locked --manifest-path site/asset-check/Cargo.toml -- --site site` | Missing, empty, and out-of-site files named by the homepage and demo. Same deciding results as `python3 site/check_assets.py`. Not the site build or CI yet. Vendor staleness stays on the Python script |
 | Ruff, Pyright | Python style and types. The repo does not enforce them yet |
 
 Do not add a new required workflow until it passes on a clean checkout. Mutation testing and coverage are the next Rust gates. Visual comparison and axe are the next UI gates.

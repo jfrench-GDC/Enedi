@@ -1,0 +1,11 @@
+[package]
+name = "enedi-asset-check"
+version = "0.1.0"
+edition = "2021"
+description = "Check that local files named by the Enedi site exist inside site/."
+license-file = "../../LICENSE"
+publish = false
+
+[[bin]]
+name = "check-assets"
+path = "src/main.rs"
