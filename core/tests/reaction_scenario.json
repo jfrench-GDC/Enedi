@@ -1,0 +1,140 @@
+{
+  "format": "authoring_v2",
+  "presentation": {"title": "Reaction parity", "labels": {}, "advice": [], "panels": []},
+  "rules": {
+    "owners": [
+      {"id": "ada", "scope": "character"},
+      {"id": "bo", "scope": "character"},
+      {"id": "table", "scope": "global"},
+      {"id": "lamp", "scope": "object"}
+    ],
+    "fields": [],
+    "facts": [],
+    "tracks": [
+      {"id": "light", "owner": "ada", "min": 0, "max": 6, "initial": 1},
+      {"id": "tide", "owner": "ada", "min": 0, "max": 4, "initial": 0}
+    ],
+    "resources": [
+      {"id": "oil", "owner": "ada", "min": 0, "max": 9, "initial": 2},
+      {"id": "oil", "owner": "bo", "min": 0, "max": 9, "initial": 2},
+      {"id": "mark", "owner": "table", "min": 0, "max": 9, "initial": 7}
+    ],
+    "dice": [{
+      "id": "d6",
+      "owner": "ada",
+      "faces": [
+        {"value": {"number": 1}, "weight": 1},
+        {"value": {"number": 2}, "weight": 1},
+        {"value": {"number": 3}, "weight": 1},
+        {"value": {"number": 4}, "weight": 1},
+        {"value": {"number": 5}, "weight": 1},
+        {"value": {"number": 6}, "weight": 1}
+      ]
+    }],
+    "zones": [],
+    "decks": [],
+    "object_types": [{"id": "lantern", "owner": "lamp", "fields": []}],
+    "templates": [{
+      "id": "brass",
+      "owner": "lamp",
+      "object_type": "lamp.type.lantern",
+      "abilities": [{
+        "id": "brace",
+        "window": "reaction",
+        "costs": [{"account": "ada.resource.oil", "amount": {"literal": 1}}],
+        "effects": [{"op": "adjust", "account": "ada.track.light", "delta": {"literal": 1}}]
+      }]
+    }],
+    "places": [],
+    "connections": [],
+    "climates": [],
+    "conditions": [{"id": "wet", "owner": "ada", "modifiers": [], "turns": 1}],
+    "clocks": [],
+    "tables": [],
+    "values": [],
+    "procedures": [
+      {
+        "owner": "ada",
+        "id": "glance",
+        "access": "helper",
+        "automation_level": "automated",
+        "steps": [{
+          "op": "check",
+          "die": "ada.die.d6",
+          "against": {"literal": 4},
+          "capture": "inner",
+          "output": "seen"
+        }]
+      },
+      {
+        "owner": "ada",
+        "id": "search",
+        "access": "player",
+        "automation_level": "automated",
+        "available": {
+          "kind": "compare",
+          "op": "gte",
+          "left": {"read": "ada.resource.oil"},
+          "right": {"literal": 0}
+        },
+        "steps": [
+          {"op": "effect", "effect": {"op": "call", "procedure": "ada.procedure.glance"}},
+          {
+            "op": "check",
+            "die": "ada.die.d6",
+            "against": {"literal": 5},
+            "capture": "outer",
+            "output": "found"
+          },
+          {
+            "op": "invoke",
+            "ability": "lamp.template.brass.ability.brace",
+            "window": "reaction"
+          },
+          {"op": "effect", "effect": {"op": "apply", "condition": "ada.condition.wet"}},
+          {
+            "op": "effect",
+            "effect": {"op": "adjust", "account": "ada.track.tide", "delta": {"literal": 1}}
+          }
+        ]
+      },
+      {
+        "owner": "ada",
+        "id": "sealed",
+        "access": "player",
+        "automation_level": "automated",
+        "costs": [{"account": "ada.resource.oil", "amount": {"literal": 1}}],
+        "available": {
+          "kind": "compare",
+          "op": "gte",
+          "left": {"read": "ada.resource.oil"},
+          "right": {"literal": 3}
+        },
+        "steps": [{
+          "op": "pay",
+          "cost": {"account": "ada.resource.oil", "amount": {"literal": 1}}
+        }]
+      }
+    ],
+    "actions": [
+      {
+        "id": "search",
+        "owner": "ada",
+        "procedure": "ada.procedure.search",
+        "seat": "ada.seat.player"
+      },
+      {
+        "id": "sealed",
+        "owner": "ada",
+        "procedure": "ada.procedure.sealed",
+        "seat": "ada.seat.player"
+      }
+    ],
+    "seats": [
+      {"id": "player", "owner": "ada", "role": "player"},
+      {"id": "player", "owner": "bo", "role": "player"}
+    ],
+    "book_entries": [],
+    "book_links": []
+  }
+}
