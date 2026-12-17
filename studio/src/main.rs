@@ -2689,6 +2689,232 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_project_plays_two_seats_through_gm_restart_and_replay() {
+        use model::DesignTool;
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = TextEdit::new("Blank Table");
+        rt.state.write_ruleset();
+        assert_eq!(rt.state.book.as_deref(), Some("blank-table"));
+
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@character.field", "Insight");
+        rt.state.set_draft("@character.track", "Light");
+        click(&mut rt, "character-add-field");
+        click(&mut rt, "character-add-track");
+        rt.state.set_draft("@character.person", "Ada");
+        click(&mut rt, "character-add-person");
+        rt.state.set_draft("@character.trait", "Curious");
+        click(&mut rt, "character-trait-ada");
+        rt.state.set_draft("@character.person", "Bo");
+        click(&mut rt, "character-add-person");
+        rt.state.set_draft("@character.trait", "Steady");
+        click(&mut rt, "character-trait-bo");
+        let people = rt.state.open_book_doc().unwrap().characters.clone();
+        assert_eq!(
+            people
+                .iter()
+                .map(|person| person["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["ada", "bo"]
+        );
+        assert_eq!(people[0]["traits"][0], "Curious");
+        assert_eq!(people[1]["traits"][0], "Steady");
+
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@engine.value.name", "target");
+        rt.state.set_draft("@engine.value.amount", "4");
+        click(&mut rt, "value-add-number");
+        assert_eq!(
+            rt.state.mechanic("target").and_then(|value| value.as_i64()),
+            Some(4)
+        );
+
+        rt.state.show_design(DesignTool::World);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "world-add-place");
+        assert_eq!(
+            rt.state.open_book_doc().unwrap().world["places"]["room"]["name"],
+            "The room"
+        );
+
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-search");
+        let document = rt
+            .state
+            .mechanic("procedures")
+            .unwrap_or(serde_json::json!({}));
+        let search = document["procedures"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["id"] == "search"))
+            .cloned()
+            .unwrap_or(serde_json::json!({}));
+        assert_eq!(search["steps"][0]["mode"], "sum", "M1-4 keeps the sum");
+        assert_eq!(search["steps"][0]["op"], "roll");
+        assert_eq!(search["steps"][1]["op"], "set");
+        assert_eq!(search["steps"][2]["op"], "compare");
+
+        click(&mut rt, "engine-proc-back");
+        settle(&mut rt);
+        click(&mut rt, "procedure-create");
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-steps");
+        settle(&mut rt);
+        click(&mut rt, "procedure-add-effect");
+        settle(&mut rt);
+        click(&mut rt, "insert-0--condition-new");
+        settle(&mut rt);
+        click(&mut rt, "procedure-add-choice");
+        settle(&mut rt);
+        // The name sits above the steps, and a click at the top edge lands on
+        // the chrome. Park the button in the page, then write the name, so the
+        // scroll frames do not put the previous name back.
+        for _ in 0..12 {
+            let Some((x, y)) = rt.find("procedure-rename") else {
+                break;
+            };
+            if (160.0..640.0).contains(&y) {
+                break;
+            }
+            let dy = if y < 160.0 { 220.0 } else { -220.0 };
+            rt.wheel(x.clamp(360.0, 860.0), 420.0, dy);
+            rt.frame(1.0 / 60.0);
+        }
+        rt.state.set_draft("@engine.label", "Mark");
+        click(&mut rt, "procedure-rename");
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-authority");
+        settle(&mut rt);
+        click(&mut rt, "engine-automation-adjudicated");
+        click(&mut rt, "role-true");
+        settle(&mut rt);
+
+        let document = rt.state.mechanic("procedures").unwrap();
+        let mark = document["procedures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["label"] == "Mark")
+            .cloned()
+            .expect("the editor named the mark");
+        assert_ne!(mark["id"], "search");
+        assert_eq!(mark["player_action"], true);
+        assert_eq!(mark["automation_level"], "adjudicated");
+        let ops: Vec<_> = mark["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|step| step["op"].as_str().unwrap())
+            .collect();
+        assert!(ops.contains(&"condition"), "{ops:?}");
+        assert!(ops.contains(&"choice"), "{ops:?}");
+        assert!(!ops.contains(&"roll"), "{ops:?}");
+        assert_eq!(
+            document["procedures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == "search")
+                .unwrap()["steps"][0]["mode"],
+            "sum"
+        );
+
+        rt.state.set_procedures_intent("replace");
+        let played = play_blank_table(rt.state.open_book_doc().unwrap());
+        assert_eq!(played["item"], "M1-4");
+        assert_eq!(played["mode"], "sum");
+        assert_eq!(played["seats"], serde_json::json!(["ada", "bo"]));
+        assert_eq!(played["searcher"], "ada");
+        assert_eq!(played["marker"], "bo");
+        assert_eq!(played["neutral_id"], mark["id"]);
+        assert_eq!(played["neutral_label"], "Mark");
+        assert_eq!(played["neutral_ops"], serde_json::json!(ops));
+        let roll = played["roll"].as_i64().expect("roll");
+        let hit = played["hit"].as_bool().expect("hit");
+        assert_eq!(
+            hit,
+            roll + 1 >= 4,
+            "Insight 1 plus the face against target 4"
+        );
+        assert_eq!(played["after_search"]["ada"]["light"], 0);
+        assert_eq!(
+            played["after_search"]["ada"]["clue"],
+            if hit { 1 } else { 0 }
+        );
+        assert_eq!(played["after_search"]["bo"]["light"], 1);
+        assert_eq!(played["after_search"]["bo"]["clue"], 0);
+        assert_eq!(played["searcher_blocked"], "Insufficient Light");
+        assert_eq!(played["marker_search_blocked"], "");
+        assert!(
+            played["light_refused"]
+                .as_str()
+                .unwrap()
+                .contains("Insufficient Light"),
+            "{}",
+            played["light_refused"]
+        );
+        assert_eq!(played["pending_actor"], "bo");
+        assert_eq!(
+            played["gm_answers_while_open"]["ada"],
+            serde_json::json!([])
+        );
+        assert_eq!(played["gm_answers_while_open"]["bo"], serde_json::json!([]));
+        assert!(
+            played["other_seat_refused"]
+                .as_str()
+                .unwrap()
+                .contains("Waiting"),
+            "{}",
+            played["other_seat_refused"]
+        );
+        assert_eq!(played["wrong_unchanged"], true);
+        assert!(
+            played["wrong_refused"]
+                .as_str()
+                .unwrap()
+                .contains("Approve"),
+            "{}",
+            played["wrong_refused"]
+        );
+        assert_eq!(played["reopened_pending"], true);
+        assert_eq!(played["gm_changed"], true);
+        assert_eq!(played["condition_turns"], 1);
+        assert_eq!(played["choice_answers"]["ada"], serde_json::json!([]));
+        assert!(played["choice_answers"]["bo"].as_array().unwrap().len() >= 1);
+        assert!(
+            played["stolen_refused"]
+                .as_str()
+                .unwrap()
+                .contains("Waiting"),
+            "{}",
+            played["stolen_refused"]
+        );
+        assert_eq!(played["reloaded"]["turns"], 1);
+        assert_eq!(played["reloaded"]["balances"]["ada"]["light"], 0);
+        assert_eq!(
+            played["reloaded"]["balances"]["ada"]["clue"],
+            if hit { 1 } else { 0 }
+        );
+        assert_eq!(played["reloaded"]["balances"]["bo"]["light"], 1);
+        assert_eq!(played["reloaded"]["balances"]["bo"]["clue"], 0);
+        assert_eq!(played["light_refusal_in_log"], true);
+        assert_eq!(
+            played["replay_ok"], true,
+            "{}",
+            played["replay_divergences"]
+        );
+    }
+
+    #[test]
     fn a_blank_ruleset_uses_its_sheet_its_numbers_and_its_cards() {
         use rune::TextEdit;
         let mut rt = studio();
@@ -3431,6 +3657,42 @@ mod tests {
 import json, sys
 from tests.test_rust_authority import play_editor_book
 json.dump(play_editor_book(json.load(sys.stdin)), sys.stdout)
+"#;
+
+    fn play_blank_table(book: &model::Book) -> serde_json::Value {
+        use std::io::Write;
+        use std::process::Stdio;
+        let engine = crate::hold::engine_root();
+        let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let mut command = crate::hold::python_command();
+        command
+            .arg("-c")
+            .arg(PLAY_BLANK_TABLE)
+            .current_dir(&engine)
+            .env(
+                "PYTHONPATH",
+                format!("{}:{}", engine.display(), studio.display()),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().expect("python");
+        let body = serde_json::to_vec(book).expect("book");
+        child.stdin.take().unwrap().write_all(&body).unwrap();
+        let output = child.wait_with_output().expect("play");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&output.stdout)
+        );
+        serde_json::from_slice(&output.stdout).expect("played")
+    }
+
+    const PLAY_BLANK_TABLE: &str = r#"
+import json, sys
+from tests.test_rust_authority import play_blank_table
+json.dump(play_blank_table(json.load(sys.stdin)), sys.stdout)
 "#;
 
     fn save_twice(book: &model::Book) -> serde_json::Value {

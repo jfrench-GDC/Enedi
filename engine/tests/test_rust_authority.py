@@ -1920,5 +1920,284 @@ def play_editor_book(book):
         folder.cleanup()
 
 
+def play_blank_table(book):
+    """Save the Studio book, install its seats, and play Search plus a mark on Rust.
+
+    The procedure document and the two seats are the ones the editor saved.
+    A wrong GM answer leaves that open decision unchanged. Restart keeps it.
+    Replay includes the Light 0 refusal.
+    """
+    folder = tempfile.TemporaryDirectory()
+    try:
+        with patch.object(systems, "OVERLAY_DIR", Path(folder.name)):
+            studio = Path(__file__).resolve().parents[2] / "studio"
+            if str(studio) not in sys.path:
+                sys.path.insert(0, str(studio))
+            from build_catalog import save_studio_book
+
+            saved = save_studio_book(book, {})
+            saved = save_studio_book(saved, {})
+            ruleset = saved["id"]
+            profile = systems.profile_for(ruleset, book=True)
+            document = profile["procedures"]
+            procedures_ = document["procedures"]
+            search = next(row for row in procedures_ if row.get("id") == "search")
+            roll = search["steps"][0]
+            if roll.get("mode") != "sum" or roll.get("op") != "roll":
+                raise AssertionError("the editor die is not a sum roll")
+            if search["steps"][1].get("op") != "set" or search["steps"][2].get("op") != "compare":
+                raise AssertionError("Insight and the target are not separate steps")
+            if "against" in roll:
+                raise AssertionError("the difficulty was folded onto the roll")
+            neutrals = [
+                row for row in procedures_
+                if row.get("id") != "search"
+                and row.get("player_action") is True
+                and row.get("automation_level") == "adjudicated"
+                and any(step.get("op") == "condition" for step in row.get("steps") or [])
+                and not any(step.get("op") == "roll" for step in row.get("steps") or [])
+            ]
+            if len(neutrals) != 1:
+                raise AssertionError("the editor did not author one neutral adjudicated mark")
+            mark = neutrals[0]
+            characters = [
+                row for row in profile.get("characters") or []
+                if isinstance(row, dict) and row.get("id")
+            ]
+            if len(characters) < 2:
+                raise AssertionError("the editor did not author two seats")
+            places = (profile.get("world") or {}).get("places") or {}
+            if not isinstance(places, dict) or not places:
+                raise AssertionError("the editor did not author a place")
+            place_id = "room" if "room" in places else next(iter(places))
+            place = places[place_id] if isinstance(places[place_id], dict) else {}
+            searcher, marker = characters[0]["id"], characters[1]["id"]
+            party = [
+                {"id": row["id"], "name": row.get("name") or row["id"], "hp": 10}
+                for row in characters
+            ]
+            store = StateStore(enable_mirror=False)
+            scene = {
+                "id": ruleset + "-scene",
+                "title": place.get("name") or "Room",
+                "ruleset": ruleset,
+                "starting_location": place_id,
+                "locations": [{"id": place_id, "name": place.get("name") or "Room"}],
+                "party": party,
+                "facts": [],
+            }
+            built = Scenario.from_dict(scene).build_campaign(ruleset + "-table", seed=3)
+            built.seed = 3
+            built.deterministic = True
+            built.play_source = "human"
+            built.scenario_revision = store.upsert_scenario_version(
+                scene["id"], scene, source="play",
+            )
+            store.create_campaign(built)
+            engine = Engine(built, store=store, roller=Roller(seed=3))
+            target = next(row["initial"] for row in document["values"] if row["id"] == "target")
+
+            def turns(current):
+                rows = current.campaign.procedure_state.get("conditions") or []
+                if not rows:
+                    return None
+                return int((rows[0].get("duration") or {}).get("turns") or 0)
+
+            def balances(current):
+                return {
+                    seat: {
+                        "light": _seat_resource(current, seat, "light"),
+                        "insight": _seat_resource(current, seat, "insight"),
+                        "clue": _seat_resource(current, seat, "clue"),
+                    }
+                    for seat in (searcher, marker)
+                }
+
+            def action_ids(current, seat):
+                rows = panel(current, current.campaign.entities[seat])["actions"]
+                return [row["id"] for row in rows]
+
+            def answers(current, seat):
+                return [row for row in action_ids(current, seat) if str(row).startswith("answer-")]
+
+            def blocked(current, seat, action):
+                return _action(current, seat, action)
+
+            def reopen(current):
+                campaign = store.load_campaign(current.campaign.id)
+                return Engine(
+                    campaign, store=store, roller=roller_from_campaign(campaign),
+                )
+
+            report = {
+                "item": "M1-4",
+                "mode": roll["mode"],
+                "seats": [row["id"] for row in characters],
+                "searcher": searcher,
+                "marker": marker,
+                "neutral_id": mark["id"],
+                "neutral_label": mark.get("label"),
+                "neutral_ops": [step.get("op") for step in mark.get("steps") or []],
+                "target": target,
+            }
+            with core_bridge.python_gameplay_disabled():
+                for seat in (searcher, marker):
+                    offered = action_ids(engine, seat)
+                    if "search" not in offered or mark["id"] not in offered:
+                        raise AssertionError(f"{seat} was not offered both procedures: {offered}")
+                    if answers(engine, seat):
+                        raise AssertionError(f"{seat} was offered an answer before anyone acted")
+                    if blocked(engine, seat, "search"):
+                        raise AssertionError(f"{seat} cannot start the search")
+                played = execute_action({
+                    "type": "kernel_action", "actor": searcher, "action": "search",
+                    "command_id": "seat-search",
+                }, engine)
+                report["hit"] = played.get("hit")
+                report["roll"] = played.get("roll")
+                after_search = balances(engine)
+                report["after_search"] = after_search
+                if after_search[searcher]["light"] != 0:
+                    raise AssertionError(f"search did not spend the seat's light: {after_search}")
+                if after_search[marker]["light"] != 1 or after_search[marker]["clue"] != 0:
+                    raise AssertionError(f"the other seat changed with the search: {after_search}")
+                held = balances(engine)
+                try:
+                    execute_action({
+                        "type": "kernel_action", "actor": searcher, "action": "search",
+                        "command_id": "seat-dark",
+                    }, engine)
+                except EngineError as refused:
+                    report["light_refused"] = str(refused)
+                else:
+                    raise AssertionError("a second search with no light was accepted")
+                if "Insufficient Light" not in report["light_refused"]:
+                    raise AssertionError(report["light_refused"])
+                if balances(engine) != held:
+                    raise AssertionError("the light refusal changed the table")
+                if blocked(engine, searcher, "search") != "Insufficient Light":
+                    raise AssertionError("the spent search is still offered to that seat")
+                if blocked(engine, marker, "search"):
+                    raise AssertionError("the other seat's search was closed with the first seat")
+                report["searcher_blocked"] = blocked(engine, searcher, "search")
+                report["marker_search_blocked"] = blocked(engine, marker, "search")
+                started = execute_action({
+                    "type": "kernel_action", "actor": marker, "action": mark["id"],
+                    "command_id": "seat-mark",
+                }, engine)
+                if started["outcome"]["id"] != "waiting":
+                    raise AssertionError(f"the mark did not wait for the GM: {started}")
+                ask = gm_prompt(engine.campaign)
+                if not ask or ask.get("actor") != marker:
+                    raise AssertionError(f"the open decision is not the marker's: {ask}")
+                report["pending_actor"] = ask["actor"]
+                report["gm_answers_while_open"] = {
+                    searcher: answers(engine, searcher),
+                    marker: answers(engine, marker),
+                }
+                if report["gm_answers_while_open"][searcher] or report["gm_answers_while_open"][marker]:
+                    raise AssertionError("a seat was offered the GM's answer")
+                open_state = (balances(engine), turns(engine), ask["decision"])
+                try:
+                    execute_action({
+                        "type": "kernel_action", "actor": searcher, "action": mark["id"],
+                        "command_id": "seat-take-mark",
+                    }, engine)
+                except EngineError as refused:
+                    report["other_seat_refused"] = str(refused)
+                else:
+                    raise AssertionError("the other seat resolved the open mark")
+                if (balances(engine), turns(engine), gm_prompt(engine.campaign)["decision"]) != open_state:
+                    raise AssertionError("taking the other seat's mark changed the open decision")
+                try:
+                    gm_desk.act(Mock(engine=engine), {
+                        "op": "procedure_answer", "decision": ask["decision"],
+                        "value": "nope", "command_id": "gm-wrong",
+                    })
+                except EngineError as refused:
+                    report["wrong_refused"] = str(refused)
+                else:
+                    raise AssertionError("an out-of-domain GM answer was accepted")
+                if "Approve" not in report["wrong_refused"]:
+                    raise AssertionError(report["wrong_refused"])
+                if (balances(engine), turns(engine), gm_prompt(engine.campaign)["decision"]) != open_state:
+                    raise AssertionError("the refused GM answer changed the table")
+                report["wrong_unchanged"] = True
+                engine = reopen(engine)
+                reopened = gm_prompt(engine.campaign)
+                if not reopened or reopened.get("decision") != ask["decision"] or reopened.get("actor") != marker:
+                    raise AssertionError(f"restart dropped the open decision: {reopened}")
+                if balances(engine) != open_state[0] or turns(engine) != open_state[1]:
+                    raise AssertionError("restart changed the mechanical result")
+                report["reopened_pending"] = True
+                approved = gm_desk.act(Mock(engine=engine), {
+                    "op": "procedure_answer", "decision": ask["decision"],
+                    "value": "Approve", "command_id": "gm-yes",
+                })["result"]
+                if gm_prompt(engine.campaign):
+                    raise AssertionError("the GM prompt stayed open after Approve")
+                if turns(engine) != 1:
+                    raise AssertionError(f"the GM answer did not mark the seat: {turns(engine)}")
+                if approved["outcome"]["id"] != "waiting":
+                    raise AssertionError(f"the seat choice did not open: {approved}")
+                report["gm_changed"] = True
+                report["condition_turns"] = turns(engine)
+                seat_answers = {
+                    searcher: answers(engine, searcher),
+                    marker: answers(engine, marker),
+                }
+                report["choice_answers"] = seat_answers
+                if seat_answers[searcher] or not seat_answers[marker]:
+                    raise AssertionError(
+                        f"the choice was not kept to the acting seat: {seat_answers}"
+                    )
+                choice_state = (balances(engine), turns(engine))
+                try:
+                    execute_action({
+                        "type": "kernel_action", "actor": searcher,
+                        "action": seat_answers[marker][0], "command_id": "seat-steal",
+                    }, engine)
+                except EngineError as refused:
+                    report["stolen_refused"] = str(refused)
+                else:
+                    raise AssertionError("the other seat took the acting seat's answer")
+                if (balances(engine), turns(engine)) != choice_state:
+                    raise AssertionError("the stolen answer changed the mark")
+                if answers(engine, marker) != seat_answers[marker]:
+                    raise AssertionError("the stolen answer closed the acting seat's choice")
+                finished = execute_action({
+                    "type": "kernel_action", "actor": marker,
+                    "action": seat_answers[marker][0], "command_id": "seat-answer",
+                }, engine)
+                if finished["outcome"]["id"] == "waiting":
+                    raise AssertionError(f"the seat answer did not finish the mark: {finished}")
+                if turns(engine) != 1 or balances(engine) != choice_state[0]:
+                    raise AssertionError("finishing the choice undid the GM's mark or the search")
+                engine = reopen(engine)
+                if turns(engine) != 1 or balances(engine)[searcher]["light"] != 0:
+                    raise AssertionError(f"reload lost the mark or the spent light: {balances(engine)}")
+                if balances(engine)[marker]["light"] != 1 or balances(engine)[marker]["clue"] != 0:
+                    raise AssertionError(f"reload gave the marker the searcher's result: {balances(engine)}")
+                report["reloaded"] = {
+                    "turns": turns(engine),
+                    "balances": balances(engine),
+                }
+                log = store.load_action_log(engine.campaign.id)
+                dark = next(row for row in log if (row.get("spec") or {}).get("command_id") == "seat-dark")
+                report["light_refusal_in_log"] = (
+                    dark.get("ok") is False and "Insufficient Light" in json.dumps(dark)
+                )
+                if not report["light_refusal_in_log"]:
+                    raise AssertionError(f"the light refusal is not in the log: {dark}")
+                replayed = replay_playthrough(store, engine.campaign.id)
+                report["replay_ok"] = bool(replayed.get("ok"))
+                report["replay_divergences"] = replayed.get("divergences")
+                if not report["replay_ok"]:
+                    raise AssertionError(replayed.get("divergences"))
+            return report
+    finally:
+        folder.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()
