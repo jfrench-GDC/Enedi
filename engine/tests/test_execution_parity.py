@@ -672,12 +672,12 @@ class TestLiveParity(unittest.TestCase):
                 execute_action({
                     "type": "kernel_action", "actor": "bo", "action": "play",
                 }, engine)
-            self.assertEqual(str(wrong.exception), "Waiting for the acting player")
+            self.assertEqual(str(wrong.exception), "Wrong seat")
             with self.assertRaises(EngineError) as unknown:
                 execute_action({
                     "type": "kernel_action", "actor": "ada", "action": "later",
                 }, engine)
-            self.assertEqual(str(unknown.exception), prompt)
+            self.assertEqual(str(unknown.exception), "Unknown option")
             with self.assertRaises(EngineError) as ended:
                 execute_action({
                     "type": "kernel_action", "actor": "ada", "action": "end-turn",

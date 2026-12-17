@@ -258,3 +258,32 @@ fn a_saved_before_or_after_window_resumes_once_after_restart() {
         finished(&skipped, 0, 1);
     }
 }
+
+#[test]
+fn cancelling_a_before_or_after_window_keeps_the_pause_balances() {
+    for window in ["before", "after"] {
+        let paused = open(window, 2);
+        still(&paused, 2);
+        let session = paused["session"].to_string();
+        let wrong = campaign_command(
+            &session,
+            json!({"schema": 1, "type": "cancel", "actor": "bo"}),
+        );
+        assert_eq!(wrong.unwrap_err(), "Wrong seat");
+        let cancelled = campaign_command(
+            &session,
+            json!({"schema": 1, "type": "cancel", "actor": "ada"}),
+        )
+        .unwrap();
+        assert_eq!(cancelled["status"], "cancelled");
+        assert_eq!(cancelled["reason"], "Cancelled");
+        assert!(cancelled["waiting"].is_null());
+        assert!(cancelled["session"]["pause"].is_null());
+        assert_eq!(cell(&cancelled, "[\"ada\", \"oil\"]"), 2);
+        assert_eq!(cell(&cancelled, "[\"track\", \"light\"]"), 1);
+        assert_eq!(cell(&cancelled, "[\"track\", \"tide\"]"), 0);
+        assert_eq!(cell(&cancelled, "[\"shared\", \"mark\"]"), 7);
+        assert!(cancelled["conditions"].as_array().unwrap().is_empty());
+        assert!(cancelled["outputs"].as_object().unwrap().is_empty());
+    }
+}
