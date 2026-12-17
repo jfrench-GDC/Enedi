@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _COUNT = re.compile(r"(\d+) (passed|failed|skipped|errors?|xfailed|xpassed)")
-_TIME = re.compile(r" in \d+(?:\.\d+)?s|\(\d+(?:\.\d+)?s\)")
+_TIME = re.compile(r" in \d+(?:\.\d+)?(?:ms|s)|\(\d+(?:\.\d+)?(?:ms|s)\)")
 _CARGO = re.compile(
     r"test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored; "
     r"(\d+) measured; (\d+) filtered out"
@@ -135,7 +135,8 @@ def command_for(root: Path, spec: str) -> tuple[list[str], Path] | None:
             relative = Path(*relative.parts[1:])
         command = ["npx", "playwright", "test", str(relative), "--reporter=line"]
         if separator and selector:
-            command.extend(["-g", f"^{re.escape(selector)}$"])
+            # Playwright matches the project, the file, and the title. The title is the end.
+            command.extend(["-g", f"{re.escape(selector)}$"])
         return command, root / "e2e"
     return None
 
@@ -228,8 +229,9 @@ def _collect_pytest(root: Path, spec: str) -> set[str]:
 
 def _counts(output: str) -> dict[str, int]:
     counts = {"passed": 0, "failed": 0, "skipped": 0, "error": 0, "xfailed": 0}
-    tail = [line.strip() for line in output.splitlines() if line.strip()][-12:]
-    for line in tail:
+    # The summary can sit above a web-server log, so the whole output is read.
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    for line in lines:
         if not _TIME.search(line) and not re.fullmatch(
             r"(?:\d+ (?:passed|failed|skipped|errors?|xfailed|xpassed)(?:, )?)+",
             line,
@@ -319,13 +321,19 @@ def _judge_cargo(code: int, output: str, expected: str | None) -> EvidenceResult
     return _cargo_summary(code, output)
 
 
+_ANSI = re.compile(r"\x1B\[[0-9;]*[A-Za-z]")
+
+
 def _playwright_cases(output: str) -> list[tuple[str, str]]:
     cases: list[tuple[str, str]] = []
     for raw in output.splitlines():
-        stripped = raw.strip()
+        stripped = _ANSI.sub("", raw).strip()
         if not stripped or "›" not in stripped:
             continue
         status = _PLAYWRIGHT_MARK.get(stripped[0])
+        if status is None and re.match(r"\[\d+/\d+\]", stripped):
+            # The line reporter names the test as it runs and puts the verdict in the summary.
+            status = "ran"
         if status is None:
             continue
         title = stripped.split("›")[-1].strip()
@@ -345,10 +353,12 @@ def _judge_named_playwright(
     others = [title for title, status in cases if title != expected]
     if "failed" in named:
         return EvidenceResult(False, "failed")
-    if "passed" in named and others:
+    if ("passed" in named or "ran" in named) and others:
         return EvidenceResult(False, "matched a different test")
-    if "passed" in named:
-        return counted if counted.ok else EvidenceResult(False, "failed")
+    if "passed" in named or "ran" in named:
+        if counted.ok:
+            return counted
+        return EvidenceResult(False, counted.detail or "failed")
     if "skipped" in named:
         return EvidenceResult(False, "skipped")
     if others or counted.ok:

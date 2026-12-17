@@ -276,3 +276,86 @@ class TestExecutableFields(unittest.TestCase):
         self.assertTrue(first["ok"], first.get("diagnostics"))
         self.assertTrue(second["ok"], second.get("diagnostics"))
         return first["digest"], second["digest"]
+
+    def test_an_unrelated_consumer_is_unchanged_and_advice_stays_presentation(self):
+        """P1A-12. An unrelated consumer is unchanged, and advice stays presentation."""
+        def played(against, advice):
+            search = construct(
+                "search", "Search",
+                [
+                    {"op": "roll", "as": "check", "count": {"lit": 1}, "sides": 6,
+                     "against": {"lit": against}},
+                    {"op": "set", "name": "success", "type": "boolean", "value": {
+                        "calc": "gte", "of": [{"read": "check", "reading": "margin"}, {"lit": 0}],
+                    }},
+                ],
+                outputs=[{"name": "success", "type": "boolean"}],
+            )
+            glance = construct(
+                "glance", "Glance",
+                [
+                    {"op": "roll", "as": "check", "count": {"lit": 1}, "sides": 6,
+                     "against": {"lit": 4}},
+                    {"op": "set", "name": "success", "type": "boolean", "value": {
+                        "calc": "gte", "of": [{"read": "check", "reading": "margin"}, {"lit": 0}],
+                    }},
+                ],
+                outputs=[{"name": "success", "type": "boolean"}],
+            )
+            search["automation_level"] = "automated"
+            glance["automation_level"] = "automated"
+            compiled = compile_profile({
+                "id": "split",
+                "family": "blank",
+                "sheet": "written",
+                "book": {"advice": [advice]},
+                "procedures": {
+                    "version": 1,
+                    "revision": "split",
+                    "procedures": [search, glance],
+                },
+            })
+            self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
+            body = compiled["plan"]["document"]
+            return (
+                run(body, "search", force={"check": [4]})["outputs"]["success"],
+                run(body, "glance", force={"check": [4]})["outputs"]["success"],
+                compiled["digest"],
+            )
+
+        easy_search, easy_glance, easy_digest = played(4, "Look under the pier.")
+        hard_search, hard_glance, _hard_digest = played(5, "Look under the pier.")
+        self.assertTrue(easy_search)
+        self.assertFalse(hard_search)
+        self.assertTrue(easy_glance)
+        self.assertEqual(hard_glance, easy_glance)
+        noted_search, noted_glance, noted_digest = played(4, "Look in the hall.")
+        self.assertEqual(noted_search, easy_search)
+        self.assertEqual(noted_glance, easy_glance)
+        self.assertEqual(noted_digest, easy_digest)
+
+    def test_an_executable_edit_survives_save_and_reload(self):
+        """P1A-12. The edit survives save and reload and still changes play."""
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from dmcore import systems
+
+        def played(against):
+            folder = tempfile.TemporaryDirectory()
+            self.addCleanup(folder.cleanup)
+            with patch.object(systems, "OVERLAY_DIR", Path(folder.name)):
+                systems.save_profile({
+                    "id": "fields",
+                    "name": "Fields",
+                    "family": "blank",
+                    "procedures": _check(against),
+                    "procedures_intent": "replace",
+                })
+                stored = systems.profile_for("fields")["procedures"]
+                self.assertEqual(stored["procedures"][0]["steps"][0]["against"], {"lit": against})
+                return run(stored, "search", force={"check": [4]})["outputs"]["success"]
+
+        self.assertIs(played(4), True)
+        self.assertIs(played(5), False)

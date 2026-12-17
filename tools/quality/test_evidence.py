@@ -90,7 +90,7 @@ class EvidenceJudgement(unittest.TestCase):
                 "tests/journey.spec.ts",
                 "--reporter=line",
                 "-g",
-                f"^{re.escape('player joins')}$",
+                f"{re.escape('player joins')}$",
             ],
         )
 
@@ -197,7 +197,8 @@ class EvidenceJudgement(unittest.TestCase):
 
     def test_a_playwright_title_does_not_match_a_longer_title(self):
         def fake_run(command, **_kwargs):
-            self.assertIn("^joins$", command)
+            self.assertIn("joins$", command)
+            self.assertNotIn("^joins$", command)
             output = (
                 "  ✓  1 [chromium] › tests/journey.spec.ts:3:1 › joins the table (5ms)\n"
                 "  1 passed (0.4s)\n"
@@ -212,6 +213,19 @@ class EvidenceJudgement(unittest.TestCase):
             "  1 passed (0.4s)\n"
         )
         self.assertTrue(judge_output("playwright", 0, exact, expected="joins").ok)
+        line = (
+            "[1/1] [desks] › tests/desks.spec.ts:16:1 › "
+            "the browser reuses a player id, a GM id, and every outstanding id\n"
+            "  1 passed (750ms)\n"
+        )
+        self.assertTrue(
+            judge_output(
+                "playwright",
+                0,
+                line,
+                expected="the browser reuses a player id, a GM id, and every outstanding id",
+            ).ok
+        )
 
     def test_a_playwright_file_covers_a_title_inside_it(self):
         root = Path("/tmp/enedi")

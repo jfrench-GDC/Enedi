@@ -92,7 +92,8 @@
     "acceptance_sha256": "0696cb7116c132301b34701e8d0e5c1fbf0314844e2401370c06880bea786140",
     "required_evidence": [
       "behavioural_test",
-      "negative_control"
+      "negative_control",
+      "receipt_test"
     ]
   },
   "R3": {
@@ -105,7 +106,8 @@
     "acceptance_sha256": "f8de980f7938869f40cdf76205eedf9c394e1333c890b775681e0ce4dcee7c4c",
     "required_evidence": [
       "behavioural_test",
-      "negative_control"
+      "negative_control",
+      "legacy_host_test"
     ]
   },
   "R5": {
@@ -123,13 +125,15 @@
   "10": {
     "acceptance_sha256": "b40d447958800c48cc76542c019648f4a152d02f484efab5280ee645de5a250e",
     "required_evidence": [
-      "behavioural_test"
+      "behavioural_test",
+      "definition_test"
     ]
   },
   "22": {
     "acceptance_sha256": "519504fed970939762dda007fcf52d0aa19048d45bfc813cdda2b508f343d751",
     "required_evidence": [
-      "behavioural_test"
+      "behavioural_test",
+      "browser_test"
     ]
   },
   "24": {

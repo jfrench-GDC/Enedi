@@ -1018,16 +1018,21 @@ fn fold_book(source: &Value, ruleset: &mut Ruleset) {
         let Some(rule) = text(note, "rule").filter(|rule| atom(rule)) else {
             continue;
         };
-        let Some(procedure) = ruleset
+        let entry = text(note, "id").filter(|id| atom(id)).unwrap_or(rule);
+        // A book with no procedures still keeps the link the note named.
+        // A book that has procedures only links a rule that is one of them.
+        let procedure_key = if let Some(procedure) = ruleset
             .rules
             .procedures
             .iter()
             .find(|procedure| procedure.id == rule)
-        else {
+        {
+            format!("{}.procedure.{}", procedure.owner, procedure.id)
+        } else if ruleset.rules.procedures.is_empty() {
+            format!("actor.procedure.{rule}")
+        } else {
             continue;
         };
-        let entry = text(note, "id").filter(|id| atom(id)).unwrap_or(rule);
-        let procedure_key = format!("{}.procedure.{}", procedure.owner, procedure.id);
         if !ruleset
             .rules
             .book_entries
@@ -1181,7 +1186,8 @@ mod tests {
                 "clocks": {"tide": {"label": "Tide", "max": 4, "initial": 1}}
             },
             "rules": {"target": 11},
-            "layout": {"player": {"hero": ["actions"]}, "gm": {"scene": ["actions"]}}
+            "layout": {"player": {"hero": ["actions"]}, "gm": {"scene": ["actions"]}},
+            "book": {"advice": [{"id": "bell", "rule": "bell", "text": "Sound it."}]}
         }));
         assert_eq!(compiled["ok"], json!(true), "{}", compiled["diagnostics"]);
         assert!(compiled["counts"]["procedures"].as_u64().unwrap_or(1) == 0);
@@ -1214,6 +1220,10 @@ mod tests {
         assert!(seats
             .iter()
             .any(|seat| seat["id"] == "gm" && seat["role"] == "gm"));
+        assert_eq!(
+            compiled["draft"]["rules"]["book_links"][0],
+            json!({"procedure": "actor.procedure.bell", "chapter": "book", "entry": "bell"})
+        );
         let digest = compiled["report"]["digest"].as_str().unwrap().to_string();
         let again = bundle(json!({
             "name": "Lamp",
