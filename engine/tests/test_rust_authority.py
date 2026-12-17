@@ -3,6 +3,7 @@
 The host may assemble the seat snapshot and keep the action log. It may not
 decide eligibility, affordability, or whether a repeated command ticks again.
 """
+import json
 import sqlite3
 import tempfile
 import threading
@@ -159,6 +160,52 @@ def _held(level):
     book["procedures"][0]["automation_level"] = level
     book["revision"] = level
     return book
+
+
+def _search_book(target, light):
+    """Page 109, as Studio writes it: a sum, then Insight, then a separate comparison.
+
+    The difficulty stays on ``value.target``. It is not folded onto the roll.
+    """
+    search = procedures.construct(
+        "search", "Search a room",
+        [
+            {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum"},
+            {"op": "set", "name": "total", "type": "number", "value": {
+                "calc": "add", "of": [
+                    {"read": "die", "reading": "sum"},
+                    {"ref": "resource.insight"},
+                ],
+            }},
+            {"op": "compare", "as": "margin", "left": {"ref": "total"},
+             "right": {"ref": "value.target"}},
+            {"op": "set", "name": "success", "type": "boolean", "value": {
+                "calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}],
+            }},
+            {"op": "branch", "when": {"ref": "success"}, "then": [
+                {"op": "adjust", "resource": "clue", "amount": {"lit": 1}},
+            ]},
+            {"op": "set", "name": "clues", "type": "number", "value": {"ref": "resource.clue"}},
+            {"op": "commit"},
+        ],
+        outputs=[
+            {"name": "total", "type": "number"},
+            {"name": "success", "type": "boolean"},
+            {"name": "clues", "type": "number"},
+        ],
+        cost=[{"resource": "light", "amount": 1}],
+    )
+    search["player_action"] = True
+    return procedures.document(
+        [search],
+        revision="paper-109",
+        resources=[
+            {"id": "light", "label": "Light", "min": 0, "max": 6, "initial": int(light), "owner": "personal"},
+            {"id": "insight", "label": "Insight", "min": 0, "max": 6, "initial": 1, "owner": "personal"},
+            {"id": "clue", "label": "Clue", "min": 0, "max": 99, "initial": 0, "owner": "personal"},
+        ],
+        values=[{"id": "target", "type": "number", "initial": int(target)}],
+    )
 
 
 def _turns(engine) -> int | None:
@@ -973,9 +1020,212 @@ class RustAuthority(unittest.TestCase):
             replayed = replay_playthrough(self.store, engine.campaign.id)
             self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
+    def test_a_saved_search_is_installed_played_and_reloaded(self):
+        """M0 page 109. Save the book, install the campaign, play, and reload.
+
+        Face 3 plus Insight 1 is 4. A tie against 4 gains the clue. A target of
+        5 does not. Light 0 is refused and leaves the seat unchanged. The die
+        stays a sum, Insight stays a later addition, and the target stays a
+        separate comparison.
+        """
+        cases = (
+            ("tie", 4, 1, True, 1),
+            ("miss", 5, 1, False, 0),
+            ("dark", 4, 0, None, 0),
+        )
+        for name, target, light, hit, clues in cases:
+            with self.subTest(case=name):
+                self._play_installed_search(name, target, light, hit, clues)
+
+    def _save_search_book(self, ruleset, target, light):
+        import importlib.util
+
+        path = Path(__file__).resolve().parents[2] / "studio" / "build_catalog.py"
+        spec = importlib.util.spec_from_file_location("studio_search_bridge", path)
+        bridge = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bridge)
+        draft = {
+            "id": ruleset,
+            "family": "blank",
+            "name": "Paper Search",
+            "revision": "",
+            "chapters": [],
+            "screens": {"player": [], "gm": []},
+            "procedures_intent": "replace",
+            "character": {
+                "fields": [{"id": "insight", "type": "number", "initial": 1}],
+                "tracks": [{"id": "light", "initial": int(light)}],
+            },
+            "world": {"places": {"room": {"name": "The room"}}},
+            "mechanics": {"target": int(target), "procedures": _search_book(target, light)},
+        }
+        saved = bridge.save_studio_book(draft, {})
+        return bridge.save_studio_book({**saved, "procedures_intent": "replace"}, {})
+
+    def _install_search(self, ruleset, campaign_id):
+        document = {
+            "id": campaign_id, "title": "Room", "ruleset": ruleset,
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "pc", "name": "Charles", "hp": 10}],
+            "facts": [],
+        }
+        scenario = Scenario.from_dict(document)
+        built = scenario.build_campaign(campaign_id, seed=3)
+        built.seed = 3
+        built.deterministic = True
+        built.play_source = "human"
+        built.scenario_revision = self.store.upsert_scenario_version(
+            campaign_id, document, source="play",
+        )
+        self.store.create_campaign(built)
+        return Engine(built, store=self.store, roller=Roller(seed=3))
+
+    def _play_installed_search(self, name, target, light, hit, clues):
+        ruleset = "paper-" + name
+        reopened = self._save_search_book(ruleset, target, light)
+        self.assertEqual(reopened["world"]["places"]["room"]["name"], "The room")
+        self.assertEqual(reopened["mechanics"]["target"], target)
+        self._assert_search_shape(reopened["mechanics"]["procedures"], target, light)
+        stored = systems.profile_for(ruleset, book=True)
+        self._assert_search_shape(stored["procedures"], target, light)
+
+        engine = self._install_search(ruleset, "search-" + name)
+        self._assert_search_shape(engine.procedure_doc, target, light)
+        engine.roller = Mock()
+        engine.roller.roll.return_value.total = 3
+        command_id = "search-" + name
+        with core_bridge.python_gameplay_disabled():
+            offered = _action(engine, "pc", "search")
+            if light:
+                self.assertFalse(offered)
+            else:
+                self.assertEqual(offered, "Insufficient Light")
+            before = (
+                _resource(engine, "light"),
+                _resource(engine, "insight"),
+                _resource(engine, "clue"),
+                len(engine.campaign.roll_log),
+            )
+            with patch.object(core_bridge, "apply_command", wraps=core_bridge.apply_command) as sent:
+                if hit is None:
+                    with self.assertRaises(EngineError) as refused:
+                        execute_action({
+                            "type": "kernel_action", "actor": "pc", "action": "search",
+                            "command_id": command_id,
+                        }, engine)
+                    self.assertIn("Insufficient Light", str(refused.exception))
+                    engine.roller.roll.assert_not_called()
+                    self.assertEqual(
+                        (_resource(engine, "light"), _resource(engine, "insight"),
+                         _resource(engine, "clue"), len(engine.campaign.roll_log)),
+                        before,
+                    )
+                    played = None
+                else:
+                    played = execute_action({
+                        "type": "kernel_action", "actor": "pc", "action": "search",
+                        "command_id": command_id,
+                    }, engine)
+                    self.assertEqual(played["hit"], hit)
+                    self.assertEqual(played["roll"], 3)
+                    engine.roller.roll.assert_called_once_with("1d6")
+                    self.assertEqual(_resource(engine, "light"), 0)
+                    self.assertEqual(_resource(engine, "insight"), 1)
+                    self.assertEqual(_resource(engine, "clue"), clues)
+                    self.assertEqual(_saved_balance(engine, "light"), 0)
+                    self.assertEqual(_saved_balance(engine, "insight"), 1)
+                    self.assertEqual(_saved_balance(engine, "clue"), clues)
+            self.assertEqual(sent.call_args.args[0], core_bridge.RUST)
+            submitted = sent.call_args.args[2]
+            self.assertEqual(submitted["type"], "play")
+            self.assertEqual(submitted["procedure"], "search")
+            self.assertEqual(submitted["schema"], 1)
+            self._assert_search_shape(sent.call_args.args[1]["document"], target, light)
+
+            engine = self._reload(engine)
+            self._assert_search_shape(engine.procedure_doc, target, light)
+            self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
+            self.assertEqual(_resource(engine, "light"), 0)
+            self.assertEqual(_resource(engine, "insight"), 1)
+            self.assertEqual(_resource(engine, "clue"), clues)
+            if hit is None:
+                self.assertEqual(engine.campaign.roll_log, [])
+                self.assertIsNone(_saved_balance(engine, "clue"))
+                logged = self.store.load_action_log(engine.campaign.id)
+                self.assertFalse(logged[-1]["ok"])
+                self.assertIn("Insufficient Light", logged[-1]["error"])
+                with self.assertRaises(EngineError) as again:
+                    execute_action({
+                        "type": "kernel_action", "actor": "pc", "action": "search",
+                        "command_id": command_id,
+                    }, engine)
+                self.assertIn("Insufficient Light", str(again.exception))
+                self.assertEqual(engine.campaign.roll_log, [])
+                self.assertEqual(_resource(engine, "light"), 0)
+                self.assertEqual(_resource(engine, "clue"), 0)
+            else:
+                self.assertEqual(len(engine.campaign.roll_log), 1)
+                self.assertEqual(engine.campaign.roll_log[0].formula, "1d6")
+                self.assertEqual(engine.campaign.roll_log[0].dice, [3])
+                self.assertEqual(engine.campaign.roll_log[0].outcome, "success" if hit else "failure")
+                self.assertEqual(_saved_balance(engine, "clue"), clues)
+                self.assertEqual(_saved_balance(engine, "light"), 0)
+                self.assertEqual(_saved_balance(engine, "insight"), 1)
+                again = execute_action({
+                    "type": "kernel_action", "actor": "pc", "action": "search",
+                    "command_id": command_id,
+                }, engine)
+                self.assertTrue(again.get("duplicate"))
+                self.assertEqual(again["hit"], played["hit"])
+                self.assertEqual(len(engine.campaign.roll_log), 1)
+                self.assertEqual(_resource(engine, "clue"), clues)
+
+    def _assert_search_shape(self, document, target, light):
+        steps = document["procedures"][0]["steps"]
+        roll, total, margin = steps[0], steps[1], steps[2]
+        self.assertEqual(roll["op"], "roll")
+        self.assertEqual(roll["mode"], "sum")
+        self.assertEqual(roll["sides"], 6)
+        self.assertNotIn("against", roll)
+        self.assertNotIn("modifiers", roll)
+        self.assertEqual(total["op"], "set")
+        self.assertEqual(total["name"], "total")
+        self.assertEqual(total["value"]["calc"], "add")
+        self.assertIn({"read": "die", "reading": "sum"}, total["value"]["of"])
+        self.assertIn({"ref": "resource.insight"}, total["value"]["of"])
+        self.assertEqual(margin["op"], "compare")
+        self.assertEqual(margin["as"], "margin")
+        self.assertEqual(margin["left"], {"ref": "total"})
+        self.assertEqual(margin["right"], {"ref": "value.target"})
+        self.assertEqual(
+            next(row["initial"] for row in document["values"] if row["id"] == "target"),
+            target,
+        )
+        self.assertEqual(
+            next(row["initial"] for row in document["resources"] if row["id"] == "light"),
+            light,
+        )
+        self.assertEqual(
+            next(row["initial"] for row in document["resources"] if row["id"] == "insight"),
+            1,
+        )
+
 
 def _resource(engine, rid):
     return _seat_resource(engine, "pc", rid)
+
+
+def _saved_balance(engine, rid):
+    values = (engine.campaign.procedure_state or {}).get("values") or {}
+    for key, value in values.items():
+        try:
+            parsed = json.loads(key)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if parsed == ["pc", rid]:
+            return value
+    return None
 
 
 def _seat_resource(engine, actor, rid):
