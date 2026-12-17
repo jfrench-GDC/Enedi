@@ -16,7 +16,10 @@ generic_phrases = ["fix tests", "update code", "address review"]
 # Pre-commit allows a change only when ENEDI_CHANGE_REASON is a sentence
 # (at least two words and 12 characters). That variable does not exempt
 # assertion edits (ENEDI_CHANGE_TESTING), new Python (ENEDI_CHANGE_MIGRATION),
-# or off-token colours (ENEDI_CHANGE_DESIGN). Commit-msg does not see the index.
+# or off-token colours (ENEDI_CHANGE_DESIGN). The commit message must carry the
+# matching trailer — Fixture-Update, Testing-Change, Migration-Change, or
+# Design-Change — so CI sees the same scoped exception. Acceptance-Change does
+# not replace any of them, and none of them skip the acceptance checker.
 paths = [
   "engine/tests/golden/procedure_tapes.json",
   "engine/tests/golden/",

@@ -58,9 +58,59 @@ pub fn touches_acceptance(paths: &[String], directory: &str) -> bool {
         .any(|path| path == directory.trim_end_matches('/') || path.starts_with(&prefix))
 }
 
+const SENTENCE_TRAILERS: &[&str] = &[
+    "acceptance-change:",
+    "compatibility-change:",
+    "fixture-update:",
+    "testing-change:",
+    "migration-change:",
+    "design-change:",
+];
+
+/// Sentences copied from the commit that is being checked. Each field is set
+/// only by its own trailer. An empty field means that category is not excused.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ExceptionEvidence {
+    pub protected: Option<String>,
+    pub testing: Option<String>,
+    pub migration: Option<String>,
+    pub design: Option<String>,
+}
+
+pub fn exception_evidence(message: &str) -> ExceptionEvidence {
+    let mut evidence = ExceptionEvidence::default();
+    for line in message.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        for tag in [
+            "fixture-update:",
+            "testing-change:",
+            "migration-change:",
+            "design-change:",
+        ] {
+            let Some(rest) = lower.strip_prefix(tag) else {
+                continue;
+            };
+            let reason = trimmed[trimmed.len() - rest.len()..].trim();
+            if !reason_is_sentence(reason) {
+                continue;
+            }
+            let sentence = reason.to_string();
+            match tag {
+                "fixture-update:" => evidence.protected = Some(sentence),
+                "testing-change:" => evidence.testing = Some(sentence),
+                "migration-change:" => evidence.migration = Some(sentence),
+                "design-change:" => evidence.design = Some(sentence),
+                _ => {}
+            }
+        }
+    }
+    evidence
+}
+
 /// Commit-message problems. `None` means the message is acceptable.
-/// Trailers `Acceptance-Change:`, `Compatibility-Change:`, and `Fixture-Update:`
-/// need a sentence after the tag. Generic one-word and stock phrases are rejected.
+/// Known trailers need a sentence after the tag. Generic one-word and stock
+/// phrases are rejected. `Acceptance-Change:` does not excuse a fixture.
 pub fn commit_message_error(
     message: &str,
     generic_words: &[String],
@@ -114,10 +164,8 @@ fn strip_trailers(message: &str) -> String {
 
 fn is_known_trailer(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
-    lower.starts_with("acceptance-change:")
-        || lower.starts_with("compatibility-change:")
-        || lower.starts_with("fixture-update:")
-        || lower.starts_with("signed-off-by:")
+    lower.starts_with("signed-off-by:")
+        || SENTENCE_TRAILERS.iter().any(|tag| lower.starts_with(tag))
 }
 
 fn normalize_message(message: &str) -> String {
@@ -132,11 +180,7 @@ fn trailer_error(message: &str) -> Option<String> {
     for line in message.lines() {
         let trimmed = line.trim();
         let lower = trimmed.to_ascii_lowercase();
-        for tag in [
-            "acceptance-change:",
-            "compatibility-change:",
-            "fixture-update:",
-        ] {
+        for tag in SENTENCE_TRAILERS {
             if let Some(rest) = lower.strip_prefix(tag) {
                 let reason = trimmed[trimmed.len() - rest.len()..].trim();
                 if !reason_is_sentence(reason) {
@@ -202,7 +246,8 @@ fn is_requirement_token(token: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        commit_message_error, protected_without_reason, reason_is_sentence, requirement_id_note,
+        commit_message_error, exception_evidence, protected_without_reason, reason_is_sentence,
+        requirement_id_note,
     };
 
     fn words() -> Vec<String> {
@@ -239,6 +284,34 @@ mod tests {
         assert!(commit_message_error(with_body, &words(), &phrases()).is_none());
         let coauthored = "Play the editor's Search book through install, Rust, and reload.\n\nCo-authored-by: Example <dev@example.com>\n";
         assert!(commit_message_error(coauthored, &words(), &phrases()).is_none());
+    }
+
+    #[test]
+    fn exception_trailers_are_scoped_and_acceptance_is_not_an_exemption() {
+        let message = "\
+Record the fixture and the test change.
+
+Acceptance-Change: the wording change has an approval.
+Testing-Change: the assertion moved to the Rust test.
+";
+        let evidence = exception_evidence(message);
+        assert!(evidence.protected.is_none());
+        assert!(evidence.testing.is_some());
+        assert!(evidence.migration.is_none());
+        assert!(evidence.design.is_none());
+        let fixture = "\
+Update the tape.
+
+Fixture-Update: the tape records one more refusal.
+";
+        assert!(exception_evidence(fixture).protected.is_some());
+        assert!(exception_evidence(fixture).testing.is_none());
+        assert!(commit_message_error(
+            "Update the tape.\n\nTesting-Change: yes\n",
+            &words(),
+            &phrases()
+        )
+        .is_some());
     }
 
     #[test]

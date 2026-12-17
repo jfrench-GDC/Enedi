@@ -12,6 +12,7 @@ mod gitops;
 mod migration;
 mod process;
 mod report;
+mod tempdir;
 mod testing;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -343,7 +344,19 @@ fn run() -> Result<i32, String> {
                 .ok_or_else(|| "commit-msg needs the message file".to_string())?;
             Ok(commit_msg(&root, &quality, Path::new(path))?)
         }
-        "pre-push" => Ok(pre_push(&root, &quality)),
+        "pre-push" => {
+            let outgoing = positionals.get(1).is_some_and(|arg| arg == "--outgoing");
+            if positionals.len() > 2 || (positionals.len() > 1 && !outgoing) {
+                return Err("pre-push accepts only --outgoing".to_string());
+            }
+            Ok(pre_push(&root, &quality, outgoing))
+        }
+        "ci" => {
+            if positionals.len() > 1 {
+                return Err("ci reads the GitHub event from the environment".to_string());
+            }
+            Ok(run_ci(&root, &quality))
+        }
         "diff" => {
             let base = positionals
                 .get(1)
@@ -362,7 +375,7 @@ fn run() -> Result<i32, String> {
 
 fn print_usage() {
     eprintln!(
-        "usage: enedi-check [--root DIR] check|pre-commit|commit-msg FILE|pre-push|migration|diff BASE HEAD"
+        "usage: enedi-check [--root DIR] check|pre-commit|commit-msg FILE|pre-push [--outgoing]|migration|diff BASE HEAD|ci"
     );
 }
 
@@ -370,10 +383,16 @@ fn print_usage() {
 enum View {
     Worktree,
     Index,
-    /// `spec` is the diff range. `head` is the tree those blobs are read from.
+    /// `base` is the parent side of the diff. Blobs are read from `head`.
     Revision {
-        spec: String,
+        base: String,
         head: String,
+    },
+    /// Compare both paths and patch against Git's automatic merge result.
+    Merge {
+        base: String,
+        head: String,
+        diff_mode: &'static str,
     },
 }
 
@@ -407,7 +426,6 @@ fn load_quality(root: &Path) -> Result<Quality, String> {
 
 fn commit_msg(root: &Path, quality: &Quality, path: &Path) -> Result<i32, String> {
     let text = fs::read_to_string(path).map_err(|err| format!("read {}: {err}", path.display()))?;
-    let _ = root;
     let mut report = Report::new();
     match acceptance::commit_message_error(
         &text,
@@ -417,10 +435,91 @@ fn commit_msg(root: &Path, quality: &Quality, path: &Path) -> Result<i32, String
         Some(error) => report.fail("commit-msg", error),
         None => report.ok("commit-msg", "message explains the change"),
     }
+    match persistent_gaps(root, quality, &text) {
+        Ok(gaps) => {
+            for gap in gaps {
+                report.fail("commit-msg", gap);
+            }
+        }
+        Err(err) => report.fail("commit-msg", err),
+    }
     if let Some(note) = acceptance::requirement_id_note(&text) {
         report.note("commit-msg", note);
     }
     Ok(report.finish())
+}
+
+/// The index is about to become a commit. Each category that would need an
+/// exception must carry its own trailer, because CI reads the commit and not
+/// the environment. `Acceptance-Change:` does not satisfy any of them.
+fn persistent_gaps(root: &Path, quality: &Quality, message: &str) -> Result<Vec<String>, String> {
+    if !git_ok(root, &["rev-parse", "--is-inside-work-tree"]) {
+        return Ok(Vec::new());
+    }
+    let changes = collect_changes(root, &View::Index)?;
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let diff = diff_text(root, &View::Index, &changes)?;
+    let evidence = acceptance::exception_evidence(message);
+    let mut gaps = Vec::new();
+    let paths = all_paths(&changes);
+    if !acceptance::protected_paths(&paths, &quality.protected.paths).is_empty()
+        && evidence.protected.is_none()
+    {
+        gaps.push(
+            "protected files need a Fixture-Update: sentence in the commit message so CI applies the same exception"
+                .to_string(),
+        );
+    }
+    if !testing::weakened_assertions(&diff).is_empty() && evidence.testing.is_none() {
+        gaps.push(
+            "an assertion deletion needs a Testing-Change: sentence in the commit message so CI applies the same exception"
+                .to_string(),
+        );
+    }
+    let added: Vec<String> = changes
+        .iter()
+        .filter(|change| matches!(change.status, 'A' | 'R' | 'C'))
+        .map(|change| change.path.clone())
+        .collect();
+    let ownership_added = ownership_grew(&diff, &quality.python_implementation.ownership_ledger);
+    let python_hits = migration::new_python_without_ownership(
+        &added,
+        &quality.python_implementation.roots,
+        &quality.python_implementation.exempt_roots,
+        ownership_added,
+        false,
+    );
+    if !python_hits.is_empty() && evidence.migration.is_none() {
+        gaps.push(
+            "new Python implementation needs a Migration-Change: sentence in the commit message so CI applies the same exception"
+                .to_string(),
+        );
+    }
+    let introduced = added_lines(&diff);
+    let tokens = load_tokens(root, &quality.design.token_files);
+    let mut colours = false;
+    for (path, lines) in &introduced {
+        if !design::is_colour_file(path) || design::allow_path(path, &quality.design.allow_prefixes)
+        {
+            continue;
+        }
+        for line in lines {
+            if !design::off_token_hex(path, line, &tokens, &quality.design.allow_prefixes)
+                .is_empty()
+            {
+                colours = true;
+            }
+        }
+    }
+    if colours && evidence.design.is_none() {
+        gaps.push(
+            "an off-token colour needs a Design-Change: sentence in the commit message so CI applies the same exception"
+                .to_string(),
+        );
+    }
+    Ok(gaps)
 }
 
 struct Exceptions {
@@ -428,6 +527,50 @@ struct Exceptions {
     testing: bool,
     migration: bool,
     design: bool,
+    source: EvidenceSource,
+}
+
+#[derive(Clone, Copy)]
+enum EvidenceSource {
+    Environment,
+    CommitMessage,
+}
+
+impl EvidenceSource {
+    fn protected(self) -> &'static str {
+        match self {
+            Self::Environment => "ENEDI_CHANGE_REASON",
+            Self::CommitMessage => "Fixture-Update",
+        }
+    }
+
+    fn testing(self) -> &'static str {
+        match self {
+            Self::Environment => "ENEDI_CHANGE_TESTING",
+            Self::CommitMessage => "Testing-Change",
+        }
+    }
+
+    fn migration(self) -> &'static str {
+        match self {
+            Self::Environment => "ENEDI_CHANGE_MIGRATION",
+            Self::CommitMessage => "Migration-Change",
+        }
+    }
+
+    fn design(self) -> &'static str {
+        match self {
+            Self::Environment => "ENEDI_CHANGE_DESIGN",
+            Self::CommitMessage => "Design-Change",
+        }
+    }
+}
+
+/// Local hooks read the environment. A recorded commit is judged from its own
+/// trailers, so `diff` and GitHub Actions do not inherit a shell variable.
+enum Evidence {
+    Environment,
+    Message(String),
 }
 
 fn exceptions(quality: &Quality) -> Exceptions {
@@ -436,6 +579,31 @@ fn exceptions(quality: &Quality) -> Exceptions {
         testing: sentence_env("ENEDI_CHANGE_TESTING"),
         migration: sentence_env("ENEDI_CHANGE_MIGRATION"),
         design: sentence_env("ENEDI_CHANGE_DESIGN"),
+        source: EvidenceSource::Environment,
+    }
+}
+
+fn resolve_gate(quality: &Quality, evidence: &Evidence) -> (Exceptions, Option<String>) {
+    match evidence {
+        Evidence::Environment => {
+            let reason = env::var(&quality.protected.reason_env)
+                .ok()
+                .filter(|value| !value.trim().is_empty());
+            (exceptions(quality), reason)
+        }
+        Evidence::Message(message) => {
+            let found = acceptance::exception_evidence(message);
+            (
+                Exceptions {
+                    protected: found.protected.is_some(),
+                    testing: found.testing.is_some(),
+                    migration: found.migration.is_some(),
+                    design: found.design.is_some(),
+                    source: EvidenceSource::CommitMessage,
+                },
+                found.protected,
+            )
+        }
     }
 }
 
@@ -447,6 +615,16 @@ fn sentence_env(name: &str) -> bool {
 }
 
 fn scan_changes(root: &Path, quality: &Quality, view: View, migration_only: bool) -> i32 {
+    inspect(root, quality, view, migration_only, &Evidence::Environment)
+}
+
+fn inspect(
+    root: &Path,
+    quality: &Quality,
+    view: View,
+    migration_only: bool,
+    evidence: &Evidence,
+) -> i32 {
     let changes = match collect_changes(root, &view) {
         Ok(changes) => changes,
         Err(err) => {
@@ -457,7 +635,10 @@ fn scan_changes(root: &Path, quality: &Quality, view: View, migration_only: bool
     if changes.is_empty() {
         match view {
             View::Index => println!("enedi-check: nothing staged"),
-            View::Revision { .. } => println!("enedi-check: no changes in range"),
+            View::Revision { .. } => println!("enedi-check: no changes in this commit"),
+            View::Merge { .. } => {
+                println!("enedi-check: merge commit has no conflict resolution to check")
+            }
             View::Worktree => println!("enedi-check: worktree clean"),
         }
         return 0;
@@ -469,7 +650,15 @@ fn scan_changes(root: &Path, quality: &Quality, view: View, migration_only: bool
             return 2;
         }
     };
-    finish_scan(root, quality, &view, &changes, &diff, migration_only)
+    finish_scan(
+        root,
+        quality,
+        &view,
+        &changes,
+        &diff,
+        migration_only,
+        evidence,
+    )
 }
 
 fn scan_range(root: &Path, quality: &Quality, base: &str, head: &str) -> i32 {
@@ -481,16 +670,110 @@ fn scan_range(root: &Path, quality: &Quality, base: &str, head: &str) -> i32 {
         eprintln!("enedi-check: head revision {head} is not in this repository");
         return 2;
     }
-    let spec = format!("{base}...{head}");
-    scan_changes(
-        root,
-        quality,
-        View::Revision {
-            spec,
-            head: head.to_string(),
-        },
-        false,
-    )
+    let listed = match git_text(root, &["rev-list", "--reverse", &format!("{base}..{head}")]) {
+        Ok(text) => text,
+        Err(err) => {
+            eprintln!("enedi-check: {err}");
+            return 2;
+        }
+    };
+    let commits: Vec<String> = listed
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect();
+    if commits.is_empty() {
+        println!("enedi-check: no changes in range");
+        return 0;
+    }
+    let mut code = 0;
+    for commit in commits {
+        let parents = match commit_parents(root, &commit) {
+            Ok(parents) => parents,
+            Err(err) => {
+                eprintln!("enedi-check: {err}");
+                return 2;
+            }
+        };
+        let message = match git_text(root, &["log", "-1", "--format=%B", &commit]) {
+            Ok(message) => message,
+            Err(err) => {
+                eprintln!("enedi-check: {err}");
+                return 2;
+            }
+        };
+        let base = if let Some(parent) = parents.first() {
+            parent.clone()
+        } else {
+            match empty_tree(root) {
+                Ok(tree) => tree,
+                Err(err) => {
+                    eprintln!("enedi-check: {err}");
+                    return 2;
+                }
+            }
+        };
+        // A combined name-status diff includes clean edits at opposite ends
+        // of one file. Recreate the automatic merge to isolate manual edits.
+        // Git only supports remerge diffs for two parents. Keep combined
+        // checks for octopus merges, which Git would otherwise skip.
+        let view = if parents.len() >= 2 {
+            View::Merge {
+                base,
+                head: commit.clone(),
+                diff_mode: if parents.len() == 2 {
+                    "--remerge-diff"
+                } else {
+                    "--cc"
+                },
+            }
+        } else {
+            View::Revision {
+                base,
+                head: commit.clone(),
+            }
+        };
+        println!("enedi-check: commit {commit}");
+        let one = inspect(root, quality, view, false, &Evidence::Message(message));
+        if one == 2 {
+            return 2;
+        }
+        if one != 0 {
+            code = one;
+        }
+    }
+    code
+}
+
+fn commit_parents(root: &Path, commit: &str) -> Result<Vec<String>, String> {
+    let text = git_text(root, &["log", "-1", "--format=%P", commit])?;
+    Ok(text.split_whitespace().map(str::to_string).collect())
+}
+
+fn run_ci(root: &Path, quality: &Quality) -> i32 {
+    let event = env::var("GITHUB_EVENT_NAME").unwrap_or_default();
+    let before = env::var("ENEDI_CI_BEFORE").unwrap_or_default();
+    let base_ref = env::var("GITHUB_BASE_REF").unwrap_or_default();
+    let pr_head = env::var("ENEDI_CI_PR_HEAD").unwrap_or_default();
+    let sha = env::var("GITHUB_SHA").unwrap_or_default();
+    let default_branch = env::var("ENEDI_CI_DEFAULT_BRANCH").unwrap_or_else(|_| "main".to_string());
+    let range = match gitops::select_ci_range(
+        &event,
+        &before,
+        &base_ref,
+        &pr_head,
+        &sha,
+        &default_branch,
+    ) {
+        Ok(range) => range,
+        Err(err) => {
+            eprintln!("enedi-check: {err}");
+            return 2;
+        }
+    };
+    println!("enedi-check: range {} {}", range.base, range.head);
+    scan_range(root, quality, &range.base, &range.head)
 }
 
 fn finish_scan(
@@ -500,16 +783,14 @@ fn finish_scan(
     changes: &[Change],
     diff: &str,
     migration_only: bool,
+    evidence: &Evidence,
 ) -> i32 {
     let added = added_lines(diff);
-    let gate = exceptions(quality);
-    let reason = env::var(&quality.protected.reason_env)
-        .ok()
-        .filter(|value| !value.trim().is_empty());
+    let (gate, reason) = resolve_gate(quality, evidence);
     let clock = Clock::new(Duration::from_millis(quality.budgets.pre_commit_ms));
     let mut report = Report::new();
     if migration_only {
-        run_migration(root, quality, changes, diff, gate.migration, &mut report);
+        run_migration(root, quality, changes, diff, &gate, &mut report);
         return report.finish();
     }
     run_pre_commit_family(
@@ -552,7 +833,11 @@ fn run_pre_commit_family(
     } else if gate.protected {
         report.warn(
             "protected",
-            format!("ENEDI_CHANGE_REASON accepted for {}", protected.join(", ")),
+            format!(
+                "{} accepted for {}",
+                gate.source.protected(),
+                protected.join(", ")
+            ),
         );
     } else {
         for hit in acceptance::protected_without_reason(&paths, &quality.protected.paths, reason) {
@@ -567,14 +852,24 @@ fn run_pre_commit_family(
     if gate.testing && diff_removes_test_line(diff) {
         report.warn(
             "testing",
-            "ENEDI_CHANGE_TESTING accepted; assertion-deletion heuristic not applied",
+            format!(
+                "{} accepted; assertion-deletion heuristic not applied",
+                gate.source.testing()
+            ),
         );
     } else if diff.contains("+++ ") || diff.contains("+++ b/") {
         heuristic(report, false, "testing", assertion_hits, "");
     }
-    run_migration(root, quality, changes, diff, gate.migration, report);
+    run_migration(root, quality, changes, diff, gate, report);
     run_architecture(quality, added, report);
-    run_design(root, quality, added, gate.design, report);
+    run_design(
+        root,
+        quality,
+        added,
+        gate.design,
+        gate.source.design(),
+        report,
+    );
     run_denylist(root, quality, view, changes, report);
     if clock.over() {
         report.skip(
@@ -593,7 +888,7 @@ fn run_pre_commit_family(
         argv.push(root.display().to_string());
         match view {
             View::Index => argv.push("--index".to_string()),
-            View::Revision { head, .. } => {
+            View::Revision { head, .. } | View::Merge { head, .. } => {
                 argv.push("--revision".to_string());
                 argv.push(head.clone());
             }
@@ -650,9 +945,10 @@ fn run_migration(
     quality: &Quality,
     changes: &[Change],
     diff: &str,
-    reason_ok: bool,
+    gate: &Exceptions,
     report: &mut Report,
 ) {
+    let reason_ok = gate.migration;
     let added: Vec<String> = changes
         .iter()
         .filter(|change| matches!(change.status, 'A' | 'R' | 'C'))
@@ -677,7 +973,10 @@ fn run_migration(
     {
         report.warn(
             "migration",
-            "ENEDI_CHANGE_REASON accepted for new Python implementation",
+            format!(
+                "{} accepted for new Python implementation",
+                gate.source.migration()
+            ),
         );
     }
     heuristic(report, false, "migration", hits, "");
@@ -729,6 +1028,7 @@ fn run_design(
     quality: &Quality,
     added: &BTreeMap<String, Vec<String>>,
     reason_ok: bool,
+    via: &str,
     report: &mut Report,
 ) {
     let mut saw_colour_file = false;
@@ -756,13 +1056,8 @@ fn run_design(
         "design",
         "only new lines are checked; tokens.rs and tokens.css stay unimported, so existing colours are not failed",
     );
-    heuristic(
-        report,
-        reason_ok,
-        "design",
-        hits,
-        "ENEDI_CHANGE_DESIGN accepted for a new hex colour",
-    );
+    let allowed = format!("{via} accepted for a new hex colour");
+    heuristic(report, reason_ok, "design", hits, &allowed);
 }
 
 fn load_tokens(root: &Path, files: &[String]) -> std::collections::BTreeSet<String> {
@@ -795,7 +1090,7 @@ fn run_denylist(
             }
         };
         let old_rev = match view {
-            View::Revision { spec, .. } => spec.split("...").next().unwrap_or("HEAD"),
+            View::Revision { base, .. } | View::Merge { base, .. } => base.as_str(),
             _ => "HEAD",
         };
         let old_text = git_show(root, old_rev, &change.path).unwrap_or_default();
@@ -919,7 +1214,7 @@ fn size_limit(root: &Path, quality: &Quality, view: &View, path: &str) -> u64 {
     // An allowance covers an update of a fixture that already exists on the
     // parent side. A new path still uses the default limit.
     let parent = match view {
-        View::Revision { spec, .. } => spec.split("...").next().unwrap_or("HEAD"),
+        View::Revision { base, .. } | View::Merge { base, .. } => base.as_str(),
         _ => "HEAD",
     };
     if git_ok(root, &["cat-file", "-e", &format!("{parent}:{path}")]) {
@@ -963,10 +1258,7 @@ fn hit_is_introduced(
 
 fn parse_is_new(root: &Path, view: &View, path: &str, new_text: &str) -> bool {
     let old = match view {
-        View::Revision { spec, .. } => {
-            let base = spec.split("...").next().unwrap_or("HEAD");
-            git_show(root, base, path).ok()
-        }
+        View::Revision { base, .. } | View::Merge { base, .. } => git_show(root, base, path).ok(),
         _ => git_show(root, "HEAD", path).ok(),
     };
     match old {
@@ -1058,28 +1350,165 @@ fn run_rustfmt(
 }
 
 /// Index and revision checks format the blob Git will record, not the worktree.
+///
+/// rustfmt follows `mod` declarations. A snapshot that only contains the
+/// changed file fails a comment-only edit of a crate root because the sibling
+/// modules are absent. The snapshot therefore contains every tracked Rust file
+/// in that file's crate, read from the same view, and rustfmt checks only the
+/// paths that changed.
 fn materialize(root: &Path, view: &View, changes: &[Change]) -> Result<Option<PathBuf>, String> {
     if matches!(view, View::Worktree) {
         return Ok(None);
     }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("enedi-check-snapshot-{stamp}"));
-    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let dir = tempdir::unique_dir("enedi-check-snapshot")?;
+    let mut files = BTreeSet::new();
     for change in changes {
         if change.status == 'D' || !change.path.ends_with(".rs") {
             continue;
         }
-        let bytes = file_bytes(root, &change.path, view)?;
-        let dest = dir.join(&change.path);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        if let Some(crate_dir) = crate_directory(root, view, &change.path) {
+            for path in rust_in_crate(root, view, &crate_dir)? {
+                files.insert(path);
+            }
         }
-        fs::write(&dest, bytes).map_err(|err| format!("{}: {err}", dest.display()))?;
+        expand_modules(root, view, &change.path, &mut files)?;
+    }
+    for path in &files {
+        let bytes = match file_bytes(root, path, view) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                let _ = fs::remove_dir_all(&dir);
+                return Err(err);
+            }
+        };
+        let dest = dir.join(path);
+        if let Some(parent) = dest.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                let _ = fs::remove_dir_all(&dir);
+                return Err(err.to_string());
+            }
+        }
+        if let Err(err) = fs::write(&dest, bytes) {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(format!("{}: {err}", dest.display()));
+        }
     }
     Ok(Some(dir))
+}
+
+fn crate_directory(root: &Path, view: &View, file: &str) -> Option<String> {
+    let mut dir = Path::new(file).parent().map(Path::to_path_buf);
+    while let Some(current) = dir {
+        let manifest = if current.as_os_str().is_empty() {
+            "Cargo.toml".to_string()
+        } else {
+            current
+                .join("Cargo.toml")
+                .to_string_lossy()
+                .replace('\\', "/")
+        };
+        if blob_exists(root, view, &manifest) {
+            return Some(current.to_string_lossy().replace('\\', "/"));
+        }
+        if current.as_os_str().is_empty() {
+            break;
+        }
+        dir = current.parent().map(Path::to_path_buf);
+    }
+    None
+}
+
+fn rust_in_crate(root: &Path, view: &View, crate_dir: &str) -> Result<Vec<String>, String> {
+    let prefix = crate_dir.trim_matches('/');
+    let bytes = match view {
+        View::Index if prefix.is_empty() => git_bytes(root, &["ls-files", "-z"])?,
+        View::Index => git_bytes(root, &["ls-files", "-z", "--", prefix])?,
+        View::Revision { head, .. } | View::Merge { head, .. } if prefix.is_empty() => {
+            git_bytes(root, &["ls-tree", "-r", "--name-only", "-z", head])?
+        }
+        View::Revision { head, .. } | View::Merge { head, .. } => git_bytes(
+            root,
+            &["ls-tree", "-r", "--name-only", "-z", head, "--", prefix],
+        )?,
+        View::Worktree => return Err("worktree rustfmt does not snapshot".to_string()),
+    };
+    let mut files = Vec::new();
+    for path in String::from_utf8_lossy(&bytes).split('\0') {
+        if path.is_empty() || !path.ends_with(".rs") {
+            continue;
+        }
+        if path.split('/').any(|part| part == "target") {
+            continue;
+        }
+        files.push(path.to_string());
+    }
+    Ok(files)
+}
+
+fn expand_modules(
+    root: &Path,
+    view: &View,
+    start: &str,
+    files: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    let mut queue = vec![start.to_string()];
+    while let Some(path) = queue.pop() {
+        if !path.ends_with(".rs") || !files.insert(path.clone()) {
+            continue;
+        }
+        let Ok(text) = file_text(root, &path, view) else {
+            continue;
+        };
+        let parent = Path::new(&path)
+            .parent()
+            .unwrap_or(Path::new(""))
+            .to_string_lossy()
+            .replace('\\', "/");
+        for name in module_names(&text) {
+            let stem = if parent.is_empty() {
+                name
+            } else {
+                format!("{parent}/{name}")
+            };
+            for candidate in [format!("{stem}.rs"), format!("{stem}/mod.rs")] {
+                if blob_exists(root, view, &candidate) {
+                    queue.push(candidate);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn module_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("//") || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some(rest) = trimmed
+            .strip_prefix("pub mod ")
+            .or_else(|| trimmed.strip_prefix("mod "))
+        else {
+            continue;
+        };
+        let rest = rest.trim().trim_end_matches(';').trim();
+        if rest.contains('{') || rest.contains(' ') || rest.is_empty() {
+            continue;
+        }
+        if rest
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        {
+            names.push(rest.to_string());
+        }
+    }
+    names
+}
+
+fn blob_exists(root: &Path, view: &View, path: &str) -> bool {
+    file_bytes(root, path, view).is_ok()
 }
 
 fn edition_for(root: &Path, file: &Path) -> String {
@@ -1120,8 +1549,8 @@ fn edition_in(text: &str) -> Option<String> {
     None
 }
 
-fn pre_push(root: &Path, quality: &Quality) -> i32 {
-    let updates = match read_push_updates(root) {
+fn pre_push(root: &Path, quality: &Quality, outgoing: bool) -> i32 {
+    let updates = match read_push_updates(root, outgoing) {
         Ok(updates) => updates,
         Err(err) => {
             eprintln!("enedi-check: {err}");
@@ -1142,8 +1571,10 @@ fn pre_push(root: &Path, quality: &Quality) -> i32 {
     code
 }
 
-fn read_push_updates(root: &Path) -> Result<Vec<RefUpdate>, String> {
-    if std::io::stdin().is_terminal() {
+fn read_push_updates(root: &Path, outgoing: bool) -> Result<Vec<RefUpdate>, String> {
+    // `--outgoing` is `just check-push`. Git's hook does not pass it, so an
+    // empty hook stdin still means Git is not updating any ref.
+    if outgoing || std::io::stdin().is_terminal() {
         return synthesize_head_push(root);
     }
     let mut text = String::new();
@@ -1295,14 +1726,8 @@ fn checkout_commit(repo: &Path, sha: &str) -> Result<Checkout, String> {
             temporary: false,
         });
     }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("enedi-check-push-{stamp}"));
-    if dir.exists() {
-        let _ = fs::remove_dir_all(&dir);
-    }
+    let dir = tempdir::unique_dir("enedi-check-push")?;
+    fs::remove_dir(&dir).map_err(|err| format!("prepare {}: {err}", dir.display()))?;
     let output = Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -1688,9 +2113,16 @@ fn collect_changes(root: &Path, view: &View) -> Result<Vec<Change>, String> {
             root,
             &["diff", "--cached", "--name-status", "-z"],
         )?),
-        View::Revision { spec, .. } => {
-            parse_name_status(&git_bytes(root, &["diff", "--name-status", "-z", spec])?)
-        }
+        View::Revision { base, head } => parse_name_status(&git_bytes(
+            root,
+            &["diff", "--name-status", "-z", base, head],
+        )?),
+        View::Merge {
+            head, diff_mode, ..
+        } => parse_name_status(&git_bytes(
+            root,
+            &["show", "--format=", diff_mode, "--name-status", "-z", head],
+        )?),
         View::Worktree => {
             let mut changes = if git_ok(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
                 parse_name_status(&git_bytes(root, &["diff", "--name-status", "-z", "HEAD"])?)?
@@ -1719,7 +2151,15 @@ fn collect_changes(root: &Path, view: &View) -> Result<Vec<Change>, String> {
 fn diff_text(root: &Path, view: &View, changes: &[Change]) -> Result<String, String> {
     let mut text = match view {
         View::Index => git_text(root, &["diff", "--cached", "-U0", "--no-color"])?,
-        View::Revision { spec, .. } => git_text(root, &["diff", "-U0", "--no-color", spec])?,
+        View::Revision { base, head } => {
+            git_text(root, &["diff", "-U0", "--no-color", base, head])?
+        }
+        View::Merge {
+            head, diff_mode, ..
+        } => git_text(
+            root,
+            &["show", "--format=", diff_mode, "-U0", "--no-color", head],
+        )?,
         View::Worktree => {
             if git_ok(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
                 git_text(root, &["diff", "HEAD", "-U0", "--no-color"])?
@@ -1835,7 +2275,7 @@ fn git_show(root: &Path, rev: &str, path: &str) -> Result<String, String> {
 fn object_spec(view: &View, path: &str) -> Option<String> {
     match view {
         View::Index => Some(format!(":{path}")),
-        View::Revision { head, .. } => Some(format!("{head}:{path}")),
+        View::Revision { head, .. } | View::Merge { head, .. } => Some(format!("{head}:{path}")),
         View::Worktree => None,
     }
 }
@@ -2099,18 +2539,30 @@ fn is_structured(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{conflict_markers, load_quality, reject_oversized};
-    use std::env::temp_dir;
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::thread;
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir = temp_dir().join(format!("enedi-check-{name}-{stamp}"));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+        crate::tempdir::unique_dir(&format!("enedi-check-{name}")).unwrap()
+    }
+
+    #[test]
+    fn temporary_directories_do_not_share_a_name() {
+        let mut handles = Vec::new();
+        for _ in 0..32 {
+            handles.push(thread::spawn(|| {
+                crate::tempdir::unique_dir("enedi-check-collision")
+            }));
+        }
+        let mut paths = std::collections::BTreeSet::new();
+        for handle in handles {
+            let path = handle.join().unwrap().unwrap();
+            assert!(path.is_dir(), "{}", path.display());
+            assert!(paths.insert(path.clone()), "{}", path.display());
+        }
+        for path in paths {
+            let _ = fs::remove_dir_all(path);
+        }
     }
 
     #[test]
