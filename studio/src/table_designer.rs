@@ -340,7 +340,9 @@ fn plan_availability(s: &Studio, k: &Kit, book: &Book) -> El {
             "The actions a seat can start are the plan's. A hidden prompt still has a standard answer.",
         ))
         .child(crate::compiler_status::notice(s, k, "designer"));
-    let Some(actions) = crate::compiler_status::offered(s) else {
+    // The compiled ruleset still lists the action when this layout shelves the control.
+    // Seat offers are separate: a player is not offered an action the layout hides.
+    let Some(actions) = crate::compiler_status::authored(s) else {
         return column;
     };
     if actions.is_empty() {
@@ -1053,7 +1055,7 @@ fn component(s: &Studio, k: &Kit, book: &Book, id: &str) -> El {
             .child(details("Rain taps against a high stained-glass window.")),
         "seen" => chips(&["Locked chest", "Brass lantern", "North arch"]),
         "actions" | "authored_actions" if book_compiles(book) => {
-            match crate::compiler_status::offered(s) {
+            match crate::compiler_status::authored(s) {
                 Some(actions) if actions.is_empty() => details("No published action yet."),
                 Some(actions) => plan_chips(k, &actions),
                 None => crate::compiler_status::notice(s, k, "designer-preview"),

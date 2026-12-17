@@ -22,7 +22,10 @@ pub enum CompilerView {
     Ready {
         procedures: usize,
         values: usize,
+        /// Player procedures bound to a seat whose layout shows Actions.
         actions: Vec<(String, String)>,
+        /// Player procedures in the compiled ruleset, whether or not a layout shows them.
+        authored: Vec<(String, String)>,
     },
     /// The in-process compiler or its importer refused the document.
     Faults(Vec<Fault>),
@@ -51,10 +54,23 @@ pub fn view(s: &Studio) -> CompilerView {
     ready_bundle(&compile_bundle(&source))
 }
 
-/// Actions the compiler published. `None` when it did not produce a plan.
+/// Actions a seat can start. `None` when the compiler did not produce a plan.
+///
+/// A layout that shelves Actions omits the procedure here. The procedure is
+/// still in [`authored`].
 pub fn offered(s: &Studio) -> Option<Vec<(String, String)>> {
     match view(s) {
         CompilerView::Ready { actions, .. } => Some(actions),
+        _ => None,
+    }
+}
+
+/// Player procedures that exist in the compiled ruleset.
+///
+/// Hiding the Actions control does not remove these. Seat offers are [`offered`].
+pub fn authored(s: &Studio) -> Option<Vec<(String, String)>> {
+    match view(s) {
+        CompilerView::Ready { authored, .. } => Some(authored),
         _ => None,
     }
 }
@@ -70,6 +86,7 @@ pub fn notice(s: &Studio, k: &Kit, page: &str) -> El {
             procedures,
             values,
             actions,
+            ..
         } => shell::prose(
             k,
             &format!(
@@ -224,7 +241,36 @@ fn ready_bundle(bundle: &Value) -> CompilerView {
         procedures,
         values,
         actions,
+        authored: player_procedures(bundle),
     }
+}
+
+/// Player procedures the compiler kept. A shelved layout does not drop them.
+fn player_procedures(bundle: &Value) -> Vec<(String, String)> {
+    let labels = bundle
+        .pointer("/draft/presentation/labels")
+        .and_then(Value::as_object);
+    let mut rows: Vec<(String, String)> = bundle
+        .pointer("/draft/rules/procedures")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("access").and_then(Value::as_str) == Some("player"))
+        .filter_map(|row| {
+            let id = row.get("id")?.as_str()?.to_string();
+            let owner = row.get("owner").and_then(Value::as_str).unwrap_or("actor");
+            let key = format!("{owner}.procedure.{id}");
+            let label = labels
+                .and_then(|map| map.get(&key))
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .unwrap_or(id.as_str())
+                .to_string();
+            Some((id, label))
+        })
+        .collect();
+    rows.sort();
+    rows
 }
 
 #[cfg(test)]
@@ -495,8 +541,18 @@ mod tests {
         }
         assert!(
             !ready_actions(&studio).iter().any(|(id, _)| id == "glance"),
-            "shelved actions are not offered"
+            "a shelved layout does not offer the action to the player seat"
         );
+        match view(&studio) {
+            CompilerView::Ready { authored, .. } => assert!(
+                authored
+                    .iter()
+                    .any(|(id, label)| id == "glance" && label == "Glance"),
+                "the authored action stays in the compiled ruleset"
+            ),
+            CompilerView::Faults(faults) => panic!("expected a plan, got {faults:?}"),
+            CompilerView::Unavailable => panic!("expected a plan, compiler unavailable"),
+        }
         let book = studio.open_book_doc().expect("open");
         let shelved = compile_bundle(&authored_source(
             book,

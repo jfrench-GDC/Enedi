@@ -2544,7 +2544,10 @@ mod tests {
         assert_eq!(dark["hit"], serde_json::Value::Null);
         assert_eq!(dark["rolled"], false, "no Light rolls nothing");
         assert!(
-            dark["refused"].as_str().unwrap_or("").contains("Insufficient Light"),
+            dark["refused"]
+                .as_str()
+                .unwrap_or("")
+                .contains("Insufficient Light"),
             "{}",
             dark["refused"]
         );
@@ -3361,7 +3364,10 @@ mod tests {
             .state
             .mechanic("procedures")
             .unwrap_or_else(|| serde_json::json!({}));
-        if let Some(rows) = document.get_mut(kind).and_then(|value| value.as_array_mut()) {
+        if let Some(rows) = document
+            .get_mut(kind)
+            .and_then(|value| value.as_array_mut())
+        {
             for row in rows.iter_mut() {
                 if row.get("id").and_then(|value| value.as_str()) == Some(id) {
                     row["initial"] = serde_json::json!(initial);

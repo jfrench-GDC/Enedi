@@ -42,6 +42,28 @@ def _book():
     )
 
 
+def _reading_light_book():
+    """The action reads the current Light balance and then spends one."""
+    spend = procedures.construct(
+        "spend", "Spend",
+        [{"op": "set", "name": "seen", "type": "number", "value": {"ref": "input.light"}}],
+        inputs=[{"name": "light", "type": "number"}],
+        cost=[{"resource": "light", "amount": 1}],
+    )
+    spend["player_action"] = True
+    mark = procedures.construct("mark", "Mark", [
+        {"op": "set", "name": "note", "type": "boolean", "value": {"lit": True}},
+    ])
+    mark["player_action"] = True
+    return procedures.document(
+        [spend, mark],
+        revision="read-light",
+        resources=[{
+            "id": "light", "label": "Light", "initial": 2, "max": 2, "owner": "personal",
+        }],
+    )
+
+
 def _light_book():
     book = _book()
     gain = procedures.construct("gain", "Gain", [
@@ -493,6 +515,7 @@ class RustAuthority(unittest.TestCase):
             self.assertTrue(replay_playthrough(self.store, engine.campaign.id)["ok"])
 
     def test_a_suspended_action_survives_restart_and_a_repeated_answer(self):
+        """02. A pinned campaign plays on the installed Rust core, and a paused procedure resumes."""
         engine = self._open(_held("manual"), "manual")
         with core_bridge.python_gameplay_disabled():
             started = execute_action(
@@ -864,6 +887,35 @@ class RustAuthority(unittest.TestCase):
             self.assertIsNone(_turns(engine))
             replayed = replay_playthrough(self.store, engine.campaign.id)
             self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+    def test_a_resource_input_refilled_after_a_spend_is_still_the_same_request(self):
+        """M0 retry identity. The direct adapter refills Light from the balance this command just spent.
+
+        The public session path already returns the stored result. This test
+        submits the same command id through the Rust adapter again, after that
+        adapter has read the new Light balance into the input.
+        """
+        engine = self._open(_reading_light_book(), "read-light")
+        with core_bridge.python_gameplay_disabled():
+            self.assertEqual(_resource(engine, "light"), 2)
+            first = engine.kernel_action("pc", "spend", command_id="spend-1")
+            self.assertFalse(first.get("duplicate"))
+            self.assertEqual(_resource(engine, "light"), 1)
+            again = engine.kernel_action("pc", "spend", command_id="spend-1")
+            self.assertTrue(again.get("duplicate"))
+            self.assertEqual(again.get("action"), "spend")
+            self.assertEqual(_resource(engine, "light"), 1)
+            public = execute_action({
+                "type": "kernel_action", "actor": "pc", "action": "spend",
+                "command_id": "spend-1",
+            }, engine)
+            self.assertTrue(public.get("duplicate"))
+            self.assertEqual(_resource(engine, "light"), 1)
+            with self.assertRaises(EngineError) as conflict:
+                engine.kernel_action("pc", "mark", command_id="spend-1")
+            self.assertIn("payload conflict", str(conflict.exception))
+            self.assertEqual(_resource(engine, "light"), 1)
+            self.assertIsNone(_turns(engine))
 
     def test_a_procedure_aimed_at_someone_else_is_refused_by_rust(self):
         engine = self.engine

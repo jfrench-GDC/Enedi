@@ -86,8 +86,10 @@ requirements:
     a paused procedure resumes.
   required_evidence:
   - behavioural_test
+  evidence:
+    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_suspended_action_survives_restart_and_a_repeated_answer
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: The test plays a pinned campaign on the installed Rust core and resumes the paused procedure after reload. Status stays partial. M0 is not signed off.
 - id: '03'
   title: Executor pinning, save compatibility and content versioning
   acceptance:
@@ -115,8 +117,10 @@ requirements:
     bridge.
   required_evidence:
   - behavioural_test
+  evidence:
+    behavioural_test: engine/tests/test_core_bridge.py::RustMatchesPythonTests::test_manual_and_automated_match_python
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: The test runs Automated, Assisted, Manual, and Adjudicated on the installed Rust bridge. Status stays partial. M0 is not signed off.
 - id: '06'
   title: Compilation of authored rules, costs, guards and helpers
   acceptance:

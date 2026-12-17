@@ -1344,6 +1344,19 @@ mod tests {
         })));
         assert_eq!(shelved["ok"], json!(true), "{}", shelved["diagnostics"]);
         assert!(action_ids(&shelved).is_empty());
+        assert!(
+            shelved["draft"]["rules"]["procedures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == "search" && row["access"] == "player"),
+            "shelving the control does not remove the authored action"
+        );
+        assert!(
+            !shelved["report"]["actions"].to_string().contains("search"),
+            "no seat is offered search when the layout shelves the control: {}",
+            shelved["report"]["actions"]
+        );
         assert_ne!(shelved["report"]["digest"], shown["report"]["digest"]);
         let shelved_fields = shelved["draft"]["rules"]["fields"].as_array().unwrap();
         assert!(shelved_fields

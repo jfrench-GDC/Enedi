@@ -858,6 +858,14 @@ mod tests {
             None,
         );
         let shelved_ids = ids(&shelved);
+        assert!(
+            shelved["procedures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == "mark"),
+            "the authored procedure stays on the seat snapshot"
+        );
         assert!(!shelved_ids.contains(&"mark".to_string()));
         assert!(shelved_ids.contains(&"end-turn".to_string()));
         assert_eq!(action_blocked(&shelved, "mark").unwrap(), SHELVED_ACTIONS);

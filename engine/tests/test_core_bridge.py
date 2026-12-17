@@ -78,6 +78,7 @@ class RustMatchesPythonTests(unittest.TestCase):
             Host(table.host.archive, table.host.published, campaign_id="cp01", executor=core_bridge.PYTHON)
 
     def test_manual_and_automated_match_python(self):
+        """05. Automated, Assisted, Manual, and Adjudicated each run on the installed bridge."""
         from dmcore.procedures import construct, document
         body = construct(
             "wait", "Wait",

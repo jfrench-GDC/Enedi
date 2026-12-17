@@ -320,6 +320,127 @@ fn a_rebuilt_view_and_host_context_do_not_change_request_identity() {
     assert!(conflict.contains("payload conflict"), "{conflict}");
 }
 
+fn light_view(balance: i64) -> serde_json::Value {
+    let mut values = serde_json::Map::new();
+    values.insert("[\"pc\", \"light\"]".into(), json!(balance));
+    json!({
+        "actor": "pc",
+        "kind": "pc",
+        "present": true,
+        "alive": true,
+        "ended": false,
+        "procedures": [{
+            "id": "spend",
+            "label": "Spend",
+            "player_action": true,
+            "inputs": [{"name": "light", "type": "number"}],
+            "outputs": [{"name": "seen", "type": "number"}],
+            "cost": [{"resource": "light", "amount": 1}],
+            "steps": [{
+                "op": "set",
+                "name": "seen",
+                "type": "number",
+                "value": {"ref": "input.light"}
+            }]
+        }],
+        "resources": {"light": {"label": "Light", "min": 0, "max": 2, "owner": "personal"}},
+        "values": values,
+        "tracks": {},
+        "profile": {},
+        "known_facts": [],
+        "scenario_facts": [],
+        "done_procs": []
+    })
+}
+
+fn spend_command(balance: i64, stake: i64, procedure: &str) -> serde_json::Value {
+    json!({
+        "schema": 1,
+        "id": "spend-1",
+        "type": "play",
+        "procedure": procedure,
+        "actor": "pc",
+        "inputs": {"actor": "pc", "light": balance, "stake": stake},
+        "view": light_view(balance)
+    })
+}
+
+#[test]
+fn a_refilled_resource_input_is_the_same_request() {
+    let started = session(json!({
+        "document": {
+            "resources": [{
+                "id": "light",
+                "label": "Light",
+                "initial": 2,
+                "min": 0,
+                "max": 2,
+                "owner": "personal"
+            }],
+            "procedures": [{
+                "id": "spend",
+                "player_action": true,
+                "inputs": [{"name": "light", "type": "number"}],
+                "outputs": [{"name": "seen", "type": "number"}],
+                "cost": [{"resource": "light", "amount": 1}],
+                "steps": [{
+                    "op": "set",
+                    "name": "seen",
+                    "type": "number",
+                    "value": {"ref": "input.light"}
+                }]
+            }, {
+                "id": "mark",
+                "player_action": true,
+                "steps": [{
+                    "op": "set",
+                    "name": "note",
+                    "type": "boolean",
+                    "value": {"lit": true}
+                }]
+            }]
+        }
+    }));
+    let first: serde_json::Value = serde_json::from_str(
+        &submit(&started, &spend_command(2, 3, "spend").to_string()).expect("first spend"),
+    )
+    .unwrap();
+    assert_eq!(first["status"], "completed");
+    assert_eq!(first["outputs"]["seen"], json!(2));
+    assert_eq!(first["values"]["[\"pc\", \"light\"]"], json!(1));
+    let mut again = first["session"].clone();
+    again["command_log"] = first["command_log"].clone();
+    let second: serde_json::Value = serde_json::from_str(
+        &submit(
+            &again.to_string(),
+            &spend_command(1, 3, "spend").to_string(),
+        )
+        .expect("retry"),
+    )
+    .unwrap();
+    assert_eq!(second["duplicate"], true);
+    assert_eq!(second["status"], "completed");
+    assert_eq!(
+        second["receipt"]["state"]["values"]["[\"pc\", \"light\"]"],
+        json!(1),
+        "the stored result still shows the first spend"
+    );
+    assert_ne!(
+        second.pointer("/values/[\"pc\", \"light\"]"),
+        Some(&json!(0)),
+        "a retry must not spend again"
+    );
+    let stake = submit(
+        &again.to_string(),
+        &spend_command(1, 9, "spend").to_string(),
+    )
+    .expect_err("different stake");
+    assert!(stake.contains("payload conflict"), "{stake}");
+    let procedure = submit(&again.to_string(), &spend_command(1, 3, "mark").to_string())
+        .expect_err("different procedure");
+    assert!(procedure.contains("payload conflict"), "{procedure}");
+}
+
 #[test]
 fn command_schema_is_required_and_unknown_versions_are_refused() {
     let missing = apply_command(&session(json!({})), r#"{"type":"end_turn"}"#).expect_err("bare");

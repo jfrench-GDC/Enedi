@@ -8,11 +8,38 @@ use rune::{Align, El, Family, ScrollSpec, Shape, SurfaceFit, TextStyle, col, el,
 use rune_kit::{Button, ButtonVariant, Field, Kit, Slider, TextInput};
 use serde_json::Value;
 
+use std::cell::Cell;
+
 use crate::cards;
 use crate::dice;
 use crate::icons;
 use crate::model::{Book, DeskFace, ScreenBlock, Studio};
 use crate::shell;
+
+thread_local! {
+    /// The instant this paint started. One frame is one moment on the desk.
+    static REVEAL_AT: Cell<Option<web_time::Instant>> = const { Cell::new(None) };
+}
+
+/// Sample the typewriter clock once, before the desk is drawn.
+///
+/// A slow paint must not spend the narration budget while the line is still
+/// being built, or the spoken line appears in the same frame as the prose.
+pub fn begin_reveal_clock() {
+    REVEAL_AT.with(|cell| cell.set(Some(web_time::Instant::now())));
+}
+
+fn reveal_instant() -> web_time::Instant {
+    REVEAL_AT
+        .with(|cell| cell.get())
+        .unwrap_or_else(web_time::Instant::now)
+}
+
+fn typing_elapsed(at: Option<web_time::Instant>) -> u128 {
+    at.and_then(|start| reveal_instant().checked_duration_since(start))
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0)
+}
 
 pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     if s.desk_face == DeskFace::Gm && !s.editor_open {
@@ -8075,15 +8102,15 @@ fn shown_text(s: &Studio, row: &Value, full: &str) -> String {
     if s.desk_type_key != key {
         return String::new();
     }
-    let elapsed = s
-        .desk_type_at
-        .map(|at| at.elapsed().as_millis())
-        .unwrap_or(0);
+    let elapsed = typing_elapsed(s.desk_type_at);
     let (count, _) = typed_prefix(full, elapsed);
     full.chars().take(count).collect()
 }
 
 pub fn advance_typewriter(s: &mut Studio) -> bool {
+    // The following paint uses this instant, so a slow frame cannot write the
+    // spoken line before the narration has been on screen.
+    begin_reveal_clock();
     if s.surface != crate::model::Surface::Desk || s.desk_story == "log" {
         return false;
     }
@@ -8114,13 +8141,10 @@ pub fn advance_typewriter(s: &mut Studio) -> bool {
     let key = entry_key(row);
     if s.desk_type_key != key {
         s.desk_type_key = key;
-        s.desk_type_at = Some(web_time::Instant::now());
+        s.desk_type_at = Some(reveal_instant());
         return true;
     }
-    let elapsed = s
-        .desk_type_at
-        .map(|at| at.elapsed().as_millis())
-        .unwrap_or(0);
+    let elapsed = typing_elapsed(s.desk_type_at);
     let total: u128 = reveal_texts(row).iter().map(|part| typed_ms(part)).sum();
     if elapsed >= total {
         s.desk_seen.push(s.desk_type_key.clone());
@@ -8982,11 +9006,7 @@ fn reveal_of(s: &Studio, row: &Value) -> Reveal {
     if s.desk_type_key != key {
         return Reveal::Pending;
     }
-    Reveal::Left(
-        s.desk_type_at
-            .map(|at| at.elapsed().as_millis())
-            .unwrap_or(0),
-    )
+    Reveal::Left(typing_elapsed(s.desk_type_at))
 }
 
 /// A press on the entry being written shows all of it.
@@ -12027,6 +12047,7 @@ mod reveal_tests {
     fn typed_for(rt: &mut Runtime<Studio>, ms: u128) {
         let ago = std::time::Duration::from_millis(ms as u64);
         rt.state.desk_type_at = web_time::Instant::now().checked_sub(ago);
+        begin_reveal_clock();
         rt.invalidate();
         rt.frame(1.0 / 60.0);
     }

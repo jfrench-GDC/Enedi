@@ -297,10 +297,35 @@ const EXECUTION_CONTEXT: &[&str] = &[
     "captured_at",
 ];
 
+/// Input names the host refills from the seat snapshot.
+///
+/// The offer view names resources, profile values, and tracks. It is not part
+/// of the digest. The values the host copies into `inputs` from those names
+/// are not either: a retry sends the balance this command just changed.
+/// A player-supplied input that is not one of those names stays in the digest.
+fn state_derived_inputs(command: &Value) -> Vec<String> {
+    let Some(view) = command.get("view").filter(|view| view.is_object()) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for key in ["resources", "profile", "tracks"] {
+        if let Some(map) = view.get(key).and_then(Value::as_object) {
+            names.extend(map.keys().cloned());
+        }
+    }
+    names
+}
+
 fn command_digest(command: &Value) -> String {
+    let derived = state_derived_inputs(command);
     let mut payload = command.as_object().cloned().unwrap_or_default();
     for key in EXECUTION_CONTEXT {
         payload.remove(*key);
+    }
+    if let Some(inputs) = payload.get_mut("inputs").and_then(Value::as_object_mut) {
+        for name in &derived {
+            inputs.remove(name);
+        }
     }
     digest(&Value::Object(payload))
 }
