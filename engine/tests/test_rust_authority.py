@@ -5,6 +5,7 @@ decide eligibility, affordability, or whether a repeated command ticks again.
 """
 import json
 import sqlite3
+import sys
 import tempfile
 import threading
 import unittest
@@ -1295,6 +1296,106 @@ def _action(engine, actor, name):
 def _zone(engine, zone):
     rows = panel(engine, engine.campaign.entities["pc"])["zones"]
     return next(row["count"] for row in rows if row["id"] == zone)
+
+
+def play_editor_book(book):
+    """Save a Studio book, install it, play Search on Rust, and reload.
+
+    The procedure document is the one the editor saved. The die face is 3.
+    A Light cost the seat cannot pay is refused before the roll, and the same
+    command raises that refusal again after reload.
+    """
+    folder = tempfile.TemporaryDirectory()
+    try:
+        with patch.object(systems, "OVERLAY_DIR", Path(folder.name)):
+            studio = Path(__file__).resolve().parents[2] / "studio"
+            if str(studio) not in sys.path:
+                sys.path.insert(0, str(studio))
+            from build_catalog import save_studio_book
+
+            saved = save_studio_book(book, {})
+            saved = save_studio_book(saved, {})
+            ruleset = saved["id"]
+            document = systems.profile_for(ruleset, book=True)["procedures"]
+            steps = document["procedures"][0]["steps"]
+            roll, total, margin = steps[0], steps[1], steps[2]
+            if roll.get("mode") != "sum" or roll.get("op") != "roll":
+                raise AssertionError("the editor die is not a sum roll")
+            if total.get("op") != "set" or margin.get("op") != "compare":
+                raise AssertionError("Insight and the target are not separate steps")
+            if "against" in roll:
+                raise AssertionError("the difficulty was folded onto the roll")
+
+            store = StateStore(enable_mirror=False)
+            scene = {
+                "id": ruleset + "-scene", "title": "Room", "ruleset": ruleset,
+                "starting_location": "hall",
+                "locations": [{"id": "hall", "name": "Hall"}],
+                "party": [{"id": "pc", "name": "Charles", "hp": 10}],
+                "facts": [],
+            }
+            built = Scenario.from_dict(scene).build_campaign(ruleset + "-table", seed=3)
+            built.seed = 3
+            built.deterministic = True
+            built.play_source = "human"
+            built.scenario_revision = store.upsert_scenario_version(
+                scene["id"], scene, source="play",
+            )
+            store.create_campaign(built)
+            engine = Engine(built, store=store, roller=Roller(seed=3))
+            engine.roller = Mock()
+            engine.roller.roll.return_value.total = 3
+            command_id = "editor-search"
+            outcome = {
+                "mode": roll["mode"],
+                "steps": [roll["op"], total["op"], margin["op"]],
+                "target": next(row["initial"] for row in document["values"] if row["id"] == "target"),
+                "light_initial": next(
+                    row["initial"] for row in document["resources"] if row["id"] == "light"
+                ),
+            }
+            with core_bridge.python_gameplay_disabled():
+                try:
+                    played = execute_action({
+                        "type": "kernel_action", "actor": "pc", "action": "search",
+                        "command_id": command_id,
+                    }, engine)
+                except EngineError as refused:
+                    outcome["refused"] = str(refused)
+                    outcome["hit"] = None
+                    outcome["rolled"] = engine.roller.roll.called
+                else:
+                    outcome["refused"] = None
+                    outcome["hit"] = played["hit"]
+                    outcome["roll"] = played["roll"]
+                    outcome["rolled"] = True
+                    outcome["duplicate"] = bool(played.get("duplicate"))
+            outcome["light"] = _resource(engine, "light")
+            outcome["insight"] = _resource(engine, "insight")
+            outcome["clue"] = _resource(engine, "clue")
+            campaign = store.load_campaign(engine.campaign.id)
+            engine = Engine(campaign, store=store, roller=roller_from_campaign(campaign))
+            outcome["reloaded"] = {
+                "light": _resource(engine, "light"),
+                "insight": _resource(engine, "insight"),
+                "clue": _resource(engine, "clue"),
+            }
+            with core_bridge.python_gameplay_disabled():
+                try:
+                    again = execute_action({
+                        "type": "kernel_action", "actor": "pc", "action": "search",
+                        "command_id": command_id,
+                    }, engine)
+                except EngineError as refused:
+                    outcome["again"] = {"refused": str(refused)}
+                else:
+                    outcome["again"] = {
+                        "duplicate": bool(again.get("duplicate")),
+                        "hit": again.get("hit"),
+                    }
+            return outcome
+    finally:
+        folder.cleanup()
 
 
 if __name__ == "__main__":

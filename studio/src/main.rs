@@ -2511,6 +2511,58 @@ mod tests {
         assert_eq!(search["steps"][1]["op"], "set");
         assert_eq!(search["steps"][2]["op"], "compare");
 
+        rt.state.set_procedures_intent("replace");
+        let tie = play_editor_book(rt.state.open_book_doc().unwrap());
+        assert_eq!(tie["mode"], "sum");
+        assert_eq!(tie["steps"], serde_json::json!(["roll", "set", "compare"]));
+        assert_eq!(tie["target"], 4);
+        assert_eq!(tie["light_initial"], 1);
+        assert_eq!(tie["hit"], true, "face 3 plus Insight 1 ties a target of 4");
+        assert_eq!(tie["roll"], 3);
+        assert_eq!(tie["clue"], 1);
+        assert_eq!(tie["light"], 0);
+        assert_eq!(tie["reloaded"]["clue"], 1);
+        assert_eq!(tie["reloaded"]["light"], 0);
+        assert_eq!(tie["again"]["duplicate"], true);
+
+        set_search_initial(&mut rt, "values", "target", 5);
+        rt.state.set_mechanic("target", serde_json::json!(5));
+        let miss = play_editor_book(rt.state.open_book_doc().unwrap());
+        assert_eq!(miss["target"], 5);
+        assert_eq!(miss["hit"], false, "a target of 5 is a one-point miss");
+        assert_eq!(miss["clue"], 0);
+        assert_eq!(miss["light"], 0);
+        assert_eq!(miss["reloaded"]["clue"], 0);
+        assert_eq!(miss["reloaded"]["light"], 0);
+
+        set_search_initial(&mut rt, "values", "target", 4);
+        set_search_initial(&mut rt, "resources", "light", 0);
+        set_sheet_initial(&mut rt, "tracks", "light", 0);
+        rt.state.set_mechanic("target", serde_json::json!(4));
+        let dark = play_editor_book(rt.state.open_book_doc().unwrap());
+        assert_eq!(dark["light_initial"], 0, "{dark}");
+        assert_eq!(dark["hit"], serde_json::Value::Null);
+        assert_eq!(dark["rolled"], false, "no Light rolls nothing");
+        assert!(
+            dark["refused"].as_str().unwrap_or("").contains("Insufficient Light"),
+            "{}",
+            dark["refused"]
+        );
+        assert_eq!(dark["light"], 0);
+        assert_eq!(dark["clue"], 0);
+        assert_eq!(dark["reloaded"]["clue"], 0);
+        assert_eq!(dark["reloaded"]["light"], 0);
+        assert!(
+            dark["again"]["refused"]
+                .as_str()
+                .unwrap_or("")
+                .contains("Insufficient Light"),
+            "{}",
+            dark["again"]
+        );
+
+        set_search_initial(&mut rt, "resources", "light", 1);
+        set_sheet_initial(&mut rt, "tracks", "light", 1);
         rt.state.show_table_designer();
         rt.invalidate();
         settle(&mut rt);
@@ -3303,6 +3355,77 @@ mod tests {
         assert_eq!(places["room"]["connections"][0]["to"], "hall");
         assert_eq!(places["hall"]["name"], "The hall");
     }
+
+    fn set_search_initial(rt: &mut Runtime<Studio>, kind: &str, id: &str, initial: i64) {
+        let mut document = rt
+            .state
+            .mechanic("procedures")
+            .unwrap_or_else(|| serde_json::json!({}));
+        if let Some(rows) = document.get_mut(kind).and_then(|value| value.as_array_mut()) {
+            for row in rows.iter_mut() {
+                if row.get("id").and_then(|value| value.as_str()) == Some(id) {
+                    row["initial"] = serde_json::json!(initial);
+                }
+            }
+        }
+        rt.state.set_mechanic("procedures", document);
+    }
+
+    fn set_sheet_initial(rt: &mut Runtime<Studio>, kind: &str, id: &str, initial: i64) {
+        let Some(book_id) = rt.state.book.clone() else {
+            return;
+        };
+        let Some(book) = rt.state.books.iter_mut().find(|book| book.id == book_id) else {
+            return;
+        };
+        if let Some(rows) = book
+            .character
+            .get_mut(kind)
+            .and_then(|value| value.as_array_mut())
+        {
+            for row in rows {
+                if row.get("id").and_then(|value| value.as_str()) == Some(id) {
+                    row["initial"] = serde_json::json!(initial);
+                }
+            }
+        }
+    }
+
+    fn play_editor_book(book: &model::Book) -> serde_json::Value {
+        use std::io::Write;
+        use std::process::Stdio;
+        let engine = crate::hold::engine_root();
+        let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let mut command = crate::hold::python_command();
+        command
+            .arg("-c")
+            .arg(PLAY_EDITOR_BOOK)
+            .current_dir(&engine)
+            .env(
+                "PYTHONPATH",
+                format!("{}:{}", engine.display(), studio.display()),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().expect("python");
+        let body = serde_json::to_vec(book).expect("book");
+        child.stdin.take().unwrap().write_all(&body).unwrap();
+        let output = child.wait_with_output().expect("play");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&output.stdout)
+        );
+        serde_json::from_slice(&output.stdout).expect("played")
+    }
+
+    const PLAY_EDITOR_BOOK: &str = r#"
+import json, sys
+from tests.test_rust_authority import play_editor_book
+json.dump(play_editor_book(json.load(sys.stdin)), sys.stdout)
+"#;
 
     fn save_twice(book: &model::Book) -> serde_json::Value {
         use std::io::Write;
