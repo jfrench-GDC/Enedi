@@ -1,9 +1,12 @@
 //! YAML and JSON import/export for a saved authoring document.
 //!
-//! `authoring_v2` is the only format this importer accepts. Credits and stable
-//! references travel with the document and are not played seats. An unknown
-//! format, or a reference the document does not already name, is refused.
-//! Nothing is imported in that case.
+//! `authoring_v2` is the only format this importer accepts. Credits, stable
+//! references, and asset file names the creator already wrote travel with the
+//! document. They are not played seats, and this importer does not fetch,
+//! copy, or invent them. An unknown format, a reference the document does not
+//! already name, or an asset path that leaves the file is refused. Nothing is
+//! imported in that case. PDF extraction and pack conversion stay outside this
+//! reader: they would write a scenario the file did not already contain.
 
 use crate::compiler::Diagnostic;
 use crate::model::{Presentation, Rules, Version, AUTHORING_FORMAT};
@@ -38,6 +41,14 @@ enum ReferenceKind {
     Procedure,
     Book,
     Seat,
+    Asset,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum AssetKind {
+    Image,
+    Audio,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -45,6 +56,17 @@ enum ReferenceKind {
 struct Reference {
     id: String,
     kind: ReferenceKind,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Asset {
+    id: String,
+    kind: AssetKind,
+    #[serde(rename = "ref")]
+    file: String,
+    #[serde(default, skip_serializing_if = "Credit::is_empty")]
+    credit: Credit,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -57,9 +79,14 @@ struct SavedContent {
     credit: Credit,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     references: Vec<Reference>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    assets: Vec<Asset>,
 }
 
 const CREDIT_FIELDS: &[&str] = &["designer", "author", "publisher", "developer"];
+const ASSET_FIELDS: &[&str] = &["id", "kind", "ref", "credit"];
+const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
+const AUDIO_EXT: &[&str] = &["ogg", "mp3", "wav", "m4a", "aac", "flac", "webm"];
 
 /// Read a YAML or JSON saved document. Unknown formats come back as diagnostics.
 pub fn import_saved(text: &str) -> String {
@@ -152,11 +179,38 @@ fn prepare(mut value: Value) -> Result<Value, Vec<Diagnostic>> {
     if let Some(problem) = reference_shape(references.as_ref()) {
         return Err(vec![problem]);
     }
+    trim_asset_refs(&mut value);
+    let assets = value.get("assets").cloned();
+    if let Some(problem) = asset_fields(assets.as_ref()) {
+        return Err(vec![problem]);
+    }
     if let Some(map) = value.as_object_mut() {
         strip_null(map, "credit");
         strip_null(map, "references");
+        strip_null(map, "assets");
+        if let Some(rows) = map.get_mut("assets").and_then(Value::as_array_mut) {
+            for row in rows {
+                if let Some(object) = row.as_object_mut() {
+                    strip_null(object, "credit");
+                }
+            }
+        }
     }
     Ok(value)
+}
+
+fn trim_asset_refs(value: &mut Value) {
+    let Some(rows) = value.get_mut("assets").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for row in rows {
+        let Some(object) = row.as_object_mut() else {
+            continue;
+        };
+        if let Some(Value::String(file)) = object.get_mut("ref") {
+            *file = file.trim().to_string();
+        }
+    }
 }
 
 fn strip_null(map: &mut Map<String, Value>, key: &str) {
@@ -246,13 +300,17 @@ fn unknown_format(value: &Value) -> Option<Diagnostic> {
 }
 
 fn credit_fields(credit: Option<&Value>) -> Option<Diagnostic> {
+    credit_at("/credit", credit)
+}
+
+fn credit_at(path: &str, credit: Option<&Value>) -> Option<Diagnostic> {
     let credit = credit?;
     if credit.is_null() {
         return None;
     }
     let Some(map) = credit.as_object() else {
         return Some(diagnostic(
-            "/credit",
+            path,
             "INVALID_CREDIT",
             "credit must name designer, author, publisher, and developer. This file was not imported.",
         ));
@@ -260,7 +318,7 @@ fn credit_fields(credit: Option<&Value>) -> Option<Diagnostic> {
     for key in map.keys() {
         if !CREDIT_FIELDS.contains(&key.as_str()) {
             return Some(diagnostic(
-                &format!("/credit/{key}"),
+                &format!("{path}/{key}"),
                 "UNSUPPORTED_FIELD",
                 format!(
                     "unsupported credit field \"{key}\". Use designer, author, publisher, or developer. This file was not imported."
@@ -293,13 +351,13 @@ fn reference_shape(references: Option<&Value>) -> Option<Diagnostic> {
             ));
         };
         match object.get("kind").and_then(Value::as_str) {
-            Some("procedure" | "book" | "seat") => {}
+            Some("procedure" | "book" | "seat" | "asset") => {}
             Some(kind) => {
                 return Some(diagnostic(
                     &format!("{path}/kind"),
                     "UNSUPPORTED_REFERENCE",
                     format!(
-                        "unsupported reference kind \"{kind}\". Use procedure, book, or seat. This file was not imported."
+                        "unsupported reference kind \"{kind}\". Use procedure, book, seat, or asset. This file was not imported."
                     ),
                 ))
             }
@@ -307,7 +365,7 @@ fn reference_shape(references: Option<&Value>) -> Option<Diagnostic> {
                 return Some(diagnostic(
                     &format!("{path}/kind"),
                     "INVALID_REFERENCE",
-                    "each reference needs kind procedure, book, or seat. This file was not imported.",
+                    "each reference needs kind procedure, book, seat, or asset. This file was not imported.",
                 ))
             }
         }
@@ -341,18 +399,25 @@ fn unknown_references(document: &SavedContent) -> Vec<Diagnostic> {
         .iter()
         .map(|seat| format!("{}.seat.{}", seat.owner, seat.id))
         .collect();
+    let assets: BTreeSet<_> = document
+        .assets
+        .iter()
+        .map(|asset| asset.id.clone())
+        .collect();
     let mut problems = Vec::new();
     for (index, reference) in document.references.iter().enumerate() {
         let known = match reference.kind {
             ReferenceKind::Procedure => procedures.contains(&reference.id),
             ReferenceKind::Book => books.contains(&reference.id),
             ReferenceKind::Seat => seats.contains(&reference.id),
+            ReferenceKind::Asset => assets.contains(&reference.id),
         };
         if reference.id.is_empty() || !known {
             let expected = match reference.kind {
                 ReferenceKind::Procedure => "procedure",
                 ReferenceKind::Book => "book entry written as chapter/entry",
                 ReferenceKind::Seat => "seat",
+                ReferenceKind::Asset => "named asset",
             };
             problems.push(diagnostic(
                 &format!("/references/{index}/id"),
@@ -365,6 +430,192 @@ fn unknown_references(document: &SavedContent) -> Vec<Diagnostic> {
         }
     }
     problems
+}
+
+fn asset_fields(assets: Option<&Value>) -> Option<Diagnostic> {
+    let assets = assets?;
+    if assets.is_null() {
+        return None;
+    }
+    let Some(rows) = assets.as_array() else {
+        return Some(diagnostic(
+            "/assets",
+            "INVALID_ASSET",
+            "assets must be a list of id, kind, and ref. This file was not imported.",
+        ));
+    };
+    let mut seen = BTreeSet::new();
+    for (index, row) in rows.iter().enumerate() {
+        let path = format!("/assets/{index}");
+        let Some(object) = row.as_object() else {
+            return Some(diagnostic(
+                &path,
+                "INVALID_ASSET",
+                "each asset needs an id, a kind, and a ref. This file was not imported.",
+            ));
+        };
+        for key in object.keys() {
+            if !ASSET_FIELDS.contains(&key.as_str()) {
+                return Some(diagnostic(
+                    &format!("{path}/{key}"),
+                    "UNSUPPORTED_FIELD",
+                    format!(
+                        "unsupported asset field \"{key}\". Use id, kind, ref, or credit. This file was not imported."
+                    ),
+                ));
+            }
+        }
+        let id = object.get("id").and_then(Value::as_str).unwrap_or("");
+        if id.is_empty() {
+            return Some(diagnostic(
+                &format!("{path}/id"),
+                "INVALID_ASSET",
+                "each asset needs an id. This file was not imported.",
+            ));
+        }
+        if !seen.insert(id.to_string()) {
+            return Some(diagnostic(
+                &format!("{path}/id"),
+                "DUPLICATE_ASSET",
+                format!(
+                    "duplicate asset id \"{id}\". Keep the id this document already uses. This file was not imported."
+                ),
+            ));
+        }
+        let kind = match object.get("kind").and_then(Value::as_str) {
+            Some(kind @ ("image" | "audio")) => kind,
+            Some(kind) => {
+                return Some(diagnostic(
+                    &format!("{path}/kind"),
+                    "UNSUPPORTED_ASSET",
+                    format!(
+                        "unsupported asset kind \"{kind}\". Use image or audio. This file was not imported."
+                    ),
+                ));
+            }
+            None => {
+                return Some(diagnostic(
+                    &format!("{path}/kind"),
+                    "INVALID_ASSET",
+                    "each asset needs kind image or audio. This file was not imported.",
+                ));
+            }
+        };
+        let Some(file) = object.get("ref").and_then(Value::as_str) else {
+            return Some(diagnostic(
+                &format!("{path}/ref"),
+                "INVALID_ASSET",
+                "each asset needs a ref. This file was not imported.",
+            ));
+        };
+        if let Some(problem) = asset_ref(kind, file, &format!("{path}/ref")) {
+            return Some(problem);
+        }
+        if let Some(problem) = credit_at(&format!("{path}/credit"), object.get("credit")) {
+            return Some(problem);
+        }
+    }
+    None
+}
+
+fn asset_ref(kind: &str, file: &str, path: &str) -> Option<Diagnostic> {
+    if file.is_empty() {
+        return Some(diagnostic(
+            path,
+            "INVALID_ASSET",
+            "each asset needs a ref. This file was not imported.",
+        ));
+    }
+    if file.len() > 240 {
+        return Some(diagnostic(
+            path,
+            "INVALID_ASSET",
+            format!(
+                "asset ref \"{file}\" is longer than 240 characters. Shorten the file name. This file was not imported."
+            ),
+        ));
+    }
+    let lower = file.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("data:") {
+        return Some(diagnostic(
+            path,
+            "UNSAFE_ASSET",
+            format!(
+                "asset ref \"{file}\" is a web address. Name a file in this document. This file was not imported."
+            ),
+        ));
+    }
+    if file.contains('\\') || file.contains('/') || file.contains(':') || file.contains('\0') {
+        return Some(diagnostic(
+            path,
+            "UNSAFE_ASSET",
+            format!(
+                "asset ref \"{file}\" leaves this document. Use a file name or owner|file, not a path. This file was not imported."
+            ),
+        ));
+    }
+    let (owner, name) = if let Some((owner, name)) = file.split_once('|') {
+        if owner.is_empty() || name.is_empty() || name.contains('|') {
+            return Some(diagnostic(
+                path,
+                "INVALID_ASSET",
+                format!(
+                    "asset ref \"{file}\" must be a file name or owner|file. This file was not imported."
+                ),
+            ));
+        }
+        (Some(owner), name)
+    } else {
+        (None, file)
+    };
+    if owner.is_some_and(|part| !file_part_ok(part)) || !file_part_ok(name) {
+        return Some(diagnostic(
+            path,
+            "UNSAFE_ASSET",
+            format!(
+                "asset ref \"{file}\" must name a file, not a hidden or parent path. This file was not imported."
+            ),
+        ));
+    }
+    if !extension_ok(kind, name) {
+        let allowed = if kind == "image" {
+            "png, jpg, jpeg, webp, or gif"
+        } else {
+            "ogg, mp3, wav, m4a, aac, flac, or webm"
+        };
+        return Some(diagnostic(
+            path,
+            "UNSUPPORTED_ASSET",
+            format!(
+                "asset ref \"{file}\" is not a {kind} file. Use {allowed}. This file was not imported."
+            ),
+        ));
+    }
+    None
+}
+
+fn file_part_ok(part: &str) -> bool {
+    !part.is_empty()
+        && part != "."
+        && part != ".."
+        && !part.starts_with('.')
+        && !part.chars().any(char::is_control)
+}
+
+fn extension_ok(kind: &str, name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    if stem.is_empty() || ext.is_empty() {
+        return false;
+    }
+    let ext = ext.to_ascii_lowercase();
+    let allowed = if kind == "image" {
+        IMAGE_EXT
+    } else {
+        AUDIO_EXT
+    };
+    allowed.contains(&ext.as_str())
 }
 
 fn invalid_document(err: &serde_json::Error) -> Diagnostic {
@@ -584,6 +835,142 @@ mod tests {
         assert_eq!(refused["diagnostics"][0]["path"], "/references/0/id");
         let message = refused["diagnostics"][0]["message"].as_str().unwrap();
         assert!(message.contains("ada.procedure.missing"), "{message}");
+        assert!(message.contains("not imported"), "{message}");
+    }
+
+    fn with_cover(mut source: Value) -> Value {
+        source["assets"] = json!([{
+            "id": "cover",
+            "kind": "image",
+            "ref": "bell.yaml|Cover.png",
+            "credit": {"designer": "Mira Holt", "author": "Mira Holt"}
+        }, {
+            "id": "door",
+            "kind": "audio",
+            "ref": "door.ogg"
+        }]);
+        source["references"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": "cover", "kind": "asset"}));
+        source
+    }
+
+    #[test]
+    fn asset_refs_round_trip_with_credits_and_the_named_seats() {
+        let source = with_cover(bell());
+        let imported = parsed(&import_saved(&serde_yaml::to_string(&source).unwrap()));
+        assert_eq!(imported["ok"], true, "{imported}");
+        let document = imported["document"].clone();
+        assert_eq!(document["assets"][0]["id"], "cover");
+        assert_eq!(document["assets"][0]["kind"], "image");
+        assert_eq!(document["assets"][0]["ref"], "bell.yaml|Cover.png");
+        assert_eq!(document["assets"][0]["credit"]["designer"], "Mira Holt");
+        assert_eq!(document["assets"][0]["credit"]["author"], "Mira Holt");
+        assert!(document["assets"][0]["credit"].get("publisher").is_none());
+        assert_eq!(document["assets"][1]["ref"], "door.ogg");
+        assert!(document["assets"][1].get("credit").is_none());
+        assert_eq!(document["references"][3]["id"], "cover");
+        assert_eq!(document["references"][3]["kind"], "asset");
+        assert_eq!(
+            document["rules"]["seats"],
+            json!([{"id": "player", "owner": "ada", "role": "player"}])
+        );
+        assert_eq!(document["credit"]["designer"], "Mira Holt");
+
+        let as_json = parsed(&export_saved(&document.to_string(), "json"));
+        let as_yaml = parsed(&export_saved(&document.to_string(), "yaml"));
+        assert_eq!(
+            parsed(&import_saved(as_json["body"].as_str().unwrap()))["document"],
+            document
+        );
+        assert_eq!(
+            parsed(&import_saved(as_yaml["body"].as_str().unwrap()))["document"],
+            document
+        );
+
+        let mut ruleset = document.clone();
+        let rules = ruleset.as_object_mut().unwrap();
+        rules.remove("credit");
+        rules.remove("references");
+        rules.remove("assets");
+        let compiled: Value =
+            serde_json::from_str(&crate::compile_json(&ruleset.to_string()).unwrap()).unwrap();
+        assert_eq!(compiled["diagnostics"], json!([]));
+        assert_eq!(
+            compiled["plan"]["rules"]["seats"],
+            document["rules"]["seats"]
+        );
+        assert!(compiled["plan"].get("assets").is_none());
+        assert!(compiled["plan"]["rules"].get("assets").is_none());
+
+        let mut with_assets = ruleset;
+        with_assets["assets"] = document["assets"].clone();
+        let refused = crate::compile_json(&with_assets.to_string());
+        assert!(
+            refused.is_err(),
+            "asset file names must stay off the compiled ruleset"
+        );
+    }
+
+    #[test]
+    fn unsafe_or_unknown_asset_ref_is_refused() {
+        let refuse = |mut source: Value, edit: &dyn Fn(&mut Value)| {
+            edit(&mut source);
+            let report = parsed(&import_saved(&source.to_string()));
+            assert_eq!(report["ok"], false, "{report}");
+            assert!(report.get("document").is_none(), "{report}");
+            report
+        };
+        let base = with_cover(bell());
+
+        let path = refuse(base.clone(), &|source| {
+            source["assets"][0]["ref"] = json!("../Cover.png");
+        });
+        assert_eq!(path["diagnostics"][0]["code"], "UNSAFE_ASSET");
+        assert_eq!(path["diagnostics"][0]["path"], "/assets/0/ref");
+        assert!(path["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not imported"));
+
+        let web = refuse(base.clone(), &|source| {
+            source["assets"][0]["ref"] = json!("https://example.com/Cover.png");
+        });
+        assert_eq!(web["diagnostics"][0]["code"], "UNSAFE_ASSET");
+        assert!(web["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("web address"));
+
+        let kind = refuse(base.clone(), &|source| {
+            source["assets"][0]["kind"] = json!("pdf");
+        });
+        assert_eq!(kind["diagnostics"][0]["code"], "UNSUPPORTED_ASSET");
+        assert_eq!(kind["diagnostics"][0]["path"], "/assets/0/kind");
+
+        let audio = refuse(base.clone(), &|source| {
+            source["assets"][0]["ref"] = json!("bell.yaml|note.mp3");
+        });
+        assert_eq!(audio["diagnostics"][0]["code"], "UNSUPPORTED_ASSET");
+        assert!(audio["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("png, jpg, jpeg, webp, or gif"));
+
+        let duplicate = refuse(base.clone(), &|source| {
+            source["assets"][1]["id"] = json!("cover");
+        });
+        assert_eq!(duplicate["diagnostics"][0]["code"], "DUPLICATE_ASSET");
+        assert_eq!(duplicate["diagnostics"][0]["path"], "/assets/1/id");
+
+        let missing = refuse(base, &|source| {
+            source["references"][3]["id"] = json!("missing-cover");
+        });
+        assert_eq!(missing["diagnostics"][0]["code"], "UNKNOWN_REFERENCE");
+        assert_eq!(missing["diagnostics"][0]["path"], "/references/3/id");
+        let message = missing["diagnostics"][0]["message"].as_str().unwrap();
+        assert!(message.contains("missing-cover"), "{message}");
         assert!(message.contains("not imported"), "{message}");
     }
 }
