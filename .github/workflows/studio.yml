@@ -65,6 +65,9 @@ jobs:
         run: |
           npm ci
           npx playwright install chromium
+      - name: Verify desk command retries before the engine suite
+        working-directory: e2e
+        run: npx playwright test --project=desks --reporter=line
 
       - name: Engine tests
         run: python tools/agent_ci.py --engine
