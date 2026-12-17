@@ -102,8 +102,14 @@ fn fault_column(k: &Kit, page: &str, faults: &[Fault]) -> El {
 }
 
 fn fault_key(page: &str, fault: &Fault) -> String {
-    // The page looks this code up. The path stays in the message.
-    format!("{page}-compiler-{}", fault.code)
+    // A prose cost is the field error the availability page looks up.
+    // The diagnostic code stays INVALID; the page key is the field error.
+    let code = if fault.message.contains("prose cost") {
+        "error"
+    } else {
+        fault.code.as_str()
+    };
+    format!("{page}-compiler-{code}")
 }
 
 /// Procedure document plus the character, kit, world, engine values, and book advice.
@@ -152,7 +158,11 @@ fn ready_bundle(bundle: &Value) -> CompilerView {
                     .and_then(Value::as_str)
                     .unwrap_or("error")
                     .to_string();
-                let path = row.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+                let path = row
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 let text = row
                     .get("message")
                     .and_then(Value::as_str)
@@ -196,7 +206,6 @@ fn ready_bundle(bundle: &Value) -> CompilerView {
         actions,
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -347,27 +356,46 @@ mod tests {
             );
             let compiled = compile_bundle(&source);
             assert_eq!(compiled["ok"], json!(false));
-            let fields = compiled["draft"]["rules"]["fields"].as_array().expect("fields");
-            assert!(fields.iter().any(|field| field["owner"] == "ada" && field["id"] == "nerve" && field["initial"]["number"] == 2));
-            assert!(fields.iter().any(|field| field["owner"] == "lamp" && field["id"] == "light" && field["initial"]["number"] == 2));
-            assert!(fields.iter().any(|field| field["owner"] == "fog" && field["id"] == "severity"));
-            assert!(compiled["draft"]["rules"]["places"]
+            let fields = compiled["draft"]["rules"]["fields"]
                 .as_array()
-                .unwrap()
-                .iter()
-                .any(|place| place["id"] == "room"));
-            assert!(compiled["draft"]["rules"]["procedures"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|procedure| procedure["id"] == "gift-send"));
+                .expect("fields");
+            assert!(fields.iter().any(|field| field["owner"] == "ada"
+                && field["id"] == "nerve"
+                && field["initial"]["number"] == 2));
+            assert!(fields.iter().any(|field| field["owner"] == "lamp"
+                && field["id"] == "light"
+                && field["initial"]["number"] == 2));
+            assert!(
+                fields
+                    .iter()
+                    .any(|field| field["owner"] == "fog" && field["id"] == "severity")
+            );
+            assert!(
+                compiled["draft"]["rules"]["places"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|place| place["id"] == "room")
+            );
+            assert!(
+                compiled["draft"]["rules"]["procedures"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|procedure| procedure["id"] == "gift-send")
+            );
         }
 
         let CompilerView::Faults(faults) = view(&studio) else {
             panic!("a table gap should refuse the plan");
         };
-        assert!(faults.iter().all(|fault| fault.code != "NOT_EXECUTABLE"), "{faults:?}");
-        assert!(faults.iter().any(|fault| fault.code == "COVERAGE" && fault.message.contains("missing coverage")));
+        assert!(
+            faults.iter().all(|fault| fault.code != "NOT_EXECUTABLE"),
+            "{faults:?}"
+        );
+        assert!(faults
+            .iter()
+            .any(|fault| fault.code == "COVERAGE" && fault.message.contains("missing coverage")));
 
         book_mut(&mut studio).kit.items.insert(
             "lamp".into(),
@@ -389,9 +417,7 @@ mod tests {
             json!({"id": "lamp", "name": "Lamp", "light": 2}),
         );
         let CompilerView::Ready {
-            procedures,
-            values,
-            ..
+            procedures, values, ..
         } = view(&studio)
         else {
             panic!("a lamp with no procedure is still a definition");

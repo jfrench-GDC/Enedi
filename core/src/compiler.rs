@@ -349,6 +349,9 @@ pub fn compile(doc: &Ruleset) -> Report {
             c.guard(key, &format!("{path}/available"), guard);
         }
         let mut names = BTreeSet::new();
+        let mut sums = BTreeSet::new();
+        let mut totals = BTreeSet::new();
+        let mut margins = BTreeSet::new();
         for (j, s) in x.steps.iter().enumerate() {
             let p = format!("{path}/steps/{j}");
             match s {
@@ -401,6 +404,63 @@ pub fn compile(doc: &Ruleset) -> Report {
                 Step::Pay { cost } => c.cost(key, &format!("{p}/cost"), cost),
                 Step::Effect { effect } => c.effect(key, &format!("{p}/effect"), effect),
                 Step::Roll { die } => c.link(key, &format!("{p}/die"), die, &["die"]),
+                Step::Sum { die, capture } => {
+                    c.link(key, &format!("{p}/die"), die, &["die"]);
+                    if r.dice.iter().any(|d| {
+                        format!("{}.die.{}", d.owner, d.id) == *die
+                            && d.faces
+                                .iter()
+                                .any(|f| !matches!(f.value, FaceValue::Number(_)))
+                    }) {
+                        c.error(&format!("{p}/die"), "NON_NUMERIC_DIE", die);
+                    }
+                    if !atom(capture) || !names.insert(capture) {
+                        c.error(&format!("{p}/capture"), "INVALID_RESULT", capture);
+                    }
+                    sums.insert(capture.as_str());
+                }
+                Step::Add {
+                    capture,
+                    right,
+                    output,
+                } => {
+                    if !sums.contains(capture.as_str()) {
+                        c.error(&format!("{p}/capture"), "MISSING_RESULT", capture);
+                    }
+                    c.amount(key, &format!("{p}/right"), right);
+                    if !atom(output) || !names.insert(output) {
+                        c.error(&format!("{p}/output"), "INVALID_RESULT", output);
+                    }
+                    totals.insert(output.as_str());
+                }
+                Step::Margin {
+                    left,
+                    right,
+                    capture,
+                } => {
+                    if !totals.contains(left.as_str()) {
+                        c.error(&format!("{p}/left"), "MISSING_RESULT", left);
+                    }
+                    c.amount(key, &format!("{p}/right"), right);
+                    if !atom(capture) || !names.insert(capture) {
+                        c.error(&format!("{p}/capture"), "INVALID_RESULT", capture);
+                    }
+                    margins.insert(capture.as_str());
+                }
+                Step::Pass { margin, output } => {
+                    if !margins.contains(margin.as_str()) {
+                        c.error(&format!("{p}/margin"), "MISSING_RESULT", margin);
+                    }
+                    if !atom(output) || !names.insert(output) {
+                        c.error(&format!("{p}/output"), "INVALID_RESULT", output);
+                    }
+                }
+                Step::Remember { amount, output } => {
+                    c.amount(key, &format!("{p}/amount"), amount);
+                    if !atom(output) || !names.insert(output) {
+                        c.error(&format!("{p}/output"), "INVALID_RESULT", output);
+                    }
+                }
                 Step::Travel { connection } => {
                     c.link(key, &format!("{p}/connection"), connection, &["connection"])
                 }
@@ -431,7 +491,11 @@ pub fn compile(doc: &Ruleset) -> Report {
                 }
                 Step::When { output, pass, fail } => {
                     let ready = x.steps[..j].iter().any(|earlier| {
-                        matches!(earlier, Step::Check { output: name, .. } if name == output)
+                        matches!(
+                            earlier,
+                            Step::Check { output: name, .. } | Step::Pass { output: name, .. }
+                                if name == output
+                        )
                     });
                     if !ready {
                         c.error(&format!("{p}/output"), "MISSING_RESULT", output);

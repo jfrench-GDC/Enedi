@@ -2,8 +2,9 @@
 //!
 //! A written blank profile may contain numeric checks, named dice, player
 //! choices, conditional effects, costs, availability guards, helper calls and
-//! Book links. Anything else is refused. The live runner is not modified and
-//! still rolls `sides`.
+//! Book links. A single die read as a sum may be followed by a separate
+//! addition and a separate comparison. Anything else is refused. The live
+//! runner is not modified and still rolls `sides`.
 use crate::{compile, model::*};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -448,6 +449,238 @@ enum Piece {
         fail: Vec<Effect>,
     },
     Always(Vec<Effect>),
+    Sum {
+        die: String,
+        capture: String,
+    },
+    Add {
+        capture: String,
+        right: Amount,
+        output: String,
+    },
+    Margin {
+        left: String,
+        right: Amount,
+        capture: String,
+    },
+    Pass {
+        margin: String,
+        output: String,
+    },
+    Remember {
+        amount: Amount,
+        output: String,
+    },
+}
+
+fn known_fields(value: &Value, allowed: &[&str]) -> bool {
+    value
+        .as_object()
+        .is_some_and(|map| map.keys().all(|key| allowed.contains(&key.as_str())))
+}
+
+fn short_name(value: &Value) -> Option<&str> {
+    value.as_str().filter(|id| atom(id))
+}
+
+/// The page 109 tail: add Insight, compare with the target, then succeed on a tie.
+/// `Ok(None)` means this is not that document, so the caller keeps the
+/// difficulty refusal. A matching document with a missing name is `Err`.
+fn sum_follow(
+    rest: &[Value],
+    at: &str,
+    cursor: usize,
+    capture: &str,
+    row: &Value,
+    doc: &Ruleset,
+    owned: &Owned,
+) -> Result<Option<Vec<Piece>>, String> {
+    if rest.len() != 6 {
+        return Ok(None);
+    }
+    let path = |offset: usize| format!("{at}/steps/{}", cursor + 1 + offset);
+    let add = &rest[0];
+    if !known_fields(add, &["op", "name", "type", "value"])
+        || add["op"] != "set"
+        || add["type"] != "number"
+        || !known_fields(&add["value"], &["calc", "of"])
+        || add["value"]["calc"] != "add"
+    {
+        return Ok(None);
+    }
+    let Some(total) = short_name(&add["name"]) else {
+        return Ok(None);
+    };
+    let Some(terms) = add["value"]["of"].as_array().filter(|rows| rows.len() == 2) else {
+        return Ok(None);
+    };
+    if !known_fields(&terms[0], &["read", "reading"])
+        || terms[0]["read"] != capture
+        || terms[0]["reading"] != "sum"
+        || !known_fields(&terms[1], &["ref"])
+    {
+        return Ok(None);
+    }
+    let Some(bonus) = terms[1]["ref"]
+        .as_str()
+        .and_then(|name| name.strip_prefix("resource."))
+        .filter(|id| atom(id))
+    else {
+        return Ok(None);
+    };
+    let compare = &rest[1];
+    if !known_fields(compare, &["op", "as", "left", "right"])
+        || compare["op"] != "compare"
+        || !known_fields(&compare["left"], &["ref"])
+        || compare["left"]["ref"] != total
+        || !known_fields(&compare["right"], &["ref"])
+    {
+        return Ok(None);
+    }
+    let Some(margin) = short_name(&compare["as"]) else {
+        return Ok(None);
+    };
+    let Some(target) = compare["right"]["ref"]
+        .as_str()
+        .and_then(|name| name.strip_prefix("value."))
+        .filter(|id| atom(id))
+    else {
+        return Ok(None);
+    };
+    let flag = &rest[2];
+    if !known_fields(flag, &["op", "name", "type", "value"])
+        || flag["op"] != "set"
+        || flag["type"] != "boolean"
+        || !known_fields(&flag["value"], &["calc", "of"])
+        || flag["value"]["calc"] != "gte"
+    {
+        return Ok(None);
+    }
+    let Some(success) = short_name(&flag["name"]) else {
+        return Ok(None);
+    };
+    let Some(pair) = flag["value"]["of"]
+        .as_array()
+        .filter(|rows| rows.len() == 2)
+    else {
+        return Ok(None);
+    };
+    if !known_fields(&pair[0], &["ref"])
+        || pair[0]["ref"] != margin
+        || !known_fields(&pair[1], &["lit"])
+        || pair[1]["lit"] != 0
+    {
+        return Ok(None);
+    }
+    let branch = &rest[3];
+    if !known_fields(branch, &["op", "when", "then", "else", "label"])
+        || branch["op"] != "branch"
+        || !known_fields(&branch["when"], &["ref"])
+        || branch["when"]["ref"] != success
+        || !branch["then"].is_array()
+    {
+        return Ok(None);
+    }
+    if branch
+        .get("else")
+        .is_some_and(|else_steps| !else_steps.is_array())
+    {
+        return Ok(None);
+    }
+    let remembered = &rest[4];
+    if !known_fields(remembered, &["op", "name", "type", "value"])
+        || remembered["op"] != "set"
+        || remembered["type"] != "number"
+        || !known_fields(&remembered["value"], &["ref"])
+    {
+        return Ok(None);
+    }
+    let Some(clues) = short_name(&remembered["name"]) else {
+        return Ok(None);
+    };
+    let Some(clue) = remembered["value"]["ref"]
+        .as_str()
+        .and_then(|name| name.strip_prefix("resource."))
+        .filter(|id| atom(id))
+    else {
+        return Ok(None);
+    };
+    if !known_fields(&rest[5], &["op"]) || rest[5]["op"] != "commit" {
+        return Ok(None);
+    }
+    let names = [capture, total, margin, success, clues];
+    if names
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        != names.len()
+    {
+        return Ok(None);
+    }
+    let bonus_key = format!("actor.resource.{bonus}");
+    if !owned.resources.contains_key(&bonus_key) {
+        return Err(format!("{}: missing resource {bonus}", path(0)));
+    }
+    if !doc
+        .rules
+        .values
+        .iter()
+        .any(|value| value.owner == "settings" && value.id == target)
+    {
+        return Err(format!("{}: missing number value.{target}", path(1)));
+    }
+    let clue_key = format!("actor.resource.{clue}");
+    if !owned.resources.contains_key(&clue_key) {
+        return Err(format!("{}: missing resource {clue}", path(4)));
+    }
+    let then = effects(&branch["then"], &format!("{}/then", path(3)), owned)?;
+    let fail = if branch.get("else").is_none() {
+        Vec::new()
+    } else {
+        effects(&branch["else"], &format!("{}/else", path(3)), owned)?
+    };
+    let expected = [(total, "number"), (success, "boolean"), (clues, "number")];
+    let declared = row.get("outputs").and_then(Value::as_array);
+    let outputs_match = declared.is_some_and(|rows| {
+        rows.len() == expected.len()
+            && expected.iter().all(|(name, ty)| {
+                rows.iter().any(|item| {
+                    known_fields(item, &["name", "type"])
+                        && item["name"] == *name
+                        && item["type"] == *ty
+                })
+            })
+    });
+    if !outputs_match {
+        return Err(format!(
+            "{at}/outputs: expected the total, the success, and the clues"
+        ));
+    }
+    Ok(Some(vec![
+        Piece::Add {
+            capture: capture.into(),
+            right: Amount::Read(bonus_key),
+            output: total.into(),
+        },
+        Piece::Margin {
+            left: total.into(),
+            right: Amount::Read(format!("settings.value.{target}")),
+            capture: margin.into(),
+        },
+        Piece::Pass {
+            margin: margin.into(),
+            output: success.into(),
+        },
+        Piece::Branch {
+            gate: success.into(),
+            then,
+            fail,
+        },
+        Piece::Remember {
+            amount: Amount::Read(clue_key),
+            output: clues.into(),
+        },
+    ]))
 }
 
 fn against(roll: &Value, at: &str, id: &str, doc: &mut Ruleset) -> Result<Amount, String> {
@@ -611,6 +844,13 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
         let path = format!("{at}/steps/{cursor}");
         match step["op"].as_str().unwrap_or("") {
             "roll" => {
+                // Mode is refused before a missing difficulty, so an unknown
+                // reading is not reported as a roll that cannot carry steps.
+                if let Some(mode) = step.get("mode") {
+                    if mode.as_str() != Some("sum") {
+                        return Err(format!("{path}/mode: unsupported field"));
+                    }
+                }
                 keys(
                     step,
                     &[
@@ -621,6 +861,7 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                         "against",
                         "source",
                         "instrument",
+                        "mode",
                     ],
                     &path,
                 )?;
@@ -632,12 +873,33 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                 }
                 let die = die_for(step, &path, id, doc, owned)?;
                 if step.get("against").is_none() {
+                    let summed = step.get("mode").and_then(Value::as_str) == Some("sum");
+                    if summed {
+                        if let Some(play) =
+                            sum_follow(&steps[cursor + 1..], at, cursor, capture, row, doc, owned)?
+                        {
+                            pieces.push(Piece::Sum {
+                                die,
+                                capture: capture.into(),
+                            });
+                            pieces.extend(play);
+                            cursor = steps.len();
+                            continue;
+                        }
+                    }
                     if steps.len() != 1 {
                         return Err(format!(
                             "{path}: a roll without a difficulty cannot carry other steps"
                         ));
                     }
-                    bare_roll = Some(die);
+                    if summed {
+                        pieces.push(Piece::Sum {
+                            die,
+                            capture: capture.into(),
+                        });
+                    } else {
+                        bare_roll = Some(die);
+                    }
                     cursor += 1;
                     continue;
                 }
@@ -762,6 +1024,36 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                 capture: capture.clone(),
                 output: output.clone(),
             }),
+            Piece::Sum { die, capture } => typed.push(Step::Sum {
+                die: die.clone(),
+                capture: capture.clone(),
+            }),
+            Piece::Add {
+                capture,
+                right,
+                output,
+            } => typed.push(Step::Add {
+                capture: capture.clone(),
+                right: right.clone(),
+                output: output.clone(),
+            }),
+            Piece::Margin {
+                left,
+                right,
+                capture,
+            } => typed.push(Step::Margin {
+                left: left.clone(),
+                right: right.clone(),
+                capture: capture.clone(),
+            }),
+            Piece::Pass { margin, output } => typed.push(Step::Pass {
+                margin: margin.clone(),
+                output: output.clone(),
+            }),
+            Piece::Remember { amount, output } => typed.push(Step::Remember {
+                amount: amount.clone(),
+                output: output.clone(),
+            }),
             Piece::Always(list) => {
                 for effect in list {
                     typed.push(Step::Effect {
@@ -825,9 +1117,12 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                 });
             }
             Piece::Branch { gate, then, fail } => {
-                let known = typed
-                    .iter()
-                    .any(|step| matches!(step, Step::Check { output, .. } if output == gate));
+                let known = typed.iter().any(|step| {
+                    matches!(
+                        step,
+                        Step::Check { output, .. } | Step::Pass { output, .. } if output == gate
+                    )
+                });
                 if !known {
                     return Err(format!("{at}/steps: unsupported condition {gate}"));
                 }
@@ -843,7 +1138,9 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
     if typed.is_empty() {
         return Err(format!("{at}/steps: expected at least one step"));
     }
-    if !typed.iter().any(|step| matches!(step, Step::Check { .. }))
+    if !typed
+        .iter()
+        .any(|step| matches!(step, Step::Check { .. } | Step::Pass { .. }))
         && row.get("outputs").is_some_and(|v| v != &json!([]))
     {
         return Err(format!("{at}/outputs: this procedure declares no result"));
