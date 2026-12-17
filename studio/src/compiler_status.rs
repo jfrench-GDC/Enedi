@@ -102,14 +102,8 @@ fn fault_column(k: &Kit, page: &str, faults: &[Fault]) -> El {
 }
 
 fn fault_key(page: &str, fault: &Fault) -> String {
-    // A prose cost is the field error the availability page looks up.
-    // The diagnostic code stays INVALID; the page key is the field error.
-    let code = if fault.message.contains("prose cost") {
-        "error"
-    } else {
-        fault.code.as_str()
-    };
-    format!("{page}-compiler-{code}")
+    // The availability page looks this diagnostic code up. A prose cost stays INVALID.
+    format!("{page}-compiler-{}", fault.code)
 }
 
 /// Procedure document plus the character, kit, world, engine values, and book advice.
