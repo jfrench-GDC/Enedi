@@ -3,7 +3,8 @@
 The check only reads an existing application directory or a runtime listing.
 It does not build an application, launch it, mount a disk image, sign, or notarize.
 An empty result means this read found none of the dependencies it knows how to name.
-It does not mean the Rust distribution is complete.
+It does not mean the Rust distribution is complete. The inventory names the gaps
+this read still cannot decide, and that command stays non-zero while they remain.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import json
 import plistlib
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -65,6 +67,17 @@ _MANIFEST_NAMES = frozenset(
 )
 
 _DISK_IMAGE = "this check does not mount or notarize a disk image"
+
+# Gaps this read cannot close. Empty findings do not remove them.
+_UNSEEN = (
+    "this check does not launch the process",
+    "this check does not mount or notarize a disk image",
+    "this check does not read a Windows or Linux package",
+    "this check does not build on a clean machine with no Python or Node installed",
+    "this check does not read a package manifest outside the release artefact",
+    "this check does not classify executable paths in the source tree",
+    "an empty result leaves the distribution unsigned",
+)
 
 
 def _role(name: str) -> str | None:
@@ -301,9 +314,54 @@ def check(path: Path) -> list[str]:
     return found
 
 
+def unseen() -> list[str]:
+    """What this read still cannot decide."""
+    return list(_UNSEEN)
+
+
+def inventory(path: Path, commit: str) -> dict[str, object]:
+    """Commit-specific findings plus the gaps this read does not decide.
+
+    A missing artefact is a finding. The unseen list stays either way.
+    """
+    return {
+        "commit": commit,
+        "artefact": str(path),
+        "findings": check(path),
+        "unseen": unseen(),
+    }
+
+
+def _commit() -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return "unknown"
+    if result.returncode != 0:
+        return "unknown"
+    return result.stdout.strip() or "unknown"
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv if argv is None else argv)
-    target = Path(args[1]) if len(args) > 1 else ROOT / "dist" / "Enedi.app"
+    listing = False
+    positional: list[str] = []
+    for arg in args[1:]:
+        if arg == "--inventory":
+            listing = True
+            continue
+        positional.append(arg)
+    target = Path(positional[0]) if positional else ROOT / "dist" / "Enedi.app"
+    if listing:
+        payload = inventory(target, _commit())
+        print(json.dumps(payload, indent=2) + "\n")
+        # Unseen work remains, so the inventory is not a pass.
+        return 1 if payload["findings"] or payload["unseen"] else 0
     found = check(target)
     if found:
         print("\n".join(found))

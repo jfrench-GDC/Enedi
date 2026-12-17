@@ -6,12 +6,13 @@ sign, or notarize, and it does not close M8.
 
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from tools.quality.release_runtime import check, main
+from tools.quality.release_runtime import check, inventory, main
 
 
 def _app(root: Path, name: str = "Enedi.app") -> Path:
@@ -283,6 +284,69 @@ class ReleaseRuntimeListing(unittest.TestCase):
         self.assertEqual(success, 0)
         self.assertIn("does not list a bundled interpreter", passed.getvalue())
         self.assertNotIn("complete", passed.getvalue().lower())
+
+
+_UNSEEN = [
+    "this check does not launch the process",
+    "this check does not mount or notarize a disk image",
+    "this check does not read a Windows or Linux package",
+    "this check does not build on a clean machine with no Python or Node installed",
+    "this check does not read a package manifest outside the release artefact",
+    "this check does not classify executable paths in the source tree",
+    "an empty result leaves the distribution unsigned",
+]
+
+
+class ReleaseRuntimeInventory(unittest.TestCase):
+    def test_a_clean_artefact_still_leaves_the_unread_gaps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = _app(Path(tmp))
+            payload = inventory(app, "abc123")
+        self.assertEqual(payload["commit"], "abc123")
+        self.assertEqual(payload["findings"], [])
+        self.assertEqual(payload["unseen"], _UNSEEN)
+        text = json.dumps(payload).lower()
+        self.assertNotIn("complete", text)
+        self.assertNotIn("shippable", text)
+        self.assertNotIn("signed off", text)
+
+    def test_a_missing_runtime_file_is_refused_by_the_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "runtime.json"
+            payload = inventory(missing, "abc123")
+        self.assertEqual(payload["findings"], [f"no release artefact at {missing}"])
+        self.assertEqual(payload["unseen"], _UNSEEN)
+
+    def test_an_inventory_refuses_a_disk_image_unread(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "Enedi-0.1.0.dmg"
+            image.write_bytes(b"not a real disk image")
+            payload = inventory(image, "abc123")
+            untouched = image.read_bytes()
+        self.assertEqual(
+            payload["findings"],
+            ["this check does not mount or notarize a disk image"],
+        )
+        self.assertIn("this check does not mount or notarize a disk image", payload["unseen"])
+        self.assertEqual(untouched, b"not a real disk image")
+
+    def test_the_inventory_command_records_this_commit_and_stays_unsigned(self):
+        root = Path(__file__).resolve().parents[2]
+        expected = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=root, text=True
+        ).strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            app = _app(Path(tmp))
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = main(["release_runtime", "--inventory", str(app)])
+        payload = json.loads(out.getvalue())
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["commit"], expected)
+        self.assertEqual(payload["findings"], [])
+        self.assertEqual(payload["unseen"], _UNSEEN)
+        self.assertNotIn("complete", out.getvalue().lower())
+        self.assertNotIn("shippable", out.getvalue().lower())
 
 
 if __name__ == "__main__":
