@@ -71,12 +71,14 @@ requirements:
 - id: '01'
   title: Cross-platform builds, CI and installed Rust verification
   acceptance:
-  - Cross-platform builds, CI and installed Rust verification. Rules core at 3fc9fdf is green on macOS
-    and Windows. The installed wheel ran the bridge tests, and 461 reference tapes matched.
+  - Cross-platform builds, CI and installed Rust verification. Rules core at 3fc9fdf was green on macOS
+    and Windows. The installed wheel ran the bridge tests, and 461 reference tapes matched. The gate
+    for this requirement is a local run of `python tools/agent_ci.py` on this Mac. A queued GitHub
+    macOS or Windows job is not required.
   required_evidence:
   - behavioural_test
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: The installed-wheel gate is a local run of python tools/agent_ci.py on this Mac. The register stays partial until a test file names this id.
 - id: '02'
   title: Live seated Rust execution and resumption
   acceptance:
@@ -96,7 +98,7 @@ requirements:
   evidence:
     behavioural_test: engine/tests/test_campaign_executor.py::SeatedCampaignTests::test_an_unknown_executor_is_rejected_and_its_pin_stays
   status: partial
-  notes: An unknown executor is refused and the saved pin is unchanged. The profile-gone replay remains unbound on this single evidence category.
+  notes: An unknown executor is refused and the saved pin is unchanged. The profile-gone replay remains unbound because this row has one evidence category. A local Mac run does not add that second test.
 - id: '04'
   title: Custom dice, conditions, modifiers and expiry
   acceptance:
@@ -163,7 +165,7 @@ requirements:
   evidence:
     behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_refused_command_keeps_its_id_when_the_table_changes
   status: partial
-  notes: The same id returns the stored refusal after the campaign changes, and a different payload conflicts. Receipt schema, digest, and an unknown schema remain unbound.
+  notes: The same id returns the stored refusal after the campaign changes, and a different payload conflicts. Receipt schema, digest, and an unknown schema remain unbound because this row has one evidence category. A local Mac run does not add that second test.
 - id: R3
   title: A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution
   acceptance:
@@ -185,19 +187,19 @@ requirements:
   evidence:
     behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_new_seat_is_pinned_before_its_first_projection
   status: partial
-  notes: The executor is stored before the first projection, and that projection's blocked reasons come from Rust. Resources, clocks, a missing core, and legacy pins remain unbound.
+  notes: The executor is stored before the first projection, and that projection's blocked reasons come from Rust. Resources, clocks, a missing core, and legacy pins remain unbound because this row has one evidence category. A local Mac run does not add that second test.
 - id: R5
   title: Replay of the supported lifecycle passes while Python gameplay evaluation is disabled
   acceptance:
   - Replay of the supported lifecycle passes while Python gameplay evaluation is disabled. Rust builds
     the fingerprint and returns the verdict. A rolled-back save is not a replay step, and a stale decision
     ticket is rejected again on replay. The host still walks the action log so the saved roller stream
-    stays intact. The latest native Windows and macOS jobs were red with no logs, so this still needs
-    a green installed-wheel run.
+    stays intact. The installed-wheel gate is a local run of `python tools/agent_ci.py` on this Mac.
+    A queued GitHub macOS or Windows job is not required.
   required_evidence:
   - behavioural_test
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: The installed-wheel gate is a local run of python tools/agent_ci.py on this Mac. The register stays partial until a test file names this id.
 - id: R6
   title: Make Rust mandatory for supported new campaigns, with explicit legacy compatibility
   acceptance:
@@ -228,10 +230,13 @@ requirements:
     outstanding id. A save that fails restores the campaign and leaves no replay entry, so the retry is
     the only step replay runs. A stale decision ticket is rejected on replay. Two seats keep their own
     ids across a reconnect. A command that arrives with no id is a separate submission and is not idempotent.
-    Still open: the same suite on the installed Rust extension after CI is green.'
+    The same suite on the installed Rust extension is a local run of `python tools/agent_ci.py` on this
+    Mac. A queued GitHub job is not required for that clause. Desks, outstanding browser ids, a failed
+    save, a stale ticket, two seats, and a command with no id stay open until a test asserts them.'
   required_evidence:
   - behavioural_test
   status: open
+  notes: The installed-extension suite is a local run of python tools/agent_ci.py on this Mac. Desks, outstanding browser ids, a failed save, a stale ticket, two seats, and a command with no id stay open until a test asserts them.
 - id: '24'
   title: The native dependency ledger is [docs/native-dependencies
   acceptance:

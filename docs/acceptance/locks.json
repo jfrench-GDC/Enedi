@@ -34,7 +34,7 @@
     ]
   },
   "01": {
-    "acceptance_sha256": "fa71f0585145dfa1bf847787851ce3c17b52094868ae9f0a3e563997f72f075b",
+    "acceptance_sha256": "7e8ccff14e22f741f6c3489d7c6f7eae4d4f2652cc50654ef303699a81b7f79a",
     "required_evidence": [
       "behavioural_test"
     ]
@@ -106,7 +106,7 @@
     ]
   },
   "R5": {
-    "acceptance_sha256": "706e6a7ba965a7b16ef30f5e6636590986fc173cd1ca1eb0ea1c7af555d6cffb",
+    "acceptance_sha256": "939ab3d2e933cd8939441674285c21e6fdffcd7194f6d917894b8a3b8c83ddb0",
     "required_evidence": [
       "behavioural_test"
     ]
@@ -124,7 +124,7 @@
     ]
   },
   "22": {
-    "acceptance_sha256": "e3f11dce25bfc4685b957c2f3e995ef2ca23ade3966ea80e8152c1f53bf5820d",
+    "acceptance_sha256": "519504fed970939762dda007fcf52d0aa19048d45bfc813cdda2b508f343d751",
     "required_evidence": [
       "behavioural_test"
     ]

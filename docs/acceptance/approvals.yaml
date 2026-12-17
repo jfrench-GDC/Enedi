@@ -1,4 +1,27 @@
 # Product-owner approval to replace a locked acceptance text.
 # Each entry names the requirement, the new sha256 of its acceptance lines,
 # who approved it, and why. An empty list means the lock still holds.
-approvals: []
+approvals:
+  - id: "01"
+    acceptance_sha256: 7e8ccff14e22f741f6c3489d7c6f7eae4d4f2652cc50654ef303699a81b7f79a
+    approver: jfrench-GDC
+    reason: >
+      The installed-wheel gate is a local run of python tools/agent_ci.py on
+      this Mac. A queued GitHub macOS or Windows job is not required. The
+      historical green run at 3fc9fdf stays in the sentence.
+  - id: "22"
+    acceptance_sha256: 519504fed970939762dda007fcf52d0aa19048d45bfc813cdda2b508f343d751
+    approver: jfrench-GDC
+    reason: >
+      The installed Rust extension suite is a local run of python
+      tools/agent_ci.py on this Mac. A queued GitHub job is not required for
+      that clause. Desks, outstanding browser ids, a failed save, a stale
+      ticket, two seats, and a command with no id stay open.
+  - id: R5
+    acceptance_sha256: 939ab3d2e933cd8939441674285c21e6fdffcd7194f6d917894b8a3b8c83ddb0
+    approver: jfrench-GDC
+    reason: >
+      The installed-wheel gate is a local run of python tools/agent_ci.py on
+      this Mac. A queued GitHub macOS or Windows job is not required. Replay,
+      the fingerprint, a rolled-back save, and a stale ticket stay in the
+      sentence.
