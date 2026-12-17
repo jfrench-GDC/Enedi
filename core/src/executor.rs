@@ -157,7 +157,8 @@ pub fn evaluate(session: &str, procedure: &str, actor: &str) -> Result<String, S
 /// Re-run the commands the executor stored, in the sequence the log recorded.
 ///
 /// The caller passes the session from before those commands and the log
-/// `apply_command` wrote. `seq` is the order. Object key order is not.
+/// `apply_command` wrote. A complete log has consecutive integer sequence
+/// numbers starting at one, regardless of JSON object key order.
 /// Each command runs against the session the previous command produced.
 /// Replay compares the stored id, digest, command, status, events, effects,
 /// conditions, and receipt. It does not take a separately assembled state.
@@ -167,17 +168,20 @@ pub fn replay_logged(session: &str, log: &str) -> Result<String, String> {
         .as_object()
         .ok_or_else(|| "command log is missing".to_string())?;
     let mut ordered: Vec<(&String, &Value)> = entries.iter().collect();
-    ordered.sort_by(sequence_order);
-    let mut seen = std::collections::BTreeSet::new();
+    ordered.sort_by_key(|(id, row)| {
+        let seq = row.get("seq").and_then(Value::as_u64);
+        (seq.is_none(), seq, *id)
+    });
     let mut current = session.to_string();
     let mut divergences = Vec::new();
-    for (id, prior) in ordered {
-        match prior.get("seq").and_then(i64_of) {
-            Some(number) if seen.insert(number) => {}
-            _ => divergences.push(json!({
+    for (index, (id, prior)) in ordered.into_iter().enumerate() {
+        // Even a refused command occupies a slot, despite leaving state unchanged.
+        let expected = index as u64 + 1;
+        if prior.get("seq").and_then(Value::as_u64) != Some(expected) {
+            divergences.push(json!({
                 "id": id,
                 "note": "sequence diverged",
-            })),
+            }));
         }
         let Some(request) = prior.get("request").filter(|request| request.is_object()) else {
             divergences.push(json!({
@@ -233,17 +237,6 @@ pub fn replay_logged(session: &str, log: &str) -> Result<String, String> {
         "divergences": divergences,
     })
     .to_string())
-}
-
-fn sequence_order(left: &(&String, &Value), right: &(&String, &Value)) -> std::cmp::Ordering {
-    let left_seq = left.1.get("seq").and_then(i64_of);
-    let right_seq = right.1.get("seq").and_then(i64_of);
-    match (left_seq, right_seq) {
-        (Some(earlier), Some(later)) => earlier.cmp(&later).then_with(|| left.0.cmp(right.0)),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => left.0.cmp(right.0),
-    }
 }
 
 fn next_sequence(log: &serde_json::Map<String, Value>) -> i64 {
