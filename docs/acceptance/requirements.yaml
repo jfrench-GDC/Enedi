@@ -39,7 +39,16 @@ requirements:
   required_evidence:
   - behavioural_test
   - persistence_test
-  status: partial
+  evidence:
+    behavioural_test: engine/tests/test_authoring_roundtrip.py::AuthoringRoundTrip::test_the_document_ruleset_and_host_plan_keep_one_play
+    persistence_test: engine/tests/test_authoring_roundtrip.py::AuthoringRoundTrip::test_reopening_the_document_and_the_campaign_keeps_the_play
+  status: complete
+  notes: 'The saved authoring_v2 document, the Rust ruleset, and the installed host plan keep the same
+    identities, and search spends actor.light from 1 to 0. Reopening the document and the campaign keeps
+    that spend. An unknown format and a missing format are refused. import_checks stays the procedure-only
+    importer. A step the compiler cannot lower is NOT_EXECUTABLE and does not publish a host plan.
+
+    '
 - id: P1A-11
   title: Rehearsal and live play share execution
   phase: p1a
@@ -49,9 +58,13 @@ requirements:
   required_evidence:
   - behavioural_test
   - negative_control
-  status: partial
-  notes: 'Margin, a payment, and a modifier addition already share resolution. The rest of this acceptance
-    line is still open.
+  evidence:
+    behavioural_test: engine/tests/test_command_path.py::TestCommandPath::test_rehearsal_and_live_play_agree_on_guard_call_interrupt_timing_and_progression
+    negative_control: engine/tests/test_command_path.py::TestCommandPath::test_a_refused_guard_leaves_state_and_keeps_an_unrelated_offer
+  status: complete
+  notes: 'Rehearsal and live play agree on a sealed guard, a nested call, an interruption, a before window,
+    and a progression. The agreement is not the check margin. A refused guard leaves the opening balances
+    and keeps an unrelated offer. Margin, a payment, and a modifier addition still share resolution.
 
     '
 - id: P0-A
