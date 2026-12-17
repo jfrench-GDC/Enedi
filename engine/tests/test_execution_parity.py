@@ -585,6 +585,211 @@ class TestLiveParity(unittest.TestCase):
                 skipped = rehearse_authoring(rules, _reaction_case("pass", include_guard=False))
                 self._rehearsal_done(skipped["receipts"][1], oil=oil, light=1, wet=True)
 
+    def test_a_campaign_restart_resumes_a_before_or_after_window_once(self):
+        """A saved campaign reopens on the same before or after window.
+
+        Play spends once. Pass spends nothing. A payment that does not fit is
+        not kept. A wrong seat, an unknown answer, or ending the turn leaves
+        the saved table unchanged. The balances match rehearsal.
+        """
+        if self._rust_module() is None:
+            self.skipTest("the Rust core is not installed")
+        from unittest.mock import Mock, patch
+
+        from dmcore import systems
+        from dmcore.core_bridge import rehearse_authoring
+        from dmcore.state import StateStore
+
+        prompts = {
+            "before": "Play before this step or pass.",
+            "after": "Play after this step or pass.",
+        }
+        overlay = tempfile.TemporaryDirectory()
+        self.addCleanup(overlay.cleanup)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = str(Path(folder.name) / "camp.sqlite")
+        with patch.object(systems, "OVERLAY_DIR", Path(overlay.name)):
+            for window, prompt in prompts.items():
+                for option, oil, spent, light in (
+                    ("play", 2, 1, 2),
+                    ("pass", 2, 0, 1),
+                    ("play", 0, 0, 1),
+                ):
+                    rules = _reaction_ruleset(oil)
+                    rules["rules"]["templates"][0]["abilities"][0]["window"] = window
+                    rules["rules"]["procedures"][1]["steps"][2]["window"] = window
+                    rehearsed = rehearse_authoring(
+                        rules, _reaction_case(option, include_guard=False),
+                    )
+                    self._rehearsal_done(
+                        rehearsed["receipts"][1], oil=oil - spent, light=light, wet=True,
+                    )
+
+                    campaign_id = f"timing-{window}-{option}-{oil}"
+                    store = StateStore(path, enable_mirror=False)
+                    try:
+                        self._restart_window(
+                            store, window, prompt, option, oil, spent, light, campaign_id,
+                            Mock(),
+                        )
+                    finally:
+                        store.close()
+
+    def _restart_window(self, store, window, prompt, option, oil, spent, light, campaign_id, roller):
+        from dmcore import core_bridge
+        from dmcore.engine import EngineError
+        from dmcore.procedure_play import panel
+        from dmcore.session import execute_action
+
+        engine = self._open_timing_campaign(store, _timing_live(window, oil), campaign_id)
+        roller.roll.return_value.total = 4
+        engine.roller = roller
+        with core_bridge.python_gameplay_disabled():
+            started = execute_action({
+                "type": "kernel_action", "actor": "ada", "action": "search",
+            }, engine)
+            self.assertEqual(started["outcome"]["id"], "waiting", window)
+            self.assertEqual(started["outcome"]["label"], prompt, window)
+            self._window_holds(engine, window, prompt, oil)
+            engine = self._reopen_campaign(store, campaign_id)
+            self._window_holds(engine, window, prompt, oil)
+            offered = {
+                row["id"]: row["blocked"]
+                for row in panel(engine, engine.campaign.entities["ada"])["actions"]
+            }
+            self.assertEqual(offered["play"], "")
+            self.assertEqual(offered["pass"], "")
+            self.assertIn("Resolve the open choice", offered["end-turn"])
+            other = [
+                row["id"]
+                for row in panel(engine, engine.campaign.entities["bo"])["actions"]
+            ]
+            self.assertNotIn("play", other)
+            self.assertNotIn("pass", other)
+            held = self._game(engine)
+            with self.assertRaises(EngineError) as wrong:
+                execute_action({
+                    "type": "kernel_action", "actor": "bo", "action": "play",
+                }, engine)
+            self.assertEqual(str(wrong.exception), "Waiting for the acting player")
+            with self.assertRaises(EngineError) as unknown:
+                execute_action({
+                    "type": "kernel_action", "actor": "ada", "action": "later",
+                }, engine)
+            self.assertEqual(str(unknown.exception), prompt)
+            with self.assertRaises(EngineError) as ended:
+                execute_action({
+                    "type": "kernel_action", "actor": "ada", "action": "end-turn",
+                }, engine)
+            self.assertIn("Resolve the open choice", str(ended.exception))
+            self.assertEqual(self._game(engine), held)
+            engine = self._reopen_campaign(store, campaign_id)
+            self.assertEqual(self._game(engine), held)
+            done = execute_action({
+                "type": "kernel_action", "actor": "ada", "action": option,
+                "command_id": f"resume-{window}-{option}-{oil}",
+            }, engine)
+            self.assertNotEqual(done["outcome"]["id"], "waiting")
+            self._window_spent(engine, oil=oil - spent, light=light)
+            engine = self._reopen_campaign(store, campaign_id)
+            self._window_spent(engine, oil=oil - spent, light=light)
+            again = execute_action({
+                "type": "kernel_action", "actor": "ada", "action": option,
+                "command_id": f"resume-{window}-{option}-{oil}",
+            }, engine)
+            self.assertTrue(again.get("duplicate"))
+            self._window_spent(engine, oil=oil - spent, light=light)
+            with self.assertRaises(EngineError):
+                execute_action({
+                    "type": "kernel_action", "actor": "ada", "action": option,
+                }, engine)
+            self._window_spent(engine, oil=oil - spent, light=light)
+
+    def _open_timing_campaign(self, store, doc, campaign_id):
+        from dmcore import systems
+        from dmcore.dice import Roller
+        from dmcore.engine import Engine
+        from dmcore.scenario import Scenario
+
+        systems.save_profile({
+            "id": "timing-restart", "name": "Timing", "family": "blank",
+            "procedures": doc, "procedures_intent": "replace",
+        })
+        document = {
+            "id": campaign_id, "title": "Room", "ruleset": "timing-restart",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [
+                {"id": "ada", "name": "Ada", "hp": 10},
+                {"id": "bo", "name": "Bo", "hp": 10},
+            ],
+            "facts": [],
+        }
+        scenario = Scenario.from_dict(document)
+        built = scenario.build_campaign(campaign_id, seed=1)
+        built.seed = 1
+        built.deterministic = True
+        built.play_source = "human"
+        built.scenario_revision = store.upsert_scenario_version(
+            campaign_id, document, source="play",
+        )
+        store.create_campaign(built)
+        return Engine(built, store=store, roller=Roller(seed=1))
+
+    def _reopen_campaign(self, store, campaign_id):
+        from dmcore.dice import roller_from_campaign
+        from dmcore.engine import Engine
+
+        campaign = store.load_campaign(campaign_id)
+        engine = Engine(campaign, store=store, roller=roller_from_campaign(campaign))
+        engine.roller.roll = lambda *_args, **_kwargs: type("Face", (), {"total": 4})()
+        return engine
+
+    def _stored(self, engine, owner, name):
+        values = (engine.campaign.procedure_state or {}).get("values") or {}
+        for key, amount in values.items():
+            if json.loads(key) == [owner, name]:
+                return amount
+        raise AssertionError(f"missing {[owner, name]} in {sorted(values)}")
+
+    def _game(self, engine):
+        state = engine.campaign.procedure_state or {}
+        return {
+            "values": copy.deepcopy(state.get("values")),
+            "conditions": copy.deepcopy(state.get("conditions")),
+            "pending": copy.deepcopy(state.get("pending")),
+            "effects": copy.deepcopy(state.get("effects")),
+        }
+
+    def _window_holds(self, engine, window, prompt, oil):
+        pending = engine.campaign.procedure_state["pending"]
+        pause = pending["session"]["pause"]
+        self.assertEqual(pending["actor"], "ada")
+        self.assertEqual(pause["kind"], "waiting_reaction")
+        self.assertEqual(pause["window"], window)
+        self.assertEqual(pause["prompt"], prompt)
+        self.assertEqual(pause["procedure"], "brace")
+        self.assertEqual(self._stored(engine, "ada", "oil"), oil)
+        self.assertEqual(self._stored(engine, "track", "light"), 1)
+        self.assertEqual(self._stored(engine, "track", "tide"), 0)
+        self.assertEqual(self._stored(engine, "shared", "mark"), 7)
+        self.assertEqual(self._stored(engine, "opponent", "stake"), 4)
+        self.assertEqual(engine.campaign.procedure_state.get("conditions") or [], [])
+        self.assertNotIn("bo", json.dumps(engine.campaign.procedure_state.get("values")))
+
+    def _window_spent(self, engine, *, oil, light):
+        self.assertIsNone((engine.campaign.procedure_state or {}).get("pending"))
+        self.assertEqual(self._stored(engine, "ada", "oil"), oil)
+        self.assertEqual(self._stored(engine, "track", "light"), light)
+        self.assertEqual(self._stored(engine, "track", "tide"), 1)
+        self.assertEqual(self._stored(engine, "shared", "mark"), 7)
+        self.assertEqual(self._stored(engine, "opponent", "stake"), 4)
+        wet = engine.campaign.procedure_state.get("conditions") or []
+        self.assertEqual([row["id"] for row in wet], ["wet"])
+        self.assertEqual(wet[0]["owner"], "ada")
+        self.assertNotIn("bo", json.dumps(engine.campaign.procedure_state.get("values")))
+
     def _guard_holds(self, result, oil):
         self.assertEqual(result["status"], "refused")
         self.assertEqual(_cell(result, "ada", "oil"), oil)

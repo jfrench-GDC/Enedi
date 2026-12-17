@@ -183,3 +183,78 @@ fn a_before_or_after_window_pauses_for_play_or_pass() {
         }));
     }
 }
+
+/// The campaign stores the executor session without its document, then puts the
+/// document back when the table reopens. Play and pass spend once from that copy.
+fn stored_session(paused: &Value) -> String {
+    let document = paused["session"]["document"].clone();
+    let mut session = paused["session"].clone();
+    session.as_object_mut().unwrap().remove("document");
+    let encoded = serde_json::to_string(&session).unwrap();
+    let mut loaded: Value = serde_json::from_str(&encoded).unwrap();
+    assert!(loaded.get("document").is_none());
+    if paused["waiting"].is_object() {
+        assert_eq!(loaded["pause"]["window"], paused["waiting"]["window"]);
+        assert_eq!(loaded["pause"]["recipient"], "ada");
+    }
+    loaded["document"] = document;
+    loaded.to_string()
+}
+
+fn campaign_command(session: &str, command: Value) -> Result<Value, String> {
+    enedi_core::executor::apply_command(session, &command.to_string())
+        .map(|raw| serde_json::from_str(&raw).unwrap())
+}
+
+#[test]
+fn a_saved_before_or_after_window_resumes_once_after_restart() {
+    for window in ["before", "after"] {
+        let paused = open(window, 2);
+        still(&paused, 2);
+        let session = stored_session(&paused);
+        let wrong = campaign_command(
+            &session,
+            json!({"schema": 1, "type": "answer", "choice": {"reaction": "play", "actor": "bo"}}),
+        );
+        assert_eq!(wrong.unwrap_err(), "Wrong seat");
+        let unknown = campaign_command(
+            &session,
+            json!({"schema": 1, "type": "answer", "choice": {"reaction": "later", "actor": "ada"}}),
+        );
+        assert_eq!(unknown.unwrap_err(), "Unknown option");
+        let ended = campaign_command(&session, json!({"schema": 1, "type": "end_turn"}));
+        assert_eq!(
+            ended.unwrap_err(),
+            "Resolve the open choice before the turn ends"
+        );
+
+        let played = campaign_command(
+            &session,
+            json!({"schema": 1, "type": "answer", "choice": {"reaction": "play"}}),
+        )
+        .unwrap();
+        finished(&played, 1, 2);
+        let again = campaign_command(
+            &stored_session(&played),
+            json!({"schema": 1, "type": "answer", "choice": {"reaction": "play"}}),
+        )
+        .unwrap();
+        finished(&again, 1, 2);
+
+        let passed = campaign_command(
+            &session,
+            json!({"schema": 1, "type": "answer", "choice": {"reaction": "pass"}}),
+        )
+        .unwrap();
+        finished(&passed, 2, 1);
+
+        let broke = open(window, 0);
+        still(&broke, 0);
+        let skipped = campaign_command(
+            &stored_session(&broke),
+            json!({"schema": 1, "type": "answer", "choice": {"reaction": "play"}}),
+        )
+        .unwrap();
+        finished(&skipped, 0, 1);
+    }
+}
