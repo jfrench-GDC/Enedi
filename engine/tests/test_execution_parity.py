@@ -130,6 +130,23 @@ def _reaction_live(oil=2):
     )
 
 
+def _timing_live(window, oil=2):
+    """The same search, with the reaction wait opened as a before or after window."""
+    body = _reaction_live(oil)
+    prompt = {
+        "before": "Play before this step or pass.",
+        "after": "Play after this step or pass.",
+    }[window]
+    for procedure in body["procedures"]:
+        if procedure["id"] != "search":
+            continue
+        for step in procedure["steps"]:
+            if step.get("op") == "wait":
+                step["kind"] = window
+                step["prompt"] = prompt
+    return body
+
+
 def _live(against, *, bonus=0, cost=0, oil=2):
     steps = []
     conditions = None
@@ -504,6 +521,69 @@ class TestLiveParity(unittest.TestCase):
                 restored = reopen_rehearsal(path, saved["id"])
                 self.assertEqual(restored["receipt"]["state"]["balances"]["ada.resource.oil"], 1)
                 self.assertEqual(restored, finished)
+
+    def test_before_and_after_live_matches_rehearsal(self):
+        """The live procedure executor pauses on the same window rehearsal does.
+
+        Play spends once. Pass spends nothing. A payment that does not fit
+        leaves the parent result. A refused answer leaves the pause in place.
+        """
+        rust = self._rust()
+        if rust is None or self._rust_module() is None:
+            self.skipTest("the Rust core is not installed")
+        from dmcore.core_bridge import RUST, apply_command, rehearse_authoring, resume as resume_core, tick
+        from dmcore.procedures import ProcedureError
+
+        prompts = {
+            "before": "Play before this step or pass.",
+            "after": "Play after this step or pass.",
+        }
+        for window, prompt in prompts.items():
+            for oil, spent in ((2, 1), (0, 0)):
+                body = _timing_live(window, oil)
+                paused = rust(body, "search", force=_FACES, actor="ada")
+                self._pause_holds(paused, oil)
+                self.assertEqual(paused["waiting"]["window"], window)
+                self.assertEqual(paused["waiting"]["prompt"], prompt)
+                self.assertEqual(paused["waiting"]["handles"], ["play", "pass"])
+                self.assertEqual(paused["waiting"]["recipient"], "ada")
+
+                with self.assertRaises(ProcedureError) as wrong:
+                    resume_core(RUST, copy.deepcopy(paused), {"option": "play", "actor": "bo"})
+                self.assertEqual(str(wrong.exception), "Wrong seat")
+                with self.assertRaises(ProcedureError) as unknown:
+                    resume_core(RUST, copy.deepcopy(paused), {"option": "later", "actor": "ada"})
+                self.assertEqual(str(unknown.exception), "Unknown option")
+                self._pause_holds(paused, oil)
+                with self.assertRaises(ProcedureError) as ended:
+                    apply_command(RUST, paused["session"], {"schema": 1, "type": "end_turn"})
+                self.assertIn("Resolve the open choice", str(ended.exception))
+                self._pause_holds(paused, oil)
+
+                played = resume_core(RUST, copy.deepcopy(paused), {"option": "play", "actor": "ada"})
+                replayed = resume_core(RUST, copy.deepcopy(paused), {"reaction": "play"})
+                passed = resume_core(RUST, copy.deepcopy(paused), {"option": "pass", "actor": "ada"})
+                self._finished(played, oil=oil - spent, light=1 + spent, wet=True)
+                self._finished(replayed, oil=oil - spent, light=1 + spent, wet=True)
+                self._finished(passed, oil=oil, light=1, wet=True)
+                reloaded = resume_core(RUST, copy.deepcopy(played), {"option": "play", "actor": "ada"})
+                self.assertEqual(_cell(reloaded, "ada", "oil"), oil - spent)
+                later = tick(RUST, played)
+                self.assertEqual(later["conditions"], [])
+                self.assertEqual(_cell(later, "ada", "oil"), oil - spent)
+                self.assertEqual(_cell(later, "track", "light"), 1 + spent)
+                self.assertEqual(_cell(later, "track", "tide"), 1)
+                self.assertEqual(_cell(later, "shared", "mark"), 7)
+                self.assertEqual(_cell(later, "opponent", "stake"), 4)
+                self.assertNotIn('"bo"', json.dumps(list(later["values"])))
+
+                rules = _reaction_ruleset(oil)
+                rules["rules"]["templates"][0]["abilities"][0]["window"] = window
+                rules["rules"]["procedures"][1]["steps"][2]["window"] = window
+                rehearsed = rehearse_authoring(rules, _reaction_case("play", include_guard=False))
+                self._rehearsal_done(rehearsed["receipts"][1], oil=oil - spent, light=1 + spent, wet=True)
+                skipped = rehearse_authoring(rules, _reaction_case("pass", include_guard=False))
+                self._rehearsal_done(skipped["receipts"][1], oil=oil, light=1, wet=True)
 
     def _guard_holds(self, result, oil):
         self.assertEqual(result["status"], "refused")

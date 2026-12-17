@@ -110,14 +110,20 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         if pending.get("actor").and_then(Value::as_str) == Some(actor.as_str()) {
             let pause = pending.get("pause").cloned().unwrap_or(json!({}));
             if pause.get("kind").and_then(Value::as_str) == Some("waiting_reaction") {
-                if let Some(procedure) = pause
+                let window = pause.get("window").and_then(Value::as_str);
+                if matches!(window, Some("before" | "after")) {
+                    actions.push(chip("play", "Play", json!({}), ""));
+                    actions.push(chip("pass", "Pass", json!({}), ""));
+                } else if let Some(procedure) = pause
                     .get("procedure")
                     .and_then(Value::as_str)
                     .filter(|name| !name.is_empty())
                 {
                     actions.push(chip(procedure, procedure, json!({}), ""));
-                }
-                if pause.get("optional") == Some(&json!(true)) {
+                    if pause.get("optional") == Some(&json!(true)) {
+                        actions.push(chip("pass", "Pass", json!({}), ""));
+                    }
+                } else if pause.get("optional") == Some(&json!(true)) {
                     actions.push(chip("pass", "Pass", json!({}), ""));
                 }
             } else if pause
@@ -477,7 +483,10 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 }
             }
         } else if op == "wait" {
-            if step.get("kind").and_then(Value::as_str) != Some("reaction") {
+            if !matches!(
+                step.get("kind").and_then(Value::as_str),
+                Some("reaction" | "before" | "after")
+            ) {
                 return Err("This step needs another table adapter".into());
             }
             let procedure = text(step.get("procedure"));
@@ -903,5 +912,60 @@ mod tests {
         assert!(reaction_ids.contains(&"riposte".to_string()));
         assert!(reaction_ids.contains(&"pass".to_string()));
         assert!(!reaction_ids.contains(&"mark".to_string()));
+
+        let timing = seat(
+            Some(json!({"off": ["actions", "authored_actions"]})),
+            Some(json!({
+                "actor": "pc",
+                "pause": {
+                    "kind": "waiting_reaction",
+                    "window": "before",
+                    "procedure": "brace",
+                    "optional": true
+                }
+            })),
+        );
+        let timing_ids = ids(&timing);
+        assert!(timing_ids.contains(&"play".to_string()));
+        assert!(timing_ids.contains(&"pass".to_string()));
+        assert!(!timing_ids.contains(&"brace".to_string()));
+        assert!(!timing_ids.contains(&"mark".to_string()));
+
+        let mut other = timing.clone();
+        other["actor"] = json!("bo");
+        let other_ids = ids(&other);
+        assert!(!other_ids.contains(&"play".to_string()));
+        assert!(!other_ids.contains(&"pass".to_string()));
+    }
+
+    #[test]
+    fn a_before_or_after_window_does_not_block_the_parent_action() {
+        for window in ["before", "after"] {
+            let view = json!({
+                "actor": "ada",
+                "kind": "pc",
+                "present": true,
+                "alive": true,
+                "ended": false,
+                "procedures": [
+                    {
+                        "id": "search",
+                        "player_action": true,
+                        "steps": [{
+                            "op": "wait",
+                            "kind": window,
+                            "procedure": "brace",
+                            "optional": true
+                        }]
+                    },
+                    {
+                        "id": "brace",
+                        "player_action": false,
+                        "steps": [{"op": "set", "name": "note"}]
+                    }
+                ]
+            });
+            assert_eq!(action_blocked(&view, "search").unwrap(), "");
+        }
     }
 }
