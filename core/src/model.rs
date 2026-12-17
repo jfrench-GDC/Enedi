@@ -81,24 +81,39 @@ record!(BookLink {
     chapter: String,
     entry: String
 });
-record!(Balance {
-    id: String,
-    owner: String,
-    min: i64,
-    max: i64,
-    initial: i64
+// A numeric seed from a single, explicitly selected field on this owner.
+record!(SheetBinding {
+    source: String,
+    field: String
 });
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Balance {
+    pub id: String,
+    pub owner: String,
+    pub min: i64,
+    pub max: i64,
+    pub initial: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<SheetBinding>,
+}
 record!(Die {id:String,owner:String,faces:Vec<Face>});
 record!(Face {
     value: FaceValue,
     weight: u32
 });
-record!(Zone {
-    id: String,
-    owner: String,
-    visibility: Visibility,
-    capacity: u32
-});
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Zone {
+    pub id: String,
+    pub owner: String,
+    pub visibility: Visibility,
+    pub capacity: u32,
+    /// Cards placed here when the zone is declared. Empty when it starts bare.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<String>,
+}
 record!(Deck {id:String,owner:String,zone:String,cards:Vec<String>});
 record!(ObjectType {id:String,owner:String,fields:Vec<String>});
 record!(Template {id:String,owner:String,object_type:String,abilities:Vec<Ability>});
@@ -199,13 +214,60 @@ pub enum Guard {
     After {
         procedure: String,
     },
+    /// Every listed guard must hold. One failed guard refuses before the cost.
+    All {
+        of: Vec<Guard>,
+    },
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Effect {
-    Adjust { account: String, delta: Amount },
-    Call { procedure: String },
-    Apply { condition: String },
+    Adjust {
+        account: String,
+        delta: Amount,
+    },
+    Call {
+        procedure: String,
+    },
+    Apply {
+        condition: String,
+    },
+    /// Grant one declared fact to the acting character. A branch cannot do this.
+    Grant {
+        fact: String,
+    },
+    /// Move one card from one zone to another. A branch cannot do this.
+    Move {
+        card: String,
+        from: String,
+        to: String,
+    },
+    /// Raise one pip on a declared face. A branch cannot do this.
+    Face {
+        die: String,
+        index: u32,
+        attribute: String,
+        cap: u32,
+        account: String,
+    },
+    /// Replace this seat's pool with the attributes on the faces just shown.
+    /// A branch cannot do this.
+    Pool,
+    /// Spend this seat's pool and roll its die against a pending blow.
+    /// A branch cannot do this.
+    React {
+        blow: String,
+        attribute: String,
+        cost: u32,
+        defence: u32,
+    },
+    /// Spend one pool point and strike the other seat for a flat wound.
+    /// A natural 20 is a hit and is not doubled. A branch cannot do this.
+    Strike {
+        attribute: String,
+        damage: u32,
+        ac: u32,
+    },
 }
 record!(ChoiceOption { id:String, label:String, effects:Vec<Effect> });
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]

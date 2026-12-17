@@ -66,6 +66,7 @@ _FIELDS = {
     "extra": ("number", "number"),
     "keep": ("enum", "choice"),
     "keep_n": ("number", "number"),
+    "zero": ("number", "number"),
     "explode": ("boolean", "switch"),
     "family": ("text", "text"),
     "call": ("text", "text"),
@@ -111,6 +112,14 @@ _FIELDS = {
     "zone": ("zone", "zone"),
     "into": ("zone", "zone"),
     "card": ("card", "reference"),
+    "die": ("text", "text"),
+    "index": ("number", "number"),
+    "attribute": ("enum", "choice"),
+    "cost": ("number", "number"),
+    "defence": ("number", "number"),
+    "blow": ("text", "text"),
+    "damage": ("number", "number"),
+    "ac": ("number", "number"),
     "reveal": ("boolean", "switch"),
     "token": ("token", "reference"),
     "face": ("text", "text"),
@@ -172,6 +181,14 @@ _ABOUT = {
                 ["UNKNOWN_FIELD"], "Shuffle {zone} into {into}."),
     "move": ("Move a card", "Cards", "zone", ["membership"], ["invalid_target"], False, True,
              ["UNKNOWN_FIELD"], "Move {card} from {from} to {to}."),
+    "face": ("Change a die face", "Dice", "number", ["resource"], [], False, True,
+             ["UNKNOWN_FIELD"], "Write one pip of {attribute} on face {index} of {die}. Raise {resource} when the symbol first appears on that face."),
+    "pool": ("Open a pool", "Dice", "roll", ["resource"], [], False, False,
+             ["UNKNOWN_FIELD"], "Roll the dice and replace this seat's pool."),
+    "react": ("React to a blow", "Dice", "roll", ["resource"], [], False, False,
+              ["UNKNOWN_FIELD"], "Spend the pool and roll this seat's die against the standing face."),
+    "strike": ("Strike", "Dice", "roll", ["resource"], [], False, False,
+               ["UNKNOWN_FIELD"], "Spend one {attribute} to strike for {damage} against armour {ac}."),
     "reveal": ("Reveal a card", "Cards", "reference", [], ["card_revealed"], False, True,
                ["UNKNOWN_FIELD"], "Reveal {card}."),
     "search": ("Find a card in a zone", "Cards", "reference", ["binding"], [], False, True,
@@ -1714,33 +1731,26 @@ def _one_value(key: str, value):
 
 
 def _value_readers(procedures: list, ids: list) -> dict:
-    """Procedures that name value.<id>, plus the recorded reaction allowance."""
+    """Only executable value references establish a dependency."""
     found = {item: [] for item in ids}
 
-    def note(name: str, procedure_id: str) -> None:
-        if name in found and procedure_id and procedure_id not in found[name]:
-            found[name].append(procedure_id)
-
-    def walk(node, procedure_id: str) -> bool:
-        reaction = False
+    def walk(node, procedure_id):
         if isinstance(node, dict):
             ref = node.get("ref")
             if isinstance(ref, str) and ref.startswith("value."):
-                note(ref[6:], procedure_id)
-            if node.get("resource") == "reaction" or node.get("track") == "reaction":
-                reaction = True
-            for child in node.values():
-                if walk(child, procedure_id):
-                    reaction = True
+                readers = found.get(ref[6:])
+                if readers is not None and procedure_id not in readers:
+                    readers.append(procedure_id)
+            for key, child in node.items():
+                if key != "lit":
+                    walk(child, procedure_id)
         elif isinstance(node, list):
             for child in node:
-                if walk(child, procedure_id):
-                    reaction = True
-        return reaction
+                walk(child, procedure_id)
 
     for proc in procedures:
-        if isinstance(proc, dict) and walk(proc, str(proc.get("id") or "")):
-            note("reactions_per_round", str(proc.get("id") or ""))
+        if isinstance(proc, dict) and proc.get("id"):
+            walk(proc, str(proc["id"]))
     return found
 
 

@@ -731,7 +731,14 @@ def _fixtures():
         {"id": "discard", "initial": ["ash"]},
     ]
     bag = [{"id": "bag", "initial": [{"id": "h1", "face": "hush"}]}]
+    dice = [{"id": "shell", "cap": 1, "faces": [{}, {"Tide": 1}]}]
     return [
+        ("face", [{"op": "face", "die": "shell", "index": 0, "attribute": "Tide", "resource": "gleam"}],
+         {"dice": dice, "resources": [{"id": "gleam", "min": 0, "max": 3, "initial": 0, "owner": "personal"}]}),
+        ("pool", [{"op": "pool"}], {"dice": dice}),
+        ("react", [{"op": "react", "blow": "wave", "attribute": "Tide", "cost": 1, "defence": 2}],
+         {"dice": dice, "pools": {"Tide": 1}, "blows": [{"id": "wave", "face": 1, "ac": 1, "to_hit": 0}]}),
+        ("strike", [{"op": "strike", "attribute": "Tide", "damage": 1, "ac": 10}], {"pool": {"Tide": 1}}),
         ("roll", [{"op": "roll", "as": "blow", "count": {"lit": 1}, "sides": 6}], {}),
         ("read", [{"op": "roll", "as": "blow", "count": {"lit": 1}, "sides": 6},
                   {"op": "read", "roll": "blow", "reading": "sum", "as": "total"}], {}),

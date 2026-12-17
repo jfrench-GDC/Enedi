@@ -29,11 +29,31 @@ class TableRunner(procedures.Runner):
 
     def __init__(self, engine):
         super().__init__(engine.procedure_doc)
+        self.engine = engine
         self.restore_campaign(engine.campaign.procedure_state)
         self.done_procs = list(engine.campaign.procedure_state.get("done_procs", []))
         self.scenario_facts = {f.id for f in engine.campaign.facts}
         self.roller = engine.roller
         self.draws = []
+
+    def ensure_actor(self, actor: str) -> None:
+        """Copy sheet numbers only when a resource declares ``sheet``.
+
+        Without a binding, the document ``initial`` wins. Rust ``ensure_actor``
+        still seeds initials only; seated play relies on this Python preseed
+        for sheet-backed seats until a later pass ports the same binding.
+        """
+        entity = self.engine.campaign.entities.get(actor)
+        for rid, meta in self.resources.items():
+            if (actor, rid) in self.values:
+                continue
+            binding = meta.get("sheet")
+            if not binding:
+                continue
+            sheet = _resolve_sheet(entity, binding)
+            if sheet is not None:
+                self.values[(actor, rid)] = int(sheet)
+        super().ensure_actor(actor)
 
     def _faces_for(self, name, count, sides, die=None):
         if die is not None:
@@ -49,7 +69,35 @@ class TableRunner(procedures.Runner):
         return faces
 
 
-def _check_path(runner, row, path=(), bindings=None):
+def _resolve_sheet(entity, binding):
+    """Read one authored sheet binding. Unknown shapes return None."""
+    if not isinstance(binding, dict) or len(binding) != 1:
+        return None
+    kind, name = next(iter(binding.items()))
+    from . import blank_play
+
+    if kind == "modifier":
+        return blank_play.acting_modifier(entity, str(name))
+    if kind == "skill":
+        return blank_play.acting_skill(entity, str(name))
+    if kind == "stat":
+        return blank_play.acting_stat(entity, str(name))
+    if kind == "action":
+        return blank_play.acting_action(entity, str(name))
+    if kind == "investigative":
+        return blank_play.acting_investigative(entity, str(name))
+    if kind == "attribute":
+        return blank_play.acting_rank(entity, str(name))
+    if kind == "fate_points":
+        return blank_play.acting_fate(entity) if name is True else None
+    if kind == "stress":
+        return blank_play.acting_stress(entity) if name is True else None
+    if kind == "retrieve_bonus":
+        return blank_play.acting_retrieve_bonus(entity) if name is True else None
+    return None
+
+
+def _check_path(runner, row, path=(), bindings=None, actor=None):
     """Only expose actions with consumers on this table."""
     if row["id"] in path or len(path) >= 8:
         raise ValueError("Recursive action")
@@ -87,7 +135,7 @@ def _check_path(runner, row, path=(), bindings=None):
                 inputs = step.get("inputs") or {}
                 if "actor" in inputs or step.get("procedure") not in runner.procedures:
                     raise ValueError("Call needs safe input bindings")
-                _check_path(runner, runner.procedures[step["procedure"]], path + (row["id"],), inputs)
+                _check_path(runner, runner.procedures[step["procedure"]], path + (row["id"],), inputs, actor)
             elif op in ("adjust", "advance"):
                 if step.get("target") not in (None, "self"):
                     raise ValueError("Choose a self action")
@@ -112,6 +160,21 @@ def _check_path(runner, row, path=(), bindings=None):
                     procedures._card_id(card) for card in runner.zones[step["from"]]
                 ]:
                     raise ValueError("Unavailable card")
+            elif op == "face" and actor:
+                runner.face_room(actor, step)
+            elif op == "pool" and actor:
+                dice = runner.dice.get(actor) or []
+                if not dice:
+                    raise ValueError("no such die")
+                width = len((dice[0].get("faces") or []))
+                if width < 2 or any(len(die.get("faces") or []) != width for die in dice):
+                    raise ValueError("dice must share a face count")
+            elif op == "react":
+                if not actor:
+                    raise ValueError("no such die")
+                runner.react_room(actor, step)
+            elif op == "strike" and actor:
+                runner.strike_room(actor, step)
             elif op == "condition":
                 continue
             elif op == "emit":
@@ -170,19 +233,28 @@ def _blocked(engine, runner, actor, row):
     if not entity or entity.kind != "pc" or not entity.alive() or runner.ended:
         return "Actor unavailable"
     try:
-        _check_path(runner, row)
-        if not any(step["op"] != "commit" for step in row["steps"]) and not row.get("cost"):
-            return "Add a step in Studio"
         runner.ensure_actor(actor)
         runner.facts = {f.id for f in engine.campaign.facts if actor in (f.known_by or [])}
         if row.get("available") is not None and not runner._truth(
             {"actor": actor, "inputs": _inputs(runner, row, actor), "captures": {}, "locals": {}}, row["available"]
         ):
             return "Requirement not met"
+        _check_path(runner, row, actor=actor)
+        if not any(step["op"] != "commit" for step in row["steps"]) and not row.get("cost"):
+            return "Add a step in Studio"
         for rid, need in _cost(row).items():
             if runner.amount(rid, actor) - need < runner.resources[rid].get("min", 0):
                 return "Insufficient " + runner.resources[rid].get("label", rid)
-    except (ValueError, KeyError, TypeError, ArithmeticError):
+    except ValueError as exc:
+        text = str(exc)
+        if (
+            text.startswith("a face may hold")
+            or text.startswith(procedures.NO_INCOMING_ATTACK)
+            or text.startswith("Your dice this round don't cover")
+        ):
+            return text
+        return "Check the action bindings in Studio"
+    except (KeyError, TypeError, ArithmeticError):
         return "Check the action bindings in Studio"
     return ""
 
@@ -274,7 +346,47 @@ def panel(engine, pc):
 
 END_TURN_ACTION = "end-turn"
 _TURN_BLOCKED = "Resolve the open choice before the turn ends"
-_PLAYED = ("values", "done_procs", "pending", "zones", "conditions", "effects")
+_PLAYED = ("values", "done_procs", "pending", "zones", "dice", "pool", "blows", "wounds", "conditions", "effects")
+
+
+def action_strikes(doc, proc_id) -> bool:
+    """True when this procedure spends a pool point to strike another seat."""
+    if not isinstance(doc, dict) or not isinstance(proc_id, str):
+        return False
+    for row in doc.get("procedures") or []:
+        if not isinstance(row, dict) or row.get("id") != proc_id:
+            continue
+        return any(
+            isinstance(step, dict) and step.get("op") == "strike"
+            for step in (row.get("steps") or [])
+        )
+    return False
+
+
+def _mentions_aim(node) -> bool:
+    """True when a value reads the aimed seat's resource and not the actor's."""
+    if isinstance(node, dict):
+        ref = node.get("ref")
+        if isinstance(ref, str) and ref.startswith("aim.resource."):
+            return True
+        return any(_mentions_aim(value) for value in node.values())
+    if isinstance(node, list):
+        return any(_mentions_aim(item) for item in node)
+    return False
+
+
+def action_opposes(doc, proc_id) -> bool:
+    """True when this procedure rolls against the aimed seat's rating."""
+    if not isinstance(doc, dict) or not isinstance(proc_id, str):
+        return False
+    for row in doc.get("procedures") or []:
+        if isinstance(row, dict) and row.get("id") == proc_id:
+            return _mentions_aim(row.get("steps"))
+    return False
+
+
+def _names_another(doc, proc_id) -> bool:
+    return action_strikes(doc, proc_id) or action_opposes(doc, proc_id)
 
 
 def _seat_projection(engine, runner, pc, pending, cancel, executor=None) -> dict:
@@ -325,12 +437,20 @@ def _seat_zones(engine, actor):
 
 def _offer_view(engine, runner, actor, pending) -> dict:
     """The campaign facts the offer command needs. It does not read the database."""
+    from .engine import Engine
+
     runner.ensure_actor(actor)
     entity = engine.campaign.entities.get(actor)
     pause = (pending or {}).get("session") or {}
     view = {
         "actor": actor,
         "kind": getattr(entity, "kind", None),
+        "location": Engine._actor_here(engine, entity) if entity else "",
+        "seats": [
+            {"id": seat.id, "name": seat.name, "kind": seat.kind, "alive": bool(seat.alive()),
+             "location": Engine._actor_here(engine, seat), "hidden": bool(seat.data.get("hidden"))}
+            for seat in engine.campaign.entities.values() if seat.kind == "pc"
+        ],
         "present": entity is not None,
         "alive": bool(entity and entity.alive()),
         "ended": bool(runner.ended),
@@ -346,6 +466,10 @@ def _offer_view(engine, runner, actor, pending) -> dict:
             key: [procedures._card_id(card) for card in cards]
             for key, cards in runner.zones.items()
         },
+        "dice": runner.dice,
+        "pool": runner.pool,
+        "blows": runner.blows,
+        "wounds": runner.wounds,
         "values": {json.dumps(list(key)): value for key, value in runner.values.items()},
         "known_facts": sorted(
             fact.id for fact in engine.campaign.facts if actor in (fact.known_by or [])
@@ -368,7 +492,8 @@ def _panel_actions(engine, runner, pc, pending, cancel):
          "cost": {}, "targets": [], "blocked": ""}
         for key, item in _options(pending, pc.id).items()
     ] + [
-        {"id": row["id"], "label": row["label"], "cost": _cost(row), "target": "self",
+        {"id": row["id"], "label": row["label"], "cost": _cost(row),
+         "target": "other" if _names_another(runner.doc, row["id"]) else "self",
          "targets": [], "blocked": _blocked(engine, runner, pc.id, row)}
         for row in runner.procedures.values() if row.get("player_action") is True
     ]
@@ -492,9 +617,25 @@ def _state_patch(session, receipt, executor) -> dict:
     if patch is None:
         state = {key: session[key] for key in _STATE_KEYS}
         state["done_procs"] = list(dict.fromkeys(session["done_procs"]))
+        if session.get("dice"):
+            state["dice"] = session["dice"]
+        if session.get("pool"):
+            state["pool"] = session["pool"]
+        if session.get("blows"):
+            state["blows"] = session["blows"]
+        if session.get("wounds"):
+            state["wounds"] = session["wounds"]
     else:
         state = {key: patch.get(key) for key in _STATE_KEYS}
         state["done_procs"] = list(patch.get("done_procs") or [])
+        if patch.get("dice"):
+            state["dice"] = patch["dice"]
+        if patch.get("pool"):
+            state["pool"] = patch["pool"]
+        if patch.get("blows"):
+            state["blows"] = patch["blows"]
+        if patch.get("wounds"):
+            state["wounds"] = patch["wounds"]
     state["executor"] = executor
     return state
 
@@ -610,6 +751,13 @@ def perform(engine, actor, name, command_id=None, target=None):
     reason = _blocked(engine, runner, actor, row)
     if reason:
         raise EngineError(reason)
+    if _names_another(runner.doc, name):
+        if target in (None, ""):
+            raise EngineError("no target")
+        if target == actor:
+            raise EngineError("Choose another actor")
+        runner.aim = str(target)
+        runner.ensure_actor(str(target))
     try:
         result = runner.start(name, _inputs(runner, row, actor), actor=actor)
     except ProcedureError as exc:
@@ -635,8 +783,10 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
         "break_after_pay": bool(runner.break_after_pay),
         "facts": _fact_ids(engine),
     }
-    if target not in (None, "", actor):
+    if target not in (None, "") and (target != actor or _names_another(runner.doc, name)):
         command["target"] = target
+    if action_opposes(runner.doc, name) and target not in (None, "", actor):
+        runner.ensure_actor(str(target))
     if command_id:
         command["id"] = str(command_id)
     runner.external_roller = True
@@ -890,7 +1040,7 @@ def _settle(engine, runner, row, actor, result, executor):
             raise EngineError("Missing scenario fact")
     success = result["outputs"].get("success")
     public = {"kind": "kernel_action", "action": name, "actor": actor, "label": row["label"],
-              "roll": _numeric_total(drawn[0][1]) if drawn else None}
+              "roll": receipt.get("exploded_total", _numeric_total(drawn[0][1])) if drawn else None}
     if resolution.get("id") in ("success", "failure", "resolved"):
         public["outcome"] = {"id": resolution["id"], "label": resolution.get("label") or "Resolved"}
         if "hit" in resolution:

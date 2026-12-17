@@ -37,17 +37,20 @@ STATUSES = (
 OPS = (
     "roll", "read", "compare", "set", "adjust", "condition", "choice", "wait",
     "call", "repeat", "branch", "commit", "cancel", "draw", "shuffle", "move",
-    "reveal", "search", "exchange", "exhaust", "ready", "token_draw",
+    "face", "pool", "react", "strike", "reveal", "search", "exchange", "exhaust", "ready", "token_draw",
     "token_transfer", "token_face", "token_return", "effect", "emit", "end",
     "advance", "unlock", "target", "reroll",
 )
 MODES = ("sum", "highest", "lowest", "successes", "pool")
 ROUNDS = ("floor", "ceil", "nearest", "zero")
 CALCS = ("add", "sub", "mul", "div", "half", "cap", "min", "max", "eq", "gt", "lt", "gte", "lte")
-READINGS = ("highest", "lowest", "sum", "difference", "count", "successes", "margin", "faces", "hit")
+READINGS = (
+    "highest", "lowest", "sum", "difference", "count", "successes", "margin",
+    "faces", "hit", "width", "height",
+)
 
 _DOC_KEYS = {
-    "version", "revision", "resources", "tracks", "conditions", "zones", "cards",
+    "version", "revision", "resources", "tracks", "conditions", "zones", "dice", "pools", "pool", "blows", "cards",
     "tokens", "procedures", "time", "ends", "events", "sheet",     "presents", "facts", "values",
     # Named dice. A seated roll draws these faces instead of a plain dN.
     "instruments",
@@ -61,7 +64,7 @@ _STEP_KEYS = {
     "roll": _STEP_COMMON | {
         "count", "sides", "mode", "instrument", "difficulty", "again", "cancel_ones",
         "botch", "marginal_at", "complete_at", "exceptional_at", "success_at",
-        "modifiers", "against", "extra", "keep", "keep_n", "explode",
+        "modifiers", "against", "extra", "keep", "keep_n", "explode", "zero",
         "family", "call", "with",
     },
     "read": _STEP_COMMON | {"roll", "reading", "at"},
@@ -79,6 +82,10 @@ _STEP_KEYS = {
     "draw": _STEP_COMMON | {"from", "to", "count", "reshuffle_from"},
     "shuffle": _STEP_COMMON | {"zone", "into"},
     "move": _STEP_COMMON | {"card", "from", "to"},
+    "face": _STEP_COMMON | {"die", "index", "attribute", "resource"},
+    "pool": _STEP_COMMON,
+    "react": _STEP_COMMON | {"blow", "attribute", "cost", "defence"},
+    "strike": _STEP_COMMON | {"attribute", "damage", "ac"},
     "reveal": _STEP_COMMON | {"card", "zone"},
     "search": _STEP_COMMON | {"zone", "card"},
     "exchange": _STEP_COMMON | {"left", "right"},
@@ -187,6 +194,31 @@ def _unknown(row: dict, path: str, allowed: set, diags: list) -> None:
             diags.append(_diag(f"{path}.{key}", f"unknown field {key}"))
 
 
+_SHEET_NAMED = frozenset({
+    "skill", "action", "investigative", "modifier", "stat", "attribute",
+})
+_SHEET_FLAGS = frozenset({"fate_points", "stress", "retrieve_bonus"})
+
+
+def _sheet_binding(sheet, path: str, diags: list) -> None:
+    """Reject unknown or empty resource.sheet shapes."""
+    if sheet is None:
+        return
+    if not isinstance(sheet, dict) or len(sheet) != 1:
+        diags.append(_diag(path, "sheet needs one binding"))
+        return
+    kind, value = next(iter(sheet.items()))
+    if kind in _SHEET_NAMED:
+        if not isinstance(value, str) or not str(value).strip():
+            diags.append(_diag(path, "sheet needs a named field"))
+        return
+    if kind in _SHEET_FLAGS:
+        if value is not True:
+            diags.append(_diag(path, "sheet flag must be true"))
+        return
+    diags.append(_diag(path, "unknown sheet binding"))
+
+
 def _value_type(node: Any, env: dict, path: str, diags: list) -> str:
     """The type of a bound value. A designer picks a reference, a literal, or an arithmetic op."""
     if not isinstance(node, dict):
@@ -227,6 +259,17 @@ def _value_type(node: Any, env: dict, path: str, diags: list) -> str:
         if reading not in READINGS:
             diags.append(_diag(path + ".reading", "unknown reading"))
         return "collection" if reading == "faces" else "number"
+    if "all" in node or "any" in node:
+        key = "all" if "all" in node else "any"
+        parts = node.get(key)
+        if not isinstance(parts, list) or not parts:
+            diags.append(_diag(f"{path}.{key}", "a requirement needs a condition"))
+        else:
+            for index, part in enumerate(parts):
+                kind = _value_type(part, env, f"{path}.{key}.{index}", diags)
+                if kind != "boolean":
+                    diags.append(_diag(f"{path}.{key}.{index}", "a requirement must be boolean"))
+        return "boolean"
     if "calc" in node:
         op = node.get("calc")
         if op not in CALCS:
@@ -247,7 +290,7 @@ def _value_type(node: Any, env: dict, path: str, diags: list) -> str:
         if op in ("eq", "gt", "lt", "gte", "lte"):
             return "boolean"
         return "number"
-    if "not" in node or "all" in node or "any" in node or "fact" in node or "below" in node:
+    if "not" in node or "fact" in node or "below" in node:
         return "boolean"
     diags.append(_diag(path, "a value is a literal, a reference, a reading, or arithmetic"))
     return "number"
@@ -293,7 +336,7 @@ def diagnose(document: dict) -> list:
         if not isinstance(row, dict):
             diags.append(_diag(path, "a resource needs an id"))
             continue
-        _unknown(row, path, {"id", "label", "min", "max", "initial", "owner"}, diags)
+        _unknown(row, path, {"id", "label", "min", "max", "initial", "owner", "sheet"}, diags)
         rid = _id(row.get("id"), path + ".id", diags)
         if rid in resources:
             diags.append(_diag(path, "duplicate resource"))
@@ -307,6 +350,7 @@ def diagnose(document: dict) -> list:
             diags.append(_diag(path, "amounts are whole numbers"))
         elif initial > maximum or initial < int(row.get("min", 0) or 0):
             diags.append(_diag(path + ".initial", "the starting amount does not fit"))
+        _sheet_binding(row.get("sheet"), path + ".sheet", diags)
 
     tracks = {}
     for index, row in enumerate(document.get("tracks") or []):
@@ -386,6 +430,8 @@ def diagnose(document: dict) -> list:
                 env[str(read["name"])] = read.get("type") or "number"
         for rid in resources:
             env[f"resource.{rid}"] = "number"
+            # The aimed seat's own number. The acting seat's resource is separate.
+            env[f"aim.resource.{rid}"] = "number"
         for row in document.get("values") or []:
             if isinstance(row, dict) and row.get("id"):
                 env[f"value.{row['id']}"] = {
@@ -396,7 +442,7 @@ def diagnose(document: dict) -> list:
             env[f"track.{tid}"] = "number"
         if proc.get("player_action") and proc.get("available") is not None:
             guard = proc["available"]
-            if isinstance(guard, dict) and "calc" in guard:
+            if isinstance(guard, dict) and any(key in guard for key in ("calc", "all", "any")):
                 if _value_type(guard, env, path + ".available", diags) != "boolean":
                     diags.append(_diag(path + ".available", "a requirement must be boolean"))
         for cost in proc.get("cost") or []:
@@ -687,13 +733,26 @@ def compose(proc_id: str, label: str, calls: list) -> dict:
     return construct(proc_id, label, steps)
 
 
+NO_INCOMING_ATTACK = "You have no incoming attack"
+
+
+def unaffordable_pool(attribute: str, need: int, have: int) -> str:
+    """The catalog sentence for a reaction the seat's pool cannot pay."""
+    short = int(need) - int(have)
+    return (
+        f"Your dice this round don't cover the {attribute} x{short} that needs. "
+        "Roll the next round to try again."
+    )
+
+
 def document(procedures: list, *, revision="1", resources=None, tracks=None,
-             zones=None, cards=None, tokens=None, conditions=None, time=None,
-             ends=None, events=None, sheet=None, presents=None, facts=None,
-             values=None) -> dict:
+             zones=None, dice=None, pools=None, pool=None, blows=None, cards=None, tokens=None,
+             conditions=None, time=None, ends=None, events=None, sheet=None,
+             presents=None, facts=None, values=None) -> dict:
     doc = {"version": VERSION, "revision": revision, "procedures": procedures}
     for key, value in (
         ("resources", resources), ("tracks", tracks), ("zones", zones),
+        ("dice", dice), ("pools", pools), ("pool", pool), ("blows", blows),
         ("cards", cards), ("tokens", tokens), ("conditions", conditions),
         ("time", time), ("ends", ends), ("events", events), ("sheet", sheet),
         ("presents", presents), ("facts", facts), ("values", values),
@@ -1099,6 +1158,13 @@ def _number_faces(faces: list) -> list:
     return [int(face) for face in faces if isinstance(face, int) and not isinstance(face, bool)]
 
 
+def _zero_faces(faces: list, zero) -> list:
+    """A named face reads as zero before keep. A d10's 10 is the percentile zero."""
+    if isinstance(zero, bool) or not isinstance(zero, int):
+        return faces
+    return [0 if int(face) == zero else int(face) for face in faces]
+
+
 def _readings_of(faces: list, *, successes: int | None = None, margin: int | None = None,
                  level: str | None = None) -> dict:
     if not faces:
@@ -1130,6 +1196,26 @@ def count_at(faces: list, at: int) -> int:
         1 for face in faces
         if isinstance(face, int) and not isinstance(face, bool) and int(face) >= int(at)
     )
+
+
+def matching_set(faces: list, min_height: int = 0) -> tuple[int, int] | None:
+    """Best matching set whose face meets ``min_height``.
+
+    Width is how many dice share that face (at least 2). Height is the face.
+    Widest wins, then tallest. No set returns ``None``.
+    """
+    from collections import Counter
+
+    counts = Counter(
+        int(face) for face in faces
+        if isinstance(face, int) and not isinstance(face, bool)
+    )
+    found = [
+        (width, height) for height, width in counts.items()
+        if width >= 2 and height >= int(min_height)
+    ]
+    found.sort(key=lambda pair: (pair[0], pair[1]), reverse=True)
+    return found[0] if found else None
 
 
 def _die_face_value(face: dict):
@@ -1264,6 +1350,11 @@ class Runner:
         self.values: dict = {}
         self.facts = set(doc.get("facts") or [])
         self.zones = {}
+        self.dice = {}
+        self.pool = {}
+        self.blows = {}
+        self.wounds = {}
+        self.aim = ""
         self.tokens = []
         self.effects = []
         self.conditions = []
@@ -1306,6 +1397,9 @@ class Runner:
             self.values[("track", tid)] = int(meta.get("initial", 0))
 
     def ensure_actor(self, actor: str) -> None:
+        self._seed_dice(actor)
+        self._seed_pool(actor)
+        self._seed_blows(actor)
         for rid, meta in self.resources.items():
             if meta.get("owner", "personal") == "personal":
                 self.values.setdefault((actor, rid), int(meta.get("initial", 0)))
@@ -1325,9 +1419,11 @@ class Runner:
         """Restore durable data without replaying the last command or its outputs."""
         if "values" in state:
             self.values = {tuple(json.loads(k)): v for k, v in state["values"].items()}
-        for name in ("zones", "conditions", "effects", "unlocked", "ended", "revealed"):
+        for name in ("zones", "dice", "pool", "blows", "wounds", "conditions", "effects", "unlocked", "ended", "revealed"):
             if name in state:
                 setattr(self, name, copy.deepcopy(state[name]))
+        if "aim" in state:
+            self.aim = str(state["aim"] or "")
         for name in ("facts", "fired"):
             if name in state:
                 setattr(self, name, set(state[name]))
@@ -1374,6 +1470,17 @@ class Runner:
             frame["status"] = "refused"
             frame["reason"] = "unavailable"
             self._line(frame, "refused", "unavailable")
+            return
+        try:
+            for step in proc.get("steps") or []:
+                if step.get("op") == "face":
+                    self.face_room(who, step)
+                elif step.get("op") == "strike":
+                    self.strike_room(who, step)
+        except ValueError as exc:
+            frame["status"] = "refused"
+            frame["reason"] = str(exc)
+            self._line(frame, "refused", "face")
             return
         totals = {}
         for cost in proc.get("cost") or []:
@@ -1537,7 +1644,9 @@ class Runner:
             "choice": self._op_choice, "wait": self._op_wait, "call": self._op_call,
             "repeat": self._op_repeat, "branch": self._op_branch, "commit": self._op_commit,
             "cancel": self._op_cancel, "draw": self._op_draw, "shuffle": self._op_shuffle,
-            "move": self._op_move, "reveal": self._op_reveal, "search": self._op_search,
+            "move": self._op_move, "face": self._op_face, "pool": self._op_pool,
+            "react": self._op_react, "strike": self._op_strike,
+            "reveal": self._op_reveal, "search": self._op_search,
             "exchange": self._op_exchange, "exhaust": self._op_exhaust, "ready": self._op_ready,
             "token_draw": self._op_token_draw, "token_transfer": self._op_token_transfer,
             "token_face": self._op_token_face, "token_return": self._op_token_return,
@@ -1568,7 +1677,10 @@ class Runner:
             return self._resolve(frame, str(node["ref"]))
         if "read" in node:
             cap = self._capture(frame, str(node["read"]))
-            return self._reading(cap, node.get("reading", "sum"), node.get("at"))
+            at = node.get("at")
+            if isinstance(at, dict):
+                at = self._eval(frame, at)
+            return self._reading(cap, node.get("reading", "sum"), at)
         if "calc" in node:
             args = [self._eval(frame, arg) for arg in node.get("of") or []]
             return _calc(node["calc"], args, node.get("round", "floor"))
@@ -1617,6 +1729,10 @@ class Runner:
             if name in parent["captures"]:
                 return parent["captures"][name]
             return parent["locals"].get(name)
+        if ref.startswith("aim.resource."):
+            if not self.aim:
+                raise ProcedureError(f"missing reference {ref}")
+            return self.amount(ref[len("aim.resource."):], self.aim)
         if ref.startswith("resource."):
             return self.amount(ref[9:], frame["actor"])
         if ref.startswith("value."):
@@ -1651,6 +1767,12 @@ class Runner:
         readings = cap.get("readings") or {}
         if reading == "count" and at is not None:
             return count_at(cap.get("faces") or [], int(at))
+        if reading in ("width", "height"):
+            need = 0 if at is None else int(at)
+            pair = matching_set(cap.get("faces") or [], need)
+            if pair is None:
+                return 0
+            return pair[0] if reading == "width" else pair[1]
         if reading == "faces":
             return list(cap.get("faces") or [])
         if reading not in readings:
@@ -1762,6 +1884,7 @@ class Runner:
         if die is not None:
             return self._custom_roll(frame, step, name, self._faces_for(name, count, sides, die))
         faces = self._faces_for(name, count, sides)
+        faces = _zero_faces(faces, step.get("zero"))
         again = step.get("again")
         if step.get("explode") or (again not in (None, 0, False) and step.get("instrument") != "storyteller"):
             threshold = int(again or sides)
@@ -2399,6 +2522,191 @@ class Runner:
         self._line(frame, "shuffle", step.get("into") or "draw")
         return "next"
 
+    def _seed_dice(self, actor: str) -> None:
+        if actor in self.dice:
+            return
+        rows = self.doc.get("dice") or []
+        if rows:
+            self.dice[actor] = copy.deepcopy(rows)
+
+    def _seed_pool(self, actor: str) -> None:
+        if actor in self.pool:
+            return
+        staged = self.doc.get("pools")
+        if not isinstance(staged, dict) or not staged:
+            staged = self.doc.get("pool")
+        if isinstance(staged, dict) and staged:
+            self.pool[actor] = copy.deepcopy(staged)
+
+    def _seed_blows(self, actor: str) -> None:
+        if actor in self.blows:
+            return
+        rows = self.doc.get("blows") or []
+        if not rows:
+            return
+        seeded = {}
+        for row in rows:
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            face = int(row.get("face") or 0)
+            ac = int(row.get("ac") or 0)
+            to_hit = int(row.get("to_hit") or 0)
+            defence = int(row.get("defence") or 0)
+            seeded[str(row["id"])] = {
+                "face": face,
+                "ac": ac,
+                "to_hit": to_hit,
+                "defence": defence,
+                "would_hit": face + to_hit >= ac + defence,
+            }
+        if seeded:
+            self.blows[actor] = seeded
+
+    def react_room(self, actor: str, step: dict) -> None:
+        """Refuse before the roll when there is no blow or the pool cannot pay."""
+        self.ensure_actor(actor)
+        blow_id = str(step.get("blow") or "")
+        if blow_id not in (self.blows.get(actor) or {}):
+            raise ValueError(NO_INCOMING_ATTACK)
+        attribute = str(step.get("attribute") or "")
+        try:
+            cost = int(step.get("cost"))
+        except (TypeError, ValueError):
+            cost = 0
+        have = int((self.pool.get(actor) or {}).get(attribute) or 0)
+        if have < cost:
+            raise ValueError(unaffordable_pool(attribute, cost, have))
+        dice = list(self.dice.get(actor) or [])
+        if not dice:
+            raise ValueError("no such die")
+        width = len(dice[0].get("faces") or [])
+        if width < 2 or any(len(die.get("faces") or []) != width for die in dice):
+            raise ValueError("dice must share a face count")
+
+    def face_room(self, actor: str, step: dict) -> None:
+        """Refuse before the cost when the face cannot take another pip."""
+        self._seed_dice(actor)
+        die_id = str(step.get("die") or "")
+        try:
+            index = int(step.get("index"))
+        except (TypeError, ValueError):
+            index = -1
+        dice = self.dice.get(actor) or []
+        die = next((row for row in dice if row.get("id") == die_id), None)
+        if die is None:
+            raise ValueError(f"no such die {die_id}")
+        faces = die.get("faces") or []
+        if index < 0 or index >= len(faces):
+            raise ValueError("no such face")
+        face = faces[index] if isinstance(faces[index], dict) else {}
+        total = sum(int(value) for value in face.values())
+        cap = int(die.get("cap") or 1)
+        if total + 1 > cap:
+            raise ValueError(f"a face may hold at most {cap} points")
+
+    def _op_pool(self, frame, _step) -> str:
+        actor = str(frame.get("actor") or "table")
+        self.ensure_actor(actor)
+        dice = list(self.dice.get(actor) or [])
+        if not dice:
+            raise ValueError("no such die")
+        width = len(dice[0].get("faces") or [])
+        if width < 2 or any(len(die.get("faces") or []) != width for die in dice):
+            raise ValueError("dice must share a face count")
+        drawn = self._faces_for("pool", len(dice), width)
+        gathered = {}
+        for die, face_no in zip(dice, drawn):
+            faces = die.get("faces") or []
+            index = int(face_no) - 1
+            face = faces[index] if 0 <= index < len(faces) and isinstance(faces[index], dict) else {}
+            for attr, pips in face.items():
+                count = int(pips or 0)
+                if count:
+                    gathered[attr] = gathered.get(attr, 0) + count
+        self.pool[actor] = gathered
+        return "next"
+
+    def _op_react(self, frame, step) -> str:
+        actor = str(frame.get("actor") or "table")
+        self.react_room(actor, step)
+        dice = list(self.dice.get(actor) or [])
+        width = len(dice[0].get("faces") or [])
+        rolled = int(self._faces_for("react", 1, width)[0])
+        attribute = str(step.get("attribute") or "")
+        cost = int(step.get("cost") or 0)
+        pool = dict(self.pool.get(actor) or {})
+        left = int(pool.get(attribute) or 0) - cost
+        if left <= 0:
+            pool.pop(attribute, None)
+        else:
+            pool[attribute] = left
+        self.pool[actor] = pool
+        blow = self.blows[actor][str(step.get("blow") or "")]
+        face = int(blow["face"])
+        if rolled >= face:
+            defence = int(blow.get("defence") or 0) + int(step.get("defence") or 0)
+            blow["defence"] = defence
+            blow["would_hit"] = face + int(blow.get("to_hit") or 0) >= int(blow["ac"]) + defence
+        return "next"
+
+    def strike_room(self, actor: str, step: dict) -> None:
+        """Refuse before the roll when this pool cannot pay the named point."""
+        self._seed_pool(actor)
+        attribute = str(step.get("attribute") or "")
+        if not attribute or not all(c.isascii() and (c.isalnum() or c in "_-") for c in attribute):
+            raise ValueError(f"unknown attribute {attribute}")
+        try:
+            damage = int(step.get("damage"))
+            ac = int(step.get("ac"))
+        except (TypeError, ValueError):
+            damage = 0
+            ac = 0
+        if damage < 1 or ac < 1:
+            raise ValueError("This step needs another table adapter")
+        have = int((self.pool.get(actor) or {}).get(attribute) or 0)
+        if have < 1:
+            raise ValueError(unaffordable_pool(attribute, 1, have))
+
+    def _op_strike(self, frame, step) -> str:
+        actor = str(frame.get("actor") or "table")
+        self.ensure_actor(actor)
+        self.strike_room(actor, step)
+        aim = str(self.aim or "other")
+        if aim == actor:
+            raise ValueError("Choose another actor")
+        attribute = str(step.get("attribute") or "")
+        damage = int(step.get("damage") or 0)
+        ac = int(step.get("ac") or 0)
+        drawn = self._faces_for("strike", 1, 20)
+        natural = int(drawn[0])
+        pool = dict(self.pool.get(actor) or {})
+        left = int(pool.get(attribute) or 0) - 1
+        if left <= 0:
+            pool.pop(attribute, None)
+        else:
+            pool[attribute] = left
+        self.pool[actor] = pool
+        if natural != 1 and (natural == 20 or natural >= ac):
+            self.wounds[aim] = int(self.wounds.get(aim) or 0) + damage
+        return "next"
+
+    def _op_face(self, frame, step) -> str:
+        actor = str(frame.get("actor") or "table")
+        self.face_room(actor, step)
+        die_id = str(step.get("die") or "")
+        attribute = str(step.get("attribute") or "")
+        index = int(step.get("index"))
+        die = next(row for row in self.dice[actor] if row.get("id") == die_id)
+        face = die["faces"][index]
+        if not isinstance(face, dict):
+            face = {}
+            die["faces"][index] = face
+        shown = int(face.get(attribute) or 0) > 0
+        face[attribute] = int(face.get(attribute) or 0) + 1
+        if not shown:
+            self._adjust(frame, step["resource"], actor, 1, group="effect", committed=True)
+        return "next"
+
     def _op_move(self, frame, step) -> str:
         card = self._eval(frame, step.get("card")) if isinstance(step.get("card"), dict) else step.get("card")
         dest = str(step.get("to"))
@@ -2797,6 +3105,11 @@ class Runner:
             "values": {json.dumps(list(key)): value for key, value in self.values.items()},
             "facts": list(self.facts),
             "zones": self.zones,
+            **({"dice": copy.deepcopy(self.dice)} if self.dice else {}),
+            **({"pool": copy.deepcopy(self.pool)} if self.pool else {}),
+            **({"blows": copy.deepcopy(self.blows)} if self.blows else {}),
+            **({"wounds": copy.deepcopy(self.wounds)} if self.wounds else {}),
+            **({"aim": self.aim} if self.aim else {}),
             "effects": self.effects,
             "conditions": self.conditions,
             "mutations": self.mutations,
@@ -2831,6 +3144,11 @@ class Runner:
         runner.values = {tuple(json.loads(key)): value for key, value in (data.get("values") or {}).items()}
         runner.facts = set(data.get("facts") or [])
         runner.zones = data.get("zones") or {}
+        runner.dice = copy.deepcopy(data.get("dice") or {})
+        runner.pool = copy.deepcopy(data.get("pool") or {})
+        runner.blows = copy.deepcopy(data.get("blows") or {})
+        runner.wounds = copy.deepcopy(data.get("wounds") or {})
+        runner.aim = str(data.get("aim") or "")
         runner.effects = data.get("effects") or []
         runner.conditions = data.get("conditions") or []
         runner.mutations = data.get("mutations") or []

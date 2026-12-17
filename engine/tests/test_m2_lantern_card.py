@@ -1,0 +1,342 @@
+"""Commit lantern notes from the hand and mark the struggle.
+
+The catalog decision is recorded here before a procedures campaign plays it.
+Committing a card spends it from the hand. Matching icons on the opposition
+hand are passive defence and are not consumed. Opposition icon cancellation
+stays on the catalog kernels host. Lantern Struggle stays declarative.
+"""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from dmcore import core_bridge, kernels, procedures, systems
+from dmcore.blank_play import NATIVE_STILL, lantern_card_document
+from dmcore.contract import compile_profile
+from dmcore.dice import Roller
+from dmcore.engine import Engine, EngineError
+from dmcore.playtest_stats import replay_playthrough
+from dmcore.procedure_play import panel
+from dmcore.procedures import ProcedureError, run
+from dmcore.scenario import Scenario, load_scenario
+from dmcore.session import execute_action
+from dmcore.state import StateStore
+
+from tests._util import FakeRoller
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "scenarios" / "fixtures" / "lantern_struggle.yaml"
+
+
+def _zones(engine):
+    return engine.campaign.procedure_state.get("zones") or {}
+
+
+def _current(engine, actor, resource):
+    rows = panel(engine, engine.campaign.entities[actor])["resources"]
+    return next(row["current"] for row in rows if row["id"] == resource)
+
+
+def _offer(engine, actor):
+    rows = panel(engine, engine.campaign.entities[actor])["actions"]
+    return next(row for row in rows if row["id"] == "interpret")
+
+
+class PythonLanternCard(unittest.TestCase):
+    """The catalog decision, recorded before the procedures route plays it."""
+
+    def test_lantern_struggle_stays_a_declarative_kernels_host(self):
+        runtime = systems.resolve_runtime("lantern-struggle")
+        self.assertEqual(runtime["kind"], "declarative")
+        self.assertEqual(runtime["spec"]["host"], kernels.HOST)
+        self.assertIn("card_struggle", runtime["spec"])
+        self.assertIn(
+            "catalog lantern-struggle resolves as a declarative kernels host",
+            NATIVE_STILL,
+        )
+        self.assertIn(
+            "kernels.resolve still commits a card and reads opposition icons passively",
+            NATIVE_STILL,
+        )
+
+    def test_committing_spends_the_card_and_opposition_icons_defend(self):
+        scenario = load_scenario(str(FIXTURE))
+        campaign = scenario.build_campaign("lantern-card")
+        engine = Engine(campaign, roller=Roller(seed=0))
+        pc = campaign.entities["pc"]
+        mark = campaign.entities["mark"]
+        self.assertEqual(pc.data["kernel_hand"], ["lantern_notes"])
+        self.assertEqual(mark.data["kernel_hand"], ["tangled_mark"])
+        effort = pc.data["kernel_resources"]["effort"]
+        resolve = mark.data["kernel_tracks"]["resolve"]
+
+        won = execute_action(
+            {"type": "kernel_action", "actor": "pc", "action": "interpret",
+             "target": "mark"},
+            engine,
+        )
+        self.assertEqual(won["outcome"]["id"], "win")
+        self.assertEqual(won["struggle"]["card"], "lantern_notes")
+        self.assertEqual(won["struggle"]["icon"], "scroll")
+        self.assertEqual(won["struggle"]["strength"], 2)
+        self.assertEqual(won["struggle"]["opposition"], 1)
+        self.assertEqual(pc.data["kernel_hand"], [])
+        self.assertEqual(mark.data["kernel_hand"], ["tangled_mark"])
+        self.assertEqual(pc.data["kernel_resources"]["effort"], effort - 1)
+        self.assertEqual(mark.data["kernel_tracks"]["resolve"], resolve - 1)
+        self.assertIsNone(won.get("roll"))
+
+        empty = scenario.build_campaign("lantern-empty")
+        empty.entities["pc"].data["kernel_hand"] = []
+        broke = Engine(empty, roller=Roller(seed=0))
+        before = empty.to_dict()
+        with self.assertRaises(EngineError) as refused:
+            execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "interpret",
+                 "target": "mark"},
+                broke,
+            )
+        self.assertIn("not in hand", str(refused.exception).lower())
+        self.assertEqual(empty.to_dict(), before)
+        self.assertEqual(
+            empty.entities["mark"].data["kernel_hand"], ["tangled_mark"],
+        )
+
+    def test_the_procedure_moves_the_card_and_marks_the_seat(self):
+        doc = lantern_card_document()
+        self.assertEqual(procedures.diagnose(doc), [])
+        interpret = next(row for row in doc["procedures"] if row["id"] == "interpret")
+        self.assertEqual(interpret["steps"][0], {
+            "op": "move", "card": "lantern_notes", "from": "hand", "to": "spent",
+        })
+        self.assertEqual(interpret["steps"][1]["op"], "adjust")
+        self.assertEqual(interpret["steps"][1]["resource"], "mark")
+        self.assertEqual(interpret["available"], {
+            "calc": "eq", "of": [{"ref": "resource.mark"}, {"lit": 0}],
+        })
+        profile = {
+            "id": "lantern-card", "name": "Lantern card", "family": "blank",
+            "sheet": "written", "runtime_status": "procedures", "built_in": False,
+            "procedures": doc,
+        }
+        host = compile_profile(profile)
+        self.assertTrue(host["ok"], host.get("diagnostics"))
+        stored = next(
+            row for row in host["plan"]["document"]["procedures"]
+            if row["id"] == "interpret"
+        )
+        self.assertEqual(stored["steps"][0]["op"], "move")
+        self.assertEqual(stored["steps"][0]["card"], "lantern_notes")
+
+        played = run(doc, "interpret", {}, actor="ada")
+        self.assertEqual(played["status"], "completed")
+        self.assertEqual(played["zones"]["hand"], [])
+        self.assertEqual(played["zones"]["spent"], ["lantern_notes"])
+        self.assertEqual(played["zones"]["opposition"], ["tangled_mark"])
+        self.assertEqual(played["values"]['["ada", "mark"]'], 1)
+
+        already = lantern_card_document()
+        already["resources"][0]["initial"] = 1
+        refused = run(already, "interpret", {}, actor="ada")
+        self.assertEqual(refused["status"], "refused")
+        self.assertEqual(refused.get("reason"), "unavailable")
+        self.assertEqual(refused["zones"]["hand"], ["lantern_notes"])
+        self.assertEqual(refused["zones"]["spent"], [])
+        self.assertEqual(refused["zones"]["opposition"], ["tangled_mark"])
+        self.assertEqual(refused["values"]['["ada", "mark"]'], 1)
+
+
+@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+class RustLanternCard(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        self.store = StateStore(enable_mirror=False)
+
+    def _open(self, campaign):
+        doc = lantern_card_document()
+        systems.save_profile({
+            "id": "lantern-card", "name": "Lantern card", "family": "blank",
+            "procedures": doc, "procedures_intent": "replace",
+        })
+        scene = {
+            "id": campaign, "title": "Archive", "ruleset": "lantern-card",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [
+                {"id": "ada", "name": "Ada", "hp": 10},
+                {"id": "bo", "name": "Bo", "hp": 10},
+            ],
+        }
+        built = Scenario.from_dict(scene).build_campaign(campaign, seed=7)
+        built.seed = 7
+        built.deterministic = True
+        built.play_source = "human"
+        built.scenario_revision = self.store.upsert_scenario_version(
+            campaign, scene, source="play",
+        )
+        self.store.create_campaign(built)
+        return Engine(built, store=self.store, roller=FakeRoller())
+
+    def test_the_compiler_moves_the_card_and_a_branch_cannot(self):
+        doc = lantern_card_document()
+        self.assertEqual(procedures.diagnose(doc), [])
+        profile = {
+            "id": "lantern-card", "name": "Lantern card", "family": "blank",
+            "sheet": "written", "runtime_status": "procedures", "built_in": False,
+            "procedures": doc,
+        }
+        imported = core_bridge.import_checks(profile)
+        steps = next(
+            row["steps"] for row in imported["draft"]["rules"]["procedures"]
+            if row["id"] == "interpret"
+        )
+        self.assertEqual(steps[0]["effect"], {
+            "op": "move", "card": "lantern_notes",
+            "from": "actor.zone.hand", "to": "actor.zone.spent",
+        })
+        self.assertEqual(steps[1]["effect"]["account"], "actor.resource.mark")
+        self.assertEqual(steps[1]["effect"]["delta"], {"literal": 1})
+        host = compile_profile(profile)
+        self.assertTrue(host["ok"], host.get("diagnostics"))
+        stored = host["plan"]["document"]["procedures"][0]
+        self.assertEqual(stored["steps"][0]["op"], "move")
+        self.assertEqual(stored["steps"][0]["card"], "lantern_notes")
+        self.assertEqual(stored["steps"][1]["resource"], "mark")
+        branched = lantern_card_document()
+        branched["procedures"][0]["steps"] = [{
+            "op": "branch",
+            "when": {"lit": True, "type": "boolean"},
+            "then": [{
+                "op": "move", "card": "lantern_notes",
+                "from": "hand", "to": "spent",
+            }],
+        }]
+        profile["procedures"] = branched
+        with self.assertRaises(ProcedureError) as refused:
+            core_bridge.import_checks(profile)
+        self.assertIn("unsupported effect", str(refused.exception).lower())
+
+    def test_a_new_campaign_commits_the_card_and_refuses_a_missing_one(self):
+        engine = self._open("lantern-rust")
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                offer = _offer(engine, "ada")
+                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
+                self.assertEqual(offer["target"], "self")
+                self.assertFalse(offer["blocked"])
+                self.assertEqual(_current(engine, "ada", "mark"), 0)
+                self.assertEqual(_current(engine, "bo", "mark"), 0)
+                counts = {
+                    row["id"]: row["count"]
+                    for row in panel(engine, engine.campaign.entities["ada"])["zones"]
+                }
+                self.assertEqual(counts.get("hand"), 1)
+                self.assertEqual(counts.get("spent"), 0)
+                self.assertEqual(counts.get("opposition"), 1)
+
+                before = engine.campaign.state_signature()
+                with self.assertRaises(EngineError) as aimed:
+                    execute_action(
+                        {"type": "kernel_action", "actor": "bo", "action": "interpret",
+                         "target": "ada", "command_id": "interpret-ada"},
+                        engine,
+                    )
+                self.assertIn("yourself", str(aimed.exception).lower())
+                self.assertEqual(engine.campaign.state_signature(), before)
+                self.assertEqual(_current(engine, "bo", "mark"), 0)
+
+                held = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "interpret",
+                     "command_id": "interpret-once"},
+                    engine,
+                )
+                self.assertEqual(held["outcome"]["id"], "resolved")
+                self.assertEqual(_zones(engine).get("hand"), [])
+                self.assertEqual(_zones(engine).get("spent"), ["lantern_notes"])
+                self.assertEqual(_zones(engine).get("opposition"), ["tangled_mark"])
+                self.assertEqual(_current(engine, "ada", "mark"), 1)
+                self.assertEqual(_current(engine, "bo", "mark"), 0)
+                self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+                self.assertEqual(
+                    _offer(engine, "bo")["blocked"],
+                    "Check the action bindings in Studio",
+                )
+
+                before = engine.campaign.state_signature()
+                with self.assertRaises(EngineError) as refused:
+                    execute_action(
+                        {"type": "kernel_action", "actor": "ada", "action": "interpret",
+                         "command_id": "interpret-again"},
+                        engine,
+                    )
+                self.assertIn("Requirement not met", str(refused.exception))
+                self.assertEqual(engine.campaign.state_signature(), before)
+                self.assertEqual(_zones(engine).get("hand"), [])
+                self.assertEqual(_zones(engine).get("spent"), ["lantern_notes"])
+                self.assertEqual(_zones(engine).get("opposition"), ["tangled_mark"])
+                self.assertEqual(_current(engine, "ada", "mark"), 1)
+                self.assertEqual(_current(engine, "bo", "mark"), 0)
+
+                with self.assertRaises(EngineError) as other:
+                    execute_action(
+                        {"type": "kernel_action", "actor": "bo", "action": "interpret",
+                         "command_id": "interpret-bo"},
+                        engine,
+                    )
+                self.assertIn("Check the action bindings", str(other.exception))
+                self.assertEqual(_current(engine, "bo", "mark"), 0)
+                self.assertEqual(_zones(engine).get("opposition"), ["tangled_mark"])
+
+                replayed = replay_playthrough(self.store, engine.campaign.id)
+                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+        restored = Engine(
+            self.store.load_campaign(engine.campaign.id),
+            store=self.store,
+            roller=FakeRoller(),
+        )
+        self.assertEqual(restored.campaign.procedure_state.get("executor"), core_bridge.RUST)
+        self.assertEqual(_zones(restored).get("hand"), [])
+        self.assertEqual(_zones(restored).get("spent"), ["lantern_notes"])
+        self.assertEqual(_zones(restored).get("opposition"), ["tangled_mark"])
+        self.assertEqual(_current(restored, "ada", "mark"), 1)
+        self.assertEqual(_current(restored, "bo", "mark"), 0)
+        self.assertEqual(_offer(restored, "ada")["blocked"], "Requirement not met")
+        self.assertIn(
+            "catalog lantern-struggle resolves as a declarative kernels host",
+            NATIVE_STILL,
+        )
+
+    def test_a_played_unpinned_save_stays_on_python(self):
+        engine = self._open("lantern-python")
+        engine.campaign.procedure_state = {"done_procs": ["older"]}
+        self.assertFalse(_offer(engine, "ada")["blocked"])
+        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
+        held = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "interpret"},
+            engine,
+        )
+        self.assertEqual(held["outcome"]["id"], "resolved")
+        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
+        self.assertEqual(_zones(engine).get("hand"), [])
+        self.assertEqual(_zones(engine).get("spent"), ["lantern_notes"])
+        self.assertEqual(_zones(engine).get("opposition"), ["tangled_mark"])
+        self.assertEqual(_current(engine, "ada", "mark"), 1)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        with self.assertRaises(EngineError) as refused:
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "interpret"},
+                engine,
+            )
+        self.assertIn("Requirement not met", str(refused.exception))
+        self.assertEqual(_current(engine, "ada", "mark"), 1)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        self.assertIn(
+            "kernels.resolve still commits a card and reads opposition icons passively",
+            NATIVE_STILL,
+        )

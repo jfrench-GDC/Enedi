@@ -55,3 +55,7 @@ Reopened on this base, with the catalog Dicebound overlay moved aside:
 
 - Authored book `ash-ledger`: family `blank`, runtime `procedures`, book present, same revision on the second read (`d4f88c51f27c5354c16d7c14cccbaddde1765895b328aeb842430027c0f9bef3`).
 - Generated book `dicebound`: family `dicebound`, runtime `builtin`, engine true, book present. The second read is still `Dicebound` / `builtin`.
+
+## M2.0 — Mechanical neutrality
+
+Follow the [TDD amendment](tdd-v1.3-m2-neutrality.md). It governs new work and supersedes conflicting implementation assumptions in this historical record.

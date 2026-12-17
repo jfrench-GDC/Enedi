@@ -18,6 +18,14 @@ pub fn offers(view: &str) -> Result<String, String> {
 
 /// The player screen is not showing Actions or Authored actions.
 pub const SHELVED_ACTIONS: &str = "Put Actions on the player screen in Studio";
+pub const NO_INCOMING_ATTACK: &str = "You have no incoming attack";
+
+pub fn unaffordable_pool(attribute: &str, need: i64, have: i64) -> String {
+    let short = need - have;
+    format!(
+        "Your dice this round don't cover the {attribute} x{short} that needs. Roll the next round to try again."
+    )
+}
 
 /// The player-facing reason a play command must be refused. An empty string means it may run.
 pub fn action_blocked(view: &Value, action_id: &str) -> Result<String, String> {
@@ -168,12 +176,17 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
             .filter(|row| row.get("player_action") == Some(&json!(true)))
         {
             let id = text(row.get("id"));
-            actions.push(chip(
+            let mut action = chip(
                 &id,
                 text(row.get("label")).as_str(),
                 cost_of(row),
                 &blocked(view, &actor, row)?,
-            ));
+            );
+            if procedure_names_another(row) {
+                action["target"] = json!("other");
+                action["targets"] = json!(other_seats(view));
+            }
+            actions.push(action);
         }
     }
     if !actions
@@ -184,6 +197,57 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         actions.push(chip(END_TURN, "End turn", json!({}), blocked));
     }
     Ok(actions)
+}
+
+fn mentions_aim(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            map.get("ref")
+                .and_then(Value::as_str)
+                .is_some_and(|refer| refer.starts_with("aim.resource."))
+                || map.values().any(mentions_aim)
+        }
+        Value::Array(items) => items.iter().any(mentions_aim),
+        _ => false,
+    }
+}
+
+// Only the host supplies this scene snapshot. Never trust a client target list.
+pub(crate) fn other_seats(view: &Value) -> Vec<Value> {
+    let Some(here) = view
+        .get("location")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    else {
+        return Vec::new();
+    };
+    view.get("seats")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|seat| {
+            seat.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| !id.is_empty() && id != text(view.get("actor")))
+                && seat.get("kind").and_then(Value::as_str) == Some("pc")
+                && seat.get("location").and_then(Value::as_str) == Some(here)
+                && seat.get("alive").and_then(Value::as_bool) == Some(true)
+                && seat.get("hidden").and_then(Value::as_bool) == Some(false)
+        })
+        .map(|seat| json!({"id": seat["id"], "name": seat["name"], "kind": "pc"}))
+        .collect()
+}
+
+pub(crate) fn procedure_names_another(row: &Value) -> bool {
+    let Some(steps) = row.get("steps") else {
+        return false;
+    };
+    let strikes = steps.as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|step| step.get("op").and_then(Value::as_str) == Some("strike"))
+    });
+    strikes || mentions_aim(steps)
 }
 
 fn chip(id: &str, label: &str, cost: Value, blocked: &str) -> Value {
@@ -221,8 +285,22 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
         return Ok("Actor unavailable".into());
     }
+    if procedure_names_another(row) && other_seats(view).is_empty() {
+        return Ok("No available target".into());
+    }
+    if let Some(available) = row.get("available").filter(|node| !node.is_null()) {
+        match truth(view, actor, row, available) {
+            Ok(false) => return Ok("Requirement not met".into()),
+            Ok(true) => {}
+            Err(_) => return Ok("Check the action bindings in Studio".into()),
+        }
+    }
     if let Err(reason) = check_path(view, row, &[], &json!({})) {
-        if reason.starts_with("Bind the input ") {
+        if reason.starts_with("Bind the input ")
+            || reason.starts_with("a face may hold")
+            || reason.starts_with(NO_INCOMING_ATTACK)
+            || reason.starts_with("Your dice this round don't cover")
+        {
             return Ok(reason);
         }
         return Ok("Check the action bindings in Studio".into());
@@ -237,13 +315,6 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
         .any(|step| step.get("op").and_then(Value::as_str) != Some("commit"));
     if !has_work && cost_of(row).as_object().is_none_or(|map| map.is_empty()) {
         return Ok("Add a step in Studio".into());
-    }
-    if let Some(available) = row.get("available").filter(|node| !node.is_null()) {
-        match truth(view, actor, row, available) {
-            Ok(false) => return Ok("Requirement not met".into()),
-            Ok(true) => {}
-            Err(_) => return Ok("Check the action bindings in Studio".into()),
-        }
     }
     for (rid, need) in cost_pairs(row) {
         let have = amount(view, &rid, actor);
@@ -306,6 +377,50 @@ fn waiting(pending: &Value, actor: &str) -> String {
     "Waiting for the acting player".into()
 }
 
+fn react_room(view: &Value, step: &Value) -> Result<(), String> {
+    let actor = text(view.get("actor"));
+    let blow = text(step.get("blow"));
+    let staged = view
+        .get("blows")
+        .and_then(|blows| blows.get(&actor))
+        .and_then(|blows| blows.get(&blow));
+    if staged.is_none() {
+        return Err(NO_INCOMING_ATTACK.into());
+    }
+    let attribute = text(step.get("attribute"));
+    let need = step.get("cost").and_then(i64_of).unwrap_or(0);
+    let have = view
+        .get("pool")
+        .and_then(|pool| pool.get(&actor))
+        .and_then(|pool| pool.get(&attribute))
+        .and_then(i64_of)
+        .unwrap_or(0);
+    if have < need {
+        return Err(unaffordable_pool(&attribute, need, have));
+    }
+    let dice = view
+        .get("dice")
+        .and_then(|dice| dice.get(&actor))
+        .and_then(Value::as_array)
+        .ok_or_else(|| "no such die".to_string())?;
+    if dice.is_empty() {
+        return Err("no such die".into());
+    }
+    let width = dice
+        .first()
+        .and_then(|die| die.get("faces"))
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    let same = dice
+        .iter()
+        .all(|die| die.get("faces").and_then(Value::as_array).map(Vec::len) == Some(width));
+    if width < 2 || !same {
+        return Err("dice must share a face count".into());
+    }
+    Ok(())
+}
+
 fn check_path(view: &Value, row: &Value, path: &[String], bindings: &Value) -> Result<(), String> {
     let id = text(row.get("id"));
     if path.iter().any(|seen| seen == &id) || path.len() >= 8 {
@@ -366,15 +481,25 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
         {
             return Err("Private action".into());
         }
-        if op == "roll"
-            && (truthy(step.get("again"))
-                || truthy(step.get("explode"))
-                || matches!(
-                    step.get("instrument").and_then(Value::as_str),
-                    Some("family" | "storyteller")
-                ))
-        {
-            return Err("Unsupported roll instrument".into());
+        if op == "roll" {
+            let instrument = step.get("instrument").and_then(Value::as_str);
+            if matches!(instrument, Some("family" | "storyteller")) {
+                return Err("Unsupported roll instrument".into());
+            }
+            if truthy(step.get("again")) || truthy(step.get("explode")) {
+                if instrument.is_some() {
+                    return Err("Unsupported roll instrument".into());
+                }
+                let sides = step.get("sides").and_then(Value::as_i64).unwrap_or(10);
+                let threshold = if truthy(step.get("again")) {
+                    step.get("again").and_then(Value::as_i64).unwrap_or(0)
+                } else {
+                    sides
+                };
+                if !(2..=sides).contains(&threshold) {
+                    return Err("Check the explosion threshold".into());
+                }
+            }
         }
         if op == "branch" {
             check_nested(view, row, path, bindings, step.get("then"))?;
@@ -481,6 +606,87 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 if !present {
                     return Err("Unavailable card".into());
                 }
+            }
+        } else if op == "face" {
+            let resource = step
+                .get("resource")
+                .and_then(Value::as_str)
+                .and_then(|key| view.get("resources")?.get(key));
+            if resource
+                .is_none_or(|row| row.get("owner").and_then(Value::as_str) != Some("personal"))
+            {
+                return Err("Bind a personal resource in Studio".into());
+            }
+            let actor = text(view.get("actor"));
+            let id = text(step.get("die"));
+            let index = step.get("index").and_then(i64_of).unwrap_or(-1);
+            let dice = view
+                .get("dice")
+                .and_then(|dice| dice.get(&actor))
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("no such die {id}"))?;
+            let die = dice
+                .iter()
+                .find(|die| text(die.get("id")) == id)
+                .ok_or_else(|| format!("no such die {id}"))?;
+            let faces = die
+                .get("faces")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "no such face".to_string())?;
+            if index < 0 || index as usize >= faces.len() {
+                return Err("no such face".into());
+            }
+            let sum = faces[index as usize]
+                .as_object()
+                .map(|pips| pips.values().filter_map(i64_of).sum::<i64>())
+                .unwrap_or(0);
+            let cap = die.get("cap").and_then(i64_of).unwrap_or(1);
+            if sum + 1 > cap {
+                return Err(format!("a face may hold at most {cap} points"));
+            }
+        } else if op == "pool" {
+            let actor = text(view.get("actor"));
+            let dice = view
+                .get("dice")
+                .and_then(|dice| dice.get(&actor))
+                .and_then(Value::as_array)
+                .ok_or_else(|| "no such die".to_string())?;
+            if dice.is_empty() {
+                return Err("no such die".into());
+            }
+            let width = dice
+                .first()
+                .and_then(|die| die.get("faces"))
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0);
+            let same = dice
+                .iter()
+                .all(|die| die.get("faces").and_then(Value::as_array).map(Vec::len) == Some(width));
+            if width < 2 || !same {
+                return Err("dice must share a face count".into());
+            }
+        } else if op == "react" {
+            react_room(view, step)?;
+        } else if op == "strike" {
+            let attribute = text(step.get("attribute"));
+            if !crate::migration::atom(&attribute) {
+                return Err(format!("unknown attribute {attribute}"));
+            }
+            let damage = step.get("damage").and_then(i64_of).unwrap_or(0);
+            let ac = step.get("ac").and_then(i64_of).unwrap_or(0);
+            if damage < 1 || ac < 1 {
+                return Err("This step needs another table adapter".into());
+            }
+            let actor = text(view.get("actor"));
+            let have = view
+                .get("pool")
+                .and_then(|pool| pool.get(&actor))
+                .and_then(|pool| pool.get(attribute.as_str()))
+                .and_then(i64_of)
+                .unwrap_or(0);
+            if have < 1 {
+                return Err(unaffordable_pool(&attribute, 1, have));
             }
         } else if op == "wait" {
             if !matches!(

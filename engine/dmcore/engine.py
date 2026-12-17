@@ -850,10 +850,16 @@ class Engine:
         """Resolve a player action against pinned rules and the authoritative scene."""
         if self.procedure_doc is not None:
             from . import core_bridge
-            from .procedure_play import ensure_executor, perform
+            from .procedure_play import _names_another, ensure_executor, perform
             pinned = ensure_executor(self, persist=self.store is not None)
-            if pinned != core_bridge.RUST and target not in (None, "", actor):
-                raise EngineError("This action targets yourself")
+            if pinned != core_bridge.RUST:
+                if _names_another(self.procedure_doc, action_id):
+                    if target in (None, ""):
+                        raise EngineError("no target")
+                    if target == actor:
+                        raise EngineError("Choose another actor")
+                elif target not in (None, "", actor):
+                    raise EngineError("This action targets yourself")
             return perform(self, actor, action_id, command_id=command_id, target=target)
         spec = self._kernel_spec
         if spec is None:

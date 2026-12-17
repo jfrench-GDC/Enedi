@@ -6,17 +6,38 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Blow {
+    face: i64,
+    ac: i64,
+    #[serde(default)]
+    to_hit: i64,
+    #[serde(default)]
+    defence: i64,
+    #[serde(default)]
+    would_hit: bool,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Case {
     pub seed: u64,
     #[serde(default)]
     pub locations: BTreeMap<String, String>,
+    /// Already projected numbers by owner, source and field. Never infer by label.
+    #[serde(default)]
+    pub sheet_values: BTreeMap<String, BTreeMap<String, BTreeMap<String, i64>>>,
     #[serde(default)]
     pub climates: Vec<String>,
     /// Facts already known when the rehearsal opens. Empty when none are.
     #[serde(default)]
     pub facts: Vec<String>,
+    /// Attribute points already in a seat's pool. Empty when none are staged.
+    #[serde(default)]
+    pub pools: BTreeMap<String, BTreeMap<String, i64>>,
+    /// Blows already on the table, keyed by seat then blow. Empty when none are staged.
+    #[serde(default)]
+    pub blows: BTreeMap<String, BTreeMap<String, Blow>>,
     pub commands: Vec<Command>,
 }
 #[derive(Deserialize)]
@@ -37,6 +58,9 @@ pub enum Command {
         action: String,
         #[serde(default)]
         positions: Vec<usize>,
+        /// The other seat this blow is aimed at. Empty when the action aims at itself.
+        #[serde(default)]
+        target: String,
     },
 }
 #[derive(Clone, Serialize, Default)]
@@ -51,6 +75,21 @@ struct State {
     /// Facts known to the rehearsal. A fact guard reads this set.
     #[serde(default)]
     facts: BTreeSet<String>,
+    /// Cards in each zone. Absent when the rehearsal placed none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    zones: BTreeMap<String, Vec<String>>,
+    /// Attribute pips on each die. Absent until a face changes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    faces: BTreeMap<String, Vec<BTreeMap<String, i64>>>,
+    /// Attribute points gathered from the faces just shown. Absent until a pool opens.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pools: BTreeMap<String, BTreeMap<String, i64>>,
+    /// Flat wounds on the seat that was struck. Absent until a blow lands.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    wounds: BTreeMap<String, i64>,
+    /// A blow already on the table. Absent until one is staged.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    blows: BTreeMap<String, BTreeMap<String, Blow>>,
     seed: u64,
 }
 #[derive(Clone, Serialize, Default)]
@@ -171,6 +210,7 @@ struct Trial<'a> {
     budget: usize,
     actor: String,
     seat: String,
+    aim: String,
 }
 type Result<T> = std::result::Result<T, String>;
 macro_rules! find {
@@ -289,7 +329,192 @@ impl<'a> Trial<'a> {
                 self.events.push(json!({"applied":condition,"turns":turns}));
             }
             Effect::Call { procedure } => self.procedure(procedure, depth + 1)?,
+            Effect::Grant { fact } => {
+                let _ = find!(self.r.facts, "fact", fact);
+                self.state.facts.insert(fact.clone());
+                self.events.push(json!({"granted": fact}));
+            }
+            Effect::Move { card, from, to } => {
+                let _ = find!(self.r.zones, "zone", from);
+                let _ = find!(self.r.zones, "zone", to);
+                let pile = self.state.zones.entry(from.clone()).or_default();
+                let index = pile
+                    .iter()
+                    .position(|item| item == card)
+                    .ok_or_else(|| format!("Unavailable card {card}"))?;
+                let moved = pile.remove(index);
+                self.state.zones.entry(to.clone()).or_default().push(moved);
+            }
+            Effect::Face {
+                die,
+                index,
+                attribute,
+                cap,
+                account,
+            } => {
+                self.prepare_faces(die)?;
+                let shown = {
+                    let rows = self
+                        .state
+                        .faces
+                        .get_mut(die)
+                        .ok_or_else(|| format!("no such die {die}"))?;
+                    let face = rows
+                        .get_mut(*index as usize)
+                        .ok_or_else(|| "no such face".to_string())?;
+                    let sum: i64 = face.values().sum();
+                    if sum + 1 > i64::from(*cap) {
+                        return Err(format!("a face may hold at most {cap} points"));
+                    }
+                    let shown = face.get(attribute).copied().unwrap_or(0) > 0;
+                    *face.entry(attribute.clone()).or_insert(0) += 1;
+                    shown
+                };
+                if !shown {
+                    self.adjust(account, 1)?;
+                }
+            }
+            Effect::Pool => {
+                let dice: Vec<String> = self
+                    .r
+                    .dice
+                    .iter()
+                    .filter(|die| die.owner == "actor")
+                    .map(|die| format!("{}.die.{}", die.owner, die.id))
+                    .collect();
+                if dice.is_empty() {
+                    return Err("no such die".into());
+                }
+                let mut gathered = BTreeMap::new();
+                for die in &dice {
+                    if let FaceValue::Symbol(name) = self.roll(die)? {
+                        *gathered.entry(name).or_insert(0) += 1;
+                    }
+                }
+                self.state.pools.insert("actor".into(), gathered);
+            }
+            Effect::React {
+                blow,
+                attribute,
+                cost,
+                defence,
+            } => {
+                let pending = self
+                    .state
+                    .blows
+                    .get("actor")
+                    .and_then(|rows| rows.get(blow));
+                if pending.is_none() {
+                    return Err(crate::offers::NO_INCOMING_ATTACK.into());
+                }
+                let have = self
+                    .state
+                    .pools
+                    .get("actor")
+                    .and_then(|pool| pool.get(attribute))
+                    .copied()
+                    .unwrap_or(0);
+                let need = i64::from(*cost);
+                if have < need {
+                    return Err(crate::offers::unaffordable_pool(attribute, need, have));
+                }
+                let die = self
+                    .r
+                    .dice
+                    .iter()
+                    .find(|die| die.owner == "actor")
+                    .map(|die| format!("{}.die.{}", die.owner, die.id))
+                    .ok_or_else(|| "no such die".to_string())?;
+                let rolled = self.roll_position(&die)?;
+                {
+                    let pool = self.state.pools.entry("actor".into()).or_default();
+                    let left = pool.get(attribute).copied().unwrap_or(0) - need;
+                    if left <= 0 {
+                        pool.remove(attribute);
+                    } else {
+                        pool.insert(attribute.clone(), left);
+                    }
+                }
+                let row = self
+                    .state
+                    .blows
+                    .get_mut("actor")
+                    .and_then(|rows| rows.get_mut(blow))
+                    .ok_or_else(|| crate::offers::NO_INCOMING_ATTACK.to_string())?;
+                if rolled >= row.face {
+                    row.defence += i64::from(*defence);
+                    row.would_hit = row.face + row.to_hit >= row.ac + row.defence;
+                }
+            }
+            Effect::Strike {
+                attribute,
+                damage,
+                ac,
+            } => {
+                let aim = self.aim.clone();
+                if aim.is_empty() {
+                    return Err("no target".into());
+                }
+                if aim == self.actor {
+                    return Err("Choose another actor".into());
+                }
+                let have = self
+                    .state
+                    .pools
+                    .get("actor")
+                    .and_then(|pool| pool.get(attribute))
+                    .copied()
+                    .unwrap_or(0);
+                if have < 1 {
+                    return Err(crate::offers::unaffordable_pool(attribute, 1, have));
+                }
+                let natural = i64::try_from(
+                    self.positions
+                        .pop_front()
+                        .ok_or_else(|| "roll face count".to_string())?,
+                )
+                .map_err(|_| "roll face count".to_string())?;
+                if !(1..=20).contains(&natural) {
+                    return Err("roll face count".into());
+                }
+                let left = have - 1;
+                let pool = self.state.pools.entry("actor".into()).or_default();
+                if left <= 0 {
+                    pool.remove(attribute);
+                } else {
+                    pool.insert(attribute.clone(), left);
+                }
+                let hit = natural != 1 && (natural == 20 || natural >= i64::from(*ac));
+                if hit {
+                    let wound = self.state.wounds.entry(aim).or_insert(0);
+                    *wound += i64::from(*damage);
+                }
+            }
         }
+        Ok(())
+    }
+    fn roll_position(&mut self, key: &str) -> Result<i64> {
+        let _face = self.roll(key)?;
+        self.events
+            .last()
+            .and_then(|event| event.get("position"))
+            .and_then(|position| position.as_i64())
+            .ok_or_else(|| "Missing face".to_string())
+    }
+    fn prepare_faces(&mut self, die: &str) -> Result<()> {
+        if self.state.faces.contains_key(die) {
+            return Ok(());
+        }
+        let declared = find!(self.r.dice, "die", die);
+        let faces = declared
+            .faces
+            .iter()
+            .map(|face| match &face.value {
+                FaceValue::Symbol(name) => BTreeMap::from([(name.clone(), 1)]),
+                FaceValue::Blank | FaceValue::Number(_) => BTreeMap::new(),
+            })
+            .collect();
+        self.state.faces.insert(die.into(), faces);
         Ok(())
     }
     fn roll(&mut self, key: &str) -> Result<FaceValue> {
@@ -339,6 +564,12 @@ impl<'a> Trial<'a> {
             }
             Guard::Fact { fact } => self.fact_known(fact)?,
             Guard::After { procedure } => self.state.done.contains(procedure),
+            Guard::All { of } => {
+                for guard in of {
+                    self.ensure_guard(guard)?;
+                }
+                true
+            }
         };
         if ok {
             Ok(())
@@ -465,6 +696,32 @@ impl<'a> Trial<'a> {
         let guard = find!(self.r.procedures, "procedure", id).available.clone();
         if let Some(guard) = guard {
             self.ensure_guard(&guard)?;
+        }
+        let faces: Vec<(String, u32, u32)> = find!(self.r.procedures, "procedure", id)
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Effect {
+                    effect:
+                        Effect::Face {
+                            die, index, cap, ..
+                        },
+                } => Some((die.clone(), *index, *cap)),
+                _ => None,
+            })
+            .collect();
+        for (die, index, cap) in faces {
+            self.prepare_faces(&die)?;
+            let face = self
+                .state
+                .faces
+                .get(&die)
+                .and_then(|rows| rows.get(index as usize))
+                .ok_or("no such face")?;
+            let sum: i64 = face.values().sum();
+            if sum + 1 > i64::from(cap) {
+                return Err(format!("a face may hold at most {cap} points"));
+            }
         }
         let costs = find!(self.r.procedures, "procedure", id).costs.clone();
         self.pay(&costs)?;
@@ -764,6 +1021,7 @@ impl<'a> Trial<'a> {
                 seat,
                 action,
                 positions,
+                target,
             } => {
                 let a = find!(self.r.actions, "action", &action);
                 if a.seat != seat {
@@ -787,6 +1045,7 @@ impl<'a> Trial<'a> {
                 }
                 self.actor = owner_id;
                 self.seat = seat.clone();
+                self.aim = target;
                 self.positions = positions.into();
                 self.procedure(&a.procedure, 0)?;
             }
@@ -917,6 +1176,8 @@ pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Va
     let mut state = State {
         seed: case.seed,
         locations: case.locations,
+        pools: case.pools,
+        blows: case.blows,
         ..State::default()
     };
     for (key, place) in &state.locations {
@@ -925,11 +1186,37 @@ pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Va
         }
         let _ = find!(r.places, "place", place);
     }
+    for zone in &r.zones {
+        if zone.cards.is_empty() {
+            continue;
+        }
+        state.zones.insert(
+            format!("{}.zone.{}", zone.owner, zone.id),
+            zone.cards.clone(),
+        );
+    }
     for (kind, rows) in [("track", &r.tracks), ("resource", &r.resources)] {
         for b in rows {
+            let initial = b
+                .sheet
+                .as_ref()
+                .and_then(|binding| {
+                    case.sheet_values
+                        .get(&b.owner)?
+                        .get(&binding.source)?
+                        .get(&binding.field)
+                })
+                .copied()
+                .unwrap_or(b.initial);
+            if !(b.min..=b.max).contains(&initial) {
+                return Err(format!(
+                    "{}.{kind}.{}: sheet value outside bounds",
+                    b.owner, b.id
+                ));
+            }
             state
                 .balances
-                .insert(format!("{}.{kind}.{}", b.owner, b.id), b.initial);
+                .insert(format!("{}.{kind}.{}", b.owner, b.id), initial);
         }
     }
     for c in &r.clocks {
@@ -983,6 +1270,7 @@ pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Va
                 budget: 4096,
                 actor: String::new(),
                 seat: String::new(),
+                aim: String::new(),
             };
             let result = trial.execute(command, ticket);
             (trial, result)

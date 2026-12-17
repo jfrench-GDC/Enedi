@@ -3,8 +3,12 @@
 //! A written blank profile may contain numeric checks, named dice, player
 //! choices, conditional effects, costs, availability guards, helper calls and
 //! Book links. A single die read as a sum may be followed by a separate
-//! addition and a separate comparison. Anything else is refused. The live
-//! runner is not modified and still rolls `sides`.
+//! addition and a separate comparison. A step may grant one declared fact.
+//! A step may raise one pip on a declared die face. A branch cannot.
+//! An adjust may set a personal resource from a settings value (or a literal)
+//! instead of adding a fixed amount. An availability guard may require every
+//! listed condition. Anything else is refused. The live runner is not modified
+//! and still rolls `sides`.
 use crate::{compile, model::*};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -22,7 +26,7 @@ fn keys(v: &Value, allowed: &[&str], path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn atom(id: &str) -> bool {
+pub(crate) fn atom(id: &str) -> bool {
     !id.is_empty()
         && id
             .bytes()
@@ -104,6 +108,40 @@ struct Owned {
     tracks: BTreeMap<String, ()>,
     conditions: BTreeMap<String, u32>,
     dice: BTreeMap<String, String>,
+    face_caps: BTreeMap<String, u32>,
+}
+
+fn sheet_binding(sheet: &Value, path: &str) -> Result<SheetBinding, String> {
+    let map = sheet
+        .as_object()
+        .ok_or_else(|| format!("{path}: sheet needs one binding"))?;
+    if map.len() != 1 {
+        return Err(format!("{path}: sheet needs one binding"));
+    }
+    let (kind, value) = map.iter().next().unwrap();
+    match kind.as_str() {
+        "skill" | "action" | "investigative" | "modifier" | "stat" | "attribute" => {
+            let name = value
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("{path}: sheet needs a named field"))?;
+            Ok(SheetBinding {
+                source: kind.clone(),
+                field: name.into(),
+            })
+        }
+        "fate_points" | "stress" | "retrieve_bonus" => {
+            if value != &Value::Bool(true) {
+                return Err(format!("{path}: sheet flag must be true"));
+            }
+            Ok(SheetBinding {
+                source: "scalar".into(),
+                field: kind.clone(),
+            })
+        }
+        _ => Err(format!("{path}: unknown sheet binding")),
+    }
 }
 
 fn balance(
@@ -114,7 +152,7 @@ fn balance(
     owned: &mut Owned,
 ) -> Result<(), String> {
     let allowed: &[&str] = if kind == "resource" {
-        &["id", "label", "min", "max", "initial", "owner"]
+        &["id", "label", "min", "max", "initial", "owner", "sheet"]
     } else {
         &["id", "label", "min", "max", "initial"]
     };
@@ -125,6 +163,10 @@ fn balance(
             return Err(format!("{path}/owner: expected the acting character"));
         }
     }
+    let sheet = row
+        .get("sheet")
+        .map(|value| sheet_binding(value, &format!("{path}/sheet")))
+        .transpose()?;
     let min = whole(&row["min"], &format!("{path}/min"))?;
     let max = whole(&row["max"], &format!("{path}/max"))?;
     let initial = whole(&row["initial"], &format!("{path}/initial"))?;
@@ -138,6 +180,7 @@ fn balance(
         return Err(format!("{path}/id: duplicate {kind}"));
     }
     let row_balance = Balance {
+        sheet,
         owner: "actor".into(),
         id: id.into(),
         min,
@@ -167,7 +210,6 @@ fn effect_one(step: &Value, at: &str, owned: &Owned) -> Result<Option<Effect>, S
         } else {
             ("track", "track")
         };
-        keys(step, &["op", field, "amount"], at)?;
         let id = ident(&step[field], &format!("{at}/{field}"))?;
         let key = format!("actor.{kind}.{id}");
         let known = if kind == "resource" {
@@ -178,6 +220,22 @@ fn effect_one(step: &Value, at: &str, owned: &Owned) -> Result<Option<Effect>, S
         if !known {
             return Err(format!("{at}/{field}: missing {kind} {id}"));
         }
+        if step.get("set").is_some() {
+            if op != "adjust" {
+                return Err(format!("{at}/set: only an adjust may set a balance"));
+            }
+            if step.get("amount").is_some() {
+                return Err(format!("{at}: use set or amount, not both"));
+            }
+            keys(step, &["op", field, "set"], at)?;
+            // A set from zero is an adjust by that amount. Authors refuse a
+            // second write with an availability guard on the resource.
+            return Ok(Some(Effect::Adjust {
+                account: key,
+                delta: amount_of(&step["set"], &format!("{at}/set"))?,
+            }));
+        }
+        keys(step, &["op", field, "amount"], at)?;
         keys(&step["amount"], &["lit"], &format!("{at}/amount"))?;
         return Ok(Some(Effect::Adjust {
             account: key,
@@ -212,7 +270,275 @@ fn effect_one(step: &Value, at: &str, owned: &Owned) -> Result<Option<Effect>, S
     if op == "call" {
         return helper_call(step, at).map(Some);
     }
+    // A grant stays a step of its own. A branch, and a choice answer, cannot write a fact.
     Err(format!("{at}: unsupported effect"))
+}
+
+fn grant_fact(step: &Value, at: &str, doc: &Ruleset) -> Result<Effect, String> {
+    keys(step, &["op", "event", "for", "payload"], at)?;
+    if step["for"] != "scenario" || step["event"] != "learn" {
+        return Err(format!("{at}: unsupported effect"));
+    }
+    keys(&step["payload"], &["fact"], &format!("{at}/payload"))?;
+    let id = ident(&step["payload"]["fact"], &format!("{at}/payload/fact"))?;
+    if !doc
+        .rules
+        .facts
+        .iter()
+        .any(|fact| fact.owner == "actor" && fact.id == id)
+    {
+        return Err(format!("{at}/payload/fact: missing fact {id}"));
+    }
+    Ok(Effect::Grant {
+        fact: format!("actor.fact.{id}"),
+    })
+}
+
+fn move_card(step: &Value, at: &str, doc: &Ruleset) -> Result<Effect, String> {
+    keys(step, &["op", "card", "from", "to"], at)?;
+    let card = ident(&step["card"], &format!("{at}/card"))?;
+    let from = ident(&step["from"], &format!("{at}/from"))?;
+    let to = ident(&step["to"], &format!("{at}/to"))?;
+    for (name, label) in [(from, "from"), (to, "to")] {
+        if !doc
+            .rules
+            .zones
+            .iter()
+            .any(|zone| zone.owner == "actor" && zone.id == name)
+        {
+            return Err(format!("{at}/{label}: missing zone {name}"));
+        }
+    }
+    let placed = doc
+        .rules
+        .zones
+        .iter()
+        .any(|zone| zone.cards.iter().any(|item| item == card));
+    if !placed {
+        return Err(format!("{at}/card: missing card {card}"));
+    }
+    Ok(Effect::Move {
+        card: card.into(),
+        from: format!("actor.zone.{from}"),
+        to: format!("actor.zone.{to}"),
+    })
+}
+
+fn open_pool(step: &Value, at: &str, doc: &Ruleset) -> Result<Effect, String> {
+    keys(step, &["op"], at)?;
+    let dice: Vec<_> = doc
+        .rules
+        .dice
+        .iter()
+        .filter(|die| die.owner == "actor")
+        .collect();
+    if dice.is_empty() {
+        return Err(format!("{at}: no such die"));
+    }
+    let width = dice[0].faces.len();
+    if width < 2 || dice.iter().any(|die| die.faces.len() != width) {
+        return Err(format!("{at}: dice must share a face count"));
+    }
+    Ok(Effect::Pool)
+}
+
+fn react_to(step: &Value, at: &str, doc: &Ruleset) -> Result<Effect, String> {
+    keys(step, &["op", "blow", "attribute", "cost", "defence"], at)?;
+    let blow = ident(&step["blow"], &format!("{at}/blow"))?;
+    let attribute = ident(&step["attribute"], &format!("{at}/attribute"))?;
+    let cost = whole(&step["cost"], &format!("{at}/cost"))?;
+    if cost < 1 {
+        return Err(format!("{at}/cost: a cost is a positive amount"));
+    }
+    let defence = whole(&step["defence"], &format!("{at}/defence"))?;
+    if defence < 1 {
+        return Err(format!("{at}/defence: expected a positive defence"));
+    }
+    let dice: Vec<_> = doc
+        .rules
+        .dice
+        .iter()
+        .filter(|die| die.owner == "actor")
+        .collect();
+    if dice.is_empty() {
+        return Err(format!("{at}: no such die"));
+    }
+    let width = dice[0].faces.len();
+    if width < 2 || dice.iter().any(|die| die.faces.len() != width) {
+        return Err(format!("{at}: dice must share a face count"));
+    }
+    Ok(Effect::React {
+        blow: blow.into(),
+        attribute: attribute.into(),
+        cost: u32::try_from(cost).map_err(|_| format!("{at}/cost: a cost is a positive amount"))?,
+        defence: u32::try_from(defence)
+            .map_err(|_| format!("{at}/defence: expected a positive defence"))?,
+    })
+}
+
+fn strike(step: &Value, at: &str) -> Result<Effect, String> {
+    keys(step, &["op", "attribute", "damage", "ac"], at)?;
+    let attribute = ident(&step["attribute"], &format!("{at}/attribute"))?;
+    let damage = u32::try_from(whole(&step["damage"], &format!("{at}/damage"))?)
+        .map_err(|_| format!("{at}/damage: expected a positive wound"))?;
+    if damage == 0 {
+        return Err(format!("{at}/damage: expected a positive wound"));
+    }
+    let ac = u32::try_from(whole(&step["ac"], &format!("{at}/ac"))?)
+        .map_err(|_| format!("{at}/ac: expected armour"))?;
+    if ac == 0 {
+        return Err(format!("{at}/ac: expected armour"));
+    }
+    Ok(Effect::Strike {
+        attribute: attribute.into(),
+        damage,
+        ac,
+    })
+}
+
+fn raise_face(step: &Value, at: &str, doc: &Ruleset, owned: &Owned) -> Result<Effect, String> {
+    keys(step, &["op", "die", "index", "attribute", "resource"], at)?;
+    let id = ident(&step["die"], &format!("{at}/die"))?;
+    let key = format!("actor.die.{id}");
+    let die = doc
+        .rules
+        .dice
+        .iter()
+        .find(|die| die.owner == "actor" && die.id == id)
+        .ok_or_else(|| format!("{at}/die: no such die"))?;
+    let index = u32::try_from(whole(&step["index"], &format!("{at}/index"))?)
+        .map_err(|_| format!("{at}/index: no such face"))?;
+    if index as usize >= die.faces.len() {
+        return Err(format!("{at}/index: no such face"));
+    }
+    let attribute = ident(&step["attribute"], &format!("{at}/attribute"))?;
+    let resource = ident(&step["resource"], &format!("{at}/resource"))?;
+    let account = format!("actor.resource.{resource}");
+    if !owned.resources.contains_key(&account) {
+        return Err(format!("{at}/resource: missing resource {account}"));
+    }
+    let cap = owned
+        .face_caps
+        .get(&key)
+        .copied()
+        .ok_or_else(|| format!("{at}/die: no such die"))?;
+    Ok(Effect::Face {
+        die: key,
+        index,
+        attribute: attribute.into(),
+        cap,
+        account,
+    })
+}
+
+fn pip_face(value: &Value, path: &str, cap: u32) -> Result<Face, String> {
+    let face = value
+        .as_object()
+        .ok_or_else(|| format!("{path}: expected a face"))?;
+    if face.is_empty() {
+        return Ok(Face {
+            value: FaceValue::Blank,
+            weight: 1,
+        });
+    }
+    if face.len() != 1 {
+        return Err(format!("{path}: a face shows one attribute"));
+    }
+    let (name, pips) = face
+        .iter()
+        .next()
+        .ok_or_else(|| format!("{path}: a face shows one attribute"))?;
+    if !atom(name) {
+        return Err(format!("{path}: unknown attribute {name}"));
+    }
+    let count = whole(pips, &format!("{path}/{name}"))?;
+    if count != 1 {
+        return Err(format!("{path}/{name}: expected one pip"));
+    }
+    if u32::try_from(count).unwrap_or(0) > cap {
+        return Err(format!("{path}: a face may hold at most {cap} points"));
+    }
+    Ok(Face {
+        value: FaceValue::Symbol(name.clone()),
+        weight: 1,
+    })
+}
+
+fn import_dice(body: &Value, draft: &mut Ruleset, owned: &mut Owned) -> Result<(), String> {
+    let Some(rows) = optional_rows(body, "dice")? else {
+        return Ok(());
+    };
+    for (index, row) in rows.iter().enumerate() {
+        let path = format!("/procedures/dice/{index}");
+        keys(row, &["id", "cap", "faces"], &path)?;
+        let id = ident(&row["id"], &format!("{path}/id"))?;
+        let key = format!("actor.die.{id}");
+        if owned.dice.contains_key(&key) {
+            return Err(format!("{path}/id: duplicate die"));
+        }
+        let cap = u32::try_from(whole(&row["cap"], &format!("{path}/cap"))?)
+            .map_err(|_| format!("{path}/cap: expected a positive cap"))?;
+        if cap == 0 {
+            return Err(format!("{path}/cap: expected a positive cap"));
+        }
+        let faces = row["faces"]
+            .as_array()
+            .filter(|faces| !faces.is_empty())
+            .ok_or_else(|| format!("{path}/faces: expected at least one face"))?;
+        let mut typed = Vec::new();
+        for (face_index, face) in faces.iter().enumerate() {
+            typed.push(pip_face(face, &format!("{path}/faces/{face_index}"), cap)?);
+        }
+        draft.rules.dice.push(Die {
+            owner: "actor".into(),
+            id: id.into(),
+            faces: typed,
+        });
+        owned.dice.insert(key.clone(), format!("{path}/faces"));
+        owned.face_caps.insert(key, cap);
+    }
+    Ok(())
+}
+
+fn import_zones(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
+    let Some(rows) = optional_rows(body, "zones")? else {
+        return Ok(());
+    };
+    for (index, row) in rows.iter().enumerate() {
+        let path = format!("/procedures/zones/{index}");
+        keys(row, &["id", "initial"], &path)?;
+        let id = ident(&row["id"], &format!("{path}/id"))?;
+        if draft.rules.zones.iter().any(|zone| zone.id == id) {
+            return Err(format!("{path}/id: duplicate zone"));
+        }
+        let initial = row["initial"]
+            .as_array()
+            .ok_or_else(|| format!("{path}/initial: expected cards"))?;
+        let mut cards = Vec::new();
+        for (card_index, card) in initial.iter().enumerate() {
+            let card_path = format!("{path}/initial/{card_index}");
+            let name = if card.is_string() {
+                ident(card, &card_path)?
+            } else {
+                keys(card, &["id"], &card_path)?;
+                ident(&card["id"], &format!("{card_path}/id"))?
+            };
+            if cards.iter().any(|known| known == name) {
+                return Err(format!("{card_path}: duplicate card"));
+            }
+            cards.push(name.to_string());
+        }
+        let capacity = u32::try_from(cards.len().max(1))
+            .map_err(|_| format!("{path}/initial: too many cards"))?;
+        draft.rules.zones.push(Zone {
+            owner: "actor".into(),
+            id: id.into(),
+            visibility: Visibility::Owner,
+            capacity,
+            cards,
+        });
+    }
+    Ok(())
 }
 
 fn helper_call(step: &Value, at: &str) -> Result<Effect, String> {
@@ -322,23 +648,38 @@ fn amount_of(v: &Value, path: &str) -> Result<Amount, String> {
 }
 
 fn parse_guard(value: &Value, at: &str) -> Result<Guard, String> {
-    let path = format!("{at}/available");
+    parse_guard_at(value, &format!("{at}/available"))
+}
+
+fn parse_guard_at(value: &Value, path: &str) -> Result<Guard, String> {
+    if value.get("all").is_some() {
+        keys(value, &["all"], path)?;
+        let parts = value["all"]
+            .as_array()
+            .filter(|rows| !rows.is_empty())
+            .ok_or_else(|| format!("{path}/all: expected a condition"))?;
+        let mut guards = Vec::new();
+        for (index, part) in parts.iter().enumerate() {
+            guards.push(parse_guard_at(part, &format!("{path}/all/{index}"))?);
+        }
+        return Ok(Guard::All { of: guards });
+    }
     if value.get("after").is_some() {
-        keys(value, &["after"], &path)?;
+        keys(value, &["after"], path)?;
         let id = ident(&value["after"], &format!("{path}/after"))?;
         return Ok(Guard::After {
             procedure: format!("actor.procedure.{id}"),
         });
     }
     if value.get("fact").is_some() {
-        keys(value, &["fact"], &path)?;
+        keys(value, &["fact"], path)?;
         let id = ident(&value["fact"], &format!("{path}/fact"))?;
         return Ok(Guard::Fact {
             fact: format!("actor.fact.{id}"),
         });
     }
     if let Some(op) = value.get("calc").and_then(Value::as_str) {
-        keys(value, &["calc", "of"], &path)?;
+        keys(value, &["calc", "of"], path)?;
         let rel = match op {
             "eq" => Rel::Eq,
             "gt" => Rel::Gt,
@@ -483,6 +824,188 @@ fn short_name(value: &Value) -> Option<&str> {
     value.as_str().filter(|id| atom(id))
 }
 
+/// Compare a natural sum with a settings target, then succeed on a tie.
+///
+/// The die sum is copied into a number total with no sheet bonus. `Ok(None)`
+/// means this is not that document.
+fn natural_follow(
+    rest: &[Value],
+    at: &str,
+    cursor: usize,
+    capture: &str,
+    row: &Value,
+    doc: &Ruleset,
+    owned: &Owned,
+) -> Result<Option<Vec<Piece>>, String> {
+    if rest.len() != 6 {
+        return Ok(None);
+    }
+    let path = |offset: usize| format!("{at}/steps/{}", cursor + 1 + offset);
+    let copy = &rest[0];
+    if !known_fields(copy, &["op", "name", "type", "value"])
+        || copy["op"] != "set"
+        || copy["type"] != "number"
+        || !known_fields(&copy["value"], &["read", "reading"])
+        || copy["value"]["read"] != capture
+        || copy["value"]["reading"] != "sum"
+    {
+        return Ok(None);
+    }
+    let Some(total) = short_name(&copy["name"]) else {
+        return Ok(None);
+    };
+    let compare = &rest[1];
+    if !known_fields(compare, &["op", "as", "left", "right"])
+        || compare["op"] != "compare"
+        || !known_fields(&compare["left"], &["ref"])
+        || compare["left"]["ref"] != total
+        || !known_fields(&compare["right"], &["ref"])
+    {
+        return Ok(None);
+    }
+    let Some(margin) = short_name(&compare["as"]) else {
+        return Ok(None);
+    };
+    let Some(target) = compare["right"]["ref"]
+        .as_str()
+        .and_then(|name| name.strip_prefix("value."))
+        .filter(|id| atom(id))
+    else {
+        return Ok(None);
+    };
+    let flag = &rest[2];
+    if !known_fields(flag, &["op", "name", "type", "value"])
+        || flag["op"] != "set"
+        || flag["type"] != "boolean"
+        || !known_fields(&flag["value"], &["calc", "of"])
+        || flag["value"]["calc"] != "gte"
+    {
+        return Ok(None);
+    }
+    let Some(success) = short_name(&flag["name"]) else {
+        return Ok(None);
+    };
+    let Some(pair) = flag["value"]["of"]
+        .as_array()
+        .filter(|rows| rows.len() == 2)
+    else {
+        return Ok(None);
+    };
+    if !known_fields(&pair[0], &["ref"])
+        || pair[0]["ref"] != margin
+        || !known_fields(&pair[1], &["lit"])
+        || pair[1]["lit"] != 0
+    {
+        return Ok(None);
+    }
+    let branch = &rest[3];
+    if !known_fields(branch, &["op", "when", "then", "else", "label"])
+        || branch["op"] != "branch"
+        || !known_fields(&branch["when"], &["ref"])
+        || branch["when"]["ref"] != success
+        || !branch["then"].is_array()
+    {
+        return Ok(None);
+    }
+    if branch
+        .get("else")
+        .is_some_and(|else_steps| !else_steps.is_array())
+    {
+        return Ok(None);
+    }
+    let remembered = &rest[4];
+    if !known_fields(remembered, &["op", "name", "type", "value"])
+        || remembered["op"] != "set"
+        || remembered["type"] != "number"
+        || !known_fields(&remembered["value"], &["ref"])
+    {
+        return Ok(None);
+    }
+    let Some(clues) = short_name(&remembered["name"]) else {
+        return Ok(None);
+    };
+    let Some(clue) = remembered["value"]["ref"]
+        .as_str()
+        .and_then(|name| name.strip_prefix("resource."))
+        .filter(|id| atom(id))
+    else {
+        return Ok(None);
+    };
+    if !known_fields(&rest[5], &["op"]) || rest[5]["op"] != "commit" {
+        return Ok(None);
+    }
+    let names = [capture, total, margin, success, clues];
+    if names
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        != names.len()
+    {
+        return Ok(None);
+    }
+    if !doc
+        .rules
+        .values
+        .iter()
+        .any(|value| value.owner == "settings" && value.id == target)
+    {
+        return Err(format!("{}: missing number value.{target}", path(1)));
+    }
+    let clue_key = format!("actor.resource.{clue}");
+    if !owned.resources.contains_key(&clue_key) {
+        return Err(format!("{}: missing resource {clue}", path(4)));
+    }
+    let then = effects(&branch["then"], &format!("{}/then", path(3)), owned)?;
+    let fail = if branch.get("else").is_none() {
+        Vec::new()
+    } else {
+        effects(&branch["else"], &format!("{}/else", path(3)), owned)?
+    };
+    let expected = [(total, "number"), (success, "boolean"), (clues, "number")];
+    let declared = row.get("outputs").and_then(Value::as_array);
+    let outputs_match = declared.is_some_and(|rows| {
+        rows.len() == expected.len()
+            && expected.iter().all(|(name, ty)| {
+                rows.iter().any(|item| {
+                    known_fields(item, &["name", "type"])
+                        && item["name"] == *name
+                        && item["type"] == *ty
+                })
+            })
+    });
+    if !outputs_match {
+        return Err(format!(
+            "{at}/outputs: expected the total, the success, and the clues"
+        ));
+    }
+    Ok(Some(vec![
+        // No sheet bonus: the natural sum is the total.
+        Piece::Add {
+            capture: capture.into(),
+            right: Amount::Literal(0),
+            output: total.into(),
+        },
+        Piece::Margin {
+            left: total.into(),
+            right: Amount::Read(format!("settings.value.{target}")),
+            capture: margin.into(),
+        },
+        Piece::Pass {
+            margin: margin.into(),
+            output: success.into(),
+        },
+        Piece::Branch {
+            gate: success.into(),
+            then,
+            fail,
+        },
+        Piece::Remember {
+            amount: Amount::Read(clue_key),
+            output: clues.into(),
+        },
+    ]))
+}
+
 /// The page 109 tail: add Insight, compare with the target, then succeed on a tie.
 /// `Ok(None)` means this is not that document, so the caller keeps the
 /// difficulty refusal. A matching document with a missing name is `Err`.
@@ -495,6 +1018,9 @@ fn sum_follow(
     doc: &Ruleset,
     owned: &Owned,
 ) -> Result<Option<Vec<Piece>>, String> {
+    if let Some(play) = natural_follow(rest, at, cursor, capture, row, doc, owned)? {
+        return Ok(Some(play));
+    }
     if rest.len() != 6 {
         return Ok(None);
     }
@@ -1003,6 +1529,36 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                 pieces.push(Piece::Always(vec![effect]));
                 cursor += 1;
             }
+            "emit" => {
+                let effect = grant_fact(step, &path, doc)?;
+                pieces.push(Piece::Always(vec![effect]));
+                cursor += 1;
+            }
+            "move" => {
+                let effect = move_card(step, &path, doc)?;
+                pieces.push(Piece::Always(vec![effect]));
+                cursor += 1;
+            }
+            "face" => {
+                let effect = raise_face(step, &path, doc, owned)?;
+                pieces.push(Piece::Always(vec![effect]));
+                cursor += 1;
+            }
+            "pool" => {
+                let effect = open_pool(step, &path, doc)?;
+                pieces.push(Piece::Always(vec![effect]));
+                cursor += 1;
+            }
+            "react" => {
+                let effect = react_to(step, &path, doc)?;
+                pieces.push(Piece::Always(vec![effect]));
+                cursor += 1;
+            }
+            "strike" => {
+                let effect = strike(step, &path)?;
+                pieces.push(Piece::Always(vec![effect]));
+                cursor += 1;
+            }
             _ => return Err(format!("{path}: unsupported operation")),
         }
     }
@@ -1198,9 +1754,51 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
             "instruments",
             "facts",
             "presents",
+            "zones",
+            "dice",
+            "pools",
+            "pool",
+            "blows",
         ],
         "/procedures",
     )?;
+    for key in ["pools", "pool"] {
+        let Some(pools) = body.get(key).filter(|value| !value.is_null()) else {
+            continue;
+        };
+        let map = pools
+            .as_object()
+            .ok_or_else(|| format!("/procedures/{key}: expected an object"))?;
+        for (name, count) in map {
+            if !atom(name) {
+                return Err(format!("/procedures/{key}: unknown attribute {name}"));
+            }
+            let amount = whole(count, &format!("/procedures/{key}/{name}"))?;
+            if amount < 1 {
+                return Err(format!(
+                    "/procedures/{key}/{name}: expected a positive amount"
+                ));
+            }
+        }
+    }
+    if let Some(blows) = body.get("blows").filter(|value| !value.is_null()) {
+        let rows = blows
+            .as_array()
+            .ok_or_else(|| "/procedures/blows: expected a list".to_string())?;
+        for (index, row) in rows.iter().enumerate() {
+            let path = format!("/procedures/blows/{index}");
+            keys(row, &["id", "face", "ac", "to_hit", "defence"], &path)?;
+            ident(&row["id"], &format!("{path}/id"))?;
+            whole(&row["face"], &format!("{path}/face"))?;
+            whole(&row["ac"], &format!("{path}/ac"))?;
+            if row.get("to_hit").is_some() {
+                whole(&row["to_hit"], &format!("{path}/to_hit"))?;
+            }
+            if row.get("defence").is_some() {
+                whole(&row["defence"], &format!("{path}/defence"))?;
+            }
+        }
+    }
     let rows = body["procedures"]
         .as_array()
         .filter(|v| !v.is_empty() && body["version"] == 1)
@@ -1232,6 +1830,7 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
         tracks: BTreeMap::new(),
         conditions: BTreeMap::new(),
         dice: BTreeMap::new(),
+        face_caps: BTreeMap::new(),
     };
     if let Some(values) = optional_rows(body, "values")? {
         draft.rules.owners.push(Owner {
@@ -1318,6 +1917,8 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
             }
         }
     }
+    import_zones(body, &mut draft)?;
+    import_dice(body, &mut draft, &mut owned)?;
     if let Some(rows) = optional_rows(body, "instruments")? {
         for (i, row) in rows.iter().enumerate() {
             let path = format!("/procedures/instruments/{i}");

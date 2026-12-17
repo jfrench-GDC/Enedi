@@ -135,6 +135,7 @@ fn upsert_balance(
         return;
     }
     rows.push(Balance {
+        sheet: None,
         id: id.into(),
         owner: owner.into(),
         min,

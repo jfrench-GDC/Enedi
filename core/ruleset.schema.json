@@ -393,6 +393,17 @@
           "type": "integer",
           "format": "int64",
           "x-enedi-role": "executable"
+        },
+        "sheet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SheetBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-enedi-role": "executable"
         }
       },
       "additionalProperties": false,
@@ -402,6 +413,24 @@
         "min",
         "max",
         "initial"
+      ]
+    },
+    "SheetBinding": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "field": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "field"
       ]
     },
     "Die": {
@@ -506,6 +535,14 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0,
+          "x-enedi-role": "executable"
+        },
+        "cards": {
+          "description": "Cards placed here when the zone is declared. Empty when it starts bare.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
           "x-enedi-role": "executable"
         }
       },
@@ -767,6 +804,188 @@
           "required": [
             "op",
             "condition"
+          ]
+        },
+        {
+          "description": "Grant one declared fact to the acting character. A branch cannot do this.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "grant",
+              "x-enedi-role": "executable"
+            },
+            "fact": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "fact"
+          ]
+        },
+        {
+          "description": "Move one card from one zone to another. A branch cannot do this.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "move",
+              "x-enedi-role": "executable"
+            },
+            "card": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "from": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "to": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "card",
+            "from",
+            "to"
+          ]
+        },
+        {
+          "description": "Raise one pip on a declared face. A branch cannot do this.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "face",
+              "x-enedi-role": "executable"
+            },
+            "die": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "index": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "x-enedi-role": "executable"
+            },
+            "attribute": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "cap": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "x-enedi-role": "executable"
+            },
+            "account": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "die",
+            "index",
+            "attribute",
+            "cap",
+            "account"
+          ]
+        },
+        {
+          "description": "Replace this seat's pool with the attributes on the faces just shown.\nA branch cannot do this.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "pool",
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Spend this seat's pool and roll its die against a pending blow.\nA branch cannot do this.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "react",
+              "x-enedi-role": "executable"
+            },
+            "blow": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "attribute": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "cost": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "x-enedi-role": "executable"
+            },
+            "defence": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "blow",
+            "attribute",
+            "cost",
+            "defence"
+          ]
+        },
+        {
+          "description": "Spend one pool point and strike the other seat for a flat wound.\nA natural 20 is a hit and is not doubled. A branch cannot do this.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "strike",
+              "x-enedi-role": "executable"
+            },
+            "attribute": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "damage": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "x-enedi-role": "executable"
+            },
+            "ac": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "attribute",
+            "damage",
+            "ac"
           ]
         }
       ]
@@ -1602,6 +1821,29 @@
           "required": [
             "kind",
             "procedure"
+          ]
+        },
+        {
+          "description": "Every listed guard must hold. One failed guard refuses before the cost.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "all",
+              "x-enedi-role": "executable"
+            },
+            "of": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Guard"
+              },
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "of"
           ]
         }
       ]

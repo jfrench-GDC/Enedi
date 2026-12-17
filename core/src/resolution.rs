@@ -6,6 +6,26 @@
 
 use crate::model::Rel;
 
+/// Best matching set whose face (height) meets `min_height`.
+///
+/// Width is how many dice share that face (at least 2). Height is the face.
+/// When several sets qualify, the widest wins, then the tallest. No set returns
+/// `None`.
+pub fn matching_set(faces: &[i64], min_height: i64) -> Option<(i64, i64)> {
+    let mut counts = std::collections::BTreeMap::<i64, i64>::new();
+    for &face in faces {
+        *counts.entry(face).or_insert(0) += 1;
+    }
+    let mut found: Vec<(i64, i64)> = counts
+        .into_iter()
+        .filter(|(_, width)| *width >= 2)
+        .filter(|(height, _)| *height >= min_height)
+        .map(|(height, width)| (width, height))
+        .collect();
+    found.sort_by(|left, right| right.0.cmp(&left.0).then(right.1.cmp(&left.1)));
+    found.into_iter().next()
+}
+
 /// `total - against`, or an error when the subtraction overflows.
 pub fn margin(total: i64, against: i64) -> Result<i64, String> {
     total
@@ -61,5 +81,14 @@ mod tests {
         assert!(can_afford(3, 1, 0));
         assert!(!can_afford(3, 4, 0));
         assert!(!can_afford(i64::MIN, 1, i64::MIN));
+    }
+
+    #[test]
+    fn a_matching_set_picks_width_then_height_at_the_difficulty() {
+        assert_eq!(matching_set(&[7, 7, 7, 2, 9], 5), Some((3, 7)));
+        assert_eq!(matching_set(&[2, 2, 2, 9], 5), None);
+        assert_eq!(matching_set(&[2, 2, 2, 7, 7], 5), Some((2, 7)));
+        assert_eq!(matching_set(&[6, 3, 7, 1], 0), None);
+        assert_eq!(matching_set(&[2, 9, 2, 6], 0), Some((2, 2)));
     }
 }

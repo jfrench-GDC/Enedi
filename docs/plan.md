@@ -24,6 +24,7 @@ The M milestones below sequence the original P phases and numbered requirements.
 |---|---|---|
 | M0 | Repair current failures and establish reproducible evidence | P0, R1–R6, 22, 31 |
 | M1 | One Rust compiler and gameplay path from a blank Studio project | P1A, 09–12, 23, 25, 29 |
+| M2.0 | Mechanical neutrality and explicit authoring prerequisite | P1C, 13–21, 24, 50 |
 | M2 | General mechanics and every supported catalogue family in Rust | P1C, 13–21, 24, 50 |
 | M3 | Native storage, transaction boundaries, history and compatibility | 03, 08, 22, 26, 28 |
 | M4 | Rust session host, multiplayer and platform services | 02, 22, 26, 53 |
@@ -80,6 +81,15 @@ M0 is signed off. These four items are the milestone. A sentence stays until the
 4. Blank-project play is `tests::a_blank_project_plays_two_seats_through_gm_restart_and_replay`. The editor builds Blank Table: Insight, Light, seats Ada and Bo, Search with `mode: sum`, and a separate Mark procedure. Ada's search spends only Ada's Light. A second search at Light 0 is refused. Bo's Mark waits for the GM. `nope` is refused and the table stays unchanged. Approve marks Bo. Reload keeps the open decision, and replay matches, including the refusal. The paper-search test still passes. `mode: sum` stays.
 
 23 stays open. Generating readable rules, updating explanations when mechanics change, and invalidating affected test evidence are not closed by items 1 or 4. 01, P0-A, and P0-B stay partial from M0 and are not part of this milestone.
+
+## M2.0 — Mechanical neutrality and explicit authoring
+
+Required before M2 sign-off. Follow the [TDD amendment](tdd-v1.3-m2-neutrality.md) and [source audit](mechanics-audit.md). Keep the evidence register and M0/M1 proofs intact.
+
+- [ ] Classify each implicit mechanic and assign a Rust replacement or versioned compatibility boundary. Guard against new name-based behaviour in CI.
+- [ ] Replace catalogue-specific dispatch, fixed attributes, implicit sheet reads and fixed consequences with validated data and reusable Rust operations. Preserve old pins and prove refusal safety.
+- [ ] Expose the bindings and consumers in Book, Overview, Engine and Engine values. Prove editing and round-trip publication from a blank project.
+- [ ] Prove rename invariance, identifier collisions, parameter sensitivity and an original unseen system on the installed runtime. Compare private and public projections through retry and reload.
 
 ## M2 — Port real systems through the seated route
 
@@ -593,7 +603,7 @@ Apply these throughout the migration and subsequent product work.
 11. Preserve existing campaigns throughout migration.
 12. Complete the dedicated visual overhaul after the underlying architecture stabilises.
 
-**Next change.** Begin M2 with the Dicebound seated decision described in wave 1. M0 and M1 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
+**Next change.** Close M2.0 alongside the seated work before certifying any family. M0 and M1 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
 
 ## Development quality enforcement
 

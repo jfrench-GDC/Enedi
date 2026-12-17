@@ -20,3 +20,7 @@ Follow `docs/plan.md` for the destination and `docs/ownership.md` for current ca
 - Catalog `built_in` rulesets and scenarios are read-only. Offer **Make a copy**.
 
 When you add a mechanic, name each consumer you changed and each you left alone: compiler, procedure, character state, kit, world, available actions, player and GM desks, Try It, campaign history.
+
+## M2.0 — Mechanical neutrality
+
+Follow the [TDD amendment](../../docs/tdd-v1.3-m2-neutrality.md). Keep game names, attribute lists, costs and consequences in authored data. Never infer behaviour from a label, key, filename or family. Trace each binding from Studio through Rust validation, offers, execution and reload. Test renamed keys, unrelated reuse, changed parameters and denied access. Record legacy exceptions and their removal proof in the audit. Do not introduce a Python evaluator or mark catalogue examples as profile coverage.

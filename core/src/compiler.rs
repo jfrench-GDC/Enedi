@@ -106,6 +106,11 @@ impl Checks {
             Guard::After { procedure } => {
                 self.link(src, &format!("{path}/procedure"), procedure, &["procedure"])
             }
+            Guard::All { of } => {
+                for (index, guard) in of.iter().enumerate() {
+                    self.guard(src, &format!("{path}/of/{index}"), guard);
+                }
+            }
         }
     }
     fn cost(&mut self, src: &str, path: &str, c: &Cost) {
@@ -137,6 +142,18 @@ impl Checks {
             Effect::Apply { condition } => {
                 self.link(src, &format!("{path}/condition"), condition, &["condition"])
             }
+            Effect::Grant { fact } => self.link(src, &format!("{path}/fact"), fact, &["fact"]),
+            Effect::Move { from, to, .. } => {
+                self.link(src, &format!("{path}/from"), from, &["zone"]);
+                self.link(src, &format!("{path}/to"), to, &["zone"]);
+            }
+            Effect::Face { die, account, .. } => {
+                self.link(src, &format!("{path}/die"), die, &["die"]);
+                self.link(src, &format!("{path}/account"), account, &["resource"]);
+            }
+            Effect::Pool => {}
+            Effect::React { .. } => {}
+            Effect::Strike { .. } => {}
         }
     }
     fn effects(&mut self, src: &str, path: &str, es: &[Effect]) {
@@ -244,6 +261,17 @@ pub fn compile(doc: &Ruleset) -> Report {
     for (rows, kind) in [(&r.tracks, "track"), (&r.resources, "resource")] {
         for x in rows {
             let key = format!("{}.{kind}.{}", x.owner, x.id);
+            if x.sheet.as_ref().is_some_and(|binding| {
+                kind != "resource"
+                    || binding.source.trim().is_empty()
+                    || binding.field.trim().is_empty()
+            }) {
+                c.error(
+                    &format!("{}/sheet", c.report.index[&key]),
+                    "INVALID_BINDING",
+                    "Select a numeric source and field on a resource",
+                );
+            }
             if !(x.min..=x.max).contains(&x.initial) {
                 c.error(
                     &format!("{}/initial", c.report.index[&key]),
@@ -442,7 +470,8 @@ pub fn compile(doc: &Ruleset) -> Report {
                     right,
                     capture,
                 } => {
-                    if !totals.contains(left.as_str()) {
+                    // A natural sum is the total. A sheet bonus writes a total first.
+                    if !totals.contains(left.as_str()) && !sums.contains(left.as_str()) {
                         c.error(&format!("{p}/left"), "MISSING_RESULT", left);
                     }
                     c.amount(key, &format!("{p}/right"), right);
