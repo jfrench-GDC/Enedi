@@ -573,6 +573,15 @@ def perform(engine, actor, name, command_id=None, target=None):
     if name == END_TURN_ACTION:
         return _apply_turn(engine, command_id=command_id)
     pending = engine.campaign.procedure_state.get("pending")
+    if executor == core_bridge.RUST and pending and isinstance(name, str):
+        pause = (pending.get("session") or {}).get("pause") or {}
+        # Rust accepts or refuses the answer. This path does not recompute
+        # which options are legal, or whether the window can be paid.
+        if pause.get("kind") == "waiting_reaction":
+            choice = {"option": "cancel", "actor": actor} if name == "cancel" else {
+                "reaction": name, "actor": actor,
+            }
+            return _resume(engine, pending, choice, command_id=command_id)
     if pending and name == "cancel":
         row = _cancel_row(pending, actor)
         if not row:
@@ -803,6 +812,8 @@ def _resume(engine, pending, choice, command_id=None):
             "choice": choice,
             "facts": _fact_ids(engine),
         }
+        if isinstance(choice, dict) and choice.get("actor"):
+            command["actor"] = choice["actor"]
         if command_id:
             command["id"] = str(command_id)
         try:

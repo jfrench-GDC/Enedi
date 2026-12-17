@@ -697,8 +697,18 @@ impl<'a> Trial<'a> {
                         .find(|a| a.id == name)
                         .ok_or("Missing ability")?;
                     self.events.push(json!({"ability":ability}));
-                    self.hold_card(key)?;
-                    self.object_fields(key, a)?;
+                    // A template that sits in a deck is a card: the zone and
+                    // the object type still apply. A timing ability that is
+                    // not a card pays immediately.
+                    let held = self
+                        .r
+                        .decks
+                        .iter()
+                        .any(|deck| deck.cards.iter().any(|card| card == key));
+                    if held {
+                        self.hold_card(key)?;
+                        self.object_fields(key, a)?;
+                    }
                     self.pay(&a.costs)?;
                     self.effects(&a.effects, depth);
                 }
@@ -901,6 +911,12 @@ pub fn rehearse(doc: &Ruleset, case: Case) -> Result<Value> {
     let plan = compiled
         .plan
         .ok_or_else(|| json!(compiled.diagnostics).to_string())?;
+    execute_plan(&plan, case, compiled.digest.as_deref())
+}
+
+/// Run an already compiled plan. This does not compile, project offers, or
+/// append a campaign replay entry.
+pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Value> {
     let r: Rules = serde_json::from_value(plan["rules"].clone()).map_err(|e| e.to_string())?;
     let mut state = State {
         seed: case.seed,
@@ -997,5 +1013,8 @@ pub fn rehearse(doc: &Ruleset, case: Case) -> Result<Value> {
         };
         receipts.push(receipt);
     }
-    Ok(json!({"plan_digest":compiled.digest,"receipts":receipts}))
+    Ok(json!({
+        "plan_digest": digest.map(Value::from).unwrap_or(Value::Null),
+        "receipts": receipts
+    }))
 }

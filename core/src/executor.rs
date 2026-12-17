@@ -486,7 +486,16 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
 
 fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, String> {
     let mut choice = if kind == "cancel" {
-        json!({"option": "cancel"})
+        let mut choice = json!({"option": "cancel"});
+        if let Some(actor) = command
+            .get("actor")
+            .or_else(|| command.get("seat"))
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+        {
+            choice["actor"] = json!(actor);
+        }
+        choice
     } else {
         command.get("choice").cloned().unwrap_or(Value::Null)
     };
@@ -787,6 +796,13 @@ pub fn resume_value(
     }
     let mut runner = Runner::from_session(data)?;
     runner.break_after_pay = break_after_pay;
+    // Cancelling a reaction or a before/after window drops the play.
+    // The pause is the committed state: later steps have not been applied.
+    if reaction_name(choice) == "cancel"
+        && runner.pause.get("kind").and_then(Value::as_str) == Some("waiting_reaction")
+    {
+        return runner.cancel_window(choice);
+    }
     if !runner.stack.is_empty() && !choice.is_null() {
         // A before or after window accepts play or pass from its one seat.
         // Anything else is refused before the choice is stored.
@@ -4492,6 +4508,39 @@ impl Runner {
     }
     fn top_mut(&mut self) -> &mut Frame {
         self.stack.last_mut().unwrap()
+    }
+
+    /// Drop an open reaction or timing window. The steps after the pause have
+    /// not run, so the balances at the pause are the balances that remain.
+    fn cancel_window(&mut self, choice: &Value) -> Result<Value, String> {
+        let pause = self.pause.clone();
+        if pause.get("kind").and_then(Value::as_str) != Some("waiting_reaction") {
+            return Err("This choice stays open until it is answered".into());
+        }
+        if let Some(seat) = choice
+            .get("actor")
+            .or_else(|| choice.get("seat"))
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+        {
+            let recipient = pause.get("recipient").and_then(Value::as_str).unwrap_or("");
+            if !recipient.is_empty() && seat != recipient {
+                return Err("Wrong seat".into());
+            }
+        }
+        self.stack.clear();
+        self.pause = Value::Null;
+        self.trace.clear();
+        self.events.clear();
+        self.explanation.clear();
+        self.mutations.clear();
+        let mut map = Obj::new();
+        map.insert("status".into(), json!("cancelled"));
+        map.insert("reason".into(), json!("Cancelled"));
+        map.insert("outputs".into(), json!({}));
+        map.insert("captures".into(), json!({}));
+        map.insert("id".into(), json!(""));
+        Ok(self.result(&Frame { map, parent: None }))
     }
 }
 
