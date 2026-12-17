@@ -587,7 +587,9 @@ pub fn compile(doc: &Ruleset) -> Report {
             path.clone(),
         );
         // The procedure reads the entry. Its own reference is checked separately.
-        if c.kinds.get(&link.procedure) != Some(&"procedure") {
+        // A book with no procedures keeps its links as definitions. A book that
+        // has procedures still has to name one of them.
+        if !r.procedures.is_empty() && c.kinds.get(&link.procedure) != Some(&"procedure") {
             c.error(
                 &format!("{path}/procedure"),
                 "INVALID_REFERENCE",

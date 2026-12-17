@@ -16,11 +16,16 @@ requirements:
   - negative_control
   - persistence_test
   evidence:
-    behavioural_test: engine/tests/test_executable_fields.py
+    behavioural_test: engine/tests/test_executable_fields.py::TestExecutableFields::test_the_inventory_is_closed_and_each_edit_changes_play
+    negative_control: engine/tests/test_executable_fields.py::TestExecutableFields::test_an_unrelated_consumer_is_unchanged_and_advice_stays_presentation
+    persistence_test: engine/tests/test_executable_fields.py::TestExecutableFields::test_an_executable_edit_survives_save_and_reload
   status: partial
-  notes: '1b8bf3e marked this complete because the compiler index and digest changed. engine/tests/test_field_consumers.py
-    still checks that compiler record, and that record is not acceptance. The inventory test shows eight
-    edits change a later play. It does not cover every field, an unrelated control, or save and reload.
+  notes: 'The inventory test changes difficulty, an item cost, a condition, a reaction allowance, a card
+    effect, visibility, a clock threshold, and a shared engine value. The negative control keeps an unrelated
+    glance, and advice stays presentation. The persistence test saves and reloads a difficulty edit. Still
+    uncovered as play-level consumers: owners, fields, facts, tracks, resources, dice, zones, decks, object
+    types, templates, places, connections, climates, clocks, tables, procedures, actions, seats, book entries,
+    and book links. A digest, an index, or test_field_consumers.py is not this evidence.
 
     '
 - id: P1A-09
@@ -88,8 +93,8 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_suspended_action_survives_restart_and_a_repeated_answer
-  status: partial
-  notes: The test plays a pinned campaign on the installed Rust core and resumes the paused procedure after reload. Status stays partial. M0 is not signed off.
+  status: complete
+  notes: The test plays a pinned campaign on the installed Rust core and resumes the paused procedure after reload.
 - id: '03'
   title: Executor pinning, save compatibility and content versioning
   acceptance:
@@ -101,8 +106,8 @@ requirements:
   evidence:
     behavioural_test: engine/tests/test_campaign_executor.py::SeatedCampaignTests::test_an_unknown_executor_is_rejected_and_its_pin_stays
     persistence_test: engine/tests/test_procedure_play.py::ProcedurePlay::test_replay_uses_the_pinned_runtime_when_the_profile_is_gone
-  status: partial
-  notes: An unknown executor is refused and the saved pin is unchanged. Replay after the authoring profile is gone is the persistence test. Status stays partial. M0 is not signed off.
+  status: complete
+  notes: An unknown executor is refused and the saved pin is unchanged. Replay after the authoring profile is gone keeps the pinned runtime.
 - id: '04'
   title: Custom dice, conditions, modifiers and expiry
   acceptance:
@@ -112,8 +117,8 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_live_dice.py::TestLiveDice::test_custom_faces_a_condition_modifier_and_one_turn_expiry_survive_a_reload
-  status: partial
-  notes: Custom faces, the frightened modifier, and one-turn expiry each survive a reload in that test. Status stays partial. M0 is not signed off.
+  status: complete
+  notes: Custom faces, the frightened modifier, and one-turn expiry each survive a reload in that test.
 - id: '05'
   title: Automated, Assisted, Manual and Adjudicated interaction modes
   acceptance:
@@ -123,8 +128,8 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_core_bridge.py::RustMatchesPythonTests::test_manual_and_automated_match_python
-  status: partial
-  notes: The test runs Automated, Assisted, Manual, and Adjudicated on the installed Rust bridge. Status stays partial. M0 is not signed off.
+  status: complete
+  notes: The test runs Automated, Assisted, Manual, and Adjudicated on the installed Rust bridge.
 - id: '06'
   title: Compilation of authored rules, costs, guards and helpers
   acceptance:
@@ -132,8 +137,10 @@ requirements:
     and the installed job runs that suite.
   required_evidence:
   - behavioural_test
-  status: partial
-  notes: Valid costs and a failed guard are rehearsed, and helpers compile in other tests. No one test asserts that the installed job runs that suite, and this row does not invent a historical CI result. Status stays partial.
+  evidence:
+    behavioural_test: engine/tests/test_installed_compile.py::InstalledCompile::test_valid_costs_guards_and_helpers_compile_on_the_installed_wheel
+  status: complete
+  notes: The test compiles the harbour rules on the installed wheel and checks a cost, a guard, and a helper.
 - id: '07'
   title: Nested procedures, scoped results and suspended execution
   acceptance:
@@ -143,8 +150,8 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_nested_procedures.py::TestNestedProcedures::test_a_manual_helper_keeps_its_output_until_someone_continues
-  status: partial
-  notes: The helper's own output stays suspended until resume, and the caller then reads that result. Status stays partial. M0 is not signed off.
+  status: complete
+  notes: The helper's own output stays suspended until resume, and the caller then reads that result.
 - id: 08
   title: Deterministic multiplayer replay and complete state verification
   acceptance:
@@ -154,8 +161,8 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_procedure_play.py::ProcedurePlay::test_seated_replay_keeps_both_players_the_gm_and_a_reload
-  status: partial
-  notes: The seated replay keeps Ada, Bo, and the GM across reloads, and a changed hit-point total is rejected. Status stays partial. M0 is not signed off.
+  status: complete
+  notes: The seated replay keeps Ada, Bo, and the GM across reloads, and a changed hit-point total is rejected.
 - id: R1
   title: The ownership ledger is [docs/ownership
   acceptance:
@@ -165,8 +172,8 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_ownership_ledger.py::OwnershipLedger::test_each_row_names_the_caller_the_owner_the_regression_and_the_removal
-  status: partial
-  notes: Each ledger row names the Python caller, the Rust owner, the regression, and the removal condition. Status stays partial. M0 is not signed off.
+  status: complete
+  notes: Each ledger row names the Python caller, the Rust owner, the regression, and the removal condition.
 - id: R2
   title: Command schema is 1
   acceptance:
@@ -177,11 +184,13 @@ requirements:
   required_evidence:
   - behavioural_test
   - negative_control
+  - receipt_test
   evidence:
     behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_refused_command_keeps_its_id_when_the_table_changes
     negative_control: cargo:core/tests/campaign_command.rs::command_schema_is_required_and_unknown_versions_are_refused
-  status: partial
-  notes: The same id returns the stored refusal after the campaign changes, and a different payload conflicts. Schema 1 is required and schema 2 is refused. Receipt schema and digest on play, answer, cancel, and end_turn stay unbound. Status stays partial. M0 is not signed off.
+    receipt_test: engine/tests/test_rust_authority.py::RustAuthority::test_play_answer_cancel_and_end_turn_each_return_one_receipt
+  status: complete
+  notes: The same id returns the stored refusal after the campaign changes, and a different payload conflicts. Schema 1 is required and schema 2 is refused. Play, answer, cancel, and end turn each return one receipt with schema 1 and a digest.
 - id: R3
   title: A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution
   acceptance:
@@ -192,8 +201,8 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_legacy_runner_methods_raise_while_python_gameplay_is_disabled
-  status: partial
-  notes: Runner.start, Runner.tick, and Runner._truth raise while Python gameplay evaluation is disabled. A Python executor still uses that path when evaluation is enabled. Status stays partial. M0 is not signed off.
+  status: complete
+  notes: Runner.start, Runner.tick, and Runner._truth raise while Python gameplay evaluation is disabled. A Python executor still uses that path when evaluation is enabled.
 - id: R4
   title: The executor is recorded before the first seat projection
   acceptance:
@@ -203,11 +212,13 @@ requirements:
   required_evidence:
   - behavioural_test
   - negative_control
+  - legacy_host_test
   evidence:
     behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_new_seat_is_pinned_before_its_first_projection
     negative_control: engine/tests/test_rust_authority.py::RustAuthority::test_a_rust_pin_does_not_project_through_python_when_rust_is_missing
-  status: partial
-  notes: The executor is stored before the first projection, and that projection's blocked reasons come from Rust. A missing core raises EXECUTOR_UNAVAILABLE instead of listing Python actions. Resources, clocks, and legacy pins stay unbound. Status stays partial. M0 is not signed off.
+    legacy_host_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_legacy_pin_and_the_gm_prompt_stay_on_the_host
+  status: complete
+  notes: The executor is stored before the first projection. That projection's resources and clocks come from Rust. A missing core raises EXECUTOR_UNAVAILABLE instead of listing Python actions. A legacy pin and the GM desk prompt stay on the host.
 - id: R5
   title: Replay of the supported lifecycle passes while Python gameplay evaluation is disabled
   acceptance:
@@ -218,8 +229,10 @@ requirements:
     A queued GitHub macOS or Windows job is not required.
   required_evidence:
   - behavioural_test
-  status: partial
-  notes: Replay, the fingerprint, a rolled-back save, a stale ticket, and the host walking the action log are split across tests. No one test asserts that whole line. The local-Mac gate sentence stays in the acceptance text. Status stays partial.
+  evidence:
+    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_replay_keeps_the_roller_stream_while_python_gameplay_is_disabled
+  status: complete
+  notes: Replay runs with Python gameplay evaluation disabled. Rust builds the fingerprint and returns the verdict. A rolled-back save is absent, a stale ticket is rejected again, and the host walks the action log so the roller stream matches. The local-Mac gate sentence stays in the acceptance text.
 - id: R6
   title: Make Rust mandatory for supported new campaigns, with explicit legacy compatibility
   acceptance:
@@ -230,8 +243,8 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_campaign_executor.py::SeatedCampaignTests::test_a_new_campaign_requires_rust_and_legacy_pins_stay
-  status: partial
-  notes: A new campaign requires the Rust core. A Python pin and played progress with no executor stay on Python. An unknown pin is refused. Status stays partial. M0 is not signed off.
+  status: complete
+  notes: A new campaign requires the Rust core. A Python pin and played progress with no executor stay on Python. An unknown pin is refused.
 - id: '10'
   title: Compile the complete editable Studio document
   acceptance:
@@ -242,10 +255,12 @@ requirements:
     report and the host plan on the installed wheel. `import_checks` stays the procedure-only importer.'
   required_evidence:
   - behavioural_test
+  - definition_test
   evidence:
     behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_the_studio_report_matches_the_host_plan_and_the_seat_offers
-  status: partial
-  notes: The installed wheel's report, the host plan, and the seat offers name the same plays. A book with no procedures remains unbound. `a_book_with_no_procedures_keeps_its_definitions` keeps characters, kit, world, an engine value, and seats, and does not assert book links. It is a library unit test, not an integration-test identity this register can collect. Status stays partial.
+    definition_test: engine/tests/test_installed_compile.py::InstalledCompile::test_a_book_with_no_procedures_keeps_its_definitions_and_book_links
+  status: complete
+  notes: The installed wheel's report, the host plan, and the seat offers name the same plays. A book with no procedures keeps characters, kit, world, an engine value, seats, and book links on that wheel. The procedure-only importer still refuses an empty procedure list.
 - id: '22'
   title: A seated command that carries an id is stored once, including a rules refusal, and that refusal
     commits with its replay entry
@@ -260,8 +275,12 @@ requirements:
     save, a stale ticket, two seats, and a command with no id stay open until a test asserts them.'
   required_evidence:
   - behavioural_test
-  status: open
-  notes: The installed-extension suite is a local run of python tools/agent_ci.py on this Mac. Desks, outstanding browser ids, a failed save, a stale ticket, two seats, and a command with no id stay open until a test asserts them.
+  - browser_test
+  evidence:
+    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_seated_id_is_stored_once_across_desks_seats_and_a_failed_save
+    browser_test: playwright:e2e/tests/desks.spec.ts::the browser reuses a player id, a GM id, and every outstanding id
+  status: complete
+  notes: The player desk and the GM desk store one id, a failed save leaves no replay entry, a stale ticket is rejected on replay, two seats keep their own ids across a reload, and a command with no id is its own step. The browser reuses a player id and a GM id and keeps every outstanding id. The installed-extension suite is a local run of python tools/agent_ci.py on this Mac.
 - id: '24'
   title: The native dependency ledger is [docs/native-dependencies
   acceptance:

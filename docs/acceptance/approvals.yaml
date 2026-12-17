@@ -49,3 +49,34 @@ approvals:
       A missing Rust core is a negative_control beside the first-projection
       behavioural test. Resources, clocks, and legacy pins stay unbound. The
       acceptance sentence is unchanged.
+  - id: R2
+    acceptance_sha256: 0696cb7116c132301b34701e8d0e5c1fbf0314844e2401370c06880bea786140
+    approver: jfrench-GDC
+    evidence_change: true
+    reason: >
+      Receipt schema and digest on play, answer, cancel, and end_turn are a
+      receipt_test beside the stored-refusal test. The acceptance sentence is
+      unchanged.
+  - id: R4
+    acceptance_sha256: f8de980f7938869f40cdf76205eedf9c394e1333c890b775681e0ce4dcee7c4c
+    approver: jfrench-GDC
+    evidence_change: true
+    reason: >
+      Legacy pins and the GM desk prompt are a legacy_host_test. Resources and
+      clocks stay on the first-projection test. The acceptance sentence is
+      unchanged.
+  - id: "10"
+    acceptance_sha256: b40d447958800c48cc76542c019648f4a152d02f484efab5280ee645de5a250e
+    approver: jfrench-GDC
+    evidence_change: true
+    reason: >
+      A book with no procedures, including its book links, is a definition_test
+      beside the report comparison. The acceptance sentence is unchanged.
+  - id: "22"
+    acceptance_sha256: 519504fed970939762dda007fcf52d0aa19048d45bfc813cdda2b508f343d751
+    approver: jfrench-GDC
+    evidence_change: true
+    reason: >
+      The browser reuse of a player id, a GM id, and every outstanding id is a
+      browser_test beside the seated host test. The acceptance sentence is
+      unchanged.

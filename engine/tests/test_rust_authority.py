@@ -272,7 +272,15 @@ class RustAuthority(unittest.TestCase):
     def test_a_new_seat_is_pinned_before_its_first_projection(self):
         """R4. The executor is stored before the first seat projection."""
         self.assertEqual(self.engine.campaign.procedure_state, {})
-        with patch.object(core_bridge, "offers", wraps=core_bridge.offers) as offers:
+        captured = {}
+        real_offers = core_bridge.offers
+
+        def spy_offers(view):
+            found = real_offers(view)
+            captured["offers"] = found
+            return found
+
+        with patch.object(core_bridge, "offers", side_effect=spy_offers) as offers:
             view = panel(self.engine, self.engine.campaign.entities["pc"])
         self.assertGreaterEqual(offers.call_count, 1)
         self.assertEqual(self.engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
@@ -282,6 +290,39 @@ class RustAuthority(unittest.TestCase):
         self.assertEqual(blocked["spend"], "Insufficient Light")
         self.assertFalse(blocked["mark"])
         self.assertFalse(blocked["end-turn"])
+        projected = captured["offers"]
+        self.assertEqual(view["actions"], projected["actions"])
+        self.assertEqual(view["resources"], projected["resources"])
+        self.assertEqual(view["tracks"], projected["tracks"])
+        light = next(row for row in view["resources"] if row["id"] == "light")
+        self.assertEqual(light["current"], 0)
+        self.assertEqual(light["maximum"], 2)
+
+        clocked = procedures.document(
+            [procedures.construct("wait", "Wait", [
+                {"op": "advance", "track": "tide", "amount": 1},
+            ])],
+            revision="clock-seat",
+            tracks=[{"id": "tide", "label": "Tide", "initial": 1, "max": 4}],
+        )
+        clocked["procedures"][0]["player_action"] = True
+        tide = self._open(clocked, "clock-seat")
+        clock_captured = {}
+
+        def spy_clocks(view):
+            found = real_offers(view)
+            clock_captured["offers"] = found
+            return found
+
+        with patch("dmcore.procedure_play._panel_actions", side_effect=AssertionError("python")), \
+             patch.object(core_bridge, "offers", side_effect=spy_clocks) as clock_offers:
+            clocks = panel(tide, tide.campaign.entities["pc"])
+        self.assertGreaterEqual(clock_offers.call_count, 1)
+        self.assertEqual(clocks["tracks"], clock_captured["offers"]["tracks"])
+        tide_row = next(row for row in clocks["tracks"] if row["id"] == "tide")
+        self.assertEqual(tide_row["kind"], "clock")
+        self.assertEqual(tide_row["current"], 1)
+        self.assertEqual(tide_row["maximum"], 4)
 
     def test_python_evaluation_stays_out_of_the_supported_lifecycle(self):
         engine = self.engine
@@ -1437,6 +1478,310 @@ class RustAuthority(unittest.TestCase):
         )
         self.assertEqual(played["status"], "completed")
         self.assertEqual(played["outputs"]["found"], 1)
+
+    def test_play_answer_cancel_and_end_turn_each_return_one_receipt(self):
+        """R2. play, answer, cancel, and end_turn each return one receipt with schema, digest, and id."""
+        seen = []
+        real = core_bridge.apply_command
+
+        def spy(*args, **kwargs):
+            result = real(*args, **kwargs)
+            seen.append(result)
+            return result
+
+        manual = self._open(_held("manual"), "receipt-manual")
+        judged = self._open(_held("adjudicated"), "receipt-answer")
+        with patch.object(core_bridge, "apply_command", spy), core_bridge.python_gameplay_disabled():
+            started = execute_action({
+                "type": "kernel_action", "actor": "pc", "action": "mark",
+                "command_id": "play-1",
+            }, manual)
+            self.assertEqual(started["outcome"]["id"], "waiting")
+            cancelled = execute_action({
+                "type": "kernel_action", "actor": "pc", "action": "cancel",
+                "command_id": "cancel-1",
+            }, manual)
+            self.assertEqual(cancelled["outcome"]["id"], "cancelled")
+            execute_action({
+                "type": "advance_turn", "command_id": "turn-1",
+            }, manual)
+            execute_action({
+                "type": "kernel_action", "actor": "pc", "action": "mark",
+                "command_id": "play-2",
+            }, judged)
+            ask = gm_prompt(judged.campaign)
+            gm_desk.act(Mock(engine=judged), {
+                "op": "procedure_answer", "decision": ask["decision"],
+                "value": "Approve", "command_id": "answer-1",
+            })
+        receipts = {}
+        for result in seen:
+            receipt = result.get("receipt")
+            self.assertIsInstance(receipt, dict)
+            self.assertEqual([key for key in result if key == "receipt"], ["receipt"])
+            kind = receipt.get("command")
+            receipts.setdefault(kind, receipt)
+        self.assertEqual(set(receipts), {"play", "answer", "cancel", "end_turn"})
+        expected_ids = {
+            "play": "play-1",
+            "cancel": "cancel-1",
+            "end_turn": "turn-1",
+            "answer": "answer-1",
+        }
+        for kind, receipt in receipts.items():
+            self.assertEqual(receipt["schema"], 1, kind)
+            self.assertTrue(receipt["digest"], kind)
+            self.assertEqual(receipt["id"], expected_ids[kind], kind)
+
+    def test_a_legacy_pin_and_the_gm_prompt_stay_on_the_host(self):
+        """R4. A legacy pin projects on the host, and the GM desk prompt stays there."""
+        book = _held("adjudicated")
+        book["tracks"] = [{"id": "tide", "label": "Tide", "initial": 1, "max": 4}]
+        engine = self._open(book, "legacy-host")
+        engine.campaign.procedure_state = {"executor": core_bridge.PYTHON}
+        self.store.save(engine.campaign)
+        with patch.object(core_bridge, "offers", side_effect=AssertionError("rust offers")), \
+             patch.object(core_bridge, "apply_command", side_effect=AssertionError("rust command")):
+            view = panel(engine, engine.campaign.entities["pc"])
+            started = execute_action({
+                "type": "kernel_action", "actor": "pc", "action": "mark",
+            }, engine)
+            ask = gm_prompt(engine.campaign)
+        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
+        light = next(row for row in view["resources"] if row["id"] == "light")
+        tide = next(row for row in view["tracks"] if row["id"] == "tide")
+        self.assertEqual(light["current"], 0)
+        self.assertEqual(tide["kind"], "clock")
+        self.assertEqual(tide["current"], 1)
+        self.assertEqual(started["outcome"]["id"], "waiting")
+        self.assertEqual(ask["allowed"], ["Approve"])
+        self.assertEqual(ask["actor"], "pc")
+        self.assertTrue(ask["decision"])
+
+    def test_replay_keeps_the_roller_stream_while_python_gameplay_is_disabled(self):
+        """R5. Replay while Python gameplay evaluation is disabled. Rust builds the fingerprint and returns the verdict. A rolled-back save is not a replay step, a stale decision ticket is rejected again, and the host walks the action log so the roller stream stays intact."""
+        cast = procedures.construct("cast", "Cast", [
+            {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6},
+            {"op": "set", "name": "face", "type": "number", "value": {"read": "die", "reading": "sum"}},
+        ])
+        cast["player_action"] = True
+        mark = procedures.construct("mark", "Mark", [
+            {"op": "condition", "id": "frightened", "target": "self", "duration": {"turns": 2}},
+        ])
+        mark["player_action"] = True
+        mark["automation_level"] = "adjudicated"
+        engine = self._open(procedures.document(
+            [cast, mark], revision="r5",
+            conditions=[{"id": "frightened", "label": "Frightened", "modifiers": []}],
+        ), "r5-replay", seed=7)
+        fresh = Roller(seed=7)
+        first = fresh.roll("1d6").total
+        second = fresh.roll("1d6").total
+        with core_bridge.python_gameplay_disabled():
+            before = engine.roller.capture()
+            with patch.object(self.store, "save", side_effect=OSError("no space")):
+                with self.assertRaises(OSError):
+                    execute_action({
+                        "type": "kernel_action", "actor": "pc", "action": "cast",
+                        "command_id": "rolled",
+                    }, engine)
+            self.assertEqual(engine.roller.capture(), before)
+            self.assertIsNone(self.store.seated_command(engine.campaign.id, "rolled"))
+            self.assertEqual(self.store.load_action_log(engine.campaign.id), [])
+            cast_result = execute_action({
+                "type": "kernel_action", "actor": "pc", "action": "cast",
+                "command_id": "cast-1",
+            }, engine)
+            self.assertEqual(cast_result["roll"], first)
+            started = execute_action({
+                "type": "kernel_action", "actor": "pc", "action": "mark",
+            }, engine)
+            self.assertEqual(started["outcome"]["id"], "waiting")
+            with self.assertRaises(EngineError) as stale:
+                execute_action({
+                    "type": "procedure_answer", "decision": "stale-ticket",
+                    "value": "Approve", "command_id": "stale",
+                }, engine)
+            self.assertIn("no longer open", str(stale.exception))
+            self.assertIsNone(_turns(engine))
+            ask = gm_prompt(engine.campaign)
+            gm_desk.act(Mock(engine=engine), {
+                "op": "procedure_answer", "decision": ask["decision"],
+                "value": "Approve", "command_id": "fresh-answer",
+            })
+            self.assertEqual(_turns(engine), 2)
+            nxt = execute_action({
+                "type": "kernel_action", "actor": "pc", "action": "cast",
+                "command_id": "cast-2",
+            }, engine)
+            self.assertEqual(nxt["roll"], second)
+            log = self.store.load_action_log(engine.campaign.id)
+            logged_ids = [row["spec"].get("command_id") for row in log]
+            self.assertNotIn("rolled", logged_ids)
+            self.assertEqual(logged_ids, ["cast-1", None, "stale", "fresh-answer", "cast-2"])
+            self.assertIn("cast-1", logged_ids)
+            self.assertIn("stale", logged_ids)
+            self.assertIn("cast-2", logged_ids)
+            stale_row = next(row for row in log if row["spec"].get("command_id") == "stale")
+            self.assertFalse(stale_row["ok"])
+            self.assertIn("no longer open", stale_row["error"])
+            fingerprints = []
+            verdicts = []
+            steps = []
+            real_fingerprint = core_bridge.fingerprint
+            real_close = core_bridge.replay_close
+            real_step = core_bridge.replay_step
+
+            def spy_fingerprint(snapshot):
+                found = real_fingerprint(snapshot)
+                fingerprints.append(found)
+                return found
+
+            def spy_close(body):
+                verdict = real_close(body)
+                verdicts.append(verdict)
+                return verdict
+
+            def spy_step(step):
+                found = real_step(step)
+                steps.append(step)
+                return found
+
+            with patch.object(procedures.Runner, "start", side_effect=AssertionError("python")), \
+                 patch.object(core_bridge, "fingerprint", spy_fingerprint), \
+                 patch.object(core_bridge, "replay_close", spy_close), \
+                 patch.object(core_bridge, "replay_step", spy_step):
+                replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertIs(replayed, verdicts[-1])
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+            self.assertGreaterEqual(len(fingerprints), 1)
+            self.assertIn("rolls", fingerprints[-1])
+            self.assertEqual(len(steps), len(log))
+            self.assertEqual(
+                [record.dice for record in self.store.load_campaign(engine.campaign.id).roll_log],
+                [[first], [second]],
+            )
+
+    def test_a_seated_id_is_stored_once_across_desks_seats_and_a_failed_save(self):
+        """22. A seated id is stored once, including a refusal. The player desk and GM desk reuse it. A failed save leaves no replay entry, so the retry is the only step. A stale ticket is rejected on replay. Two seats keep their own ids across a reconnect. A command with no id is a separate submission."""
+        engine = self._open(
+            _light_book(), "seated-ids",
+            party=[{"id": "ada", "name": "Ada", "hp": 10}, {"id": "bo", "name": "Bo", "hp": 10}],
+        )
+        with core_bridge.python_gameplay_disabled():
+            desk = self._desk(engine, "ada")
+            ok, error, _state = desk.run_act({
+                "type": "kernel_action", "action": "mark", "command_id": "desk-1",
+            })
+            self.assertTrue(ok, error)
+            self.assertEqual(_turns(engine), 2)
+            ok, error, _state = desk.run_act({
+                "type": "kernel_action", "action": "mark", "command_id": "desk-1",
+            })
+            self.assertTrue(ok, error)
+            self.assertEqual(_turns(engine), 2)
+            with patch.object(self.store, "save", side_effect=OSError("no space")):
+                with self.assertRaises(OSError):
+                    execute_action({
+                        "type": "kernel_action", "actor": "ada", "action": "gain",
+                        "command_id": "retry",
+                    }, engine)
+            self.assertIsNone(self.store.seated_command(engine.campaign.id, "retry"))
+            self.assertEqual(
+                [row["spec"].get("command_id") for row in self.store.load_action_log(engine.campaign.id)],
+                ["desk-1"],
+            )
+            self.assertEqual(_seat_resource(engine, "ada", "light"), 0)
+            self.assertEqual(_turns(engine), 2)
+            execute_action({
+                "type": "kernel_action", "actor": "ada", "action": "gain",
+                "command_id": "retry",
+            }, engine)
+            self.assertEqual(_seat_resource(engine, "ada", "light"), 1)
+            execute_action({
+                "type": "kernel_action", "actor": "ada", "action": "gain",
+                "command_id": "retry",
+            }, engine)
+            self.assertEqual(_seat_resource(engine, "ada", "light"), 1)
+            with self.assertRaises(EngineError) as refused:
+                execute_action({
+                    "type": "kernel_action", "actor": "bo", "action": "spend",
+                    "command_id": "refuse",
+                }, engine)
+            self.assertIn("Insufficient Light", str(refused.exception))
+            self.assertEqual(_seat_resource(engine, "bo", "light"), 0)
+            execute_action({
+                "type": "kernel_action", "actor": "bo", "action": "gain",
+                "command_id": "bo-gain",
+            }, engine)
+            self.assertEqual(_seat_resource(engine, "bo", "light"), 1)
+            self.assertEqual(_seat_resource(engine, "ada", "light"), 1)
+            engine = self._reload(engine)
+            execute_action({
+                "type": "kernel_action", "actor": "ada", "action": "gain",
+                "command_id": "retry",
+            }, engine)
+            execute_action({
+                "type": "kernel_action", "actor": "bo", "action": "gain",
+                "command_id": "bo-gain",
+            }, engine)
+            self.assertEqual(_seat_resource(engine, "ada", "light"), 1)
+            self.assertEqual(_seat_resource(engine, "bo", "light"), 1)
+            before = len(self.store.load_action_log(engine.campaign.id))
+            execute_action({
+                "type": "kernel_action", "actor": "ada", "action": "gain",
+            }, engine)
+            self.assertEqual(_seat_resource(engine, "ada", "light"), 2)
+            execute_action({
+                "type": "kernel_action", "actor": "ada", "action": "gain",
+            }, engine)
+            added = self.store.load_action_log(engine.campaign.id)[before:]
+            self.assertEqual([row["spec"].get("command_id") for row in added], [None, None])
+            self.assertTrue(all(row["ok"] for row in added))
+            self.assertEqual(_seat_resource(engine, "ada", "light"), 2)
+            ended = gm_desk.act(Mock(engine=engine), {
+                "op": "end_turn", "command_id": "gm-1",
+            })["result"]
+            self.assertEqual(ended["outcome"]["id"], "turn")
+            again = gm_desk.act(Mock(engine=engine), {
+                "op": "end_turn", "command_id": "gm-1",
+            })["result"]
+            self.assertTrue(again.get("duplicate"))
+            self.assertEqual(
+                [row["spec"].get("command_id") for row in self.store.load_action_log(engine.campaign.id)].count("gm-1"),
+                1,
+            )
+            self.assertEqual(
+                [row["spec"].get("command_id") for row in self.store.load_action_log(engine.campaign.id)].count("retry"),
+                1,
+            )
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+        held = self._open(_held("adjudicated"), "stale-replay")
+        with core_bridge.python_gameplay_disabled():
+            started = execute_action({
+                "type": "kernel_action", "actor": "pc", "action": "mark",
+            }, held)
+            self.assertEqual(started["outcome"]["id"], "waiting")
+            with self.assertRaises(EngineError):
+                execute_action({
+                    "type": "procedure_answer", "decision": "stale-ticket",
+                    "value": "Approve", "command_id": "stale",
+                }, held)
+            ask = gm_prompt(held.campaign)
+            gm_desk.act(Mock(engine=held), {
+                "op": "procedure_answer", "decision": ask["decision"],
+                "value": "Approve", "command_id": "fresh",
+            })
+            stale_row = next(
+                row for row in self.store.load_action_log(held.campaign.id)
+                if row["spec"].get("command_id") == "stale"
+            )
+            self.assertFalse(stale_row["ok"])
+            replayed = replay_playthrough(self.store, held.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+            self.assertEqual(_turns(held), 2)
 
 
 def _resource(engine, rid):
