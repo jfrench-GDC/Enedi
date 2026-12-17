@@ -231,6 +231,33 @@ pub enum Step {
     Roll {
         die: String,
     },
+    /// The sum of one die. A single face is that sum. Insight is a later step.
+    Sum {
+        die: String,
+        capture: String,
+    },
+    /// Add a captured sum and another amount. The die is not compared here.
+    Add {
+        capture: String,
+        right: Amount,
+        output: String,
+    },
+    /// Store `left - right`. Success is a later step.
+    Margin {
+        left: String,
+        right: Amount,
+        capture: String,
+    },
+    /// A stored margin succeeds when it is zero or higher.
+    Pass {
+        margin: String,
+        output: String,
+    },
+    /// Keep a number the procedure names as an output.
+    Remember {
+        amount: Amount,
+        output: String,
+    },
     Travel {
         connection: String,
     },

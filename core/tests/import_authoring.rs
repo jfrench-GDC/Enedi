@@ -1,4 +1,5 @@
 use enedi_core::compile;
+use enedi_core::document::compile_bundle;
 use enedi_core::migration::import_checks;
 use enedi_core::rehearsal::rehearse;
 use serde_json::{json, Value};
@@ -294,4 +295,242 @@ fn an_unsupported_condition_is_refused_without_a_partial_plan() {
     ]));
     let err = import_checks(&profile(body)).unwrap_err();
     assert!(err.contains("unsupported condition"), "{err}");
+}
+
+fn search_source(target: i64, light: i64) -> Value {
+    json!({
+        "family": "blank",
+        "sheet": "written",
+        "name": "Paper Search",
+        "rules": {"target": target},
+        "character": {
+            "fields": [{"id": "insight", "type": "number", "initial": 1}],
+            "tracks": [{"id": "light", "initial": light}]
+        },
+        "world": {"places": {"room": {"name": "The room"}}},
+        "procedures": {
+            "version": 1,
+            "revision": "paper-109",
+            "resources": [
+                {"id": "light", "label": "Light", "min": 0, "max": 6, "initial": light, "owner": "personal"},
+                {"id": "insight", "label": "Insight", "min": 0, "max": 6, "initial": 1, "owner": "personal"},
+                {"id": "clue", "label": "Clue", "min": 0, "max": 99, "initial": 0, "owner": "personal"}
+            ],
+            "values": [{"id": "target", "type": "number", "initial": target}],
+            "procedures": [{
+                "id": "search",
+                "label": "Search a room",
+                "player_action": true,
+                "cost": [{"resource": "light", "amount": 1}],
+                "outputs": [
+                    {"name": "total", "type": "number"},
+                    {"name": "success", "type": "boolean"},
+                    {"name": "clues", "type": "number"}
+                ],
+                "steps": [
+                    {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum"},
+                    {"op": "set", "name": "total", "type": "number", "value": {
+                        "calc": "add", "of": [
+                            {"read": "die", "reading": "sum"},
+                            {"ref": "resource.insight"}
+                        ]
+                    }},
+                    {"op": "compare", "as": "margin", "left": {"ref": "total"}, "right": {"ref": "value.target"}},
+                    {"op": "set", "name": "success", "type": "boolean", "value": {
+                        "calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]
+                    }},
+                    {"op": "branch", "when": {"ref": "success"}, "then": [
+                        {"op": "adjust", "resource": "clue", "amount": {"lit": 1}}
+                    ]},
+                    {"op": "set", "name": "clues", "type": "number", "value": {"ref": "resource.clue"}},
+                    {"op": "commit"}
+                ]
+            }]
+        }
+    })
+}
+
+fn play_search(source: &Value, position: usize) -> Value {
+    let compiled = compile_bundle(source);
+    assert_eq!(compiled["ok"], json!(true), "{}", compiled["diagnostics"]);
+    let rules = serde_json::from_value(compiled["draft"].clone()).unwrap();
+    let case = json!({
+        "seed": 1,
+        "commands": [{
+            "kind": "play",
+            "seat": "actor.seat.player",
+            "action": "actor.action.search",
+            "positions": [position]
+        }]
+    });
+    rehearse(&rules, serde_json::from_value(case).unwrap()).unwrap()["receipts"][0].clone()
+}
+
+#[test]
+fn a_sum_search_keeps_the_die_the_insight_and_the_target_apart() {
+    let source = search_source(4, 1);
+    let raw = serde_json::to_string(&source).unwrap();
+    assert!(
+        raw.contains("\"mode\":\"sum\""),
+        "mode=sum stays on the document"
+    );
+    let compiled = compile_bundle(&source);
+    assert_eq!(compiled["ok"], json!(true), "{}", compiled["diagnostics"]);
+    let steps = &compiled["draft"]["rules"]["procedures"][0]["steps"];
+    assert_eq!(steps[0]["op"], "sum");
+    assert!(steps[0].get("against").is_none());
+    assert_eq!(steps[1]["op"], "add");
+    assert_eq!(steps[1]["right"]["read"], "actor.resource.insight");
+    assert_eq!(steps[2]["op"], "margin");
+    assert_eq!(steps[2]["right"]["read"], "settings.value.target");
+    assert_eq!(steps[3]["op"], "pass");
+    assert_eq!(steps[4]["op"], "when");
+    assert_eq!(steps[5]["op"], "remember");
+    assert!(compiled["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|action| action["id"] == "search"));
+
+    // Face 3 plus Insight 1 is 4. The target is not on the roll.
+    let tied = play_search(&source, 3);
+    assert_eq!(tied["accepted"], json!(true), "{tied}");
+    assert_eq!(tied["captures"]["die"]["faces"], json!([3]));
+    assert_eq!(tied["captures"]["die"]["readings"]["sum"], json!(3));
+    assert!(tied["captures"]["die"].get("against").is_none());
+    assert_eq!(
+        tied["captures"]["total"],
+        json!({"die": 3, "bonus": 1, "total": 4})
+    );
+    assert_eq!(tied["captures"]["margin"]["margin"], json!(0));
+    assert_eq!(tied["outputs"]["success"], json!(true));
+    assert_eq!(tied["captures"]["clues"], json!(1));
+    assert_eq!(tied["state"]["balances"]["actor.resource.light"], json!(0));
+    assert_eq!(tied["state"]["balances"]["actor.resource.clue"], json!(1));
+
+    let missed = play_search(&search_source(5, 1), 3);
+    assert_eq!(missed["accepted"], json!(true), "{missed}");
+    assert_eq!(missed["captures"]["total"]["total"], json!(4));
+    assert_eq!(missed["captures"]["margin"]["margin"], json!(-1));
+    assert_eq!(missed["outputs"]["success"], json!(false));
+    assert_eq!(missed["captures"]["clues"], json!(0));
+    assert_eq!(missed["state"]["balances"]["actor.resource.clue"], json!(0));
+    assert_eq!(
+        missed["state"]["balances"]["actor.resource.light"],
+        json!(0)
+    );
+    assert_ne!(tied["outputs"]["success"], missed["outputs"]["success"]);
+
+    let dark = play_search(&search_source(4, 0), 3);
+    assert_eq!(dark["accepted"], json!(false), "{dark}");
+    assert_eq!(dark["outputs"], json!({}));
+    assert_eq!(dark["state"]["balances"]["actor.resource.light"], json!(0));
+    assert_eq!(dark["state"]["balances"]["actor.resource.clue"], json!(0));
+    assert!(
+        dark["attempted_trace"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row.get("sum").is_none()),
+        "a search without Light does not roll"
+    );
+}
+
+#[test]
+fn an_unknown_roll_mode_is_refused_before_a_missing_difficulty() {
+    let body = json!({
+        "version": 1,
+        "resources": [
+            {"id": "light", "label": "Light", "min": 0, "max": 6, "initial": 1, "owner": "personal"}
+        ],
+        "procedures": [{
+            "id": "search",
+            "label": "Search",
+            "steps": [
+                {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "pool"},
+                {"op": "adjust", "resource": "light", "amount": {"lit": 1}}
+            ]
+        }]
+    });
+    let err = import_checks(&profile(body)).unwrap_err();
+    assert!(err.contains("/mode: unsupported field"), "{err}");
+    assert!(!err.contains("without a difficulty"), "{err}");
+}
+
+#[test]
+fn a_sum_roll_without_the_separate_comparison_still_needs_a_difficulty() {
+    let body = json!({
+        "version": 1,
+        "resources": [
+            {"id": "light", "label": "Light", "min": 0, "max": 6, "initial": 1, "owner": "personal"}
+        ],
+        "procedures": [{
+            "id": "search",
+            "label": "Search",
+            "steps": [
+                {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum"},
+                {"op": "adjust", "resource": "light", "amount": {"lit": 1}}
+            ]
+        }]
+    });
+    let err = import_checks(&profile(body.clone())).unwrap_err();
+    assert!(
+        err.contains("a roll without a difficulty cannot carry other steps"),
+        "{err}"
+    );
+    assert!(!err.contains("/mode:"), "{err}");
+
+    let mut plain = body;
+    plain["procedures"][0]["steps"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("mode");
+    let err = import_checks(&profile(plain)).unwrap_err();
+    assert!(
+        err.contains("a roll without a difficulty cannot carry other steps"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_sum_with_an_inline_difficulty_stays_a_check() {
+    let mut body = check(json!([]));
+    body["procedures"][0]["steps"][0]["mode"] = json!("sum");
+    let imported = draft(body);
+    assert_eq!(
+        imported["rules"]["procedures"][0]["steps"][0]["op"],
+        "check"
+    );
+}
+
+#[test]
+fn a_prose_cost_stays_a_field_error_apart_from_search() {
+    let compiled = compile_bundle(&json!({
+        "name": "Lamp",
+        "family": "blank",
+        "sheet": "written",
+        "procedures": {"version": 1, "procedures": []},
+        "kit": {"items": {"lamp": {"id": "lamp", "name": "Lamp", "plays": [
+            {"name": "Shine", "cost": "one light"}
+        ]}}}
+    }));
+    assert_eq!(compiled["ok"], json!(false));
+    let messages: Vec<&str> = compiled["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["message"].as_str().unwrap_or(""))
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("prose cost")),
+        "{messages:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .all(|message| !message.contains("mode") && !message.contains("difficulty")),
+        "{messages:?}"
+    );
 }

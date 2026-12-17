@@ -2503,11 +2503,42 @@ mod tests {
             search.to_string().contains("\"sides\":6"),
             "the die has six faces"
         );
+        assert_eq!(
+            search["steps"][0]["mode"], "sum",
+            "the die is read as a sum"
+        );
+        assert_eq!(search["steps"][0]["op"], "roll");
+        assert_eq!(search["steps"][1]["op"], "set");
+        assert_eq!(search["steps"][2]["op"], "compare");
 
         rt.state.show_table_designer();
         rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "designer-view-availability");
+        assert!(
+            rt.find("designer-open-search").is_some(),
+            "the compiler offers the search"
+        );
+
+        {
+            let id = rt.state.book.clone().expect("open book");
+            let book = rt
+                .state
+                .books
+                .iter_mut()
+                .find(|book| book.id == id)
+                .expect("open book");
+            book.kit.items.insert(
+                "lamp".into(),
+                serde_json::json!({
+                    "id": "lamp",
+                    "name": "Lamp",
+                    "plays": [{"name": "Shine", "cost": "one light"}]
+                }),
+            );
+        }
+        rt.invalidate();
+        settle(&mut rt);
         assert!(
             rt.find("designer-compiler-INVALID").is_some(),
             "an invalid procedure is a compiler field error"
@@ -2515,6 +2546,22 @@ mod tests {
         assert!(
             rt.find("designer-open-search").is_none(),
             "an uncompiled search is not offered"
+        );
+        {
+            let id = rt.state.book.clone().expect("open book");
+            let book = rt
+                .state
+                .books
+                .iter_mut()
+                .find(|book| book.id == id)
+                .expect("open book");
+            book.kit.items.remove("lamp");
+        }
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(
+            rt.find("designer-open-search").is_some(),
+            "the search compiles once the prose cost is gone"
         );
 
         let played =

@@ -1205,6 +1205,141 @@
           ]
         },
         {
+          "description": "The sum of one die. A single face is that sum. Insight is a later step.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "sum",
+              "x-enedi-role": "executable"
+            },
+            "die": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "capture": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "die",
+            "capture"
+          ]
+        },
+        {
+          "description": "Add a captured sum and another amount. The die is not compared here.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "add",
+              "x-enedi-role": "executable"
+            },
+            "capture": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "right": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            },
+            "output": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "capture",
+            "right",
+            "output"
+          ]
+        },
+        {
+          "description": "Store `left - right`. Success is a later step.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "margin",
+              "x-enedi-role": "executable"
+            },
+            "left": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "right": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            },
+            "capture": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "left",
+            "right",
+            "capture"
+          ]
+        },
+        {
+          "description": "A stored margin succeeds when it is zero or higher.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "pass",
+              "x-enedi-role": "executable"
+            },
+            "margin": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "output": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "margin",
+            "output"
+          ]
+        },
+        {
+          "description": "Keep a number the procedure names as an output.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "remember",
+              "x-enedi-role": "executable"
+            },
+            "amount": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            },
+            "output": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "amount",
+            "output"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "op": {

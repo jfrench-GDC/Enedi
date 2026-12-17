@@ -56,6 +56,8 @@ struct State {
 #[derive(Clone, Serialize, Default)]
 struct Scope {
     outputs: BTreeMap<String, bool>,
+    /// Numbers named by a sum, an addition, or a margin. A later step reads them.
+    numbers: BTreeMap<String, i64>,
     captures: BTreeMap<String, Value>,
 }
 #[derive(Serialize)]
@@ -418,6 +420,70 @@ impl<'a> Trial<'a> {
                 }
                 Step::Roll { die } => {
                     self.roll(die)?;
+                }
+                Step::Sum { die, capture } => {
+                    let FaceValue::Number(n) = self.roll(die)? else {
+                        return Err("Expected a number".into());
+                    };
+                    let scope = self.scopes.last_mut().ok_or("Missing result")?;
+                    scope.numbers.insert(capture.clone(), n);
+                    scope.captures.insert(
+                        capture.clone(),
+                        json!({"faces":[n],"readings":{"sum":n},"mode":"sum"}),
+                    );
+                    self.events
+                        .push(json!({"capture":capture,"sum":n,"faces":[n]}));
+                }
+                Step::Add {
+                    capture,
+                    right,
+                    output,
+                } => {
+                    let bonus = self.amount(right)?;
+                    let scope = self.scopes.last_mut().ok_or("Missing result")?;
+                    let die = scope.numbers.get(capture).copied().ok_or("Missing sum")?;
+                    let total =
+                        crate::resolution::checked_add(die, bonus).ok_or("Total overflow")?;
+                    scope.numbers.insert(output.clone(), total);
+                    scope.captures.insert(
+                        output.clone(),
+                        json!({"die":die,"bonus":bonus,"total":total}),
+                    );
+                    self.events
+                        .push(json!({"output":output,"die":die,"bonus":bonus,"total":total}));
+                }
+                Step::Margin {
+                    left,
+                    right,
+                    capture,
+                } => {
+                    let target = self.amount(right)?;
+                    let scope = self.scopes.last_mut().ok_or("Missing result")?;
+                    let total = scope.numbers.get(left).copied().ok_or("Missing total")?;
+                    let margin = crate::resolution::margin(total, target)?;
+                    scope.numbers.insert(capture.clone(), margin);
+                    scope.captures.insert(
+                        capture.clone(),
+                        json!({"total":total,"target":target,"margin":margin}),
+                    );
+                    self.events.push(
+                        json!({"capture":capture,"total":total,"target":target,"margin":margin}),
+                    );
+                }
+                Step::Pass { margin, output } => {
+                    let scope = self.scopes.last_mut().ok_or("Missing result")?;
+                    let margin = scope.numbers.get(margin).copied().ok_or("Missing margin")?;
+                    let passed = crate::resolution::succeeds(margin);
+                    scope.outputs.insert(output.clone(), passed);
+                    self.events
+                        .push(json!({"output":output,"margin":margin,"pass":passed}));
+                }
+                Step::Remember { amount, output } => {
+                    let value = self.amount(amount)?;
+                    let scope = self.scopes.last_mut().ok_or("Missing result")?;
+                    scope.numbers.insert(output.clone(), value);
+                    scope.captures.insert(output.clone(), json!(value));
+                    self.events.push(json!({"output":output,"value":value}));
                 }
                 Step::Check {
                     die,
