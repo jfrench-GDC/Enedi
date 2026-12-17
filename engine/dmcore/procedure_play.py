@@ -453,7 +453,11 @@ def _command_session(engine, runner) -> dict:
 
 
 def _keep_command_log(state, session, result) -> None:
-    """Remember a finished command so the same id cannot change the table again."""
+    """Remember a finished command so the same id cannot change the table again.
+
+    The stored row is the executor record. It keeps the request, the sequence,
+    and the outcome. A digest alone cannot be replayed.
+    """
     if not isinstance(state, dict) or result.get("duplicate"):
         return
     log = {}
@@ -465,7 +469,10 @@ def _keep_command_log(state, session, result) -> None:
     command_id = receipt.get("id")
     digest = receipt.get("digest")
     if isinstance(command_id, str) and command_id and isinstance(digest, str) and digest:
-        log[command_id] = {"digest": digest}
+        current = log.get(command_id)
+        entry = dict(current) if isinstance(current, dict) else {}
+        entry["digest"] = digest
+        log[command_id] = entry
     if log:
         state["command_log"] = log
 

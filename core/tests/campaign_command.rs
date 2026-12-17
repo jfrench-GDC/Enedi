@@ -635,6 +635,19 @@ fn replay_follows_search_then_the_window_then_brace_and_a_changed_event_diverges
         serde_json::from_str(&replay_logged(&opening, &log.to_string()).expect("replay")).unwrap();
     assert_eq!(close["ok"], json!(true), "{close}");
     assert_eq!(close["divergences"], json!([]));
+    assert_eq!(log["search-1"]["seq"], 1);
+    assert_eq!(log["window-1"]["seq"], 2);
+    assert_eq!(log["brace-1"]["seq"], 3);
+
+    let mut reversed = serde_json::Map::new();
+    for key in ["brace-1", "search-1", "window-1"] {
+        reversed.insert(key.to_string(), log[key].clone());
+    }
+    let reordered: serde_json::Value = serde_json::from_str(
+        &replay_logged(&opening, &serde_json::Value::Object(reversed).to_string()).expect("order"),
+    )
+    .unwrap();
+    assert_eq!(reordered["ok"], json!(true), "{reordered}");
 
     let mut tampered = log.clone();
     tampered["brace-1"]["events"]
@@ -658,4 +671,94 @@ fn replay_follows_search_then_the_window_then_brace_and_a_changed_event_diverges
 
 fn played(session: &str, command: &str) -> serde_json::Value {
     serde_json::from_str(&submit(session, command).expect("command")).expect("json")
+}
+
+#[test]
+fn replay_rejects_a_changed_digest_command_or_id_and_a_digest_only_row() {
+    let (opening, log) = search_window_brace();
+    let mut digest = log.clone();
+    digest["search-1"]["digest"] = json!("not-the-digest");
+    let caught = replayed(&opening, &digest);
+    assert_eq!(caught["ok"], json!(false), "{caught}");
+    assert!(diverged(&caught, "search-1", "digest diverged"), "{caught}");
+
+    let mut command = log.clone();
+    command["window-1"]["command"] = json!("play");
+    let caught = replayed(&opening, &command);
+    assert!(
+        diverged(&caught, "window-1", "command diverged"),
+        "{caught}"
+    );
+
+    let mut renamed = serde_json::Map::new();
+    for (key, value) in log.as_object().expect("log") {
+        let key = if key == "brace-1" {
+            "brace-renamed"
+        } else {
+            key.as_str()
+        };
+        renamed.insert(key.to_string(), value.clone());
+    }
+    let caught = replayed(&opening, &serde_json::Value::Object(renamed));
+    assert!(
+        diverged(&caught, "brace-renamed", "id diverged"),
+        "{caught}"
+    );
+
+    let digest_only = json!({"search-1": {"digest": "abc"}});
+    let caught = replayed(&opening, &digest_only);
+    assert_eq!(caught["ok"], json!(false), "{caught}");
+    assert!(
+        diverged(&caught, "search-1", "request diverged"),
+        "{caught}"
+    );
+    assert!(
+        diverged(&caught, "search-1", "sequence diverged"),
+        "{caught}"
+    );
+}
+
+fn search_window_brace() -> (String, serde_json::Value) {
+    let opening = session(json!({
+        "document": {
+            "procedures": [
+                {"id": "steady", "steps": [{"op": "emit", "event": "steady"}]},
+                {"id": "brace", "steps": [{"op": "emit", "event": "braced"}]},
+                {"id": "search", "steps": [
+                    {"op": "wait", "kind": "before", "procedure": "steady", "optional": true},
+                    {"op": "wait", "kind": "reaction", "procedure": "brace", "optional": true},
+                    {"op": "emit", "event": "found"}
+                ]}
+            ]
+        }
+    }));
+    let search = played(
+        &opening,
+        r#"{"id":"search-1","type":"play","procedure":"search","actor":"ada","inputs":{}}"#,
+    );
+    let mut window_session = search["session"].clone();
+    window_session["command_log"] = search["command_log"].clone();
+    let window = played(
+        &window_session.to_string(),
+        r#"{"id":"window-1","type":"answer","actor":"ada","choice":{"option":"play","actor":"ada"}}"#,
+    );
+    let mut brace_session = window["session"].clone();
+    brace_session["command_log"] = window["command_log"].clone();
+    let brace = played(
+        &brace_session.to_string(),
+        r#"{"id":"brace-1","type":"answer","actor":"ada","choice":{"reaction":"brace","actor":"ada"}}"#,
+    );
+    (opening, brace["command_log"].clone())
+}
+
+fn replayed(session: &str, log: &serde_json::Value) -> serde_json::Value {
+    serde_json::from_str(&replay_logged(session, &log.to_string()).expect("replay")).expect("json")
+}
+
+fn diverged(body: &serde_json::Value, id: &str, note: &str) -> bool {
+    body["divergences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == id && row["note"] == note)
 }

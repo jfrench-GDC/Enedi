@@ -547,6 +547,20 @@ class TestCommandPath(unittest.TestCase):
             caught["divergences"],
         )
 
+        from dmcore.procedure_play import _keep_command_log
+
+        kept_state = {}
+        _keep_command_log(kept_state, session, brace)
+        kept = kept_state["command_log"]
+        self.assertEqual(kept["search-1"]["seq"], 1)
+        self.assertEqual(kept["window-1"]["seq"], 2)
+        self.assertEqual(kept["brace-1"]["seq"], 3)
+        self.assertEqual(kept["search-1"]["request"]["procedure"], "search")
+        self.assertIn("request", kept["brace-1"])
+        stored = core_bridge.replay_logged(session, kept)
+        self.assertTrue(stored["ok"], stored)
+        self.assertEqual(stored["divergences"], [])
+
     def test_this_path_reads_the_rust_index_availability_and_status(self):
         """Requirement 29. This command path reads Rust for the index, the offer, and the status.
 

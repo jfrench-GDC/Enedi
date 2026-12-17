@@ -154,23 +154,51 @@ pub fn evaluate(session: &str, procedure: &str, actor: &str) -> Result<String, S
     .to_string())
 }
 
-/// Re-run the commands the executor stored, in the order the log recorded them.
+/// Re-run the commands the executor stored, in the sequence the log recorded.
 ///
 /// The caller passes the session from before those commands and the log
-/// `apply_command` wrote. Each command runs against the session the previous
-/// command produced. Replay compares the stored status, events, effects,
+/// `apply_command` wrote. `seq` is the order. Object key order is not.
+/// Each command runs against the session the previous command produced.
+/// Replay compares the stored id, digest, command, status, events, effects,
 /// conditions, and receipt. It does not take a separately assembled state.
 pub fn replay_logged(session: &str, log: &str) -> Result<String, String> {
     let entries: Value = serde_json::from_str(log).map_err(|e| e.to_string())?;
     let entries = entries
         .as_object()
         .ok_or_else(|| "command log is missing".to_string())?;
+    let mut ordered: Vec<(&String, &Value)> = entries.iter().collect();
+    ordered.sort_by(sequence_order);
+    let mut seen = std::collections::BTreeSet::new();
     let mut current = session.to_string();
     let mut divergences = Vec::new();
-    for (id, prior) in entries {
-        let request = prior
-            .get("request")
-            .ok_or_else(|| format!("logged command {id} has no request"))?;
+    for (id, prior) in ordered {
+        match prior.get("seq").and_then(i64_of) {
+            Some(number) if seen.insert(number) => {}
+            _ => divergences.push(json!({
+                "id": id,
+                "note": "sequence diverged",
+            })),
+        }
+        let Some(request) = prior.get("request").filter(|request| request.is_object()) else {
+            divergences.push(json!({
+                "id": id,
+                "note": "request diverged",
+            }));
+            continue;
+        };
+        if command_identity(request).as_deref() != Some(id.as_str()) {
+            divergences.push(json!({
+                "id": id,
+                "note": "id diverged",
+            }));
+        }
+        let digest = prior.get("digest").and_then(Value::as_str).unwrap_or("");
+        if digest.is_empty() || digest != command_digest(request) {
+            divergences.push(json!({
+                "id": id,
+                "note": "digest diverged",
+            }));
+        }
         let replayed = match apply_command(&current, &request.to_string()) {
             Ok(body) => serde_json::from_str(&body).map_err(|e| e.to_string())?,
             Err(_) => {
@@ -182,6 +210,7 @@ pub fn replay_logged(session: &str, log: &str) -> Result<String, String> {
             }
         };
         for (field, note) in [
+            ("command", "command diverged"),
             ("status", "status diverged"),
             ("events", "events diverged"),
             ("effects", "effects diverged"),
@@ -204,6 +233,25 @@ pub fn replay_logged(session: &str, log: &str) -> Result<String, String> {
         "divergences": divergences,
     })
     .to_string())
+}
+
+fn sequence_order(left: &(&String, &Value), right: &(&String, &Value)) -> std::cmp::Ordering {
+    let left_seq = left.1.get("seq").and_then(i64_of);
+    let right_seq = right.1.get("seq").and_then(i64_of);
+    match (left_seq, right_seq) {
+        (Some(earlier), Some(later)) => earlier.cmp(&later).then_with(|| left.0.cmp(right.0)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => left.0.cmp(right.0),
+    }
+}
+
+fn next_sequence(log: &serde_json::Map<String, Value>) -> i64 {
+    log.values()
+        .filter_map(|row| row.get("seq").and_then(i64_of))
+        .max()
+        .unwrap_or(0)
+        + 1
 }
 
 fn outcome_field(body: &Value, field: &str) -> Value {
@@ -340,9 +388,11 @@ fn remember_command(mut finished: Value, session: &Value, command: &Value) -> Va
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    let seq = next_sequence(&log);
     log.insert(
         id,
         json!({
+            "seq": seq,
             "digest": command_digest(command),
             "request": command.clone(),
             "command": finished.get("command").cloned().unwrap_or(Value::Null),
