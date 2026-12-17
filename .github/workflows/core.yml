@@ -17,6 +17,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   authoring:
+    # Maturin emits UTF-8 wheel paths and status icons on Windows too.
+    env:
+      PYTHONUTF8: "1"
     strategy:
       fail-fast: false
       matrix:
