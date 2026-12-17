@@ -749,6 +749,72 @@ class RustAuthority(unittest.TestCase):
             replayed = replay_playthrough(self.store, engine.campaign.id)
             self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
+    def test_a_rebuilt_offer_view_does_not_change_a_seated_retry(self):
+        """M0 retry identity: the command id and the player action, not the offer view.
+
+        A public retry is answered by the host. This test submits the same
+        command through the Rust adapter again, after that adapter has rebuilt
+        the seat view from the outcome of the first request.
+        """
+        engine = self._open(_light_book(), "retry-view")
+        with core_bridge.python_gameplay_disabled():
+            panel(engine, engine.campaign.entities["pc"])
+            with self.assertRaises(EngineError) as refused:
+                execute_action({
+                    "type": "kernel_action", "actor": "pc", "action": "spend",
+                    "command_id": "spend-1",
+                }, engine)
+            self.assertIn("Insufficient Light", str(refused.exception))
+            with self.assertRaises(EngineError) as repeated:
+                execute_action({
+                    "type": "kernel_action", "actor": "pc", "action": "spend",
+                    "command_id": "spend-1",
+                }, engine)
+            self.assertEqual(str(repeated.exception), str(refused.exception))
+            with self.assertRaises(EngineError) as stamped:
+                execute_action({
+                    "type": "kernel_action", "actor": "pc", "action": "spend",
+                    "command_id": "spend-1",
+                    "view": {"alive": False, "captured_at": "later"},
+                    "ts": "2026-12-17T00:42:00Z",
+                    "listeners": ["other"],
+                    "facts": ["map"],
+                }, engine)
+            self.assertEqual(str(stamped.exception), str(refused.exception))
+            spend_rows = [
+                row for row in self.store.load_action_log(engine.campaign.id)
+                if row["spec"].get("command_id") == "spend-1"
+            ]
+            self.assertEqual(len(spend_rows), 1)
+            self.assertFalse(spend_rows[0]["ok"])
+            self.assertEqual(_seat_resource(engine, "pc", "light"), 0)
+
+            views = []
+            real = core_bridge.apply_command
+
+            def record(executor, session, command, **kwargs):
+                views.append(command.get("view"))
+                return real(executor, session, command, **kwargs)
+
+            with patch.object(core_bridge, "apply_command", side_effect=record):
+                execute_action({
+                    "type": "kernel_action", "actor": "pc", "action": "gain",
+                    "command_id": "gain-1",
+                }, engine)
+                retried = engine.kernel_action("pc", "gain", command_id="gain-1")
+            self.assertEqual(len(views), 2)
+            self.assertNotEqual(views[0], views[1])
+            self.assertTrue(retried.get("duplicate"))
+            self.assertEqual(retried.get("action"), "gain")
+            self.assertEqual(_seat_resource(engine, "pc", "light"), 1)
+            with self.assertRaises(EngineError) as conflict:
+                engine.kernel_action("pc", "mark", command_id="gain-1")
+            self.assertIn("payload conflict", str(conflict.exception))
+            self.assertEqual(_seat_resource(engine, "pc", "light"), 1)
+            self.assertIsNone(_turns(engine))
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
     def test_a_procedure_aimed_at_someone_else_is_refused_by_rust(self):
         engine = self.engine
         with core_bridge.python_gameplay_disabled():
