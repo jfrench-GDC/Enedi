@@ -224,7 +224,10 @@ requirements:
     report and the host plan on the installed wheel. `import_checks` stays the procedure-only importer.'
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_the_studio_report_matches_the_host_plan_and_the_seat_offers
+  status: partial
+  notes: The installed wheel's report, the host plan, and the seat offers name the same plays. A book with no procedures remains unbound on this single evidence category.
 - id: '22'
   title: A seated command that carries an id is stored once, including a rules refusal, and that refusal
     commits with its replay entry

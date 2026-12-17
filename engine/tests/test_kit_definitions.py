@@ -66,7 +66,7 @@ class TestKitDefinitions(unittest.TestCase):
         self.assertTrue(any(row["id"] == "lamp.light" and row["initial"] == 1 for row in resources))
         self.assertTrue(any(row["id"] == "d6.sides" and row["initial"] == 6 for row in resources))
         procedures = compiled["plan"]["document"]["procedures"]
-        for ident in ("items-lamp-shine", "cards-gift-send", "tokens-mark-stamp", "enemies-rat-bite"):
+        for ident in ("lamp-shine", "gift-send", "mark-stamp", "rat-bite"):
             self.assertTrue(any(row["id"] == ident for row in procedures), ident)
         self.assertNotIn("lamp", compiled["sources"])
         self.assertEqual(compiled["sources"]["lamp.light"], "kit.items.lamp.light")
@@ -111,7 +111,7 @@ class TestKitDefinitions(unittest.TestCase):
                 self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
                 play = next(
                     row for row in compiled["plan"]["document"]["procedures"]
-                    if row["id"] == "cards-gift-send"
+                    if row["id"] == "gift-send"
                 )
                 self.assertEqual(play["steps"][0]["amount"]["lit"], 2)
                 self.assertEqual(again["effect"]["amount"], 2)

@@ -13,13 +13,14 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from dmcore import core_bridge, gm_desk, procedures, systems
+from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.procedure_play import gm_prompt, panel
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
-from dmcore.state import StateStore
+from dmcore.state import Entity, StateStore
 
 
 def _book():
@@ -1312,6 +1313,99 @@ class RustAuthority(unittest.TestCase):
                 {"type": "kernel_action", "actor": "pc", "action": "mark"}, engine,
             )
             self.assertEqual(_turns(engine), 2)
+
+    def test_the_studio_report_matches_the_host_plan_and_the_seat_offers(self):
+        """10. The installed wheel, the host plan, and the seat offers name the same plays."""
+        source = {
+            "id": "authority",
+            "name": "Lamp",
+            "family": "blank",
+            "sheet": "written",
+            "characters": [{"id": "ada", "name": "Ada", "nerve": 2}],
+            "kit": {"items": {"lamp": {
+                "id": "lamp", "name": "Lamp", "light": 2,
+                "plays": [{
+                    "name": "Shine",
+                    "cost": {"resource": "light", "amount": 1},
+                    "effect": {
+                        "operation": "move", "target": "ally",
+                        "amount": 1, "parameters": {},
+                    },
+                }],
+            }}},
+            "world": {"climates": {"fog": {"label": "Fog", "severity": 1}}},
+            "procedures": {
+                "version": 1,
+                "revision": "compare",
+                "resources": [{
+                    "id": "light", "label": "Light", "min": 0, "max": 6,
+                    "initial": 1, "owner": "personal",
+                }],
+                "procedures": [{
+                    "id": "search", "label": "Search", "player_action": True,
+                    "steps": [{"op": "adjust", "resource": "light", "amount": {"lit": -1}}],
+                }],
+            },
+            "layout": {
+                "player": {"play": ["actions"]},
+                "gm": {"scene": ["actions"]},
+            },
+        }
+        bundle = core_bridge.compile_bundle(source)
+        host = compile_profile(source)
+        self.assertTrue(bundle["ok"], bundle.get("diagnostics"))
+        self.assertTrue(host["ok"], host.get("diagnostics"))
+        fields = {
+            (row["owner"], row["id"]): row["initial"]["number"]
+            for row in bundle["draft"]["rules"]["fields"]
+        }
+        resources = {
+            row["id"]: row["initial"]
+            for row in host["plan"]["document"]["resources"]
+        }
+        self.assertEqual(fields[("ada", "nerve")], resources["ada.nerve"])
+        self.assertEqual(fields[("lamp", "light")], resources["lamp.light"])
+        self.assertEqual(fields[("fog", "severity")], resources["fog.severity"])
+        self.assertEqual(resources["ada.nerve"], 2)
+        self.assertEqual(resources["lamp.light"], 2)
+        self.assertEqual(resources["fog.severity"], 1)
+        report = sorted(row["id"] for row in bundle["actions"])
+        self.assertEqual(report, ["lamp-shine", "search"])
+        self.assertEqual(sorted(host["binding"]["player"]["actions"]), report)
+        self.assertEqual(host["binding"]["gm"]["actions"], [])
+        self.assertNotIn("table.seat.gm", bundle["report"]["actions"])
+        imported = core_bridge.import_checks(source)
+        imported_seats = [
+            row["seat"] for row in imported["draft"]["rules"]["actions"]
+        ]
+        self.assertIn("actor.seat.player", imported_seats)
+        self.assertNotIn("table.seat.player", imported_seats)
+
+        engine = self._open(source["procedures"], "compare")
+        systems.save_profile({
+            "id": "authority", "name": "Lamp", "family": "blank",
+            "procedures": source["procedures"], "procedures_intent": "replace",
+            "layout": source["layout"],
+        })
+        engine.campaign.entities["gm"] = Entity(id="gm", kind="gm", name="Guide", data={})
+        with core_bridge.python_gameplay_disabled():
+            player = [
+                row["id"] for row in panel(engine, engine.campaign.entities["pc"])["actions"]
+            ]
+            guide = [
+                row["id"] for row in panel(engine, engine.campaign.entities["gm"])["actions"]
+            ]
+            self.assertIn("search", player)
+            self.assertIn("end-turn", player)
+            self.assertNotIn("search", guide)
+            self.assertEqual(guide, ["end-turn"])
+            before = _resource(engine, "light")
+            with self.assertRaises(EngineError) as refused:
+                execute_action(
+                    {"type": "kernel_action", "actor": "gm", "action": "search"}, engine,
+                )
+            self.assertIn("Unknown action", str(refused.exception))
+            self.assertEqual(_resource(engine, "light"), before)
 
 
 def _resource(engine, rid):

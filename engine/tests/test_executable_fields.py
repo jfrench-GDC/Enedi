@@ -101,7 +101,7 @@ class TestExecutableFields(unittest.TestCase):
             }}},
         })
         self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
-        return run(compiled["plan"]["document"], "cards-gift-send")
+        return run(compiled["plan"]["document"], "gift-send")
 
     def _item_cost(self):
         paid = self._play(1, 1)
@@ -170,9 +170,9 @@ class TestExecutableFields(unittest.TestCase):
     def _card(self):
         small = self._play(1, 1)
         large = self._play(1, 3)
-        self.assertEqual(_value(small, "cards-gift-send-mark"), 1)
-        self.assertEqual(_value(large, "cards-gift-send-mark"), 3)
-        return _value(small, "cards-gift-send-mark"), _value(large, "cards-gift-send-mark")
+        self.assertEqual(_value(small, "gift-send-mark"), 1)
+        self.assertEqual(_value(large, "gift-send-mark"), 3)
+        return _value(small, "gift-send-mark"), _value(large, "gift-send-mark")
 
     def _visibility(self):
         def played(visibility):

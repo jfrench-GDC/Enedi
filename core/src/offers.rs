@@ -33,6 +33,10 @@ pub fn action_blocked(view: &Value, action_id: &str) -> Result<String, String> {
     if row.get("player_action") != Some(&Value::Bool(true)) {
         return Ok("Unknown action".into());
     }
+    // The editor report publishes player procedures on player faces only.
+    if view.get("kind").and_then(Value::as_str) == Some("gm") {
+        return Ok("Unknown action".into());
+    }
     if layout_hides_actions(view) {
         return Ok(SHELVED_ACTIONS.into());
     }
@@ -151,7 +155,8 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if !layout_hides_actions(view) {
+    let gm = view.get("kind").and_then(Value::as_str) == Some("gm");
+    if !gm && !layout_hides_actions(view) {
         for row in procedures
             .iter()
             .filter(|row| row.get("player_action") == Some(&json!(true)))

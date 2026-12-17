@@ -936,6 +936,17 @@ def _overlay_rows(base: list, incoming: list) -> list:
     return rows
 
 
+def _unique_procedure(procedures, base: str) -> str:
+    """The editor's play id, with a numeric suffix when that id is already taken."""
+    taken = {str(row.get("id")) for row in procedures if isinstance(row, dict) and row.get("id")}
+    if base not in taken:
+        return base
+    number = 2
+    while f"{base}-{number}" in taken:
+        number += 1
+    return f"{base}-{number}"
+
+
 def _slug(text: str) -> str:
     chars = []
     for ch in str(text).strip().lower():
@@ -961,7 +972,6 @@ def _lower_plays(procedures, resources, templates) -> None:
     for row in templates:
         if not isinstance(row, dict):
             continue
-        kind = str(row.get("kind") or "item")
         ident = str(row.get("id") or "item")
         for ability in row.get("abilities") or []:
             if not isinstance(ability, dict):
@@ -978,7 +988,10 @@ def _lower_plays(procedures, resources, templates) -> None:
             ):
                 continue
             _ensure_resource(resources, resource, 0, 0, max(99, amount), "shared")
-            proc_id = _slug(f"{kind}-{ident}-{ability.get('id') or ability.get('name') or 'play'}")
+            # The same id compile_bundle publishes: the item, then the play name.
+            proc_id = _unique_procedure(
+                procedures, _slug(f"{ident}-{ability.get('id') or ability.get('name') or 'play'}"),
+            )
             pool = f"{proc_id}-mark"
             _ensure_resource(resources, pool, 0, min(0, delta), max(99, delta), "shared")
             procedures.append({
@@ -1219,8 +1232,14 @@ def project_seats(compiled: dict) -> dict:
                     "zone": str(zone),
                     "binds": _component_binds(ident, public, procedures),
                 })
+        # The editor report does not give player procedures to the GM face.
+        offered = [] if str(face) == "gm" else list(public)
+        if str(face) == "gm":
+            for component in components:
+                if component["id"] in ("actions", "authored_actions"):
+                    component["binds"] = []
         faces[str(face)] = {
-            "actions": list(public),
+            "actions": offered,
             "components": components,
             "fallback": _fallback(components, prompts),
         }
