@@ -1,15 +1,16 @@
-"""Read a release artefact for a required bundled interpreter or Python fallback.
+"""Read a release artefact for a runtime the Rust distribution must not require.
 
 The check only reads an existing application directory or a runtime listing.
-It does not build an application, mount a disk image, sign, or notarize.
-An empty result means this listing is absent. It does not mean the Rust
-distribution is complete.
+It does not build an application, launch it, mount a disk image, sign, or notarize.
+An empty result means this read found none of the dependencies it knows how to name.
+It does not mean the Rust distribution is complete.
 """
 
 from __future__ import annotations
 
 import json
 import plistlib
+import re
 import sys
 from pathlib import Path
 
@@ -17,17 +18,44 @@ ROOT = Path(__file__).resolve().parents[2]
 
 _BUNDLED = "bundled interpreter"
 _FALLBACK = "python fallback"
+_SCRIPT = "script"
+_BRIDGE = "bridge"
+_HIDDEN = "hidden fallback"
+_NODE = "node runtime"
 _ROLES = {
     "bundled interpreter": _BUNDLED,
     "python fallback": _FALLBACK,
+    "script": _SCRIPT,
+    "bridge": _BRIDGE,
+    "python bridge": _BRIDGE,
+    "hidden fallback": _HIDDEN,
+    "node runtime": _NODE,
+    "node": _NODE,
 }
 
 # Interpreter executables the macOS packager extracts under Contents/Resources/python.
+# python3 is often a symlink; python3.13 is the binary that link points at.
 _INTERPRETERS = (
     "Contents/Resources/python/bin/python3",
     "Contents/Resources/python/bin/python",
     "Contents/Resources/python/python.exe",
     "Contents/Resources/python/python3.exe",
+)
+_VERSIONED = re.compile(r"^python3\.\d+$")
+_VERSIONED_EXE = re.compile(r"^python3\.\d+\.exe$")
+_PYTHON_TREE = "Contents/Resources/python/"
+
+# Machine interpreters Studio searches when the bundle does not use its own.
+# These are the absolute paths in studio/src/hold.rs python_candidates.
+_MACHINE_PYTHONS = (
+    "/opt/homebrew/bin/python3",
+    "/usr/local/bin/python3",
+    "/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
+)
+_NODE_BINARIES = (
+    "Contents/Resources/node/bin/node",
+    "Contents/Resources/node/bin/node.exe",
+    "Contents/Resources/node/node.exe",
 )
 
 _DISK_IMAGE = "this check does not mount or notarize a disk image"
@@ -103,11 +131,113 @@ def _from_plist(path: Path) -> list[str]:
     return _from_mapping(data, path.name)
 
 
-def _app(app: Path) -> list[str]:
+def _versioned_interpreter(name: str) -> bool:
+    return _VERSIONED.match(name) is not None or _VERSIONED_EXE.match(name) is not None
+
+
+def _interpreter_files(app: Path) -> list[str]:
     found: list[str] = []
+    seen: set[str] = set()
     for relative in _INTERPRETERS:
         if (app / relative).is_file():
             found.append(_hit(_BUNDLED, relative))
+            seen.add(relative)
+    python_root = app / "Contents" / "Resources" / "python"
+    if not python_root.is_dir():
+        return found
+    names: list[Path] = []
+    bindir = python_root / "bin"
+    if bindir.is_dir():
+        names.extend(sorted(path for path in bindir.iterdir() if path.is_file()))
+    names.extend(sorted(path for path in python_root.glob("python3.*.exe") if path.is_file()))
+    for path in names:
+        if not _versioned_interpreter(path.name):
+            continue
+        relative = path.relative_to(app).as_posix()
+        if relative in seen:
+            continue
+        found.append(_hit(_BUNDLED, relative))
+        seen.add(relative)
+    if not seen:
+        found.append(_hit(_BUNDLED, "Contents/Resources/python"))
+    return found
+
+
+def _bridge_name(name: str) -> bool:
+    if name == "core_bridge.py":
+        return True
+    return name.startswith("enedi_core") and name.endswith((".so", ".pyd"))
+
+
+def _shebang_script(path: Path) -> bool:
+    if path.suffix not in {".sh", ".command"} and path.parent.name != "MacOS":
+        return False
+    try:
+        head = path.read_bytes()[:256]
+    except OSError:
+        return False
+    if not head.startswith(b"#!"):
+        return False
+    line = head.split(b"\n", 1)[0].decode("utf-8", "replace").lower()
+    return "python" in line or "node" in line
+
+
+def _scripts_and_bridges(app: Path) -> list[str]:
+    contents = app / "Contents"
+    if not contents.is_dir():
+        return []
+    scripts: list[str] = []
+    bridges: list[str] = []
+    for path in sorted(contents.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(app).as_posix()
+        in_python = relative.startswith(_PYTHON_TREE)
+        if _bridge_name(path.name):
+            bridges.append(_hit(_BRIDGE, relative))
+            continue
+        if in_python:
+            continue
+        if path.suffix == ".py" or _shebang_script(path):
+            scripts.append(_hit(_SCRIPT, relative))
+    return scripts + bridges
+
+
+def _node_binaries(app: Path) -> list[str]:
+    found: list[str] = []
+    for relative in _NODE_BINARIES:
+        if (app / relative).is_file():
+            found.append(_hit(_NODE, relative))
+    return found
+
+
+def _hidden_fallbacks(app: Path) -> list[str]:
+    macos = app / "Contents" / "MacOS"
+    if not macos.is_dir():
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+    for path in sorted(macos.iterdir()):
+        if not path.is_file():
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        where = path.relative_to(app).as_posix()
+        for needle in _MACHINE_PYTHONS:
+            if needle in seen or needle.encode() not in data:
+                continue
+            found.append(_hit(_HIDDEN, f"{where}: {needle}"))
+            seen.add(needle)
+    return found
+
+
+def _app(app: Path) -> list[str]:
+    found = _interpreter_files(app)
+    found.extend(_scripts_and_bridges(app))
+    found.extend(_node_binaries(app))
+    found.extend(_hidden_fallbacks(app))
     resources = app / "Contents" / "Resources"
     listing = resources / "runtime.json"
     if listing.is_file():
@@ -122,9 +252,10 @@ def _app(app: Path) -> list[str]:
 
 
 def check(path: Path) -> list[str]:
-    """Problems that mean a bundled interpreter or Python fallback is required.
+    """Problems that mean a release still depends on a runtime this read can name.
 
-    A disk image is refused unread. A missing path is not a pass.
+    A disk image is refused unread. A missing path is not a pass. The process
+    is not launched.
     """
     if path.suffix.lower() == ".dmg":
         return [_DISK_IMAGE]
@@ -160,7 +291,8 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(found))
         return 1
     print(
-        "this artefact does not list a bundled interpreter or a Python fallback as required"
+        "this artefact does not list a bundled interpreter, a Python fallback, "
+        "a script, a bridge, a hidden fallback, or a Node runtime as required"
     )
     return 0
 

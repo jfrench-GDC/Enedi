@@ -1,7 +1,7 @@
-"""A release artefact must not require a bundled interpreter or a Python fallback.
+"""A release artefact must not require a bundled interpreter, script, bridge, or hidden fallback.
 
-This locks the local read of an existing artefact. It does not build, sign,
-or notarize, and it does not close M8.
+This locks the local read of an existing artefact. It does not build, launch,
+sign, or notarize, and it does not close M8.
 """
 
 import io
@@ -101,6 +101,141 @@ class ReleaseRuntimeListing(unittest.TestCase):
         self.assertEqual(found, ["this check does not mount or notarize a disk image"])
         self.assertEqual(folder, ["this check does not mount or notarize a disk image"])
         self.assertEqual(untouched, b"not a real disk image")
+
+    def test_a_script_outside_the_bundled_python_tree_is_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = _app(Path(tmp))
+            script = app / "Contents" / "Resources" / "engine" / "dmcore" / "engine.py"
+            script.parent.mkdir(parents=True)
+            script.write_text("print('play')\n")
+            found = check(app)
+        self.assertEqual(
+            found,
+            ["script is required: Contents/Resources/engine/dmcore/engine.py"],
+        )
+
+    def test_a_shell_script_that_invokes_python_is_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = _app(Path(tmp))
+            script = app / "Contents" / "Resources" / "engine" / "start.sh"
+            script.parent.mkdir(parents=True)
+            script.write_text("#!/usr/bin/env python3\n")
+            found = check(app)
+        self.assertEqual(found, ["script is required: Contents/Resources/engine/start.sh"])
+
+    def test_a_versioned_interpreter_binary_is_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = _app(Path(tmp))
+            binary = app / "Contents" / "Resources" / "python" / "bin" / "python3.13"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"")
+            found = check(app)
+        self.assertEqual(
+            found,
+            ["bundled interpreter is required: Contents/Resources/python/bin/python3.13"],
+        )
+
+    def test_a_python_tree_without_the_named_binary_is_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = _app(Path(tmp))
+            module = app / "Contents" / "Resources" / "python" / "lib" / "encodings" / "utf_8.py"
+            module.parent.mkdir(parents=True)
+            module.write_text("pass\n")
+            found = check(app)
+        self.assertEqual(found, ["bundled interpreter is required: Contents/Resources/python"])
+
+    def test_a_pyo3_bridge_is_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = _app(Path(tmp))
+            binary = app / "Contents" / "Resources" / "python" / "bin" / "python3"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"")
+            bridge = (
+                app
+                / "Contents"
+                / "Resources"
+                / "python"
+                / "lib"
+                / "python3.13"
+                / "site-packages"
+                / "enedi_core.abi3.so"
+            )
+            bridge.parent.mkdir(parents=True)
+            bridge.write_bytes(b"")
+            found = check(app)
+        self.assertEqual(
+            found,
+            [
+                "bundled interpreter is required: Contents/Resources/python/bin/python3",
+                "bridge is required: Contents/Resources/python/lib/python3.13/site-packages/enedi_core.abi3.so",
+            ],
+        )
+
+    def test_a_launch_file_that_names_a_machine_python_is_a_hidden_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = _app(Path(tmp))
+            launch = app / "Contents" / "MacOS" / "Enedi"
+            body = b"prefix /opt/homebrew/bin/python3 middle /usr/local/bin/python3 suffix"
+            launch.write_bytes(body)
+            found = check(app)
+            untouched = launch.read_bytes()
+        self.assertEqual(
+            found,
+            [
+                "hidden fallback is required: Contents/MacOS/Enedi: /opt/homebrew/bin/python3",
+                "hidden fallback is required: Contents/MacOS/Enedi: /usr/local/bin/python3",
+            ],
+        )
+        self.assertEqual(untouched, body)
+
+    def test_a_bundled_node_runtime_is_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = _app(Path(tmp))
+            binary = app / "Contents" / "Resources" / "node" / "bin" / "node"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"")
+            found = check(app)
+        self.assertEqual(found, ["node runtime is required: Contents/Resources/node/bin/node"])
+
+    def test_a_listing_can_require_a_script_a_bridge_a_hidden_fallback_or_node(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            listing = Path(tmp) / "runtime.json"
+            listing.write_text(
+                json.dumps(
+                    {
+                        "script": "required",
+                        "bridge": "required",
+                        "hidden_fallback": "required",
+                        "node_runtime": "required",
+                    }
+                )
+            )
+            found = check(listing)
+        self.assertEqual(
+            found,
+            [
+                "script is required: runtime.json",
+                "bridge is required: runtime.json",
+                "hidden fallback is required: runtime.json",
+                "node runtime is required: runtime.json",
+            ],
+        )
+
+    def test_an_optional_script_bridge_or_node_runtime_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            listing = Path(tmp) / "runtime.json"
+            listing.write_text(
+                json.dumps(
+                    {
+                        "script": "optional",
+                        "bridge": False,
+                        "hidden_fallback": "false",
+                        "node_runtime": "no",
+                    }
+                )
+            )
+            found = check(listing)
+        self.assertEqual(found, [])
 
     def test_the_command_fails_for_a_required_fallback_and_passes_when_neither_is_required(self):
         with tempfile.TemporaryDirectory() as tmp:
