@@ -458,3 +458,93 @@ def test_a_feature_without_a_name_or_a_duplicate_id_is_not_imported():
     assert "document" not in refused_aside
     assert refused_aside["diagnostics"][0]["code"] == "UNSUPPORTED_FIELD"
     assert refused_aside["diagnostics"][0]["path"] == "/locations/0/features/0/aside"
+
+
+def with_maren(source):
+    document = json.loads(json.dumps(source))
+    document["npcs"] = [
+        {
+            "id": "maren",
+            "name": "Old Maren",
+            "template_id": "maren",
+            "personality": "wary, grieving, keeps the old rites",
+            "motivations": "wants the fires rekindled",
+            "knowledge": ["the hearth-fires are the heart of the village"],
+            "relationships": ["keeps the hearth-rites"],
+            "location": "square",
+            "portrait": "maren.jpg",
+        }
+    ]
+    return document
+
+
+def test_scenario_people_round_trip_without_filling_a_kit_row():
+    imported = scenario_report(json.dumps(with_maren(corridor())))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    assert len(document["npcs"]) == 1
+    maren = document["npcs"][0]
+    assert maren["id"] == "maren"
+    assert maren["name"] == "Old Maren"
+    assert maren["template_id"] == "maren"
+    assert maren["personality"] == "wary, grieving, keeps the old rites"
+    assert maren["knowledge"] == ["the hearth-fires are the heart of the village"]
+    assert maren["relationships"] == ["keeps the hearth-rites"]
+    assert maren["location"] == "square"
+    assert maren["portrait"] == "maren.jpg"
+    assert "hp" not in maren
+    assert len(document["locations"]) == 2
+    assert document["designer"] == "Mira Holt"
+    assert "party" not in document
+
+    only_template = corridor()
+    only_template["npcs"] = [
+        {"id": "maren", "name": "Old Maren", "template_id": "maren"}
+    ]
+    kept = scenario_report(json.dumps(only_template))
+    assert kept["ok"] is True, kept
+    person = kept["document"]["npcs"][0]
+    assert person["template_id"] == "maren"
+    assert "personality" not in person
+    assert "motivations" not in person
+    assert len(kept["document"]["npcs"]) == 1
+
+    exported = json.loads(enedi_core.export_scenario(json.dumps(document), "json"))
+    assert exported["ok"] is True, exported
+    assert scenario_report(exported["body"])["document"] == document
+    compiled = compile_authoring(document)
+    assert compiled["plan"] is None
+
+
+def test_a_person_without_a_name_or_an_unknown_place_is_not_imported():
+    missing_name = with_maren(corridor())
+    del missing_name["npcs"][0]["name"]
+    refused_name = scenario_report(json.dumps(missing_name))
+    assert refused_name["ok"] is False
+    assert "document" not in refused_name
+    assert refused_name["diagnostics"][0]["path"] == "/npcs/0/name"
+    assert refused_name["diagnostics"][0]["code"] == "MISSING_FIELD"
+
+    unknown_place = with_maren(corridor())
+    unknown_place["npcs"][0]["location"] = "hollow"
+    refused_place = scenario_report(json.dumps(unknown_place))
+    assert refused_place["ok"] is False
+    assert "document" not in refused_place
+    assert refused_place["diagnostics"][0]["code"] == "UNKNOWN_REFERENCE"
+    assert refused_place["diagnostics"][0]["path"] == "/npcs/0/location"
+
+    portrait = with_maren(corridor())
+    portrait["npcs"][0]["portrait"] = "../maren.jpg"
+    refused_portrait = scenario_report(json.dumps(portrait))
+    assert refused_portrait["ok"] is False
+    assert "document" not in refused_portrait
+    assert refused_portrait["diagnostics"][0]["code"] == "UNSAFE_ASSET"
+    assert refused_portrait["diagnostics"][0]["path"] == "/npcs/0/portrait"
+
+    duplicate = with_maren(corridor())
+    duplicate["npcs"].append({"id": "maren", "name": "Maren Again"})
+    refused_duplicate = scenario_report(json.dumps(duplicate))
+    assert refused_duplicate["ok"] is False
+    assert "document" not in refused_duplicate
+    assert refused_duplicate["diagnostics"][0]["code"] == "DUPLICATE_PERSON"
+    assert refused_duplicate["diagnostics"][0]["path"] == "/npcs/1/id"

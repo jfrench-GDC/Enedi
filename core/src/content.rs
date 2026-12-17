@@ -10,10 +10,12 @@
 //!
 //! A scenario file is a separate document. This reader keeps the id, title,
 //! ruleset, credits, and places that file already names, including a feature's
-//! id, name, and the text or words written on it. A missing start, an exit to
-//! a place the file does not name, a place nothing can reach, or a feature
-//! without the name the file already gives is refused, and nothing is
-//! imported. It does not fill a title, a ruleset, a kit row, or a character. PDF extraction and pack conversion stay outside
+//! id, name, and the text or words written on it, and the people that file
+//! already names. A template id stays a reference. A missing start, an exit or
+//! a person at a place the file does not name, a place nothing can reach, or a
+//! feature or person without the name the file already gives is refused, and
+//! nothing is imported. It does not fill a title, a ruleset, a kit row, or a
+//! character. PDF extraction and pack conversion stay outside
 //! this reader: they would write a scenario the file did not already contain.
 
 use crate::compiler::Diagnostic;
@@ -683,6 +685,18 @@ const SCENARIO_FIELDS: &[&str] = &[
     "developer",
     "built_in",
     "locations",
+    "npcs",
+];
+const PERSON_FIELDS: &[&str] = &[
+    "id",
+    "name",
+    "template_id",
+    "personality",
+    "motivations",
+    "knowledge",
+    "relationships",
+    "location",
+    "portrait",
 ];
 const PLACE_FIELDS: &[&str] = &["id", "name", "description", "exits", "features"];
 const FEATURE_FIELDS: &[&str] = &["id", "name", "text", "description", "words"];
@@ -725,6 +739,27 @@ struct ScenarioPlace {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+struct ScenarioPerson {
+    id: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    template_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    personality: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    motivations: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    knowledge: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    relationships: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    location: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    portrait: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 struct SavedScenario {
     id: String,
     title: String,
@@ -749,6 +784,8 @@ struct SavedScenario {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     ending_location: String,
     locations: Vec<ScenarioPlace>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    npcs: Vec<ScenarioPerson>,
 }
 
 /// Read a YAML or JSON scenario and keep the places it already names.
@@ -880,7 +917,10 @@ fn scenario_shape(value: &mut Value) -> Option<Diagnostic> {
     if let Some(problem) = optional_bool(object, "built_in") {
         return Some(problem);
     }
-    place_list(object)
+    if let Some(problem) = place_list(object) {
+        return Some(problem);
+    }
+    person_list(object)
 }
 
 fn place_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
@@ -1096,6 +1136,128 @@ fn word_list(feature: &mut Map<String, Value>, path: &str) -> Option<Diagnostic>
     None
 }
 
+fn person_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
+    drop_if_null(object, "npcs");
+    let npcs = object.get_mut("npcs")?;
+    let Some(rows) = npcs.as_array_mut() else {
+        return Some(diagnostic(
+            "/npcs",
+            "INVALID_PERSON",
+            "npcs must be a list of people. This file was not imported.",
+        ));
+    };
+    let mut seen = BTreeSet::new();
+    for (index, row) in rows.iter_mut().enumerate() {
+        let path = format!("/npcs/{index}");
+        let Some(person) = row.as_object_mut() else {
+            return Some(diagnostic(
+                &path,
+                "INVALID_PERSON",
+                "each person needs an id and a name. This file was not imported.",
+            ));
+        };
+        if let Some(problem) = unsupported_key(person, PERSON_FIELDS, &path) {
+            return Some(problem);
+        }
+        for key in [
+            "id",
+            "name",
+            "template_id",
+            "personality",
+            "motivations",
+            "location",
+            "portrait",
+        ] {
+            trim_string(person, key);
+            drop_if_null(person, key);
+        }
+        if let Some(problem) = required_text(
+            person,
+            "id",
+            "each person needs an id. This file was not imported.",
+        ) {
+            return Some(at_path(&path, problem));
+        }
+        if let Some(problem) = required_text(
+            person,
+            "name",
+            "each person needs the name this file already gives. This file was not imported.",
+        ) {
+            return Some(at_path(&path, problem));
+        }
+        for key in [
+            "template_id",
+            "personality",
+            "motivations",
+            "location",
+            "portrait",
+        ] {
+            if let Some(problem) = optional_text(person, key, &path) {
+                return Some(problem);
+            }
+            drop_if_blank(person, key);
+        }
+        let id = person.get("id").and_then(Value::as_str).unwrap_or("");
+        if !seen.insert(id.to_string()) {
+            return Some(diagnostic(
+                &format!("{path}/id"),
+                "DUPLICATE_PERSON",
+                format!(
+                    "duplicate person id \"{id}\". Keep the id this document already uses. This file was not imported."
+                ),
+            ));
+        }
+        if let Some(portrait) = person.get("portrait").and_then(Value::as_str) {
+            if let Some(problem) = asset_ref("image", portrait, &format!("{path}/portrait")) {
+                return Some(problem);
+            }
+        }
+        for key in ["knowledge", "relationships"] {
+            if let Some(problem) = prose_lines(person, key, &path) {
+                return Some(problem);
+            }
+        }
+    }
+    None
+}
+
+fn prose_lines(object: &mut Map<String, Value>, key: &str, path: &str) -> Option<Diagnostic> {
+    drop_if_null(object, key);
+    let lines = object.get_mut(key)?;
+    let Some(rows) = lines.as_array_mut() else {
+        return Some(diagnostic(
+            &format!("{path}/{key}"),
+            "INVALID_PERSON",
+            format!("{key} must be a list of the lines this file already gives. This file was not imported."),
+        ));
+    };
+    for (index, line) in rows.iter_mut().enumerate() {
+        let trimmed = match line.as_str() {
+            Some(text) => text.trim().to_string(),
+            None => {
+                return Some(diagnostic(
+                    &format!("{path}/{key}/{index}"),
+                    "INVALID_PERSON",
+                    format!(
+                        "each {key} line must be text this file already gives. This file was not imported."
+                    ),
+                ))
+            }
+        };
+        if trimmed.is_empty() {
+            return Some(diagnostic(
+                &format!("{path}/{key}/{index}"),
+                "INVALID_PERSON",
+                format!(
+                    "each {key} line must be text this file already gives. This file was not imported."
+                ),
+            ));
+        }
+        *line = json!(trimmed);
+    }
+    None
+}
+
 fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
     let mut problems = Vec::new();
     let ids: BTreeSet<&str> = document
@@ -1134,6 +1296,18 @@ fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
                     ),
                 ));
             }
+        }
+    }
+    for (index, person) in document.npcs.iter().enumerate() {
+        if !person.location.is_empty() && !ids.contains(person.location.as_str()) {
+            problems.push(diagnostic(
+                &format!("/npcs/{index}/location"),
+                "UNKNOWN_REFERENCE",
+                format!(
+                    "location \"{}\" is not a place in this file. Point it at one this document already names. This file was not imported.",
+                    person.location
+                ),
+            ));
         }
     }
     if !problems.is_empty() {
@@ -1835,5 +2009,111 @@ mod tests {
             refused_aside["diagnostics"][0]["path"],
             "/locations/0/features/0/aside"
         );
+    }
+
+    fn with_maren(mut source: Value) -> Value {
+        source["npcs"] = json!([{
+            "id": "maren",
+            "name": "Old Maren",
+            "template_id": "maren",
+            "personality": "wary, grieving, keeps the old rites",
+            "motivations": "wants the fires rekindled",
+            "knowledge": ["the hearth-fires are the heart of the village"],
+            "relationships": ["keeps the hearth-rites"],
+            "location": "square",
+            "portrait": "maren.jpg"
+        }]);
+        source
+    }
+
+    #[test]
+    fn scenario_people_round_trip_without_filling_a_kit_row() {
+        let imported = parsed(&import_scenario(&with_maren(corridor()).to_string()));
+        assert_eq!(imported["ok"], true, "{imported}");
+        let document = &imported["document"];
+        assert_eq!(document["npcs"].as_array().unwrap().len(), 1);
+        let maren = &document["npcs"][0];
+        assert_eq!(maren["id"], "maren");
+        assert_eq!(maren["name"], "Old Maren");
+        assert_eq!(maren["template_id"], "maren");
+        assert_eq!(maren["personality"], "wary, grieving, keeps the old rites");
+        assert_eq!(
+            maren["knowledge"],
+            json!(["the hearth-fires are the heart of the village"])
+        );
+        assert_eq!(maren["relationships"], json!(["keeps the hearth-rites"]));
+        assert_eq!(maren["location"], "square");
+        assert_eq!(maren["portrait"], "maren.jpg");
+        assert!(maren.get("hp").is_none());
+        assert_eq!(document["locations"].as_array().unwrap().len(), 2);
+        assert_eq!(document["designer"], "Mira Holt");
+        assert!(document.get("party").is_none());
+
+        let bare = corridor();
+        let mut only_template = bare.clone();
+        only_template["npcs"] =
+            json!([{"id": "maren", "name": "Old Maren", "template_id": "maren"}]);
+        let kept = parsed(&import_scenario(&only_template.to_string()));
+        assert_eq!(kept["ok"], true, "{kept}");
+        let person = &kept["document"]["npcs"][0];
+        assert_eq!(person["template_id"], "maren");
+        assert!(person.get("personality").is_none());
+        assert!(person.get("motivations").is_none());
+        assert_eq!(kept["document"]["npcs"].as_array().unwrap().len(), 1);
+
+        let exported = parsed(&export_scenario(&document.to_string(), "json"));
+        assert_eq!(
+            parsed(&import_scenario(exported["body"].as_str().unwrap()))["document"],
+            *document
+        );
+        let compiled = parsed(&crate::compile_json(&document.to_string()).unwrap());
+        assert_eq!(compiled["plan"], Value::Null);
+    }
+
+    #[test]
+    fn a_person_without_a_name_or_an_unknown_place_is_not_imported() {
+        let mut missing_name = with_maren(corridor());
+        missing_name["npcs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("name");
+        let refused_name = parsed(&import_scenario(&missing_name.to_string()));
+        assert_eq!(refused_name["ok"], json!(false));
+        assert!(refused_name.get("document").is_none());
+        assert_eq!(refused_name["diagnostics"][0]["path"], "/npcs/0/name");
+        assert_eq!(refused_name["diagnostics"][0]["code"], "MISSING_FIELD");
+
+        let mut unknown_place = with_maren(corridor());
+        unknown_place["npcs"][0]["location"] = json!("hollow");
+        let refused_place = parsed(&import_scenario(&unknown_place.to_string()));
+        assert_eq!(refused_place["ok"], json!(false));
+        assert!(refused_place.get("document").is_none());
+        assert_eq!(refused_place["diagnostics"][0]["code"], "UNKNOWN_REFERENCE");
+        assert_eq!(refused_place["diagnostics"][0]["path"], "/npcs/0/location");
+
+        let mut portrait = with_maren(corridor());
+        portrait["npcs"][0]["portrait"] = json!("../maren.jpg");
+        let refused_portrait = parsed(&import_scenario(&portrait.to_string()));
+        assert_eq!(refused_portrait["ok"], json!(false));
+        assert!(refused_portrait.get("document").is_none());
+        assert_eq!(refused_portrait["diagnostics"][0]["code"], "UNSAFE_ASSET");
+        assert_eq!(
+            refused_portrait["diagnostics"][0]["path"],
+            "/npcs/0/portrait"
+        );
+
+        let mut duplicate = with_maren(corridor());
+        duplicate["npcs"].as_array_mut().unwrap().push(json!({
+            "id": "maren",
+            "name": "Maren Again"
+        }));
+        let refused_duplicate = parsed(&import_scenario(&duplicate.to_string()));
+        assert_eq!(refused_duplicate["ok"], json!(false));
+        assert!(refused_duplicate.get("document").is_none());
+        assert_eq!(
+            refused_duplicate["diagnostics"][0]["code"],
+            "DUPLICATE_PERSON"
+        );
+        assert_eq!(refused_duplicate["diagnostics"][0]["path"], "/npcs/1/id");
     }
 }
