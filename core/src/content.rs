@@ -15,8 +15,9 @@
 //! a person at a place the file does not name, a place nothing can reach, or a
 //! feature or person without the name the file already gives is refused, and
 //! nothing is imported. It does not fill a title, a ruleset, a kit row, or a
-//! character. PDF extraction and pack conversion stay outside
-//! this reader: they would write a scenario the file did not already contain.
+//! character. A fact keeps the text and the people the file already names.
+//! PDF extraction and pack conversion stay outside this reader: they would
+//! write a scenario the file did not already contain.
 
 use crate::compiler::Diagnostic;
 use crate::model::{Presentation, Rules, Version, AUTHORING_FORMAT};
@@ -686,7 +687,10 @@ const SCENARIO_FIELDS: &[&str] = &[
     "built_in",
     "locations",
     "npcs",
+    "facts",
 ];
+const FACT_FIELDS: &[&str] = &["id", "text", "kind", "known_by"];
+const FACT_KINDS: &[&str] = &["world", "gm_secret"];
 const PERSON_FIELDS: &[&str] = &[
     "id",
     "name",
@@ -786,6 +790,26 @@ struct SavedScenario {
     locations: Vec<ScenarioPlace>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     npcs: Vec<ScenarioPerson>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    facts: Vec<ScenarioFact>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum FactKind {
+    World,
+    GmSecret,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct ScenarioFact {
+    id: String,
+    text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<FactKind>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    known_by: Vec<String>,
 }
 
 /// Read a YAML or JSON scenario and keep the places it already names.
@@ -920,7 +944,10 @@ fn scenario_shape(value: &mut Value) -> Option<Diagnostic> {
     if let Some(problem) = place_list(object) {
         return Some(problem);
     }
-    person_list(object)
+    if let Some(problem) = person_list(object) {
+        return Some(problem);
+    }
+    fact_list(object)
 }
 
 fn place_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
@@ -1213,7 +1240,7 @@ fn person_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
             }
         }
         for key in ["knowledge", "relationships"] {
-            if let Some(problem) = prose_lines(person, key, &path) {
+            if let Some(problem) = prose_lines(person, key, &path, "INVALID_PERSON") {
                 return Some(problem);
             }
         }
@@ -1221,14 +1248,21 @@ fn person_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
     None
 }
 
-fn prose_lines(object: &mut Map<String, Value>, key: &str, path: &str) -> Option<Diagnostic> {
+fn prose_lines(
+    object: &mut Map<String, Value>,
+    key: &str,
+    path: &str,
+    code: &'static str,
+) -> Option<Diagnostic> {
     drop_if_null(object, key);
     let lines = object.get_mut(key)?;
     let Some(rows) = lines.as_array_mut() else {
         return Some(diagnostic(
             &format!("{path}/{key}"),
-            "INVALID_PERSON",
-            format!("{key} must be a list of the lines this file already gives. This file was not imported."),
+            code,
+            format!(
+                "{key} must be a list of the lines this file already gives. This file was not imported."
+            ),
         ));
     };
     for (index, line) in rows.iter_mut().enumerate() {
@@ -1237,7 +1271,7 @@ fn prose_lines(object: &mut Map<String, Value>, key: &str, path: &str) -> Option
             None => {
                 return Some(diagnostic(
                     &format!("{path}/{key}/{index}"),
-                    "INVALID_PERSON",
+                    code,
                     format!(
                         "each {key} line must be text this file already gives. This file was not imported."
                     ),
@@ -1247,13 +1281,87 @@ fn prose_lines(object: &mut Map<String, Value>, key: &str, path: &str) -> Option
         if trimmed.is_empty() {
             return Some(diagnostic(
                 &format!("{path}/{key}/{index}"),
-                "INVALID_PERSON",
+                code,
                 format!(
                     "each {key} line must be text this file already gives. This file was not imported."
                 ),
             ));
         }
         *line = json!(trimmed);
+    }
+    None
+}
+
+fn fact_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
+    drop_if_null(object, "facts");
+    let facts = object.get_mut("facts")?;
+    let Some(rows) = facts.as_array_mut() else {
+        return Some(diagnostic(
+            "/facts",
+            "INVALID_FACT",
+            "facts must be a list. This file was not imported.",
+        ));
+    };
+    let mut seen = BTreeSet::new();
+    for (index, row) in rows.iter_mut().enumerate() {
+        let path = format!("/facts/{index}");
+        let Some(fact) = row.as_object_mut() else {
+            return Some(diagnostic(
+                &path,
+                "INVALID_FACT",
+                "each fact needs an id and the text this file already gives. This file was not imported.",
+            ));
+        };
+        if let Some(problem) = unsupported_key(fact, FACT_FIELDS, &path) {
+            return Some(problem);
+        }
+        for key in ["id", "text", "kind"] {
+            trim_string(fact, key);
+            drop_if_null(fact, key);
+        }
+        if let Some(problem) = required_text(
+            fact,
+            "id",
+            "each fact needs an id. This file was not imported.",
+        ) {
+            return Some(at_path(&path, problem));
+        }
+        if let Some(problem) = required_text(
+            fact,
+            "text",
+            "each fact needs the text this file already gives. This file was not imported.",
+        ) {
+            return Some(at_path(&path, problem));
+        }
+        drop_if_blank(fact, "text");
+        if let Some(problem) = optional_text(fact, "kind", &path) {
+            return Some(problem);
+        }
+        drop_if_blank(fact, "kind");
+        match fact.get("kind").and_then(Value::as_str) {
+            None => {}
+            Some(kind) if FACT_KINDS.contains(&kind) => {}
+            Some(_) => {
+                return Some(diagnostic(
+                    &format!("{path}/kind"),
+                    "UNSUPPORTED_FACT",
+                    "unsupported fact kind. Use world or gm_secret. This file was not imported.",
+                ));
+            }
+        }
+        let id = fact.get("id").and_then(Value::as_str).unwrap_or("");
+        if !seen.insert(id.to_string()) {
+            return Some(diagnostic(
+                &format!("{path}/id"),
+                "DUPLICATE_FACT",
+                format!(
+                    "duplicate fact id \"{id}\". Keep the id this document already uses. This file was not imported."
+                ),
+            ));
+        }
+        if let Some(problem) = prose_lines(fact, "known_by", &path, "INVALID_FACT") {
+            return Some(problem);
+        }
     }
     None
 }
@@ -1308,6 +1416,24 @@ fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
                     person.location
                 ),
             ));
+        }
+    }
+    let people: BTreeSet<&str> = document
+        .npcs
+        .iter()
+        .map(|person| person.id.as_str())
+        .collect();
+    for (index, fact) in document.facts.iter().enumerate() {
+        for (who, name) in fact.known_by.iter().enumerate() {
+            if !people.contains(name.as_str()) {
+                problems.push(diagnostic(
+                    &format!("/facts/{index}/known_by/{who}"),
+                    "UNKNOWN_REFERENCE",
+                    format!(
+                        "known_by \"{name}\" is not a person in this file. Point it at one this document already names. This file was not imported."
+                    ),
+                ));
+            }
         }
     }
     if !problems.is_empty() {
@@ -2115,5 +2241,113 @@ mod tests {
             "DUPLICATE_PERSON"
         );
         assert_eq!(refused_duplicate["diagnostics"][0]["path"], "/npcs/1/id");
+    }
+
+    fn with_cold(mut source: Value) -> Value {
+        source["facts"] = json!([
+            {
+                "id": "cold-began",
+                "kind": "world",
+                "text": "The cold began three nights ago.",
+                "known_by": ["maren"]
+            },
+            {
+                "id": "guardian-true",
+                "kind": "gm_secret",
+                "text": "The guardian feeds on the cold."
+            }
+        ]);
+        source
+    }
+
+    #[test]
+    fn scenario_facts_round_trip_the_text_and_who_knows_it() {
+        let imported = parsed(&import_scenario(
+            &with_cold(with_maren(corridor())).to_string(),
+        ));
+        assert_eq!(imported["ok"], true, "{imported}");
+        let document = &imported["document"];
+        assert_eq!(document["facts"].as_array().unwrap().len(), 2);
+        let cold = &document["facts"][0];
+        assert_eq!(cold["id"], "cold-began");
+        assert_eq!(cold["kind"], "world");
+        assert_eq!(cold["text"], "The cold began three nights ago.");
+        assert_eq!(cold["known_by"], json!(["maren"]));
+        let secret = &document["facts"][1];
+        assert_eq!(secret["id"], "guardian-true");
+        assert_eq!(secret["kind"], "gm_secret");
+        assert_eq!(secret["text"], "The guardian feeds on the cold.");
+        assert!(secret.get("known_by").is_none());
+        assert_eq!(document["npcs"][0]["name"], "Old Maren");
+        assert!(document.get("party").is_none());
+
+        let mut unkind = with_maren(corridor());
+        unkind["facts"] = json!([{
+            "id": "cold-began",
+            "text": "The cold began three nights ago."
+        }]);
+        let kept = parsed(&import_scenario(&unkind.to_string()));
+        assert_eq!(kept["ok"], true, "{kept}");
+        assert!(kept["document"]["facts"][0].get("kind").is_none());
+        assert_eq!(kept["document"]["facts"].as_array().unwrap().len(), 1);
+
+        let exported = parsed(&export_scenario(&document.to_string(), "yaml"));
+        assert_eq!(
+            parsed(&import_scenario(exported["body"].as_str().unwrap()))["document"],
+            *document
+        );
+        let compiled = parsed(&crate::compile_json(&document.to_string()).unwrap());
+        assert_eq!(compiled["plan"], Value::Null);
+    }
+
+    #[test]
+    fn a_fact_without_its_text_or_an_unknown_person_is_not_imported() {
+        let mut missing_text = with_cold(with_maren(corridor()));
+        missing_text["facts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("text");
+        let refused_text = parsed(&import_scenario(&missing_text.to_string()));
+        assert_eq!(refused_text["ok"], json!(false));
+        assert!(refused_text.get("document").is_none());
+        assert_eq!(refused_text["diagnostics"][0]["path"], "/facts/0/text");
+        assert_eq!(refused_text["diagnostics"][0]["code"], "MISSING_FIELD");
+        assert!(refused_text["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not imported"));
+
+        let mut unknown_person = with_cold(with_maren(corridor()));
+        unknown_person["facts"][0]["known_by"] = json!(["wren"]);
+        let refused_person = parsed(&import_scenario(&unknown_person.to_string()));
+        assert_eq!(refused_person["ok"], json!(false));
+        assert!(refused_person.get("document").is_none());
+        assert_eq!(
+            refused_person["diagnostics"][0]["code"],
+            "UNKNOWN_REFERENCE"
+        );
+        assert_eq!(
+            refused_person["diagnostics"][0]["path"],
+            "/facts/0/known_by/0"
+        );
+
+        let mut kind = with_cold(with_maren(corridor()));
+        kind["facts"][0]["kind"] = json!("rumour");
+        let refused_kind = parsed(&import_scenario(&kind.to_string()));
+        assert_eq!(refused_kind["ok"], json!(false));
+        assert!(refused_kind.get("document").is_none());
+        assert_eq!(refused_kind["diagnostics"][0]["code"], "UNSUPPORTED_FACT");
+        assert_eq!(refused_kind["diagnostics"][0]["path"], "/facts/0/kind");
+
+        let mut duplicate = with_cold(with_maren(corridor()));
+        duplicate["facts"][1]["id"] = json!("cold-began");
+        let refused_duplicate = parsed(&import_scenario(&duplicate.to_string()));
+        assert_eq!(refused_duplicate["ok"], json!(false));
+        assert!(refused_duplicate.get("document").is_none());
+        assert_eq!(
+            refused_duplicate["diagnostics"][0]["code"],
+            "DUPLICATE_FACT"
+        );
+        assert_eq!(refused_duplicate["diagnostics"][0]["path"], "/facts/1/id");
     }
 }

@@ -548,3 +548,90 @@ def test_a_person_without_a_name_or_an_unknown_place_is_not_imported():
     assert "document" not in refused_duplicate
     assert refused_duplicate["diagnostics"][0]["code"] == "DUPLICATE_PERSON"
     assert refused_duplicate["diagnostics"][0]["path"] == "/npcs/1/id"
+
+
+def with_cold(source):
+    document = json.loads(json.dumps(source))
+    document["facts"] = [
+        {
+            "id": "cold-began",
+            "kind": "world",
+            "text": "The cold began three nights ago.",
+            "known_by": ["maren"],
+        },
+        {
+            "id": "guardian-true",
+            "kind": "gm_secret",
+            "text": "The guardian feeds on the cold.",
+        },
+    ]
+    return document
+
+
+def test_scenario_facts_round_trip_the_text_and_who_knows_it():
+    imported = scenario_report(json.dumps(with_cold(with_maren(corridor()))))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    assert len(document["facts"]) == 2
+    cold = document["facts"][0]
+    assert cold["id"] == "cold-began"
+    assert cold["kind"] == "world"
+    assert cold["text"] == "The cold began three nights ago."
+    assert cold["known_by"] == ["maren"]
+    secret = document["facts"][1]
+    assert secret["id"] == "guardian-true"
+    assert secret["kind"] == "gm_secret"
+    assert secret["text"] == "The guardian feeds on the cold."
+    assert "known_by" not in secret
+    assert document["npcs"][0]["name"] == "Old Maren"
+    assert "party" not in document
+
+    unkind = with_maren(corridor())
+    unkind["facts"] = [
+        {"id": "cold-began", "text": "The cold began three nights ago."}
+    ]
+    kept = scenario_report(json.dumps(unkind))
+    assert kept["ok"] is True, kept
+    assert "kind" not in kept["document"]["facts"][0]
+    assert len(kept["document"]["facts"]) == 1
+
+    exported = json.loads(enedi_core.export_scenario(json.dumps(document), "yaml"))
+    assert exported["ok"] is True, exported
+    assert scenario_report(exported["body"])["document"] == document
+    compiled = compile_authoring(document)
+    assert compiled["plan"] is None
+
+
+def test_a_fact_without_its_text_or_an_unknown_person_is_not_imported():
+    missing_text = with_cold(with_maren(corridor()))
+    del missing_text["facts"][0]["text"]
+    refused_text = scenario_report(json.dumps(missing_text))
+    assert refused_text["ok"] is False
+    assert "document" not in refused_text
+    assert refused_text["diagnostics"][0]["path"] == "/facts/0/text"
+    assert refused_text["diagnostics"][0]["code"] == "MISSING_FIELD"
+    assert "not imported" in refused_text["diagnostics"][0]["message"]
+
+    unknown_person = with_cold(with_maren(corridor()))
+    unknown_person["facts"][0]["known_by"] = ["wren"]
+    refused_person = scenario_report(json.dumps(unknown_person))
+    assert refused_person["ok"] is False
+    assert "document" not in refused_person
+    assert refused_person["diagnostics"][0]["code"] == "UNKNOWN_REFERENCE"
+    assert refused_person["diagnostics"][0]["path"] == "/facts/0/known_by/0"
+
+    kind = with_cold(with_maren(corridor()))
+    kind["facts"][0]["kind"] = "rumour"
+    refused_kind = scenario_report(json.dumps(kind))
+    assert refused_kind["ok"] is False
+    assert "document" not in refused_kind
+    assert refused_kind["diagnostics"][0]["code"] == "UNSUPPORTED_FACT"
+    assert refused_kind["diagnostics"][0]["path"] == "/facts/0/kind"
+
+    duplicate = with_cold(with_maren(corridor()))
+    duplicate["facts"][1]["id"] = "cold-began"
+    refused_duplicate = scenario_report(json.dumps(duplicate))
+    assert refused_duplicate["ok"] is False
+    assert "document" not in refused_duplicate
+    assert refused_duplicate["diagnostics"][0]["code"] == "DUPLICATE_FACT"
+    assert refused_duplicate["diagnostics"][0]["path"] == "/facts/1/id"
