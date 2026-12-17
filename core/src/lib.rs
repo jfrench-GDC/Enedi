@@ -4,6 +4,8 @@ pub mod archive;
 mod catalogues;
 pub mod checks;
 mod compiler;
+#[cfg(any(test, feature = "python"))]
+mod content;
 pub mod document;
 pub mod executor;
 pub mod graph_mirror;
@@ -98,6 +100,14 @@ mod python {
     #[pyfunction]
     fn authoring_schema() -> String {
         schema().to_string()
+    }
+    #[pyfunction]
+    fn import_saved(source: &str) -> String {
+        content::import_saved(source)
+    }
+    #[pyfunction]
+    fn export_saved(document: &str, encoding: &str) -> String {
+        content::export_saved(document, encoding)
     }
     #[pyfunction]
     fn round_trip(source: &str) -> PyResult<String> {
@@ -468,6 +478,8 @@ mod python {
         m.add_function(wrap_pyfunction!(import_checks, m)?)?;
         m.add_function(wrap_pyfunction!(compile_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(authoring_schema, m)?)?;
+        m.add_function(wrap_pyfunction!(import_saved, m)?)?;
+        m.add_function(wrap_pyfunction!(export_saved, m)?)?;
         m.add_function(wrap_pyfunction!(round_trip, m)?)?;
         m.add_function(wrap_pyfunction!(start, m)?)?;
         m.add_function(wrap_pyfunction!(resume, m)?)?;
