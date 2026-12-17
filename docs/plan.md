@@ -1,61 +1,147 @@
-I've consolidated the full roadmap into a single engineering handoff for Cursor, retaining all 54 original tasks, adding six explicit Rust migration requirements and preserving the nine cross-system regression scenarios.
+# Enedi — Full Rust platform migration and product roadmap
 
-**[Enedi-Studio-Cursor-Backlog.md](https://chatgpt.com/library?file_id=libfile_d393a629b27c8191963b7f18bb1f5033&account_id=479bc1a2-6a29-4ba8-8dcf-2cd6908af46b)**
+**Human-authored. System-driven. Player-shaped.**
 
-The document includes individual acceptance criteria for every task.
+The destination is a Rust implementation of every Enedi-owned executable path. That includes the engine, Studio, multiplayer server, persistence, platform services, browser behaviour, imports, integrations, tests, development tools and release pipeline. A creator must be able to install Enedi, write a game, host it, play it with friends, save it and recover it without Python. A contributor must be able to build, verify and package it without Python too.
 
-# Enedi Studio — Full development roadmap
+Use native Rust for applications, services and tools, and Rust compiled to WebAssembly for browser behaviour. HTML, CSS, SQL schemas, authored data, art, configuration and declarative workflows remain in their appropriate formats. Limit generated bindings and platform launchers to unavoidable interoperation. Record each exception, its owner and why it is needed. Keep business logic out of those boundaries. Third-party tools or libraries do not justify bundling an interpreter or maintaining a second implementation.
 
-Based on [`enedi/rust-core` at 2b9a4b9](https://github.com/jfrench-GDC/Enedi/tree/2b9a4b9).
+## Where we are
 
-| Phase | Focus | Status |
+Baseline [main at a7ed53e](https://github.com/jfrench-GDC/Enedi/tree/a7ed53e5200d9e74448c622c5fc916c239c1de5e). Recheck the inventory on each migration PR. `0947708` fixed the Studio import collision named in M0 item 4. Redistributable PDF fixtures and a full engine-suite run from the CI directory are still open.
+
+- Of 27 catalogue profiles, 19 select builtins, three select authored families, two select declarative kernels, one selects procedures and two have no runnable engine. Only ash-ledger selects the procedure route. These counts describe dispatch, not the percentage of code complete.
+- Both executors matched 461 reference tapes. The Rust core passed 39 tests. The installed wheel passed 109 focused tests with one skip. The tapes exercise start and resume. Live seats, transactions, authoring and packaging require separate proof.
+- Native Studio had one failing Search authoring test. A malformed binding also raised a Python exception before Rust received the command. See the first changes below.
+- The [acceptance register](acceptance/requirements.yaml) contains 60 requirements, 19 partial and 41 open. One of 64 required evidence entries is populated. Unchecked requirements include implemented work awaiting verification. The earlier roadmap marked P0-A, P0-B, 01–08 and R1–R6 as implemented. Reuse passing tests and close the remaining gaps before signing them off.
+- The baseline includes 255 tracked Python files across engine, Studio, core tests, site, design, tools and CI. Count first-party JavaScript and TypeScript separately, including shop, social sync and the browser desks. Track callers and shipped dependencies alongside file counts.
+
+## Delivery order
+
+The M milestones below sequence the original P phases and numbered requirements. M labels are planning references. They do not replace the locked IDs or change their acceptance text. Track work by both milestone and requirement. No M milestone is signed off.
+
+| Order | Deliverable | Existing work it advances |
 |---|---|---|
-| P0 | Correctness and stability | Complete at 3fc9fdf. Rules core is green on macOS and Windows. |
-| P1A | Rust engine migration | In progress. R1–R4 and R6 are in place. R5, 09, 10, 11, 12, 22, and 24 stay open against the original acceptance criteria. |
-| P1B | Architecture and refactoring | Selective structural work that supports the open P1A items. Do not remove the Python executors or the compatibility adapters. |
-| P1C | Complete executable rules systems | Partially implemented |
-| P2 | Rules editor and v1.3 parity | Outstanding pass |
-| P3 | Wider Studio UI and usability | Outstanding pass |
-| P4 | Release readiness and marketplace | Later |
+| M0 | Repair current failures and establish reproducible evidence | P0, R1–R6, 22, 31 |
+| M1 | One Rust compiler and gameplay path from a blank Studio project | P1A, 09–12, 23, 25, 29 |
+| M2 | General mechanics and every supported catalogue family in Rust | P1C, 13–21, 24, 50 |
+| M3 | Native storage, transaction boundaries, history and compatibility | 03, 08, 22, 26, 28 |
+| M4 | Rust session host, multiplayer and platform services | 02, 22, 26, 53 |
+| M5 | Native integrations, content pipeline, Studio and browser clients | 10, 21, 23, 27, 29 |
+| M6 | Safe campaign transition and retirement of the Python runtime | R1–R6, 24, 28, 30 |
+| M7 | Rust test, build, asset, quality and release tools | 01, 25–31, 50 |
+| M8 | Independently verify the complete Rust distribution | 01, 50–54 |
+| P2–P4 | Dedicated v1.3 visual and usability pass, packages and release | 32–54 |
 
-Some items below already have partial implementations. They should be assessed against their acceptance criteria before Cursor changes them.
+Start measurement, compatibility fixtures and Rust test replacements in M0. Extract modules as their boundaries become testable. Storage and host work can proceed against stable command fixtures while catalogue migration continues. Finish M0–M8 before the dedicated visual redesign. Preserve functional authoring, keyboard access, error recovery and regression testing throughout. Repeat release gates after the visual pass.
+
+## M0 — First changes for Cursor
+
+1. **Missing input.** Add an unbound numeric input to the mark action in the Rust authority fixture before campaign construction. Confirm the offer is blocked. Submit it through session.execute_action. Today procedure_play._inputs can raise KeyError before apply_command. Make Rust return a stable refusal with the responsible field. Repeat and replay it with no spend or state change.
+2. **Page 109 Search.** Studio emits a sum roll, adds Insight and compares separately against the target. The Rust importer rejects mode=sum, then rejects a roll without an inline difficulty when other steps follow. Preserve that sequence. Split the valid Search fixture from the deliberately invalid prose-cost fixture. Test a tie, a one-point miss and insufficient Light from the real editor through save, install, play and reload.
+3. **Retry identity.** Public seated retries currently succeed through host deduplication. A direct adapter retry can conflict because it rebuilds a changing view. Define stable request identity separately from execution context. Preserve atomic success and refusal storage, changed-payload conflicts, outstanding browser IDs, reconnects and replay.
+4. **Test entry points.** Remove the import collision between repository and engine tools. Replace absolute-path PDF fixtures with redistributable inputs. Verify the full engine suite from its CI working directory and rerun Studio. Record failures and skips explicitly.
+5. **Evidence.** Start with turn transactions, missing-profile recovery, pinning, seated projection, installed builds and command persistence. Bind exact test identities to requirement IDs. Require independent behavioural, negative-control and persistence cases where specified. Verify partial links too. A green lock check alone cannot close a requirement.
+
+## M1 — One authored game from edit to replay
+
+- [ ] Preserve the complete Studio source through Rust compilation, including table layouts, seats, ownership, characters, kit, world, values and Book links. Compare the editor report with the installed plan and actual player offers. Reject unknown saved formats. Keep explicit legacy import separate.
+- [ ] Replace Python sample execution and the narrower native preview with the shared Rust command semantics on isolated state. Route supported Host and Archive mutations through the same boundary. Compare costs, guards, nested returns, interruptions, expiry, grants, cancellations and next actions.
+- [ ] Derive coverage from the editable schema. Every executable field must have a named runtime reader, a changed outcome, an independent unchanged control and a reload check. Separate presentation-only prose from executable bindings. A broken executable link blocks publication and identifies its repair.
+- [ ] Demonstrate Search from a blank project through two seats, GM intervention, restart and deterministic replay. Retain a neutral second example. No fixture edits outside Studio may rescue the demonstration.
+
+## M2 — Port real systems through the seated route
+
+Use [the family inventory](native-dependencies.md). Migrate one complete player decision at a time. Capture the old behaviour, reuse the Rust catalogue where equivalent, connect the compiler, offers, targets, spend, outcomes, private grants and replay, then switch the new-campaign route. Preserve legacy pins. Avoid family-specific branches when a general authored operation can express the rule.
+
+| Wave | Families | First decisive proof |
+|---|---|---|
+| 1 | Dicebound | Change a die face, roll, spend Vision, inspect the seal, grant one seat knowledge, recall, equip, strike, react and reload. Check the other seat and sealed barrel. |
+| 2 | Ember, BRP, Call of Cthulhu, Fate and Contextbound | Sheet modifiers, bonus and penalty dice, opposed degrees, invocations and point costs |
+| 3 | d20, Fifth, Fourth, OSR, Tiny, ICRPG, GURPS and ORE | Targeted checks, combat, supplies, injury, recovery and progression |
+| 4 | FitD, Gumshoe, Amber, Storyteller, Vampire, World of Darkness and Year Zero | Stress, clue pools, powers, exploding dice, cancellation, pushes and retained results |
+| 5 | Quorum, Relay Compact and Lantern Struggle | Frame sealing, drift, win conditions, card commitments, icon cancellation and hand privacy |
+
+- [ ] Resolve live offer restrictions on family instruments, repeat rolls, explosions and non-self targets without weakening permission or visibility checks.
+- [ ] For each supported profile prove actual Rust routing, seeded success, miss, refusal, interruption, retry and reload with Python evaluation disabled. Compare legal actions, visible and hidden state, effects and history. Classify non-runnable books explicitly. Add a CI failure for an unclassified profile or fallback.
+- [ ] Run CP-01 through CP-09 on the installed runtime. Verify original dice, deckbuilding and cooperative projects alongside Dicebound.
+
+## M3 — Native persistence and compatibility
+
+- [ ] Transfer StateStore, Archive, SQLite migrations, content versions, campaign snapshots, command identities, pending prompts, event logs and replay traversal to Rust. Keep the current database readable. Give each campaign one writer during transition.
+- [ ] Commit gameplay state, randomness, outstanding choices, receipt and replay entry atomically. A refusal must leave gameplay unchanged and retain its recorded outcome. Simulate a crash at each write boundary, concurrent requests, duplicate receipts and disk failure. A retry must commit once.
+- [ ] Cover deleted or replaced source profiles, old database schemas, unknown versions, multiple seats and archived histories. Make verified backups and rehearse rollback on copies. Compare old and new recovered state, private knowledge, RNG position, offers and transcripts.
+- [ ] Move graph mirror and memory integration behind Rust adapters. A missing optional mirror must never change the authoritative result.
+
+## M4 — Native hosting and platform services
+
+- [ ] Replace Python CLI, server, session orchestration, GM desk backend and Studio host process management. Preserve join links, LAN play, authentication, authorisation, lobby, saved sessions, reconnect, streaming, cancellation and shutdown. Keep secrets and unrevealed facts out of player payloads, logs and accessibility output.
+- [ ] Move accounts, permissions, catalogue publication, package delivery, ownership, entitlement checks, shop and social sync service logic to Rust. Inventory platform/functions/shop and platform/functions/socialsync explicitly. Retain compatible schemas and signed request contracts. Test duplicate callbacks, rejected requests and restoration using test providers.
+- [ ] Prove a native Studio host and two independent clients can reconnect across a restart with one pending decision and one failed save. Verify transcript, turn order, idempotency and exact per-seat visibility.
+
+## M5 — Integrations, content and clients
+
+- [ ] Port AI provider adapters, GM assistance, context assembly, voice transcription, speech, audio and media orchestration. Exercise missing models, offline use, cancelling, retries and provider failure. A complete human-led game must work without AI. Provider output cannot author authoritative state or bypass validation.
+- [ ] Move scenario and rules authoring, YAML and JSON import/export, PDF extraction, pack conversion, asset handling, publication and validation to Rust. Prove semantic round trips, credits, stable references and actionable diagnostics for unsupported inputs.
+- [ ] Remove interpreter discovery and Python subprocesses from Studio. Replace browser desk, demo and site application logic with Rust/Wasm where it runs in the browser. Keep semantic markup and styling. Use shared Rust types for client protocols and isolate platform-specific bindings. Test supported browsers, assistive input, offline failure and version mismatch.
+
+## M6 — Retire the interpreter safely
+
+- [ ] Inventory every historical executor and save version. Preserve the original pin and file. Implement a versioned Rust compatibility reader and playback path for legacy semantics. Offer explicit conversion to a new campaign copy with provenance, comparison report and rollback. Never silently re-pin an existing campaign.
+- [ ] Before removing legacy execution, demonstrate every supported historical fixture, including played unpinned progress and pending decisions. Compare deterministic continuations and history. If a save cannot be reproduced, keep retirement blocked and report the missing behaviour. Do not discard unsupported data.
+- [ ] Resolve the existing Python-pin acceptance clauses through the documented review and approval route before changing compatibility semantics. Keep transition tests and locks intact until replacements are approved. A Rust reader alone does not satisfy a promise that a Python pin runs on Python.
+- [ ] Remove Python runtime paths, PyO3 bindings, wheel installation, bundled interpreter, requirements files and fallback launchers after their final consumers migrate. Verify the macOS packaging scripts and all supported distribution targets. A separate legacy executable cannot remain a hidden runtime dependency.
+
+## M7 — Port the tools that build and verify Enedi
+
+- [ ] Port engine scripts, core and host integration tests, tape recording and replay, Studio catalogue generation, design-system generation, site builds, asset checks and vendor synchronisation to Rust. Preserve existing examples, artwork, generated formats and licences.
+- [ ] Replace Python quality checks, acceptance and lock validation, evidence collection, visual comparison and CI artifact generation. Port first-party browser test logic and remaining Node application scripts. Workflow YAML may invoke Rust commands directly.
+- [ ] Compare both toolchains on passing and deliberately failing fixtures. Prove missing IDs, skipped tests, reused evidence, altered requirements and broken outputs still fail. Preserve all 461 reference cases and expand the suite. Do not delete a test because its implementation language changed.
+- [ ] Replace each wheel-era gate with equivalent native and packaged checks through the acceptance process. Archive the last passing comparison before removing the old toolchain. Audit direct, transitive, build-time and packaged dependencies.
+
+## M8 — Definition of a complete port
+
+- [ ] From clean macOS and Windows runners with no Python or Node installed, build, test, generate assets and documentation, package and launch. Run the applicable headless server, quality and browser checks on clean Linux CI. Check process launches and release contents for interpreters, scripts, bridges or hidden fallback dependencies.
+- [ ] Install on a machine without developer tools. Create a ruleset and scenario, publish and install a package, play solo and with a human GM and two seats, interrupt, restart, replay, export and reopen. Verify optional provider features separately. Restore a legacy campaign and demonstrate rollback.
+- [ ] Publish a commit-specific inventory of remaining non-Rust files, allowed interoperation, supported profiles, migrated callers, test results, skipped cases and package manifests. Fail CI on a new unclassified executable path. No first-party gameplay, service, client or tool implementation may depend on a Python or Node runtime.
+- [ ] Obtain independent acceptance against the original requirements and approved successors. Record release evidence for each platform. Only then declare the Rust port complete.
 
 ---
 
 # P0 — Correctness and stability
 
-## Remaining confirmed defects
+## Historical fixes to reverify
 
-- [x] **P0-A** — Make turn advancement transactional, logged and replayable. Done in 49a7a88.
-- [x] **P0-B** — Restore campaigns and replays independently of the original authoring profile. Done in 49a7a88.
+- [ ] **P0-A** — Make turn advancement transactional, logged and replayable. Implemented in 49a7a88. Link current evidence.
+- [ ] **P0-B** — Restore campaigns and replays independently of the original authoring profile. Implemented in 49a7a88. Link current evidence.
 
 ## Existing regression requirements
 
-- [x] **01** — Cross-platform builds, CI and installed Rust verification. Rules core at 3fc9fdf is green on macOS and Windows. The installed wheel ran the bridge tests, and 461 reference tapes matched.
-- [x] **02** — Live seated Rust execution and resumption. A pinned campaign plays on the installed Rust core, and a paused procedure resumes.
-- [x] **03** — Executor pinning, save compatibility and content versioning. A saved pin stays put, an unknown pin is refused, and replay uses the pinned runtime when the authoring profile is gone.
-- [x] **04** — Custom dice, conditions, modifiers and expiry. Custom faces, a condition modifier, and one-turn expiry survive a reload.
-- [x] **05** — Automated, Assisted, Manual and Adjudicated interaction modes. All four modes run on the installed bridge.
-- [x] **06** — Compilation of authored rules, costs, guards and helpers. Valid costs, guards, and helpers compile, and the installed job runs that suite.
-- [x] **07** — Nested procedures, scoped results and suspended execution. A helper returns its own result, and a manual helper stays suspended until continue.
-- [x] **08** — Deterministic multiplayer replay and complete state verification. Seated replay keeps both players, the GM, and a reload, and a changed hit-point total is rejected.
+- [ ] **01** — Cross-platform builds, CI and installed Rust verification. Rules core at 3fc9fdf is green on macOS and Windows. The installed wheel ran the bridge tests, and 461 reference tapes matched.
+- [ ] **02** — Live seated Rust execution and resumption. A pinned campaign plays on the installed Rust core, and a paused procedure resumes.
+- [ ] **03** — Executor pinning, save compatibility and content versioning. A saved pin stays put, an unknown pin is refused, and replay uses the pinned runtime when the authoring profile is gone.
+- [ ] **04** — Custom dice, conditions, modifiers and expiry. Custom faces, a condition modifier, and one-turn expiry survive a reload.
+- [ ] **05** — Automated, Assisted, Manual and Adjudicated interaction modes. All four modes run on the installed bridge.
+- [ ] **06** — Compilation of authored rules, costs, guards and helpers. Valid costs, guards, and helpers compile, and the installed job runs that suite.
+- [ ] **07** — Nested procedures, scoped results and suspended execution. A helper returns its own result, and a manual helper stays suspended until continue.
+- [ ] **08** — Deterministic multiplayer replay and complete state verification. Seated replay keeps both players, the GM, and a reload, and a changed hit-point total is rejected.
 
-**Exit requirement:** Met at 3fc9fdf. Both confirmed defects are resolved, the regressions above passed on the installed wheel, and the macOS and Windows rules-core builds are green.
+**Historical checkpoint.** The original fixes were reported green at 3fc9fdf. Keep those regressions and close M0 against current main.
 
 ---
 
-# P1A — Complete the Rust migration
+# P1A — Rust gameplay authority and compiler parity
 
-This is the highest priority after P0.
+The following IDs describe the transitional engine contract. R6 applies to supported new procedure campaigns. Item 24 records the pre-migration family routing. M2 replaces each family and M6 retires the legacy path after compatibility approval.
 
 ## Engine authority
 
-- [x] **R1** — The ownership ledger is [docs/ownership.md](ownership.md). Each row names the Python caller, the Rust owner, the regression, and the condition for deleting the Python path.
-- [x] **R2** — Command schema is 1. `play`, `answer`, `cancel`, and `end_turn` return one receipt carrying `schema`, `digest`, and, when the caller sent one, `id`. The same id with the same payload returns the stored result, including a rules refusal. A different payload is a conflict. A later change to the campaign does not reopen a stored refusal. Any other schema is refused.
-- [x] **R3** — A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution. `Runner.start`, `Runner.tick`, and `Runner._truth` raise if called while Python gameplay evaluation is disabled. A Python pin still uses that legacy path.
-- [x] **R4** — The executor is recorded before the first seat projection. That projection's actions, blocked reasons, resources, and clocks come from Rust. A Rust pin whose core is missing raises `EXECUTOR_UNAVAILABLE` instead of listing Python actions. Legacy pins and the GM desk prompt stay on the host.
-- [x] **R5** — Replay of the supported lifecycle passes while Python gameplay evaluation is disabled. Rust builds the fingerprint and returns the verdict. A rolled-back save is not a replay step, and a stale decision ticket is rejected again on replay. The host still walks the action log so the saved roller stream stays intact. The latest native Windows and macOS jobs were red with no logs, so this still needs a green installed-wheel run.
-- [x] **R6** — Make Rust mandatory for supported new campaigns, with explicit legacy compatibility. A new campaign requires the Rust core. A save already pinned to Python, including played progress that never recorded an executor, stays on Python. An unknown pin is refused.
+- [ ] **R1** — The ownership ledger is [ownership.md](ownership.md). Each row names the Python caller, the Rust owner, the regression, and the condition for deleting the Python path.
+- [ ] **R2** — Command schema is 1. `play`, `answer`, `cancel`, and `end_turn` return one receipt carrying `schema`, `digest`, and, when the caller sent one, `id`. The same id with the same payload returns the stored result, including a rules refusal. A different payload is a conflict. A later change to the campaign does not reopen a stored refusal. Any other schema is refused.
+- [ ] **R3** — A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution. `Runner.start`, `Runner.tick`, and `Runner._truth` raise if called while Python gameplay evaluation is disabled. A Python pin still uses that legacy path.
+- [ ] **R4** — The executor is recorded before the first seat projection. That projection's actions, blocked reasons, resources, and clocks come from Rust. A Rust pin whose core is missing raises `EXECUTOR_UNAVAILABLE` instead of listing Python actions. Legacy pins and the GM desk prompt stay on the host.
+- [ ] **R5** — Replay of the supported lifecycle passes while Python gameplay evaluation is disabled. Rust builds the fingerprint and returns the verdict. A rolled-back save is not a replay step, and a stale decision ticket is rejected again on replay. The host still walks the action log so the saved roller stream stays intact. The latest native Windows and macOS jobs were red with no logs, so this still needs a green installed-wheel run.
+- [ ] **R6** — Make Rust mandatory for supported new campaigns, with explicit legacy compatibility. A new campaign requires the Rust core. A save already pinned to Python, including played progress that never recorded an executor, stays on Python. An unknown pin is refused.
 
 ## Compiler and runtime architecture
 
@@ -63,7 +149,7 @@ This is the highest priority after P0.
 - [ ] **10** — Compile the complete editable Studio document. `document::compile_bundle` is the editor path and keeps characters, kit, world, engine values, seats, and book links when the book has no procedures. The host plan publishes owned resources (`ada.nerve`, `lamp.light`, `fog.severity`) and lowers a versioned play to a procedure. Still open: table layouts as played seats, and a recorded comparison of the Studio report and the host plan on the installed wheel. `import_checks` stays the procedure-only importer.
 - [ ] **11** — Rehearsal and live play share execution semantics, not only the check formula. Margin, success, a payment bound, and a modifier addition go through `resolution`. A parity test runs one check, one condition shift, and one cost through the Python runner, the Rust executor, and rehearsal. Still open: guards, nested calls, interruptions, timing, and progression on one authored scenario.
 - [ ] **12** — An executable edit has to change later play. The locked wording is `P1A-12` in `docs/acceptance/requirements.yaml`. `engine/tests/test_executable_fields.py` mutates difficulty, item cost, a condition, a reaction allowance, a card effect, visibility, a clock threshold, and a shared engine value, and each one changes an outcome. Advice is classified as presentation and does not change the digest. A digest or index change, including `engine/tests/test_field_consumers.py`, does not close this item. Unrelated consumers and save/reload are still open.
-- [ ] **22** — A seated command that carries an id is stored once, including a rules refusal, and that refusal commits with its replay entry. The player desk, GM desk, and browser reuse the id, and the browser keeps every outstanding id. A save that fails restores the campaign and leaves no replay entry, so the retry is the only step replay runs. A stale decision ticket is rejected on replay. Two seats keep their own ids across a reconnect. A command that arrives with no id is a separate submission and is not idempotent. Still open: the same suite on the installed Rust extension after CI is green.
+- [ ] **22** — A seated command that carries an id is stored once, including a rules refusal, and that refusal commits with its replay entry. The player desk, GM desk, and browser reuse the id, and the browser keeps every outstanding id. A save that fails restores the campaign and leaves no replay entry, so the retry is the only step replay runs. A stale decision ticket is rejected on replay. Two seats keep their own ids across a reconnect. A command that arrives with no id is a separate submission and is not idempotent. The installed-wheel suite passed at the audit baseline. Link exact tests and verify outstanding browser requests across reconnects.
 - [ ] **24** — The native dependency ledger is [docs/native-dependencies.md](native-dependencies.md). Supported blank procedure games run on Rust. Dicebound, Ember, BRP / Call of Cthulhu, and the other catalogue families stay on their Python builtins. Still open: replacement tests and before-and-after play for each native decision that moves.
 
 ### Target architecture
@@ -83,22 +169,21 @@ This is the highest priority after P0.
 | Gameplay state transitions | Rust |
 | Seat-specific gameplay projections | Rust |
 | Deterministic replay | Rust |
-| Campaign persistence | Python host |
-| Authentication and networking | Python host |
-| AI and voice integrations | Python host |
-| Authoring interface | Studio |
+| Campaign persistence, upgrades and history | Rust storage and session services |
+| Authentication, multiplayer and networking | Rust session host |
+| AI, voice, assets and imports | Rust adapters |
+| Authoring interface | Native Rust Studio |
+| Web application behaviour | Rust compiled to WebAssembly |
+| Platform services | Rust services |
+| Tests, content builds and release tooling | Rust tools |
 
-**Exit requirement:** Not met. R1–R4 and R6 hold, and the transaction fixes for a failed save, a duplicate retry, a stale decision, a non-atomic refusal, and an intervening command are in place. Items 09, 10, 11, 12, 22, and 24 stay open until a blank project compiles every authored mechanic into play, rehearsal and live play agree beyond the check formula, each executable field shows a gameplay consequence, and the installed wheel is green on macOS and Windows. Keep all 461 golden cases.
-
-The table above is that campaign's ownership. The host persists the campaign, draws the faces Rust names, and walks the replay log. A save already pinned to Python stays on Python. A catalog family stays on its Python kernel. P1B is the phase that removes the second walk and the Python gameplay path, once a pinned campaign no longer needs them.
-
-A rules-core pull request publishes that run as a **Rules core** artifact: the installed-bridge pytest output and the reference-tape result, tied to the commit. Enable Pull Request Artifacts in GitHub Feature Preview to see the Artifacts tab.
+**Exit requirement.** Demonstrate a blank project through the installed compiler, live seats, restart and replay. Close the relevant requirements with evidence. A successful wheel remains an intermediate comparison point until M6 and M7 replace its consumers and gates. The platform exit is M8.
 
 ---
 
 # P1B — Major architecture refactor and cleanup
 
-Once Rust authority is established, consolidate the codebase.
+Refactor in tested increments alongside M0–M7. Item 26 is an intermediate checkpoint. Move the remaining adapter responsibilities into Rust before retiring the bridge.
 
 - [ ] **25** — Separate Rust compiler, evaluator, execution, projection and replay responsibilities.
 - [ ] **26** — Reduce Python gameplay integration to a thin host adapter.
@@ -255,7 +340,7 @@ This is where we ensure Enedi can genuinely support original rulesets created fr
 
 **Exit requirement:** Every executable field can be demonstrated changing an actual outcome, decision, state, timing window or available action.
 
-This is the original **Reference problem** we discussed. A binding intended to drive gameplay must have an observable mechanical consequence.
+An executable reference must have an observable mechanical consequence. Label explanatory references separately.
 
 ---
 
@@ -462,7 +547,7 @@ Each workspace must demonstrate real engine behaviour, reproducible inputs, a cl
 
 # Standing instructions for Cursor
 
-I'd apply these throughout development.
+Apply these throughout the migration and subsequent product work.
 
 1. **Rust owns gameplay mechanics.**
 2. Every executable field requires a functioning consumer.
@@ -477,4 +562,4 @@ I'd apply these throughout development.
 11. Preserve existing campaigns throughout migration.
 12. Complete the dedicated visual overhaul after the underlying architecture stabilises.
 
-**The current instruction is to keep P1A open and to limit P1B to structural work that supports it.** Separate compiler responsibilities, consolidate duplicated execution, clarify Rust module boundaries, separate the Studio document from editor state, consolidate diagnostics, and remove code that is already proven dead. Leave the legacy Python executors and the compatibility adapters in place. Do not start a Rules editor visual overhaul. A saved Python pin still has to be able to run.
+**Next change.** Begin with M0. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.

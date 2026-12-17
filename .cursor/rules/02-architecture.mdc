@@ -9,12 +9,12 @@ alwaysApply: false
 
 # Architecture
 
-Follow `docs/ownership.md` and `core/AGENTS.md`.
+Follow `docs/plan.md` for the destination and `docs/ownership.md` for current callers. Read the relevant AGENTS.md before porting a responsibility. Record the Rust owner, parity tests and rollback path.
 
 - Gameplay mutations for a Rust-pinned campaign go through `apply_command`. Schema 1 is required.
 - The same command id and payload replay the stored outcome, including a refusal. A different payload conflicts.
-- Python may assemble a snapshot, supply faces, and persist. It does not judge a Rust-pinned action.
-- New campaigns pin Rust. An unpinned played save stays on Python.
+- During migration Python may assemble a snapshot, supply faces, and persist. It does not judge a Rust-pinned action.
+- New supported procedure campaigns pin Rust. An unpinned played save stays on Python.
 - Presentation fields stay out of the rules digest.
 - Unsupported mechanics fail with a diagnostic. They do not write a partial campaign.
 - Catalog `built_in` rulesets and scenarios are read-only. Offer **Make a copy**.
