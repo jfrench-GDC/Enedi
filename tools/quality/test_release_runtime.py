@@ -197,6 +197,32 @@ class ReleaseRuntimeListing(unittest.TestCase):
             found = check(app)
         self.assertEqual(found, ["node runtime is required: Contents/Resources/node/bin/node"])
 
+    def test_a_python_requirements_file_is_a_package_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = _app(Path(tmp))
+            manifest = app / "Contents" / "Resources" / "engine" / "requirements.txt"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text("pyyaml\n")
+            found = check(app)
+        self.assertEqual(
+            found,
+            ["package manifest is required: Contents/Resources/engine/requirements.txt"],
+        )
+
+    def test_a_node_package_manifest_is_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = _app(Path(tmp))
+            manifest = app / "Contents" / "Resources" / "engine" / "package.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text("{}\n")
+            cargo = app / "Contents" / "Resources" / "engine" / "Cargo.toml"
+            cargo.write_text('[package]\nname = "enedi"\n')
+            found = check(app)
+        self.assertEqual(
+            found,
+            ["package manifest is required: Contents/Resources/engine/package.json"],
+        )
+
     def test_a_listing_can_require_a_script_a_bridge_a_hidden_fallback_or_node(self):
         with tempfile.TemporaryDirectory() as tmp:
             listing = Path(tmp) / "runtime.json"
@@ -207,6 +233,7 @@ class ReleaseRuntimeListing(unittest.TestCase):
                         "bridge": "required",
                         "hidden_fallback": "required",
                         "node_runtime": "required",
+                        "package_manifest": "required",
                     }
                 )
             )
@@ -218,6 +245,7 @@ class ReleaseRuntimeListing(unittest.TestCase):
                 "bridge is required: runtime.json",
                 "hidden fallback is required: runtime.json",
                 "node runtime is required: runtime.json",
+                "package manifest is required: runtime.json",
             ],
         )
 
@@ -231,6 +259,7 @@ class ReleaseRuntimeListing(unittest.TestCase):
                         "bridge": False,
                         "hidden_fallback": "false",
                         "node_runtime": "no",
+                        "package_manifest": "optional",
                     }
                 )
             )

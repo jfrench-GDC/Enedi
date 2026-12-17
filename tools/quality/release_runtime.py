@@ -22,6 +22,7 @@ _SCRIPT = "script"
 _BRIDGE = "bridge"
 _HIDDEN = "hidden fallback"
 _NODE = "node runtime"
+_MANIFEST = "package manifest"
 _ROLES = {
     "bundled interpreter": _BUNDLED,
     "python fallback": _FALLBACK,
@@ -31,6 +32,7 @@ _ROLES = {
     "hidden fallback": _HIDDEN,
     "node runtime": _NODE,
     "node": _NODE,
+    "package manifest": _MANIFEST,
 }
 
 # Interpreter executables the macOS packager extracts under Contents/Resources/python.
@@ -56,6 +58,10 @@ _NODE_BINARIES = (
     "Contents/Resources/node/bin/node",
     "Contents/Resources/node/bin/node.exe",
     "Contents/Resources/node/node.exe",
+)
+# Dependency lists the packager copies in. Cargo.toml is the Rust manifest and is not one of these.
+_MANIFEST_NAMES = frozenset(
+    {"requirements.txt", "Pipfile", "pyproject.toml", "package.json"}
 )
 
 _DISK_IMAGE = "this check does not mount or notarize a disk image"
@@ -203,6 +209,17 @@ def _scripts_and_bridges(app: Path) -> list[str]:
     return scripts + bridges
 
 
+def _manifests(app: Path) -> list[str]:
+    contents = app / "Contents"
+    if not contents.is_dir():
+        return []
+    found: list[str] = []
+    for path in sorted(contents.rglob("*")):
+        if path.is_file() and path.name in _MANIFEST_NAMES:
+            found.append(_hit(_MANIFEST, path.relative_to(app).as_posix()))
+    return found
+
+
 def _node_binaries(app: Path) -> list[str]:
     found: list[str] = []
     for relative in _NODE_BINARIES:
@@ -236,6 +253,7 @@ def _hidden_fallbacks(app: Path) -> list[str]:
 def _app(app: Path) -> list[str]:
     found = _interpreter_files(app)
     found.extend(_scripts_and_bridges(app))
+    found.extend(_manifests(app))
     found.extend(_node_binaries(app))
     found.extend(_hidden_fallbacks(app))
     resources = app / "Contents" / "Resources"
@@ -292,7 +310,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(
         "this artefact does not list a bundled interpreter, a Python fallback, "
-        "a script, a bridge, a hidden fallback, or a Node runtime as required"
+        "a script, a bridge, a hidden fallback, a Node runtime, or a package manifest "
+        "as required"
     )
     return 0
 
