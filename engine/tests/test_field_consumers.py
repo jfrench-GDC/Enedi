@@ -4,39 +4,10 @@ Skipped unless the Rust core is built. A legal row must show up in the index or
 in a diagnostic. Presentation edits must leave the plan digest alone.
 """
 
-import importlib
 import json
-import sys
 import unittest
-from pathlib import Path
 
 from dmcore.core_bridge import compile_authoring, rust_available
-
-
-def _repo_acceptance(root: Path):
-    """The acceptance checker lives at the repo root.
-
-    Studio runs pytest from ``engine/``. ``engine/tools`` is then imported as
-    ``tools`` by the golden-tape test, so ``tools.quality`` is not that package.
-    Load the repo package for this assertion and put the engine package back.
-    """
-    saved = {
-        name: sys.modules.pop(name)
-        for name in list(sys.modules)
-        if name == "tools" or name.startswith("tools.")
-    }
-    sys.path.insert(0, str(root))
-    try:
-        return importlib.import_module("tools.quality.acceptance")
-    finally:
-        for name in list(sys.modules):
-            if name == "tools" or name.startswith("tools."):
-                del sys.modules[name]
-        sys.modules.update(saved)
-        try:
-            sys.path.remove(str(root))
-        except ValueError:
-            pass
 
 
 def _schema():
@@ -299,10 +270,23 @@ class FieldConsumerTests(unittest.TestCase):
         self.assertNotEqual(result["index"], baseline["index"])
 
     def test_a_digest_change_does_not_close_p1a_12(self):
+        import sys
+        from pathlib import Path
+
         root = Path(__file__).resolve().parents[2]
-        acceptance = _repo_acceptance(root)
-        self.assertEqual(acceptance.check(root), [])
-        requirements, _, _ = acceptance.load(root)
+        bound = sys.modules.get("tools")
+        if bound is not None:
+            origin = Path(next(iter(getattr(bound, "__path__", [""])))).resolve()
+            if origin != (root / "tools").resolve():
+                self.fail(
+                    f"tools is already {origin}, so tools.quality.acceptance "
+                    "is not the repository checker"
+                )
+        sys.path.insert(0, str(root))
+        from tools.quality.acceptance import check, load
+
+        self.assertEqual(check(root), [])
+        requirements, _, _ = load(root)
         item = next(row for row in requirements["requirements"] if row["id"] == "P1A-12")
         self.assertNotEqual(item["status"], "complete")
         self.assertIn("behavioural_test", item["required_evidence"])
