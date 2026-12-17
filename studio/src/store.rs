@@ -714,7 +714,10 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked, String> {
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|_| "The package has an unreadable file name.".to_string())?
+            .into_owned();
         if name.starts_with('/')
             || name.contains('\\')
             || name.split('/').any(|part| part.is_empty() || part == "..")

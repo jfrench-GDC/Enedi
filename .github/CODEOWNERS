@@ -6,6 +6,7 @@
 /docs/acceptance/ @jfrench-GDC
 /tools/quality/ @jfrench-GDC
 /.github/workflows/quality.yml @jfrench-GDC
+/.github/actions/setup-acceptance/ @jfrench-GDC
 /.github/CODEOWNERS @jfrench-GDC
 /justfile @jfrench-GDC
 /.cursor/rules/13-acceptance-integrity.mdc @jfrench-GDC
