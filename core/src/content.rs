@@ -16,7 +16,8 @@
 //! feature or person without the name the file already gives is refused, and
 //! nothing is imported. It does not fill a title, a ruleset, a kit row, or a
 //! character. A fact keeps the text and the people the file already names.
-//! An objective keeps the name the file already gives.
+//! An objective keeps the name the file already gives. An item keeps the
+//! template id and does not gain an effect the file left out.
 //! PDF extraction and pack conversion stay outside this reader: they would
 //! write a scenario the file did not already contain.
 
@@ -690,7 +691,9 @@ const SCENARIO_FIELDS: &[&str] = &[
     "npcs",
     "facts",
     "objectives",
+    "items",
 ];
+const ITEM_FIELDS: &[&str] = &["id", "name", "template_id", "kind", "at", "effect"];
 const OBJECTIVE_FIELDS: &[&str] = &["name", "description", "requires_fact"];
 const FACT_FIELDS: &[&str] = &["id", "text", "kind", "known_by"];
 const FACT_KINDS: &[&str] = &["world", "gm_secret"];
@@ -765,7 +768,7 @@ struct ScenarioPerson {
     portrait: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct SavedScenario {
     id: String,
@@ -797,6 +800,23 @@ struct SavedScenario {
     facts: Vec<ScenarioFact>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     objectives: Vec<ScenarioObjective>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    items: Vec<ScenarioItem>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct ScenarioItem {
+    id: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    template_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    at: String,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    effect: Value,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -965,7 +985,10 @@ fn scenario_shape(value: &mut Value) -> Option<Diagnostic> {
     if let Some(problem) = fact_list(object) {
         return Some(problem);
     }
-    objective_list(object)
+    if let Some(problem) = objective_list(object) {
+        return Some(problem);
+    }
+    item_list(object)
 }
 
 fn place_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
@@ -1438,6 +1461,68 @@ fn objective_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
     None
 }
 
+fn item_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
+    drop_if_null(object, "items");
+    let items = object.get_mut("items")?;
+    let Some(rows) = items.as_array_mut() else {
+        return Some(diagnostic(
+            "/items",
+            "INVALID_ITEM",
+            "items must be a list. This file was not imported.",
+        ));
+    };
+    let mut seen = BTreeSet::new();
+    for (index, row) in rows.iter_mut().enumerate() {
+        let path = format!("/items/{index}");
+        let Some(item) = row.as_object_mut() else {
+            return Some(diagnostic(
+                &path,
+                "INVALID_ITEM",
+                "each item needs an id and a name. This file was not imported.",
+            ));
+        };
+        if let Some(problem) = unsupported_key(item, ITEM_FIELDS, &path) {
+            return Some(problem);
+        }
+        for key in ["id", "name", "template_id", "kind", "at"] {
+            trim_string(item, key);
+            drop_if_null(item, key);
+        }
+        if let Some(problem) = required_text(
+            item,
+            "id",
+            "each item needs an id. This file was not imported.",
+        ) {
+            return Some(at_path(&path, problem));
+        }
+        if let Some(problem) = required_text(
+            item,
+            "name",
+            "each item needs the name this file already gives. This file was not imported.",
+        ) {
+            return Some(at_path(&path, problem));
+        }
+        for key in ["template_id", "kind", "at"] {
+            if let Some(problem) = optional_text(item, key, &path) {
+                return Some(problem);
+            }
+            drop_if_blank(item, key);
+        }
+        drop_if_null(item, "effect");
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+        if !seen.insert(id.to_string()) {
+            return Some(diagnostic(
+                &format!("{path}/id"),
+                "DUPLICATE_ITEM",
+                format!(
+                    "duplicate item id \"{id}\". Keep the id this document already uses. This file was not imported."
+                ),
+            ));
+        }
+    }
+    None
+}
+
 fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
     let mut problems = Vec::new();
     let ids: BTreeSet<&str> = document
@@ -1507,6 +1592,18 @@ fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
                     ),
                 ));
             }
+        }
+    }
+    for (index, item) in document.items.iter().enumerate() {
+        if !item.at.is_empty() && !ids.contains(item.at.as_str()) {
+            problems.push(diagnostic(
+                &format!("/items/{index}/at"),
+                "UNKNOWN_REFERENCE",
+                format!(
+                    "at \"{}\" is not a place in this file. Point it at one this document already names. This file was not imported.",
+                    item.at
+                ),
+            ));
         }
     }
     for (index, aim) in document.objectives.iter().enumerate() {
@@ -2516,5 +2613,99 @@ mod tests {
             refused_duplicate["diagnostics"][0]["path"],
             "/objectives/1/name"
         );
+    }
+
+    fn with_ring(mut source: Value) -> Value {
+        source["items"] = json!([
+            {
+                "id": "ring",
+                "template_id": "ring",
+                "name": "Signet Ring of the Hollow",
+                "kind": "clue",
+                "at": "square"
+            },
+            {
+                "id": "hearth-charm",
+                "template_id": "hearth-charm",
+                "name": "Hearth Charm",
+                "kind": "consumable",
+                "effect": {"heal": 3}
+            }
+        ]);
+        source
+    }
+
+    #[test]
+    fn scenario_items_round_trip_without_filling_an_effect() {
+        let imported = parsed(&import_scenario(&with_ring(corridor()).to_string()));
+        assert_eq!(imported["ok"], true, "{imported}");
+        let document = &imported["document"];
+        assert_eq!(document["items"].as_array().unwrap().len(), 2);
+        let ring = &document["items"][0];
+        assert_eq!(ring["id"], "ring");
+        assert_eq!(ring["name"], "Signet Ring of the Hollow");
+        assert_eq!(ring["template_id"], "ring");
+        assert_eq!(ring["kind"], "clue");
+        assert_eq!(ring["at"], "square");
+        assert!(ring.get("effect").is_none());
+        let charm = &document["items"][1];
+        assert_eq!(charm["effect"], json!({"heal": 3}));
+        assert!(charm.get("at").is_none());
+        assert!(document.get("party").is_none());
+
+        let mut only_template = corridor();
+        only_template["items"] = json!([{
+            "id": "ring",
+            "name": "Signet Ring of the Hollow",
+            "template_id": "ring"
+        }]);
+        let kept = parsed(&import_scenario(&only_template.to_string()));
+        assert_eq!(kept["ok"], true, "{kept}");
+        let item = &kept["document"]["items"][0];
+        assert_eq!(item["template_id"], "ring");
+        assert!(item.get("kind").is_none());
+        assert!(item.get("effect").is_none());
+        assert_eq!(kept["document"]["items"].as_array().unwrap().len(), 1);
+
+        let exported = parsed(&export_scenario(&document.to_string(), "yaml"));
+        assert_eq!(
+            parsed(&import_scenario(exported["body"].as_str().unwrap()))["document"],
+            *document
+        );
+        let compiled = parsed(&crate::compile_json(&document.to_string()).unwrap());
+        assert_eq!(compiled["plan"], Value::Null);
+    }
+
+    #[test]
+    fn an_item_without_a_name_or_an_unknown_place_is_not_imported() {
+        let mut missing_name = with_ring(corridor());
+        missing_name["items"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("name");
+        let refused_name = parsed(&import_scenario(&missing_name.to_string()));
+        assert_eq!(refused_name["ok"], json!(false));
+        assert!(refused_name.get("document").is_none());
+        assert_eq!(refused_name["diagnostics"][0]["path"], "/items/0/name");
+        assert_eq!(refused_name["diagnostics"][0]["code"], "MISSING_FIELD");
+
+        let mut unknown_place = with_ring(corridor());
+        unknown_place["items"][0]["at"] = json!("hollow");
+        let refused_place = parsed(&import_scenario(&unknown_place.to_string()));
+        assert_eq!(refused_place["ok"], json!(false));
+        assert!(refused_place.get("document").is_none());
+        assert_eq!(refused_place["diagnostics"][0]["code"], "UNKNOWN_REFERENCE");
+        assert_eq!(refused_place["diagnostics"][0]["path"], "/items/0/at");
+
+        let mut duplicate = with_ring(corridor());
+        duplicate["items"][1]["id"] = json!("ring");
+        let refused_duplicate = parsed(&import_scenario(&duplicate.to_string()));
+        assert_eq!(refused_duplicate["ok"], json!(false));
+        assert!(refused_duplicate.get("document").is_none());
+        assert_eq!(
+            refused_duplicate["diagnostics"][0]["code"],
+            "DUPLICATE_ITEM"
+        );
+        assert_eq!(refused_duplicate["diagnostics"][0]["path"], "/items/1/id");
     }
 }

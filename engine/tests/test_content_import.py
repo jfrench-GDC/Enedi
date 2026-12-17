@@ -697,3 +697,90 @@ def test_an_objective_without_a_name_or_an_unknown_fact_is_not_imported():
     assert "document" not in refused_duplicate
     assert refused_duplicate["diagnostics"][0]["code"] == "DUPLICATE_OBJECTIVE"
     assert refused_duplicate["diagnostics"][0]["path"] == "/objectives/1/name"
+
+
+def with_ring(source):
+    document = json.loads(json.dumps(source))
+    document["items"] = [
+        {
+            "id": "ring",
+            "template_id": "ring",
+            "name": "Signet Ring of the Hollow",
+            "kind": "clue",
+            "at": "square",
+        },
+        {
+            "id": "hearth-charm",
+            "template_id": "hearth-charm",
+            "name": "Hearth Charm",
+            "kind": "consumable",
+            "effect": {"heal": 3},
+        },
+    ]
+    return document
+
+
+def test_scenario_items_round_trip_without_filling_an_effect():
+    imported = scenario_report(json.dumps(with_ring(corridor())))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    assert len(document["items"]) == 2
+    ring = document["items"][0]
+    assert ring["id"] == "ring"
+    assert ring["name"] == "Signet Ring of the Hollow"
+    assert ring["template_id"] == "ring"
+    assert ring["kind"] == "clue"
+    assert ring["at"] == "square"
+    assert "effect" not in ring
+    charm = document["items"][1]
+    assert charm["effect"] == {"heal": 3}
+    assert "at" not in charm
+    assert "party" not in document
+
+    only_template = corridor()
+    only_template["items"] = [
+        {
+            "id": "ring",
+            "name": "Signet Ring of the Hollow",
+            "template_id": "ring",
+        }
+    ]
+    kept = scenario_report(json.dumps(only_template))
+    assert kept["ok"] is True, kept
+    item = kept["document"]["items"][0]
+    assert item["template_id"] == "ring"
+    assert "kind" not in item
+    assert "effect" not in item
+    assert len(kept["document"]["items"]) == 1
+
+    exported = json.loads(enedi_core.export_scenario(json.dumps(document), "yaml"))
+    assert exported["ok"] is True, exported
+    assert scenario_report(exported["body"])["document"] == document
+    compiled = compile_authoring(document)
+    assert compiled["plan"] is None
+
+
+def test_an_item_without_a_name_or_an_unknown_place_is_not_imported():
+    missing_name = with_ring(corridor())
+    del missing_name["items"][0]["name"]
+    refused_name = scenario_report(json.dumps(missing_name))
+    assert refused_name["ok"] is False
+    assert "document" not in refused_name
+    assert refused_name["diagnostics"][0]["path"] == "/items/0/name"
+    assert refused_name["diagnostics"][0]["code"] == "MISSING_FIELD"
+
+    unknown_place = with_ring(corridor())
+    unknown_place["items"][0]["at"] = "hollow"
+    refused_place = scenario_report(json.dumps(unknown_place))
+    assert refused_place["ok"] is False
+    assert "document" not in refused_place
+    assert refused_place["diagnostics"][0]["code"] == "UNKNOWN_REFERENCE"
+    assert refused_place["diagnostics"][0]["path"] == "/items/0/at"
+
+    duplicate = with_ring(corridor())
+    duplicate["items"][1]["id"] = "ring"
+    refused_duplicate = scenario_report(json.dumps(duplicate))
+    assert refused_duplicate["ok"] is False
+    assert "document" not in refused_duplicate
+    assert refused_duplicate["diagnostics"][0]["code"] == "DUPLICATE_ITEM"
+    assert refused_duplicate["diagnostics"][0]["path"] == "/items/1/id"
