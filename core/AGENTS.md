@@ -8,7 +8,7 @@
 - The plan retains typed rules and excludes presentation. The digest is canonical UTF-8 JSON with sorted keys, over rules and the format version only.
 - Semantic errors keep the index and diagnostics and suppress the plan, digest, and actions.
 - `apply_command` (`core/src/executor.rs`) is the campaign mutation path for a Rust pin. Commands require schema 1. A receipt carries `schema`, `digest`, and `id`.
-- The same command id and payload returns the stored success or the stored refusal. A different payload conflicts. A refusal does not reopen because the table later changes.
+- The same command id and player request returns the stored success or the stored refusal. The offer view, timestamps, and other host execution context are not part of that request. A different player payload conflicts. A refusal does not reopen because the table later changes.
 - A refusal discards tentative writes. Do not expose rehearsal `attempted_trace` as a campaign endpoint.
 - The host may draw the faces Rust requests. Rust names count and sides and refuses an illegal die. The host draw is not a second rules engine.
 - Rehearsal (`rehearse`) and the live executor must agree on mechanical outcomes for mechanics this crate claims.

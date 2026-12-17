@@ -276,10 +276,31 @@ fn remember_command(mut finished: Value, session: &Value, command: &Value) -> Va
     finished
 }
 
+/// Lookup keys, then fields the host rebuilds when it submits a seated command.
+///
+/// The digest is the player's request: the command kind and the payload they
+/// chose. An offer view, a timestamp, supplied faces, and the other host
+/// context may differ on a retry without becoming a different request.
+const EXECUTION_CONTEXT: &[&str] = &[
+    "id",
+    "command_id",
+    "digest",
+    "rolls",
+    "view",
+    "listeners",
+    "break_after_pay",
+    "facts",
+    "ts",
+    "timestamp",
+    "updated_at",
+    "created_at",
+    "captured_at",
+];
+
 fn command_digest(command: &Value) -> String {
     let mut payload = command.as_object().cloned().unwrap_or_default();
-    for key in ["id", "command_id", "rolls", "digest"] {
-        payload.remove(key);
+    for key in EXECUTION_CONTEXT {
+        payload.remove(*key);
     }
     digest(&Value::Object(payload))
 }

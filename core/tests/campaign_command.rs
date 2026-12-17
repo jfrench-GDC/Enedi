@@ -229,6 +229,98 @@ fn a_repeated_command_does_not_tick_again_and_a_changed_payload_conflicts() {
 }
 
 #[test]
+fn a_rebuilt_view_and_host_context_do_not_change_request_identity() {
+    let started = session(json!({
+        "document": {
+            "procedures": [{
+                "id": "gain",
+                "player_action": true,
+                "steps": [{"op": "set", "name": "note", "type": "boolean", "value": {"lit": true}}]
+            }]
+        }
+    }));
+    let view = json!({
+        "actor": "pc",
+        "kind": "pc",
+        "present": true,
+        "alive": true,
+        "ended": false,
+        "procedures": [{
+            "id": "gain",
+            "label": "Gain",
+            "player_action": true,
+            "steps": [{"op": "set", "name": "note", "type": "boolean", "value": {"lit": true}}]
+        }],
+        "resources": {},
+        "values": {"light": 0},
+        "tracks": {},
+        "zones": {},
+        "profile": {},
+        "known_facts": [],
+        "scenario_facts": [],
+        "done_procs": [],
+        "captured_at": "2020-01-01T00:00:00Z"
+    });
+    let first_command = json!({
+        "schema": 1,
+        "id": "gain-1",
+        "type": "play",
+        "procedure": "gain",
+        "actor": "pc",
+        "inputs": {"actor": "pc"},
+        "view": view,
+        "listeners": [],
+        "break_after_pay": false,
+        "facts": [],
+        "ts": "2020-01-01T00:00:00Z"
+    });
+    let first: serde_json::Value =
+        serde_json::from_str(&submit(&started, &first_command.to_string()).expect("first"))
+            .unwrap();
+    assert_eq!(first["status"], "completed");
+    let mut again: serde_json::Value = serde_json::from_str(&started).unwrap();
+    again["command_log"] = first["command_log"].clone();
+    let mut rebuilt = view.clone();
+    rebuilt["values"] = json!({"light": 1});
+    rebuilt["captured_at"] = json!("2026-12-17T00:42:00Z");
+    rebuilt["alive"] = json!(false);
+    let retry = json!({
+        "schema": 1,
+        "id": "gain-1",
+        "type": "play",
+        "procedure": "gain",
+        "actor": "pc",
+        "inputs": {"actor": "pc"},
+        "view": rebuilt,
+        "listeners": ["other"],
+        "break_after_pay": true,
+        "facts": ["map"],
+        "ts": "2026-12-17T00:42:00Z",
+        "updated_at": "2026-12-17T00:42:00Z"
+    });
+    let second: serde_json::Value =
+        serde_json::from_str(&submit(&again.to_string(), &retry.to_string()).expect("retry"))
+            .unwrap();
+    assert_eq!(second["duplicate"], true);
+    assert_eq!(second["status"], "completed");
+    let conflict = submit(
+        &again.to_string(),
+        &json!({
+            "schema": 1,
+            "id": "gain-1",
+            "type": "play",
+            "procedure": "mark",
+            "actor": "pc",
+            "inputs": {"actor": "pc"},
+            "view": view
+        })
+        .to_string(),
+    )
+    .expect_err("conflict");
+    assert!(conflict.contains("payload conflict"), "{conflict}");
+}
+
+#[test]
 fn command_schema_is_required_and_unknown_versions_are_refused() {
     let missing = apply_command(&session(json!({})), r#"{"type":"end_turn"}"#).expect_err("bare");
     assert!(missing.contains("schema 1 is required"), "{missing}");

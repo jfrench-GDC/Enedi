@@ -783,11 +783,12 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
     in one transaction. A log failure rolls the state back and is not a success.
 
     A repeated ``command_id`` returns the stored outcome. That includes a rules
-    refusal: the same payload raises the same error and does not run again, even
-    if the campaign has changed since. A different payload is a conflict. A crash
-    before that outcome is stored leaves the id free so the retry can run, and
-    it leaves no replay entry. A rules refusal and its replay entry commit
-    together.
+    refusal: the same player request raises the same error and does not run
+    again, even if the campaign has changed since. The offer view, timestamps,
+    and other host context are not part of that request. A different player
+    payload is a conflict. A crash before that outcome is stored leaves the id
+    free so the retry can run, and it leaves no replay entry. A rules refusal
+    and its replay entry commit together.
     """
     command_id, digest = _command_identity(spec)
     prior = replay_seated(engine, spec)
@@ -831,11 +832,35 @@ def replay_seated(engine: Engine, spec: dict) -> dict | None:
     return delivered
 
 
+# The host rebuilds these around a seated request. They are not the player's payload.
+_EXECUTION_CONTEXT = frozenset({
+    "view",
+    "listeners",
+    "break_after_pay",
+    "facts",
+    "rolls",
+    "digest",
+    "ts",
+    "timestamp",
+    "updated_at",
+    "created_at",
+    "captured_at",
+})
+
+
 def _command_identity(spec: dict) -> tuple[str | None, str | None]:
+    """The command id and a digest of the player's request.
+
+    The same id with the same request replays, including when the host attaches
+    a new offer view or a timestamp. A different request conflicts.
+    """
     command_id = spec.get("command_id") if isinstance(spec, dict) else None
     if not isinstance(command_id, str) or not command_id:
         return None, None
-    payload = {key: value for key, value in spec.items() if key != "command_id"}
+    payload = {
+        key: value for key, value in spec.items()
+        if key != "command_id" and key not in _EXECUTION_CONTEXT
+    }
     return command_id, digest_of(payload)
 
 
