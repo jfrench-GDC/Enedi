@@ -22,7 +22,9 @@
 //! are not copied. The party sheet is not read, and a missing hit-point total
 //! is not filled. An encounter keeps the name, place, note, reward, and the
 //! enemy fields the file already wrote. A missing hit-point total on an enemy
-//! stays missing. A fact
+//! stays missing. A journal entry keeps the text the file already wrote. An
+//! entry with no text is left out, and a trigger that names something this
+//! file did not is refused. A `journal_file` path is not opened. A fact
 //! keeps the text and the people the file already names.
 //! An objective keeps the name the file already gives. An item keeps the
 //! template id and does not gain an effect the file left out.
@@ -701,6 +703,22 @@ const SCENARIO_FIELDS: &[&str] = &[
     "objectives",
     "items",
     "encounters",
+    "journal",
+];
+const JOURNAL_FIELDS: &[&str] = &["id", "title", "text", "unlock", "expands"];
+const UNLOCK_FIELDS: &[&str] = &[
+    "on", "location", "item", "npc", "feature", "fact", "enemy", "stage",
+];
+const JOURNAL_TRIGGERS: &[&str] = &[
+    "start",
+    "enter",
+    "read",
+    "talk",
+    "examine",
+    "recall",
+    "learn",
+    "see_enemy",
+    "defeat",
 ];
 const ENCOUNTER_FIELDS: &[&str] = &[
     "id", "name", "trigger", "location", "note", "reward", "enemies",
@@ -845,6 +863,41 @@ struct SavedScenario {
     items: Vec<ScenarioItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     encounters: Vec<ScenarioEncounter>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    journal: Vec<JournalEntry>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct JournalUnlock {
+    on: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    location: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    item: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    npc: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    feature: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    fact: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    enemy: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stage: Option<i64>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct JournalEntry {
+    id: String,
+    text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unlock: Option<JournalUnlock>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    expands: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -1072,7 +1125,10 @@ fn scenario_shape(value: &mut Value) -> Option<Diagnostic> {
     if let Some(problem) = item_list(object) {
         return Some(problem);
     }
-    encounter_list(object)
+    if let Some(problem) = encounter_list(object) {
+        return Some(problem);
+    }
+    journal_list(object)
 }
 
 fn place_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
@@ -1950,6 +2006,255 @@ fn enemy_list(encounter: &mut Map<String, Value>, path: &str) -> Option<Diagnost
     None
 }
 
+fn journal_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
+    drop_if_null(object, "journal");
+    let kept = {
+        let journal = object.get_mut("journal")?;
+        let Some(rows) = journal.as_array_mut() else {
+            return Some(diagnostic(
+            "/journal",
+            "INVALID_JOURNAL",
+            "journal must be a list of the entries this file already gives. This file was not imported.",
+        ));
+        };
+        let mut seen = BTreeSet::new();
+        let mut kept = Vec::new();
+        for (index, row) in rows.iter_mut().enumerate() {
+            let path = format!("/journal/{index}");
+            let Some(entry) = row.as_object_mut() else {
+                return Some(diagnostic(
+                &path,
+                "INVALID_JOURNAL",
+                "each journal entry needs an id and the text this file already gives. This file was not imported.",
+            ));
+            };
+            if let Some(problem) = unsupported_key(entry, JOURNAL_FIELDS, &path) {
+                return Some(problem);
+            }
+            for key in ["id", "title", "text", "expands"] {
+                trim_string(entry, key);
+                drop_if_null(entry, key);
+            }
+            if let Some(problem) = required_text(
+                entry,
+                "id",
+                "each journal entry needs an id. This file was not imported.",
+            ) {
+                return Some(at_path(&path, problem));
+            }
+            for key in ["title", "expands"] {
+                if let Some(problem) = optional_text(entry, key, &path) {
+                    return Some(problem);
+                }
+                drop_if_blank(entry, key);
+            }
+            if let Some(problem) = optional_text(entry, "text", &path) {
+                return Some(problem);
+            }
+            let id = entry.get("id").and_then(Value::as_str).unwrap_or("");
+            if !seen.insert(id.to_string()) {
+                return Some(diagnostic(
+                &format!("{path}/id"),
+                "DUPLICATE_JOURNAL",
+                format!(
+                    "duplicate journal id \"{id}\". Keep the id this document already uses. This file was not imported."
+                ),
+            ));
+            }
+            if let Some(problem) = journal_unlock(entry, &path) {
+                return Some(problem);
+            }
+            let text = entry
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if text.is_empty() {
+                continue;
+            }
+            if let Some(Value::String(body)) = entry.get_mut("text") {
+                *body = text;
+            }
+            kept.push(Value::Object(entry.clone()));
+        }
+        kept
+    };
+    if kept.is_empty() {
+        object.remove("journal");
+    } else if let Some(journal) = object.get_mut("journal") {
+        *journal = Value::Array(kept);
+    }
+    None
+}
+
+fn journal_unlock(entry: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
+    drop_if_null(entry, "unlock");
+    let unlock = entry.get_mut("unlock")?;
+    let Some(object) = unlock.as_object_mut() else {
+        return Some(diagnostic(
+            &format!("{path}/unlock"),
+            "INVALID_JOURNAL",
+            "an unlock must name the trigger this file already gives. This file was not imported.",
+        ));
+    };
+    let unlock_path = format!("{path}/unlock");
+    if let Some(problem) = unsupported_key(object, UNLOCK_FIELDS, &unlock_path) {
+        return Some(problem);
+    }
+    for key in ["on", "location", "item", "npc", "feature", "fact", "enemy"] {
+        trim_string(object, key);
+        drop_if_null(object, key);
+    }
+    if let Some(problem) = required_text(
+        object,
+        "on",
+        "an unlock needs the trigger this file already gives. This file was not imported.",
+    ) {
+        return Some(at_path(&unlock_path, problem));
+    }
+    let trigger = object.get("on").and_then(Value::as_str).unwrap_or("");
+    if !JOURNAL_TRIGGERS.contains(&trigger) {
+        return Some(diagnostic(
+            &format!("{unlock_path}/on"),
+            "UNSUPPORTED_TRIGGER",
+            format!(
+                "unsupported trigger \"{trigger}\". Use a trigger this file already names. This file was not imported."
+            ),
+        ));
+    }
+    for key in ["location", "item", "npc", "feature", "fact", "enemy"] {
+        if let Some(problem) = optional_text(object, key, &unlock_path) {
+            return Some(problem);
+        }
+        drop_if_blank(object, key);
+    }
+    drop_if_null(object, "stage");
+    optional_whole(object, "stage", &unlock_path, "INVALID_JOURNAL")
+}
+
+fn journal_links(document: &SavedScenario) -> Vec<Diagnostic> {
+    let mut problems = Vec::new();
+    let places: BTreeSet<&str> = document
+        .locations
+        .iter()
+        .map(|place| place.id.as_str())
+        .collect();
+    let items: BTreeSet<&str> = document.items.iter().map(|item| item.id.as_str()).collect();
+    let people: BTreeSet<&str> = document
+        .npcs
+        .iter()
+        .map(|person| person.id.as_str())
+        .collect();
+    let facts: BTreeSet<&str> = document.facts.iter().map(|fact| fact.id.as_str()).collect();
+    let features: BTreeSet<&str> = document
+        .locations
+        .iter()
+        .flat_map(|place| place.features.iter().map(|feature| feature.id.as_str()))
+        .collect();
+    let mut foes = BTreeSet::new();
+    for encounter in &document.encounters {
+        foes.insert(encounter.id.as_str());
+        foes.insert(encounter.name.as_str());
+        for enemy in &encounter.enemies {
+            if !enemy.id.is_empty() {
+                foes.insert(enemy.id.as_str());
+            }
+            foes.insert(enemy.name.as_str());
+        }
+    }
+    let kept: BTreeSet<&str> = document
+        .journal
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
+    for (index, entry) in document.journal.iter().enumerate() {
+        if !entry.expands.is_empty() && !kept.contains(entry.expands.as_str()) {
+            problems.push(diagnostic(
+                &format!("/journal/{index}/expands"),
+                "UNKNOWN_REFERENCE",
+                format!(
+                    "expands \"{}\" is not a journal entry in this file. Point it at one this document already names. This file was not imported.",
+                    entry.expands
+                ),
+            ));
+        }
+        let Some(unlock) = &entry.unlock else {
+            continue;
+        };
+        let required = match unlock.on.as_str() {
+            "enter" => Some("location"),
+            "read" => Some("item"),
+            "talk" => Some("npc"),
+            "examine" | "recall" => Some("feature"),
+            "learn" => Some("fact"),
+            "see_enemy" | "defeat" => Some("enemy"),
+            _ => None,
+        };
+        if let Some(key) = required {
+            let value = unlock_ref(unlock, key);
+            if value.is_empty() {
+                problems.push(diagnostic(
+                    &format!("/journal/{index}/unlock/{key}"),
+                    "MISSING_FIELD",
+                    format!(
+                        "trigger \"{}\" needs a {key} this file already names. This file was not imported.",
+                        unlock.on
+                    ),
+                ));
+                continue;
+            }
+        }
+        for (key, value) in unlock_refs(unlock) {
+            if value.is_empty() {
+                continue;
+            }
+            let known = match key {
+                "location" => places.contains(value),
+                "item" => items.contains(value),
+                "npc" => people.contains(value),
+                "feature" => features.contains(value),
+                "fact" => facts.contains(value),
+                "enemy" => foes.contains(value),
+                _ => false,
+            };
+            if !known {
+                problems.push(diagnostic(
+                    &format!("/journal/{index}/unlock/{key}"),
+                    "UNKNOWN_REFERENCE",
+                    format!(
+                        "{key} \"{value}\" is not in this file. Point it at one this document already names. This file was not imported."
+                    ),
+                ));
+            }
+        }
+    }
+    problems
+}
+
+fn unlock_ref<'a>(unlock: &'a JournalUnlock, key: &str) -> &'a str {
+    match key {
+        "location" => unlock.location.as_str(),
+        "item" => unlock.item.as_str(),
+        "npc" => unlock.npc.as_str(),
+        "feature" => unlock.feature.as_str(),
+        "fact" => unlock.fact.as_str(),
+        "enemy" => unlock.enemy.as_str(),
+        _ => "",
+    }
+}
+
+fn unlock_refs(unlock: &JournalUnlock) -> [(&str, &str); 6] {
+    [
+        ("location", unlock.location.as_str()),
+        ("item", unlock.item.as_str()),
+        ("npc", unlock.npc.as_str()),
+        ("feature", unlock.feature.as_str()),
+        ("fact", unlock.fact.as_str()),
+        ("enemy", unlock.enemy.as_str()),
+    ]
+}
+
 fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
     let mut problems = Vec::new();
     let ids: BTreeSet<&str> = document
@@ -2057,6 +2362,7 @@ fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
             ));
         }
     }
+    problems.extend(journal_links(document));
     if !problems.is_empty() {
         return problems;
     }
@@ -3437,5 +3743,116 @@ mod tests {
             refused_attacks["diagnostics"][0]["path"],
             "/encounters/0/enemies/0/attacks"
         );
+    }
+
+    fn with_journal(mut source: Value) -> Value {
+        source["locations"][0]["features"] = json!([{
+            "id": "hearth",
+            "name": "The Cold Hearth"
+        }]);
+        source["items"] = json!([{
+            "id": "ring",
+            "name": "Signet Ring of the Hollow"
+        }]);
+        source["journal"] = json!([
+            {
+                "id": "cold-night",
+                "title": "The Cold Night",
+                "text": "The hearths have gone cold.",
+                "unlock": {"on": "start"}
+            },
+            {
+                "id": "blank-page",
+                "title": "Unwritten",
+                "text": " "
+            },
+            {
+                "id": "hearth-note",
+                "text": "The stones remember the fire.",
+                "unlock": {"on": "examine", "feature": "hearth"},
+                "expands": "cold-night"
+            },
+            {
+                "id": "guard-seen",
+                "text": "Halven stands on the bridge.",
+                "unlock": {"on": "see_enemy", "enemy": "bridge-guard", "stage": 1}
+            }
+        ]);
+        source
+    }
+
+    #[test]
+    fn journal_entries_round_trip_without_authoring_a_missing_line() {
+        let imported = parsed(&import_scenario(
+            &with_journal(with_guard(corridor())).to_string(),
+        ));
+        assert_eq!(imported["ok"], true, "{imported}");
+        let document = &imported["document"];
+        assert!(document.get("party").is_none());
+        assert_eq!(document["journal"].as_array().unwrap().len(), 3);
+        assert_eq!(document["journal"][0]["id"], "cold-night");
+        assert_eq!(document["journal"][0]["title"], "The Cold Night");
+        assert_eq!(
+            document["journal"][0]["text"],
+            "The hearths have gone cold."
+        );
+        assert_eq!(document["journal"][0]["unlock"]["on"], "start");
+        assert!(document["journal"][0]["unlock"].get("feature").is_none());
+        let ids: Vec<&str> = document["journal"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        assert!(!ids.contains(&"blank-page"));
+        assert_eq!(document["journal"][1]["expands"], "cold-night");
+        assert_eq!(document["journal"][1]["unlock"]["feature"], "hearth");
+        assert!(document["journal"][1].get("title").is_none());
+        assert_eq!(document["journal"][2]["unlock"]["enemy"], "bridge-guard");
+        assert_eq!(document["journal"][2]["unlock"]["stage"], 1);
+
+        let exported = parsed(&export_scenario(&document.to_string(), "json"));
+        assert_eq!(
+            parsed(&import_scenario(exported["body"].as_str().unwrap()))["document"],
+            *document
+        );
+        let compiled = parsed(&crate::compile_json(&document.to_string()).unwrap());
+        assert_eq!(compiled["plan"], Value::Null);
+    }
+
+    #[test]
+    fn a_journal_entry_without_an_id_or_an_unknown_feature_is_not_imported() {
+        let mut missing_id = with_journal(with_guard(corridor()));
+        missing_id["journal"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("id");
+        let refused_id = parsed(&import_scenario(&missing_id.to_string()));
+        assert_eq!(refused_id["ok"], json!(false));
+        assert!(refused_id.get("document").is_none());
+        assert_eq!(refused_id["diagnostics"][0]["path"], "/journal/0/id");
+        assert_eq!(refused_id["diagnostics"][0]["code"], "MISSING_FIELD");
+
+        let mut unknown_feature = with_journal(with_guard(corridor()));
+        unknown_feature["journal"][2]["unlock"]["feature"] = json!("span");
+        let refused_feature = parsed(&import_scenario(&unknown_feature.to_string()));
+        assert_eq!(refused_feature["ok"], json!(false));
+        assert!(refused_feature.get("document").is_none());
+        assert_eq!(
+            refused_feature["diagnostics"][0]["code"],
+            "UNKNOWN_REFERENCE"
+        );
+        assert_eq!(
+            refused_feature["diagnostics"][0]["path"],
+            "/journal/1/unlock/feature"
+        );
+
+        let mut sibling = corridor();
+        sibling["journal_file"] = json!("minster_journal.yaml");
+        let refused_file = parsed(&import_scenario(&sibling.to_string()));
+        assert_eq!(refused_file["ok"], json!(false));
+        assert!(refused_file.get("document").is_none());
+        assert_eq!(refused_file["diagnostics"][0]["code"], "UNSUPPORTED_FIELD");
+        assert_eq!(refused_file["diagnostics"][0]["path"], "/journal_file");
     }
 }

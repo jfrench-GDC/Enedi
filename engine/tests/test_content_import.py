@@ -1032,3 +1032,83 @@ def test_an_encounter_without_a_name_or_an_unknown_place_is_not_imported():
     assert "document" not in refused_attacks
     assert refused_attacks["diagnostics"][0]["code"] == "UNSUPPORTED_FIELD"
     assert refused_attacks["diagnostics"][0]["path"] == "/encounters/0/enemies/0/attacks"
+
+
+def with_journal(source):
+    document = json.loads(json.dumps(source))
+    document["locations"][0]["features"] = [
+        {"id": "hearth", "name": "The Cold Hearth"}
+    ]
+    document["items"] = [{"id": "ring", "name": "Signet Ring of the Hollow"}]
+    document["journal"] = [
+        {
+            "id": "cold-night",
+            "title": "The Cold Night",
+            "text": "The hearths have gone cold.",
+            "unlock": {"on": "start"},
+        },
+        {"id": "blank-page", "title": "Unwritten", "text": " "},
+        {
+            "id": "hearth-note",
+            "text": "The stones remember the fire.",
+            "unlock": {"on": "examine", "feature": "hearth"},
+            "expands": "cold-night",
+        },
+        {
+            "id": "guard-seen",
+            "text": "Halven stands on the bridge.",
+            "unlock": {"on": "see_enemy", "enemy": "bridge-guard", "stage": 1},
+        },
+    ]
+    return document
+
+
+def test_journal_entries_round_trip_without_authoring_a_missing_line():
+    imported = scenario_report(json.dumps(with_journal(with_guard(corridor()))))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    assert "party" not in document
+    assert len(document["journal"]) == 3
+    assert document["journal"][0]["id"] == "cold-night"
+    assert document["journal"][0]["title"] == "The Cold Night"
+    assert document["journal"][0]["text"] == "The hearths have gone cold."
+    assert document["journal"][0]["unlock"]["on"] == "start"
+    assert "feature" not in document["journal"][0]["unlock"]
+    assert "blank-page" not in [entry["id"] for entry in document["journal"]]
+    assert document["journal"][1]["expands"] == "cold-night"
+    assert document["journal"][1]["unlock"]["feature"] == "hearth"
+    assert "title" not in document["journal"][1]
+    assert document["journal"][2]["unlock"]["enemy"] == "bridge-guard"
+    assert document["journal"][2]["unlock"]["stage"] == 1
+
+    exported = json.loads(enedi_core.export_scenario(json.dumps(document), "json"))
+    assert exported["ok"] is True, exported
+    assert scenario_report(exported["body"])["document"] == document
+    compiled = compile_authoring(document)
+    assert compiled["plan"] is None
+
+
+def test_a_journal_entry_without_an_id_or_an_unknown_feature_is_not_imported():
+    missing_id = with_journal(with_guard(corridor()))
+    del missing_id["journal"][0]["id"]
+    refused_id = scenario_report(json.dumps(missing_id))
+    assert refused_id["ok"] is False
+    assert "document" not in refused_id
+    assert refused_id["diagnostics"][0]["path"] == "/journal/0/id"
+    assert refused_id["diagnostics"][0]["code"] == "MISSING_FIELD"
+
+    unknown_feature = with_journal(with_guard(corridor()))
+    unknown_feature["journal"][2]["unlock"]["feature"] = "span"
+    refused_feature = scenario_report(json.dumps(unknown_feature))
+    assert refused_feature["ok"] is False
+    assert "document" not in refused_feature
+    assert refused_feature["diagnostics"][0]["code"] == "UNKNOWN_REFERENCE"
+    assert refused_feature["diagnostics"][0]["path"] == "/journal/1/unlock/feature"
+
+    sibling = corridor()
+    sibling["journal_file"] = "minster_journal.yaml"
+    refused_file = scenario_report(json.dumps(sibling))
+    assert refused_file["ok"] is False
+    assert "document" not in refused_file
+    assert refused_file["diagnostics"][0]["code"] == "UNSUPPORTED_FIELD"
+    assert refused_file["diagnostics"][0]["path"] == "/journal_file"
