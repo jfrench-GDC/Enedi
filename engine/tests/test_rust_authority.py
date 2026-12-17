@@ -461,6 +461,7 @@ class RustAuthority(unittest.TestCase):
             )
 
     def test_a_rust_pin_does_not_project_through_python_when_rust_is_missing(self):
+        """R4. A Rust pin whose core is missing raises EXECUTOR_UNAVAILABLE instead of listing Python actions."""
         engine = self.engine
         panel(engine, engine.campaign.entities["pc"])
         self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
@@ -1406,6 +1407,36 @@ class RustAuthority(unittest.TestCase):
                 )
             self.assertIn("Unknown action", str(refused.exception))
             self.assertEqual(_resource(engine, "light"), before)
+
+    def test_legacy_runner_methods_raise_while_python_gameplay_is_disabled(self):
+        """R3. Runner.start, Runner.tick, and Runner._truth raise while Python gameplay evaluation is disabled. A Python pin still uses that path."""
+        mark = procedures.construct(
+            "mark", "Mark",
+            [{"op": "set", "name": "found", "type": "number", "value": {"lit": 1}}],
+            outputs=[{"name": "found", "type": "number"}],
+        )
+        doc = procedures.normalize(procedures.document([mark], revision="r3"))
+        runner = procedures.Runner(doc, seed=1)
+        with core_bridge.python_gameplay_disabled():
+            with self.assertRaises(procedures.ProcedureError) as started:
+                runner.start("mark")
+            self.assertIn("PYTHON_GAMEPLAY_DISABLED", str(started.exception))
+            with self.assertRaises(procedures.ProcedureError) as ticked:
+                runner.tick()
+            self.assertIn("PYTHON_GAMEPLAY_DISABLED", str(ticked.exception))
+            with self.assertRaises(procedures.ProcedureError) as truth:
+                runner._truth({}, {"lit": True})
+            self.assertIn("PYTHON_GAMEPLAY_DISABLED", str(truth.exception))
+            with self.assertRaises(procedures.ProcedureError) as pinned:
+                core_bridge.start_runner(
+                    core_bridge.PYTHON, procedures.Runner(doc, seed=1), "mark",
+                )
+            self.assertIn("PYTHON_GAMEPLAY_DISABLED", str(pinned.exception))
+        played = core_bridge.start_runner(
+            core_bridge.PYTHON, procedures.Runner(doc, seed=1), "mark",
+        )
+        self.assertEqual(played["status"], "completed")
+        self.assertEqual(played["outputs"]["found"], 1)
 
 
 def _resource(engine, rid):

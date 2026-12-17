@@ -441,6 +441,7 @@ fn a_refilled_resource_input_is_the_same_request() {
     assert!(procedure.contains("payload conflict"), "{procedure}");
 }
 
+// R2. Schema 1 is required. Schema 2 is refused.
 #[test]
 fn command_schema_is_required_and_unknown_versions_are_refused() {
     let missing = apply_command(&session(json!({})), r#"{"type":"end_turn"}"#).expect_err("bare");

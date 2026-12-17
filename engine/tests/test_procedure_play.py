@@ -410,6 +410,7 @@ class ProcedurePlay(unittest.TestCase):
             self.assertEqual(bool(view["actions"][1]["blocked"]), dc != 12)
 
     def test_seated_replay_keeps_both_players_the_gm_and_a_reload(self):
+        """08. Seated replay keeps both players, the GM, and a reload, and a changed hit-point total is rejected."""
         from dmcore import gm_desk, procedure_play
         from dmcore.dice import Roller
         from dmcore.playtest_stats import (
@@ -498,6 +499,17 @@ class ProcedurePlay(unittest.TestCase):
             self.store.load_campaign(campaign.id).procedure_state["executor"],
             played["executor"],
         )
+        saved = self.store.load_campaign(campaign.id)
+        self.assertEqual(saved.entities["ada"].hp, 10)
+        saved.entities["ada"].data["hp"] = 0
+        self.store.save(saved)
+        hurt = replay_playthrough(self.store, campaign.id)
+        self.assertFalse(hurt["ok"], hurt)
+        self.assertTrue(any("diverged" in row.get("note", "") for row in hurt["divergences"]))
+        saved.entities["ada"].data["hp"] = 10
+        self.store.save(saved)
+        healed = replay_playthrough(self.store, campaign.id)
+        self.assertTrue(healed["ok"], healed.get("divergences"))
 
         log = self.store.load_action_log(campaign.id)
         self.assertTrue(all(row["state"] for row in log))
@@ -700,7 +712,7 @@ class ProcedurePlay(unittest.TestCase):
         self.assertTrue(again["ok"], again.get("divergences"))
 
     def test_replay_uses_the_pinned_runtime_when_the_profile_is_gone(self):
-        """P0-B. Replay keeps the saved campaign after the authoring profile is gone."""
+        """P0-B and 03. Replay keeps the saved campaign after the authoring profile is gone."""
         from dmcore.playtest_stats import replay_playthrough
 
         engine = self._seat_book(self._frightened_book(), "pin-replay")

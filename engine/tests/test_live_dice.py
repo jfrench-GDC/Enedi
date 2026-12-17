@@ -174,6 +174,51 @@ class TestLiveDice(unittest.TestCase):
         restored._overlay = engine._overlay
         return restored
 
+    def test_custom_faces_a_condition_modifier_and_one_turn_expiry_survive_a_reload(self):
+        """04. Custom faces, a condition modifier, and one-turn expiry survive a reload."""
+        from dmcore.procedure_play import advance_turn
+
+        omen = _check("omen-check", "Omen")
+        omen["steps"][0]["instrument"] = "omen"
+        search = _check("search", "Search")
+        mark = construct(
+            "mark", "Mark",
+            [{"op": "condition", "id": "frightened", "target": "self", "duration": {"turns": 1}}],
+        )
+        mark["player_action"] = True
+        body = document(
+            [omen, search, mark],
+            revision="survive",
+            conditions=[{
+                "id": "frightened",
+                "label": "Frightened",
+                "modifiers": [{"target": "search", "delta": -2}],
+            }],
+        )
+        body["instruments"] = [{"id": "omen", "label": "Omen", "faces": [
+            {"value": {"number": 99}, "weight": 1},
+            {"value": {"symbol": "omen"}, "weight": 1},
+        ]}]
+        self.assertFalse(diagnose(body))
+        engine = _seat(body, "survive-reload")
+        self.addCleanup(engine._overlay.cleanup)
+        engine.roller.roll.return_value.total = 1
+        execute_action(
+            {"type": "kernel_action", "actor": "pc", "action": "omen-check"}, engine,
+        )
+        engine = self._reload(engine)
+        self.assertEqual(engine.campaign.roll_log[-1].dice, [99])
+        self.assertEqual(engine.campaign.roll_log[-1].formula, "1d2")
+
+        execute_action({"type": "kernel_action", "actor": "pc", "action": "mark"}, engine)
+        engine = self._reload(engine)
+        self.assertEqual(self._bonus(engine), -2)
+        self.assertEqual(engine.campaign.procedure_state["conditions"][0]["duration"]["turns"], 1)
+        advance_turn(engine)
+        engine = self._reload(engine)
+        self.assertEqual(engine.campaign.procedure_state.get("conditions") or [], [])
+        self.assertEqual(self._bonus(engine), 0)
+
     def test_a_one_turn_condition_expires_across_save_and_reload(self):
         from dmcore import core_bridge
         from dmcore.procedure_play import TableRunner, advance_turn

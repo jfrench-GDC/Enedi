@@ -48,7 +48,8 @@
   "03": {
     "acceptance_sha256": "186e1e271aa07ca5ca3105121a8cc682e21c501acdd4a4170d649d05300005a9",
     "required_evidence": [
-      "behavioural_test"
+      "behavioural_test",
+      "persistence_test"
     ]
   },
   "04": {
@@ -90,7 +91,8 @@
   "R2": {
     "acceptance_sha256": "0696cb7116c132301b34701e8d0e5c1fbf0314844e2401370c06880bea786140",
     "required_evidence": [
-      "behavioural_test"
+      "behavioural_test",
+      "negative_control"
     ]
   },
   "R3": {
@@ -102,7 +104,8 @@
   "R4": {
     "acceptance_sha256": "f8de980f7938869f40cdf76205eedf9c394e1333c890b775681e0ce4dcee7c4c",
     "required_evidence": [
-      "behavioural_test"
+      "behavioural_test",
+      "negative_control"
     ]
   },
   "R5": {

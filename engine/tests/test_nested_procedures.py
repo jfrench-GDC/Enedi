@@ -103,6 +103,7 @@ class TestNestedProcedures(unittest.TestCase):
         self.assertIn("missing reference n", str(caught.exception))
 
     def test_a_manual_helper_keeps_its_output_until_someone_continues(self):
+        """07. A helper returns its own result, and a manual helper stays suspended until continue."""
         doc = self._pair(
             [_set("n", "number", {"lit": 7})],
             [

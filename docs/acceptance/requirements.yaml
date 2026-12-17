@@ -97,10 +97,12 @@ requirements:
     is refused, and replay uses the pinned runtime when the authoring profile is gone.
   required_evidence:
   - behavioural_test
+  - persistence_test
   evidence:
     behavioural_test: engine/tests/test_campaign_executor.py::SeatedCampaignTests::test_an_unknown_executor_is_rejected_and_its_pin_stays
+    persistence_test: engine/tests/test_procedure_play.py::ProcedurePlay::test_replay_uses_the_pinned_runtime_when_the_profile_is_gone
   status: partial
-  notes: An unknown executor is refused and the saved pin is unchanged. The profile-gone replay remains unbound because this row has one evidence category. A local Mac run does not add that second test.
+  notes: An unknown executor is refused and the saved pin is unchanged. Replay after the authoring profile is gone is the persistence test. Status stays partial. M0 is not signed off.
 - id: '04'
   title: Custom dice, conditions, modifiers and expiry
   acceptance:
@@ -108,8 +110,10 @@ requirements:
     survive a reload.
   required_evidence:
   - behavioural_test
+  evidence:
+    behavioural_test: engine/tests/test_live_dice.py::TestLiveDice::test_custom_faces_a_condition_modifier_and_one_turn_expiry_survive_a_reload
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: Custom faces, the frightened modifier, and one-turn expiry each survive a reload in that test. Status stays partial. M0 is not signed off.
 - id: '05'
   title: Automated, Assisted, Manual and Adjudicated interaction modes
   acceptance:
@@ -129,7 +133,7 @@ requirements:
   required_evidence:
   - behavioural_test
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: Valid costs and a failed guard are rehearsed, and helpers compile in other tests. No one test asserts that the installed job runs that suite, and this row does not invent a historical CI result. Status stays partial.
 - id: '07'
   title: Nested procedures, scoped results and suspended execution
   acceptance:
@@ -137,8 +141,10 @@ requirements:
     manual helper stays suspended until continue.
   required_evidence:
   - behavioural_test
+  evidence:
+    behavioural_test: engine/tests/test_nested_procedures.py::TestNestedProcedures::test_a_manual_helper_keeps_its_output_until_someone_continues
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: The helper's own output stays suspended until resume, and the caller then reads that result. Status stays partial. M0 is not signed off.
 - id: 08
   title: Deterministic multiplayer replay and complete state verification
   acceptance:
@@ -146,8 +152,10 @@ requirements:
     the GM, and a reload, and a changed hit-point total is rejected.
   required_evidence:
   - behavioural_test
+  evidence:
+    behavioural_test: engine/tests/test_procedure_play.py::ProcedurePlay::test_seated_replay_keeps_both_players_the_gm_and_a_reload
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: The seated replay keeps Ada, Bo, and the GM across reloads, and a changed hit-point total is rejected. Status stays partial. M0 is not signed off.
 - id: R1
   title: The ownership ledger is [docs/ownership
   acceptance:
@@ -155,8 +163,10 @@ requirements:
     owner, the regression, and the condition for deleting the Python path.
   required_evidence:
   - behavioural_test
+  evidence:
+    behavioural_test: engine/tests/test_ownership_ledger.py::OwnershipLedger::test_each_row_names_the_caller_the_owner_the_regression_and_the_removal
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: Each ledger row names the Python caller, the Rust owner, the regression, and the removal condition. Status stays partial. M0 is not signed off.
 - id: R2
   title: Command schema is 1
   acceptance:
@@ -166,10 +176,12 @@ requirements:
     does not reopen a stored refusal. Any other schema is refused.
   required_evidence:
   - behavioural_test
+  - negative_control
   evidence:
     behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_refused_command_keeps_its_id_when_the_table_changes
+    negative_control: cargo:core/tests/campaign_command.rs::command_schema_is_required_and_unknown_versions_are_refused
   status: partial
-  notes: The same id returns the stored refusal after the campaign changes, and a different payload conflicts. Receipt schema, digest, and an unknown schema remain unbound because this row has one evidence category. A local Mac run does not add that second test.
+  notes: The same id returns the stored refusal after the campaign changes, and a different payload conflicts. Schema 1 is required and schema 2 is refused. Receipt schema and digest on play, answer, cancel, and end_turn stay unbound. Status stays partial. M0 is not signed off.
 - id: R3
   title: A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution
   acceptance:
@@ -178,8 +190,10 @@ requirements:
     Python pin still uses that legacy path.
   required_evidence:
   - behavioural_test
+  evidence:
+    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_legacy_runner_methods_raise_while_python_gameplay_is_disabled
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: Runner.start, Runner.tick, and Runner._truth raise while Python gameplay evaluation is disabled. A Python executor still uses that path when evaluation is enabled. Status stays partial. M0 is not signed off.
 - id: R4
   title: The executor is recorded before the first seat projection
   acceptance:
@@ -188,10 +202,12 @@ requirements:
     instead of listing Python actions. Legacy pins and the GM desk prompt stay on the host.
   required_evidence:
   - behavioural_test
+  - negative_control
   evidence:
     behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_new_seat_is_pinned_before_its_first_projection
+    negative_control: engine/tests/test_rust_authority.py::RustAuthority::test_a_rust_pin_does_not_project_through_python_when_rust_is_missing
   status: partial
-  notes: The executor is stored before the first projection, and that projection's blocked reasons come from Rust. Resources, clocks, a missing core, and legacy pins remain unbound because this row has one evidence category. A local Mac run does not add that second test.
+  notes: The executor is stored before the first projection, and that projection's blocked reasons come from Rust. A missing core raises EXECUTOR_UNAVAILABLE instead of listing Python actions. Resources, clocks, and legacy pins stay unbound. Status stays partial. M0 is not signed off.
 - id: R5
   title: Replay of the supported lifecycle passes while Python gameplay evaluation is disabled
   acceptance:
@@ -203,7 +219,7 @@ requirements:
   required_evidence:
   - behavioural_test
   status: partial
-  notes: The installed-wheel gate is a local run of python tools/agent_ci.py on this Mac. The register stays partial until a test file names this id.
+  notes: Replay, the fingerprint, a rolled-back save, a stale ticket, and the host walking the action log are split across tests. No one test asserts that whole line. The local-Mac gate sentence stays in the acceptance text. Status stays partial.
 - id: R6
   title: Make Rust mandatory for supported new campaigns, with explicit legacy compatibility
   acceptance:
@@ -212,8 +228,10 @@ requirements:
     an executor, stays on Python. An unknown pin is refused.
   required_evidence:
   - behavioural_test
+  evidence:
+    behavioural_test: engine/tests/test_campaign_executor.py::SeatedCampaignTests::test_a_new_campaign_requires_rust_and_legacy_pins_stay
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: A new campaign requires the Rust core. A Python pin and played progress with no executor stay on Python. An unknown pin is refused. Status stays partial. M0 is not signed off.
 - id: '10'
   title: Compile the complete editable Studio document
   acceptance:
@@ -227,7 +245,7 @@ requirements:
   evidence:
     behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_the_studio_report_matches_the_host_plan_and_the_seat_offers
   status: partial
-  notes: The installed wheel's report, the host plan, and the seat offers name the same plays. A book with no procedures remains unbound on this single evidence category.
+  notes: The installed wheel's report, the host plan, and the seat offers name the same plays. A book with no procedures remains unbound. `a_book_with_no_procedures_keeps_its_definitions` keeps characters, kit, world, an engine value, and seats, and does not assert book links. It is a library unit test, not an integration-test identity this register can collect. Status stays partial.
 - id: '22'
   title: A seated command that carries an id is stored once, including a rules refusal, and that refusal
     commits with its replay entry

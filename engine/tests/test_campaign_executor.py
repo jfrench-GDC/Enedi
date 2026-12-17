@@ -368,27 +368,27 @@ class CampaignExecutorTests(_Files, unittest.TestCase):
 
 
 class SeatedCampaignTests(_Files, unittest.TestCase):
-    def _engine(self, procedure_state=None):
+    def _engine(self, procedure_state=None, name="seated"):
         doc = _document(player=True)
         campaign = Campaign(
-            id="seated",
+            id=name,
             scenario_id="room",
             ruleset="p0-executor",
             runtime=pin(doc, doc["revision"]),
             entities={"pc": Entity("pc", "pc", "Charles", {"hp": 10})},
             procedure_state=dict(procedure_state or {}),
         )
-        store = StateStore(self._path("seated.sqlite"), enable_mirror=False)
+        store = StateStore(self._path(name + ".sqlite"), enable_mirror=False)
         self.stores.append(store)
         store.save(campaign)
         return Engine(campaign, store=store), store
 
-    def _reload(self, store):
+    def _reload(self, store, name="seated"):
         path = store.path
         store.close()
         opened = StateStore(path, enable_mirror=False)
         self.stores.append(opened)
-        return Engine(opened.load_campaign("seated"), store=opened), opened
+        return Engine(opened.load_campaign(name), store=opened), opened
 
     def test_a_new_seated_campaign_pins_its_first_executor_and_a_reload_keeps_it(self):
         chosen = core_bridge.for_new_campaign()
@@ -461,6 +461,52 @@ class SeatedCampaignTests(_Files, unittest.TestCase):
             procedure_play.seed_replay_executor(fresh, engine.campaign)
             self.assertEqual(procedure_play._campaign_executor(fresh), core_bridge.PYTHON)
             self.assertEqual(fresh.campaign.procedure_state["executor"], core_bridge.PYTHON)
+
+    def test_a_new_campaign_requires_rust_and_legacy_pins_stay(self):
+        """R6. A new campaign requires Rust. A Python pin and played progress with no executor stay on Python. An unknown pin is refused."""
+        self.assertEqual(core_bridge.for_new_campaign(), core_bridge.RUST)
+        with hide_rust_core():
+            with self.assertRaises(ProcedureError) as missing:
+                core_bridge.for_new_campaign()
+            self.assertIn("EXECUTOR_UNAVAILABLE", str(missing.exception))
+            self.assertIn("a new campaign needs the Rust core", str(missing.exception))
+
+        fresh, _fresh_store = self._engine(name="r6-new")
+        self.assertEqual(procedure_play._campaign_executor(fresh), core_bridge.RUST)
+        procedure_play.perform(fresh, "pc", "mark")
+        self.assertEqual(fresh.campaign.procedure_state["executor"], core_bridge.RUST)
+
+        pinned, _pinned_store = self._engine(
+            {"executor": core_bridge.PYTHON, "done_procs": ["mark"]}, name="r6-python",
+        )
+        with patch.object(core_bridge, "for_new_campaign", return_value=core_bridge.RUST):
+            self.assertEqual(procedure_play._campaign_executor(pinned), core_bridge.PYTHON)
+            procedure_play.perform(pinned, "pc", "mark")
+        self.assertEqual(pinned.campaign.procedure_state["executor"], core_bridge.PYTHON)
+
+        played, played_store = self._engine(name="r6-played")
+        procedure_play.perform(played, "pc", "mark")
+        state = dict(played.campaign.procedure_state)
+        self.assertTrue(state.get("done_procs"))
+        state.pop("executor")
+        played.campaign.procedure_state = state
+        played_store.save(played.campaign)
+        restored, _opened = self._reload(played_store, "r6-played")
+        self.assertNotIn("executor", restored.campaign.procedure_state)
+        with patch.object(core_bridge, "for_new_campaign", return_value=core_bridge.RUST):
+            self.assertEqual(procedure_play._campaign_executor(restored), core_bridge.PYTHON)
+            procedure_play.perform(restored, "pc", "mark")
+        self.assertEqual(restored.campaign.procedure_state["executor"], core_bridge.PYTHON)
+
+        unknown, unknown_store = self._engine(
+            {"executor": "rust-9", "done_procs": ["mark"]}, name="r6-unknown",
+        )
+        with self.assertRaises(EngineError) as refused:
+            procedure_play.perform(unknown, "pc", "mark")
+        self.assertIn("EXECUTOR_INCOMPATIBLE", str(refused.exception))
+        saved = unknown_store.load_campaign("r6-unknown")
+        self.assertEqual(saved.procedure_state["executor"], "rust-9")
+        self.assertEqual(saved.procedure_state["done_procs"], ["mark"])
 
 
 if __name__ == "__main__":

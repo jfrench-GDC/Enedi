@@ -25,3 +25,27 @@ approvals:
       this Mac. A queued GitHub macOS or Windows job is not required. Replay,
       the fingerprint, a rolled-back save, and a stale ticket stay in the
       sentence.
+  - id: "03"
+    acceptance_sha256: 186e1e271aa07ca5ca3105121a8cc682e21c501acdd4a4170d649d05300005a9
+    approver: jfrench-GDC
+    evidence_change: true
+    reason: >
+      Profile-gone replay is a second category, persistence_test, beside the
+      unknown-pin behavioural test. The acceptance sentence is unchanged.
+  - id: R2
+    acceptance_sha256: 0696cb7116c132301b34701e8d0e5c1fbf0314844e2401370c06880bea786140
+    approver: jfrench-GDC
+    evidence_change: true
+    reason: >
+      Schema required and schema 2 refused are a negative_control beside the
+      stored-refusal behavioural test. Receipt schema and digest on play,
+      answer, cancel, and end_turn stay unbound. The acceptance sentence is
+      unchanged.
+  - id: R4
+    acceptance_sha256: f8de980f7938869f40cdf76205eedf9c394e1333c890b775681e0ce4dcee7c4c
+    approver: jfrench-GDC
+    evidence_change: true
+    reason: >
+      A missing Rust core is a negative_control beside the first-projection
+      behavioural test. Resources, clocks, and legacy pins stay unbound. The
+      acceptance sentence is unchanged.
