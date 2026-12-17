@@ -3,8 +3,11 @@
 //! [`stale`] reports the same missing copies, changed sources, and
 //! byte-for-byte differences as `site/sync_vendor.py`. It does not copy
 //! artwork, encode WebP, or rewrite `vendor-manifest.json`. Those stay on
-//! `python3 site/sync_vendor.py`, which remains the equivalent command.
-//! `site/build_minster.py` runs this check before it writes the excerpt.
+//! `python3 site/sync_vendor.py` for covers. [`copy_identical`] copies
+//! `dice.js`, `icon.svg`, and audio by writing the source bytes unchanged.
+//! It does not encode WebP or rewrite `vendor-manifest.json`.
+//! `site/build_minster.py` runs the staleness check before it writes the
+//! excerpt, and it does not run the copy.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -63,6 +66,39 @@ pub fn stale(site: &Path) -> Result<Vec<String>, String> {
         }
     }
     Ok(out)
+}
+
+/// Copy `dice.js`, `icon.svg`, and audio by writing each source's bytes.
+///
+/// A cover (`.png` source, `.webp` destination) is skipped. `vendor-manifest.json`
+/// is not read or written. Returns how many destinations were created or replaced.
+/// A missing source fails before any later file is written.
+pub fn copy_identical(site: &Path) -> Result<usize, String> {
+    let site = open_site(site)?;
+    let mut written = 0;
+    for item in plan(&site)? {
+        if !item.byte_compare {
+            continue;
+        }
+        if !item.source.exists() {
+            return Err(format!("Source missing: {}", item.source_label));
+        }
+        let source_bytes = fs::read(&item.source)
+            .map_err(|err| format!("cannot read {}: {err}", item.source.display()))?;
+        let current = item.dest.is_file()
+            && fs::read(&item.dest).ok().as_deref() == Some(source_bytes.as_slice());
+        if current {
+            continue;
+        }
+        if let Some(parent) = item.dest.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
+        }
+        fs::write(&item.dest, &source_bytes)
+            .map_err(|err| format!("cannot write {}: {err}", item.dest.display()))?;
+        written += 1;
+    }
+    Ok(written)
 }
 
 /// Lowercase sha256 of `bytes`, the same digest `hashlib.sha256` writes into

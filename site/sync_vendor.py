@@ -5,8 +5,11 @@
 
 The same --check report, without writing, is:
     cargo run --locked --manifest-path site/vendor-check/Cargo.toml -- --site site
-site/build_minster.py runs that command before it writes. This script still copies every
-vendored file, including the Pillow WebP covers.
+site/build_minster.py runs that command before it writes. It does not copy files.
+
+dice.js, icon.svg, and audio are copied byte for byte by:
+    cargo run --locked --bin copy-vendor-bytes --manifest-path site/vendor-check/Cargo.toml -- --site site
+This script still encodes covers with Pillow and still writes vendor-manifest.json.
 
 Sources (read, never edited)                                      ->  vendored copy
   engine/dmcore/web/dice.js                                    ->  assets/enedi/vendor/dice.js       (byte for byte)
@@ -23,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -109,17 +113,53 @@ def stale() -> list[str]:
     return out
 
 
+def copy_byte_files() -> int:
+    """Ask Rust to copy dice.js, icon.svg, and audio. Covers are not touched."""
+    command = [
+        "cargo",
+        "run",
+        "--quiet",
+        "--locked",
+        "--offline",
+        "--manifest-path",
+        str(ROOT / "site" / "vendor-check" / "Cargo.toml"),
+        "--bin",
+        "copy-vendor-bytes",
+        "--",
+        "--site",
+        str(SITE),
+    ]
+    try:
+        completed = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    except OSError as err:
+        sys.exit(f"vendor byte copy needs cargo: {err}")
+    if completed.returncode:
+        if completed.stderr:
+            sys.stderr.write(completed.stderr)
+        if completed.stdout:
+            sys.stderr.write(completed.stdout)
+        sys.exit(completed.returncode)
+    try:
+        return int(completed.stdout.strip())
+    except ValueError:
+        sys.exit(f"vendor byte copy returned {completed.stdout!r}")
+
+
 def sync() -> int:
-    wrote, known = 0, {}
+    wrote, known = copy_byte_files(), {}
     for src, dst, make in plan():
-        if not src.exists():
+        name = str(dst.relative_to(SITE))
+        if src.suffix == ".png":
+            if not src.exists():
+                sys.exit(f"Source missing: {src.relative_to(ROOT)}")
+            data = make()
+            if not dst.exists() or dst.read_bytes() != data:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(data)
+                wrote += 1
+        elif not src.exists():
             sys.exit(f"Source missing: {src.relative_to(ROOT)}")
-        data = make()
-        if not dst.exists() or dst.read_bytes() != data:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_bytes(data)
-            wrote += 1
-        known[str(dst.relative_to(SITE))] = digest(src)
+        known[name] = digest(src)
     text = json.dumps(known, indent=2, sort_keys=True) + "\n"
     if not MANIFEST.exists() or MANIFEST.read_text(encoding="utf-8") != text:
         MANIFEST.write_text(text, encoding="utf-8")

@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use enedi_vendor_check::{destinations, sha256_hex, stale};
+use enedi_vendor_check::{copy_identical, destinations, sha256_hex, stale};
 
 const PYTHON_PROBE: &str = r#"
 import sys
@@ -138,6 +138,22 @@ fn assert_same(repo: &Repo, expected: &[&str]) {
     let want: Vec<String> = expected.iter().map(|line| (*line).to_string()).collect();
     assert_eq!(python.stale, want, "python stale list");
     assert_eq!(rust, want, "rust stale list");
+}
+
+fn restore(before: &BTreeMap<PathBuf, Vec<u8>>, after: &BTreeMap<PathBuf, Vec<u8>>) {
+    for (path, bytes) in before {
+        if after.get(path) != Some(bytes) {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            fs::write(path, bytes).unwrap();
+        }
+    }
+    for path in after.keys() {
+        if !before.contains_key(path) {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -459,8 +475,12 @@ fn the_python_script_still_copies_and_this_check_is_not_a_gate() {
         !build.contains("import sync_vendor") && !build.contains("sync_vendor.sync"),
         "the site build does not copy files"
     );
+    assert!(sync.contains("copy-vendor-bytes"));
+    assert!(sync.contains("src.suffix == \".png\""));
+    assert!(sync.contains("data = make()"));
     let ci = fs::read_to_string(repo_root().join("tools/agent_ci.py")).unwrap();
     assert!(!ci.contains("vendor-check"));
+    assert!(!ci.contains("copy-vendor-bytes"));
     assert!(!ci.contains("sync_vendor"));
 }
 
@@ -570,6 +590,16 @@ fn the_site_build_invokes_the_rust_vendor_check() {
     );
     let ci = fs::read_to_string(root.join("tools/agent_ci.py")).unwrap();
     assert!(!ci.contains("vendor-check"));
+    assert!(
+        !main.contains("copy-vendor-bytes"),
+        "the site build checks vendored copies and does not copy them"
+    );
+    let package =
+        fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+    assert!(
+        package.contains("default-run = \"check-vendor\""),
+        "cargo run must keep selecting the read-only checker"
+    );
 }
 
 #[test]
@@ -585,4 +615,223 @@ fn a_manifest_that_is_not_an_object_fails() {
     assert!(err.contains("not a JSON object"), "{err}");
     let python = python_probe(&repo.root);
     assert!(python.is_err(), "python stale() rejects a JSON list");
+}
+
+#[test]
+fn the_byte_copy_matches_the_source() {
+    let repo = Repo::new();
+    repo.pages(
+        "<html>assets/enedi/library/dicebound.webp</html>",
+        "{ \"tracks\": { \"wind.mp3\": 0.2 } }\n",
+    );
+    repo.write("engine/dmcore/web/dice.js", b"dice-js");
+    repo.write("brand/enedi/icon.svg", b"<svg/>");
+    repo.write(
+        "engine/scenarios/library.art/rulesets/dicebound.png",
+        b"not-a-webp",
+    );
+    repo.write(
+        "engine/scenarios/nightmare_dicebound.audio/wind.mp3",
+        b"mp3-bytes",
+    );
+    repo.write("site/assets/enedi/vendor/dice.js", b"stale");
+    repo.write("site/assets/enedi/library/keep.webp", b"webp-keep");
+    repo.write("site/assets/enedi/vendor-manifest.json", b"{}\n");
+    let manifest = fs::read(repo.site().join("assets/enedi/vendor-manifest.json")).unwrap();
+    let cover = fs::read(
+        repo.root
+            .join("engine/scenarios/library.art/rulesets/dicebound.png"),
+    )
+    .unwrap();
+    let written = copy_identical(&repo.site()).unwrap();
+    assert_eq!(written, 3);
+    assert_eq!(
+        fs::read(repo.site().join("assets/enedi/vendor/dice.js")).unwrap(),
+        b"dice-js"
+    );
+    assert_eq!(
+        fs::read(repo.site().join("assets/enedi/brand/icon.svg")).unwrap(),
+        b"<svg/>"
+    );
+    assert_eq!(
+        fs::read(repo.site().join("assets/enedi/audio/wind.mp3")).unwrap(),
+        b"mp3-bytes"
+    );
+    assert!(
+        !repo
+            .site()
+            .join("assets/enedi/library/dicebound.webp")
+            .exists(),
+        "a cover must not be encoded or copied"
+    );
+    assert_eq!(
+        fs::read(repo.site().join("assets/enedi/library/keep.webp")).unwrap(),
+        b"webp-keep"
+    );
+    assert_eq!(
+        fs::read(repo.site().join("assets/enedi/vendor-manifest.json")).unwrap(),
+        manifest
+    );
+    assert_eq!(
+        fs::read(
+            repo.root
+                .join("engine/scenarios/library.art/rulesets/dicebound.png")
+        )
+        .unwrap(),
+        cover
+    );
+    assert_eq!(copy_identical(&repo.site()).unwrap(), 0);
+    let output = Command::new(env!("CARGO_BIN_EXE_copy-vendor-bytes"))
+        .arg("--site")
+        .arg(repo.site())
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"0\n");
+    let refused = Command::new(env!("CARGO_BIN_EXE_copy-vendor-bytes"))
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--site is required"));
+}
+
+#[test]
+fn a_missing_byte_source_copies_nothing() {
+    let repo = Repo::new();
+    repo.pages("<html></html>", "{ \"tracks\": {} }\n");
+    repo.write("brand/enedi/icon.svg", b"<svg/>");
+    let err = copy_identical(&repo.site()).expect_err("dice.js has no source");
+    assert!(
+        err.contains("Source missing: engine/dmcore/web/dice.js"),
+        "{err}"
+    );
+    assert!(!repo.site().join("assets/enedi/vendor/dice.js").exists());
+    assert!(!repo.site().join("assets/enedi/brand/icon.svg").exists());
+    assert!(!repo
+        .site()
+        .join("assets/enedi/vendor-manifest.json")
+        .exists());
+}
+
+#[test]
+fn the_published_byte_copies_stay_identical() {
+    let site = site_dir();
+    let dir = site.join("assets/enedi");
+    let before = snapshot(&dir);
+    let written = match copy_identical(&site) {
+        Ok(written) => written,
+        Err(err) => {
+            restore(&before, &snapshot(&dir));
+            panic!("{err}");
+        }
+    };
+    let after = snapshot(&dir);
+    if written != 0 || before != after {
+        restore(&before, &after);
+    }
+    assert_eq!(written, 0, "published byte copies were rewritten");
+    assert_eq!(before, after, "published vendored bytes changed");
+}
+
+const SYNC_PROBE: &str = r#"
+import os
+import subprocess
+import sys
+from pathlib import Path
+import sync_vendor
+
+root = Path(sys.argv[1]).resolve()
+site = root / "site"
+out = site / "assets" / "enedi"
+sync_vendor.SITE = site
+sync_vendor.ROOT = root
+sync_vendor.OUT = out
+sync_vendor.DICE = (root / "engine" / "dmcore" / "web" / "dice.js", out / "vendor" / "dice.js")
+sync_vendor.ICON = (root / "brand" / "enedi" / "icon.svg", out / "brand" / "icon.svg")
+sync_vendor.COVERS_SRC = root / "engine" / "scenarios" / "library.art" / "rulesets"
+sync_vendor.COVERS_OUT = out / "library"
+sync_vendor.AUDIO_SRC = root / "engine" / "scenarios" / "nightmare_dicebound.audio"
+sync_vendor.AUDIO_OUT = out / "audio"
+sync_vendor.MANIFEST = out / "vendor-manifest.json"
+original = subprocess.run
+calls = {"n": 0}
+
+def fake_run(command, cwd=None, **kwargs):
+    command = list(command)
+    calls["n"] += 1
+    if command[:1] != ["cargo"] or "copy-vendor-bytes" not in command:
+        raise SystemExit("sync ran " + " ".join(map(str, command)))
+    if "--locked" not in command or "--offline" not in command or "--bin" not in command:
+        raise SystemExit("byte copy is not the locked offline binary")
+    site_arg = command[command.index("--site") + 1]
+    return original([os.environ["COPY_BIN"], "--site", site_arg], capture_output=True, text=True)
+
+sync_vendor.subprocess.run = fake_run
+first = sync_vendor.sync()
+manifest = sync_vendor.MANIFEST.read_bytes()
+second = sync_vendor.sync()
+same = sync_vendor.MANIFEST.read_bytes() == manifest
+print(f"WROTE {first} {second} {int(same)} CALLS {calls['n']}")
+"#;
+
+#[test]
+fn sync_asks_rust_for_the_byte_copy() {
+    let repo = Repo::new();
+    repo.pages("<html></html>", "{ \"tracks\": { \"wind.mp3\": 0.2 } }\n");
+    repo.write("engine/dmcore/web/dice.js", b"dice-js");
+    repo.write("brand/enedi/icon.svg", b"<svg/>");
+    repo.write(
+        "engine/scenarios/nightmare_dicebound.audio/wind.mp3",
+        b"mp3-bytes",
+    );
+    repo.write("site/assets/enedi/vendor/dice.js", b"stale");
+    repo.write("site/assets/enedi/library/keep.webp", b"webp-keep");
+    let output = Command::new("python3")
+        .arg("-B")
+        .arg("-c")
+        .arg(SYNC_PROBE)
+        .arg(&repo.root)
+        .current_dir(site_dir())
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .env("COPY_BIN", env!("CARGO_BIN_EXE_copy-vendor-bytes"))
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        text.contains("WROTE 3 0 1 CALLS 2"),
+        "sync must ask Rust twice and leave a current tree untouched: {text}"
+    );
+    assert_eq!(
+        fs::read(repo.site().join("assets/enedi/vendor/dice.js")).unwrap(),
+        b"dice-js"
+    );
+    assert_eq!(
+        fs::read(repo.site().join("assets/enedi/brand/icon.svg")).unwrap(),
+        b"<svg/>"
+    );
+    assert_eq!(
+        fs::read(repo.site().join("assets/enedi/audio/wind.mp3")).unwrap(),
+        b"mp3-bytes"
+    );
+    assert_eq!(
+        fs::read(repo.site().join("assets/enedi/library/keep.webp")).unwrap(),
+        b"webp-keep"
+    );
+    let manifest =
+        fs::read_to_string(repo.site().join("assets/enedi/vendor-manifest.json")).unwrap();
+    assert!(manifest.contains(&sha256_hex(b"dice-js")), "{manifest}");
+    assert!(manifest.contains(&sha256_hex(b"<svg/>")), "{manifest}");
+    assert!(manifest.contains(&sha256_hex(b"mp3-bytes")), "{manifest}");
+    assert!(!manifest.contains("keep.webp"), "{manifest}");
+    assert!(!manifest.contains("webp"), "{manifest}");
 }

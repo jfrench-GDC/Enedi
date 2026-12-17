@@ -7,8 +7,9 @@ playable run from the first round to the Red Townsman, settled move by move by t
 Named pictures are checked by the Rust command in site/asset-check before anything is written.
 Vendored copies are checked by the Rust command in site/vendor-check before anything is written.
 A missing or stale copy fails the build. This script does not copy files or encode covers.
-site/check_assets.py remains the missing-file and outside-site check. site/sync_vendor.py remains
-the copy, including the Pillow WebP covers.
+site/check_assets.py remains the missing-file and outside-site check. Pillow covers stay in
+site/sync_vendor.py. dice.js, icon.svg, and audio are copied by copy-vendor-bytes, which this
+script does not run.
 """
 import argparse
 import json

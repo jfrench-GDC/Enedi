@@ -2,10 +2,15 @@
 name = "enedi-vendor-check"
 version = "0.1.0"
 edition = "2021"
-description = "Report vendored site files that are missing or stale, without copying them."
+description = "Report vendored staleness, and copy dice.js, icon.svg, and audio without encoding covers."
 license-file = "../../LICENSE"
 publish = false
+default-run = "check-vendor"
 
 [[bin]]
 name = "check-vendor"
 path = "src/main.rs"
+
+[[bin]]
+name = "copy-vendor-bytes"
+path = "src/bin/copy-vendor-bytes.rs"

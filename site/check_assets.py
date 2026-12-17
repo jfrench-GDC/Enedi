@@ -6,7 +6,8 @@ build_minster.py runs that Rust command. This script remains the equivalent chec
 The same vendor stale list, without copying, is:
     cargo run --locked --manifest-path site/vendor-check/Cargo.toml -- --site site
 build_minster.py runs that command before it writes. This script still warns through
-sync_vendor.py. The copy stays in that script.
+sync_vendor.py. Pillow covers and vendor-manifest.json stay in that script.
+dice.js, icon.svg, and audio are copied by copy-vendor-bytes.
 
 Reads index.html, faq.html, privacy.html, the stylesheets, minster.js and minster-data.js, and lists each local
 src / href / poster / srcset / data-src* / url() / script it finds. It also expands the demo's built names (the dice

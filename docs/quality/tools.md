@@ -23,7 +23,8 @@
 | cargo-llvm-cov | Untested Rust after a mechanic lands |
 | cargo-deny, cargo-machete | Dependency licence and unused crates, when you add a crate |
 | `cargo run --locked --manifest-path site/asset-check/Cargo.toml -- --site site` | Missing, empty, and out-of-site files named by the homepage and demo. `site/build_minster.py` runs this check. Same deciding results as `python3 site/check_assets.py`, which remains. Not a CI gate |
-| `cargo run --locked --manifest-path site/vendor-check/Cargo.toml -- --site site` | Same stale list as `python3 site/sync_vendor.py --check`. `site/build_minster.py` runs this check before writing. Does not copy or encode artwork. `site/sync_vendor.py` still refreshes copies, including Pillow WebP covers. Not a CI gate |
+| `cargo run --locked --manifest-path site/vendor-check/Cargo.toml -- --site site` | Same stale list as `python3 site/sync_vendor.py --check`. `site/build_minster.py` runs this check before writing. Does not copy or encode artwork. Not a CI gate |
+| `cargo run --locked --bin copy-vendor-bytes --manifest-path site/vendor-check/Cargo.toml -- --site site` | Copies `dice.js`, `icon.svg`, and audio byte for byte. Does not encode WebP or rewrite `vendor-manifest.json`. `site/sync_vendor.py` still encodes Pillow covers and writes the manifest. The site build does not run this copy. Not a CI gate |
 | Ruff, Pyright | Python style and types. The repo does not enforce them yet |
 
 Do not add a new required workflow until it passes on a clean checkout. Mutation testing and coverage are the next Rust gates. Visual comparison and axe are the next UI gates.
