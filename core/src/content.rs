@@ -16,8 +16,11 @@
 //! feature or person without the name the file already gives is refused, and
 //! nothing is imported. It does not fill a title, a ruleset, a kit row, or a
 //! character. Dialogue keeps the lines the file already wrote. A blank line is
-//! not authored, and a value that is not a line is not turned into one. The
-//! party sheet is not read, and a missing hit-point total is not filled. A fact
+//! not authored, and a value that is not a line is not turned into one. A
+//! feature check keeps the ability, target, and tag the file already wrote,
+//! and a sound keeps its file name. Neither is invented, and the sound bytes
+//! are not copied. The party sheet is not read, and a missing hit-point total
+//! is not filled. A fact
 //! keeps the text and the people the file already names.
 //! An objective keeps the name the file already gives. An item keeps the
 //! template id and does not gain an effect the file left out.
@@ -713,7 +716,16 @@ const PERSON_FIELDS: &[&str] = &[
     "lines",
 ];
 const PLACE_FIELDS: &[&str] = &["id", "name", "description", "exits", "features"];
-const FEATURE_FIELDS: &[&str] = &["id", "name", "text", "description", "words"];
+const FEATURE_FIELDS: &[&str] = &[
+    "id",
+    "name",
+    "text",
+    "description",
+    "words",
+    "check",
+    "sounds",
+];
+const CHECK_FIELDS: &[&str] = &["ability", "dc", "partial", "tag"];
 const SCENARIO_PROSE: &[&str] = &[
     "description",
     "setup",
@@ -727,6 +739,18 @@ const SCENARIO_PROSE: &[&str] = &[
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+struct FeatureCheck {
+    ability: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dc: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    partial: Option<i64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    tag: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 struct PlaceFeature {
     id: String,
     name: String,
@@ -736,6 +760,10 @@ struct PlaceFeature {
     description: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     words: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    check: Option<FeatureCheck>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sounds: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -1177,8 +1205,131 @@ fn feature_list(place: &mut Map<String, Value>, path: &str) -> Option<Diagnostic
         if let Some(problem) = word_list(feature, &feature_path) {
             return Some(problem);
         }
+        if let Some(problem) = feature_check(feature, &feature_path) {
+            return Some(problem);
+        }
+        if let Some(problem) = feature_sounds(feature, &feature_path) {
+            return Some(problem);
+        }
     }
     None
+}
+
+fn feature_check(feature: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
+    drop_if_null(feature, "check");
+    let check = feature.get_mut("check")?;
+    let Some(object) = check.as_object_mut() else {
+        return Some(diagnostic(
+            &format!("{path}/check"),
+            "INVALID_FEATURE",
+            "a check must be the ability this file already names. This file was not imported.",
+        ));
+    };
+    let check_path = format!("{path}/check");
+    if let Some(problem) = unsupported_key(object, CHECK_FIELDS, &check_path) {
+        return Some(problem);
+    }
+    for key in ["ability", "tag"] {
+        trim_string(object, key);
+        drop_if_null(object, key);
+    }
+    if let Some(problem) = required_text(
+        object,
+        "ability",
+        "a check needs the ability this file already names. This file was not imported.",
+    ) {
+        return Some(at_path(&check_path, problem));
+    }
+    if let Some(problem) = optional_text(object, "tag", &check_path) {
+        return Some(problem);
+    }
+    drop_if_blank(object, "tag");
+    for key in ["dc", "partial"] {
+        drop_if_null(object, key);
+        if let Some(problem) = optional_whole(object, key, &check_path, "INVALID_FEATURE") {
+            return Some(problem);
+        }
+    }
+    None
+}
+
+fn feature_sounds(feature: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
+    drop_if_null(feature, "sounds");
+    let empty = {
+        let sounds = feature.get_mut("sounds")?;
+        let Some(map) = sounds.as_object_mut() else {
+            return Some(diagnostic(
+                &format!("{path}/sounds"),
+                "INVALID_FEATURE",
+                "sounds must name the files this feature already uses. This file was not imported.",
+            ));
+        };
+        let keys: Vec<String> = map.keys().cloned().collect();
+        let mut kept = Map::new();
+        for key in keys {
+            let name = key.trim();
+            if name.is_empty() {
+                return Some(diagnostic(
+                    &format!("{path}/sounds"),
+                    "MISSING_FIELD",
+                    "each sound needs the name this file already gives. This file was not imported.",
+                ));
+            }
+            if kept.contains_key(name) {
+                return Some(diagnostic(
+                    &format!("{path}/sounds/{name}"),
+                    "DUPLICATE_SOUND",
+                    format!(
+                        "duplicate sound \"{name}\". Keep the name this file already uses. This file was not imported."
+                    ),
+                ));
+            }
+            let Some(Value::String(file)) = map.get(&key) else {
+                return Some(diagnostic(
+                    &format!("{path}/sounds/{name}"),
+                    "INVALID_FEATURE",
+                    "each sound must name a file this document already has. This file was not imported.",
+                ));
+            };
+            let file = file.trim();
+            if file.is_empty() {
+                continue;
+            }
+            if let Some(problem) = asset_ref("audio", file, &format!("{path}/sounds/{name}")) {
+                return Some(problem);
+            }
+            kept.insert(name.to_string(), json!(file));
+        }
+        if kept.is_empty() {
+            true
+        } else {
+            *sounds = Value::Object(kept);
+            false
+        }
+    };
+    if empty {
+        feature.remove("sounds");
+    }
+    None
+}
+
+fn optional_whole(
+    object: &Map<String, Value>,
+    key: &str,
+    path: &str,
+    code: &'static str,
+) -> Option<Diagnostic> {
+    match object.get(key) {
+        None => None,
+        Some(value) if value.as_i64().is_some() => None,
+        _ => Some(diagnostic(
+            &format!("{path}/{key}"),
+            code,
+            format!(
+                "\"{key}\" must be a whole number this file already gives. This file was not imported."
+            ),
+        )),
+    }
 }
 
 fn word_list(feature: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
@@ -2851,6 +3002,104 @@ mod tests {
         assert_eq!(
             refused_duplicate["diagnostics"][0]["path"],
             "/npcs/0/lines/ask"
+        );
+    }
+
+    fn with_hearth_check(mut source: Value) -> Value {
+        source["locations"][0]["features"] = json!([{
+            "id": "hearth",
+            "name": "The Cold Hearth",
+            "text": "The stones are cold to the touch.",
+            "check": {"ability": "Brawn", "dc": 12, "partial": 3, "tag": "force"},
+            "sounds": {"fail": "sfx-hearth-fail.mp3", "open": "sfx-hearth-open.mp3"}
+        }]);
+        source["locations"][1]["features"] = json!([{
+            "id": "span",
+            "name": "The Span",
+            "description": "A low stone bridge."
+        }]);
+        source
+    }
+
+    #[test]
+    fn feature_checks_and_sound_names_round_trip_without_inventing_either() {
+        let imported = parsed(&import_scenario(&with_hearth_check(corridor()).to_string()));
+        assert_eq!(imported["ok"], true, "{imported}");
+        let document = &imported["document"];
+        let hearth = &document["locations"][0]["features"][0];
+        assert_eq!(hearth["check"]["ability"], "Brawn");
+        assert_eq!(hearth["check"]["dc"], 12);
+        assert_eq!(hearth["check"]["partial"], 3);
+        assert_eq!(hearth["check"]["tag"], "force");
+        assert_eq!(hearth["sounds"]["fail"], "sfx-hearth-fail.mp3");
+        assert_eq!(hearth["sounds"]["open"], "sfx-hearth-open.mp3");
+        assert_eq!(hearth["sounds"].as_object().unwrap().len(), 2);
+        let span = &document["locations"][1]["features"][0];
+        assert!(span.get("check").is_none());
+        assert!(span.get("sounds").is_none());
+        assert!(document.get("party").is_none());
+
+        let mut ability_only = corridor();
+        ability_only["locations"][0]["features"] = json!([{
+            "id": "hearth",
+            "name": "The Cold Hearth",
+            "check": {"ability": "Brawn"},
+            "sounds": {"fail": " "}
+        }]);
+        let kept = parsed(&import_scenario(&ability_only.to_string()));
+        assert_eq!(kept["ok"], true, "{kept}");
+        let check = &kept["document"]["locations"][0]["features"][0];
+        assert_eq!(check["check"]["ability"], "Brawn");
+        assert!(check["check"].get("dc").is_none());
+        assert!(check["check"].get("partial").is_none());
+        assert!(check["check"].get("tag").is_none());
+        assert!(check.get("sounds").is_none());
+
+        let exported = parsed(&export_scenario(&document.to_string(), "yaml"));
+        assert_eq!(
+            parsed(&import_scenario(exported["body"].as_str().unwrap()))["document"],
+            *document
+        );
+        let compiled = parsed(&crate::compile_json(&document.to_string()).unwrap());
+        assert_eq!(compiled["plan"], Value::Null);
+    }
+
+    #[test]
+    fn a_check_without_an_ability_or_a_sound_path_is_not_imported() {
+        let mut missing_ability = with_hearth_check(corridor());
+        missing_ability["locations"][0]["features"][0]["check"]
+            .as_object_mut()
+            .unwrap()
+            .remove("ability");
+        let refused_ability = parsed(&import_scenario(&missing_ability.to_string()));
+        assert_eq!(refused_ability["ok"], json!(false));
+        assert!(refused_ability.get("document").is_none());
+        assert_eq!(
+            refused_ability["diagnostics"][0]["path"],
+            "/locations/0/features/0/check/ability"
+        );
+        assert_eq!(refused_ability["diagnostics"][0]["code"], "MISSING_FIELD");
+
+        let mut path = with_hearth_check(corridor());
+        path["locations"][0]["features"][0]["sounds"]["fail"] = json!("../sfx-hearth-fail.mp3");
+        let refused_path = parsed(&import_scenario(&path.to_string()));
+        assert_eq!(refused_path["ok"], json!(false));
+        assert!(refused_path.get("document").is_none());
+        assert_eq!(refused_path["diagnostics"][0]["code"], "UNSAFE_ASSET");
+        assert_eq!(
+            refused_path["diagnostics"][0]["path"],
+            "/locations/0/features/0/sounds/fail"
+        );
+
+        let mut prose = with_hearth_check(corridor());
+        prose["locations"][0]["features"][0]["check"]["prose"] = json!("The lid holds.");
+        let refused_prose = parsed(&import_scenario(&prose.to_string()));
+        assert_eq!(refused_prose["ok"], json!(false));
+        assert!(refused_prose.get("document").is_none());
+        assert_eq!(refused_prose["diagnostics"][0]["code"], "UNSUPPORTED_FIELD");
+        assert_eq!(
+            refused_prose["diagnostics"][0]["path"],
+            "/locations/0/features/0/check/prose"
         );
     }
 }

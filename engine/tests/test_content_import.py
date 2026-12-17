@@ -859,3 +859,89 @@ def test_a_line_without_a_name_or_a_list_of_lines_is_not_imported():
     assert "document" not in refused_duplicate
     assert refused_duplicate["diagnostics"][0]["code"] == "DUPLICATE_LINE"
     assert refused_duplicate["diagnostics"][0]["path"] == "/npcs/0/lines/ask"
+
+
+def with_hearth_check(source):
+    document = json.loads(json.dumps(source))
+    document["locations"][0]["features"] = [
+        {
+            "id": "hearth",
+            "name": "The Cold Hearth",
+            "text": "The stones are cold to the touch.",
+            "check": {"ability": "Brawn", "dc": 12, "partial": 3, "tag": "force"},
+            "sounds": {"fail": "sfx-hearth-fail.mp3", "open": "sfx-hearth-open.mp3"},
+        }
+    ]
+    document["locations"][1]["features"] = [
+        {"id": "span", "name": "The Span", "description": "A low stone bridge."}
+    ]
+    return document
+
+
+def test_feature_checks_and_sound_names_round_trip_without_inventing_either():
+    imported = scenario_report(json.dumps(with_hearth_check(corridor())))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    hearth = document["locations"][0]["features"][0]
+    assert hearth["check"]["ability"] == "Brawn"
+    assert hearth["check"]["dc"] == 12
+    assert hearth["check"]["partial"] == 3
+    assert hearth["check"]["tag"] == "force"
+    assert hearth["sounds"]["fail"] == "sfx-hearth-fail.mp3"
+    assert hearth["sounds"]["open"] == "sfx-hearth-open.mp3"
+    assert len(hearth["sounds"]) == 2
+    span = document["locations"][1]["features"][0]
+    assert "check" not in span
+    assert "sounds" not in span
+    assert "party" not in document
+
+    ability_only = corridor()
+    ability_only["locations"][0]["features"] = [
+        {
+            "id": "hearth",
+            "name": "The Cold Hearth",
+            "check": {"ability": "Brawn"},
+            "sounds": {"fail": " "},
+        }
+    ]
+    kept = scenario_report(json.dumps(ability_only))
+    assert kept["ok"] is True, kept
+    check = kept["document"]["locations"][0]["features"][0]
+    assert check["check"]["ability"] == "Brawn"
+    assert "dc" not in check["check"]
+    assert "partial" not in check["check"]
+    assert "tag" not in check["check"]
+    assert "sounds" not in check
+
+    exported = json.loads(enedi_core.export_scenario(json.dumps(document), "yaml"))
+    assert exported["ok"] is True, exported
+    assert scenario_report(exported["body"])["document"] == document
+    compiled = compile_authoring(document)
+    assert compiled["plan"] is None
+
+
+def test_a_check_without_an_ability_or_a_sound_path_is_not_imported():
+    missing_ability = with_hearth_check(corridor())
+    del missing_ability["locations"][0]["features"][0]["check"]["ability"]
+    refused_ability = scenario_report(json.dumps(missing_ability))
+    assert refused_ability["ok"] is False
+    assert "document" not in refused_ability
+    assert refused_ability["diagnostics"][0]["path"] == "/locations/0/features/0/check/ability"
+    assert refused_ability["diagnostics"][0]["code"] == "MISSING_FIELD"
+
+    unsafe = with_hearth_check(corridor())
+    unsafe["locations"][0]["features"][0]["sounds"]["fail"] = "../sfx-hearth-fail.mp3"
+    refused_path = scenario_report(json.dumps(unsafe))
+    assert refused_path["ok"] is False
+    assert "document" not in refused_path
+    assert refused_path["diagnostics"][0]["code"] == "UNSAFE_ASSET"
+    assert refused_path["diagnostics"][0]["path"] == "/locations/0/features/0/sounds/fail"
+
+    prose = with_hearth_check(corridor())
+    prose["locations"][0]["features"][0]["check"]["prose"] = "The lid holds."
+    refused_prose = scenario_report(json.dumps(prose))
+    assert refused_prose["ok"] is False
+    assert "document" not in refused_prose
+    assert refused_prose["diagnostics"][0]["code"] == "UNSUPPORTED_FIELD"
+    assert refused_prose["diagnostics"][0]["path"] == "/locations/0/features/0/check/prose"
+
