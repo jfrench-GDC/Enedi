@@ -261,6 +261,252 @@ class TestRemapAndHeuristics(unittest.TestCase):
         self.assertIn("puzzles", (kit.get("tables") or {}))
 
 
+def _solid_png(path: Path, size: int = 420, rgb: tuple[int, int, int] = (180, 90, 40)) -> None:
+    """Write a solid RGB PNG large enough for pack-import image extraction."""
+    import struct
+    import zlib
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    raw = b"".join(b"\x00" + bytes(rgb) * size for _ in range(size))
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(raw, 9))
+        + chunk(b"IEND", b"")
+    )
+    path.write_bytes(png)
+
+
+# Original adventure. DDEX1-9 cannot be redistributed, so the tests build this
+# PDF instead of reading a machine-local download.
+_ADVENTURE_BODY = """
+Lantern Ferry
+
+A short original adventure used as a redistributable pack-import fixture.
+
+Part 1: Gate Riot
+The square fills with shouting dock workers.
+
+1. Plaza Steps
+Reed Scouts attack from the steps. Combat starts at once.
+
+2. Wagon Yard
+A Thorn Bear breaks its chain and attacks the yard.
+
+3. Bell Tower
+A quiet stair. Make a DC 12 Wisdom (Perception) check.
+
+Part 2: River Dock
+The characters reach the ferry slips.
+
+4. North Slip
+Dock Guards attack anyone who boards without a token.
+
+5. Rope Loft
+Coils of wet rope. A DC 15 Dexterity check frees a skiff.
+
+6. Chart Room
+Maps of the channel cover one wall.
+
+Part 3: Mill Island
+The mill sits on a stone pier.
+
+7. Grind Hall
+Mara Voss watches the stones and attacks if the hall wakes.
+
+8. Grain Bin
+Sacks of grain hide a narrow crawl.
+
+9. Kiln Shed
+Ash Crows attack from the rafters.
+
+Part 4: Beacon Cliff
+The last stretch is a cliff road.
+
+10. Switchback
+Marsh Wolves attack along the narrow road.
+
+11. Beacon Stair
+Lantern Cultists attack at the landing.
+
+12. Signal Platform
+The fire basket is cold. A DC 11 Constitution saving throw.
+
+Encounter 1. Shock Party
+A small group of Ferry Hands assaults the characters.
+
+Treasure Awards
+Item Name  GP Value
+Voss tent  125
+Scout cache  50
+
+Faction Assignment (Harbor Watch): Securing the ferry satisfies this assignment.
+Faction Assignment (Mill Compact): Taking Mara Voss alive satisfies this assignment.
+"""
+
+_ADVENTURE_CREATURES = (
+    (
+        "Reed Scout",
+        "Medium humanoid (any), any alignment",
+        "12 (leather armor)",
+        "11 (2d8 + 2)",
+        "1/8 (25 XP)",
+        "Shortsword. Melee Weapon Attack: +3 to hit, reach 5 ft., one target.",
+        "Hit: 4 (1d6 + 1) slashing damage.",
+    ),
+    (
+        "Thorn Bear",
+        "Large beast, unaligned",
+        "13 (natural armor)",
+        "59 (7d10 + 21)",
+        "3 (700 XP)",
+        "Claw. Melee Weapon Attack: +7 to hit, reach 5 ft., one target.",
+        "Hit: 10 (1d10 + 5) slashing damage.",
+    ),
+    (
+        "Mara Voss, Warden",
+        "Medium humanoid, lawful neutral",
+        "15 (scale mail)",
+        "32 (5d8 + 10)",
+        "2 (450 XP)",
+        "Longsword. Melee Weapon Attack: +5 to hit, reach 5 ft., one target.",
+        "Hit: 8 (1d8 + 4) slashing damage.",
+    ),
+    (
+        "Dock Guard",
+        "Medium humanoid, any alignment",
+        "14 (chain shirt)",
+        "16 (3d8 + 3)",
+        "1/4 (50 XP)",
+        "Spear. Melee Weapon Attack: +4 to hit, reach 5 ft., one target.",
+        "Hit: 5 (1d6 + 2) piercing damage.",
+    ),
+    (
+        "Ferry Hand",
+        "Medium humanoid, any alignment",
+        "11 (padded)",
+        "9 (2d8)",
+        "1/8 (25 XP)",
+        "Club. Melee Weapon Attack: +2 to hit, reach 5 ft., one target.",
+        "Hit: 2 (1d4) bludgeoning damage.",
+    ),
+    (
+        "Marsh Wolf",
+        "Medium beast, unaligned",
+        "13 (natural armor)",
+        "11 (2d8 + 2)",
+        "1/4 (50 XP)",
+        "Bite. Melee Weapon Attack: +4 to hit, reach 5 ft., one target.",
+        "Hit: 7 (2d4 + 2) piercing damage.",
+    ),
+    (
+        "Lantern Cultist",
+        "Medium humanoid, chaotic neutral",
+        "12 (leather armor)",
+        "22 (5d8)",
+        "1 (200 XP)",
+        "Dagger. Melee Weapon Attack: +4 to hit, reach 5 ft., one target.",
+        "Hit: 4 (1d4 + 2) piercing damage.",
+    ),
+    (
+        "River Snake",
+        "Small beast, unaligned",
+        "13 (natural armor)",
+        "2 (1d6 - 1)",
+        "1/8 (25 XP)",
+        "Bite. Melee Weapon Attack: +5 to hit, reach 5 ft., one target.",
+        "Hit: 1 piercing damage.",
+    ),
+    (
+        "Gate Porter",
+        "Medium humanoid, any alignment",
+        "10",
+        "4 (1d8)",
+        "0 (10 XP)",
+        "Fist. Melee Weapon Attack: +2 to hit, reach 5 ft., one target.",
+        "Hit: 2 bludgeoning damage.",
+    ),
+    (
+        "Ash Crow",
+        "Small beast, unaligned",
+        "12",
+        "1 (1d4 - 1)",
+        "0 (10 XP)",
+        "Beak. Melee Weapon Attack: +4 to hit, reach 5 ft., one target.",
+        "Hit: 1 piercing damage.",
+    ),
+    (
+        "Mill Hand",
+        "Medium humanoid, any alignment",
+        "10",
+        "4 (1d8)",
+        "0 (10 XP)",
+        "Staff. Melee Weapon Attack: +2 to hit, reach 5 ft., one target.",
+        "Hit: 3 (1d6) bludgeoning damage.",
+    ),
+)
+
+_HANDOUT_LABELS = (
+    "Map 1: North Gate",
+    "Map 2: River Dock",
+    "Map 3: Mill Island",
+    "Player Handout 1",
+    "Player Handout 2",
+)
+
+
+def write_redistributable_adventure_pdf(path: Path) -> None:
+    """Write an original adventure PDF the pack-import tests can open in CI."""
+    import fitz
+
+    lines = _ADVENTURE_BODY.strip().splitlines()
+    lines.append("")
+    lines.append("Appendix 1: Monster/NPC Statistics")
+    for name, size, ac, hp, cr, attack, hit in _ADVENTURE_CREATURES:
+        lines.extend([
+            "",
+            name,
+            size,
+            f"Armor Class {ac}",
+            f"Hit Points {hp}",
+            "Speed 30 ft.",
+            f"Challenge {cr}",
+            "Actions",
+            attack,
+            hit,
+        ])
+    png = path.with_suffix(".png")
+    _solid_png(png)
+    doc = fitz.open()
+    try:
+        page = doc.new_page(width=612, height=792)
+        y = 72.0
+        for line in lines:
+            if y > 760:
+                page = doc.new_page(width=612, height=792)
+                y = 72.0
+            if line:
+                page.insert_text((54, y), line, fontsize=10, fontname="helv")
+            y += 13
+        for label in _HANDOUT_LABELS:
+            page = doc.new_page(width=612, height=792)
+            page.insert_text((54, 64), label, fontsize=16, fontname="helv")
+            page.insert_image(fitz.Rect(72, 100, 492, 520), filename=str(png))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        doc.save(str(path))
+    finally:
+        doc.close()
+        png.unlink(missing_ok=True)
+
+
 class TestAppendixStatBlocks(unittest.TestCase):
     SAMPLE = """
 Appendix 1:
@@ -325,24 +571,27 @@ Map 1: Grimshackle Jail
         self.assertIn("Player Handout 1", labels)
         self.assertTrue(any(m["name"].startswith("Map 1") for m in markers))
 
-    def test_iron_route_pdf_if_present(self):
-        pdf = Path("/Users/justinfrench/Downloads/DDEX19_OutlawsIronRoute.pdf")
-        if not pdf.is_file():
-            self.skipTest("Iron Route PDF not on disk")
-        text = pi.extract_pdf_text(pdf)
-        kit = pi.kit_from_pdf_text(text)
-        enemies = kit.get("enemies") or {}
-        self.assertGreaterEqual(len(enemies), 10, sorted(enemies))
-        self.assertIn("bandit", enemies)
-        self.assertIn("owlbear", enemies)
-        self.assertEqual(enemies["bandit"]["hp"], 11)
-        self.assertEqual(enemies["bandit"]["ac"], 12)
-        self.assertTrue(enemies["bandit"]["attack_table"])
-        # Named villains land as both enemy cards and NPC stubs.
-        self.assertTrue(
-            any("krulek" in k for k in enemies) or any("krulek" in k for k in (kit.get("npcs") or {})),
-            sorted(enemies),
-        )
+    def test_redistributable_pdf_stat_blocks(self):
+        folder = Path(tempfile.mkdtemp())
+        pdf = folder / "lantern-ferry.pdf"
+        try:
+            write_redistributable_adventure_pdf(pdf)
+            text = pi.extract_pdf_text(pdf)
+            kit = pi.kit_from_pdf_text(text)
+            enemies = kit.get("enemies") or {}
+            self.assertGreaterEqual(len(enemies), 10, sorted(enemies))
+            self.assertIn("reed-scout", enemies)
+            self.assertIn("thorn-bear", enemies)
+            self.assertEqual(enemies["reed-scout"]["hp"], 11)
+            self.assertEqual(enemies["reed-scout"]["ac"], 12)
+            self.assertTrue(enemies["reed-scout"]["attack_table"])
+            # Named characters land as both enemy cards and NPC stubs.
+            self.assertTrue(
+                any("mara" in k for k in enemies) or any("mara" in k for k in (kit.get("npcs") or {})),
+                sorted(enemies),
+            )
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 class TestAreasOnlyHarvest(unittest.TestCase):
@@ -556,10 +805,10 @@ Hit: 4 (1d4 + 2) piercing damage.
         self.assertTrue(any(op.get("collection") == "encounters" for op in ops))
         self.assertTrue(any(op.get("collection") == "objectives" for op in ops))
 
-    def test_iron_route_body_completeness(self):
-        pdf = Path("/Users/justinfrench/Downloads/DDEX19_OutlawsIronRoute.pdf")
-        if not pdf.is_file():
-            self.skipTest("Iron Route PDF not on disk")
+    def test_redistributable_pdf_body_completeness(self):
+        pdf_dir = Path(tempfile.mkdtemp())
+        pdf = pdf_dir / "lantern-ferry.pdf"
+        write_redistributable_adventure_pdf(pdf)
         text = pi.extract_pdf_text(pdf)
         kit = pi.kit_from_pdf_text(text)
         harvest = pi.harvest_adventure_body(text, enemies=kit.get("enemies") or {})
@@ -641,6 +890,7 @@ Hit: 4 (1d4 + 2) piercing damage.
         finally:
             shutil.rmtree(stage_root, ignore_errors=True)
             shutil.rmtree(scenarios, ignore_errors=True)
+            shutil.rmtree(pdf_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
