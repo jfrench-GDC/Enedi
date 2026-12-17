@@ -198,13 +198,25 @@ def _waiting(pending, actor):
     return "Waiting for the acting player"
 
 
+def _timing_window(pause):
+    """The one before or after window this pause is holding, if it is one."""
+    window = (pause or {}).get("window")
+    return window if window in ("before", "after") else None
+
+
 def _reaction_choice(pending, actor, name):
-    """The reaction this seat may play or pass, or None when the name is not one."""
+    """The reaction or timing answer this seat may play or pass.
+
+    A before or after window accepts play or pass. Rust decides whether the
+    payment fits. This only names the answer the waiting seat is offered.
+    """
     if not pending or pending.get("actor") != actor or not isinstance(name, str):
         return None
     pause = (pending.get("session") or {}).get("pause") or {}
     if pause.get("kind") != "waiting_reaction":
         return None
+    if _timing_window(pause):
+        return name if name in ("play", "pass") else None
     allowed = []
     procedure = pause.get("procedure")
     if isinstance(procedure, str) and procedure:
@@ -222,6 +234,11 @@ def _reaction_rows(pending, actor):
     pause = (pending.get("session") or {}).get("pause") or {}
     if pause.get("kind") != "waiting_reaction":
         return []
+    if _timing_window(pause):
+        return [
+            {"id": "play", "label": "Play", "target": "self", "cost": {}, "targets": [], "blocked": ""},
+            {"id": "pass", "label": "Pass", "target": "self", "cost": {}, "targets": [], "blocked": ""},
+        ]
     rows = []
     procedure = pause.get("procedure")
     if isinstance(procedure, str) and procedure:
@@ -556,6 +573,15 @@ def perform(engine, actor, name, command_id=None, target=None):
     if name == END_TURN_ACTION:
         return _apply_turn(engine, command_id=command_id)
     pending = engine.campaign.procedure_state.get("pending")
+    if executor == core_bridge.RUST and pending and isinstance(name, str):
+        pause = (pending.get("session") or {}).get("pause") or {}
+        # Rust accepts or refuses the answer. This path does not recompute
+        # which options are legal, or whether the window can be paid.
+        if pause.get("kind") == "waiting_reaction":
+            choice = {"option": "cancel", "actor": actor} if name == "cancel" else {
+                "reaction": name, "actor": actor,
+            }
+            return _resume(engine, pending, choice, command_id=command_id)
     if pending and name == "cancel":
         row = _cancel_row(pending, actor)
         if not row:
@@ -786,6 +812,8 @@ def _resume(engine, pending, choice, command_id=None):
             "choice": choice,
             "facts": _fact_ids(engine),
         }
+        if isinstance(choice, dict) and choice.get("actor"):
+            command["actor"] = choice["actor"]
         if command_id:
             command["id"] = str(command_id)
         try:

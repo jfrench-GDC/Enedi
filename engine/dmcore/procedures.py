@@ -601,8 +601,11 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                 env[str(step["as"])] = "collection" if step.get("who") == "everyone" else "entity"
                 assigned.add(str(step["as"]))
         elif op == "wait":
-            if step.get("kind") not in ("reaction", "participant", "choice"):
-                diags.append(_diag(at + ".kind", "a wait is a choice, a participant, or a reaction"))
+            if step.get("kind") not in ("reaction", "participant", "choice", "before", "after"):
+                diags.append(_diag(
+                    at + ".kind",
+                    "a wait is a choice, a participant, a reaction, or a before or after window",
+                ))
             if step.get("procedure"):
                 calls.append((str(step["procedure"]), True))
 

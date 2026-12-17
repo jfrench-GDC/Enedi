@@ -82,6 +82,31 @@ enum Pending<'a> {
         seat: String,
         prompt: &'static str,
     },
+    /// A reaction, or a before/after timing window. The seat plays the ability
+    /// or passes. `play` pays. `pass` leaves it unpaid. An unpaid play does
+    /// not abort the parent and does not keep the payment.
+    Interrupt {
+        ticket: usize,
+        seat: String,
+        ability: String,
+        window: Window,
+        depth: u32,
+    },
+}
+fn window_name(window: Window) -> &'static str {
+    match window {
+        Window::Before => "before",
+        Window::After => "after",
+        Window::Action => "action",
+        Window::Reaction => "reaction",
+    }
+}
+fn window_prompt(window: Window) -> &'static str {
+    match window {
+        Window::Before => "Play before this step or pass.",
+        Window::After => "Play after this step or pass.",
+        Window::Reaction | Window::Action => "Play a reaction or pass.",
+    }
 }
 impl Pending<'_> {
     fn view(&self) -> Value {
@@ -105,6 +130,25 @@ impl Pending<'_> {
                 prompt,
             } => {
                 json!({"seat":seat,"ticket":ticket,"prompt":prompt,"options":[{"id":"proceed","label":"Continue"}]})
+            }
+            Pending::Interrupt {
+                seat,
+                ticket,
+                ability,
+                window,
+                ..
+            } => {
+                json!({
+                    "seat": seat,
+                    "ticket": ticket,
+                    "prompt": window_prompt(*window),
+                    "window": window_name(*window),
+                    "ability": ability,
+                    "options": [
+                        {"id": "play", "label": "Play"},
+                        {"id": "pass", "label": "Pass"}
+                    ]
+                })
             }
         }
     }
@@ -632,8 +676,19 @@ impl<'a> Trial<'a> {
                     self.effects(if ok { pass } else { fail }, depth);
                 }
                 Step::Invoke { ability, window } => {
+                    // An action pays now. A reaction, and a before or after
+                    // timing window, pause until this seat plays or passes.
                     if *window != Window::Action {
-                        return Err("A reaction or timing window is required".into());
+                        self.events
+                            .push(json!({"window": window_name(*window), "ability": ability}));
+                        self.waiting = Some(Pending::Interrupt {
+                            ticket,
+                            seat: self.seat.clone(),
+                            ability: ability.clone(),
+                            window: *window,
+                            depth,
+                        });
+                        return Ok(());
                     }
                     let (key, name) = ability.rsplit_once(".ability.").ok_or("Invalid ability")?;
                     let a = find!(r.templates, "template", key)
@@ -642,8 +697,18 @@ impl<'a> Trial<'a> {
                         .find(|a| a.id == name)
                         .ok_or("Missing ability")?;
                     self.events.push(json!({"ability":ability}));
-                    self.hold_card(key)?;
-                    self.object_fields(key, a)?;
+                    // A template that sits in a deck is a card: the zone and
+                    // the object type still apply. A timing ability that is
+                    // not a card pays immediately.
+                    let held = self
+                        .r
+                        .decks
+                        .iter()
+                        .any(|deck| deck.cards.iter().any(|card| card == key));
+                    if held {
+                        self.hold_card(key)?;
+                        self.object_fields(key, a)?;
+                    }
                     self.pay(&a.costs)?;
                     self.effects(&a.effects, depth);
                 }
@@ -732,6 +797,25 @@ impl<'a> Trial<'a> {
         }
         self.advance(ticket)
     }
+    /// Pay the ability and queue its effects. A payment that does not fit
+    /// is rolled back, and the caller continues the parent with that spend omitted.
+    fn play_ability(&mut self, ability: &str, depth: u32) -> Result<()> {
+        let r = self.r;
+        let (key, name) = ability.rsplit_once(".ability.").ok_or("Invalid ability")?;
+        let reaction = find!(r.templates, "template", key)
+            .abilities
+            .iter()
+            .find(|row| row.id == name)
+            .ok_or("Missing ability")?;
+        let saved = self.state.balances.clone();
+        if let Err(reason) = self.pay(&reaction.costs) {
+            self.state.balances = saved;
+            return Err(reason);
+        }
+        self.events.push(json!({"ability": ability}));
+        self.effects(&reaction.effects, depth);
+        Ok(())
+    }
     fn answer(&mut self, cmd: &Command) -> Result<()> {
         // The interaction stays put until this answer is valid or the cancel is accepted.
         let (pending_ticket, pending_seat) = {
@@ -741,6 +825,7 @@ impl<'a> Trial<'a> {
             match pending {
                 Pending::Choice { ticket, seat, .. } => (*ticket, (*seat).to_string()),
                 Pending::Release { ticket, seat, .. } => (*ticket, seat.clone()),
+                Pending::Interrupt { ticket, seat, .. } => (*ticket, seat.clone()),
             }
         };
         let (seat, ticket, option) = match cmd {
@@ -766,6 +851,7 @@ impl<'a> Trial<'a> {
         let known = match self.waiting.as_ref() {
             Some(Pending::Release { .. }) => option == "proceed",
             Some(Pending::Choice { options, .. }) => options.iter().any(|o| o.id == option),
+            Some(Pending::Interrupt { .. }) => option == "play" || option == "pass",
             None => false,
         };
         if !known {
@@ -791,6 +877,28 @@ impl<'a> Trial<'a> {
                     .push(json!({"seat":seat,"option":option,"ticket":ticket}));
                 self.effects(&picked.effects, depth);
             }
+            Pending::Interrupt {
+                ability,
+                depth,
+                seat,
+                window,
+                ..
+            } => {
+                self.events
+                    .push(json!({"seat":seat,"option":option,"ticket":ticket}));
+                if option == "play" {
+                    // A window the seat cannot pay does not abort the parent
+                    // and does not keep the payment.
+                    if let Err(reason) = self.play_ability(&ability, depth) {
+                        if window == Window::Reaction {
+                            self.events.push(json!({"reaction": reason}));
+                        } else {
+                            self.events
+                                .push(json!({"timing": reason, "window": window_name(window)}));
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -803,6 +911,12 @@ pub fn rehearse(doc: &Ruleset, case: Case) -> Result<Value> {
     let plan = compiled
         .plan
         .ok_or_else(|| json!(compiled.diagnostics).to_string())?;
+    execute_plan(&plan, case, compiled.digest.as_deref())
+}
+
+/// Run an already compiled plan. This does not compile, project offers, or
+/// append a campaign replay entry.
+pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Value> {
     let r: Rules = serde_json::from_value(plan["rules"].clone()).map_err(|e| e.to_string())?;
     let mut state = State {
         seed: case.seed,
@@ -899,5 +1013,8 @@ pub fn rehearse(doc: &Ruleset, case: Case) -> Result<Value> {
         };
         receipts.push(receipt);
     }
-    Ok(json!({"plan_digest":compiled.digest,"receipts":receipts}))
+    Ok(json!({
+        "plan_digest": digest.map(Value::from).unwrap_or(Value::Null),
+        "receipts": receipts
+    }))
 }
