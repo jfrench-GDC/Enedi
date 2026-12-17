@@ -1,4 +1,4 @@
-use enedi_core::executor::{apply_command, complete_command, resume};
+use enedi_core::executor::{apply_command, complete_command, replay_logged, resume};
 use serde_json::json;
 
 fn submit(session: &str, command: &str) -> Result<String, String> {
@@ -593,4 +593,69 @@ fn an_unbound_numeric_input_is_refused_before_the_procedure_spends() {
         refused.contains("Bind the input stake in Studio"),
         "{refused}"
     );
+}
+
+#[test]
+fn replay_follows_search_then_the_window_then_brace_and_a_changed_event_diverges() {
+    let opening = session(json!({
+        "document": {
+            "procedures": [
+                {"id": "steady", "steps": [{"op": "emit", "event": "steady"}]},
+                {"id": "brace", "steps": [{"op": "emit", "event": "braced"}]},
+                {"id": "search", "steps": [
+                    {"op": "wait", "kind": "before", "procedure": "steady", "optional": true},
+                    {"op": "wait", "kind": "reaction", "procedure": "brace", "optional": true},
+                    {"op": "emit", "event": "found"}
+                ]}
+            ]
+        }
+    }));
+    let search = played(
+        &opening,
+        r#"{"id":"search-1","type":"play","procedure":"search","actor":"ada","inputs":{}}"#,
+    );
+    assert_eq!(search["status"], "waiting_reaction");
+    let mut window_session = search["session"].clone();
+    window_session["command_log"] = search["command_log"].clone();
+    let window = played(
+        &window_session.to_string(),
+        r#"{"id":"window-1","type":"answer","actor":"ada","choice":{"option":"play","actor":"ada"}}"#,
+    );
+    assert_eq!(window["status"], "waiting_reaction");
+    assert_eq!(window["waiting"]["procedure"], "brace");
+    let mut brace_session = window["session"].clone();
+    brace_session["command_log"] = window["command_log"].clone();
+    let brace = played(
+        &brace_session.to_string(),
+        r#"{"id":"brace-1","type":"answer","actor":"ada","choice":{"reaction":"brace","actor":"ada"}}"#,
+    );
+    assert_eq!(brace["status"], "completed");
+    let log = &brace["command_log"];
+    let close: serde_json::Value =
+        serde_json::from_str(&replay_logged(&opening, &log.to_string()).expect("replay")).unwrap();
+    assert_eq!(close["ok"], json!(true), "{close}");
+    assert_eq!(close["divergences"], json!([]));
+
+    let mut tampered = log.clone();
+    tampered["brace-1"]["events"]
+        .as_array_mut()
+        .expect("events")
+        .push(json!({"id": "invented"}));
+    let caught: serde_json::Value = serde_json::from_str(
+        &replay_logged(&opening, &tampered.to_string()).expect("tampered replay"),
+    )
+    .unwrap();
+    assert_eq!(caught["ok"], json!(false), "{caught}");
+    assert!(
+        caught["divergences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "brace-1" && row["note"] == "events diverged"),
+        "{caught}"
+    );
+}
+
+fn played(session: &str, command: &str) -> serde_json::Value {
+    serde_json::from_str(&submit(session, command).expect("command")).expect("json")
 }

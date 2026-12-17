@@ -452,7 +452,9 @@ class TestCommandPath(unittest.TestCase):
         Compiling the scenario does not play it. Evaluating the sealed guard
         does not project offers or write a log. Executing writes the command
         log. Offers are read from the resulting state. Replay reads that log
-        and does not take a state the test assembled.
+        and does not take a state the test assembled. A Search, its timing
+        window, and Brace are replayed in that order from the opening session.
+        A changed Brace event is a divergence.
         """
         from dmcore import core_bridge
 
@@ -502,6 +504,48 @@ class TestCommandPath(unittest.TestCase):
         close = core_bridge.replay_logged(session, played["command_log"])
         self.assertTrue(close["ok"], close)
         self.assertEqual(close["divergences"], [])
+
+        search = core_bridge.apply_command(core_bridge.RUST, session, {
+            "schema": 1,
+            "id": "search-1",
+            "type": "play",
+            "procedure": "search",
+            "actor": "ada",
+            "inputs": {},
+        })
+        self.assertEqual(search["status"], "waiting_reaction")
+        window_session = copy.deepcopy(search["session"])
+        window_session["command_log"] = search["command_log"]
+        window = core_bridge.apply_command(core_bridge.RUST, window_session, {
+            "schema": 1,
+            "id": "window-1",
+            "type": "answer",
+            "actor": "ada",
+            "choice": {"option": "play", "actor": "ada"},
+        })
+        self.assertEqual(window["status"], "waiting_reaction")
+        self.assertEqual(window["waiting"]["procedure"], "brace")
+        brace_session = copy.deepcopy(window["session"])
+        brace_session["command_log"] = window["command_log"]
+        brace = core_bridge.apply_command(core_bridge.RUST, brace_session, {
+            "schema": 1,
+            "id": "brace-1",
+            "type": "answer",
+            "actor": "ada",
+            "choice": {"reaction": "brace", "actor": "ada"},
+        })
+        self.assertEqual(brace["status"], "completed")
+        chain = core_bridge.replay_logged(session, brace["command_log"])
+        self.assertTrue(chain["ok"], chain)
+        self.assertEqual(chain["divergences"], [])
+        tampered = copy.deepcopy(brace["command_log"])
+        tampered["brace-1"]["events"].append({"id": "invented"})
+        caught = core_bridge.replay_logged(session, tampered)
+        self.assertFalse(caught["ok"])
+        self.assertIn(
+            {"id": "brace-1", "note": "events diverged"},
+            caught["divergences"],
+        )
 
     def test_this_path_reads_the_rust_index_availability_and_status(self):
         """Requirement 29. This command path reads Rust for the index, the offer, and the status.

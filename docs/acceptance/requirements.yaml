@@ -313,7 +313,8 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_command_path.py::TestCommandPath::test_compile_evaluate_execute_project_and_replay_stay_separate
-  status: complete
+  status: open
+  notes: Reopened after the M1 sign-off. The evidence replayed one refused command and compared status only. Search stayed waiting, and the timing-window answer and Brace diverged. A changed event was not seen. Replay now follows the log in recorded order and compares status, events, effects, conditions, and the receipt. This row stays open until that proof is accepted.
 - id: '26'
   title: Reduce Python gameplay integration to a thin host adapter
   acceptance:

@@ -154,27 +154,49 @@ pub fn evaluate(session: &str, procedure: &str, actor: &str) -> Result<String, S
     .to_string())
 }
 
-/// Re-run the commands the executor stored and compare each status.
+/// Re-run the commands the executor stored, in the order the log recorded them.
 ///
 /// The caller passes the session from before those commands and the log
-/// `apply_command` wrote. Replay does not take a separately assembled state.
+/// `apply_command` wrote. Each command runs against the session the previous
+/// command produced. Replay compares the stored status, events, effects,
+/// conditions, and receipt. It does not take a separately assembled state.
 pub fn replay_logged(session: &str, log: &str) -> Result<String, String> {
     let entries: Value = serde_json::from_str(log).map_err(|e| e.to_string())?;
     let entries = entries
         .as_object()
         .ok_or_else(|| "command log is missing".to_string())?;
+    let mut current = session.to_string();
     let mut divergences = Vec::new();
     for (id, prior) in entries {
         let request = prior
             .get("request")
             .ok_or_else(|| format!("logged command {id} has no request"))?;
-        let replayed: Value = serde_json::from_str(&apply_command(session, &request.to_string())?)
-            .map_err(|e| e.to_string())?;
-        if replayed.get("status") != prior.get("status") {
-            divergences.push(json!({
-                "id": id,
-                "note": "status diverged",
-            }));
+        let replayed = match apply_command(&current, &request.to_string()) {
+            Ok(body) => serde_json::from_str(&body).map_err(|e| e.to_string())?,
+            Err(_) => {
+                divergences.push(json!({
+                    "id": id,
+                    "note": "status diverged",
+                }));
+                continue;
+            }
+        };
+        for (field, note) in [
+            ("status", "status diverged"),
+            ("events", "events diverged"),
+            ("effects", "effects diverged"),
+            ("conditions", "conditions diverged"),
+            ("receipt", "receipt diverged"),
+        ] {
+            if outcome_field(&replayed, field) != outcome_field(prior, field) {
+                divergences.push(json!({
+                    "id": id,
+                    "note": note,
+                }));
+            }
+        }
+        if let Some(next) = replayed.get("session").filter(|row| row.is_object()) {
+            current = next.to_string();
         }
     }
     Ok(json!({
@@ -182,6 +204,14 @@ pub fn replay_logged(session: &str, log: &str) -> Result<String, String> {
         "divergences": divergences,
     })
     .to_string())
+}
+
+fn outcome_field(body: &Value, field: &str) -> Value {
+    match field {
+        "events" | "effects" | "conditions" => body.get(field).cloned().unwrap_or(json!([])),
+        "receipt" => body.get(field).cloned().unwrap_or(json!({})),
+        _ => body.get(field).cloned().unwrap_or(Value::Null),
+    }
 }
 
 /// Campaign commands and their receipts. The host sends this, and every receipt carries it.
