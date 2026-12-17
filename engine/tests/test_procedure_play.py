@@ -601,6 +601,7 @@ class ProcedurePlay(unittest.TestCase):
         return sum(part[1] for part in runner._condition_bonus({"actor": "pc", "id": "search"}))
 
     def test_a_logged_turn_replays_after_a_condition_expires(self):
+        """P0-A. A failed turn log leaves the condition in place, and the logged turn replays."""
         from dmcore.playtest_stats import replay_playthrough
         from dmcore.procedure_play import advance_turn
 
@@ -699,6 +700,7 @@ class ProcedurePlay(unittest.TestCase):
         self.assertTrue(again["ok"], again.get("divergences"))
 
     def test_replay_uses_the_pinned_runtime_when_the_profile_is_gone(self):
+        """P0-B. Replay keeps the saved campaign after the authoring profile is gone."""
         from dmcore.playtest_stats import replay_playthrough
 
         engine = self._seat_book(self._frightened_book(), "pin-replay")

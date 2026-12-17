@@ -54,16 +54,20 @@ requirements:
   - Make turn advancement transactional, logged and replayable. Done in 49a7a88.
   required_evidence:
   - behavioural_test
+  evidence:
+    behavioural_test: engine/tests/test_procedure_play.py::ProcedurePlay::test_a_logged_turn_replays_after_a_condition_expires
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: The logged-turn test rolls back a failed log, records the turn, and replays it.
 - id: P0-B
   title: Restore campaigns and replays independently of the original authoring profile
   acceptance:
   - Restore campaigns and replays independently of the original authoring profile. Done in 49a7a88.
   required_evidence:
   - behavioural_test
+  evidence:
+    behavioural_test: engine/tests/test_procedure_play.py::ProcedurePlay::test_replay_uses_the_pinned_runtime_when_the_profile_is_gone
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: Replay still accepts the saved campaign after the authoring profile is rewritten and deleted.
 - id: '01'
   title: Cross-platform builds, CI and installed Rust verification
   acceptance:
@@ -89,8 +93,10 @@ requirements:
     is refused, and replay uses the pinned runtime when the authoring profile is gone.
   required_evidence:
   - behavioural_test
+  evidence:
+    behavioural_test: engine/tests/test_campaign_executor.py::SeatedCampaignTests::test_an_unknown_executor_is_rejected_and_its_pin_stays
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: An unknown executor is refused and the saved pin is unchanged. The profile-gone replay remains unbound on this single evidence category.
 - id: '04'
   title: Custom dice, conditions, modifiers and expiry
   acceptance:
@@ -154,8 +160,10 @@ requirements:
     does not reopen a stored refusal. Any other schema is refused.
   required_evidence:
   - behavioural_test
+  evidence:
+    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_refused_command_keeps_its_id_when_the_table_changes
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: The same id returns the stored refusal after the campaign changes, and a different payload conflicts. Receipt schema, digest, and an unknown schema remain unbound.
 - id: R3
   title: A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution
   acceptance:
@@ -174,8 +182,10 @@ requirements:
     instead of listing Python actions. Legacy pins and the GM desk prompt stay on the host.
   required_evidence:
   - behavioural_test
+  evidence:
+    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_new_seat_is_pinned_before_its_first_projection
   status: partial
-  notes: The roadmap checkbox is ticked. The register stays partial until a test file names this id.
+  notes: The executor is stored before the first projection, and that projection's blocked reasons come from Rust. Resources, clocks, a missing core, and legacy pins remain unbound.
 - id: R5
   title: Replay of the supported lifecycle passes while Python gameplay evaluation is disabled
   acceptance:
