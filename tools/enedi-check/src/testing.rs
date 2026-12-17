@@ -129,12 +129,12 @@ pub fn weakened_assertions(diff: &str) -> Vec<String> {
         }
         if deletes_assert(trimmed) {
             hits.push(format!(
-                "{path} removes an assertion ({}); set ENEDI_CHANGE_REASON to a sentence if this is intentional",
+                "{path} removes an assertion ({}); set ENEDI_CHANGE_TESTING to a sentence if this is intentional",
                 trimmed.chars().take(80).collect::<String>()
             ));
         } else if deletes_mode_sum(trimmed) {
             hits.push(format!(
-                "{path} removes mode: sum; set ENEDI_CHANGE_REASON to a sentence if this is intentional"
+                "{path} removes mode: sum; set ENEDI_CHANGE_TESTING to a sentence if this is intentional"
             ));
         }
     }

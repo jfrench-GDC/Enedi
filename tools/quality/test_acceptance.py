@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from tools.quality.acceptance import acceptance_sha, check, load, validate
+from tools.quality.acceptance import acceptance_sha, check, load, main, validate
 from tools.quality.evidence import run_evidence
 
 
@@ -247,6 +247,19 @@ class TrustedBase(unittest.TestCase):
             _dump(root, {"requirements": []}, {}, {"approvals": []})
             errors = check(root)
         self.assertTrue(any("P1A-09: requirement was removed without approval" in error for error in errors), errors)
+
+    def test_the_index_is_checked_when_the_worktree_was_restored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _commit_base(root)
+            _save(root, ["Any file is sufficient"])
+            _git(root, "add", "docs/acceptance")
+            _git(root, "restore", "--source=HEAD", "--worktree", "--", "docs/acceptance")
+            self.assertEqual(check(root), [])
+            errors = check(root, from_index=True)
+            self.assertTrue(any("trusted base" in error for error in errors), errors)
+            self.assertEqual(main(["--root", str(root)]), 0)
+            self.assertEqual(main(["--root", str(root), "--index"]), 1)
 
     def test_a_base_override_cannot_replace_origin_main(self):
         with tempfile.TemporaryDirectory() as tmp:

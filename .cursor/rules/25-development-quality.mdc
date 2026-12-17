@@ -16,6 +16,6 @@ Hooks and `enedi-check` are the fast local gate. CI still runs `python tools/age
 - Fix the underlying failure before committing.
 - Report pre-existing failures separately from newly introduced regressions.
 
-`ENEDI_CHANGE_REASON` must be a sentence when a protected fixture, acceptance text, a deleted assertion, or a new Python file needs an explicit exception. Say why. Do not use it to hide a product bug.
+`ENEDI_CHANGE_REASON` must be a sentence when a protected fixture or acceptance file changes. It does not exempt other checks. `ENEDI_CHANGE_TESTING`, `ENEDI_CHANGE_MIGRATION`, and `ENEDI_CHANGE_DESIGN` are separate sentences for a deleted assertion, a new Python file, and a new off-token colour. Say why. Do not use an exception to hide a product bug. A required check that was skipped, missing, or timed out is a failure.
 
 Acceptance text stays locked (`.cursor/rules/13-acceptance-integrity.mdc`). A failing test is fixed in the product (`.cursor/rules/24-failing-tests.mdc`).

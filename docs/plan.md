@@ -576,7 +576,7 @@ Apply these throughout the migration and subsequent product work.
 
 ## Development quality enforcement
 
-`enedi-check` and `.githooks` are the development-level checks: staged Rust formatting, secrets, conflict markers, JSON/YAML/TOML parse, protected fixtures, and the migration heuristics in `quality.toml`. `just verify` is that fast check. It is not milestone acceptance and it is not a release.
+`enedi-check` and `.githooks` are the development-level checks: the staged snapshot for Rust formatting and acceptance, secrets, conflict markers, JSON/YAML/TOML parse, protected fixtures, and the migration heuristics in `quality.toml`. `just check` is that fast check. `just verify` remains the broader acceptance, contrast, Rust, and browser bundle. Neither is milestone acceptance, and neither is a release. The Linux `enedi-check` job runs the same checker on the pull-request range.
 
 Milestone acceptance stays `python tools/agent_ci.py` (`just verify-milestone`) until a Rust replacement of that script exists. A green hook does not sign a milestone off. M0 stays open.
 

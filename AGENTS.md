@@ -71,31 +71,30 @@ The agent gate is `python tools/agent_ci.py` from the repository root. `--all` i
 
 ## Development quality enforcement
 
-`enedi-check` (`tools/enedi-check`) is the fast local gate for git hooks, `just`, and the same commands CI can call. It does not replace milestone verification.
+`enedi-check` (`tools/enedi-check`) is the fast local gate for git hooks, `just check*`, and the Linux `enedi-check` job. It does not replace milestone verification.
 
-`python tools/agent_ci.py` remains the milestone gate until a Rust replacement of that script exists. `just verify-milestone` runs it. A green `just check`, `just verify`, or a green hook is not that gate. Do not claim the milestone passed because the hook passed.
+`python tools/agent_ci.py` remains the milestone gate until a Rust replacement of that script exists. `just verify-milestone` runs it. A green `just check` or a green hook is not that gate, and it is not `just verify`. Do not claim the milestone passed because the hook passed.
 
-Build the binary with `cargo build --locked --manifest-path tools/enedi-check/Cargo.toml`. Hooks and `just` use `tools/enedi-check/target/debug/enedi-check` when it is executable, and otherwise `cargo run --locked --manifest-path tools/enedi-check/Cargo.toml`.
+Hooks call `tools/enedi-check/run.sh`, which rebuilds `tools/enedi-check/target/debug/enedi-check` when a source file, `Cargo.toml`, or `Cargo.lock` under `tools/enedi-check/` is newer than the binary. `just setup` (`tools/enedi-check/setup.sh`) sets `core.hooksPath` to `.githooks` in a normal clone and checks that the hook scripts are executable. Run it once after a fresh clone. A linked worktree, including a Cursor worktree, shares that local config with the main checkout, so setup refuses to write it. Run setup in the main checkout; the worktree then uses the same hooks and setup only checks them.
 
 | Recipe | What it runs |
 | --- | --- |
-| `just setup` | `git config --local core.hooksPath .githooks` on a normal clone. A linked worktree refuses, because `--local` would write the shared config. |
-| `just check` / `just verify` | Pre-commit family on the worktree diff. Alias, not the full suite. |
-| `just check-staged` | Pre-commit on the index. |
-| `just check-push` | Affected-area checks against `origin/main` (or `HEAD~`). |
+| `just setup` | Install `.githooks` on a normal clone, then check the scripts. A linked worktree does not write shared git config. |
+| `just check` | Pre-commit family on the worktree diff. |
+| `just check-staged` | The same checks on the index, including rustfmt and acceptance. |
+| `just check-push` | The refs on stdin, or HEAD against its upstream when stdin is a terminal. |
 | `just check-migration` | New Python implementation safeguard. |
+| `just verify` | `python -m tools.quality.commands verify`. Acceptance, contrast, Rust core tests, and the browser suite. |
 | `just verify-milestone` | `python tools/agent_ci.py`. |
 | `just verify-release` | The in-tree release gate. It is not an independent macOS and Windows packaging run. |
 
-`just setup` points the clone at `.githooks`. The hook scripts only launch `enedi-check`.
-
-Protected paths are the golden procedure tapes (`engine/tests/golden/`, including `procedure_tapes.json`), `docs/acceptance/locks.json`, and `docs/acceptance/requirements.yaml`. Pre-commit fails those diffs unless `ENEDI_CHANGE_REASON` is a sentence: at least two words and 12 characters. Example: `ENEDI_CHANGE_REASON="The tape records the new refusal." git commit`. The same variable overrides the assertion-deletion heuristic, a new non-test Python file under `engine/dmcore/` or `studio/` without a staged `docs/ownership.md` line, and a new off-token hex. It does not override secrets, conflict markers, parse failures, rustfmt, or acceptance integrity.
+Protected paths are the golden procedure tapes (`engine/tests/golden/`, including `procedure_tapes.json`), `docs/acceptance/locks.json`, and `docs/acceptance/requirements.yaml`. Pre-commit fails those diffs unless `ENEDI_CHANGE_REASON` is a sentence: at least two words and 12 characters. Example: `ENEDI_CHANGE_REASON="The tape records the new refusal." git commit`. A rename is judged on the old path and the new path. `procedure_tapes.json` may exceed the 1 MiB file limit up to the ceiling in `quality.toml` because that fixture already exists; the reason is still required. `ENEDI_CHANGE_REASON` does not exempt other checks. Use `ENEDI_CHANGE_TESTING` for an assertion deletion, `ENEDI_CHANGE_MIGRATION` for a new Python implementation file, and `ENEDI_CHANGE_DESIGN` for a new off-token hex. None of those override secrets, conflict markers, parse failures, rustfmt, or acceptance integrity.
 
 Commit messages that are empty, a single word, or only `Fix tests` / `Update code` / `Address review` are rejected. `Acceptance-Change:`, `Compatibility-Change:`, and `Fixture-Update:` need a sentence after the tag. One or two sentences on why, which is the existing log style, pass.
 
-Pre-push does not run `cargo clippy` (it can exceed two minutes) and does not run procedure tapes unless `core/src/executor.rs` or `engine/tests/golden/` changed and time remains. A vulnerability audit that needs the network is skipped and is not reported as passed. Clippy, the full tape pair, and the engine suite stay on `python tools/agent_ci.py`.
+Pre-push reads the local and remote commit ids Git writes to the hook. It checks that commit, including a branch that is not the one checked out. It does not run `cargo clippy` (it can exceed two minutes) and does not run procedure tapes unless `core/src/executor.rs` or `engine/tests/golden/` changed. A required check that does not start, times out, or is skipped fails the process. The network vulnerability audit is advisory in the hook. The `dependency-audit` workflow runs `cargo audit` on the Rust lockfiles. Clippy, the full tape pair, and the engine suite stay on `python tools/agent_ci.py`.
 
-CI still enforces the milestone script and the Quality workflow. Hooks can be bypassed, so CI is the check that a local `--no-verify` cannot skip. Never claim a required check passed when it was skipped. Say that it was not run, and why.
+The Quality workflow's `enedi-check` job runs this checker on the pull-request range on Linux. Hooks can still be bypassed, so that job is the check a local `--no-verify` cannot skip. Never claim a required check passed when it was skipped. Say that it was not run, and why.
 
 For a UI change, capture the relevant screen, look at it, fix what you see, and capture it again. Playwright covers the browser. Rune covers native Studio.
 

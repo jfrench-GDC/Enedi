@@ -14,7 +14,9 @@ generic_phrases = ["fix tests", "update code", "address review"]
 [protected]
 # Golden procedure tapes, acceptance locks, and acceptance text.
 # Pre-commit allows a change only when ENEDI_CHANGE_REASON is a sentence
-# (at least two words and 12 characters). Commit-msg does not see the index.
+# (at least two words and 12 characters). That variable does not exempt
+# assertion edits (ENEDI_CHANGE_TESTING), new Python (ENEDI_CHANGE_MIGRATION),
+# or off-token colours (ENEDI_CHANGE_DESIGN). Commit-msg does not see the index.
 paths = [
   "engine/tests/golden/procedure_tapes.json",
   "engine/tests/golden/",
@@ -29,10 +31,17 @@ directory = "docs/acceptance/"
 command = ["python", "-m", "tools.quality.acceptance"]
 
 [python_implementation]
-roots = ["engine/dmcore/", "studio/"]
-# Tests and tools are not new gameplay implementation.
-exempt_roots = ["engine/tests/", "tools/"]
+# First-party implementation. Tests, the quality tools, and browser journeys stay exempt.
+roots = ["engine/", "studio/", "site/", "packaging/"]
+exempt_roots = ["engine/tests/", "tools/", "e2e/"]
 ownership_ledger = "docs/ownership.md"
+
+# Existing fixtures that already exceed large_file_bytes.
+# An update is allowed up to max_bytes when the path exists on the parent commit.
+# A new path is not covered. The file stays protected and still needs its own reason.
+[[size_allowance.files]]
+path = "engine/tests/golden/procedure_tapes.json"
+max_bytes = 8388608
 
 [architecture]
 # Warning only. Studio is a host, and engine/dmcore/web is the browser.

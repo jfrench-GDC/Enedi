@@ -302,6 +302,38 @@ def load(root: Path = ROOT) -> tuple[dict, dict, dict]:
     return requirements, locks, approvals
 
 
+def _read_register(text_for) -> tuple[dict, dict, dict]:
+    requirements = yaml.safe_load(text_for("docs/acceptance/requirements.yaml"))
+    locks = json.loads(text_for("docs/acceptance/locks.json"))
+    approvals = yaml.safe_load(text_for("docs/acceptance/approvals.yaml")) or {}
+    return requirements, locks, approvals
+
+
+def load_index(root: Path) -> tuple[dict, dict, dict]:
+    """The index blobs, including a file whose worktree copy was restored."""
+
+    def text_for(path: str) -> str:
+        return _git_index(root, path)
+
+    try:
+        return _read_register(text_for)
+    except (yaml.YAMLError, json.JSONDecodeError) as exc:
+        raise BaseUnavailable(f"staged acceptance register could not be read: {exc}") from exc
+
+
+def load_revision(root: Path, rev: str) -> tuple[dict, dict, dict]:
+    """Acceptance files in one commit, not the working tree."""
+    revision = _safe_rev(rev)
+
+    def text_for(path: str) -> str:
+        return _git_show(root, revision, path)
+
+    try:
+        return _read_register(text_for)
+    except (yaml.YAMLError, json.JSONDecodeError) as exc:
+        raise BaseUnavailable(f"acceptance register at {revision} could not be read: {exc}") from exc
+
+
 def _safe_rev(rev: str) -> str:
     if not _REV.fullmatch(rev) or rev.startswith("-") or ".." in rev:
         raise BaseUnavailable("trusted base revision is unavailable")
@@ -341,6 +373,19 @@ def resolve_base(root: Path) -> str:
     raise BaseUnavailable("trusted base revision is unavailable")
 
 
+def _git_index(root: Path, path: str) -> str:
+    result = subprocess.run(
+        ["git", "show", f":{path}"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise BaseUnavailable(f"staged acceptance file is unavailable: {path}: {detail}")
+    return result.stdout
+
+
 def _git_show(root: Path, rev: str, path: str) -> str:
     result = subprocess.run(
         ["git", "show", f"{rev}:{path}"],
@@ -365,9 +410,21 @@ def load_base(root: Path) -> tuple[dict, dict, dict]:
     return requirements, locks, approvals
 
 
-def check(root: Path = ROOT) -> list[str]:
+def check(
+    root: Path = ROOT,
+    *,
+    from_index: bool = False,
+    revision: str | None = None,
+) -> list[str]:
+    if from_index and revision:
+        return ["acceptance check cannot read the index and a revision together"]
     try:
-        requirements, locks, approvals = load(root)
+        if from_index:
+            requirements, locks, approvals = load_index(root)
+        elif revision:
+            requirements, locks, approvals = load_revision(root, revision)
+        else:
+            requirements, locks, approvals = load(root)
         base = load_base(root)
     except BaseUnavailable as exc:
         return [str(exc)]
@@ -376,8 +433,33 @@ def check(root: Path = ROOT) -> list[str]:
     return validate(requirements, locks, approvals, root, base=base)
 
 
-def main() -> int:
-    errors = check()
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    root = ROOT
+    from_index = False
+    revision: str | None = None
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--index":
+            from_index = True
+        elif arg == "--root":
+            index += 1
+            if index >= len(args):
+                print("acceptance: --root needs a path", file=sys.stderr)
+                return 2
+            root = Path(args[index])
+        elif arg == "--revision":
+            index += 1
+            if index >= len(args):
+                print("acceptance: --revision needs a commit", file=sys.stderr)
+                return 2
+            revision = args[index]
+        else:
+            print(f"acceptance: unknown argument {arg}", file=sys.stderr)
+            return 2
+        index += 1
+    errors = check(root, from_index=from_index, revision=revision)
     if errors:
         print("\n".join(errors))
         return 1

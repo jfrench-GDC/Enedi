@@ -1,13 +1,8 @@
 #!/bin/sh
-# Lightweight launcher. The check itself is enedi-check.
-# Build the binary with:
-#   cargo build --locked --manifest-path tools/enedi-check/Cargo.toml
-# Otherwise this hook compiles it through cargo run.
+# Checks the index. Rustfmt and acceptance read that snapshot, not the worktree.
+# tools/enedi-check/run.sh rebuilds the binary when checker sources change.
 set -eu
+here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-bin="$root/tools/enedi-check/target/debug/enedi-check"
-if [ -x "$bin" ]; then
-    exec "$bin" pre-commit
-fi
-exec cargo run --locked --quiet --manifest-path "$root/tools/enedi-check/Cargo.toml" -- pre-commit
+exec "$here/../tools/enedi-check/run.sh" "$root" pre-commit

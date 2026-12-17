@@ -8,19 +8,25 @@ mod acceptance;
 mod architecture;
 mod dependencies;
 mod design;
+mod gitops;
 mod migration;
+mod process;
+mod report;
 mod testing;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+
+use gitops::{all_paths, introduced_lines, parse_name_status, parse_push_lines, Change, RefUpdate};
+use process::{combined, run_command, Exec};
+use report::Report;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -34,6 +40,7 @@ struct Quality {
     design: DesignCfg,
     denylist: Denylist,
     generated: Generated,
+    size_allowance: SizeAllowance,
     push: PushCfg,
 }
 
@@ -99,6 +106,18 @@ struct Denylist {
 struct Generated {
     directories: Vec<String>,
     suffixes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct SizeAllowance {
+    files: Vec<AllowedSize>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct AllowedSize {
+    path: String,
+    max_bytes: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -168,8 +187,17 @@ impl Default for AcceptanceCfg {
 impl Default for PythonImpl {
     fn default() -> Self {
         Self {
-            roots: vec!["engine/dmcore/".to_string(), "studio/".to_string()],
-            exempt_roots: vec!["engine/tests/".to_string(), "tools/".to_string()],
+            roots: vec![
+                "engine/".to_string(),
+                "studio/".to_string(),
+                "site/".to_string(),
+                "packaging/".to_string(),
+            ],
+            exempt_roots: vec![
+                "engine/tests/".to_string(),
+                "tools/".to_string(),
+                "e2e/".to_string(),
+            ],
             ownership_ledger: "docs/ownership.md".to_string(),
         }
     }
@@ -249,102 +277,6 @@ impl Default for PushCfg {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Ok,
-    Fail,
-    Skip,
-    Warn,
-    Note,
-}
-
-struct Line {
-    kind: Kind,
-    check: String,
-    detail: String,
-}
-
-struct Report {
-    lines: Vec<Line>,
-}
-
-impl Report {
-    fn new() -> Self {
-        Self { lines: Vec::new() }
-    }
-
-    fn push(&mut self, kind: Kind, check: &str, detail: impl Into<String>) {
-        self.lines.push(Line {
-            kind,
-            check: check.to_string(),
-            detail: detail.into(),
-        });
-    }
-
-    fn ok(&mut self, check: &str, detail: impl Into<String>) {
-        self.push(Kind::Ok, check, detail);
-    }
-
-    fn fail(&mut self, check: &str, detail: impl Into<String>) {
-        self.push(Kind::Fail, check, detail);
-    }
-
-    fn skip(&mut self, check: &str, detail: impl Into<String>) {
-        self.push(Kind::Skip, check, detail);
-    }
-
-    fn warn(&mut self, check: &str, detail: impl Into<String>) {
-        self.push(Kind::Warn, check, detail);
-    }
-
-    fn note(&mut self, check: &str, detail: impl Into<String>) {
-        self.push(Kind::Note, check, detail);
-    }
-
-    fn finish(self) -> i32 {
-        let mut failed = false;
-        let mut incomplete = false;
-        for line in &self.lines {
-            let label = match line.kind {
-                Kind::Ok => "ok",
-                Kind::Fail => "fail",
-                Kind::Skip => "skip",
-                Kind::Warn => "warn",
-                Kind::Note => "note",
-            };
-            if line.detail.is_empty() {
-                println!("{label}\t{}", line.check);
-            } else {
-                println!("{label}\t{}\t{}", line.check, line.detail);
-            }
-            if line.kind == Kind::Fail {
-                failed = true;
-            }
-            if line.kind == Kind::Skip && !line.detail.contains("needs network") {
-                incomplete = true;
-            }
-        }
-        if failed {
-            println!("enedi-check: failed");
-            1
-        } else if incomplete {
-            println!("enedi-check: incomplete");
-            0
-        } else if self.lines.iter().any(|line| line.kind == Kind::Skip) {
-            println!("enedi-check: completed with a skipped check");
-            0
-        } else {
-            println!("enedi-check: passed");
-            0
-        }
-    }
-}
-
-struct Change {
-    status: char,
-    path: String,
-}
-
 struct Clock {
     start: Instant,
     limit: Duration,
@@ -379,9 +311,8 @@ fn main() {
 }
 
 fn run() -> Result<i32, String> {
-    let mut command: Option<String> = None;
     let mut root_arg: Option<PathBuf> = None;
-    let mut message: Option<PathBuf> = None;
+    let mut positionals: Vec<String> = Vec::new();
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--root" {
@@ -392,37 +323,58 @@ fn run() -> Result<i32, String> {
         } else if arg == "--help" || arg == "-h" {
             print_usage();
             return Ok(0);
-        } else if command.is_none() {
-            command = Some(arg);
-        } else if message.is_none() {
-            message = Some(PathBuf::from(arg));
         } else {
-            return Err(format!("unexpected argument {arg}"));
+            positionals.push(arg);
         }
     }
-    let command = command.ok_or_else(|| {
+    let command = positionals.first().cloned().ok_or_else(|| {
         print_usage();
         "missing command".to_string()
     })?;
     let root = repo_root(root_arg)?;
     let quality = load_quality(&root)?;
     match command.as_str() {
-        "check" => Ok(scan_changes(&root, &quality, false, false)),
-        "pre-commit" => Ok(scan_changes(&root, &quality, true, false)),
-        "migration" => Ok(scan_changes(&root, &quality, false, true)),
+        "check" => Ok(scan_changes(&root, &quality, View::Worktree, false)),
+        "pre-commit" => Ok(scan_changes(&root, &quality, View::Index, false)),
+        "migration" => Ok(scan_changes(&root, &quality, View::Worktree, true)),
         "commit-msg" => {
-            let path = message.ok_or_else(|| "commit-msg needs the message file".to_string())?;
-            Ok(commit_msg(&root, &quality, &path)?)
+            let path = positionals
+                .get(1)
+                .ok_or_else(|| "commit-msg needs the message file".to_string())?;
+            Ok(commit_msg(&root, &quality, Path::new(path))?)
         }
         "pre-push" => Ok(pre_push(&root, &quality)),
+        "diff" => {
+            let base = positionals
+                .get(1)
+                .ok_or_else(|| "diff needs a base revision and a head revision".to_string())?;
+            let head = positionals
+                .get(2)
+                .ok_or_else(|| "diff needs a head revision".to_string())?;
+            if positionals.len() > 3 {
+                return Err("diff takes a base revision and a head revision".to_string());
+            }
+            Ok(scan_range(&root, &quality, base, head))
+        }
         other => Err(format!("unknown command {other}")),
     }
 }
 
 fn print_usage() {
     eprintln!(
-        "usage: enedi-check [--root DIR] check|pre-commit|commit-msg FILE|pre-push|migration"
+        "usage: enedi-check [--root DIR] check|pre-commit|commit-msg FILE|pre-push|migration|diff BASE HEAD"
     );
+}
+
+#[derive(Clone)]
+enum View {
+    Worktree,
+    Index,
+    /// `spec` is the diff range. `head` is the tree those blobs are read from.
+    Revision {
+        spec: String,
+        head: String,
+    },
 }
 
 fn repo_root(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
@@ -471,8 +423,31 @@ fn commit_msg(root: &Path, quality: &Quality, path: &Path) -> Result<i32, String
     Ok(report.finish())
 }
 
-fn scan_changes(root: &Path, quality: &Quality, cached: bool, migration_only: bool) -> i32 {
-    let changes = match collect_changes(root, cached) {
+struct Exceptions {
+    protected: bool,
+    testing: bool,
+    migration: bool,
+    design: bool,
+}
+
+fn exceptions(quality: &Quality) -> Exceptions {
+    Exceptions {
+        protected: sentence_env(&quality.protected.reason_env),
+        testing: sentence_env("ENEDI_CHANGE_TESTING"),
+        migration: sentence_env("ENEDI_CHANGE_MIGRATION"),
+        design: sentence_env("ENEDI_CHANGE_DESIGN"),
+    }
+}
+
+fn sentence_env(name: &str) -> bool {
+    env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .is_some_and(|value| acceptance::reason_is_sentence(&value))
+}
+
+fn scan_changes(root: &Path, quality: &Quality, view: View, migration_only: bool) -> i32 {
+    let changes = match collect_changes(root, &view) {
         Ok(changes) => changes,
         Err(err) => {
             eprintln!("enedi-check: {err}");
@@ -480,40 +455,72 @@ fn scan_changes(root: &Path, quality: &Quality, cached: bool, migration_only: bo
         }
     };
     if changes.is_empty() {
-        if cached {
-            println!("enedi-check: nothing staged");
-        } else {
-            println!("enedi-check: worktree clean");
+        match view {
+            View::Index => println!("enedi-check: nothing staged"),
+            View::Revision { .. } => println!("enedi-check: no changes in range"),
+            View::Worktree => println!("enedi-check: worktree clean"),
         }
         return 0;
     }
-    let diff = match diff_text(root, cached, &changes) {
+    let diff = match diff_text(root, &view, &changes) {
         Ok(diff) => diff,
         Err(err) => {
             eprintln!("enedi-check: {err}");
             return 2;
         }
     };
-    let added = added_lines(&diff);
+    finish_scan(root, quality, &view, &changes, &diff, migration_only)
+}
+
+fn scan_range(root: &Path, quality: &Quality, base: &str, head: &str) -> i32 {
+    if !git_ok(root, &["rev-parse", "--verify", "--quiet", base]) {
+        eprintln!("enedi-check: base revision {base} is not in this repository");
+        return 2;
+    }
+    if !git_ok(root, &["rev-parse", "--verify", "--quiet", head]) {
+        eprintln!("enedi-check: head revision {head} is not in this repository");
+        return 2;
+    }
+    let spec = format!("{base}...{head}");
+    scan_changes(
+        root,
+        quality,
+        View::Revision {
+            spec,
+            head: head.to_string(),
+        },
+        false,
+    )
+}
+
+fn finish_scan(
+    root: &Path,
+    quality: &Quality,
+    view: &View,
+    changes: &[Change],
+    diff: &str,
+    migration_only: bool,
+) -> i32 {
+    let added = added_lines(diff);
+    let gate = exceptions(quality);
     let reason = env::var(&quality.protected.reason_env)
         .ok()
         .filter(|value| !value.trim().is_empty());
-    let reason_ok = acceptance::reason_is_sentence(reason.as_deref().unwrap_or(""));
     let clock = Clock::new(Duration::from_millis(quality.budgets.pre_commit_ms));
     let mut report = Report::new();
     if migration_only {
-        run_migration(root, quality, &changes, &diff, reason_ok, &mut report);
+        run_migration(root, quality, changes, diff, gate.migration, &mut report);
         return report.finish();
     }
     run_pre_commit_family(
         root,
         quality,
-        cached,
-        &changes,
-        &diff,
+        view,
+        changes,
+        diff,
         &added,
         reason.as_deref(),
-        reason_ok,
+        &gate,
         &clock,
         &mut report,
     );
@@ -524,21 +531,25 @@ fn scan_changes(root: &Path, quality: &Quality, cached: bool, migration_only: bo
 fn run_pre_commit_family(
     root: &Path,
     quality: &Quality,
-    cached: bool,
+    view: &View,
     changes: &[Change],
     diff: &str,
     added: &BTreeMap<String, Vec<String>>,
     reason: Option<&str>,
-    reason_ok: bool,
+    gate: &Exceptions,
     clock: &Clock,
     report: &mut Report,
 ) {
-    let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
-    scan_blobs(root, quality, cached, changes, report);
+    let paths = all_paths(changes);
+    report.note(
+        "diff",
+        "content checks flag lines this change introduces; existing debt stays where it is",
+    );
+    scan_blobs(root, quality, view, changes, diff, report);
     let protected = acceptance::protected_paths(&paths, &quality.protected.paths);
     if protected.is_empty() {
         report.ok("protected", "no findings");
-    } else if reason_ok {
+    } else if gate.protected {
         report.warn(
             "protected",
             format!("ENEDI_CHANGE_REASON accepted for {}", protected.join(", ")),
@@ -548,23 +559,23 @@ fn run_pre_commit_family(
             report.fail("protected", hit);
         }
     }
-    let assertion_hits = if reason_ok {
+    let assertion_hits = if gate.testing {
         Vec::new()
     } else {
         testing::weakened_assertions(diff)
     };
-    if reason_ok && diff_removes_test_line(diff) {
+    if gate.testing && diff_removes_test_line(diff) {
         report.warn(
             "testing",
-            "ENEDI_CHANGE_REASON set; assertion-deletion heuristic not applied",
+            "ENEDI_CHANGE_TESTING accepted; assertion-deletion heuristic not applied",
         );
     } else if diff.contains("+++ ") || diff.contains("+++ b/") {
         heuristic(report, false, "testing", assertion_hits, "");
     }
-    run_migration(root, quality, changes, diff, reason_ok, report);
+    run_migration(root, quality, changes, diff, gate.migration, report);
     run_architecture(quality, added, report);
-    run_design(root, quality, added, reason_ok, report);
-    run_denylist(root, quality, cached, changes, report);
+    run_design(root, quality, added, gate.design, report);
+    run_denylist(root, quality, view, changes, report);
     if clock.over() {
         report.skip(
             "rustfmt",
@@ -574,13 +585,24 @@ fn run_pre_commit_family(
             ),
         );
     } else {
-        run_rustfmt(root, changes, clock.left(), report);
+        run_rustfmt(root, view, changes, clock.left(), report);
     }
     if acceptance::touches_acceptance(&paths, &quality.acceptance.directory) {
+        let mut argv = quality.acceptance.command.clone();
+        argv.push("--root".to_string());
+        argv.push(root.display().to_string());
+        match view {
+            View::Index => argv.push("--index".to_string()),
+            View::Revision { head, .. } => {
+                argv.push("--revision".to_string());
+                argv.push(head.clone());
+            }
+            View::Worktree => {}
+        }
         run_command_check(
             root,
             "acceptance",
-            &quality.acceptance.command,
+            &argv,
             root,
             Duration::from_secs(600),
             true,
@@ -739,7 +761,7 @@ fn run_design(
         reason_ok,
         "design",
         hits,
-        "ENEDI_CHANGE_REASON accepted for a new hex colour",
+        "ENEDI_CHANGE_DESIGN accepted for a new hex colour",
     );
 }
 
@@ -757,7 +779,7 @@ fn load_tokens(root: &Path, files: &[String]) -> std::collections::BTreeSet<Stri
 fn run_denylist(
     root: &Path,
     quality: &Quality,
-    cached: bool,
+    view: &View,
     changes: &[Change],
     report: &mut Report,
 ) {
@@ -765,14 +787,18 @@ fn run_denylist(
         if !change.path.ends_with("Cargo.toml") || change.status == 'D' {
             continue;
         }
-        let new_text = match file_text(root, &change.path, cached) {
+        let new_text = match file_text(root, &change.path, view) {
             Ok(text) => text,
             Err(err) => {
                 report.fail("dependencies", format!("{}: {err}", change.path));
                 continue;
             }
         };
-        let old_text = git_show(root, "HEAD", &change.path).unwrap_or_default();
+        let old_rev = match view {
+            View::Revision { spec, .. } => spec.split("...").next().unwrap_or("HEAD"),
+            _ => "HEAD",
+        };
+        let old_text = git_show(root, old_rev, &change.path).unwrap_or_default();
         let hits = dependencies::newly_denied(&old_text, &new_text, &quality.denylist.crates);
         if hits.is_empty() {
             report.ok(
@@ -790,10 +816,17 @@ fn run_denylist(
 fn scan_blobs(
     root: &Path,
     quality: &Quality,
-    cached: bool,
+    view: &View,
     changes: &[Change],
+    diff: &str,
     report: &mut Report,
 ) {
+    let introduced = introduced_lines(diff);
+    let all_new: BTreeSet<String> = changes
+        .iter()
+        .filter(|change| change.status == 'A')
+        .map(|change| change.path.clone())
+        .collect();
     let mut conflict = Vec::new();
     let mut whitespace = Vec::new();
     let mut secrets = Vec::new();
@@ -804,24 +837,25 @@ fn scan_blobs(
         if change.status == 'D' {
             continue;
         }
-        let size = match file_size(root, &change.path, cached) {
+        let size = match file_size(root, &change.path, view) {
             Ok(size) => size,
             Err(err) => {
                 report.fail("read", format!("{}: {err}", change.path));
                 continue;
             }
         };
+        let limit = size_limit(root, quality, view, &change.path);
         if let Some(hit) = reject_oversized(
             &change.path,
             size,
-            quality.budgets.large_file_bytes,
+            limit,
             &quality.generated.directories,
             &quality.generated.suffixes,
         ) {
             large.push(hit);
             continue;
         }
-        let bytes = match file_bytes(root, &change.path, cached) {
+        let bytes = match file_bytes(root, &change.path, view) {
             Ok(bytes) => bytes,
             Err(err) => {
                 report.fail("read", format!("{}: {err}", change.path));
@@ -832,18 +866,36 @@ fn scan_blobs(
             continue;
         }
         let text = String::from_utf8_lossy(&bytes);
-        conflict.extend(conflict_markers(&change.path, &text));
-        whitespace.extend(trailing_whitespace(&change.path, &text));
-        secrets.extend(secret_hits(&change.path, &text));
+        conflict.extend(keep_introduced(
+            conflict_markers(&change.path, &text),
+            &introduced,
+            &all_new,
+        ));
+        whitespace.extend(keep_introduced(
+            trailing_whitespace(&change.path, &text),
+            &introduced,
+            &all_new,
+        ));
+        secrets.extend(keep_introduced(
+            secret_hits(&change.path, &text),
+            &introduced,
+            &all_new,
+        ));
         if change.path.ends_with(".rs")
             || change.path.ends_with(".py")
             || change.path.ends_with(".js")
         {
-            debug.extend(testing::accidental_debug(&change.path, &text));
+            debug.extend(keep_introduced(
+                testing::accidental_debug(&change.path, &text),
+                &introduced,
+                &all_new,
+            ));
         }
         if is_structured(&change.path) {
             if let Err(err) = dependencies::structured_parses(&change.path, &text) {
-                parse.push(format!("{}: {err}", change.path));
+                if parse_is_new(root, view, &change.path, &text) {
+                    parse.push(format!("{}: {err}", change.path));
+                }
             }
         }
     }
@@ -853,6 +905,77 @@ fn scan_blobs(
     record_group(report, "debug", debug);
     record_group(report, "parse", parse);
     record_group(report, "large-file", large);
+}
+
+fn size_limit(root: &Path, quality: &Quality, view: &View, path: &str) -> u64 {
+    let allowed = quality
+        .size_allowance
+        .files
+        .iter()
+        .find(|file| file.path == path);
+    let Some(file) = allowed else {
+        return quality.budgets.large_file_bytes;
+    };
+    // An allowance covers an update of a fixture that already exists on the
+    // parent side. A new path still uses the default limit.
+    let parent = match view {
+        View::Revision { spec, .. } => spec.split("...").next().unwrap_or("HEAD"),
+        _ => "HEAD",
+    };
+    if git_ok(root, &["cat-file", "-e", &format!("{parent}:{path}")]) {
+        file.max_bytes
+    } else {
+        quality.budgets.large_file_bytes
+    }
+}
+
+fn keep_introduced(
+    hits: Vec<String>,
+    introduced: &BTreeMap<String, BTreeSet<usize>>,
+    all_new: &BTreeSet<String>,
+) -> Vec<String> {
+    hits.into_iter()
+        .filter(|hit| hit_is_introduced(hit, introduced, all_new))
+        .collect()
+}
+
+fn hit_is_introduced(
+    hit: &str,
+    introduced: &BTreeMap<String, BTreeSet<usize>>,
+    all_new: &BTreeSet<String>,
+) -> bool {
+    let Some((path, rest)) = hit.split_once(':') else {
+        return true;
+    };
+    if all_new.contains(path) {
+        return true;
+    }
+    let Some(digits) = rest.split(|ch: char| !ch.is_ascii_digit()).next() else {
+        return false;
+    };
+    let Ok(line) = digits.parse::<usize>() else {
+        return false;
+    };
+    introduced
+        .get(path)
+        .is_some_and(|lines| lines.contains(&line))
+}
+
+fn parse_is_new(root: &Path, view: &View, path: &str, new_text: &str) -> bool {
+    let old = match view {
+        View::Revision { spec, .. } => {
+            let base = spec.split("...").next().unwrap_or("HEAD");
+            git_show(root, base, path).ok()
+        }
+        _ => git_show(root, "HEAD", path).ok(),
+    };
+    match old {
+        Some(old) => {
+            dependencies::structured_parses(path, &old).is_ok()
+                && dependencies::structured_parses(path, new_text).is_err()
+        }
+        None => true,
+    }
 }
 
 fn record_group(report: &mut Report, check: &str, hits: Vec<String>) {
@@ -865,7 +988,13 @@ fn record_group(report: &mut Report, check: &str, hits: Vec<String>) {
     }
 }
 
-fn run_rustfmt(root: &Path, changes: &[Change], timeout: Duration, report: &mut Report) {
+fn run_rustfmt(
+    root: &Path,
+    view: &View,
+    changes: &[Change],
+    timeout: Duration,
+    report: &mut Report,
+) {
     let mut by_edition: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for change in changes {
         if change.status == 'D' || !change.path.ends_with(".rs") {
@@ -880,6 +1009,14 @@ fn run_rustfmt(root: &Path, changes: &[Change], timeout: Duration, report: &mut 
     if by_edition.is_empty() {
         return;
     }
+    let snapshot = match materialize(root, view, changes) {
+        Ok(snapshot) => snapshot,
+        Err(err) => {
+            report.fail("rustfmt", format!("not run, staged snapshot failed: {err}"));
+            return;
+        }
+    };
+    let base = snapshot.as_deref().unwrap_or(root);
     for (edition, files) in by_edition {
         let mut command = Command::new("rustfmt");
         command
@@ -887,10 +1024,9 @@ fn run_rustfmt(root: &Path, changes: &[Change], timeout: Duration, report: &mut 
             .arg("--edition")
             .arg(&edition)
             .arg("--color")
-            .arg("never")
-            .current_dir(root);
+            .arg("never");
         for file in &files {
-            command.arg(file);
+            command.arg(base.join(file));
         }
         match run_command(&mut command, timeout) {
             Exec::Ok(output) if output.status.success() => {
@@ -916,6 +1052,34 @@ fn run_rustfmt(root: &Path, changes: &[Change], timeout: Duration, report: &mut 
             }
         }
     }
+    if let Some(dir) = snapshot {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+/// Index and revision checks format the blob Git will record, not the worktree.
+fn materialize(root: &Path, view: &View, changes: &[Change]) -> Result<Option<PathBuf>, String> {
+    if matches!(view, View::Worktree) {
+        return Ok(None);
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("enedi-check-snapshot-{stamp}"));
+    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    for change in changes {
+        if change.status == 'D' || !change.path.ends_with(".rs") {
+            continue;
+        }
+        let bytes = file_bytes(root, &change.path, view)?;
+        let dest = dir.join(&change.path);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        fs::write(&dest, bytes).map_err(|err| format!("{}: {err}", dest.display()))?;
+    }
+    Ok(Some(dir))
 }
 
 fn edition_for(root: &Path, file: &Path) -> String {
@@ -957,14 +1121,85 @@ fn edition_in(text: &str) -> Option<String> {
 }
 
 fn pre_push(root: &Path, quality: &Quality) -> i32 {
-    let base = match push_base(root) {
-        Ok(base) => base,
+    let updates = match read_push_updates(root) {
+        Ok(updates) => updates,
         Err(err) => {
-            println!("enedi-check: {err}");
-            return 0;
+            eprintln!("enedi-check: {err}");
+            return 2;
         }
     };
-    let files = match push_files(root, &base) {
+    if updates.is_empty() {
+        println!("enedi-check: nothing to push");
+        return 0;
+    }
+    let mut code = 0;
+    for update in &updates {
+        let one = push_one(root, quality, update);
+        if one != 0 {
+            code = one;
+        }
+    }
+    code
+}
+
+fn read_push_updates(root: &Path) -> Result<Vec<RefUpdate>, String> {
+    if std::io::stdin().is_terminal() {
+        return synthesize_head_push(root);
+    }
+    let mut text = String::new();
+    std::io::stdin()
+        .read_to_string(&mut text)
+        .map_err(|err| format!("read push refs: {err}"))?;
+    parse_push_lines(&text)
+}
+
+fn synthesize_head_push(root: &Path) -> Result<Vec<RefUpdate>, String> {
+    let local_sha = git_text(root, &["rev-parse", "HEAD"])?.trim().to_string();
+    if local_sha.is_empty() {
+        return Err("HEAD has no commit to push".to_string());
+    }
+    let branch = git_text(root, &["rev-parse", "--abbrev-ref", "HEAD"])?
+        .trim()
+        .to_string();
+    let remote_sha = if git_ok(root, &["rev-parse", "--verify", "--quiet", "@{upstream}"]) {
+        git_text(root, &["rev-parse", "@{upstream}"])?
+            .trim()
+            .to_string()
+    } else {
+        "0".repeat(local_sha.len())
+    };
+    Ok(vec![RefUpdate {
+        local_ref: format!("refs/heads/{branch}"),
+        local_sha,
+        remote_ref: format!("refs/heads/{branch}"),
+        remote_sha,
+    }])
+}
+
+fn push_one(repo: &Path, quality: &Quality, update: &RefUpdate) -> i32 {
+    if gitops::is_delete(update) {
+        println!(
+            "enedi-check: {} deletes {}; no content to check",
+            update.local_ref, update.remote_ref
+        );
+        return 0;
+    }
+    if !git_ok(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{}^{{commit}}", update.local_sha),
+        ],
+    ) {
+        eprintln!(
+            "enedi-check: {} commit {} is not in this repository",
+            update.local_ref, update.local_sha
+        );
+        return 2;
+    }
+    let files = match files_in_update(repo, update) {
         Ok(files) => files,
         Err(err) => {
             eprintln!("enedi-check: {err}");
@@ -972,17 +1207,159 @@ fn pre_push(root: &Path, quality: &Quality) -> i32 {
         }
     };
     if !files.iter().any(|path| push_relevant(path, quality)) {
-        println!("enedi-check: no pre-push paths changed");
+        println!(
+            "enedi-check: no pre-push paths changed on {}",
+            update.local_ref
+        );
         return 0;
     }
+    let checkout = match checkout_commit(repo, &update.local_sha) {
+        Ok(checkout) => checkout,
+        Err(err) => {
+            eprintln!("enedi-check: {err}");
+            return 2;
+        }
+    };
+    let code = push_tree(repo, &checkout.path, quality, update, &files);
+    drop(checkout);
+    code
+}
+
+fn files_in_update(repo: &Path, update: &RefUpdate) -> Result<Vec<String>, String> {
+    let base = if gitops::is_zero_sha(&update.remote_sha) {
+        if git_ok(repo, &["rev-parse", "--verify", "--quiet", "origin/main"]) {
+            git_text(repo, &["merge-base", "origin/main", &update.local_sha])?
+                .trim()
+                .to_string()
+        } else {
+            empty_tree(repo)?
+        }
+    } else {
+        update.remote_sha.clone()
+    };
+    let raw = git_bytes(
+        repo,
+        &["diff", "--name-status", "-z", &base, &update.local_sha],
+    )?;
+    let changes = parse_name_status(&raw)?;
+    Ok(all_paths(&changes))
+}
+
+fn empty_tree(repo: &Path) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["hash-object", "-t", "tree", "--stdin"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| format!("git hash-object failed: {err}"))?;
+    if !output.status.success() {
+        return Err("could not hash an empty tree".to_string());
+    }
+    let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if sha.is_empty() {
+        return Err("could not hash an empty tree".to_string());
+    }
+    Ok(sha)
+}
+
+struct Checkout {
+    path: PathBuf,
+    repo: PathBuf,
+    temporary: bool,
+}
+
+impl Drop for Checkout {
+    fn drop(&mut self) {
+        if !self.temporary {
+            return;
+        }
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(&self.repo)
+            .args(["worktree", "remove", "--force"])
+            .arg(&self.path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn checkout_commit(repo: &Path, sha: &str) -> Result<Checkout, String> {
+    let head = git_text(repo, &["rev-parse", "HEAD"])?.trim().to_string();
+    if sha == head && worktree_clean(repo) {
+        return Ok(Checkout {
+            path: repo.to_path_buf(),
+            repo: repo.to_path_buf(),
+            temporary: false,
+        });
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("enedi-check-push-{stamp}"));
+    if dir.exists() {
+        let _ = fs::remove_dir_all(&dir);
+    }
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["worktree", "add", "--detach"])
+        .arg(&dir)
+        .arg(sha)
+        .output()
+        .map_err(|err| format!("git worktree add failed to start: {err}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "could not check out {sha} to validate the push: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(Checkout {
+        path: dir,
+        repo: repo.to_path_buf(),
+        temporary: true,
+    })
+}
+
+fn worktree_clean(root: &Path) -> bool {
+    git_ok(root, &["diff", "--quiet", "HEAD"])
+        && git_ok(root, &["diff", "--cached", "--quiet"])
+        && git_bytes(root, &["ls-files", "--others", "--exclude-standard", "-z"])
+            .map(|bytes| bytes.iter().all(|byte| *byte == 0))
+            .unwrap_or(false)
+}
+
+fn push_tree(
+    _repo: &Path,
+    root: &Path,
+    quality: &Quality,
+    update: &RefUpdate,
+    files: &[String],
+) -> i32 {
     let clock = Clock::new(Duration::from_millis(quality.budgets.pre_push_ms));
     let mut report = Report::new();
-    report.note("pre-push", format!("compared with {base}"));
-    if acceptance::touches_acceptance(&files, &quality.acceptance.directory) {
+    report.note(
+        "pre-push",
+        format!(
+            "{} {}..{}",
+            update.local_ref,
+            short_sha(&update.remote_sha),
+            short_sha(&update.local_sha)
+        ),
+    );
+    if acceptance::touches_acceptance(files, &quality.acceptance.directory) {
+        let mut argv = quality.acceptance.command.clone();
+        argv.push("--root".to_string());
+        argv.push(root.display().to_string());
+        argv.push("--revision".to_string());
+        argv.push(update.local_sha.clone());
         run_command_check(
             root,
             "acceptance",
-            &quality.acceptance.command,
+            &argv,
             root,
             Duration::from_secs(600),
             true,
@@ -1004,7 +1381,7 @@ fn pre_push(root: &Path, quality: &Quality) -> i32 {
             &quality.push.contrast_command,
             root,
             clock.left().max(Duration::from_secs(5)),
-            false,
+            true,
             &mut report,
         );
     } else if design_changed {
@@ -1014,16 +1391,19 @@ fn pre_push(root: &Path, quality: &Quality) -> i32 {
         );
     }
     let mut saw_lock = false;
-    for path in &files {
+    for path in files {
         if path.ends_with("Cargo.lock") {
             saw_lock = true;
             check_lockfile(root, path, &mut report);
         }
     }
     if saw_lock {
-        report.skip("vulnerability-audit", "not run, needs network");
+        report.advisory(
+            "vulnerability-audit",
+            "not run here; the dependency-audit workflow runs the network audit",
+        );
     }
-    fmt_changed(root, &files, &["core/", "studio/"], &clock, &mut report);
+    fmt_changed(root, files, &["core/", "studio/"], &clock, &mut report);
     if files.iter().any(|path| {
         quality
             .push
@@ -1044,7 +1424,7 @@ fn pre_push(root: &Path, quality: &Quality) -> i32 {
                 &quality.push.persistence_command,
                 &cwd,
                 clock.left(),
-                false,
+                true,
                 &mut report,
             );
         }
@@ -1076,7 +1456,7 @@ fn pre_push(root: &Path, quality: &Quality) -> i32 {
                 &quality.push.tape_command,
                 &cwd,
                 clock.left(),
-                false,
+                true,
                 &mut report,
             );
         }
@@ -1147,6 +1527,7 @@ fn fmt_changed(
         .map(|path| Change {
             status: 'M',
             path: path.clone(),
+            previous: None,
         })
         .collect();
     if rust.is_empty() {
@@ -1156,7 +1537,14 @@ fn fmt_changed(
         report.skip("rustfmt", "not run, pre-push budget elapsed");
         return;
     }
-    run_rustfmt(root, &rust, clock.left(), report);
+    run_rustfmt(root, &View::Worktree, &rust, clock.left(), report);
+}
+
+fn short_sha(sha: &str) -> String {
+    if gitops::is_zero_sha(sha) {
+        return "new".to_string();
+    }
+    sha.chars().take(12).collect()
 }
 
 fn cargo_check(root: &Path, label: &str, args: &[&str], clock: &Clock, report: &mut Report) {
@@ -1198,14 +1586,14 @@ fn check_lockfile(root: &Path, path: &str, report: &mut Report) {
         Err(err) => report.fail("lockfile-parse", format!("{path}: {err}")),
     }
     let Some(manifest) = manifest_for_lock(path) else {
-        report.skip(
+        report.advisory(
             "cargo-metadata",
             format!("not run, no Cargo.toml beside {path}"),
         );
         return;
     };
     if !root.join(&manifest).exists() {
-        report.skip("cargo-metadata", format!("not run, {manifest} is absent"));
+        report.advisory("cargo-metadata", format!("not run, {manifest} is absent"));
         return;
     }
     let mut command = Command::new("cargo");
@@ -1228,9 +1616,8 @@ fn check_lockfile(root: &Path, path: &str, report: &mut Report) {
             let detail = combined(&output);
             if detail.to_ascii_lowercase().contains("network")
                 || detail.to_ascii_lowercase().contains("offline")
-                || detail.to_ascii_lowercase().contains("failed to")
             {
-                report.skip("cargo-metadata", "not run, needs network");
+                report.advisory("cargo-metadata", "not run, needs network");
             } else {
                 report.fail("cargo-metadata", format!("{manifest}\n{detail}"));
             }
@@ -1295,169 +1682,53 @@ fn run_command_check(
     }
 }
 
-enum Exec {
-    Ok(std::process::Output),
-    TimedOut,
-    Spawn(std::io::Error),
-}
-
-fn run_command(command: &mut Command, timeout: Duration) -> Exec {
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(err) => return Exec::Spawn(err),
-    };
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
-    let out_handle = thread::spawn(move || read_pipe(&mut stdout));
-    let err_handle = thread::spawn(move || read_pipe(&mut stderr));
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if start.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = out_handle.join();
-                let _ = err_handle.join();
-                return Exec::TimedOut;
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(40)),
-            Err(_) => {
-                let _ = child.kill();
-                let _ = out_handle.join();
-                let _ = err_handle.join();
-                return Exec::TimedOut;
-            }
-        }
-    };
-    let stdout = out_handle.join().unwrap_or_default();
-    let stderr = err_handle.join().unwrap_or_default();
-    Exec::Ok(std::process::Output {
-        status,
-        stdout,
-        stderr,
-    })
-}
-
-fn read_pipe(pipe: &mut Option<impl Read>) -> Vec<u8> {
-    let mut buf = Vec::new();
-    if let Some(pipe) = pipe.as_mut() {
-        let _ = pipe.read_to_end(&mut buf);
-    }
-    buf
-}
-
-fn combined(output: &std::process::Output) -> String {
-    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
-    text.push_str(&String::from_utf8_lossy(&output.stderr));
-    if text.len() > 4_000 {
-        text.truncate(4_000);
-        text.push_str("\n…");
-    }
-    text.trim().to_string()
-}
-
-fn push_base(root: &Path) -> Result<String, String> {
-    if git_ok(root, &["rev-parse", "--verify", "--quiet", "origin/main"]) {
-        return Ok("origin/main".to_string());
-    }
-    if git_ok(root, &["rev-parse", "--abbrev-ref", "@{upstream}"]) {
-        let name = git_text(root, &["rev-parse", "--abbrev-ref", "@{upstream}"])?;
-        if !name.is_empty() && name != "@{upstream}" {
-            return Ok(name);
-        }
-    }
-    if git_ok(root, &["rev-parse", "--verify", "--quiet", "HEAD~"]) {
-        return Ok("HEAD~".to_string());
-    }
-    Err("no upstream and no parent commit; nothing to compare".to_string())
-}
-
-fn push_files(root: &Path, base: &str) -> Result<Vec<String>, String> {
-    let spec = if base == "HEAD~" {
-        "HEAD~..HEAD".to_string()
-    } else {
-        format!("{base}...HEAD")
-    };
-    let text = git_text(root, &["diff", "--name-only", "-z", &spec])?;
-    Ok(text
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(str::to_string)
-        .collect())
-}
-
-fn collect_changes(root: &Path, cached: bool) -> Result<Vec<Change>, String> {
-    if cached {
-        return parse_name_status(&git_bytes(
+fn collect_changes(root: &Path, view: &View) -> Result<Vec<Change>, String> {
+    match view {
+        View::Index => parse_name_status(&git_bytes(
             root,
             &["diff", "--cached", "--name-status", "-z"],
-        )?);
-    }
-    let mut changes = if git_ok(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
-        parse_name_status(&git_bytes(root, &["diff", "--name-status", "-z", "HEAD"])?)?
-    } else {
-        parse_name_status(&git_bytes(
-            root,
-            &["diff", "--cached", "--name-status", "-z"],
-        )?)?
-    };
-    let untracked = git_bytes(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-    let text = String::from_utf8_lossy(&untracked);
-    for path in text.split('\0').filter(|path| !path.is_empty()) {
-        if !changes.iter().any(|change| change.path == path) {
-            changes.push(Change {
-                status: 'A',
-                path: path.to_string(),
-            });
+        )?),
+        View::Revision { spec, .. } => {
+            parse_name_status(&git_bytes(root, &["diff", "--name-status", "-z", spec])?)
         }
-    }
-    Ok(changes)
-}
-
-fn parse_name_status(raw: &[u8]) -> Result<Vec<Change>, String> {
-    let parts: Vec<&[u8]> = raw
-        .split(|byte| *byte == 0)
-        .filter(|part| !part.is_empty())
-        .collect();
-    let mut changes = Vec::new();
-    let mut index = 0;
-    while index < parts.len() {
-        let status = String::from_utf8_lossy(parts[index]).to_string();
-        index += 1;
-        if index >= parts.len() {
-            break;
-        }
-        let path = String::from_utf8_lossy(parts[index]).to_string();
-        index += 1;
-        let (status_char, path) = if status.starts_with('R') || status.starts_with('C') {
-            if index >= parts.len() {
-                break;
+        View::Worktree => {
+            let mut changes = if git_ok(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
+                parse_name_status(&git_bytes(root, &["diff", "--name-status", "-z", "HEAD"])?)?
+            } else {
+                parse_name_status(&git_bytes(
+                    root,
+                    &["diff", "--cached", "--name-status", "-z"],
+                )?)?
+            };
+            let untracked = git_bytes(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+            let text = String::from_utf8_lossy(&untracked);
+            for path in text.split('\0').filter(|path| !path.is_empty()) {
+                if !changes.iter().any(|change| change.path == path) {
+                    changes.push(Change {
+                        status: 'A',
+                        path: path.to_string(),
+                        previous: None,
+                    });
+                }
             }
-            let new_path = String::from_utf8_lossy(parts[index]).to_string();
-            index += 1;
-            (status.chars().next().unwrap_or('R'), new_path)
-        } else {
-            (status.chars().next().unwrap_or('M'), path)
-        };
-        changes.push(Change {
-            status: status_char,
-            path,
-        });
+            Ok(changes)
+        }
     }
-    Ok(changes)
 }
 
-fn diff_text(root: &Path, cached: bool, changes: &[Change]) -> Result<String, String> {
-    let mut text = if cached {
-        git_text(root, &["diff", "--cached", "-U0", "--no-color"])?
-    } else if git_ok(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
-        git_text(root, &["diff", "HEAD", "-U0", "--no-color"])?
-    } else {
-        git_text(root, &["diff", "--cached", "-U0", "--no-color"])?
+fn diff_text(root: &Path, view: &View, changes: &[Change]) -> Result<String, String> {
+    let mut text = match view {
+        View::Index => git_text(root, &["diff", "--cached", "-U0", "--no-color"])?,
+        View::Revision { spec, .. } => git_text(root, &["diff", "-U0", "--no-color", spec])?,
+        View::Worktree => {
+            if git_ok(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) {
+                git_text(root, &["diff", "HEAD", "-U0", "--no-color"])?
+            } else {
+                git_text(root, &["diff", "--cached", "-U0", "--no-color"])?
+            }
+        }
     };
-    if !cached {
+    if matches!(view, View::Worktree) {
         for change in changes {
             if change.status != 'A' {
                 continue;
@@ -1561,24 +1832,32 @@ fn git_show(root: &Path, rev: &str, path: &str) -> Result<String, String> {
     git_text(root, &["show", &spec])
 }
 
-fn file_bytes(root: &Path, path: &str, cached: bool) -> Result<Vec<u8>, String> {
-    if cached {
-        return git_bytes(root, &["show", &format!(":{path}")]);
+fn object_spec(view: &View, path: &str) -> Option<String> {
+    match view {
+        View::Index => Some(format!(":{path}")),
+        View::Revision { head, .. } => Some(format!("{head}:{path}")),
+        View::Worktree => None,
+    }
+}
+
+fn file_bytes(root: &Path, path: &str, view: &View) -> Result<Vec<u8>, String> {
+    if let Some(spec) = object_spec(view, path) {
+        return git_bytes(root, &["show", &spec]);
     }
     fs::read(root.join(path)).map_err(|err| err.to_string())
 }
 
-fn file_text(root: &Path, path: &str, cached: bool) -> Result<String, String> {
-    Ok(String::from_utf8_lossy(&file_bytes(root, path, cached)?).to_string())
+fn file_text(root: &Path, path: &str, view: &View) -> Result<String, String> {
+    Ok(String::from_utf8_lossy(&file_bytes(root, path, view)?).to_string())
 }
 
-fn file_size(root: &Path, path: &str, cached: bool) -> Result<u64, String> {
-    if cached {
-        let text = git_text(root, &["cat-file", "-s", &format!(":{path}")])?;
+fn file_size(root: &Path, path: &str, view: &View) -> Result<u64, String> {
+    if let Some(spec) = object_spec(view, path) {
+        let text = git_text(root, &["cat-file", "-s", &spec])?;
         return text
             .trim()
             .parse::<u64>()
-            .map_err(|_| format!("could not read the staged size of {path}"));
+            .map_err(|_| format!("could not read the size of {path}"));
     }
     let meta = fs::metadata(root.join(path)).map_err(|err| err.to_string())?;
     Ok(meta.len())
@@ -1894,5 +2173,20 @@ mod tests {
             .paths
             .iter()
             .any(|path| path.contains("procedure_tapes")));
+        assert!(quality
+            .size_allowance
+            .files
+            .iter()
+            .any(|file| file.path.ends_with("procedure_tapes.json") && file.max_bytes > 1_048_576));
+        assert!(quality
+            .python_implementation
+            .roots
+            .iter()
+            .any(|root| root == "site/"));
+        assert!(quality
+            .python_implementation
+            .roots
+            .iter()
+            .any(|root| root == "engine/"));
     }
 }

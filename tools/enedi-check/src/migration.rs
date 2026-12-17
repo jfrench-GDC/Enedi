@@ -33,7 +33,7 @@ pub fn new_python_without_ownership(
         .filter(|_| !ownership_line_added)
         .map(|path| {
             format!(
-                "{path} is new Python implementation; stage a line in docs/ownership.md or set ENEDI_CHANGE_REASON to a sentence"
+                "{path} is new Python implementation; stage a line in docs/ownership.md or set ENEDI_CHANGE_MIGRATION to a sentence"
             )
         })
         .collect()
@@ -178,6 +178,37 @@ mod tests {
             "tools/quality/fresh.py",
             &roots(),
             &exempt()
+        ));
+        let wider = vec![
+            "engine/".to_string(),
+            "studio/".to_string(),
+            "site/".to_string(),
+            "packaging/".to_string(),
+        ];
+        let wider_exempt = vec![
+            "engine/tests/".to_string(),
+            "tools/".to_string(),
+            "e2e/".to_string(),
+        ];
+        assert!(is_new_python_implementation(
+            "engine/scripts/fresh.py",
+            &wider,
+            &wider_exempt
+        ));
+        assert!(is_new_python_implementation(
+            "site/fresh.py",
+            &wider,
+            &wider_exempt
+        ));
+        assert!(!is_new_python_implementation(
+            "engine/tests/fresh.py",
+            &wider,
+            &wider_exempt
+        ));
+        assert!(!is_new_python_implementation(
+            "e2e/fresh.py",
+            &wider,
+            &wider_exempt
         ));
     }
 

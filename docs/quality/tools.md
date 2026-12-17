@@ -34,7 +34,7 @@ Semgrep and markdownlint are optional later. They are not a reason to block a fe
 
 | Command | What a passing run means |
 | --- | --- |
-| `verify` | `python -m tools.quality.commands verify`: acceptance, contrast, `tools/quality`, `cargo test` for `core/`, and the Playwright suite passed. Six commands below are listed as `unbuilt` and do not turn this green. `just verify` is not this bundle; it is the fast `enedi-check` alias of `just check`. |
+| `verify` | `python -m tools.quality.commands verify`: acceptance, contrast, `tools/quality`, `cargo test` for `core/`, and the Playwright suite passed. Six commands below are listed as `unbuilt` and do not turn this green. `just verify` is this bundle. `just check` is the fast `enedi-check` pass and is not this bundle. |
 | `verify-release` | Every stage in the command bundle passed, and the six unbuilt commands passed too. An unbuilt stage fails it. It is not green today. The Quality workflow does not run it. Independent macOS and Windows packaging is still a separate release requirement. |
 | `verify-acceptance` | The quality unit tests, the acceptance register, and the contrast pairs |
 | `verify-engine` | `cargo test --locked` for `core/` |
@@ -43,7 +43,9 @@ Semgrep and markdownlint are optional later. They are not a reason to block a fe
 
 `verify-studio`, `verify-visual`, `verify-accessibility`, `verify-architecture`, `capture-studio`, and `compare-reference` exit 1. The Studio inspection CLI, approved application screenshots, axe scans of the player and GM desks, and an architecture gate are not built. Their JSON status is `unbuilt`, not `passed`.
 
-`just verify` is the fast `enedi-check` (`just check`). It does not run on the Quality workflow. That workflow runs `verify-acceptance` and `verify-browser` and uploads the JSON. The Rules core workflow runs the Rust tests on macOS and Windows. Milestone verification is `just verify-milestone` (`python tools/agent_ci.py`). `just verify-release` runs `python -m tools.quality.commands verify-release` and fails while any of those six stages is still unbuilt. It does not by itself install on macOS and Windows.
+`just verify` is `python -m tools.quality.commands verify`. `just check` is the fast `enedi-check` pass. The Quality workflow runs `verify-acceptance`, `verify-browser`, and a Linux `enedi-check` job over the pull-request range. A separate `dependency-audit` job runs `cargo audit` on the Rust lockfiles. The Rules core workflow runs the Rust tests on macOS and Windows. Milestone verification is `just verify-milestone` (`python tools/agent_ci.py`). `just verify-release` runs `python -m tools.quality.commands verify-release` and fails while any of those six stages is still unbuilt. It does not by itself install on macOS and Windows.
+
+`just setup` points a normal clone at `.githooks` and checks that the hook scripts are executable. Run it after a fresh clone. A Cursor linked worktree shares local git config with the main checkout, so setup there does not write `core.hooksPath`. Run setup once in the main checkout; the worktree then uses those hooks.
 
 A completed requirement's evidence categories have to collect different tests. `tests/test_behavior.py` and `tests/test_behavior.py::test_math` are one test. Rust evidence runs `cargo test --test <file> <name> -- --exact`, and that named test has to be the one that passed. Playwright `-g` is anchored to the full title. A longer title that merely contains the name does not count.
 
