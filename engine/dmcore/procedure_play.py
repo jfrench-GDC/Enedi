@@ -198,13 +198,25 @@ def _waiting(pending, actor):
     return "Waiting for the acting player"
 
 
+def _timing_window(pause):
+    """The one before or after window this pause is holding, if it is one."""
+    window = (pause or {}).get("window")
+    return window if window in ("before", "after") else None
+
+
 def _reaction_choice(pending, actor, name):
-    """The reaction this seat may play or pass, or None when the name is not one."""
+    """The reaction or timing answer this seat may play or pass.
+
+    A before or after window accepts play or pass. Rust decides whether the
+    payment fits. This only names the answer the waiting seat is offered.
+    """
     if not pending or pending.get("actor") != actor or not isinstance(name, str):
         return None
     pause = (pending.get("session") or {}).get("pause") or {}
     if pause.get("kind") != "waiting_reaction":
         return None
+    if _timing_window(pause):
+        return name if name in ("play", "pass") else None
     allowed = []
     procedure = pause.get("procedure")
     if isinstance(procedure, str) and procedure:
@@ -222,6 +234,11 @@ def _reaction_rows(pending, actor):
     pause = (pending.get("session") or {}).get("pause") or {}
     if pause.get("kind") != "waiting_reaction":
         return []
+    if _timing_window(pause):
+        return [
+            {"id": "play", "label": "Play", "target": "self", "cost": {}, "targets": [], "blocked": ""},
+            {"id": "pass", "label": "Pass", "target": "self", "cost": {}, "targets": [], "blocked": ""},
+        ]
     rows = []
     procedure = pause.get("procedure")
     if isinstance(procedure, str) and procedure:

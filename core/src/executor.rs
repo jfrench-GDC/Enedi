@@ -763,6 +763,9 @@ pub fn resume_value(
     let mut runner = Runner::from_session(data)?;
     runner.break_after_pay = break_after_pay;
     if !runner.stack.is_empty() && !choice.is_null() {
+        // A before or after window accepts play or pass from its one seat.
+        // Anything else is refused before the choice is stored.
+        accept_timing_answer(&runner.pause, choice)?;
         let key = runner
             .stack
             .last()
@@ -1908,21 +1911,38 @@ impl Runner {
                 let value = self.queue.remove(0);
                 self.mem_set(&key, "value", value);
             } else {
-                let kind = if step.get("kind").and_then(Value::as_str) == Some("reaction") {
-                    "waiting_reaction"
+                let window = step.get("kind").and_then(Value::as_str);
+                if matches!(window, Some("reaction" | "before" | "after")) {
+                    self.pause_window(step, &key, window.unwrap_or("reaction"));
                 } else {
-                    "waiting_participant"
-                };
-                self.pause = self.offer(step, json!({
-                    "kind": kind, "procedure": step.get("procedure").cloned().unwrap_or(Value::Null),
-                    "prompt": step.get("prompt").cloned().unwrap_or(json!("")), "key": key,
-                    "optional": truthy(step.get("optional"))
-                }));
+                    self.pause = self.offer(
+                        step,
+                        json!({
+                            "kind": "waiting_participant",
+                            "procedure": step.get("procedure").cloned().unwrap_or(Value::Null),
+                            "prompt": step.get("prompt").cloned().unwrap_or(json!("")),
+                            "key": key,
+                            "optional": truthy(step.get("optional"))
+                        }),
+                    );
+                }
                 self.top_mut().map.insert("waiting_key".into(), json!(key));
                 return Ok("wait");
             }
         }
-        let name = reaction_name(self.mem_get(&key, "value").unwrap_or(&Value::Null));
+        let stored = self.mem_get(&key, "value").cloned().unwrap_or(Value::Null);
+        let mut name = reaction_name(&stored);
+        if is_timing_window(step.get("kind").and_then(Value::as_str)) {
+            let procedure = step.get("procedure").map(json_str).unwrap_or_default();
+            match name.as_str() {
+                "pass" => {
+                    self.mem_set(&key, "phase", json!("done"));
+                    return Ok("next");
+                }
+                "play" => name = procedure,
+                _ => return Err("Unknown option".into()),
+            }
+        }
         if name.is_empty() || name == "pass" || name == "refuse" {
             self.mem_set(&key, "phase", json!("done"));
             return Ok("next");
@@ -1946,7 +1966,20 @@ impl Runner {
                 .map(json_str)
                 .unwrap_or_else(|| "refused".into());
             self.mem_set(&key, "phase", json!("done"));
-            self.line_top("reaction", &reason);
+            // The payment was not kept. The parent continues with this spend omitted.
+            let window = step.get("kind").and_then(Value::as_str);
+            if is_timing_window(window) {
+                let procedure = self.top().map.get("id").cloned().unwrap_or(Value::Null);
+                self.trace.push(json!({
+                    "procedure": procedure,
+                    "kind": "timing",
+                    "text": reason,
+                    "window": window,
+                    "step": key
+                }));
+            } else {
+                self.line_top("reaction", &reason);
+            }
             return Ok("next");
         }
         self.mem_set(&key, "phase", json!("called"));
@@ -4028,6 +4061,44 @@ impl Runner {
         }
     }
 
+    /// Pause until this seat plays the named procedure or passes.
+    /// An action is not a window: it pays when the step runs.
+    fn pause_window(&mut self, step: &Value, key: &str, window: &str) {
+        let authored = step
+            .get("prompt")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string);
+        let prompt = authored.unwrap_or_else(|| match window {
+            "before" => "Play before this step or pass.".into(),
+            "after" => "Play after this step or pass.".into(),
+            _ => String::new(),
+        });
+        let mut pause = json!({
+            "kind": "waiting_reaction",
+            "procedure": step.get("procedure").cloned().unwrap_or(Value::Null),
+            "prompt": prompt,
+            "key": key,
+            "optional": truthy(step.get("optional")) || is_timing_window(Some(window))
+        });
+        let offer_step = if is_timing_window(Some(window)) {
+            pause["window"] = json!(window);
+            pause["options"] = json!([
+                {"id": "play", "label": "Play"},
+                {"id": "pass", "label": "Pass"}
+            ]);
+            json!({
+                "options": [
+                    {"id": "play", "label": "Play"},
+                    {"id": "pass", "label": "Pass"}
+                ]
+            })
+        } else {
+            step.clone()
+        };
+        self.pause = self.offer(&offer_step, pause);
+    }
+
     fn pause_choice(&mut self, step: &Value, key: &str) {
         let kind = if step.get("participant").is_some() {
             "waiting_participant"
@@ -4944,6 +5015,34 @@ fn match_allowed(allowed: &[Value], raw: &Value) -> Option<Value> {
         }
     }
     None
+}
+
+fn is_timing_window(kind: Option<&str>) -> bool {
+    matches!(kind, Some("before" | "after"))
+}
+
+/// Play or pass, from the seat the window is waiting on.
+/// A reaction pause is left to the existing procedure-name answer.
+fn accept_timing_answer(pause: &Value, choice: &Value) -> Result<(), String> {
+    if !is_timing_window(pause.get("window").and_then(Value::as_str)) {
+        return Ok(());
+    }
+    if let Some(seat) = choice
+        .as_object()
+        .and_then(|object| object.get("seat").or_else(|| object.get("actor")))
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+    {
+        let recipient = pause.get("recipient").and_then(Value::as_str).unwrap_or("");
+        if seat != recipient {
+            return Err("Wrong seat".into());
+        }
+    }
+    let name = reaction_name(choice);
+    if name != "play" && name != "pass" {
+        return Err("Unknown option".into());
+    }
+    Ok(())
 }
 
 fn reaction_name(raw: &Value) -> String {
