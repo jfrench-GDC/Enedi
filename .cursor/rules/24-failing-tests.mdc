@@ -1,0 +1,14 @@
+---
+description: Fix the product when a test fails; do not rewrite the test to match the failure
+alwaysApply: true
+---
+
+# Failing tests
+
+When a test fails, fix the product behaviour that caused the failure. Do not change the test, fixture, or assertion to match the broken behaviour.
+
+Do not delete or skip the failing test, weaken an assertion, strip a field the test was checking, swap `sys.modules` or import paths so a missing package appears to resolve, mark the test `xfail`, or narrow the scenario so the failure disappears. Stripping `"mode": "sum"` from `author_room_search` because the Rust compiler rejects it is one such rewrite.
+
+A test change is allowed when it locks the intended behaviour more tightly, or when the test is wrong about the requirement. Say which, and still fix the product if the requirement is unmet.
+
+Acceptance text in `docs/acceptance` stays locked (`.cursor/rules/13-acceptance-integrity.mdc`). A corrected defect still gains a regression test (`.cursor/rules/21-regression-prevention.mdc`).
