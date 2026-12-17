@@ -762,3 +762,53 @@ fn diverged(body: &serde_json::Value, id: &str, note: &str) -> bool {
         .iter()
         .any(|row| row["id"] == id && row["note"] == note)
 }
+
+#[test]
+fn replay_sequence_requires_consecutive_positive_integers() {
+    let (opening, log) = search_window_brace();
+    for (id, seq) in [
+        ("brace-1", json!(99)),
+        ("search-1", json!(-1)),
+        ("search-1", json!(0)),
+        ("search-1", json!(true)),
+        ("window-1", json!(2.5)),
+        ("brace-1", json!("3")),
+    ] {
+        let mut changed = log.clone();
+        changed[id]["seq"] = seq.clone();
+        let result = replayed(&opening, &changed);
+        assert_eq!(result["ok"], false, "{id} seq={seq}: {result}");
+        assert!(
+            diverged(&result, id, "sequence diverged"),
+            "{id} seq={seq}: {result}"
+        );
+    }
+    let mut duplicate = log;
+    duplicate["brace-1"]["seq"] = json!(2);
+    assert_eq!(replayed(&opening, &duplicate)["ok"], false);
+}
+
+#[test]
+fn replay_sequence_detects_a_missing_refusal_even_when_state_is_unchanged() {
+    let opening = session(json!({
+        "document": {"procedures": [{
+            "id": "sealed", "available": {"lit": false}, "steps": []
+        }]}
+    }));
+    let mut current: serde_json::Value = serde_json::from_str(&opening).unwrap();
+    for id in ["one", "two", "three"] {
+        let command = json!({
+            "id": id, "type": "play", "procedure": "sealed", "actor": "ada", "inputs": {}
+        });
+        let result = played(&current.to_string(), &command.to_string());
+        assert_eq!(result["status"], "refused", "{result}");
+        current = result["session"].clone();
+        current["command_log"] = result["command_log"].clone();
+    }
+    let log = &mut current["command_log"];
+    assert_eq!(replayed(&opening, log)["ok"], true);
+    log.as_object_mut().unwrap().remove("two").unwrap();
+    let result = replayed(&opening, log);
+    assert_eq!(result["ok"], false, "{result}");
+    assert!(diverged(&result, "three", "sequence diverged"), "{result}");
+}
