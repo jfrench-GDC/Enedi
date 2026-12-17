@@ -1,0 +1,97 @@
+# Thresholds, protected paths, and words for enedi-check.
+# Hooks, `just check`, and CI call the same Rust binary.
+
+[budgets]
+pre_commit_ms = 5000
+pre_push_ms = 120000
+large_file_bytes = 1048576
+
+[commit_message]
+# Whole-message rejects. A one- or two-sentence explanation of why is accepted.
+generic_words = ["wip", "fix", "update", "changes", "commit", "tmp"]
+generic_phrases = ["fix tests", "update code", "address review"]
+
+[protected]
+# Golden procedure tapes, acceptance locks, and acceptance text.
+# Pre-commit allows a change only when ENEDI_CHANGE_REASON is a sentence
+# (at least two words and 12 characters). Commit-msg does not see the index.
+paths = [
+  "engine/tests/golden/procedure_tapes.json",
+  "engine/tests/golden/",
+  "docs/acceptance/locks.json",
+  "docs/acceptance/requirements.yaml",
+]
+reason_env = "ENEDI_CHANGE_REASON"
+
+[acceptance]
+directory = "docs/acceptance/"
+# Run from the repository root when a staged path is under that directory.
+command = ["python", "-m", "tools.quality.acceptance"]
+
+[python_implementation]
+roots = ["engine/dmcore/", "studio/"]
+# Tests and tools are not new gameplay implementation.
+exempt_roots = ["engine/tests/", "tools/"]
+ownership_ledger = "docs/ownership.md"
+
+[architecture]
+# Warning only. Studio is a host, and engine/dmcore/web is the browser.
+# A new apply_command in these trees is reported and does not fail the hook.
+# Existing host callers (core_bridge.py, procedure_play.py, core/src/executor.rs)
+# are outside this list.
+mode = "warn"
+paths = ["engine/dmcore/web/", "studio/src/"]
+
+[design]
+# Hex values collected from these files are the allowed colour literals.
+# tokens.rs and tokens.css stay unimported; only new diff lines are checked.
+token_files = [
+  "design/DESIGN.md",
+  "design/tokens.yaml",
+  "design/system/tokens.css",
+  "design/system/tokens.rs",
+]
+allow_prefixes = ["design/", "site/assets/"]
+
+[denylist]
+# Crate names that overlap an existing implementation.
+# Empty until a policy names one. A name already in the tree is not failed;
+# only a dependency added by the diff is rejected.
+crates = []
+
+[generated]
+directories = ["wheels", "target"]
+suffixes = [".dmg"]
+
+[push]
+# Procedure tapes run only when one of these paths change, and only when the
+# pre-push budget still has time. Clippy is not run here; it can exceed two
+# minutes. `python tools/agent_ci.py` remains the milestone gate.
+tape_cwd = "engine"
+tape_command = ["python", "tools/record_procedure_tapes.py", "--check", "--executor", "rust"]
+tape_triggers = [
+  "core/src/executor.rs",
+  "engine/tests/golden/",
+]
+persistence_files = [
+  "engine/dmcore/state.py",
+  "engine/dmcore/engine.py",
+]
+# Short host node. The Rust failed-save replay stays on the milestone script
+# because it needs the installed enedi-core wheel.
+persistence_cwd = "engine"
+persistence_command = [
+  "python",
+  "-m",
+  "pytest",
+  "-q",
+  "-p",
+  "no:cacheprovider",
+  "tests/test_procedure_play.py::ProcedurePlay::test_no_partial_writes_on_store_failure",
+]
+design_token_files = [
+  "design/tokens.yaml",
+  "design/system/tokens.css",
+  "design/system/tokens.rs",
+]
+contrast_command = ["python", "-m", "tools.quality.contrast"]

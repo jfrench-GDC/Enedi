@@ -1,0 +1,21 @@
+---
+description: Local quality hooks stay on; do not weaken a test or skip a required check
+alwaysApply: true
+---
+
+# Development quality
+
+Hooks and `enedi-check` are the fast local gate. CI still runs `python tools/agent_ci.py` and the Quality workflow, because a hook can be bypassed. A green hook is not milestone verification.
+
+- Never bypass hooks using `--no-verify`.
+- Never disable a quality check to complete a task.
+- Never weaken an existing test without an approved requirement change.
+- Never regenerate golden fixtures simply because a test fails.
+- Never introduce a new Python implementation where Rust is the intended owner.
+- Never claim verification passed when a required check was skipped.
+- Fix the underlying failure before committing.
+- Report pre-existing failures separately from newly introduced regressions.
+
+`ENEDI_CHANGE_REASON` must be a sentence when a protected fixture, acceptance text, a deleted assertion, or a new Python file needs an explicit exception. Say why. Do not use it to hide a product bug.
+
+Acceptance text stays locked (`.cursor/rules/13-acceptance-integrity.mdc`). A failing test is fixed in the product (`.cursor/rules/24-failing-tests.mdc`).

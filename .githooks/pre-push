@@ -1,0 +1,13 @@
+#!/bin/sh
+# Lightweight launcher for affected-area checks. See .githooks/pre-commit.
+# Reads the push range against origin/main inside enedi-check. Stdin from git
+# is consumed so it is not left unread.
+set -eu
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+cat >/dev/null
+bin="$root/tools/enedi-check/target/debug/enedi-check"
+if [ -x "$bin" ]; then
+    exec "$bin" pre-push
+fi
+exec cargo run --locked --quiet --manifest-path "$root/tools/enedi-check/Cargo.toml" -- pre-push

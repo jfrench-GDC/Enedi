@@ -573,3 +573,11 @@ Apply these throughout the migration and subsequent product work.
 12. Complete the dedicated visual overhaul after the underlying architecture stabilises.
 
 **Next change.** Begin with M0. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
+
+## Development quality enforcement
+
+`enedi-check` and `.githooks` are the development-level checks: staged Rust formatting, secrets, conflict markers, JSON/YAML/TOML parse, protected fixtures, and the migration heuristics in `quality.toml`. `just verify` is that fast check. It is not milestone acceptance and it is not a release.
+
+Milestone acceptance stays `python tools/agent_ci.py` (`just verify-milestone`) until a Rust replacement of that script exists. A green hook does not sign a milestone off. M0 stays open.
+
+Release acceptance stays an independent macOS and Windows install, including packaging and cross-platform regression tests. `just verify-release` runs `python -m tools.quality.commands verify-release`, which fails while a stage is unbuilt. That command is not the packaging run. A skipped check is not a pass. Hooks can be bypassed; CI keeps the milestone script and the Quality workflow.

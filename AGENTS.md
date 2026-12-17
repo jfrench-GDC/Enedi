@@ -69,6 +69,34 @@ The agent gate is `python tools/agent_ci.py` from the repository root. `--all` i
 - Screenshot diff: `python -m tools.quality.visual_diff before.png after.png`
 - Browser journeys and axe: `e2e/`. The Quality workflow runs them.
 
+## Development quality enforcement
+
+`enedi-check` (`tools/enedi-check`) is the fast local gate for git hooks, `just`, and the same commands CI can call. It does not replace milestone verification.
+
+`python tools/agent_ci.py` remains the milestone gate until a Rust replacement of that script exists. `just verify-milestone` runs it. A green `just check`, `just verify`, or a green hook is not that gate. Do not claim the milestone passed because the hook passed.
+
+Build the binary with `cargo build --locked --manifest-path tools/enedi-check/Cargo.toml`. Hooks and `just` use `tools/enedi-check/target/debug/enedi-check` when it is executable, and otherwise `cargo run --locked --manifest-path tools/enedi-check/Cargo.toml`.
+
+| Recipe | What it runs |
+| --- | --- |
+| `just setup` | `git config --local core.hooksPath .githooks` on a normal clone. A linked worktree refuses, because `--local` would write the shared config. |
+| `just check` / `just verify` | Pre-commit family on the worktree diff. Alias, not the full suite. |
+| `just check-staged` | Pre-commit on the index. |
+| `just check-push` | Affected-area checks against `origin/main` (or `HEAD~`). |
+| `just check-migration` | New Python implementation safeguard. |
+| `just verify-milestone` | `python tools/agent_ci.py`. |
+| `just verify-release` | The in-tree release gate. It is not an independent macOS and Windows packaging run. |
+
+`just setup` points the clone at `.githooks`. The hook scripts only launch `enedi-check`.
+
+Protected paths are the golden procedure tapes (`engine/tests/golden/`, including `procedure_tapes.json`), `docs/acceptance/locks.json`, and `docs/acceptance/requirements.yaml`. Pre-commit fails those diffs unless `ENEDI_CHANGE_REASON` is a sentence: at least two words and 12 characters. Example: `ENEDI_CHANGE_REASON="The tape records the new refusal." git commit`. The same variable overrides the assertion-deletion heuristic, a new non-test Python file under `engine/dmcore/` or `studio/` without a staged `docs/ownership.md` line, and a new off-token hex. It does not override secrets, conflict markers, parse failures, rustfmt, or acceptance integrity.
+
+Commit messages that are empty, a single word, or only `Fix tests` / `Update code` / `Address review` are rejected. `Acceptance-Change:`, `Compatibility-Change:`, and `Fixture-Update:` need a sentence after the tag. One or two sentences on why, which is the existing log style, pass.
+
+Pre-push does not run `cargo clippy` (it can exceed two minutes) and does not run procedure tapes unless `core/src/executor.rs` or `engine/tests/golden/` changed and time remains. A vulnerability audit that needs the network is skipped and is not reported as passed. Clippy, the full tape pair, and the engine suite stay on `python tools/agent_ci.py`.
+
+CI still enforces the milestone script and the Quality workflow. Hooks can be bypassed, so CI is the check that a local `--no-verify` cannot skip. Never claim a required check passed when it was skipped. Say that it was not run, and why.
+
 For a UI change, capture the relevant screen, look at it, fix what you see, and capture it again. Playwright covers the browser. Rune covers native Studio.
 
 ## Quality tools, in order

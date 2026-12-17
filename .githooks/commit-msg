@@ -1,0 +1,10 @@
+#!/bin/sh
+# Lightweight launcher for the commit message check. See .githooks/pre-commit.
+set -eu
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+bin="$root/tools/enedi-check/target/debug/enedi-check"
+if [ -x "$bin" ]; then
+    exec "$bin" commit-msg "$1"
+fi
+exec cargo run --locked --quiet --manifest-path "$root/tools/enedi-check/Cargo.toml" -- commit-msg "$1"
