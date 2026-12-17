@@ -27,10 +27,15 @@ def save_rehearsal(path, document: dict, case: dict) -> dict:
     """Start an isolated author test ending at a decision."""
     doc, inputs = _encode(document), _encode(case)
     result = rehearse_authoring(json.loads(doc), json.loads(inputs))
-    if not result["receipts"] or not result["receipts"][-1].get("pending"):
+    receipts = result["receipts"]
+    if not receipts:
         raise ProcedureError("Expected a pending choice")
-    if any(not row["accepted"] for row in result["receipts"]):
-        raise ProcedureError("Cannot save a refused command")
+    last = receipts[-1]
+    if last.get("pending"):
+        if any(not row["accepted"] for row in receipts):
+            raise ProcedureError("Cannot save a refused command")
+    elif last.get("accepted"):
+        raise ProcedureError("Expected a pending choice")
     key = uuid4().hex
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS author_rehearsals(

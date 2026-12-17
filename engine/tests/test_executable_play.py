@@ -575,12 +575,15 @@ class TestExecutablePlay(unittest.TestCase):
                 ("left", left_doc, left_case, left),
                 ("right", right_doc, right_case, right),
             ):
-                if not direct["accepted"]:
-                    continue
-                saved = self._reopen(root / f"{name}-{label}.sqlite", doc, case)
+                saved = self._reopen(root / f"{name}-{label}.sqlite", doc, case, direct)
                 self.assertEqual(signature(saved), signature(direct), f"{name} {label}")
 
-    def _reopen(self, path, doc, case):
+    def _reopen(self, path, doc, case, direct):
+        if not direct["accepted"]:
+            opened = save_rehearsal(path, doc, case)
+            self.assertEqual(reopen_rehearsal(path, opened["id"]), opened)
+            self.assertFalse(opened["receipt"]["accepted"])
+            return opened["receipt"]
         stored = with_choice(doc, case)
         opened = save_rehearsal(path, stored, case)
         self.assertEqual(reopen_rehearsal(path, opened["id"]), opened)

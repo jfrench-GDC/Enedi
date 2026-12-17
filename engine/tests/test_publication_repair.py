@@ -89,7 +89,14 @@ def function_body(source: str, name: str) -> str:
     return rest[: len(marker) + match.start()]
 
 
-def reopen(path, doc, case):
+def reopen(path, doc, case, direct):
+    if not direct["accepted"]:
+        opened = save_rehearsal(path, doc, case)
+        if reopen_rehearsal(path, opened["id"]) != opened:
+            raise AssertionError(f"reopen changed {path.name}")
+        if opened["receipt"]["accepted"]:
+            raise AssertionError(f"a refusal became a play in {path.name}")
+        return opened["receipt"]
     stored = with_choice(doc, case)
     opened = save_rehearsal(path, stored, case)
     if reopen_rehearsal(path, opened["id"]) != opened:
@@ -164,9 +171,7 @@ class TestSchemaCoverage(unittest.TestCase):
                 ("left", left_doc, left_case, left),
                 ("right", right_doc, right_case, right),
             ):
-                if not direct["accepted"]:
-                    continue
-                saved = reopen(root / f"{name}-{label}.sqlite", doc, case)
+                saved = reopen(root / f"{name}-{label}.sqlite", doc, case, direct)
                 self.assertEqual(signature(saved), signature(direct), f"{name} {label}")
 
     def test_presentation_fields_do_not_change_the_executable_result(self):
