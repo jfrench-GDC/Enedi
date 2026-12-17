@@ -144,6 +144,24 @@ def _inputs(runner, row, actor):
     return values
 
 
+def _bound_inputs(runner, row, actor):
+    """Inputs already on the seat. A missing profile key is omitted.
+
+    ``_inputs`` raises KeyError for that key. On a rust pin the host must not
+    decide the action before ``apply_command``.
+    """
+    values = {"actor": actor}
+    for slot in (row or {}).get("inputs", []):
+        key = slot["name"]
+        if key == "actor":
+            continue
+        if key in runner.resources:
+            values[key] = runner.amount(key, actor)
+        elif key in runner.profile:
+            values[key] = runner.profile[key]
+    return values
+
+
 def _blocked(engine, runner, actor, row):
     core_bridge.require_python_gameplay("eligibility")
     if engine.campaign.procedure_state.get("pending"):
@@ -561,7 +579,7 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
         "procedure": name if isinstance(name, str) else "",
         "actor": actor,
         "view": _offer_view(engine, runner, actor, pending),
-        "inputs": _inputs(runner, row, actor) if row is not None else {"actor": actor},
+        "inputs": _bound_inputs(runner, row, actor),
         "listeners": runner.listeners,
         "break_after_pay": bool(runner.break_after_pay),
         "facts": _fact_ids(engine),

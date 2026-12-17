@@ -763,6 +763,45 @@ class RustAuthority(unittest.TestCase):
             saved = self.store.load_campaign(engine.campaign.id)
             self.assertIsNone(_turns(Engine(saved, store=self.store)))
 
+    def test_an_unbound_number_is_refused_by_rust_before_it_can_spend(self):
+        book = _book()
+        mark = next(row for row in book["procedures"] if row["id"] == "mark")
+        mark["inputs"] = [{"name": "stake", "type": "number"}]
+        mark["cost"] = [{"resource": "light", "amount": 1}]
+        for resource in book["resources"]:
+            if resource["id"] == "light":
+                resource["initial"] = 1
+        engine = self._open(book, "unbound-stake")
+        with core_bridge.python_gameplay_disabled():
+            self.assertEqual(
+                _action(engine, "pc", "mark"), "Bind the input stake in Studio",
+            )
+            self.assertEqual(_resource(engine, "light"), 1)
+            with patch.object(core_bridge, "apply_command", wraps=core_bridge.apply_command) as sent:
+                with self.assertRaises(EngineError) as refused:
+                    execute_action({
+                        "type": "kernel_action", "actor": "pc", "action": "mark",
+                        "command_id": "stake-1",
+                    }, engine)
+                self.assertEqual(str(refused.exception), "Bind the input stake in Studio")
+                self.assertEqual(sent.call_count, 1)
+                self.assertIsNone(_turns(engine))
+                self.assertEqual(_resource(engine, "light"), 1)
+                sent.reset_mock()
+                with self.assertRaises(EngineError) as again:
+                    execute_action({
+                        "type": "kernel_action", "actor": "pc", "action": "mark",
+                        "command_id": "stake-1",
+                    }, engine)
+                self.assertEqual(str(again.exception), "Bind the input stake in Studio")
+                self.assertEqual(sent.call_count, 0)
+            engine = self._reload(engine)
+            self.assertIsNone(_turns(engine))
+            self.assertEqual(_resource(engine, "light"), 1)
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+            self.assertIsNone(_turns(self._reload(engine)))
+
     def test_a_gm_word_and_a_gm_number_are_refused_by_rust(self):
         engine = self._open(_held("adjudicated"), "gm-word")
         with core_bridge.python_gameplay_disabled():
