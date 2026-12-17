@@ -25,10 +25,12 @@ Regenerate `core/ruleset.schema.json` with `cargo run --locked --manifest-path c
 
 ## Checks
 
+`python tools/agent_ci.py` from the repository root is the agent gate. For this crate it runs:
+
 ```sh
 cargo fmt --manifest-path core/Cargo.toml --check
 cargo clippy --locked --manifest-path core/Cargo.toml --all-targets --features python -- -D warnings
 cargo test --locked --manifest-path core/Cargo.toml
 ```
 
-Python bridge tests and the tape check are listed in `core/README.md`. Mutation testing (`cargo-mutants`) is not a CI gate yet. Run it on the module you changed when the tests only assert a digest or a happy path.
+Python bridge tests and the tape check are `--rules` and `--tapes` in that same script. A pytest path on its own does not count as green. Mutation testing (`cargo-mutants`) is not a CI gate yet. Run it on the module you changed when the tests only assert a digest or a happy path.

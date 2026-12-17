@@ -3,8 +3,18 @@ name: Studio
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - ".cursor/**"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - ".cursor/**"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test-and-package:
@@ -46,22 +56,11 @@ jobs:
             core/target
           key: studio-${{ runner.os }}-${{ hashFiles('studio/Cargo.lock', 'core/Cargo.lock') }}
 
-      - name: Install the Rust core
-        run: |
-          maturin build --locked --manifest-path core/Cargo.toml --features python -o wheels
-          python -m pip install --no-index --find-links=wheels enedi-core
-
-      - name: Python tests
-        working-directory: engine
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python -m pytest -q -p no:cacheprovider
+      - name: Engine tests
+        run: python tools/agent_ci.py --engine
 
       - name: Studio tests
-        working-directory: studio
-        env:
-          RUNE_PERF_WARN: "0"
-        run: cargo test
+        run: python tools/agent_ci.py --studio
 
       - name: Studio for browsers
         working-directory: studio

@@ -58,6 +58,8 @@ Shared patterns and the token generator live in `design/system/`. Read that cata
 
 ## Verification you already have
 
+The agent gate is `python tools/agent_ci.py` from the repository root. `--all` is the default. Run that before you call a result green. A narrower pytest path does not count as green. An open pytest from the repository root is not the Studio suite: that suite runs with working directory `engine/`. A skipped Studio `cargo test`, and pytest against an already-installed `enedi-core` wheel, are not this gate. The script runs the commands below, with the working directories and flags in `.github/workflows/studio.yml` and `.github/workflows/core.yml`.
+
 - Rust core: `cargo test --locked --manifest-path core/Cargo.toml`
 - Golden tapes: `python engine/tools/record_procedure_tapes.py --check` and `--executor rust`
 - Engine and Studio tests: see `core/README.md` and `.github/workflows/`
@@ -79,7 +81,7 @@ Use what is already in CI before adding a new gate.
 | Next | `cargo-mutants` and property tests on `core/`, axe on the web surfaces, PR evidence filled in |
 | Later | Shared native components against `design/system/`, performance budgets, design-to-implementation diff |
 
-Rustfmt and Clippy already gate `core/` (`cargo fmt --check`, `cargo clippy -- -D warnings` in `.github/workflows/core.yml`). Do not turn those off to get a change through.
+Rustfmt and Clippy already gate `core/` through `python tools/agent_ci.py --core` (`cargo fmt --manifest-path core/Cargo.toml --check`, `cargo clippy --locked --manifest-path core/Cargo.toml --all-targets --features python -- -D warnings`). Do not turn those off to get a change through.
 
 ## Specialist review
 
