@@ -4,6 +4,7 @@
 //! byte-for-byte differences as `site/sync_vendor.py`. It does not copy
 //! artwork, encode WebP, or rewrite `vendor-manifest.json`. Those stay on
 //! `python3 site/sync_vendor.py`, which remains the equivalent command.
+//! `site/build_minster.py` runs this check before it writes the excerpt.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

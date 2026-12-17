@@ -5,8 +5,10 @@ playable run from the first round to the Red Townsman, settled move by move by t
 (see minster_run.py). The page replays that data; it never decides an outcome.
 
 Named pictures are checked by the Rust command in site/asset-check before anything is written.
-site/check_assets.py remains the same missing-file and outside-site check. This script does not
-compare vendored copies and does not refresh them.
+Vendored copies are checked by the Rust command in site/vendor-check before anything is written.
+A missing or stale copy fails the build. This script does not copy files or encode covers.
+site/check_assets.py remains the missing-file and outside-site check. site/sync_vendor.py remains
+the copy, including the Pillow WebP covers.
 """
 import argparse
 import json
@@ -225,6 +227,34 @@ def require_assets():
         sys.exit(completed.returncode)
 
 
+def require_vendor():
+    """Fail the build when a vendored copy is missing or its source has changed.
+
+    The Rust checker is the gate. It does not copy files, encode WebP, or rewrite
+    vendor-manifest.json. site/sync_vendor.py remains that copy. This is not a CI gate.
+    """
+    root = SITE.parent
+    manifest = root / "site" / "vendor-check" / "Cargo.toml"
+    command = [
+        "cargo",
+        "run",
+        "--quiet",
+        "--locked",
+        "--offline",
+        "--manifest-path",
+        str(manifest),
+        "--",
+        "--site",
+        str(SITE),
+    ]
+    try:
+        completed = subprocess.run(command, cwd=root)
+    except OSError as err:
+        sys.exit(f"site vendor check needs cargo: {err}")
+    if completed.returncode:
+        sys.exit(completed.returncode)
+
+
 def compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -250,10 +280,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--assets",
         action="store_true",
-        help="only check that every picture and file the page names exists inside site/",
+        help="only check named files and vendored copies, and do not write the excerpt",
     )
     args = parser.parse_args()
     require_assets()  # a missing picture should fail the build, not show as a broken image
+    require_vendor()  # a stale or missing vendored file should fail the build, not ship
     if args.assets:
         sys.exit(0)
     scenario = load_scenario(str(SCENARIO))

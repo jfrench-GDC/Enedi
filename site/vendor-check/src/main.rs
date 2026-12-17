@@ -9,7 +9,8 @@
 //! Exit 1 prints the same list as `python3 site/sync_vendor.py --check`.
 //! A current tree prints `vendored files are current`. This command does not
 //! copy files, encode covers, or rewrite `vendor-manifest.json`.
-//! `site/sync_vendor.py` still does that copy.
+//! `site/sync_vendor.py` still does that copy. `site/build_minster.py` runs
+//! this check before it writes.
 
 use std::env;
 use std::path::PathBuf;
@@ -30,7 +31,8 @@ vendor-manifest.json, or whose byte-for-byte copy differs. Exit 1 and print
 the same list as python3 site/sync_vendor.py --check.
 
 This command does not copy files, encode WebP, or rewrite the manifest.
-python3 site/sync_vendor.py still refreshes those copies."
+python3 site/sync_vendor.py still refreshes those copies.
+site/build_minster.py runs this check before it writes."
                 );
                 return ExitCode::SUCCESS;
             }

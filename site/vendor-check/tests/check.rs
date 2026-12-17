@@ -451,10 +451,125 @@ fn the_python_script_still_copies_and_this_check_is_not_a_gate() {
     assert!(checker.contains("import sync_vendor"));
     assert!(checker.contains("sync_vendor.stale"));
     let build = fs::read_to_string(site.join("build_minster.py")).unwrap();
-    assert!(!build.contains("vendor-check"));
+    assert!(
+        !build.contains("from PIL") && !build.contains("cover_bytes"),
+        "the site build checks vendored copies and does not encode them"
+    );
+    assert!(
+        !build.contains("import sync_vendor") && !build.contains("sync_vendor.sync"),
+        "the site build does not copy files"
+    );
     let ci = fs::read_to_string(repo_root().join("tools/agent_ci.py")).unwrap();
     assert!(!ci.contains("vendor-check"));
     assert!(!ci.contains("sync_vendor"));
+}
+
+const BUILD_PROBE: &str = r#"
+import json
+import build_minster
+
+class Result:
+    def __init__(self, code):
+        self.returncode = code
+
+state = {"n": 0, "command": None, "cwd": None}
+
+def fake_run(command, cwd):
+    state["n"] += 1
+    state["command"] = list(command)
+    state["cwd"] = str(cwd)
+    return Result(1 if state["n"] == 1 else 0)
+
+build_minster.subprocess.run = fake_run
+try:
+    build_minster.require_vendor()
+    print("FIRST_OK")
+except SystemExit as err:
+    print(f"FIRST_EXIT {err.code}")
+try:
+    build_minster.require_vendor()
+    print("SECOND_OK")
+except SystemExit as err:
+    print(f"SECOND_EXIT {err.code}")
+print("---CMD---")
+print(json.dumps(state["command"]))
+print(state["cwd"])
+"#;
+
+#[test]
+fn the_site_build_invokes_the_rust_vendor_check() {
+    let site = site_dir();
+    let root = repo_root();
+    let build = fs::read_to_string(site.join("build_minster.py")).unwrap();
+    let main = build
+        .split_once("if __name__")
+        .expect("build_minster.py main")
+        .1;
+    let assets_at = main.find("require_assets()").expect("asset check call");
+    let vendor_at = main.find("require_vendor()").expect("vendor check call");
+    let write_at = main.find(".write_text(").expect("excerpt write");
+    assert!(
+        assets_at < vendor_at && vendor_at < write_at,
+        "vendor check must run after the asset check and before the excerpt is written"
+    );
+    for piece in [
+        "\"cargo\"",
+        "\"--locked\"",
+        "\"--offline\"",
+        "\"--manifest-path\"",
+        "\"vendor-check\"",
+        "\"Cargo.toml\"",
+        "\"--site\"",
+    ] {
+        assert!(
+            build.contains(piece),
+            "build_minster.py must invoke check-vendor via cargo ({piece} missing)"
+        );
+    }
+    assert!(site.join("sync_vendor.py").is_file());
+    let manifest = fs::read(site.join("assets/enedi/vendor-manifest.json")).unwrap();
+    let dice = fs::read(site.join("assets/enedi/vendor/dice.js")).unwrap();
+    let output = Command::new("python3")
+        .arg("-B")
+        .arg("-c")
+        .arg(BUILD_PROBE)
+        .current_dir(&site)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        text.contains("FIRST_EXIT 1"),
+        "a failing vendor check must fail the build: {text}"
+    );
+    assert!(
+        text.contains("SECOND_OK"),
+        "a current vendor check must let the build continue: {text}"
+    );
+    let cmd = text.split_once("---CMD---").expect("command marker").1;
+    assert!(cmd.contains("\"cargo\""));
+    assert!(cmd.contains("\"--locked\""));
+    assert!(cmd.contains("\"--offline\""));
+    assert!(cmd.contains("vendor-check"));
+    assert!(cmd.contains(&site.display().to_string()));
+    assert!(cmd.contains(&root.display().to_string()));
+    assert_eq!(
+        fs::read(site.join("assets/enedi/vendor-manifest.json")).unwrap(),
+        manifest,
+        "invoking the build's vendor check must not rewrite vendor-manifest.json"
+    );
+    assert_eq!(
+        fs::read(site.join("assets/enedi/vendor/dice.js")).unwrap(),
+        dice,
+        "invoking the build's vendor check must not copy dice.js"
+    );
+    let ci = fs::read_to_string(root.join("tools/agent_ci.py")).unwrap();
+    assert!(!ci.contains("vendor-check"));
 }
 
 #[test]
