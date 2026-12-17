@@ -106,7 +106,7 @@ fn fault_key(page: &str, fault: &Fault) -> String {
     format!("{page}-compiler-{}", fault.code)
 }
 
-/// Procedure document plus the character, kit, world, engine values, and book advice.
+/// Procedure document plus the character, kit, world, engine values, book advice, and screen layout.
 fn authored_source(book: &Book, procedures: &Value) -> Value {
     let advice: Vec<Value> = book
         .advice
@@ -123,7 +123,7 @@ fn authored_source(book: &Book, procedures: &Value) -> Value {
             rules.insert(key.clone(), value.clone());
         }
     }
-    json!({
+    let mut source = json!({
         "family": "blank",
         "sheet": "written",
         "name": book.name,
@@ -134,7 +134,33 @@ fn authored_source(book: &Book, procedures: &Value) -> Value {
         "world": book.world,
         "rules": rules,
         "book": {"advice": advice},
-    })
+    });
+    if let Some(layout) = layout_from_screens(&book.screens) {
+        source["layout"] = layout;
+    }
+    source
+}
+
+fn layout_from_screens(screens: &crate::model::Screens) -> Option<Value> {
+    if screens.player.is_empty() && screens.gm.is_empty() {
+        return None;
+    }
+    let zones = |rows: &[crate::model::ScreenZone]| {
+        let mut map = Map::new();
+        for zone in rows {
+            let blocks = zone
+                .blocks
+                .iter()
+                .map(|block| Value::String(block.id.clone()))
+                .collect();
+            map.insert(zone.id.clone(), Value::Array(blocks));
+        }
+        Value::Object(map)
+    };
+    Some(json!({
+        "player": zones(&screens.player),
+        "gm": zones(&screens.gm),
+    }))
 }
 
 fn ready_bundle(bundle: &Value) -> CompilerView {
@@ -204,7 +230,7 @@ fn ready_bundle(bundle: &Value) -> CompilerView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::BookNote;
+    use crate::model::{BookNote, ScreenBlock, ScreenZone};
     use rune::TextEdit;
     use std::collections::BTreeMap;
 
@@ -437,5 +463,73 @@ mod tests {
         assert_ne!(studio.open_book_doc().expect("ember").family, "blank");
         studio.set_mechanic("procedures", glance());
         assert!(matches!(view(&studio), CompilerView::Unavailable));
+    }
+
+    fn block(id: &str) -> ScreenBlock {
+        ScreenBlock {
+            id: id.into(),
+            title: id.into(),
+        }
+    }
+
+    fn zone(id: &str, blocks: &[&str]) -> ScreenZone {
+        ScreenZone {
+            id: id.into(),
+            title: id.into(),
+            blocks: blocks.iter().copied().map(block).collect(),
+        }
+    }
+
+    #[test]
+    fn compiler_offers_glance_only_while_the_player_screen_shows_actions() {
+        let mut studio = open_blank("Compiler Seats");
+        studio.set_mechanic("procedures", glance());
+        {
+            let book = book_mut(&mut studio);
+            book.characters = vec![json!({"id": "ada", "name": "Ada", "nerve": 2})];
+            book.screens.player = vec![
+                zone("play", &["scene"]),
+                zone("off", &["actions", "authored_actions"]),
+            ];
+            book.screens.gm = vec![zone("scene", &["actions"])];
+        }
+        assert!(
+            !ready_actions(&studio).iter().any(|(id, _)| id == "glance"),
+            "shelved actions are not offered"
+        );
+        let book = studio.open_book_doc().expect("open");
+        let shelved = compile_bundle(&authored_source(
+            book,
+            &studio.mechanic("procedures").expect("procedures"),
+        ));
+        assert_eq!(shelved["ok"], json!(true), "{}", shelved["diagnostics"]);
+        assert!(shelved["report"]["actions"].get("table.seat.gm").is_none());
+        assert!(
+            shelved["draft"]["rules"]["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|field| field["owner"] == "ada" && field["id"] == "nerve")
+        );
+
+        book_mut(&mut studio).screens.player = vec![
+            zone("play", &["actions"]),
+            zone("off", &["authored_actions"]),
+        ];
+        assert!(
+            ready_actions(&studio)
+                .iter()
+                .any(|(id, label)| id == "glance" && label == "Glance")
+        );
+        let book = studio.open_book_doc().expect("open");
+        let shown = compile_bundle(&authored_source(
+            book,
+            &studio.mechanic("procedures").expect("procedures"),
+        ));
+        assert_eq!(
+            shown["report"]["actions"]["table.seat.player"],
+            json!(["table.action.player-glance"])
+        );
+        assert!(shown["report"]["actions"].get("table.seat.gm").is_none());
     }
 }
