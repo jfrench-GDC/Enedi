@@ -4,11 +4,11 @@
 
 | Tool | Where |
 | --- | --- |
-| rustfmt | `.github/workflows/core.yml` (`cargo fmt --check` on `core/`) |
-| Clippy, warnings denied | same workflow, `--all-targets` |
-| `cargo test` | `core/` on macOS and Windows; `studio/` on the Studio workflow |
-| pytest | Engine suite on Studio workflow; bridge, tapes, and authority tests on Rules core |
-| Golden procedure tapes | `engine/tools/record_procedure_tapes.py --check` |
+| rustfmt | `python tools/agent_ci.py --core` (`cargo fmt --check` on `core/`) |
+| Clippy, warnings denied | same script, `--all-targets --features python -- -D warnings` |
+| `cargo test` | `core/` on macOS and Windows; `studio/` on the Studio workflow, both via `tools/agent_ci.py` |
+| pytest | Engine suite from `engine/` on the Studio workflow (`--engine`); Rules core file list including `core/tests` (`--rules`) |
+| Golden procedure tapes | `python tools/agent_ci.py --tapes` (`--check` and `--executor rust` from `engine/`) |
 | Acceptance, contrast, screenshot diff, Playwright, axe fixture | `.github/workflows/quality.yml` |
 
 ## Use locally, not a required check yet

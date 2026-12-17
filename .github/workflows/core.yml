@@ -1,8 +1,20 @@
 name: Rules core
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    paths-ignore:
+      - "docs/**"
+      - ".cursor/**"
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - ".cursor/**"
+  workflow_dispatch:
 permissions:
   contents: read
   pull-requests: write
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   authoring:
     strategy:
@@ -17,25 +29,25 @@ jobs:
         with:
           python-version: "3.13"
       - run: rustup show
-      - run: cargo fmt --manifest-path core/Cargo.toml --check
-      - run: cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
-      - run: cargo test --locked --manifest-path core/Cargo.toml
+      - name: Rust core
+        shell: bash
+        run: python tools/agent_ci.py --core
       - run: python -m pip install "maturin>=1.7,<2" pytest jsonschema PyYAML
-      - run: maturin build --locked --manifest-path core/Cargo.toml --features python -o wheels
-      - run: python -m pip install --no-index --find-links=wheels enedi-core
       - name: Require the installed compiler and compare all fields
         shell: bash
-        env:
-          PYTHONPATH: engine
-        run: python -m pytest -q core/tests engine/tests/test_core_bridge.py engine/tests/test_procedure_play.py engine/tests/test_campaign_executor.py engine/tests/test_live_dice.py engine/tests/test_nested_procedures.py engine/tests/test_one_compiler.py engine/tests/test_rust_authority.py | tee "$RUNNER_TEMP/rules-pytest.txt"
+        run: |
+          set -o pipefail
+          python tools/agent_ci.py --rules | tee "$RUNNER_TEMP/rules-pytest.txt"
       - name: Replay the reference tapes
         shell: bash
-        working-directory: engine
-        run: python tools/record_procedure_tapes.py --check | tee "$RUNNER_TEMP/rules-tapes.txt"
+        run: |
+          set -o pipefail
+          python tools/agent_ci.py --tapes --executor python | tee "$RUNNER_TEMP/rules-tapes.txt"
       - name: Replay the reference tapes on Rust
         shell: bash
-        working-directory: engine
-        run: python tools/record_procedure_tapes.py --check --executor rust | tee "$RUNNER_TEMP/rules-tapes-rust.txt"
+        run: |
+          set -o pipefail
+          python tools/agent_ci.py --tapes --executor rust | tee "$RUNNER_TEMP/rules-tapes-rust.txt"
       - name: Publish the rules-core review
         if: github.event_name == 'pull_request' && matrix.os == 'macos-latest'
         env:

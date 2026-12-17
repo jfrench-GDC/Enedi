@@ -4,14 +4,13 @@ This branch starts the compiler-first rollout from 18a8d47. It can compile a doc
 
 ## Run the checks
 
-From the repository root with a virtual environment active, run the following commands.
+The agent gate is `python tools/agent_ci.py` from the repository root. It runs the cargo commands below, builds a wheel with `maturin build --locked --manifest-path core/Cargo.toml --features python`, and force-reinstalls that wheel before pytest. `maturin develop` is not the gate. Pytest for the Studio suite uses working directory `engine/`.
+
+From the repository root with a virtual environment active, the Rust checks are:
 
 ```sh
 cargo test --locked --manifest-path core/Cargo.toml
 cargo clippy --locked --manifest-path core/Cargo.toml --all-targets --features python -- -D warnings
-python -m pip install "maturin>=1.7,<2" pytest jsonschema PyYAML
-maturin develop --locked --manifest-path core/Cargo.toml --features python
-PYTHONPATH=engine python -m pytest -q core/tests engine/tests/test_core_bridge.py
 python engine/tools/record_procedure_tapes.py --check
 python engine/tools/record_procedure_tapes.py --check --executor rust
 ```
