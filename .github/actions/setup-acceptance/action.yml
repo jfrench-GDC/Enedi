@@ -1,0 +1,27 @@
+name: Prepare acceptance evidence
+description: Install the current Rust wheel and the test runners used by the register.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.13"
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: rustfmt
+    - name: Build and install the checkout's Python extension
+      shell: bash
+      run: |
+        python -m pip install pytest PyYAML jsonschema "maturin>=1.7,<2"
+        wheels=$(mktemp -d)
+        maturin build --locked --manifest-path core/Cargo.toml --features python -o "$wheels"
+        python -m pip install --no-index --force-reinstall "$wheels"/*.whl
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+    - name: Install the browser used by requirement 22
+      shell: bash
+      working-directory: e2e
+      run: |
+        npm ci
+        npx playwright install --with-deps chromium
