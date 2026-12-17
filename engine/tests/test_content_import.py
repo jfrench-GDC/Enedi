@@ -386,3 +386,75 @@ def test_a_missing_start_or_unreachable_place_is_not_imported():
     assert "document" not in refused_extra
     assert refused_extra["diagnostics"][0]["code"] == "UNSUPPORTED_FIELD"
     assert refused_extra["diagnostics"][0]["path"] == "/narration"
+
+
+def with_features(source):
+    document = json.loads(json.dumps(source))
+    document["locations"][0]["features"] = [
+        {
+            "id": "hearth",
+            "name": "The Cold Hearth",
+            "text": "The stones are cold to the touch.",
+            "words": ["hearth", "stones"],
+        }
+    ]
+    document["locations"][1]["features"] = [
+        {"id": "span", "name": "The Span", "description": "A low stone bridge."}
+    ]
+    return document
+
+
+def test_place_features_round_trip_the_words_the_file_wrote():
+    imported = scenario_report(json.dumps(with_features(corridor())))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    hearth = document["locations"][0]["features"][0]
+    assert hearth["id"] == "hearth"
+    assert hearth["name"] == "The Cold Hearth"
+    assert hearth["text"] == "The stones are cold to the touch."
+    assert hearth["words"] == ["hearth", "stones"]
+    assert "description" not in hearth
+    span = document["locations"][1]["features"][0]
+    assert span["id"] == "span"
+    assert span["description"] == "A low stone bridge."
+    assert "text" not in span
+    assert "words" not in span
+    assert document["starting_location"] == "square"
+    assert document["designer"] == "Mira Holt"
+    assert "party" not in document
+
+    exported = json.loads(enedi_core.export_scenario(json.dumps(document), "yaml"))
+    assert exported["ok"] is True, exported
+    assert scenario_report(exported["body"])["document"] == document
+
+    compiled = compile_authoring(document)
+    assert compiled["plan"] is None
+
+
+def test_a_feature_without_a_name_or_a_duplicate_id_is_not_imported():
+    missing_name = with_features(corridor())
+    del missing_name["locations"][0]["features"][0]["name"]
+    refused_name = scenario_report(json.dumps(missing_name))
+    assert refused_name["ok"] is False
+    assert "document" not in refused_name
+    assert refused_name["diagnostics"][0]["path"] == "/locations/0/features/0/name"
+    assert refused_name["diagnostics"][0]["code"] == "MISSING_FIELD"
+    assert "not imported" in refused_name["diagnostics"][0]["message"]
+
+    duplicate = with_features(corridor())
+    duplicate["locations"][0]["features"].append(
+        {"id": "hearth", "name": "Another Hearth"}
+    )
+    refused_duplicate = scenario_report(json.dumps(duplicate))
+    assert refused_duplicate["ok"] is False
+    assert "document" not in refused_duplicate
+    assert refused_duplicate["diagnostics"][0]["code"] == "DUPLICATE_FEATURE"
+    assert refused_duplicate["diagnostics"][0]["path"] == "/locations/0/features/1/id"
+
+    aside = with_features(corridor())
+    aside["locations"][0]["features"][0]["aside"] = "The mist speaks."
+    refused_aside = scenario_report(json.dumps(aside))
+    assert refused_aside["ok"] is False
+    assert "document" not in refused_aside
+    assert refused_aside["diagnostics"][0]["code"] == "UNSUPPORTED_FIELD"
+    assert refused_aside["diagnostics"][0]["path"] == "/locations/0/features/0/aside"

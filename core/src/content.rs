@@ -9,10 +9,11 @@
 //! Nothing is imported in that case.
 //!
 //! A scenario file is a separate document. This reader keeps the id, title,
-//! ruleset, credits, and places that file already names. A missing start, an
-//! exit to a place the file does not name, or a place nothing can reach is
-//! refused, and nothing is imported. It does not fill a title, a ruleset, a
-//! kit row, or a character. PDF extraction and pack conversion stay outside
+//! ruleset, credits, and places that file already names, including a feature's
+//! id, name, and the text or words written on it. A missing start, an exit to
+//! a place the file does not name, a place nothing can reach, or a feature
+//! without the name the file already gives is refused, and nothing is
+//! imported. It does not fill a title, a ruleset, a kit row, or a character. PDF extraction and pack conversion stay outside
 //! this reader: they would write a scenario the file did not already contain.
 
 use crate::compiler::Diagnostic;
@@ -683,7 +684,8 @@ const SCENARIO_FIELDS: &[&str] = &[
     "built_in",
     "locations",
 ];
-const PLACE_FIELDS: &[&str] = &["id", "name", "description", "exits"];
+const PLACE_FIELDS: &[&str] = &["id", "name", "description", "exits", "features"];
+const FEATURE_FIELDS: &[&str] = &["id", "name", "text", "description", "words"];
 const SCENARIO_PROSE: &[&str] = &[
     "description",
     "setup",
@@ -697,6 +699,19 @@ const SCENARIO_PROSE: &[&str] = &[
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+struct PlaceFeature {
+    id: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    description: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    words: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 struct ScenarioPlace {
     id: String,
     name: String,
@@ -704,6 +719,8 @@ struct ScenarioPlace {
     description: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     exits: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    features: Vec<PlaceFeature>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -943,6 +960,9 @@ fn place_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
         if let Some(problem) = exit_list(place, &path) {
             return Some(problem);
         }
+        if let Some(problem) = feature_list(place, &path) {
+            return Some(problem);
+        }
     }
     None
 }
@@ -976,6 +996,102 @@ fn exit_list(place: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
             ));
         }
         *exit = json!(trimmed);
+    }
+    None
+}
+
+fn feature_list(place: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
+    drop_if_null(place, "features");
+    let features = place.get_mut("features")?;
+    let Some(rows) = features.as_array_mut() else {
+        return Some(diagnostic(
+            &format!("{path}/features"),
+            "INVALID_FEATURE",
+            "features must be a list. This file was not imported.",
+        ));
+    };
+    let mut seen = BTreeSet::new();
+    for (index, row) in rows.iter_mut().enumerate() {
+        let feature_path = format!("{path}/features/{index}");
+        let Some(feature) = row.as_object_mut() else {
+            return Some(diagnostic(
+                &feature_path,
+                "INVALID_FEATURE",
+                "each feature needs an id and a name. This file was not imported.",
+            ));
+        };
+        if let Some(problem) = unsupported_key(feature, FEATURE_FIELDS, &feature_path) {
+            return Some(problem);
+        }
+        for key in ["id", "name", "text", "description"] {
+            trim_string(feature, key);
+            drop_if_null(feature, key);
+        }
+        if let Some(problem) = required_text(
+            feature,
+            "id",
+            "each feature needs an id. This file was not imported.",
+        ) {
+            return Some(at_path(&feature_path, problem));
+        }
+        if let Some(problem) = required_text(
+            feature,
+            "name",
+            "each feature needs the name this file already gives. This file was not imported.",
+        ) {
+            return Some(at_path(&feature_path, problem));
+        }
+        for key in ["text", "description"] {
+            if let Some(problem) = optional_text(feature, key, &feature_path) {
+                return Some(problem);
+            }
+            drop_if_blank(feature, key);
+        }
+        let id = feature.get("id").and_then(Value::as_str).unwrap_or("");
+        if !seen.insert(id.to_string()) {
+            return Some(diagnostic(
+                &format!("{feature_path}/id"),
+                "DUPLICATE_FEATURE",
+                format!(
+                    "duplicate feature id \"{id}\". Keep the id this place already uses. This file was not imported."
+                ),
+            ));
+        }
+        if let Some(problem) = word_list(feature, &feature_path) {
+            return Some(problem);
+        }
+    }
+    None
+}
+
+fn word_list(feature: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
+    drop_if_null(feature, "words");
+    let words = feature.get_mut("words")?;
+    let Some(rows) = words.as_array_mut() else {
+        return Some(diagnostic(
+            &format!("{path}/words"),
+            "INVALID_FEATURE",
+            "words must be a list of the words this file already gives. This file was not imported.",
+        ));
+    };
+    for (index, word) in rows.iter_mut().enumerate() {
+        let trimmed =
+            match word.as_str() {
+                Some(text) => text.trim().to_string(),
+                None => return Some(diagnostic(
+                    &format!("{path}/words/{index}"),
+                    "INVALID_FEATURE",
+                    "each word must be text this file already gives. This file was not imported.",
+                )),
+            };
+        if trimmed.is_empty() {
+            return Some(diagnostic(
+                &format!("{path}/words/{index}"),
+                "INVALID_FEATURE",
+                "each word must be text this file already gives. This file was not imported.",
+            ));
+        }
+        *word = json!(trimmed);
     }
     None
 }
@@ -1625,5 +1741,99 @@ mod tests {
         assert_eq!(refused_extra["diagnostics"][0]["code"], "UNSUPPORTED_FIELD");
         assert_eq!(refused_extra["diagnostics"][0]["path"], "/narration");
         assert!(refused_extra.get("document").is_none());
+    }
+
+    fn with_features(mut source: Value) -> Value {
+        source["locations"][0]["features"] = json!([{
+            "id": "hearth",
+            "name": "The Cold Hearth",
+            "text": "The stones are cold to the touch.",
+            "words": ["hearth", "stones"]
+        }]);
+        source["locations"][1]["features"] = json!([{
+            "id": "span",
+            "name": "The Span",
+            "description": "A low stone bridge."
+        }]);
+        source
+    }
+
+    #[test]
+    fn place_features_round_trip_the_words_the_file_wrote() {
+        let imported = parsed(&import_scenario(&with_features(corridor()).to_string()));
+        assert_eq!(imported["ok"], true, "{imported}");
+        let document = &imported["document"];
+        let hearth = &document["locations"][0]["features"][0];
+        assert_eq!(hearth["id"], "hearth");
+        assert_eq!(hearth["name"], "The Cold Hearth");
+        assert_eq!(hearth["text"], "The stones are cold to the touch.");
+        assert_eq!(hearth["words"], json!(["hearth", "stones"]));
+        assert!(hearth.get("description").is_none());
+        let span = &document["locations"][1]["features"][0];
+        assert_eq!(span["id"], "span");
+        assert_eq!(span["description"], "A low stone bridge.");
+        assert!(span.get("text").is_none());
+        assert!(span.get("words").is_none());
+        assert_eq!(document["starting_location"], "square");
+        assert_eq!(document["designer"], "Mira Holt");
+        assert!(document.get("party").is_none());
+
+        let exported = parsed(&export_scenario(&document.to_string(), "yaml"));
+        assert_eq!(
+            parsed(&import_scenario(exported["body"].as_str().unwrap()))["document"],
+            *document
+        );
+        let compiled = parsed(&crate::compile_json(&document.to_string()).unwrap());
+        assert_eq!(compiled["plan"], Value::Null);
+        assert!(compiled["plan"].get("features").is_none());
+    }
+
+    #[test]
+    fn a_feature_without_a_name_or_a_duplicate_id_is_not_imported() {
+        let mut missing_name = with_features(corridor());
+        missing_name["locations"][0]["features"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("name");
+        let refused_name = parsed(&import_scenario(&missing_name.to_string()));
+        assert_eq!(refused_name["ok"], json!(false));
+        assert!(refused_name.get("document").is_none());
+        assert_eq!(
+            refused_name["diagnostics"][0]["path"],
+            "/locations/0/features/0/name"
+        );
+        assert_eq!(refused_name["diagnostics"][0]["code"], "MISSING_FIELD");
+        assert!(refused_name["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not imported"));
+
+        let mut duplicate = with_features(corridor());
+        duplicate["locations"][0]["features"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": "hearth", "name": "Another Hearth"}));
+        let refused_duplicate = parsed(&import_scenario(&duplicate.to_string()));
+        assert_eq!(refused_duplicate["ok"], json!(false));
+        assert!(refused_duplicate.get("document").is_none());
+        assert_eq!(
+            refused_duplicate["diagnostics"][0]["code"],
+            "DUPLICATE_FEATURE"
+        );
+        assert_eq!(
+            refused_duplicate["diagnostics"][0]["path"],
+            "/locations/0/features/1/id"
+        );
+
+        let mut aside = with_features(corridor());
+        aside["locations"][0]["features"][0]["aside"] = json!("The mist speaks.");
+        let refused_aside = parsed(&import_scenario(&aside.to_string()));
+        assert_eq!(refused_aside["ok"], json!(false));
+        assert!(refused_aside.get("document").is_none());
+        assert_eq!(refused_aside["diagnostics"][0]["code"], "UNSUPPORTED_FIELD");
+        assert_eq!(
+            refused_aside["diagnostics"][0]["path"],
+            "/locations/0/features/0/aside"
+        );
     }
 }
