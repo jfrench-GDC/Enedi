@@ -876,3 +876,106 @@ class ProcedurePlay(unittest.TestCase):
         if saved is not None:
             self.assertEqual(saved.roll_log, [])
             self.assertFalse((saved.procedure_state or {}).get("done_procs"))
+
+    def test_an_outstanding_choice_commits_with_its_receipt_and_replay(self):
+        from dmcore.dice import Roller
+        from dmcore.state import Campaign, Entity
+        from ._util import signature
+
+        doc = search_book(4)
+        doc["procedures"][0]["automation_level"] = "assisted"
+        systems.save_profile({
+            "id": "my-test", "name": "My test", "family": "blank",
+            "procedures": doc, "procedures_intent": "replace",
+        })
+        bystander = Campaign(
+            id="bystander", scenario_id="square", ruleset="ember-lite",
+            current_location="square",
+        )
+        bystander.entities["pc"] = Entity(
+            id="pc", kind="pc", name="Vessa", data={"hp": 8, "max_hp": 12},
+        )
+        self.store.save(bystander)
+        other_before = signature(self.store.load_campaign("bystander"))
+
+        def open_table(campaign_id):
+            campaign = self.scenario.build_campaign(campaign_id)
+            engine = Engine(campaign, store=self.store, roller=Roller(seed=7))
+            self.store.save(engine.campaign)
+            return engine
+
+        def boom(*_args, **_kwargs):
+            raise sqlite3.OperationalError("log failed")
+
+        failed = open_table("choice-fail")
+        before = signature(failed.campaign)
+        with patch.object(self.store, "append_action", side_effect=boom):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.play(failed, "search")
+        self.assertEqual(signature(failed.campaign), before)
+        self.assertNotIn("pending", failed.campaign.procedure_state or {})
+        self.assertEqual(self.store.load_action_log(failed.campaign.id), [])
+        self.assertEqual(signature(self.store.load_campaign(failed.campaign.id)), before)
+        self.assertIsNone(self.store.load_campaign(failed.campaign.id).roller_state)
+        self.assertEqual(signature(self.store.load_campaign("bystander")), other_before)
+        self.assertNotIn("executor", self.store.load_campaign("bystander").procedure_state)
+
+        kept = open_table("choice-keep")
+        started = self.play(kept, "search")
+        self.assertEqual(started["outcome"]["id"], "waiting")
+        decision = kept.campaign.procedure_state["pending"]["decision"]
+        self.assertEqual(self._resource(kept, "light"), 1)
+        opened = self.store.load_action_log(kept.campaign.id)
+        self.assertEqual(len(opened), 1)
+        self.assertTrue(opened[0]["ok"])
+        self.assertEqual(opened[0]["receipt"]["outcome"]["id"], "waiting")
+        self.assertEqual(opened[0]["receipt"]["decision"], decision)
+        saved = self.store.load_campaign(kept.campaign.id)
+        self.assertEqual(saved.procedure_state["pending"]["decision"], decision)
+        self.assertEqual(saved.roller_state["seed"], 7)
+        held = signature(kept.campaign)
+
+        with self.assertRaises(EngineError):
+            self.play(kept, "search")
+        self.assertEqual(signature(kept.campaign), held)
+        self.assertEqual(kept.campaign.procedure_state["pending"]["decision"], decision)
+        self.assertEqual(
+            self.store.load_campaign(kept.campaign.id).procedure_state["pending"]["decision"],
+            decision,
+        )
+        self.assertEqual(self._resource(kept, "light"), 1)
+        self.assertEqual(
+            [row["receipt"]["decision"] for row in self.store.load_action_log(kept.campaign.id) if row["ok"]],
+            [decision],
+        )
+
+        answer = next(
+            row["id"] for row in panel(kept, kept.campaign.entities["pc"])["actions"]
+            if str(row["id"]).startswith("answer-")
+        )
+        with patch.object(self.store, "append_action", side_effect=boom):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.play(kept, answer)
+        self.assertEqual(signature(kept.campaign), held)
+        self.assertEqual(kept.campaign.procedure_state["pending"]["decision"], decision)
+        self.assertEqual(
+            [row["receipt"]["decision"] for row in self.store.load_action_log(kept.campaign.id) if row["ok"]],
+            [decision],
+        )
+        self.assertEqual(self._resource(kept, "light"), 1)
+
+        done = self.play(kept, answer)
+        self.assertNotEqual(done["outcome"]["id"], "waiting")
+        self.assertNotIn("pending", kept.campaign.procedure_state)
+        self.assertEqual(len(kept.campaign.roll_log), 1)
+        saved = self.store.load_campaign(kept.campaign.id)
+        self.assertNotIn("pending", saved.procedure_state)
+        self.assertEqual(len(saved.roll_log), 1)
+        self.assertEqual(saved.roller_state["seed"], 7)
+        successes = [row for row in self.store.load_action_log(kept.campaign.id) if row["ok"]]
+        self.assertEqual(len(successes), 2)
+        self.assertEqual(successes[0]["receipt"]["decision"], decision)
+        self.assertNotEqual(successes[1]["receipt"]["outcome"]["id"], "waiting")
+        self.assertEqual(signature(kept.campaign), signature(saved))
+        self.assertEqual(signature(self.store.load_campaign("bystander")), other_before)
+        self.assertNotIn("executor", self.store.load_campaign("bystander").procedure_state)

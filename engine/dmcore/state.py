@@ -524,10 +524,16 @@ class StateStore:
         self.conn.commit()
 
     def _ensure_action_state(self) -> None:
-        """Each logged action can carry the gameplay state that followed it."""
+        """Each logged action can carry the state and the receipt that followed it."""
         cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(action_log)")}
+        changed = False
         if cols and "state" not in cols:
             self.conn.execute("ALTER TABLE action_log ADD COLUMN state TEXT")
+            changed = True
+        if cols and "receipt" not in cols:
+            self.conn.execute("ALTER TABLE action_log ADD COLUMN receipt TEXT")
+            changed = True
+        if changed:
             self.conn.commit()
 
     @contextmanager
@@ -589,6 +595,7 @@ class StateStore:
                 error       TEXT,
                 chooser     TEXT,
                 state       TEXT,
+                receipt     TEXT,
                 PRIMARY KEY (campaign_id, seq)
             );
             """
@@ -711,6 +718,7 @@ class StateStore:
                 error       TEXT,
                 chooser     TEXT,
                 state       TEXT,
+                receipt     TEXT,
                 PRIMARY KEY (campaign_id, seq)
             );
             """
@@ -1106,9 +1114,18 @@ class StateStore:
     def append_action(
         self, campaign_id: str, spec: dict, *, ok: bool = True,
         error: str | None = None, chooser: str | None = None,
-        state: dict | None = None,
+        state: dict | None = None, receipt: dict | None = None,
     ) -> int:
+        """Append one replay entry and, when given, the receipt of that step.
+
+        A caller that already holds a transaction commits this row with the
+        campaign it describes. A failure there rolls the entry and the campaign
+        back together.
+        """
         payload = None if state is None else json.dumps(state, sort_keys=True, default=str)
+        receipt_payload = None if receipt is None else json.dumps(
+            receipt, sort_keys=True, default=str,
+        )
 
         def write() -> int:
             row = self.conn.execute(
@@ -1117,10 +1134,11 @@ class StateStore:
             ).fetchone()
             seq = int(row["m"] or 0) + 1
             self.conn.execute(
-                """INSERT INTO action_log (campaign_id, seq, ts, spec, ok, error, chooser, state)
-                   VALUES (?,?,?,?,?,?,?,?)""",
+                """INSERT INTO action_log
+                   (campaign_id, seq, ts, spec, ok, error, chooser, state, receipt)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
                 (campaign_id, seq, now(), json.dumps(spec, sort_keys=True, default=str),
-                 1 if ok else 0, error, chooser, payload),
+                 1 if ok else 0, error, chooser, payload, receipt_payload),
             )
             return seq
 
@@ -1131,13 +1149,14 @@ class StateStore:
 
     def load_action_log(self, campaign_id: str) -> list[dict]:
         rows = self.conn.execute(
-            """SELECT seq, ts, spec, ok, error, chooser, state FROM action_log
+            """SELECT seq, ts, spec, ok, error, chooser, state, receipt FROM action_log
                WHERE campaign_id=? ORDER BY seq""",
             (campaign_id,),
         ).fetchall()
         out = []
         for r in rows:
             raw = r["state"]
+            raw_receipt = r["receipt"]
             out.append({
                 "seq": r["seq"],
                 "ts": r["ts"],
@@ -1146,6 +1165,7 @@ class StateStore:
                 "error": r["error"],
                 "chooser": r["chooser"],
                 "state": json.loads(raw) if raw else None,
+                "receipt": json.loads(raw_receipt) if raw_receipt else None,
             })
         return out
 

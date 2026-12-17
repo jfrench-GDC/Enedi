@@ -779,8 +779,10 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
 
     A spec that breaks the rules raises an :class:`EngineError` (caught by the
     caller), which is how a rejected action is surfaced *without* changing state.
-    When ``engine.store`` is set, the resulting state and the action log commit
-    in one transaction. A log failure rolls the state back and is not a success.
+    When ``engine.store`` is set, the resulting state, including an outstanding
+    choice and the saved roller, commits with this step's receipt and replay
+    entry. A log failure rolls that attempt back. A refusal leaves the campaign
+    unchanged.
 
     A repeated ``command_id`` returns the stored outcome. That includes a rules
     refusal: the same player request raises the same error and does not run
@@ -797,7 +799,10 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
     try:
         with atomic_play(engine):
             result = _execute_action_body(spec, engine)
-            _log_action(engine, spec, ok=True, chooser=chooser)
+            _log_action(
+                engine, spec, ok=True, chooser=chooser,
+                receipt=_stored_receipt(engine, result),
+            )
             if command_id:
                 _remember_command(engine, command_id, spec.get("type") or "", digest, result)
         return result
@@ -902,7 +907,10 @@ def _commit_refusal(
                 engine, command_id, spec.get("type") or "", digest,
                 {"ok": False, "error": message},
             )
-        _log_action(engine, spec, ok=False, error=message, chooser=chooser)
+        _log_action(
+            engine, spec, ok=False, error=message, chooser=chooser,
+            receipt={"ok": False, "error": message},
+        )
 
 
 def _fingerprint(campaign) -> dict | None:
@@ -911,9 +919,22 @@ def _fingerprint(campaign) -> dict | None:
     return seated_fingerprint(campaign)
 
 
+def _stored_receipt(engine: Engine, result: dict) -> dict:
+    """The outcome this step committed, including an outstanding choice it left open."""
+    receipt = dict(result) if isinstance(result, dict) else {"result": result}
+    campaign = getattr(engine, "campaign", None)
+    raw = campaign.procedure_state if campaign is not None else None
+    state = raw if isinstance(raw, dict) else {}
+    pending = state.get("pending") if isinstance(state.get("pending"), dict) else None
+    decision = pending.get("decision") if pending else None
+    if decision and "decision" not in receipt:
+        receipt["decision"] = decision
+    return receipt
+
+
 def _log_action(
     engine: Engine, spec: dict, *, ok: bool, error: str | None = None,
-    chooser: str | None = None,
+    chooser: str | None = None, receipt: dict | None = None,
 ) -> None:
     store = getattr(engine, "store", None)
     campaign = getattr(engine, "campaign", None)
@@ -921,7 +942,7 @@ def _log_action(
         return
     store.append_action(
         campaign.id, spec, ok=ok, error=error, chooser=chooser,
-        state=_fingerprint(campaign),
+        state=_fingerprint(campaign), receipt=receipt,
     )
 
 

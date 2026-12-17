@@ -723,7 +723,10 @@ def cancel(engine, decision, command_id=None, *, record=True):
                 logged = {"type": "procedure_cancel", "actor": pending.get("actor")}
                 if command_id:
                     logged["command_id"] = command_id
-                _log_action(engine, logged, ok=True, chooser="gm")
+                _log_action(
+                    engine, logged, ok=True, chooser="gm",
+                    receipt=_play_receipt(engine, result),
+                )
                 if command_id:
                     _, digest = _command_identity(spec)
                     _remember_command(engine, command_id, "procedure_cancel", digest, result)
@@ -770,7 +773,7 @@ def answer(engine, decision, value, command_id=None, *, record=True):
             else:
                 result = _resume(engine, pending, {"value": value}, command_id=command_id)
             if record:
-                _note_gm_answer(engine, pending, value, command_id=command_id)
+                _note_gm_answer(engine, pending, value, command_id=command_id, receipt=result)
                 if command_id:
                     from .session import _command_identity, _remember_command
 
@@ -792,14 +795,23 @@ def _keep_refusal(engine, spec, command_id, exc, *, record) -> None:
     _commit_refusal(engine, spec, command_id, digest, str(exc), "gm")
 
 
-def _note_gm_answer(engine, pending, value, command_id=None) -> None:
+def _play_receipt(engine, result) -> dict:
+    from .session import _stored_receipt
+
+    return _stored_receipt(engine, result)
+
+
+def _note_gm_answer(engine, pending, value, command_id=None, receipt=None) -> None:
     """The GM's decision is part of the action log, without the ephemeral ticket."""
     from .session import _log_action
 
     spec = {"type": "procedure_answer", "value": value, "actor": pending.get("actor")}
     if command_id:
         spec["command_id"] = command_id
-    _log_action(engine, spec, ok=True, chooser="gm")
+    _log_action(
+        engine, spec, ok=True, chooser="gm",
+        receipt=None if receipt is None else _play_receipt(engine, receipt),
+    )
 
 
 def _resume(engine, pending, choice, command_id=None):

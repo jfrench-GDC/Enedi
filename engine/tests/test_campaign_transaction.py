@@ -116,6 +116,81 @@ class CampaignTransactionTests(unittest.TestCase):
                 ["kept-watch"],
             )
 
+    def test_a_choice_its_receipt_and_its_replay_commit_or_roll_back_together(self):
+        played = _campaign("played", 10, "kept-the-map")
+        other = _campaign("other", 8, "kept-watch")
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "campaigns.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            store.save(played)
+            store.save(other)
+            store.close()
+
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            engine = Engine(store.load_campaign("played"), store=store)
+            other_before = signature(store.load_campaign("other"))
+            choice = {"decision": "decision-1", "actor": "pc", "name": "search"}
+            engine.campaign.procedure_state = {"pending": choice}
+            engine.campaign.entities["pc"].data["hp"] = 9
+            engine.campaign.roller_state = {"seed": 3, "version": 3, "state": [1], "gauss": None}
+            receipt = {"ok": True, "outcome": {"id": "waiting"}, "decision": "decision-1"}
+            with store.transaction():
+                store.save(engine.campaign)
+                store.append_action(
+                    engine.campaign.id,
+                    {"type": "kernel_action", "action": "search"},
+                    state={"pending": "decision-1"},
+                    receipt=receipt,
+                )
+
+            kept = store.load_campaign("played")
+            self.assertEqual(kept.entities["pc"].hp, 9)
+            self.assertEqual(kept.procedure_state["pending"], choice)
+            self.assertNotIn("executor", kept.procedure_state)
+            self.assertEqual(kept.roller_state["seed"], 3)
+            log = store.load_action_log("played")
+            self.assertEqual(len(log), 1)
+            self.assertTrue(log[0]["ok"])
+            self.assertEqual(log[0]["receipt"], receipt)
+            self.assertEqual(signature(store.load_campaign("other")), other_before)
+
+            kept_signature = signature(kept)
+            engine.campaign.procedure_state = {}
+            engine.campaign.entities["pc"].data["hp"] = 1
+            engine.campaign.roller_state = {"seed": 99, "version": 3, "state": [2], "gauss": None}
+            real_append = store.append_action
+
+            def append(*args, **kwargs):
+                real_append(*args, **kwargs)
+                raise OSError("disk full")
+
+            store.append_action = append
+            try:
+                with self.assertRaises(OSError):
+                    with store.transaction():
+                        store.save(engine.campaign)
+                        store.append_action(
+                            engine.campaign.id,
+                            {"type": "kernel_action", "action": "answer"},
+                            receipt={"ok": True, "outcome": {"id": "resolved"}},
+                        )
+            finally:
+                store.append_action = real_append
+
+            restored = store.load_campaign("played")
+            self.assertEqual(signature(restored), kept_signature)
+            self.assertEqual(restored.procedure_state["pending"], choice)
+            self.assertEqual(restored.roller_state["seed"], 3)
+            self.assertNotIn("executor", restored.procedure_state)
+            self.assertEqual(store.load_action_log("played"), log)
+            self.assertEqual(signature(store.load_campaign("other")), other_before)
+
+            with self.assertRaises(EntityNotFoundError):
+                engine.heal("nobody", 1)
+            self.assertEqual(signature(store.load_campaign("played")), kept_signature)
+            self.assertEqual(signature(store.load_campaign("other")), other_before)
+
 
 if __name__ == "__main__":
     unittest.main()

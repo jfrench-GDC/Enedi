@@ -514,6 +514,8 @@ class Engine:
         # A rejected action never gets here, so a refusal cannot grow the graph.
         # NPCs get public reveals / open features so their surroundings stay live.
         # A failed write reloads the last committed campaign, including its history.
+        # An open play transaction still holds this attempt, so that reload waits
+        # until the owner has rolled the attempt back.
         from .graph import sync_perception, sync_quorum
         sync_quorum(self.campaign)
         for ent in self.campaign.entities.values():
@@ -532,9 +534,11 @@ class Engine:
 
         Callers keep the same campaign object. A campaign that has never been
         stored stays as it is, and the original save error still propagates.
+        An open transaction still contains this attempt. Reading it would revive
+        the unsaved edit, so the transaction owner rolls those rows back instead.
         """
         store = self.store
-        if store is None:
+        if store is None or getattr(store, "_tx_depth", 0):
             return
         try:
             saved = store.load_campaign(self.campaign.id)
