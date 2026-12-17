@@ -86,6 +86,22 @@ def compile_bundle(document: dict) -> dict:
     return _call(compile_json, json.dumps(document, allow_nan=False))
 
 
+def host_plan(document: dict) -> dict:
+    """Lower a saved ``authoring_v2`` document to the plan the host installs.
+
+    The Rust compiler report carries that plan. The procedure-only importer is
+    not this path. A missing or unknown format is the same ``UNKNOWN_FORMAT``
+    diagnostic as ``compile_authoring``.
+    """
+    report = compile_authoring(document)
+    diagnostics = list(report.get("diagnostics") or [])
+    ruleset = report.get("plan")
+    plan = report.get("host")
+    if diagnostics or not isinstance(plan, dict):
+        return {"ok": False, "plan": None, "ruleset": ruleset, "diagnostics": diagnostics}
+    return {"ok": True, "diagnostics": [], "ruleset": ruleset, "plan": plan}
+
+
 def import_checks(profile: dict) -> dict:
     """Return a reversible, procedure-only draft without changing the saved profile."""
     try:
