@@ -697,18 +697,14 @@ impl<'a> Trial<'a> {
                         .find(|a| a.id == name)
                         .ok_or("Missing ability")?;
                     self.events.push(json!({"ability":ability}));
-                    // A template that sits in a deck is a card: the zone and
-                    // the object type still apply. A timing ability that is
-                    // not a card pays immediately.
-                    let held = self
-                        .r
-                        .decks
-                        .iter()
-                        .any(|deck| deck.cards.iter().any(|card| card == key));
-                    if held {
+                    // A document that has decks treats this template as a card.
+                    // An empty deck refuses the play. A document with no decks
+                    // pays the ability now. A before or after window pays in
+                    // play_ability and does not come through this arm.
+                    if !self.r.decks.is_empty() {
                         self.hold_card(key)?;
-                        self.object_fields(key, a)?;
                     }
+                    self.object_fields(key, a)?;
                     self.pay(&a.costs)?;
                     self.effects(&a.effects, depth);
                 }

@@ -44,7 +44,7 @@ READERS = {
     "templates": "object_fields",
     "places": "advance",
     "connections": "advance",
-    "climates": "rehearse",
+    "climates": "execute_plan",
     "conditions": "amount",
     "clocks": "advance",
     "tables": "advance",
