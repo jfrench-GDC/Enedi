@@ -1,4 +1,4 @@
-//! Heuristics that catch a test being weakened. Override with ENEDI_CHANGE_REASON.
+//! Heuristics that catch a test being weakened. Override with ENEDI_CHANGE_TESTING.
 
 fn needle(left: &str, right: &str) -> String {
     format!("{left}{right}")

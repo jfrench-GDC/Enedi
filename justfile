@@ -1,8 +1,8 @@
 # `just setup` installs .githooks on a normal clone and checks the scripts.
 # A linked worktree refuses to write the shared git config.
 # `just check` is the fast worktree pass. `just check-staged` reads the index.
-# `just check-push` reads the refs Git would send, or HEAD against its upstream
-# when stdin is a terminal.
+# `just check-push` checks the commits HEAD is ahead of its upstream, including
+# when stdin is not a terminal. The pre-push hook still reads the refs Git writes.
 # `just verify` is the existing acceptance, contrast, Rust, and browser bundle.
 # It is not the fast checker. Milestone verification is `just verify-milestone`.
 
@@ -25,7 +25,7 @@ check-push:
     #!/usr/bin/env sh
     set -eu
     root=$(git rev-parse --show-toplevel)
-    exec "$root/tools/enedi-check/run.sh" "$root" pre-push
+    exec "$root/tools/enedi-check/run.sh" "$root" pre-push --outgoing
 
 check-migration:
     #!/usr/bin/env sh

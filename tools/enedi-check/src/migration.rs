@@ -144,9 +144,7 @@ mod tests {
         is_new_python_implementation, new_python_without_ownership, reintroduced_dependencies,
         removed_dependency_names,
     };
-    use std::env::temp_dir;
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn roots() -> Vec<String> {
         vec!["engine/dmcore/".to_string(), "studio/".to_string()]
@@ -214,12 +212,7 @@ mod tests {
 
     #[test]
     fn removed_name_in_a_temp_ledger_is_rejected_when_readded() {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir = temp_dir().join(format!("enedi-migration-{stamp}"));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = crate::tempdir::unique_dir("enedi-migration").unwrap();
         let ledger = "The host removed `requests` after the port.\n";
         fs::write(dir.join("ownership.md"), ledger).unwrap();
         let read = fs::read_to_string(dir.join("ownership.md")).unwrap();

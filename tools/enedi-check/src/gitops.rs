@@ -91,6 +91,63 @@ pub fn is_delete(update: &RefUpdate) -> bool {
     is_zero_sha(&update.local_sha)
 }
 
+/// The two revisions CI should pass to `diff`.
+///
+/// A pull request is `origin/<base>` to the pull request head. `github.sha` on
+/// that event is the merge commit, so it is not the head. A direct push is the
+/// previous tip (`before`) to the pushed commit. A new branch, whose `before`
+/// is all zeros, is the default branch to the pushed commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CiRange {
+    pub base: String,
+    pub head: String,
+}
+
+pub fn select_ci_range(
+    event: &str,
+    before: &str,
+    base_ref: &str,
+    pr_head: &str,
+    sha: &str,
+    default_branch: &str,
+) -> Result<CiRange, String> {
+    match event {
+        "pull_request" => {
+            if base_ref.is_empty() || pr_head.is_empty() {
+                return Err(
+                    "a pull request is checked from its base ref to its head, not the merge commit"
+                        .to_string(),
+                );
+            }
+            Ok(CiRange {
+                base: format!("origin/{base_ref}"),
+                head: pr_head.to_string(),
+            })
+        }
+        "push" if !before.is_empty() && !is_zero_sha(before) => {
+            if sha.is_empty() {
+                return Err("a push needs the commit that was pushed".to_string());
+            }
+            Ok(CiRange {
+                base: before.to_string(),
+                head: sha.to_string(),
+            })
+        }
+        _ => {
+            if default_branch.is_empty() || sha.is_empty() {
+                return Err(
+                    "the change range needs the default branch and the commit being checked"
+                        .to_string(),
+                );
+            }
+            Ok(CiRange {
+                base: format!("origin/{default_branch}"),
+                head: sha.to_string(),
+            })
+        }
+    }
+}
+
 /// Lines Git writes to pre-push: `local-ref local-sha remote-ref remote-sha`.
 pub fn parse_push_lines(text: &str) -> Result<Vec<RefUpdate>, String> {
     let mut updates = Vec::new();
@@ -174,7 +231,8 @@ fn hunk_new_start(rest: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{
-        all_paths, introduced_lines, is_delete, parse_name_status, parse_push_lines, Change,
+        all_paths, introduced_lines, is_delete, parse_name_status, parse_push_lines,
+        select_ci_range, Change,
     };
 
     #[test]
@@ -218,6 +276,28 @@ refs/heads/main 0123456789abcdef0123456789abcdef01234567 refs/heads/main 0123456
         )
         .unwrap()[0]));
         assert!(parse_push_lines("refs/heads/main HEAD refs/heads/main HEAD\n").is_err());
+    }
+
+    #[test]
+    fn ci_range_uses_the_pull_request_head_and_the_pushed_commits() {
+        let pr = select_ci_range("pull_request", "", "main", "head", "merge", "main").unwrap();
+        assert_eq!(pr.base, "origin/main");
+        assert_eq!(pr.head, "head");
+        let push = select_ci_range("push", "before", "", "", "after", "main").unwrap();
+        assert_eq!(push.base, "before");
+        assert_eq!(push.head, "after");
+        let fresh = select_ci_range(
+            "push",
+            "0000000000000000000000000000000000000000",
+            "",
+            "",
+            "after",
+            "main",
+        )
+        .unwrap();
+        assert_eq!(fresh.base, "origin/main");
+        assert_eq!(fresh.head, "after");
+        assert!(select_ci_range("pull_request", "", "", "", "merge", "main").is_err());
     }
 
     #[test]

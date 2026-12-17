@@ -43,7 +43,7 @@ Semgrep and markdownlint are optional later. They are not a reason to block a fe
 
 `verify-studio`, `verify-visual`, `verify-accessibility`, `verify-architecture`, `capture-studio`, and `compare-reference` exit 1. The Studio inspection CLI, approved application screenshots, axe scans of the player and GM desks, and an architecture gate are not built. Their JSON status is `unbuilt`, not `passed`.
 
-`just verify` is `python -m tools.quality.commands verify`. `just check` is the fast `enedi-check` pass. The Quality workflow runs `verify-acceptance`, `verify-browser`, and a Linux `enedi-check` job over the pull-request range. A separate `dependency-audit` job runs `cargo audit` on the Rust lockfiles. The Rules core workflow runs the Rust tests on macOS and Windows. Milestone verification is `just verify-milestone` (`python tools/agent_ci.py`). `just verify-release` runs `python -m tools.quality.commands verify-release` and fails while any of those six stages is still unbuilt. It does not by itself install on macOS and Windows.
+`just verify` is `python -m tools.quality.commands verify`. `just check` is the fast `enedi-check` pass. The Quality workflow runs `verify-acceptance`, `verify-browser`, and a Linux `enedi-check` job. That job checks a pull request from its base to its head, and a direct push from the previous tip to the pushed commit. A separate `dependency-audit` job runs `cargo audit` on the Rust lockfiles. The Rules core workflow runs the Rust tests on macOS and Windows. Milestone verification is `just verify-milestone` (`python tools/agent_ci.py`). `just verify-release` runs `python -m tools.quality.commands verify-release` and fails while any of those six stages is still unbuilt. It does not by itself install on macOS and Windows.
 
 `just setup` points a normal clone at `.githooks` and checks that the hook scripts are executable. Run it after a fresh clone. A Cursor linked worktree shares local git config with the main checkout, so setup there does not write `core.hooksPath`. Run setup once in the main checkout; the worktree then uses those hooks.
 
@@ -67,3 +67,7 @@ Code-owner review is named in CODEOWNERS. With one human maintainer, requiring t
 ## Agent tools
 
 `.cursor/mcp.json` starts Playwright MCP and Context7 at pinned versions so an agent can drive a browser and read current library docs. GitHub MCP stays off because this environment already has `gh`. Figma stays off. The marketing site is the public visual identity. `design/references/workbench-v1.3/index.html` is the authoring workflow.
+
+### Merge checks
+
+For a two-parent merge, the checker uses Git’s `--remerge-diff` to compare the recorded result with Git’s automatic merge. Independent changes to the same fixture keep their original trailers. A manual edit to a protected fixture during the merge needs a `Fixture-Update` trailer on the merge commit. Squashes need their own trailers because they replace the original commits. Merges with more than two parents use Git’s combined diff and can require a new trailer when multiple branches edit one protected file.
