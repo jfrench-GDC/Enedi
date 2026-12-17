@@ -3,8 +3,8 @@
 //! `site/build_minster.py` runs this crate. `python3 site/check_assets.py`
 //! remains the equivalent command. [`inspect`] reports the same missing files
 //! and the same references that leave `site/`. It does not copy artwork,
-//! rewrite generated files, or compare vendored bytes. Those stay on
-//! `site/check_assets.py` and `site/sync_vendor.py`.
+//! rewrite generated files, or compare vendored bytes. Vendor staleness is
+//! `site/vendor-check`. Copying the files stays on `site/sync_vendor.py`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

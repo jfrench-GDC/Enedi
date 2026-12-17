@@ -8,8 +8,9 @@
 //!
 //! Exit 1 writes the same missing-file or outside-site list as
 //! `python3 site/check_assets.py`. A quiet exit means every named file is
-//! present and inside `site/`. Vendor staleness and untracked git paths stay
-//! on that Python script. `site/build_minster.py` runs this command.
+//! present and inside `site/`. Vendor staleness is `check-vendor`. Untracked
+//! git paths stay on the Python asset checker. `site/build_minster.py` runs
+//! this command.
 
 use std::env;
 use std::path::PathBuf;
@@ -29,7 +30,9 @@ Check that local files named by the site pages, styles, and demo exist
 inside the site directory. Exit 1 when a file is missing, empty, or the
 reference leaves the site.
 
-Vendor staleness and untracked git files stay on python3 site/check_assets.py."
+Vendor staleness is check-vendor. Untracked git files stay on
+python3 site/check_assets.py. Copying vendor files stays on
+python3 site/sync_vendor.py."
                 );
                 return ExitCode::SUCCESS;
             }

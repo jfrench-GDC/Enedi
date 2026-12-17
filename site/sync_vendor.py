@@ -3,6 +3,10 @@
     python3 site/sync_vendor.py            # refresh every vendored file
     python3 site/sync_vendor.py --check    # report what is stale, change nothing (check_assets.py runs this too)
 
+The same --check report, without writing, is:
+    cargo run --locked --manifest-path site/vendor-check/Cargo.toml -- --site site
+This script still copies every vendored file, including the Pillow WebP covers.
+
 Sources (read, never edited)                                      ->  vendored copy
   engine/dmcore/web/dice.js                                    ->  assets/enedi/vendor/dice.js       (byte for byte)
   engine/scenarios/library.art/rulesets/<slug>.png             ->  assets/enedi/library/<slug>.webp  (resized, WebP)

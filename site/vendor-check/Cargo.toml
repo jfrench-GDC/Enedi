@@ -1,0 +1,11 @@
+[package]
+name = "enedi-vendor-check"
+version = "0.1.0"
+edition = "2021"
+description = "Report vendored site files that are missing or stale, without copying them."
+license-file = "../../LICENSE"
+publish = false
+
+[[bin]]
+name = "check-vendor"
+path = "src/main.rs"

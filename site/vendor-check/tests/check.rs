@@ -1,0 +1,473 @@
+//! The vendor check matches `site/sync_vendor.py --check` and does not copy.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use enedi_vendor_check::{destinations, sha256_hex, stale};
+
+const PYTHON_PROBE: &str = r#"
+import sys
+from pathlib import Path
+import sync_vendor
+
+root = Path(sys.argv[1]).resolve()
+site = root / "site"
+out = site / "assets" / "enedi"
+sync_vendor.SITE = site
+sync_vendor.ROOT = root
+sync_vendor.OUT = out
+sync_vendor.DICE = (root / "engine" / "dmcore" / "web" / "dice.js", out / "vendor" / "dice.js")
+sync_vendor.ICON = (root / "brand" / "enedi" / "icon.svg", out / "brand" / "icon.svg")
+sync_vendor.COVERS_SRC = root / "engine" / "scenarios" / "library.art" / "rulesets"
+sync_vendor.COVERS_OUT = out / "library"
+sync_vendor.AUDIO_SRC = root / "engine" / "scenarios" / "nightmare_dicebound.audio"
+sync_vendor.AUDIO_OUT = out / "audio"
+sync_vendor.MANIFEST = out / "vendor-manifest.json"
+dests = [str(dst.relative_to(site)) for _src, dst, _make in sync_vendor.plan()]
+print("\n".join(dests))
+print("---STALE---")
+print("\n".join(sync_vendor.stale()))
+"#;
+
+struct Repo {
+    root: PathBuf,
+}
+
+impl Repo {
+    fn new() -> Self {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "enedi-vendor-check-{}-{nanos}-{n}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("site")).unwrap();
+        Self { root }
+    }
+
+    fn site(&self) -> PathBuf {
+        self.root.join("site")
+    }
+
+    fn write(&self, rel: &str, bytes: impl AsRef<[u8]>) {
+        let mut path = self.root.clone();
+        for part in rel.split('/') {
+            if !part.is_empty() {
+                path.push(part);
+            }
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, bytes).unwrap();
+    }
+
+    fn pages(&self, index: &str, data: &str) {
+        self.write("site/index.html", index);
+        self.write("site/minster-data.js", data);
+    }
+}
+
+impl Drop for Repo {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn site_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .canonicalize()
+        .expect("site directory")
+}
+
+fn repo_root() -> PathBuf {
+    site_dir().join("..").canonicalize().expect("repository")
+}
+
+struct Probe {
+    destinations: Vec<String>,
+    stale: Vec<String>,
+}
+
+fn python_probe(root: &Path) -> Result<Probe, String> {
+    let output = Command::new("python3")
+        .arg("-B")
+        .arg("-c")
+        .arg(PYTHON_PROBE)
+        .arg(root)
+        .current_dir(site_dir())
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output()
+        .map_err(|err| format!("python3: {err}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "python sync_vendor failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let text = String::from_utf8(output.stdout).map_err(|err| err.to_string())?;
+    let mut parts = text.split("---STALE---");
+    let destinations = lines(parts.next().unwrap_or(""));
+    let stale = lines(parts.next().ok_or("missing stale marker")?);
+    Ok(Probe {
+        destinations,
+        stale,
+    })
+}
+
+fn lines(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn assert_same(repo: &Repo, expected: &[&str]) {
+    let rust = stale(&repo.site()).unwrap_or_else(|err| panic!("{err}"));
+    let python = python_probe(&repo.root).unwrap_or_else(|err| panic!("{err}"));
+    let want: Vec<String> = expected.iter().map(|line| (*line).to_string()).collect();
+    assert_eq!(python.stale, want, "python stale list");
+    assert_eq!(rust, want, "rust stale list");
+}
+
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    fn walk(dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else {
+                out.insert(path.clone(), fs::read(&path).unwrap());
+            }
+        }
+    }
+    walk(dir, &mut out);
+    out
+}
+
+fn write_manifest(repo: &Repo, entries: &BTreeMap<String, String>) {
+    let mut body = String::from("{");
+    for (key, value) in entries {
+        if body.len() > 1 {
+            body.push(',');
+        }
+        body.push_str(&format!("\n  \"{key}\": \"{value}\""));
+    }
+    if !entries.is_empty() {
+        body.push('\n');
+    }
+    body.push_str("}\n");
+    repo.write("site/assets/enedi/vendor-manifest.json", body);
+}
+
+fn seal(
+    repo: &Repo,
+    source: &str,
+    dest: &str,
+    bytes: &[u8],
+    manifest: &mut BTreeMap<String, String>,
+) {
+    repo.write(source, bytes);
+    repo.write(&format!("site/{dest}"), bytes);
+    manifest.insert(dest.to_string(), sha256_hex(bytes));
+}
+
+#[test]
+fn a_missing_copy_is_named() {
+    let repo = Repo::new();
+    repo.pages("<html></html>", "{ \"tracks\": {} }\n");
+    assert_same(
+        &repo,
+        &[
+            "assets/enedi/vendor/dice.js: missing",
+            "assets/enedi/brand/icon.svg: missing",
+        ],
+    );
+}
+
+#[test]
+fn a_changed_source_is_named() {
+    let repo = Repo::new();
+    repo.pages("<html></html>", "{ \"tracks\": {} }\n");
+    let mut manifest = BTreeMap::new();
+    repo.write("engine/dmcore/web/dice.js", b"new-dice");
+    repo.write("site/assets/enedi/vendor/dice.js", b"old-dice");
+    manifest.insert(
+        "assets/enedi/vendor/dice.js".to_string(),
+        sha256_hex(b"recorded-dice"),
+    );
+    seal(
+        &repo,
+        "brand/enedi/icon.svg",
+        "assets/enedi/brand/icon.svg",
+        b"<svg></svg>",
+        &mut manifest,
+    );
+    write_manifest(&repo, &manifest);
+    assert_same(
+        &repo,
+        &["assets/enedi/vendor/dice.js: source engine/dmcore/web/dice.js changed"],
+    );
+}
+
+#[test]
+fn a_byte_copy_that_differs_is_named() {
+    let repo = Repo::new();
+    repo.pages("<html></html>", "{ \"tracks\": {} }\n");
+    let mut manifest = BTreeMap::new();
+    let dice = b"dice-bytes";
+    repo.write("engine/dmcore/web/dice.js", dice);
+    repo.write("site/assets/enedi/vendor/dice.js", b"copied-wrong");
+    manifest.insert("assets/enedi/vendor/dice.js".to_string(), sha256_hex(dice));
+    seal(
+        &repo,
+        "brand/enedi/icon.svg",
+        "assets/enedi/brand/icon.svg",
+        b"<svg></svg>",
+        &mut manifest,
+    );
+    write_manifest(&repo, &manifest);
+    assert_same(
+        &repo,
+        &["assets/enedi/vendor/dice.js: differs from engine/dmcore/web/dice.js"],
+    );
+}
+
+#[test]
+fn a_cover_is_compared_by_source_hash() {
+    let repo = Repo::new();
+    repo.pages(
+        "<img src=\"assets/enedi/library/alpha.webp\">",
+        "{ \"tracks\": {} }\n",
+    );
+    let mut manifest = BTreeMap::new();
+    let png = b"png-bytes";
+    repo.write("engine/scenarios/library.art/rulesets/alpha.png", png);
+    repo.write("site/assets/enedi/library/alpha.webp", b"webp-bytes-differ");
+    manifest.insert(
+        "assets/enedi/library/alpha.webp".to_string(),
+        sha256_hex(png),
+    );
+    seal(
+        &repo,
+        "engine/dmcore/web/dice.js",
+        "assets/enedi/vendor/dice.js",
+        b"dice",
+        &mut manifest,
+    );
+    seal(
+        &repo,
+        "brand/enedi/icon.svg",
+        "assets/enedi/brand/icon.svg",
+        b"icon",
+        &mut manifest,
+    );
+    write_manifest(&repo, &manifest);
+    assert_same(&repo, &[]);
+
+    repo.write(
+        "engine/scenarios/library.art/rulesets/alpha.png",
+        b"png-changed",
+    );
+    assert_same(
+        &repo,
+        &["assets/enedi/library/alpha.webp: source engine/scenarios/library.art/rulesets/alpha.png changed"],
+    );
+}
+
+#[test]
+fn a_missing_source_is_skipped_when_the_copy_is_present() {
+    let repo = Repo::new();
+    repo.pages("<html></html>", "{ \"tracks\": {} }\n");
+    repo.write("site/assets/enedi/vendor/dice.js", b"dice");
+    repo.write("site/assets/enedi/brand/icon.svg", b"icon");
+    assert_same(&repo, &[]);
+}
+
+#[test]
+fn a_broken_manifest_reports_the_source_changed() {
+    let repo = Repo::new();
+    repo.pages("<html></html>", "{ \"tracks\": {} }\n");
+    let dice = b"dice";
+    let icon = b"icon";
+    repo.write("engine/dmcore/web/dice.js", dice);
+    repo.write("site/assets/enedi/vendor/dice.js", dice);
+    repo.write("brand/enedi/icon.svg", icon);
+    repo.write("site/assets/enedi/brand/icon.svg", icon);
+    repo.write("site/assets/enedi/vendor-manifest.json", b"{");
+    assert_same(
+        &repo,
+        &[
+            "assets/enedi/vendor/dice.js: source engine/dmcore/web/dice.js changed",
+            "assets/enedi/brand/icon.svg: source brand/enedi/icon.svg changed",
+        ],
+    );
+}
+
+#[test]
+fn the_plan_follows_the_page() {
+    let repo = Repo::new();
+    repo.pages(
+        "\
+<img src=\"assets/enedi/library/zeta.webp\">
+<img src=\"assets/enedi/library/alpha.webp\">
+<img src=\"assets/enedi/library/alpha.webp\">
+<img src=\"assets/enedi/library/Nope.webp\">
+",
+        "\
+{ \"tracks\": { \"b-track.mp3\": 1, \"a-track.mp3\": 1 },
+  \"other\": \"after.mp3\" }
+",
+    );
+    let rust = destinations(&repo.site()).unwrap();
+    let python = python_probe(&repo.root).unwrap();
+    let want = vec![
+        "assets/enedi/vendor/dice.js",
+        "assets/enedi/brand/icon.svg",
+        "assets/enedi/library/alpha.webp",
+        "assets/enedi/library/zeta.webp",
+        "assets/enedi/audio/a-track.mp3",
+        "assets/enedi/audio/b-track.mp3",
+    ];
+    assert_eq!(python.destinations, want);
+    assert_eq!(rust, want);
+    assert!(!rust
+        .iter()
+        .any(|path| path.contains("Nope") || path.contains("after")));
+}
+
+#[test]
+fn the_check_does_not_write() {
+    let repo = Repo::new();
+    repo.pages("<html></html>", "{ \"tracks\": {} }\n");
+    repo.write("engine/dmcore/web/dice.js", b"dice");
+    let before = snapshot(&repo.root);
+    let lines = stale(&repo.site()).unwrap();
+    assert!(
+        lines.iter().any(|line| line.contains("missing")),
+        "{lines:?}"
+    );
+    assert_eq!(snapshot(&repo.root), before);
+    let output = Command::new(env!("CARGO_BIN_EXE_check-vendor"))
+        .arg("--check")
+        .arg("--site")
+        .arg(repo.site())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(snapshot(&repo.root), before);
+    assert!(!repo
+        .site()
+        .join("assets/enedi/vendor-manifest.json")
+        .exists());
+}
+
+#[test]
+fn the_published_site_matches_sync_vendor() {
+    let site = site_dir();
+    let root = repo_root();
+    let manifest = fs::read(site.join("assets/enedi/vendor-manifest.json")).unwrap();
+    let python = python_probe(&root).unwrap_or_else(|err| panic!("{err}"));
+    let rust_dest = destinations(&site).unwrap();
+    let rust_stale = stale(&site).unwrap();
+    assert_eq!(rust_dest, python.destinations);
+    assert_eq!(rust_stale, python.stale);
+    assert!(rust_stale.is_empty(), "{rust_stale:?}");
+    assert!(rust_dest.contains(&"assets/enedi/vendor/dice.js".to_string()));
+    assert!(rust_dest.contains(&"assets/enedi/brand/icon.svg".to_string()));
+    assert!(rust_dest.contains(&"assets/enedi/library/dicebound.webp".to_string()));
+    assert!(rust_dest.contains(&"assets/enedi/audio/abbey-wind.mp3".to_string()));
+    assert!(rust_dest.len() > 4, "{rust_dest:?}");
+    assert_eq!(
+        fs::read(site.join("assets/enedi/vendor-manifest.json")).unwrap(),
+        manifest,
+        "reading the published site must not rewrite vendor-manifest.json"
+    );
+}
+
+#[test]
+fn the_command_matches_sync_vendor_on_the_published_site() {
+    let site = site_dir();
+    let rust = Command::new(env!("CARGO_BIN_EXE_check-vendor"))
+        .arg("--site")
+        .arg(&site)
+        .output()
+        .unwrap();
+    let python = Command::new("python3")
+        .arg("-B")
+        .arg(site.join("sync_vendor.py"))
+        .arg("--check")
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output()
+        .unwrap();
+    assert_eq!(
+        rust.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&rust.stderr)
+    );
+    assert_eq!(
+        python.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&python.stderr)
+    );
+    assert_eq!(rust.stdout, python.stdout);
+    assert_eq!(rust.stdout, b"vendored files are current\n");
+    assert!(rust.stderr.is_empty());
+}
+
+#[test]
+fn an_unknown_argument_is_rejected() {
+    let output = Command::new(env!("CARGO_BIN_EXE_check-vendor"))
+        .arg("--write")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown argument"));
+}
+
+#[test]
+fn the_python_script_still_copies_and_this_check_is_not_a_gate() {
+    let site = site_dir();
+    let sync = fs::read_to_string(site.join("sync_vendor.py")).unwrap();
+    assert!(sync.contains("def sync"));
+    assert!(sync.contains("def stale"));
+    assert!(sync.contains("def cover_bytes"));
+    assert!(sync.contains("from PIL import Image"));
+    let checker = fs::read_to_string(site.join("check_assets.py")).unwrap();
+    assert!(checker.contains("import sync_vendor"));
+    assert!(checker.contains("sync_vendor.stale"));
+    let build = fs::read_to_string(site.join("build_minster.py")).unwrap();
+    assert!(!build.contains("vendor-check"));
+    let ci = fs::read_to_string(repo_root().join("tools/agent_ci.py")).unwrap();
+    assert!(!ci.contains("vendor-check"));
+    assert!(!ci.contains("sync_vendor"));
+}
+
+#[test]
+fn a_manifest_that_is_not_an_object_fails() {
+    let repo = Repo::new();
+    repo.pages("<html></html>", "{ \"tracks\": {} }\n");
+    repo.write("engine/dmcore/web/dice.js", b"dice");
+    repo.write("site/assets/enedi/vendor/dice.js", b"dice");
+    repo.write("brand/enedi/icon.svg", b"icon");
+    repo.write("site/assets/enedi/brand/icon.svg", b"icon");
+    repo.write("site/assets/enedi/vendor-manifest.json", b"[1]");
+    let err = stale(&repo.site()).expect_err("a JSON list is not a manifest");
+    assert!(err.contains("not a JSON object"), "{err}");
+    let python = python_probe(&repo.root);
+    assert!(python.is_err(), "python stale() rejects a JSON list");
+}

@@ -2,7 +2,10 @@
 
 The same missing-file and outside-site results, without the vendor or git notes below, are:
     cargo run --locked --manifest-path site/asset-check/Cargo.toml -- --site site
-build_minster.py runs that Rust command. This script remains the equivalent check. Vendor staleness stays here.
+build_minster.py runs that Rust command. This script remains the equivalent check.
+The same vendor stale list, without copying, is:
+    cargo run --locked --manifest-path site/vendor-check/Cargo.toml -- --site site
+This script still warns through sync_vendor.py. The copy stays in that script.
 
 Reads index.html, faq.html, privacy.html, the stylesheets, minster.js and minster-data.js, and lists each local
 src / href / poster / srcset / data-src* / url() / script it finds. It also expands the demo's built names (the dice

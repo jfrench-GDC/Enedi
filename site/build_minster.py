@@ -5,8 +5,8 @@ playable run from the first round to the Red Townsman, settled move by move by t
 (see minster_run.py). The page replays that data; it never decides an outcome.
 
 Named pictures are checked by the Rust command in site/asset-check before anything is written.
-site/check_assets.py remains the same missing-file and outside-site check, and still owns vendor
-staleness. This script does not call it.
+site/check_assets.py remains the same missing-file and outside-site check. This script does not
+compare vendored copies and does not refresh them.
 """
 import argparse
 import json
@@ -201,7 +201,7 @@ def require_assets():
     """Fail the build when a named file is missing, empty, or leaves site/.
 
     The Rust checker is the gate. site/check_assets.py remains the equivalent
-    command. Vendor staleness stays on that script and is not part of this call.
+    command. Vendor staleness is not part of this call.
     """
     root = SITE.parent
     manifest = root / "site" / "asset-check" / "Cargo.toml"
