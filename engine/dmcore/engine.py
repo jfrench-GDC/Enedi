@@ -513,6 +513,7 @@ class Engine:
         # A successful change records what the actor can now reach, as edges.
         # A rejected action never gets here, so a refusal cannot grow the graph.
         # NPCs get public reveals / open features so their surroundings stay live.
+        # A failed write reloads the last committed campaign, including its history.
         from .graph import sync_perception, sync_quorum
         sync_quorum(self.campaign)
         for ent in self.campaign.entities.values():
@@ -520,7 +521,27 @@ class Engine:
                 sync_perception(self.campaign, ent.id)
         self._capture_roller()
         if self.persist and self.store is not None:
-            self.store.save(self.campaign)
+            try:
+                self.store.save(self.campaign)
+            except Exception:
+                self._restore_persisted_campaign()
+                raise
+
+    def _restore_persisted_campaign(self) -> None:
+        """Put the live campaign back to the last committed rows.
+
+        Callers keep the same campaign object. A campaign that has never been
+        stored stays as it is, and the original save error still propagates.
+        """
+        store = self.store
+        if store is None:
+            return
+        try:
+            saved = store.load_campaign(self.campaign.id)
+        except KeyError:
+            return
+        self.campaign.__dict__.clear()
+        self.campaign.__dict__.update(saved.__dict__)
 
     def _capture_roller(self) -> None:
         roller = self.roller

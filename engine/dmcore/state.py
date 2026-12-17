@@ -939,7 +939,12 @@ class StateStore:
             )
 
     def save(self, c: Campaign) -> None:
-        """Persist a campaign (idempotent). This is 'save' in save/resume."""
+        """Persist one campaign in a single transaction.
+
+        A failure rolls the write back, so the stored campaign and every other
+        campaign in this file stay as they were. History already committed
+        remains. This is 'save' in save/resume.
+        """
         self.create_campaign(c)
 
     def load_campaign_metadata(self, campaign_id: str) -> Campaign:
