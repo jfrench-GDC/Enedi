@@ -311,7 +311,9 @@ requirements:
   - Separate Rust compiler, evaluator, execution, projection and replay responsibilities.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_command_path.py::TestCommandPath::test_compile_evaluate_execute_project_and_replay_stay_separate
+  status: complete
 - id: '26'
   title: Reduce Python gameplay integration to a thin host adapter
   acceptance:
@@ -339,7 +341,9 @@ requirements:
   - Remove duplicated indexing, compilation, availability and status calculations.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_command_path.py::TestCommandPath::test_this_path_reads_the_rust_index_availability_and_status
+  status: complete
 - id: '30'
   title: Remove obsolete code, redundant adapters, disconnected controls and unused flags
   acceptance:

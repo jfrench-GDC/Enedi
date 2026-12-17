@@ -134,6 +134,56 @@ pub fn tick(session: &str) -> Result<String, String> {
     completed_tick(session).map(|body| body.to_string())
 }
 
+/// The guard and the cost, and nothing else. This does not run the procedure,
+/// project offers, or write a command log.
+pub fn evaluate(session: &str, procedure: &str, actor: &str) -> Result<String, String> {
+    let session: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+    let mut runner = Runner::from_session(session)?;
+    let frame = runner.open(procedure, &json!({}), actor, None)?;
+    let refused = frame.map.get("status").and_then(Value::as_str) == Some("refused");
+    let reason = frame
+        .map
+        .get("reason")
+        .cloned()
+        .filter(|reason| !reason.as_str().is_some_and(str::is_empty))
+        .unwrap_or(Value::Null);
+    Ok(json!({
+        "ok": !refused,
+        "reason": if refused { reason } else { Value::Null },
+    })
+    .to_string())
+}
+
+/// Re-run the commands the executor stored and compare each status.
+///
+/// The caller passes the session from before those commands and the log
+/// `apply_command` wrote. Replay does not take a separately assembled state.
+pub fn replay_logged(session: &str, log: &str) -> Result<String, String> {
+    let entries: Value = serde_json::from_str(log).map_err(|e| e.to_string())?;
+    let entries = entries
+        .as_object()
+        .ok_or_else(|| "command log is missing".to_string())?;
+    let mut divergences = Vec::new();
+    for (id, prior) in entries {
+        let request = prior
+            .get("request")
+            .ok_or_else(|| format!("logged command {id} has no request"))?;
+        let replayed: Value = serde_json::from_str(&apply_command(session, &request.to_string())?)
+            .map_err(|e| e.to_string())?;
+        if replayed.get("status") != prior.get("status") {
+            divergences.push(json!({
+                "id": id,
+                "note": "status diverged",
+            }));
+        }
+    }
+    Ok(json!({
+        "ok": divergences.is_empty(),
+        "divergences": divergences,
+    })
+    .to_string())
+}
+
 /// Campaign commands and their receipts. The host sends this, and every receipt carries it.
 pub const COMMAND_SCHEMA: i64 = 1;
 
@@ -264,6 +314,7 @@ fn remember_command(mut finished: Value, session: &Value, command: &Value) -> Va
         id,
         json!({
             "digest": command_digest(command),
+            "request": command.clone(),
             "command": finished.get("command").cloned().unwrap_or(Value::Null),
             "status": finished.get("status").cloned().unwrap_or(Value::Null),
             "receipt": finished.get("receipt").cloned().unwrap_or(json!({})),
@@ -367,7 +418,10 @@ fn unbound_numeric_input(session: &str, command: &Value) -> Result<(), String> {
         if slot.get("type").and_then(Value::as_str) != Some("number") {
             continue;
         }
-        if known_resource(&session, command, name) || known_profile_int(&session, command, name) {
+        if known_resource(&session, command, name)
+            || known_profile_int(&session, command, name)
+            || supplied_number(command, name)
+        {
             continue;
         }
         return Err(format!("Bind the input {name} in Studio"));
@@ -434,6 +488,14 @@ fn known_profile_int(session: &Value, command: &Value, name: &str) -> bool {
 
 fn profile_integer(value: &Value) -> bool {
     !value.is_boolean() && as_i64(Some(value)).is_some()
+}
+
+/// A number the command already carries. A missing numeric input is still unbound.
+fn supplied_number(command: &Value, name: &str) -> bool {
+    command
+        .get("inputs")
+        .and_then(|inputs| inputs.get(name))
+        .is_some_and(profile_integer)
 }
 
 fn play_body(session: &str, command: &Value) -> Result<Value, String> {

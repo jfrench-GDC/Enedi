@@ -21,7 +21,7 @@ from typing import Any
 from . import core_bridge
 from .contract import digest_of
 from .contract import _require_public
-from .procedures import ProcedureError, Runner, view
+from .procedures import ProcedureError, Runner, _checked, view
 
 def _ensure_executor(conn) -> None:
     """A save records its executor. Older files, and blank cells, stay on Python."""
@@ -1127,7 +1127,31 @@ class Host:
             runner.listeners = list(self.listeners)
             if isolated and command.get("force"):
                 runner.force = {key: list(value) for key, value in command["force"].items()}
+            if self.executor == core_bridge.RUST:
+                return self._rust_command(runner.to_dict(), {
+                    "type": "play",
+                    "procedure": procedure,
+                    "actor": actor,
+                    "inputs": inputs,
+                    "listeners": list(self.listeners),
+                    "id": command.get("command_id"),
+                })
             return core_bridge.start_runner(self.executor, runner, procedure, inputs, actor=actor)
+        if self.executor == core_bridge.RUST:
+            runner = Runner(
+                _checked(plan["document"], plan["document"].get("revision")),
+                seed=int(command.get("seed") or 1) if isolated else self._stream_seed(),
+                force=command.get("force") if isolated else None,
+                listeners=self.listeners,
+            )
+            return self._rust_command(runner.to_dict(), {
+                "type": "play",
+                "procedure": procedure,
+                "actor": actor,
+                "inputs": inputs,
+                "listeners": list(self.listeners),
+                "id": command.get("command_id"),
+            })
         return core_bridge.run(
             self.executor,
             plan["document"],
@@ -1187,12 +1211,28 @@ class Host:
         choice = {"reaction": "pass"} if kind == "pass" else command.get("choice")
         if choice is None:
             raise ProcedureError("an answer needs a choice")
+        if self.executor == core_bridge.RUST:
+            return self._rust_command(current["session"], {
+                "type": "answer",
+                "actor": command.get("seat"),
+                "choice": choice,
+                "id": command.get("command_id"),
+                "break_after_pay": bool(command.get("break_after_pay")),
+            })
         return core_bridge.resume(
             self.executor,
             {"session": current["session"]},
             choice,
             break_after_pay=bool(command.get("break_after_pay")),
         )
+
+    def _rust_command(self, session: dict, command: dict) -> dict:
+        """A rust-pinned host command is an `apply_command`."""
+        body = {"schema": core_bridge.COMMAND_SCHEMA}
+        body.update(command)
+        if not body.get("id"):
+            body.pop("id", None)
+        return core_bridge.apply_command(core_bridge.RUST, session, body)
 
 
 def _in_domain(external, raw: str) -> bool:

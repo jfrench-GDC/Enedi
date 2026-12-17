@@ -237,6 +237,20 @@ def fingerprint(snapshot: dict) -> dict:
     return _call(_core().fingerprint, json.dumps(snapshot, default=str))
 
 
+def evaluate(session: dict, procedure: str, actor: str = "table") -> dict:
+    """The guard and the cost. This does not play, project, or write a log."""
+    return _call(_core().evaluate, json.dumps(session, default=str), procedure, actor)
+
+
+def replay_logged(session: dict, log: dict) -> dict:
+    """Replay the commands the executor stored on this session."""
+    return _call(
+        _core().replay_logged,
+        json.dumps(session, default=str),
+        json.dumps(log, default=str),
+    )
+
+
 def replay_step(step: dict) -> dict:
     """Divergences for one replayed command."""
     return _call(_core().replay_step, json.dumps(step, default=str))

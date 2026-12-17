@@ -450,15 +450,14 @@ class TestCommandPath(unittest.TestCase):
         """Requirement 25. Compiler, evaluator, executor, projection, and replay are separate calls.
 
         Compiling the scenario does not play it. Evaluating the sealed guard
-        does not project offers. Executing on an isolated session does not
-        append the replay entry. Offers are read from the resulting state.
-        Replay judges a command log the executor did not write.
+        does not project offers or write a log. Executing writes the command
+        log. Offers are read from the resulting state. Replay reads that log
+        and does not take a state the test assembled.
         """
         from dmcore import core_bridge
 
         if not core_bridge.rust_available():
             self.skipTest("the Rust core is not installed")
-        import enedi_core
 
         rules = _rules()
         report = core_bridge.compile_authoring(rules)
@@ -467,66 +466,59 @@ class TestCommandPath(unittest.TestCase):
         self.assertIn("ada.procedure.glance", report["index"])
         self.assertNotIn("receipts", report)
         self.assertNotIn("status", report)
+        self.assertNotIn("command_log", report)
         self.assertIsInstance(report["plan"], dict)
 
-        guard = enedi_core.can_afford(2, 3, 0)
-        margin = enedi_core.margin(4, 5)
-        self.assertIs(guard, False)
-        self.assertEqual(margin, -1)
-        self.assertNotIsInstance(guard, dict)
-        self.assertNotIsInstance(margin, dict)
-
         doc = _live_document()
-        played = _play(_session(doc), "sealed")
+        session = _session(doc)
+        guard = core_bridge.evaluate(session, "sealed", "ada")
+        self.assertFalse(guard["ok"])
+        self.assertEqual(guard["reason"], "unavailable")
+        self.assertNotIn("command_log", guard)
+        self.assertNotIn("receipts", guard)
+        self.assertNotIn("actions", guard)
+        self.assertNotIn("status", guard)
+
+        played = core_bridge.apply_command(core_bridge.RUST, session, {
+            "schema": 1,
+            "id": "sealed-1",
+            "type": "play",
+            "procedure": "sealed",
+            "actor": "ada",
+            "inputs": {},
+        })
         self.assertEqual(played["status"], "refused")
-        self.assertNotIn("command_log", played)
         self.assertNotIn("divergences", played)
         self.assertNotIn("actions", played)
         self.assertEqual(_cell(played, "ada", "oil"), 2)
+        self.assertIn("sealed-1", played["command_log"])
+        self.assertEqual(played["command_log"]["sealed-1"]["status"], "refused")
 
         projected = _blocked_map(doc, played["values"])
         self.assertEqual(projected["sealed"], "Requirement not met")
         self.assertEqual(projected["note"], "")
         self.assertNotIn("status", projected)
 
-        recorded = {
-            "oil": _cell(played, "ada", "oil"),
-            "spark": _cell(played, "ada", "spark"),
-            "tide": _cell(played, "track", "tide"),
-        }
-        step = core_bridge.replay_step({
-            "seq": 1,
-            "spec": {"type": "play", "procedure": "sealed"},
-            "expect_ok": False,
-            "error": "refused",
-            "seated": True,
-            "recorded": recorded,
-            "actual": dict(recorded),
-        })
-        self.assertEqual(step["divergences"], [])
-        close = core_bridge.replay_close({
-            "divergences": step["divergences"],
-            "final_location": "hall",
-            "expected_location": "hall",
-            "seated": True,
-            "actual": recorded,
-            "recorded": recorded,
-            "status": played["status"],
-        })
+        close = core_bridge.replay_logged(session, played["command_log"])
         self.assertTrue(close["ok"], close)
-        self.assertIsNone(close["reason"])
+        self.assertEqual(close["divergences"], [])
 
     def test_this_path_reads_the_rust_index_availability_and_status(self):
         """Requirement 29. This command path reads Rust for the index, the offer, and the status.
 
         The seated answer is not filtered by the Python reaction check. A
         second Python availability or status calculation is not on this path.
+        A rust-pinned host command is ``apply_command``.
         """
         from dmcore import core_bridge
 
         if not core_bridge.rust_available():
             self.skipTest("the Rust core is not installed")
         rules = _rules()
+
+        def _python_availability(*_args, **_kwargs):
+            raise AssertionError("Python recomputed availability for this path")
+
         with core_bridge.python_gameplay_disabled():
             report = core_bridge.compile_authoring(rules)
             self.assertIn("/rules/procedures", report["index"]["ada.procedure.search"])
@@ -539,13 +531,11 @@ class TestCommandPath(unittest.TestCase):
             self.assertEqual(projected["sealed"], "Requirement not met")
             self.assertEqual(projected["note"], "")
 
-            def _python_availability(*_args, **_kwargs):
-                raise AssertionError("Python recomputed availability for this path")
-
             with patch("dmcore.procedure_play._blocked", _python_availability), patch(
                 "dmcore.procedure_play._reaction_choice", _python_availability,
             ):
                 self._play_the_window_through_the_seat(doc)
+            self._host_command_is_apply_command()
 
     def _play_the_window_through_the_seat(self, doc):
         from dmcore import systems
@@ -597,3 +587,31 @@ class TestCommandPath(unittest.TestCase):
                 self.assertEqual(engine.campaign.procedure_state["pending"]["actor"], "ada")
             finally:
                 store.close()
+
+    def _host_command_is_apply_command(self):
+        from dmcore.contract import publish
+        from dmcore.examples import restore_document
+        from dmcore.runtime import Archive, Host
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        host = Host(
+            Archive(str(Path(directory.name) / "host.sqlite")),
+            publish(restore_document(), ruleset_id="tidal"),
+            campaign_id="listening",
+        )
+
+        def _runner(*_args, **_kwargs):
+            raise AssertionError("the host started through the procedure runner")
+
+        with patch("dmcore.core_bridge.start_runner", _runner), patch(
+            "dmcore.core_bridge.run", _runner,
+        ):
+            opened = host.command({
+                "command_id": "open",
+                "kind": "start",
+                "procedure": "restore",
+                "seat": "mara",
+                "inputs": {"attention": 2, "noise": 6, "symbols": 1, "tokens": 0},
+            })
+        self.assertEqual(opened["status"], "waiting_choice")

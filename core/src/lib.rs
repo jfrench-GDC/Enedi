@@ -162,6 +162,14 @@ mod python {
         executor::apply_command(session, command).map_err(PyValueError::new_err)
     }
     #[pyfunction]
+    fn evaluate(session: &str, procedure: &str, actor: &str) -> PyResult<String> {
+        executor::evaluate(session, procedure, actor).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn replay_logged(session: &str, log: &str) -> PyResult<String> {
+        executor::replay_logged(session, log).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
     fn complete_command(body: &str, command: &str) -> PyResult<String> {
         executor::complete_command(body, command).map_err(PyValueError::new_err)
     }
@@ -202,6 +210,8 @@ mod python {
         m.add_function(wrap_pyfunction!(resume, m)?)?;
         m.add_function(wrap_pyfunction!(tick, m)?)?;
         m.add_function(wrap_pyfunction!(apply_command, m)?)?;
+        m.add_function(wrap_pyfunction!(evaluate, m)?)?;
+        m.add_function(wrap_pyfunction!(replay_logged, m)?)?;
         m.add_function(wrap_pyfunction!(complete_command, m)?)?;
         m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
         m.add_function(wrap_pyfunction!(compare_state, m)?)?;
