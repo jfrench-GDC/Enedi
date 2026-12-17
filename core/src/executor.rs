@@ -299,12 +299,104 @@ fn end_turn_body(session: &str) -> Result<Value, String> {
     completed_tick(session)
 }
 
+/// A numeric input that is neither a resource nor an integer in the profile.
+/// Refusing it here is before `start`, so the procedure cannot pay or apply a condition.
+fn unbound_numeric_input(session: &str, command: &Value) -> Result<(), String> {
+    let session: Value = serde_json::from_str(session).map_err(|err| err.to_string())?;
+    let procedure = command
+        .get("procedure")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let Some(row) = procedure_definition(&session, command, procedure) else {
+        return Ok(());
+    };
+    let Some(slots) = row.get("inputs").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    for slot in slots {
+        let name = slot.get("name").and_then(Value::as_str).unwrap_or("");
+        if name.is_empty() || name == "actor" {
+            continue;
+        }
+        if slot.get("type").and_then(Value::as_str) != Some("number") {
+            continue;
+        }
+        if known_resource(&session, command, name) || known_profile_int(&session, command, name) {
+            continue;
+        }
+        return Err(format!("Bind the input {name} in Studio"));
+    }
+    Ok(())
+}
+
+fn procedure_definition<'a>(session: &'a Value, command: &'a Value, id: &str) -> Option<&'a Value> {
+    let from_document = session
+        .get("document")
+        .and_then(|doc| doc.get("procedures"))
+        .and_then(Value::as_array)
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+        });
+    from_document.or_else(|| {
+        command
+            .get("view")
+            .and_then(|view| view.get("procedures"))
+            .and_then(Value::as_array)
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+            })
+    })
+}
+
+fn known_resource(session: &Value, command: &Value, name: &str) -> bool {
+    let in_document = session
+        .get("document")
+        .and_then(|doc| doc.get("resources"))
+        .and_then(Value::as_array)
+        .is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row.get("id").and_then(Value::as_str) == Some(name))
+        });
+    let in_view = command
+        .get("view")
+        .and_then(|view| view.get("resources"))
+        .and_then(|rows| rows.get(name))
+        .is_some();
+    in_document || in_view
+}
+
+fn known_profile_int(session: &Value, command: &Value, name: &str) -> bool {
+    let in_document = session
+        .get("document")
+        .and_then(|doc| doc.get("values"))
+        .and_then(Value::as_array)
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row.get("id").and_then(Value::as_str) == Some(name))
+        })
+        .and_then(|row| row.get("initial"))
+        .is_some_and(profile_integer);
+    let in_view = command
+        .get("view")
+        .and_then(|view| view.get("profile"))
+        .and_then(|profile| profile.get(name))
+        .is_some_and(profile_integer);
+    in_document || in_view
+}
+
+fn profile_integer(value: &Value) -> bool {
+    !value.is_boolean() && as_i64(Some(value)).is_some()
+}
+
 fn play_body(session: &str, command: &Value) -> Result<Value, String> {
     let procedure = command
         .get("procedure")
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
         .ok_or_else(|| "a play command needs a procedure".to_string())?;
+    unbound_numeric_input(session, command)?;
     if let Some(view) = command.get("view").filter(|view| view.is_object()) {
         let reason = crate::offers::action_blocked(view, procedure)?;
         if !reason.is_empty() {

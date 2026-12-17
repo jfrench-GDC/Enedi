@@ -185,7 +185,10 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
         return Ok("Actor unavailable".into());
     }
-    if check_path(view, row, &[], &json!({})).is_err() {
+    if let Err(reason) = check_path(view, row, &[], &json!({})) {
+        if reason.starts_with("Bind the input ") {
+            return Ok(reason);
+        }
         return Ok("Check the action bindings in Studio".into());
     }
     let steps = row

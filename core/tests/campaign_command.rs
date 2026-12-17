@@ -314,3 +314,69 @@ fn play_asks_rust_whether_the_seat_can_afford_the_action() {
     let body: serde_json::Value = serde_json::from_str(&played).unwrap();
     assert_eq!(body["status"], "completed");
 }
+
+#[test]
+fn an_unbound_numeric_input_is_refused_before_the_procedure_spends() {
+    let view = json!({
+        "actor": "pc",
+        "kind": "pc",
+        "present": true,
+        "alive": true,
+        "ended": false,
+        "procedures": [{
+            "id": "mark",
+            "label": "Mark",
+            "player_action": true,
+            "inputs": [{"name": "stake", "type": "number"}],
+            "cost": [{"resource": "light", "amount": 1}],
+            "steps": [{"op": "set", "name": "note", "type": "boolean", "value": {"lit": true}}]
+        }],
+        "resources": {"light": {"id": "light", "label": "Light", "min": 0, "max": 2}},
+        "values": {"[\"pc\", \"light\"]": 1},
+        "tracks": {},
+        "zones": {},
+        "profile": {},
+        "known_facts": [],
+        "scenario_facts": [],
+        "done_procs": []
+    });
+    let offered = enedi_core::offers::offers(&view.to_string()).expect("offers");
+    let offered: serde_json::Value = serde_json::from_str(&offered).unwrap();
+    let blocked = offered["actions"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == "mark"))
+        .and_then(|row| row["blocked"].as_str())
+        .unwrap_or("");
+    assert_eq!(blocked, "Bind the input stake in Studio");
+    let refused = submit(
+        &session(json!({
+            "document": {
+                "procedures": [{
+                    "id": "mark",
+                    "label": "Mark",
+                    "player_action": true,
+                    "inputs": [{"name": "stake", "type": "number"}],
+                    "cost": [{"resource": "light", "amount": 1}],
+                    "steps": [{"op": "set", "name": "note", "type": "boolean", "value": {"lit": true}}]
+                }],
+                "resources": [{
+                    "id": "light", "label": "Light", "initial": 1, "max": 2, "owner": "personal"
+                }]
+            },
+            "values": {"[\"pc\", \"light\"]": 1}
+        })),
+        &json!({
+            "type": "play",
+            "procedure": "mark",
+            "actor": "pc",
+            "inputs": {"actor": "pc"},
+            "view": view
+        })
+        .to_string(),
+    )
+    .expect_err("unbound");
+    assert!(
+        refused.contains("Bind the input stake in Studio"),
+        "{refused}"
+    );
+}
