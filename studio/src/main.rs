@@ -2509,8 +2509,8 @@ mod tests {
         settle(&mut rt);
         click(&mut rt, "designer-view-availability");
         assert!(
-            rt.find("designer-compiler-error").is_some(),
-            "a prose cost is a compiler field error"
+            rt.find("designer-compiler-INVALID").is_some(),
+            "an invalid procedure is a compiler field error"
         );
         assert!(
             rt.find("designer-open-search").is_none(),
