@@ -442,6 +442,7 @@ class SeatedCampaignTests(_Files, unittest.TestCase):
         self.assertFalse(saved.procedure_state.get("done_procs"))
 
     def test_an_unknown_executor_is_rejected_and_its_pin_stays(self):
+        """03. An unknown executor is refused and the saved pin stays."""
         engine, store = self._engine({"executor": "rust-9", "done_procs": ["mark"]})
         with self.assertRaises(EngineError) as caught:
             procedure_play.perform(engine, "pc", "mark")

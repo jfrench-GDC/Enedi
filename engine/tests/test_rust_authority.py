@@ -199,6 +199,7 @@ class RustAuthority(unittest.TestCase):
         self.engine = Engine(campaign, store=self.store, roller=Roller(seed=7))
 
     def test_a_new_seat_is_pinned_before_its_first_projection(self):
+        """R4. The executor is stored before the first seat projection."""
         self.assertEqual(self.engine.campaign.procedure_state, {})
         with patch.object(core_bridge, "offers", wraps=core_bridge.offers) as offers:
             view = panel(self.engine, self.engine.campaign.entities["pc"])
@@ -348,6 +349,7 @@ class RustAuthority(unittest.TestCase):
             self.assertTrue(replay_playthrough(self.store, engine.campaign.id)["ok"])
 
     def test_a_refused_command_keeps_its_id_when_the_table_changes(self):
+        """R2. The same id returns the stored refusal after the campaign changes."""
         engine = self._open(_light_book(), "refused")
         with core_bridge.python_gameplay_disabled():
             with self.assertRaises(EngineError) as refused:
