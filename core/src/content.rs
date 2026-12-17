@@ -16,6 +16,7 @@
 //! feature or person without the name the file already gives is refused, and
 //! nothing is imported. It does not fill a title, a ruleset, a kit row, or a
 //! character. A fact keeps the text and the people the file already names.
+//! An objective keeps the name the file already gives.
 //! PDF extraction and pack conversion stay outside this reader: they would
 //! write a scenario the file did not already contain.
 
@@ -688,7 +689,9 @@ const SCENARIO_FIELDS: &[&str] = &[
     "locations",
     "npcs",
     "facts",
+    "objectives",
 ];
+const OBJECTIVE_FIELDS: &[&str] = &["name", "description", "requires_fact"];
 const FACT_FIELDS: &[&str] = &["id", "text", "kind", "known_by"];
 const FACT_KINDS: &[&str] = &["world", "gm_secret"];
 const PERSON_FIELDS: &[&str] = &[
@@ -792,6 +795,18 @@ struct SavedScenario {
     npcs: Vec<ScenarioPerson>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     facts: Vec<ScenarioFact>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    objectives: Vec<ScenarioObjective>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct ScenarioObjective {
+    name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    requires_fact: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -947,7 +962,10 @@ fn scenario_shape(value: &mut Value) -> Option<Diagnostic> {
     if let Some(problem) = person_list(object) {
         return Some(problem);
     }
-    fact_list(object)
+    if let Some(problem) = fact_list(object) {
+        return Some(problem);
+    }
+    objective_list(object)
 }
 
 fn place_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
@@ -1366,6 +1384,60 @@ fn fact_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
     None
 }
 
+fn objective_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
+    drop_if_null(object, "objectives");
+    let objectives = object.get_mut("objectives")?;
+    let Some(rows) = objectives.as_array_mut() else {
+        return Some(diagnostic(
+            "/objectives",
+            "INVALID_OBJECTIVE",
+            "objectives must be a list. This file was not imported.",
+        ));
+    };
+    let mut seen = BTreeSet::new();
+    for (index, row) in rows.iter_mut().enumerate() {
+        let path = format!("/objectives/{index}");
+        let Some(aim) = row.as_object_mut() else {
+            return Some(diagnostic(
+                &path,
+                "INVALID_OBJECTIVE",
+                "each objective needs the name this file already gives. This file was not imported.",
+            ));
+        };
+        if let Some(problem) = unsupported_key(aim, OBJECTIVE_FIELDS, &path) {
+            return Some(problem);
+        }
+        for key in ["name", "description", "requires_fact"] {
+            trim_string(aim, key);
+            drop_if_null(aim, key);
+        }
+        if let Some(problem) = required_text(
+            aim,
+            "name",
+            "each objective needs the name this file already gives. This file was not imported.",
+        ) {
+            return Some(at_path(&path, problem));
+        }
+        for key in ["description", "requires_fact"] {
+            if let Some(problem) = optional_text(aim, key, &path) {
+                return Some(problem);
+            }
+            drop_if_blank(aim, key);
+        }
+        let name = aim.get("name").and_then(Value::as_str).unwrap_or("");
+        if !seen.insert(name.to_string()) {
+            return Some(diagnostic(
+                &format!("{path}/name"),
+                "DUPLICATE_OBJECTIVE",
+                format!(
+                    "duplicate objective name \"{name}\". Keep the name this document already uses. This file was not imported."
+                ),
+            ));
+        }
+    }
+    None
+}
+
 fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
     let mut problems = Vec::new();
     let ids: BTreeSet<&str> = document
@@ -1423,6 +1495,7 @@ fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
         .iter()
         .map(|person| person.id.as_str())
         .collect();
+    let fact_ids: BTreeSet<&str> = document.facts.iter().map(|fact| fact.id.as_str()).collect();
     for (index, fact) in document.facts.iter().enumerate() {
         for (who, name) in fact.known_by.iter().enumerate() {
             if !people.contains(name.as_str()) {
@@ -1434,6 +1507,18 @@ fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
                     ),
                 ));
             }
+        }
+    }
+    for (index, aim) in document.objectives.iter().enumerate() {
+        if !aim.requires_fact.is_empty() && !fact_ids.contains(aim.requires_fact.as_str()) {
+            problems.push(diagnostic(
+                &format!("/objectives/{index}/requires_fact"),
+                "UNKNOWN_REFERENCE",
+                format!(
+                    "requires_fact \"{}\" is not a fact in this file. Point it at one this document already names. This file was not imported.",
+                    aim.requires_fact
+                ),
+            ));
         }
     }
     if !problems.is_empty() {
@@ -2349,5 +2434,87 @@ mod tests {
             "DUPLICATE_FACT"
         );
         assert_eq!(refused_duplicate["diagnostics"][0]["path"], "/facts/1/id");
+    }
+
+    fn with_aims(mut source: Value) -> Value {
+        source["objectives"] = json!([
+            {
+                "name": "Learn why the fires died",
+                "description": "Discover the cause of the cold.",
+                "requires_fact": "cold-began"
+            },
+            {"name": "Reach the Hollow"}
+        ]);
+        source
+    }
+
+    #[test]
+    fn scenario_objectives_round_trip_the_name_the_file_gave() {
+        let imported = parsed(&import_scenario(
+            &with_aims(with_cold(with_maren(corridor()))).to_string(),
+        ));
+        assert_eq!(imported["ok"], true, "{imported}");
+        let document = &imported["document"];
+        assert_eq!(document["objectives"].as_array().unwrap().len(), 2);
+        let learn = &document["objectives"][0];
+        assert_eq!(learn["name"], "Learn why the fires died");
+        assert_eq!(learn["description"], "Discover the cause of the cold.");
+        assert_eq!(learn["requires_fact"], "cold-began");
+        let reach = &document["objectives"][1];
+        assert_eq!(reach["name"], "Reach the Hollow");
+        assert!(reach.get("description").is_none());
+        assert!(reach.get("requires_fact").is_none());
+        assert_eq!(
+            document["facts"][0]["text"],
+            "The cold began three nights ago."
+        );
+        assert!(document.get("party").is_none());
+
+        let exported = parsed(&export_scenario(&document.to_string(), "json"));
+        assert_eq!(
+            parsed(&import_scenario(exported["body"].as_str().unwrap()))["document"],
+            *document
+        );
+        let compiled = parsed(&crate::compile_json(&document.to_string()).unwrap());
+        assert_eq!(compiled["plan"], Value::Null);
+    }
+
+    #[test]
+    fn an_objective_without_a_name_or_an_unknown_fact_is_not_imported() {
+        let mut missing_name = with_aims(with_cold(with_maren(corridor())));
+        missing_name["objectives"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("name");
+        let refused_name = parsed(&import_scenario(&missing_name.to_string()));
+        assert_eq!(refused_name["ok"], json!(false));
+        assert!(refused_name.get("document").is_none());
+        assert_eq!(refused_name["diagnostics"][0]["path"], "/objectives/0/name");
+        assert_eq!(refused_name["diagnostics"][0]["code"], "MISSING_FIELD");
+
+        let mut unknown_fact = with_aims(with_cold(with_maren(corridor())));
+        unknown_fact["objectives"][0]["requires_fact"] = json!("missing-fact");
+        let refused_fact = parsed(&import_scenario(&unknown_fact.to_string()));
+        assert_eq!(refused_fact["ok"], json!(false));
+        assert!(refused_fact.get("document").is_none());
+        assert_eq!(refused_fact["diagnostics"][0]["code"], "UNKNOWN_REFERENCE");
+        assert_eq!(
+            refused_fact["diagnostics"][0]["path"],
+            "/objectives/0/requires_fact"
+        );
+
+        let mut duplicate = with_aims(with_cold(with_maren(corridor())));
+        duplicate["objectives"][1]["name"] = json!("Learn why the fires died");
+        let refused_duplicate = parsed(&import_scenario(&duplicate.to_string()));
+        assert_eq!(refused_duplicate["ok"], json!(false));
+        assert!(refused_duplicate.get("document").is_none());
+        assert_eq!(
+            refused_duplicate["diagnostics"][0]["code"],
+            "DUPLICATE_OBJECTIVE"
+        );
+        assert_eq!(
+            refused_duplicate["diagnostics"][0]["path"],
+            "/objectives/1/name"
+        );
     }
 }

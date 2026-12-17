@@ -635,3 +635,65 @@ def test_a_fact_without_its_text_or_an_unknown_person_is_not_imported():
     assert "document" not in refused_duplicate
     assert refused_duplicate["diagnostics"][0]["code"] == "DUPLICATE_FACT"
     assert refused_duplicate["diagnostics"][0]["path"] == "/facts/1/id"
+
+
+def with_aims(source):
+    document = json.loads(json.dumps(source))
+    document["objectives"] = [
+        {
+            "name": "Learn why the fires died",
+            "description": "Discover the cause of the cold.",
+            "requires_fact": "cold-began",
+        },
+        {"name": "Reach the Hollow"},
+    ]
+    return document
+
+
+def test_scenario_objectives_round_trip_the_name_the_file_gave():
+    imported = scenario_report(json.dumps(with_aims(with_cold(with_maren(corridor())))))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    assert len(document["objectives"]) == 2
+    learn = document["objectives"][0]
+    assert learn["name"] == "Learn why the fires died"
+    assert learn["description"] == "Discover the cause of the cold."
+    assert learn["requires_fact"] == "cold-began"
+    reach = document["objectives"][1]
+    assert reach["name"] == "Reach the Hollow"
+    assert "description" not in reach
+    assert "requires_fact" not in reach
+    assert document["facts"][0]["text"] == "The cold began three nights ago."
+    assert "party" not in document
+
+    exported = json.loads(enedi_core.export_scenario(json.dumps(document), "json"))
+    assert exported["ok"] is True, exported
+    assert scenario_report(exported["body"])["document"] == document
+    compiled = compile_authoring(document)
+    assert compiled["plan"] is None
+
+
+def test_an_objective_without_a_name_or_an_unknown_fact_is_not_imported():
+    missing_name = with_aims(with_cold(with_maren(corridor())))
+    del missing_name["objectives"][0]["name"]
+    refused_name = scenario_report(json.dumps(missing_name))
+    assert refused_name["ok"] is False
+    assert "document" not in refused_name
+    assert refused_name["diagnostics"][0]["path"] == "/objectives/0/name"
+    assert refused_name["diagnostics"][0]["code"] == "MISSING_FIELD"
+
+    unknown_fact = with_aims(with_cold(with_maren(corridor())))
+    unknown_fact["objectives"][0]["requires_fact"] = "missing-fact"
+    refused_fact = scenario_report(json.dumps(unknown_fact))
+    assert refused_fact["ok"] is False
+    assert "document" not in refused_fact
+    assert refused_fact["diagnostics"][0]["code"] == "UNKNOWN_REFERENCE"
+    assert refused_fact["diagnostics"][0]["path"] == "/objectives/0/requires_fact"
+
+    duplicate = with_aims(with_cold(with_maren(corridor())))
+    duplicate["objectives"][1]["name"] = "Learn why the fires died"
+    refused_duplicate = scenario_report(json.dumps(duplicate))
+    assert refused_duplicate["ok"] is False
+    assert "document" not in refused_duplicate
+    assert refused_duplicate["diagnostics"][0]["code"] == "DUPLICATE_OBJECTIVE"
+    assert refused_duplicate["diagnostics"][0]["path"] == "/objectives/1/name"
