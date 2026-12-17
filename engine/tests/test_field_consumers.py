@@ -293,5 +293,7 @@ class FieldConsumerTests(unittest.TestCase):
         self.assertEqual(check(root), [])
         requirements, _, _ = load(root)
         item = next(row for row in requirements["requirements"] if row["id"] == "P1A-12")
-        self.assertNotEqual(item["status"], "complete")
+        evidence = " ".join(str(value) for value in (item.get("evidence") or {}).values())
+        self.assertNotIn("test_field_consumers.py", evidence)
+        self.assertNotIn("README.md", evidence)
         self.assertIn("behavioural_test", item["required_evidence"])

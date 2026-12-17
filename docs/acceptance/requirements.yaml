@@ -16,16 +16,17 @@ requirements:
   - negative_control
   - persistence_test
   evidence:
-    behavioural_test: engine/tests/test_executable_fields.py::TestExecutableFields::test_the_inventory_is_closed_and_each_edit_changes_play
-    negative_control: engine/tests/test_executable_fields.py::TestExecutableFields::test_an_unrelated_consumer_is_unchanged_and_advice_stays_presentation
-    persistence_test: engine/tests/test_executable_fields.py::TestExecutableFields::test_an_executable_edit_survives_save_and_reload
-  status: partial
-  notes: 'The inventory test changes difficulty, an item cost, a condition, a reaction allowance, a card
-    effect, visibility, a clock threshold, and a shared engine value. The negative control keeps an unrelated
-    glance, and advice stays presentation. The persistence test saves and reloads a difficulty edit. Still
-    uncovered as play-level consumers: owners, fields, facts, tracks, resources, dice, zones, decks, object
-    types, templates, places, connections, climates, clocks, tables, procedures, actions, seats, book entries,
-    and book links. A digest, an index, or test_field_consumers.py is not this evidence.
+    behavioural_test: engine/tests/test_executable_play.py::TestExecutablePlay::test_each_authored_field_changes_play
+    negative_control: engine/tests/test_executable_play.py::TestExecutablePlay::test_an_unrelated_play_stays_when_a_field_changes
+    persistence_test: engine/tests/test_executable_play.py::TestExecutablePlay::test_an_authored_field_survives_save_and_reopen
+  status: complete
+  notes: 'Owners, fields, facts, tracks, resources, dice, zones, decks, object types, templates, places,
+    connections, climates, clocks, tables, procedures, actions, seats, book entries, and book links each
+    change a later play. A refusal leaves the opening balances. An unrelated glance stays put, another seat
+    keeps its spare, and advice stays presentation. Save and reopen keep the same result. The earlier inventory
+    still changes difficulty, an item cost, a condition, a reaction allowance, a card effect, visibility, a
+    clock threshold, and a shared engine value. A digest, an index, or test_field_consumers.py is not this
+    evidence.
 
     '
 - id: P1A-09

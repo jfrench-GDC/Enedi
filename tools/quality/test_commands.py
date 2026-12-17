@@ -90,8 +90,10 @@ class VerificationCommands(unittest.TestCase):
             code = execute("review", report_dir=Path(tmp))
             payload = json.loads((Path(tmp) / "review.json").read_text())
         self.assertEqual(code, 1)
-        self.assertIn("P1A-12", payload["results"][0]["detail"])
-        self.assertIn("requirements are not complete", payload["results"][0]["detail"])
+        detail = payload["results"][0]["detail"]
+        self.assertIn("01\tpartial\t", detail)
+        self.assertNotIn("P1A-12\t", detail)
+        self.assertIn("requirements are not complete", detail)
 
 
 if __name__ == "__main__":

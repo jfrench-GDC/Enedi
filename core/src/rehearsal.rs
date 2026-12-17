@@ -293,13 +293,115 @@ impl<'a> Trial<'a> {
             Guard::Compare { op, left, right } => {
                 self.holds(*op, self.amount(left)?, self.amount(right)?)
             }
-            Guard::Fact { fact } => self.state.facts.contains(fact),
+            Guard::Fact { fact } => self.fact_known(fact)?,
             Guard::After { procedure } => self.state.done.contains(procedure),
         };
         if ok {
             Ok(())
         } else {
             Err("Requirement not met".into())
+        }
+    }
+    /// A character or an object keeps its own facts. Another seat that has heard
+    /// the name still cannot use them. A party, a place, or the table can.
+    fn fact_known(&self, fact: &str) -> Result<bool> {
+        if !self.state.facts.contains(fact) {
+            return Ok(false);
+        }
+        let row = find!(self.r.facts, "fact", fact);
+        let scope = self
+            .r
+            .owners
+            .iter()
+            .find(|owner| owner.id == row.owner)
+            .map(|owner| owner.scope);
+        Ok(match scope {
+            Some(crate::model::Scope::Character) | Some(crate::model::Scope::Object) => {
+                row.owner == self.actor
+            }
+            _ => true,
+        })
+    }
+    /// Chapter `play` is the player seat. Chapter `gm` is the GM seat.
+    /// A procedure with no book link is left as it was.
+    fn read_book(&mut self, id: &str) -> Result<()> {
+        let Some(link) = self.r.book_links.iter().find(|link| link.procedure == id) else {
+            return Ok(());
+        };
+        let entry = self
+            .r
+            .book_entries
+            .iter()
+            .find(|entry| entry.chapter == link.chapter && entry.id == link.entry)
+            .ok_or("Missing book entry")?;
+        let seat = find!(self.r.seats, "seat", &self.seat);
+        let chapter_ok = match seat.role {
+            Access::Player => entry.chapter == "play",
+            Access::Gm => entry.chapter == "gm",
+            Access::Helper => false,
+        };
+        if !chapter_ok {
+            return Err("The book keeps this action for another seat".into());
+        }
+        self.events
+            .push(json!({"book": format!("{}.{}", entry.chapter, entry.id)}));
+        Ok(())
+    }
+    fn authored_field(amount: &Amount) -> Option<&str> {
+        let Amount::Read(key) = amount else {
+            return None;
+        };
+        (key.split('.').nth(1) == Some("field")).then_some(key.as_str())
+    }
+    /// An ability reads a field only when the template's object type carries it.
+    fn object_fields(&self, template_key: &str, ability: &Ability) -> Result<()> {
+        let template = find!(self.r.templates, "template", template_key);
+        let kind = find!(self.r.object_types, "type", &template.object_type);
+        let mut fields = Vec::new();
+        for cost in &ability.costs {
+            if let Some(field) = Self::authored_field(&cost.amount) {
+                fields.push(field);
+            }
+        }
+        for effect in &ability.effects {
+            if let Effect::Adjust { delta, .. } = effect {
+                if let Some(field) = Self::authored_field(delta) {
+                    fields.push(field);
+                }
+            }
+        }
+        for field in fields {
+            if !kind.fields.iter().any(|id| id == field) {
+                return Err("The object type does not carry that field".into());
+            }
+        }
+        Ok(())
+    }
+    /// Invoking a template uses a card from a deck. The zone decides who may.
+    fn hold_card(&self, template_key: &str) -> Result<()> {
+        let mut found = false;
+        for deck in &self.r.decks {
+            if !deck.cards.iter().any(|card| card == template_key) {
+                continue;
+            }
+            found = true;
+            let zone = find!(self.r.zones, "zone", &deck.zone);
+            let allowed = match zone.visibility {
+                Visibility::Public => true,
+                Visibility::Owner => zone.owner == self.actor,
+                Visibility::Gm => self.r.seats.iter().any(|seat| {
+                    format!("{}.seat.{}", seat.owner, seat.id) == self.seat
+                        && seat.role == Access::Gm
+                }),
+            };
+            if allowed && zone.capacity > 0 {
+                return Ok(());
+            }
+        }
+        if found {
+            Err("The card is not in a zone this seat can use".into())
+        } else {
+            Err("The card is not in a deck".into())
         }
     }
     /// The seat that may release a held procedure. Adjudicated actions belong to the GM.
@@ -373,6 +475,7 @@ impl<'a> Trial<'a> {
                     continue;
                 }
                 Task::Open(id) => {
+                    self.read_book(id)?;
                     let level = find!(r.procedures, "procedure", id).automation_level;
                     if level != Automation::Automated {
                         let prompt = match level {
@@ -539,6 +642,8 @@ impl<'a> Trial<'a> {
                         .find(|a| a.id == name)
                         .ok_or("Missing ability")?;
                     self.events.push(json!({"ability":ability}));
+                    self.hold_card(key)?;
+                    self.object_fields(key, a)?;
                     self.pay(&a.costs)?;
                     self.effects(&a.effects, depth);
                 }
@@ -603,7 +708,23 @@ impl<'a> Trial<'a> {
                 if a.seat != seat {
                     return Err("Wrong seat".into());
                 }
-                self.actor = find!(self.r.seats, "seat", &seat).owner.clone();
+                let owner_id = find!(self.r.seats, "seat", &seat).owner.clone();
+                let scope = self
+                    .r
+                    .owners
+                    .iter()
+                    .find(|owner| owner.id == owner_id)
+                    .map(|owner| owner.scope)
+                    .ok_or_else(|| "Unknown actor".to_string())?;
+                // A character, a party, or the table can take the seat's action.
+                // A place or an object cannot.
+                if matches!(
+                    scope,
+                    crate::model::Scope::Object | crate::model::Scope::Location
+                ) {
+                    return Err("A place or an object does not take a seat's action".into());
+                }
+                self.actor = owner_id;
                 self.seat = seat.clone();
                 self.positions = positions.into();
                 self.procedure(&a.procedure, 0)?;

@@ -64,7 +64,7 @@ The agent gate is `python tools/agent_ci.py` from the repository root. `--all` i
 - Golden tapes: `python engine/tools/record_procedure_tapes.py --check` and `--executor rust`
 - Engine and Studio tests: see `core/README.md` and `.github/workflows/`
 - Native screenshots: ignored `shoot_*` tests in `studio/src/main.rs` (see `design/baselines/README.md`)
-- Acceptance register: `python -m tools.quality.acceptance`. It compares locks with `origin/main` and runs evidence for requirements marked complete. P1A-12 stays partial until behaviour, a negative control, and save/reload exist.
+- Acceptance register: `python -m tools.quality.acceptance`. It compares locks with `origin/main` and runs evidence for requirements marked complete. P1A-12 is complete only when every executable field changes play, an unrelated consumer stays put, and save/reload keeps the result.
 - Contrast: `python -m tools.quality.contrast`
 - Screenshot diff: `python -m tools.quality.visual_diff before.png after.png`
 - Browser journeys and axe: `e2e/`. The Quality workflow runs them.

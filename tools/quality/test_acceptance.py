@@ -13,12 +13,16 @@ from tools.quality.evidence import run_evidence
 
 
 class AcceptanceRegister(unittest.TestCase):
-    def test_the_committed_register_holds_and_p1a_12_is_not_complete(self):
+    def test_the_committed_register_holds_and_a_digest_does_not_close_p1a_12(self):
         self.assertEqual(check(), [])
         requirements, _, _ = load()
         item = next(row for row in requirements["requirements"] if row["id"] == "P1A-12")
-        self.assertEqual(item["status"], "partial")
         self.assertIn("Mutating the field changes observable behaviour", item["acceptance"])
+        evidence = " ".join(str(value) for value in (item.get("evidence") or {}).values())
+        self.assertNotIn("test_field_consumers.py", evidence)
+        self.assertNotIn("README.md", evidence)
+        if item["status"] == "complete":
+            self.assertIn("test_executable_play.py", evidence)
 
     def test_complete_without_evidence_is_rejected(self):
         requirements, locks, approvals = load()

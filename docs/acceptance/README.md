@@ -16,7 +16,7 @@ The checker compares the worktree with the trusted base: `origin/main`, or the p
 
 That approval file is not an independent review. `.github/CODEOWNERS` asks the product owner to review these paths. Branch protection on `main` is not enabled, so GitHub does not require that review yet. The settings are in `docs/quality/tools.md`.
 
-P1A-12 stays `partial`. A compiler digest, an index, or `README.md` does not close it. The rest of the roadmap is registered from `docs/plan.md`. A ticked checkbox stays `partial` until a test file names that id.
+P1A-12 is complete when every executable field changes play, an unrelated consumer stays put, and save/reload keeps the result. A compiler digest, an index, or `README.md` does not close it. The rest of the roadmap is registered from `docs/plan.md`. A ticked checkbox stays `partial` until a test file names that id.
 
 ```sh
 python -m tools.quality.acceptance

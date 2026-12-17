@@ -3076,6 +3076,15 @@ class App:
         try:
             result = action(draft, *args, **kwargs)
             contents = draft._dump_transcript()
+            # A refusal that leaves play, the roller, and the transcript as they
+            # were must not stamp a new updated_at. create_campaign always does.
+            unchanged = (
+                draft.engine.campaign.state_signature() == self.engine.campaign.state_signature()
+                and contents == self._dump_transcript()
+                and draft.engine.campaign.roller_state == self.engine.campaign.roller_state
+            )
+            if unchanged:
+                return result
             self.store.create_campaign(draft.engine.campaign, transcript=contents)
             draft.engine.store = self.store
             self.engine = draft.engine

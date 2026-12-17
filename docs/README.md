@@ -9,7 +9,7 @@ The founding statement and creative principles are the opening of `../README.md`
 | Doc | What it is |
 | --- | --- |
 | [quality/README.md](./quality/README.md) | Review evidence, roles, screenshots, tools |
-| [acceptance/README.md](./acceptance/README.md) | Locked requirements. P1A-12 stays partial |
+| [acceptance/README.md](./acceptance/README.md) | Locked requirements. A digest does not close P1A-12 |
 
 ## Core
 
