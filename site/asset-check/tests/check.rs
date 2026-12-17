@@ -589,6 +589,34 @@ fn the_command_is_silent_when_every_named_file_exists() {
 }
 
 #[test]
+fn the_site_build_invokes_the_rust_checker() {
+    let site = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let build = fs::read_to_string(site.join("build_minster.py")).expect("build_minster.py");
+    assert!(
+        site.join("check_assets.py").is_file(),
+        "site/check_assets.py stays; the build switches callers and does not delete the checker"
+    );
+    assert!(
+        !build.contains("import check_assets") && !build.contains("check_assets.missing"),
+        "build_minster.py must not call the Python checker"
+    );
+    for piece in [
+        "\"cargo\"",
+        "\"--locked\"",
+        "\"--offline\"",
+        "\"--manifest-path\"",
+        "\"asset-check\"",
+        "\"Cargo.toml\"",
+        "\"--site\"",
+    ] {
+        assert!(
+            build.contains(piece),
+            "build_minster.py must invoke check-assets via cargo ({piece} missing)"
+        );
+    }
+}
+
+#[test]
 fn an_unknown_argument_is_rejected() {
     let output = Command::new(env!("CARGO_BIN_EXE_check-assets"))
         .arg("--rewrite")

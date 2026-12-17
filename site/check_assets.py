@@ -2,7 +2,7 @@
 
 The same missing-file and outside-site results, without the vendor or git notes below, are:
     cargo run --locked --manifest-path site/asset-check/Cargo.toml -- --site site
-build_minster.py still runs this script. Vendor staleness stays here.
+build_minster.py runs that Rust command. This script remains the equivalent check. Vendor staleness stays here.
 
 Reads index.html, faq.html, privacy.html, the stylesheets, minster.js and minster-data.js, and lists each local
 src / href / poster / srcset / data-src* / url() / script it finds. It also expands the demo's built names (the dice
@@ -10,7 +10,7 @@ pack's marks, a d20 per result, the row icons) so a renamed or deleted picture c
 It also fails on any reference that leaves site/ (a "../" path, or a root-absolute one), so the folder deploys on its
 own, and warns when a vendored copy (assets/enedi/vendor, library, audio, brand) is older than its source in the repo,
 with the command that refreshes it (python3 site/sync_vendor.py).
-Exit status 1 and a list of what is missing or outside site/, otherwise silence. build_minster.py runs it on every build and --check.
+Exit status 1 and a list of what is missing or outside site/, otherwise silence. build_minster.py runs the Rust checker on every build and --check.
 """
 import re
 import sys

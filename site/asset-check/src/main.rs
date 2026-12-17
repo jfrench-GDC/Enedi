@@ -9,7 +9,7 @@
 //! Exit 1 writes the same missing-file or outside-site list as
 //! `python3 site/check_assets.py`. A quiet exit means every named file is
 //! present and inside `site/`. Vendor staleness and untracked git paths stay
-//! on that Python script, which `site/build_minster.py` still runs.
+//! on that Python script. `site/build_minster.py` runs this command.
 
 use std::env;
 use std::path::PathBuf;

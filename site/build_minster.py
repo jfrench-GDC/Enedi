@@ -3,10 +3,15 @@
 Export an allowlisted opening scene, not the full adventure and its secrets: the Slipway, and the
 playable run from the first round to the Red Townsman, settled move by move by the real engine
 (see minster_run.py). The page replays that data; it never decides an outcome.
+
+Named pictures are checked by the Rust command in site/asset-check before anything is written.
+site/check_assets.py remains the same missing-file and outside-site check, and still owns vendor
+staleness. This script does not call it.
 """
 import argparse
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import yaml
@@ -192,6 +197,34 @@ def excerpt(sc, check=True):
     }
 
 
+def require_assets():
+    """Fail the build when a named file is missing, empty, or leaves site/.
+
+    The Rust checker is the gate. site/check_assets.py remains the equivalent
+    command. Vendor staleness stays on that script and is not part of this call.
+    """
+    root = SITE.parent
+    manifest = root / "site" / "asset-check" / "Cargo.toml"
+    command = [
+        "cargo",
+        "run",
+        "--quiet",
+        "--locked",
+        "--offline",
+        "--manifest-path",
+        str(manifest),
+        "--",
+        "--site",
+        str(SITE),
+    ]
+    try:
+        completed = subprocess.run(command, cwd=root)
+    except OSError as err:
+        sys.exit(f"site asset check needs cargo: {err}")
+    if completed.returncode:
+        sys.exit(completed.returncode)
+
+
 def compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -214,12 +247,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--quick", action="store_true", help="skip the replay against a fresh engine")
-    parser.add_argument("--assets", action="store_true", help="only check that every picture and file the page names exists")
+    parser.add_argument(
+        "--assets",
+        action="store_true",
+        help="only check that every picture and file the page names exists inside site/",
+    )
     args = parser.parse_args()
-    import check_assets  # a missing picture should fail the build, not show as a broken image
-    absent = check_assets.missing()
-    if absent:
-        sys.exit("Missing site assets:\n  " + "\n  ".join(absent))
+    require_assets()  # a missing picture should fail the build, not show as a broken image
     if args.assets:
         sys.exit(0)
     scenario = load_scenario(str(SCENARIO))
