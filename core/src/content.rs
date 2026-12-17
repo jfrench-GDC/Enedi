@@ -20,7 +20,9 @@
 //! feature check keeps the ability, target, and tag the file already wrote,
 //! and a sound keeps its file name. Neither is invented, and the sound bytes
 //! are not copied. The party sheet is not read, and a missing hit-point total
-//! is not filled. A fact
+//! is not filled. An encounter keeps the name, place, note, reward, and the
+//! enemy fields the file already wrote. A missing hit-point total on an enemy
+//! stays missing. A fact
 //! keeps the text and the people the file already names.
 //! An objective keeps the name the file already gives. An item keeps the
 //! template id and does not gain an effect the file left out.
@@ -698,7 +700,12 @@ const SCENARIO_FIELDS: &[&str] = &[
     "facts",
     "objectives",
     "items",
+    "encounters",
 ];
+const ENCOUNTER_FIELDS: &[&str] = &[
+    "id", "name", "trigger", "location", "note", "reward", "enemies",
+];
+const ENEMY_FIELDS: &[&str] = &["id", "name", "template_id", "hp", "ac", "to_hit", "damage"];
 const ITEM_FIELDS: &[&str] = &["id", "name", "template_id", "kind", "at", "effect"];
 const OBJECTIVE_FIELDS: &[&str] = &["name", "description", "requires_fact"];
 const FACT_FIELDS: &[&str] = &["id", "text", "kind", "known_by"];
@@ -836,6 +843,43 @@ struct SavedScenario {
     objectives: Vec<ScenarioObjective>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     items: Vec<ScenarioItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    encounters: Vec<ScenarioEncounter>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct ScenarioEnemy {
+    name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    template_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hp: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ac: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    to_hit: Option<i64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    damage: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct ScenarioEncounter {
+    id: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    trigger: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    location: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    note: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reward: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    enemies: Vec<ScenarioEnemy>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -1025,7 +1069,10 @@ fn scenario_shape(value: &mut Value) -> Option<Diagnostic> {
     if let Some(problem) = objective_list(object) {
         return Some(problem);
     }
-    item_list(object)
+    if let Some(problem) = item_list(object) {
+        return Some(problem);
+    }
+    encounter_list(object)
 }
 
 fn place_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
@@ -1731,6 +1778,178 @@ fn item_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
     None
 }
 
+fn encounter_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
+    drop_if_null(object, "encounters");
+    let encounters = object.get_mut("encounters")?;
+    let Some(rows) = encounters.as_array_mut() else {
+        return Some(diagnostic(
+            "/encounters",
+            "INVALID_ENCOUNTER",
+            "encounters must be a list. This file was not imported.",
+        ));
+    };
+    let mut seen = BTreeSet::new();
+    for (index, row) in rows.iter_mut().enumerate() {
+        let path = format!("/encounters/{index}");
+        let Some(encounter) = row.as_object_mut() else {
+            return Some(diagnostic(
+                &path,
+                "INVALID_ENCOUNTER",
+                "each encounter needs an id and a name. This file was not imported.",
+            ));
+        };
+        if let Some(problem) = unsupported_key(encounter, ENCOUNTER_FIELDS, &path) {
+            return Some(problem);
+        }
+        for key in ["id", "name", "trigger", "location", "note"] {
+            trim_string(encounter, key);
+            drop_if_null(encounter, key);
+        }
+        if let Some(problem) = required_text(
+            encounter,
+            "id",
+            "each encounter needs an id. This file was not imported.",
+        ) {
+            return Some(at_path(&path, problem));
+        }
+        if let Some(problem) = required_text(
+            encounter,
+            "name",
+            "each encounter needs the name this file already gives. This file was not imported.",
+        ) {
+            return Some(at_path(&path, problem));
+        }
+        for key in ["trigger", "location", "note"] {
+            if let Some(problem) = optional_text(encounter, key, &path) {
+                return Some(problem);
+            }
+            drop_if_blank(encounter, key);
+        }
+        let id = encounter.get("id").and_then(Value::as_str).unwrap_or("");
+        if !seen.insert(id.to_string()) {
+            return Some(diagnostic(
+                &format!("{path}/id"),
+                "DUPLICATE_ENCOUNTER",
+                format!(
+                    "duplicate encounter id \"{id}\". Keep the id this document already uses. This file was not imported."
+                ),
+            ));
+        }
+        if let Some(problem) = reward_list(encounter, &path) {
+            return Some(problem);
+        }
+        if let Some(problem) = enemy_list(encounter, &path) {
+            return Some(problem);
+        }
+    }
+    None
+}
+
+fn reward_list(encounter: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
+    drop_if_null(encounter, "reward");
+    let empty = {
+        let reward = encounter.get_mut("reward")?;
+        let Some(rows) = reward.as_array_mut() else {
+            return Some(diagnostic(
+            &format!("{path}/reward"),
+            "INVALID_ENCOUNTER",
+            "reward must be a list of the lines this file already gives. This file was not imported.",
+        ));
+        };
+        for (index, line) in rows.iter_mut().enumerate() {
+            let trimmed = match line.as_str() {
+                Some(text) => text.trim().to_string(),
+                None => return Some(diagnostic(
+                    &format!("{path}/reward/{index}"),
+                    "INVALID_ENCOUNTER",
+                    "each reward must be text this file already gives. This file was not imported.",
+                )),
+            };
+            if trimmed.is_empty() {
+                return Some(diagnostic(
+                &format!("{path}/reward/{index}"),
+                "MISSING_FIELD",
+                "each reward needs the text this file already gives. This file was not imported.",
+            ));
+            }
+            *line = json!(trimmed);
+        }
+        rows.is_empty()
+    };
+    if empty {
+        encounter.remove("reward");
+    }
+    None
+}
+
+fn enemy_list(encounter: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
+    drop_if_null(encounter, "enemies");
+    let empty = {
+        let enemies = encounter.get_mut("enemies")?;
+        let Some(rows) = enemies.as_array_mut() else {
+            return Some(diagnostic(
+                &format!("{path}/enemies"),
+                "INVALID_ENCOUNTER",
+                "enemies must be a list. This file was not imported.",
+            ));
+        };
+        let mut seen = BTreeSet::new();
+        for (index, row) in rows.iter_mut().enumerate() {
+            let enemy_path = format!("{path}/enemies/{index}");
+            let Some(enemy) = row.as_object_mut() else {
+                return Some(diagnostic(
+                &enemy_path,
+                "INVALID_ENCOUNTER",
+                "each enemy needs the name this file already gives. This file was not imported.",
+            ));
+            };
+            if let Some(problem) = unsupported_key(enemy, ENEMY_FIELDS, &enemy_path) {
+                return Some(problem);
+            }
+            for key in ["id", "name", "template_id", "damage"] {
+                trim_string(enemy, key);
+                drop_if_null(enemy, key);
+            }
+            if let Some(problem) = required_text(
+                enemy,
+                "name",
+                "each enemy needs the name this file already gives. This file was not imported.",
+            ) {
+                return Some(at_path(&enemy_path, problem));
+            }
+            for key in ["id", "template_id", "damage"] {
+                if let Some(problem) = optional_text(enemy, key, &enemy_path) {
+                    return Some(problem);
+                }
+                drop_if_blank(enemy, key);
+            }
+            for key in ["hp", "ac", "to_hit"] {
+                drop_if_null(enemy, key);
+                if let Some(problem) = optional_whole(enemy, key, &enemy_path, "INVALID_ENCOUNTER")
+                {
+                    return Some(problem);
+                }
+            }
+            if let Some(id) = enemy.get("id").and_then(Value::as_str) {
+                if !seen.insert(id.to_string()) {
+                    return Some(diagnostic(
+                    &format!("{enemy_path}/id"),
+                    "DUPLICATE_ENEMY",
+                    format!(
+                        "duplicate enemy id \"{id}\". Keep the id this encounter already uses. This file was not imported."
+                    ),
+                ));
+                }
+            }
+        }
+        rows.is_empty()
+    };
+    if empty {
+        encounter.remove("enemies");
+    }
+    None
+}
+
 fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
     let mut problems = Vec::new();
     let ids: BTreeSet<&str> = document
@@ -1810,6 +2029,18 @@ fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
                 format!(
                     "at \"{}\" is not a place in this file. Point it at one this document already names. This file was not imported.",
                     item.at
+                ),
+            ));
+        }
+    }
+    for (index, encounter) in document.encounters.iter().enumerate() {
+        if !encounter.location.is_empty() && !ids.contains(encounter.location.as_str()) {
+            problems.push(diagnostic(
+                &format!("/encounters/{index}/location"),
+                "UNKNOWN_REFERENCE",
+                format!(
+                    "location \"{}\" is not a place in this file. Point it at one this document already names. This file was not imported.",
+                    encounter.location
                 ),
             ));
         }
@@ -3100,6 +3331,111 @@ mod tests {
         assert_eq!(
             refused_prose["diagnostics"][0]["path"],
             "/locations/0/features/0/check/prose"
+        );
+    }
+
+    fn with_guard(mut source: Value) -> Value {
+        source["encounters"] = json!([{
+            "id": "bridge-guard",
+            "name": "The Bridge Guard",
+            "trigger": "the party tries to pass the bridge",
+            "location": "bridge",
+            "note": "This is primarily a negotiation.",
+            "enemies": [
+                {
+                    "name": "Guard Halven",
+                    "template_id": "guard-halven",
+                    "hp": 14,
+                    "ac": 13,
+                    "to_hit": 1,
+                    "damage": "1d6"
+                },
+                {"name": "Ashward", "template_id": "ashward"}
+            ],
+            "reward": ["passage to the Hollow"]
+        }]);
+        source["party"] = json!([{
+            "id": "pc",
+            "name": "Vessa",
+            "hp": 12
+        }]);
+        source
+    }
+
+    #[test]
+    fn scenario_encounters_round_trip_without_filling_hit_points() {
+        let imported = parsed(&import_scenario(&with_guard(corridor()).to_string()));
+        assert_eq!(imported["ok"], true, "{imported}");
+        let document = &imported["document"];
+        assert!(document.get("party").is_none());
+        let encounter = &document["encounters"][0];
+        assert_eq!(encounter["id"], "bridge-guard");
+        assert_eq!(encounter["name"], "The Bridge Guard");
+        assert_eq!(encounter["trigger"], "the party tries to pass the bridge");
+        assert_eq!(encounter["location"], "bridge");
+        assert_eq!(encounter["note"], "This is primarily a negotiation.");
+        assert_eq!(encounter["reward"], json!(["passage to the Hollow"]));
+        let halven = &encounter["enemies"][0];
+        assert_eq!(halven["name"], "Guard Halven");
+        assert_eq!(halven["template_id"], "guard-halven");
+        assert_eq!(halven["hp"], 14);
+        assert_eq!(halven["ac"], 13);
+        assert_eq!(halven["to_hit"], 1);
+        assert_eq!(halven["damage"], "1d6");
+        let ashward = &encounter["enemies"][1];
+        assert_eq!(ashward["name"], "Ashward");
+        assert_eq!(ashward["template_id"], "ashward");
+        assert!(ashward.get("hp").is_none());
+        assert!(ashward.get("ac").is_none());
+        assert!(ashward.get("damage").is_none());
+        assert!(document.get("party").is_none());
+
+        let exported = parsed(&export_scenario(&document.to_string(), "yaml"));
+        assert_eq!(
+            parsed(&import_scenario(exported["body"].as_str().unwrap()))["document"],
+            *document
+        );
+        let compiled = parsed(&crate::compile_json(&document.to_string()).unwrap());
+        assert_eq!(compiled["plan"], Value::Null);
+    }
+
+    #[test]
+    fn an_encounter_without_a_name_or_an_unknown_place_is_not_imported() {
+        let mut missing_name = with_guard(corridor());
+        missing_name["encounters"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("name");
+        let refused_name = parsed(&import_scenario(&missing_name.to_string()));
+        assert_eq!(refused_name["ok"], json!(false));
+        assert!(refused_name.get("document").is_none());
+        assert_eq!(refused_name["diagnostics"][0]["path"], "/encounters/0/name");
+        assert_eq!(refused_name["diagnostics"][0]["code"], "MISSING_FIELD");
+
+        let mut unknown_place = with_guard(corridor());
+        unknown_place["encounters"][0]["location"] = json!("hollow");
+        let refused_place = parsed(&import_scenario(&unknown_place.to_string()));
+        assert_eq!(refused_place["ok"], json!(false));
+        assert!(refused_place.get("document").is_none());
+        assert_eq!(refused_place["diagnostics"][0]["code"], "UNKNOWN_REFERENCE");
+        assert_eq!(
+            refused_place["diagnostics"][0]["path"],
+            "/encounters/0/location"
+        );
+
+        let mut attacks = with_guard(corridor());
+        attacks["encounters"][0]["enemies"][0]["attacks"] =
+            json!([{"id": "strike", "name": "Strike"}]);
+        let refused_attacks = parsed(&import_scenario(&attacks.to_string()));
+        assert_eq!(refused_attacks["ok"], json!(false));
+        assert!(refused_attacks.get("document").is_none());
+        assert_eq!(
+            refused_attacks["diagnostics"][0]["code"],
+            "UNSUPPORTED_FIELD"
+        );
+        assert_eq!(
+            refused_attacks["diagnostics"][0]["path"],
+            "/encounters/0/enemies/0/attacks"
         );
     }
 }

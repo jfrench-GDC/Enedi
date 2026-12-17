@@ -945,3 +945,90 @@ def test_a_check_without_an_ability_or_a_sound_path_is_not_imported():
     assert refused_prose["diagnostics"][0]["code"] == "UNSUPPORTED_FIELD"
     assert refused_prose["diagnostics"][0]["path"] == "/locations/0/features/0/check/prose"
 
+
+def with_guard(source):
+    document = json.loads(json.dumps(source))
+    document["encounters"] = [
+        {
+            "id": "bridge-guard",
+            "name": "The Bridge Guard",
+            "trigger": "the party tries to pass the bridge",
+            "location": "bridge",
+            "note": "This is primarily a negotiation.",
+            "enemies": [
+                {
+                    "name": "Guard Halven",
+                    "template_id": "guard-halven",
+                    "hp": 14,
+                    "ac": 13,
+                    "to_hit": 1,
+                    "damage": "1d6",
+                },
+                {"name": "Ashward", "template_id": "ashward"},
+            ],
+            "reward": ["passage to the Hollow"],
+        }
+    ]
+    document["party"] = [{"id": "pc", "name": "Vessa", "hp": 12}]
+    return document
+
+
+def test_scenario_encounters_round_trip_without_filling_hit_points():
+    imported = scenario_report(json.dumps(with_guard(corridor())))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    assert "party" not in document
+    encounter = document["encounters"][0]
+    assert encounter["id"] == "bridge-guard"
+    assert encounter["name"] == "The Bridge Guard"
+    assert encounter["trigger"] == "the party tries to pass the bridge"
+    assert encounter["location"] == "bridge"
+    assert encounter["note"] == "This is primarily a negotiation."
+    assert encounter["reward"] == ["passage to the Hollow"]
+    halven = encounter["enemies"][0]
+    assert halven["name"] == "Guard Halven"
+    assert halven["template_id"] == "guard-halven"
+    assert halven["hp"] == 14
+    assert halven["ac"] == 13
+    assert halven["to_hit"] == 1
+    assert halven["damage"] == "1d6"
+    ashward = encounter["enemies"][1]
+    assert ashward["name"] == "Ashward"
+    assert ashward["template_id"] == "ashward"
+    assert "hp" not in ashward
+    assert "ac" not in ashward
+    assert "damage" not in ashward
+
+    exported = json.loads(enedi_core.export_scenario(json.dumps(document), "yaml"))
+    assert exported["ok"] is True, exported
+    assert scenario_report(exported["body"])["document"] == document
+    compiled = compile_authoring(document)
+    assert compiled["plan"] is None
+
+
+def test_an_encounter_without_a_name_or_an_unknown_place_is_not_imported():
+    missing_name = with_guard(corridor())
+    del missing_name["encounters"][0]["name"]
+    refused_name = scenario_report(json.dumps(missing_name))
+    assert refused_name["ok"] is False
+    assert "document" not in refused_name
+    assert refused_name["diagnostics"][0]["path"] == "/encounters/0/name"
+    assert refused_name["diagnostics"][0]["code"] == "MISSING_FIELD"
+
+    unknown_place = with_guard(corridor())
+    unknown_place["encounters"][0]["location"] = "hollow"
+    refused_place = scenario_report(json.dumps(unknown_place))
+    assert refused_place["ok"] is False
+    assert "document" not in refused_place
+    assert refused_place["diagnostics"][0]["code"] == "UNKNOWN_REFERENCE"
+    assert refused_place["diagnostics"][0]["path"] == "/encounters/0/location"
+
+    attacks = with_guard(corridor())
+    attacks["encounters"][0]["enemies"][0]["attacks"] = [
+        {"id": "strike", "name": "Strike"}
+    ]
+    refused_attacks = scenario_report(json.dumps(attacks))
+    assert refused_attacks["ok"] is False
+    assert "document" not in refused_attacks
+    assert refused_attacks["diagnostics"][0]["code"] == "UNSUPPORTED_FIELD"
+    assert refused_attacks["diagnostics"][0]["path"] == "/encounters/0/enemies/0/attacks"
