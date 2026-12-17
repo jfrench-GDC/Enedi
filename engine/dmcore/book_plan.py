@@ -2,8 +2,10 @@
 
 A blank book compiles. Prose does not. A stored ``runs`` badge is not proof
 that anything can run: Runs is set only when a supported path exists, or a
-definition is consumed by one. A link that names a step which is not there
-blocks publication of the entry that needs it.
+definition is consumed by one. A call or binding that names a step or
+procedure which is not there blocks publication of the entry that needs it.
+The diagnostic names the missing id and the field that references it. That
+repair is identified and is not applied.
 
 The host that executes a published document is separate. This module only
 builds the document the save path can hand to that host, and only from
@@ -189,7 +191,7 @@ def _prepare_rule(record: dict, raw: dict) -> None:
         if procedure.get("visibility", "public") != "public":
             proc["visibility"] = procedure["visibility"]
             record["grants_action"] = False
-        record["requires"].extend(_calls(steps))
+        record["requires"].extend(_call_sites(steps, f"{record['id']}.procedure.steps"))
         if isinstance(raw.get("zones"), list):
             record["extra"]["zones"] = copy.deepcopy(raw["zones"])
         return
@@ -207,7 +209,7 @@ def _prepare_rule(record: dict, raw: dict) -> None:
         if not resolution:
             _error(record, record["id"] or "rule", "a typed adjudication names a resolution")
             return
-        record["requires"].append(resolution)
+        _require(record, resolution, f"{record['id']}.adjudication.resolution")
         record["grants_action"] = True
         return
     if adjudication is not None:
@@ -272,13 +274,13 @@ def _prepare_resolution(record: dict, raw: dict) -> None:
             _error(record, f"{record['id']}.bands.{name}", NEEDS_CONSUMER)
             continue
         cleaned.append({"name": name, "min": low, "max": high, "consumer": consumer})
-        record["requires"].append(consumer)
+        _require(record, consumer, f"{record['id']}.bands.{name}.consumer")
     if not cleaned:
         _error(record, f"{record['id']}.bands", "a resolution needs outcome bands")
         return
     record["extra"].update(die=die, count=count, rating=rating, target=target, bands=cleaned)
     if isinstance(rating, str):
-        record["requires"].append(rating.strip())
+        _require(record, rating.strip(), f"{record['id']}.rating")
     record["execution"] = True
     record["grants_action"] = True
 
@@ -335,7 +337,8 @@ def _prepare_stats(record: dict, raw: dict) -> None:
             "max": high,
             "readers": readers,
         })
-        record["requires"].extend(readers)
+        for reader in readers:
+            _require(record, reader, f"{path}.readers")
         record["resources"].append({
             "id": ident,
             "label": name[:80] or ident,
@@ -382,8 +385,9 @@ def _prepare_track(record: dict, raw: dict) -> None:
         "max": high,
         "initial": initial,
     })
-    record["requires"].extend(named)
-    record["requires"].append(subscribe)
+    for name in named:
+        _require(record, name, f"{record['id']}.changes")
+    _require(record, subscribe, f"{record['id']}.threshold.subscribe")
     record["extra"]["threshold"] = {"at": at, "subscribe": subscribe}
     record["extra"]["changes"] = named
     record["consumes"].update(named)
@@ -410,7 +414,7 @@ def _prepare_clock(record: dict, raw: dict) -> None:
         _error(record, record["id"], "unknown clock scope")
         return
     record["extra"].update(segments=segments, tick=tick, scope=scope, completion=completion)
-    record["requires"].append(tick)
+    _require(record, tick, f"{record['id']}.tick")
     record["tracks"].append({
         "id": record["id"],
         "label": record["title"] or record["id"],
@@ -472,13 +476,13 @@ def _ability(record: dict, play: dict, index: int) -> tuple[dict, dict | None, l
     zone = str(play.get("zone") or "").strip()
     if zone:
         ability["zone"] = zone
-    needs: list[str] = []
+    needs: list[tuple[str, str]] = []
     if isinstance(cost, dict):
         resource = str(cost.get("resource") or "").strip()
         amount = _whole(cost.get("amount"))
         ability["cost"] = {"resource": resource, "amount": amount}
         if resource:
-            needs.append(resource)
+            needs.append((resource, f"{ident}.cost.resource"))
         if not resource or amount is None or amount < 1:
             _error(record, ident, "a cost is a resource and a positive amount")
             return ability, None, needs
@@ -527,9 +531,9 @@ def _ability(record: dict, play: dict, index: int) -> tuple[dict, dict | None, l
         _error(record, ident, f"no book binding for {operation}")
         return ability, None, needs
     if step.get("resource"):
-        needs.append(str(step["resource"]))
+        needs.append((str(step["resource"]), f"{ident}.effect.target"))
     if step.get("track"):
-        needs.append(str(step["track"]))
+        needs.append((str(step["track"]), f"{ident}.effect.target"))
     proc = procedures.construct(
         ident,
         name,
@@ -621,7 +625,7 @@ def _prepare_table(record: dict, raw: dict) -> None:
             _error(record, path, "a row binds an output")
             continue
         cleaned.append({"result": result, "min": start, "max": end, "output": output_id})
-        record["requires"].append(output_id)
+        _require(record, output_id, f"{path}.output")
     _coverage_errors(record, cleaned, low, high, record["id"])
     if record["diagnostics"] and any(item["severity"] == "error" for item in record["diagnostics"]):
         record["extra"]["rows"] = cleaned
@@ -670,7 +674,7 @@ def _prepare_bound(record: dict, raw: dict) -> None:
     if record["id"] != section:
         _error(record, record["id"] or section, "a bound view uses the owner's id")
         return
-    record["requires"].append(section)
+    _require(record, section, f"{record['id']}.section")
 
 
 def _link(record: dict, records: list[dict], owners: dict[str, str]) -> None:
@@ -680,7 +684,7 @@ def _link(record: dict, records: list[dict], owners: dict[str, str]) -> None:
             return
         writer = _writer(records, section, ignore=record)
         if writer is None and section not in _CATALOG_OWNERS:
-            _error(record, section, f"missing step {section}")
+            _broken_link(record, f"{record['id']}.section", section)
         elif writer is not None and writer["id"] == record["id"]:
             # Same id as the writer already in the book. This entry adds nothing.
             record["extra"]["owner"] = writer["id"]
@@ -695,11 +699,11 @@ def _link(record: dict, records: list[dict], owners: dict[str, str]) -> None:
         record["requires"] = []
         return
     rewritten = []
-    for dep in record["requires"]:
+    for dep, field in record["requires"]:
         if dep in owners and owners[dep] != record["id"]:
-            rewritten.append(owners[dep])
+            rewritten.append((owners[dep], field))
         else:
-            rewritten.append(dep)
+            rewritten.append((dep, field))
     record["requires"] = list(dict.fromkeys(rewritten))
     if record["role"] == "resolution" and record["execution"] and not record["diagnostics"]:
         _finish_resolution(record, records, owners)
@@ -713,7 +717,7 @@ def _finish_resolution(record: dict, records: list[dict], owners: dict[str, str]
         owner = owners.get(rating.strip())
         field = _field(records, owner, rating.strip()) if owner else None
         if field is None:
-            _error(record, f"{record['id']}.rating", f"missing step {rating.strip()}")
+            _broken_link(record, f"{record['id']}.rating", rating.strip())
             record["execution"] = False
             record["procedures"] = []
             return
@@ -786,10 +790,10 @@ def _block_broken_links(records: list[dict]) -> None:
         for record in records:
             if _broken(record):
                 continue
-            for dep in record["requires"]:
+            for dep, field in record["requires"]:
                 if _available(dep, records, blocked, owners):
                     continue
-                _error(record, record["id"] or dep, f"missing step {dep}")
+                _broken_link(record, field, dep)
                 record["blocked"] = True
                 record["execution"] = False
                 record["procedures"] = []
@@ -1151,17 +1155,22 @@ def _steps(record: dict, steps, path: str) -> list | None:
     return cleaned
 
 
-def _calls(steps: list) -> list[str]:
+def _call_sites(steps: list, prefix: str) -> list[tuple[str, str]]:
+    """Each call or wait, as the missing id and the field that names it."""
     found = []
-    for step in steps:
+    for index, step in enumerate(steps):
         if not isinstance(step, dict):
             continue
         if step.get("op") in ("call", "wait") and step.get("procedure"):
-            found.append(str(step["procedure"]))
+            found.append((str(step["procedure"]), f"{prefix}.{index}.procedure"))
         for key in ("steps", "then", "else"):
             if isinstance(step.get(key), list):
-                found.extend(_calls(step[key]))
+                found.extend(_call_sites(step[key], f"{prefix}.{index}.{key}"))
     return found
+
+
+def _calls(steps: list) -> list[str]:
+    return [name for name, _field in _call_sites(steps, "steps")]
 
 
 def _consumed(proc: dict) -> tuple[set[str], set[str]]:
@@ -1205,6 +1214,24 @@ def _walk_refs(node, found: set[str]) -> None:
 
 def _broken(record: dict) -> bool:
     return bool(record.get("blocked") or any(item["severity"] == "error" for item in record["diagnostics"]))
+
+
+def _require(record: dict, missing: str, field: str) -> None:
+    record["requires"].append((str(missing), field))
+
+
+def _broken_link(record: dict, field: str, missing: str) -> None:
+    """Refuse this entry. Name the missing id and the field that cites it.
+
+    The repair is identified for the author. Nothing here rewrites the book.
+    """
+    missing = str(missing)
+    record["diagnostics"].append({
+        "path": field,
+        "message": f"missing step {missing} referenced by {field}",
+        "severity": "error",
+        "repair": {"field": field, "missing": missing},
+    })
 
 
 def _error(record: dict, path: str, message: str) -> None:
