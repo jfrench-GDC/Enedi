@@ -246,3 +246,143 @@ def test_an_unsafe_or_unknown_asset_ref_is_refused():
     assert missing["diagnostics"][0]["path"] == "/references/3/id"
     assert "missing-cover" in missing["diagnostics"][0]["message"]
     assert "not imported" in missing["diagnostics"][0]["message"]
+
+
+def corridor():
+    return {
+        "id": "bell",
+        "title": "Bell",
+        "ruleset": "ember-lite",
+        "designer": "Mira Holt",
+        "author": "Mira Holt",
+        "developer": "Enedi",
+        "built_in": True,
+        "description": "The hearths are cold.",
+        "setup": "Dusk over the square.",
+        "starting_location": "square",
+        "ending_location": "bridge",
+        "locations": [
+            {
+                "id": "square",
+                "name": "The Square",
+                "description": "Cold hearthstones.",
+                "exits": ["bridge"],
+            },
+            {
+                "id": "bridge",
+                "name": "The Bridge",
+                "description": "A low stone bridge.",
+                "exits": ["square"],
+            },
+        ],
+    }
+
+
+def scenario_report(text):
+    return json.loads(enedi_core.import_scenario(text))
+
+
+def test_scenario_places_round_trip_credits_and_the_named_start():
+    imported = scenario_report(json.dumps(corridor()))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    assert document["id"] == "bell"
+    assert document["title"] == "Bell"
+    assert document["ruleset"] == "ember-lite"
+    assert document["designer"] == "Mira Holt"
+    assert document["author"] == "Mira Holt"
+    assert document["developer"] == "Enedi"
+    assert "publisher" not in document
+    assert document["built_in"] is True
+    assert document["description"] == "The hearths are cold."
+    assert document["setup"] == "Dusk over the square."
+    assert document["starting_location"] == "square"
+    assert document["ending_location"] == "bridge"
+    assert document["locations"][0]["id"] == "square"
+    assert document["locations"][0]["name"] == "The Square"
+    assert document["locations"][0]["exits"] == ["bridge"]
+    assert document["locations"][1]["name"] == "The Bridge"
+    assert "party" not in document
+    assert len(document["locations"]) == 2
+
+    exported_json = json.loads(enedi_core.export_scenario(json.dumps(document), "json"))
+    exported_yaml = json.loads(enedi_core.export_scenario(json.dumps(document), "yaml"))
+    assert exported_json["ok"] is True
+    assert exported_yaml["ok"] is True
+    assert scenario_report(exported_json["body"])["document"] == document
+    assert scenario_report(exported_yaml["body"])["document"] == document
+
+    compiled = compile_authoring(document)
+    assert compiled["plan"] is None
+    assert compiled["diagnostics"][0]["code"] == "UNKNOWN_FORMAT"
+    assert compiled["diagnostics"][0]["message"] == "missing format; expected authoring_v2"
+
+
+def test_a_missing_start_or_unreachable_place_is_not_imported():
+    missing_title = corridor()
+    del missing_title["title"]
+    refused_title = scenario_report(json.dumps(missing_title))
+    assert refused_title["ok"] is False
+    assert "document" not in refused_title
+    assert refused_title["diagnostics"][0]["path"] == "/title"
+    assert refused_title["diagnostics"][0]["code"] == "MISSING_FIELD"
+    assert "not imported" in refused_title["diagnostics"][0]["message"]
+    assert "Untitled" not in refused_title["diagnostics"][0]["message"]
+
+    missing_ruleset = corridor()
+    del missing_ruleset["ruleset"]
+    refused_ruleset = scenario_report(json.dumps(missing_ruleset))
+    assert refused_ruleset["ok"] is False
+    assert "document" not in refused_ruleset
+    assert "ember-lite" not in refused_ruleset["diagnostics"][0]["message"]
+
+    missing_start = corridor()
+    del missing_start["starting_location"]
+    refused_start = scenario_report(json.dumps(missing_start))
+    assert refused_start["ok"] is False
+    assert "document" not in refused_start
+    assert refused_start["diagnostics"][0]["path"] == "/starting_location"
+    assert refused_start["diagnostics"][0]["code"] == "MISSING_FIELD"
+
+    unknown_start = corridor()
+    unknown_start["starting_location"] = "hollow"
+    refused_unknown = scenario_report(json.dumps(unknown_start))
+    assert refused_unknown["ok"] is False
+    assert "document" not in refused_unknown
+    assert refused_unknown["diagnostics"][0]["code"] == "UNKNOWN_REFERENCE"
+    assert refused_unknown["diagnostics"][0]["path"] == "/starting_location"
+
+    unknown_exit = corridor()
+    unknown_exit["locations"][0]["exits"] = ["hollow"]
+    refused_exit = scenario_report(json.dumps(unknown_exit))
+    assert refused_exit["ok"] is False
+    assert "document" not in refused_exit
+    assert refused_exit["diagnostics"][0]["code"] == "UNKNOWN_REFERENCE"
+    assert refused_exit["diagnostics"][0]["path"] == "/locations/0/exits/0"
+
+    unreachable = corridor()
+    unreachable["locations"].append({"id": "hollow", "name": "The Hollow"})
+    refused_far = scenario_report(json.dumps(unreachable))
+    assert refused_far["ok"] is False
+    assert "document" not in refused_far
+    assert refused_far["diagnostics"][0]["code"] == "UNREACHABLE_PLACE"
+    assert refused_far["diagnostics"][0]["path"] == "/locations/2"
+    assert "The Hollow" in refused_far["diagnostics"][0]["message"]
+    assert "The Square" in refused_far["diagnostics"][0]["message"]
+    assert "not imported" in refused_far["diagnostics"][0]["message"]
+
+    duplicate = corridor()
+    duplicate["locations"][1]["id"] = "square"
+    refused_duplicate = scenario_report(json.dumps(duplicate))
+    assert refused_duplicate["ok"] is False
+    assert "document" not in refused_duplicate
+    assert refused_duplicate["diagnostics"][0]["code"] == "DUPLICATE_PLACE"
+    assert refused_duplicate["diagnostics"][0]["path"] == "/locations/1/id"
+
+    extra = corridor()
+    extra["narration"] = "The mist speaks."
+    refused_extra = scenario_report(json.dumps(extra))
+    assert refused_extra["ok"] is False
+    assert "document" not in refused_extra
+    assert refused_extra["diagnostics"][0]["code"] == "UNSUPPORTED_FIELD"
+    assert refused_extra["diagnostics"][0]["path"] == "/narration"

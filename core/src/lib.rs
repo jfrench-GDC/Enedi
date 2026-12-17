@@ -110,6 +110,14 @@ mod python {
         content::export_saved(document, encoding)
     }
     #[pyfunction]
+    fn import_scenario(source: &str) -> String {
+        content::import_scenario(source)
+    }
+    #[pyfunction]
+    fn export_scenario(document: &str, encoding: &str) -> String {
+        content::export_scenario(document, encoding)
+    }
+    #[pyfunction]
     fn round_trip(source: &str) -> PyResult<String> {
         serde_json::from_str::<Ruleset>(source)
             .and_then(|v| serde_json::to_string(&v))
@@ -480,6 +488,8 @@ mod python {
         m.add_function(wrap_pyfunction!(authoring_schema, m)?)?;
         m.add_function(wrap_pyfunction!(import_saved, m)?)?;
         m.add_function(wrap_pyfunction!(export_saved, m)?)?;
+        m.add_function(wrap_pyfunction!(import_scenario, m)?)?;
+        m.add_function(wrap_pyfunction!(export_scenario, m)?)?;
         m.add_function(wrap_pyfunction!(round_trip, m)?)?;
         m.add_function(wrap_pyfunction!(start, m)?)?;
         m.add_function(wrap_pyfunction!(resume, m)?)?;

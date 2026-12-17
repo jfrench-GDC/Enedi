@@ -1,12 +1,19 @@
-//! YAML and JSON import/export for a saved authoring document.
+//! YAML and JSON import/export for a saved authoring document and for the
+//! places a scenario file already names.
 //!
-//! `authoring_v2` is the only format this importer accepts. Credits, stable
-//! references, and asset file names the creator already wrote travel with the
-//! document. They are not played seats, and this importer does not fetch,
-//! copy, or invent them. An unknown format, a reference the document does not
-//! already name, or an asset path that leaves the file is refused. Nothing is
-//! imported in that case. PDF extraction and pack conversion stay outside this
-//! reader: they would write a scenario the file did not already contain.
+//! `authoring_v2` is the only rules format this importer accepts. Credits,
+//! stable references, and asset file names the creator already wrote travel
+//! with that document. They are not played seats, and this importer does not
+//! fetch, copy, or invent them. An unknown format, a reference the document
+//! does not already name, or an asset path that leaves the file is refused.
+//! Nothing is imported in that case.
+//!
+//! A scenario file is a separate document. This reader keeps the id, title,
+//! ruleset, credits, and places that file already names. A missing start, an
+//! exit to a place the file does not name, or a place nothing can reach is
+//! refused, and nothing is imported. It does not fill a title, a ruleset, a
+//! kit row, or a character. PDF extraction and pack conversion stay outside
+//! this reader: they would write a scenario the file did not already contain.
 
 use crate::compiler::Diagnostic;
 use crate::model::{Presentation, Rules, Version, AUTHORING_FORMAT};
@@ -660,6 +667,483 @@ fn refused(diagnostics: Vec<Diagnostic>) -> String {
     .expect("refusal report")
 }
 
+const SCENARIO_FIELDS: &[&str] = &[
+    "id",
+    "title",
+    "ruleset",
+    "description",
+    "setup",
+    "voice",
+    "starting_location",
+    "ending_location",
+    "designer",
+    "author",
+    "publisher",
+    "developer",
+    "built_in",
+    "locations",
+];
+const PLACE_FIELDS: &[&str] = &["id", "name", "description", "exits"];
+const SCENARIO_PROSE: &[&str] = &[
+    "description",
+    "setup",
+    "voice",
+    "ending_location",
+    "designer",
+    "author",
+    "publisher",
+    "developer",
+];
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct ScenarioPlace {
+    id: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    description: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    exits: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct SavedScenario {
+    id: String,
+    title: String,
+    ruleset: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    designer: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    author: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    publisher: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    developer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    built_in: Option<bool>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    setup: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    voice: String,
+    starting_location: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    ending_location: String,
+    locations: Vec<ScenarioPlace>,
+}
+
+/// Read a YAML or JSON scenario and keep the places it already names.
+pub fn import_scenario(text: &str) -> String {
+    match load_scenario(text) {
+        Ok(document) => serde_json::to_string(&json!({
+            "ok": true,
+            "document": document,
+        }))
+        .expect("scenario import report"),
+        Err(diagnostics) => refused(diagnostics),
+    }
+}
+
+/// Write a scenario previously returned by [`import_scenario`]. `encoding` is `json` or `yaml`.
+pub fn export_scenario(document: &str, encoding: &str) -> String {
+    if encoding != "json" && encoding != "yaml" {
+        return refused(vec![diagnostic(
+            "/encoding",
+            "UNSUPPORTED_ENCODING",
+            format!("unsupported encoding \"{encoding}\". Use json or yaml. Nothing was exported."),
+        )]);
+    }
+    let value: Value = match serde_json::from_str(document) {
+        Ok(value) => value,
+        Err(err) => {
+            return refused(vec![diagnostic(
+                "/",
+                "INVALID_DOCUMENT",
+                format!("could not read the scenario as JSON: {err} Nothing was exported."),
+            )])
+        }
+    };
+    let text = serde_json::to_string(&value).expect("scenario json");
+    let saved = match load_scenario(&text) {
+        Ok(saved) => saved,
+        Err(diagnostics) => return refused(diagnostics),
+    };
+    let body = match encoding {
+        "json" => serde_json::to_string(&saved).map_err(|err| err.to_string()),
+        "yaml" => serde_json::to_value(&saved)
+            .map_err(|err| err.to_string())
+            .and_then(|value| serde_yaml::to_string(&value).map_err(|err| err.to_string())),
+        _ => unreachable!("encoding is checked above"),
+    };
+    match body {
+        Ok(body) => serde_json::to_string(&json!({
+            "ok": true,
+            "encoding": encoding,
+            "body": body,
+        }))
+        .expect("scenario export report"),
+        Err(err) => refused(vec![diagnostic(
+            "/",
+            "EXPORT_FAILED",
+            format!("could not write {encoding}: {err} Nothing was exported."),
+        )]),
+    }
+}
+
+fn load_scenario(text: &str) -> Result<SavedScenario, Vec<Diagnostic>> {
+    let mut value = parse_text(text)?;
+    if let Some(problem) = scenario_shape(&mut value) {
+        return Err(vec![problem]);
+    }
+    let document: SavedScenario =
+        serde_json::from_value(value).map_err(|err| vec![invalid_document(&err)])?;
+    let problems = scenario_links(&document);
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    Ok(document)
+}
+
+fn scenario_shape(value: &mut Value) -> Option<Diagnostic> {
+    if !value.is_object() {
+        return Some(diagnostic(
+            "/",
+            "INVALID_DOCUMENT",
+            "a scenario must be a mapping. This file was not imported.",
+        ));
+    }
+    let object = value.as_object_mut().expect("mapping");
+    if let Some(problem) = unsupported_key(object, SCENARIO_FIELDS, "") {
+        return Some(problem);
+    }
+    for key in ["id", "title", "ruleset", "starting_location"]
+        .into_iter()
+        .chain(SCENARIO_PROSE.iter().copied())
+    {
+        trim_string(object, key);
+        drop_if_null(object, key);
+    }
+    if let Some(problem) = required_text(
+        object,
+        "id",
+        "missing id. Name the scenario this file already is. This file was not imported.",
+    ) {
+        return Some(problem);
+    }
+    if let Some(problem) = required_text(
+        object,
+        "title",
+        "missing title. Keep the title this file already uses. This file was not imported.",
+    ) {
+        return Some(problem);
+    }
+    if let Some(problem) = required_text(
+        object,
+        "ruleset",
+        "missing ruleset. Name the ruleset this file already uses. This file was not imported.",
+    ) {
+        return Some(problem);
+    }
+    if let Some(problem) = required_text(
+        object,
+        "starting_location",
+        "missing starting_location. Name a place this file already contains. This file was not imported.",
+    ) {
+        return Some(problem);
+    }
+    for key in SCENARIO_PROSE {
+        if let Some(problem) = optional_text(object, key, "") {
+            return Some(problem);
+        }
+        drop_if_blank(object, key);
+    }
+    drop_if_null(object, "built_in");
+    if let Some(problem) = optional_bool(object, "built_in") {
+        return Some(problem);
+    }
+    place_list(object)
+}
+
+fn place_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
+    let Some(locations) = object.get_mut("locations") else {
+        return Some(diagnostic(
+            "/locations",
+            "MISSING_FIELD",
+            "missing locations. Name the places this file already contains. This file was not imported.",
+        ));
+    };
+    if locations.is_null() {
+        return Some(diagnostic(
+            "/locations",
+            "MISSING_FIELD",
+            "missing locations. Name the places this file already contains. This file was not imported.",
+        ));
+    }
+    let Some(rows) = locations.as_array_mut() else {
+        return Some(diagnostic(
+            "/locations",
+            "INVALID_PLACE",
+            "locations must be a list of places. This file was not imported.",
+        ));
+    };
+    if rows.is_empty() {
+        return Some(diagnostic(
+            "/locations",
+            "MISSING_FIELD",
+            "missing locations. Name the places this file already contains. This file was not imported.",
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for (index, row) in rows.iter_mut().enumerate() {
+        let path = format!("/locations/{index}");
+        let Some(place) = row.as_object_mut() else {
+            return Some(diagnostic(
+                &path,
+                "INVALID_PLACE",
+                "each place needs an id and a name. This file was not imported.",
+            ));
+        };
+        if let Some(problem) = unsupported_key(place, PLACE_FIELDS, &path) {
+            return Some(problem);
+        }
+        for key in ["id", "name", "description"] {
+            trim_string(place, key);
+            drop_if_null(place, key);
+        }
+        if let Some(problem) = required_text(
+            place,
+            "id",
+            "each place needs an id. This file was not imported.",
+        ) {
+            return Some(at_path(&path, problem));
+        }
+        if let Some(problem) = required_text(
+            place,
+            "name",
+            "each place needs the name this file already gives. This file was not imported.",
+        ) {
+            return Some(at_path(&path, problem));
+        }
+        if let Some(problem) = optional_text(place, "description", &path) {
+            return Some(problem);
+        }
+        drop_if_blank(place, "description");
+        let id = place.get("id").and_then(Value::as_str).unwrap_or("");
+        if !seen.insert(id.to_string()) {
+            return Some(diagnostic(
+                &format!("{path}/id"),
+                "DUPLICATE_PLACE",
+                format!(
+                    "duplicate place id \"{id}\". Keep the id this document already uses. This file was not imported."
+                ),
+            ));
+        }
+        if let Some(problem) = exit_list(place, &path) {
+            return Some(problem);
+        }
+    }
+    None
+}
+
+fn exit_list(place: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
+    drop_if_null(place, "exits");
+    let exits = place.get_mut("exits")?;
+    let Some(rows) = exits.as_array_mut() else {
+        return Some(diagnostic(
+            &format!("{path}/exits"),
+            "INVALID_PLACE",
+            "exits must be a list of place ids. This file was not imported.",
+        ));
+    };
+    for (index, exit) in rows.iter_mut().enumerate() {
+        let trimmed = match exit.as_str() {
+            Some(name) => name.trim().to_string(),
+            None => {
+                return Some(diagnostic(
+                    &format!("{path}/exits/{index}"),
+                    "INVALID_PLACE",
+                    "each exit must name a place. This file was not imported.",
+                ))
+            }
+        };
+        if trimmed.is_empty() {
+            return Some(diagnostic(
+                &format!("{path}/exits/{index}"),
+                "INVALID_PLACE",
+                "each exit must name a place. This file was not imported.",
+            ));
+        }
+        *exit = json!(trimmed);
+    }
+    None
+}
+
+fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
+    let mut problems = Vec::new();
+    let ids: BTreeSet<&str> = document
+        .locations
+        .iter()
+        .map(|place| place.id.as_str())
+        .collect();
+    if !ids.contains(document.starting_location.as_str()) {
+        problems.push(diagnostic(
+            "/starting_location",
+            "UNKNOWN_REFERENCE",
+            format!(
+                "starting_location \"{}\" is not a place in this file. Point it at one this document already names. This file was not imported.",
+                document.starting_location
+            ),
+        ));
+    }
+    if !document.ending_location.is_empty() && !ids.contains(document.ending_location.as_str()) {
+        problems.push(diagnostic(
+            "/ending_location",
+            "UNKNOWN_REFERENCE",
+            format!(
+                "ending_location \"{}\" is not a place in this file. Point it at one this document already names. This file was not imported.",
+                document.ending_location
+            ),
+        ));
+    }
+    for (index, place) in document.locations.iter().enumerate() {
+        for (exit_index, exit) in place.exits.iter().enumerate() {
+            if !ids.contains(exit.as_str()) {
+                problems.push(diagnostic(
+                    &format!("/locations/{index}/exits/{exit_index}"),
+                    "UNKNOWN_REFERENCE",
+                    format!(
+                        "exit \"{exit}\" is not a place in this file. Point it at one this document already names. This file was not imported."
+                    ),
+                ));
+            }
+        }
+    }
+    if !problems.is_empty() {
+        return problems;
+    }
+    let reached = reachable_places(document);
+    let start_name = document
+        .locations
+        .iter()
+        .find(|place| place.id == document.starting_location)
+        .map(|place| place.name.as_str())
+        .unwrap_or(document.starting_location.as_str());
+    for (index, place) in document.locations.iter().enumerate() {
+        if !reached.contains(place.id.as_str()) {
+            problems.push(diagnostic(
+                &format!("/locations/{index}"),
+                "UNREACHABLE_PLACE",
+                format!(
+                    "place \"{}\" cannot be reached from \"{start_name}\". Connect it from a place this file already names. This file was not imported.",
+                    place.name
+                ),
+            ));
+        }
+    }
+    problems
+}
+
+fn reachable_places(document: &SavedScenario) -> BTreeSet<String> {
+    let mut reached = BTreeSet::new();
+    let mut pending = vec![document.starting_location.clone()];
+    reached.insert(document.starting_location.clone());
+    while let Some(current) = pending.pop() {
+        let Some(place) = document.locations.iter().find(|place| place.id == current) else {
+            continue;
+        };
+        let exits = place.exits.clone();
+        for exit in exits {
+            if document
+                .locations
+                .iter()
+                .any(|candidate| candidate.id == exit)
+                && reached.insert(exit.clone())
+            {
+                pending.push(exit);
+            }
+        }
+    }
+    reached
+}
+
+fn unsupported_key(
+    object: &Map<String, Value>,
+    allowed: &[&str],
+    path: &str,
+) -> Option<Diagnostic> {
+    let key = object.keys().find(|key| !allowed.contains(&key.as_str()))?;
+    Some(diagnostic(
+        &format!("{path}/{key}"),
+        "UNSUPPORTED_FIELD",
+        format!("unsupported field \"{key}\". This file was not imported."),
+    ))
+}
+
+fn required_text(object: &Map<String, Value>, key: &str, message: &str) -> Option<Diagnostic> {
+    match object.get(key) {
+        Some(Value::String(text)) if !text.is_empty() => None,
+        Some(Value::String(_)) | None => {
+            Some(diagnostic(&format!("/{key}"), "MISSING_FIELD", message))
+        }
+        _ => Some(diagnostic(
+            &format!("/{key}"),
+            "INVALID_DOCUMENT",
+            format!("\"{key}\" must be text. This file was not imported."),
+        )),
+    }
+}
+
+fn optional_text(object: &Map<String, Value>, key: &str, path: &str) -> Option<Diagnostic> {
+    match object.get(key) {
+        None | Some(Value::String(_)) => None,
+        _ => Some(diagnostic(
+            &format!("{path}/{key}"),
+            "INVALID_DOCUMENT",
+            format!("\"{key}\" must be text. This file was not imported."),
+        )),
+    }
+}
+
+fn at_path(path: &str, problem: Diagnostic) -> Diagnostic {
+    let key = problem.path.trim_start_matches('/');
+    diagnostic(&format!("{path}/{key}"), problem.code, problem.message)
+}
+
+fn optional_bool(object: &Map<String, Value>, key: &str) -> Option<Diagnostic> {
+    match object.get(key) {
+        None | Some(Value::Bool(_)) => None,
+        _ => Some(diagnostic(
+            &format!("/{key}"),
+            "INVALID_DOCUMENT",
+            format!("\"{key}\" must be true or false. This file was not imported."),
+        )),
+    }
+}
+
+fn trim_string(object: &mut Map<String, Value>, key: &str) {
+    if let Some(Value::String(text)) = object.get_mut(key) {
+        *text = text.trim().to_string();
+    }
+}
+
+fn drop_if_null(object: &mut Map<String, Value>, key: &str) {
+    if object.get(key).is_some_and(Value::is_null) {
+        object.remove(key);
+    }
+}
+
+fn drop_if_blank(object: &mut Map<String, Value>, key: &str) {
+    if object
+        .get(key)
+        .and_then(Value::as_str)
+        .is_some_and(str::is_empty)
+    {
+        object.remove(key);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -972,5 +1456,174 @@ mod tests {
         let message = missing["diagnostics"][0]["message"].as_str().unwrap();
         assert!(message.contains("missing-cover"), "{message}");
         assert!(message.contains("not imported"), "{message}");
+    }
+
+    fn corridor() -> Value {
+        json!({
+            "id": "bell",
+            "title": "Bell",
+            "ruleset": "ember-lite",
+            "designer": "Mira Holt",
+            "author": "Mira Holt",
+            "developer": "Enedi",
+            "built_in": true,
+            "description": "The hearths are cold.",
+            "setup": "Dusk over the square.",
+            "starting_location": "square",
+            "ending_location": "bridge",
+            "locations": [
+                {
+                    "id": "square",
+                    "name": "The Square",
+                    "description": "Cold hearthstones.",
+                    "exits": ["bridge"]
+                },
+                {
+                    "id": "bridge",
+                    "name": "The Bridge",
+                    "description": "A low stone bridge.",
+                    "exits": ["square"]
+                }
+            ]
+        })
+    }
+
+    #[test]
+    fn scenario_places_round_trip_credits_and_the_named_start() {
+        let source = corridor();
+        let imported = parsed(&import_scenario(&serde_yaml::to_string(&source).unwrap()));
+        assert_eq!(imported["ok"], true, "{imported}");
+        let document = &imported["document"];
+        assert_eq!(document["id"], "bell");
+        assert_eq!(document["title"], "Bell");
+        assert_eq!(document["ruleset"], "ember-lite");
+        assert_eq!(document["designer"], "Mira Holt");
+        assert_eq!(document["author"], "Mira Holt");
+        assert_eq!(document["developer"], "Enedi");
+        assert!(document.get("publisher").is_none());
+        assert_eq!(document["built_in"], json!(true));
+        assert_eq!(document["description"], "The hearths are cold.");
+        assert_eq!(document["starting_location"], "square");
+        assert_eq!(document["ending_location"], "bridge");
+        assert_eq!(document["locations"][0]["id"], "square");
+        assert_eq!(document["locations"][0]["name"], "The Square");
+        assert_eq!(document["locations"][0]["exits"], json!(["bridge"]));
+        assert_eq!(document["locations"][1]["id"], "bridge");
+        assert!(document.get("party").is_none());
+        assert_eq!(document["locations"].as_array().unwrap().len(), 2);
+
+        let as_json = parsed(&export_scenario(&document.to_string(), "json"));
+        let as_yaml = parsed(&export_scenario(&document.to_string(), "yaml"));
+        assert_eq!(
+            parsed(&import_scenario(as_json["body"].as_str().unwrap()))["document"],
+            *document
+        );
+        assert_eq!(
+            parsed(&import_scenario(as_yaml["body"].as_str().unwrap()))["document"],
+            *document
+        );
+
+        let compiled = parsed(&crate::compile_json(&document.to_string()).unwrap());
+        assert_eq!(compiled["plan"], Value::Null);
+        assert_eq!(compiled["diagnostics"][0]["code"], "UNKNOWN_FORMAT");
+        assert!(compiled["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("missing format"));
+    }
+
+    #[test]
+    fn a_missing_start_or_unreachable_place_is_not_imported() {
+        let mut missing_title = corridor();
+        missing_title.as_object_mut().unwrap().remove("title");
+        let refused_title = parsed(&import_scenario(&missing_title.to_string()));
+        assert_eq!(refused_title["ok"], json!(false));
+        assert!(refused_title.get("document").is_none());
+        assert_eq!(refused_title["diagnostics"][0]["path"], "/title");
+        assert_eq!(refused_title["diagnostics"][0]["code"], "MISSING_FIELD");
+        let title_message = refused_title["diagnostics"][0]["message"].as_str().unwrap();
+        assert!(title_message.contains("not imported"), "{title_message}");
+        assert!(!title_message.contains("Untitled"), "{title_message}");
+
+        let mut missing_ruleset = corridor();
+        missing_ruleset.as_object_mut().unwrap().remove("ruleset");
+        let refused_ruleset = parsed(&import_scenario(&missing_ruleset.to_string()));
+        assert_eq!(refused_ruleset["ok"], json!(false));
+        assert!(refused_ruleset.get("document").is_none());
+        assert!(!refused_ruleset["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("ember-lite"));
+
+        let mut missing_start = corridor();
+        missing_start
+            .as_object_mut()
+            .unwrap()
+            .remove("starting_location");
+        let refused_start = parsed(&import_scenario(&missing_start.to_string()));
+        assert_eq!(
+            refused_start["diagnostics"][0]["path"],
+            "/starting_location"
+        );
+        assert_eq!(refused_start["diagnostics"][0]["code"], "MISSING_FIELD");
+        assert!(refused_start.get("document").is_none());
+
+        let mut unknown_start = corridor();
+        unknown_start["starting_location"] = json!("hollow");
+        let refused_unknown = parsed(&import_scenario(&unknown_start.to_string()));
+        assert_eq!(
+            refused_unknown["diagnostics"][0]["code"],
+            "UNKNOWN_REFERENCE"
+        );
+        assert_eq!(
+            refused_unknown["diagnostics"][0]["path"],
+            "/starting_location"
+        );
+        assert!(refused_unknown.get("document").is_none());
+
+        let mut unknown_exit = corridor();
+        unknown_exit["locations"][0]["exits"] = json!(["hollow"]);
+        let refused_exit = parsed(&import_scenario(&unknown_exit.to_string()));
+        assert_eq!(refused_exit["diagnostics"][0]["code"], "UNKNOWN_REFERENCE");
+        assert_eq!(
+            refused_exit["diagnostics"][0]["path"],
+            "/locations/0/exits/0"
+        );
+        assert!(refused_exit.get("document").is_none());
+
+        let mut unreachable = corridor();
+        unreachable["locations"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": "hollow", "name": "The Hollow"}));
+        let refused_far = parsed(&import_scenario(&unreachable.to_string()));
+        assert_eq!(refused_far["ok"], json!(false));
+        assert!(refused_far.get("document").is_none());
+        assert_eq!(refused_far["diagnostics"][0]["code"], "UNREACHABLE_PLACE");
+        assert_eq!(refused_far["diagnostics"][0]["path"], "/locations/2");
+        let far_message = refused_far["diagnostics"][0]["message"].as_str().unwrap();
+        assert!(far_message.contains("The Hollow"), "{far_message}");
+        assert!(far_message.contains("The Square"), "{far_message}");
+        assert!(far_message.contains("not imported"), "{far_message}");
+
+        let mut duplicate = corridor();
+        duplicate["locations"][1]["id"] = json!("square");
+        let refused_duplicate = parsed(&import_scenario(&duplicate.to_string()));
+        assert_eq!(
+            refused_duplicate["diagnostics"][0]["code"],
+            "DUPLICATE_PLACE"
+        );
+        assert_eq!(
+            refused_duplicate["diagnostics"][0]["path"],
+            "/locations/1/id"
+        );
+        assert!(refused_duplicate.get("document").is_none());
+
+        let mut extra = corridor();
+        extra["narration"] = json!("The mist speaks.");
+        let refused_extra = parsed(&import_scenario(&extra.to_string()));
+        assert_eq!(refused_extra["diagnostics"][0]["code"], "UNSUPPORTED_FIELD");
+        assert_eq!(refused_extra["diagnostics"][0]["path"], "/narration");
+        assert!(refused_extra.get("document").is_none());
     }
 }
