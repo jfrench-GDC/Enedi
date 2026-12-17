@@ -2,8 +2,8 @@
 
 The Rust host stores the campaign once. Each connection reads that save.
 A command with no attached session is refused and the save stays as it was.
-An attached command is not applied here. The Python table server still runs
-the live session.
+An attached command is not applied here. The live table server asks this
+gate before it writes a command. The CLI still runs its own session.
 """
 
 from __future__ import annotations

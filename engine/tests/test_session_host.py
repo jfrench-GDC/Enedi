@@ -1,13 +1,22 @@
 """A second connection reads one saved campaign. A command with no session does not.
 
 The Rust host is the presence gate. It does not apply the command.
+The live table asks that gate before it writes a command.
 """
 
 import json
+import http.cookiejar
+import os
+import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
 from copy import deepcopy
 
 from dmcore.procedures import ProcedureError
+from dmcore.provider import ScriptedProvider
+from dmcore.serve import TABLE_CONNECTION, build_app, make_server
 from dmcore.session_host import SessionHost
 
 
@@ -101,3 +110,104 @@ class SessionHostTests(unittest.TestCase):
         with self.assertRaises(ProcedureError):
             host._op("invent")
         self.assertEqual(host.state, before)
+
+    def test_the_live_table_refuses_a_command_with_no_session_without_writing(self):
+        """A session-less command on the live table is the gate's refusal, and the save stays."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        database = os.path.join(folder.name, "table.sqlite")
+        token = "table-token"
+        secret = "the-bell-is-under-the-dock"
+        app = build_app(
+            os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml"),
+            db=database,
+            campaign_id="live-table",
+            provider=ScriptedProvider(["The fog stays where it is."]),
+            seed=1,
+            token=token,
+        )
+        self.addCleanup(app.store.close)
+        httpd = make_server(app, "127.0.0.1", 0)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        jar = http.cookiejar.CookieJar()
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        opener.open(f"http://127.0.0.1:{port}/?k={token}").read()
+
+        live = next(iter(app.seats.claims))
+        first = app.presence.view(TABLE_CONNECTION)
+        phone = app.presence.view(live)
+        self.assertEqual(phone["code"], "VISIBLE")
+        self.assertEqual(phone["view"], first["view"])
+        second = app.attach_connection("bram")
+        self.assertTrue(second["ok"])
+        self.assertEqual(second["code"], "ATTACHED")
+        self.assertEqual(second["view"], first["view"])
+        self.assertEqual(list(app.presence.state["campaigns"]), [app.engine.campaign.id])
+        self.assertEqual(second["view"]["id"], app.engine.campaign.id)
+        self.assertEqual(second["view"]["current_location"], app.engine.campaign.current_location)
+        saved_view = json.dumps(second["view"], sort_keys=True)
+
+        before_signature = app.engine.campaign.state_signature()
+        before_saved = app.store.load_campaign(app.engine.campaign.id).state_signature()
+        before_updated = app.store.conn.execute(
+            "SELECT updated_at FROM campaigns WHERE id = ?",
+            (app.engine.campaign.id,),
+        ).fetchone()["updated_at"]
+        before_changes = app.store.conn.total_changes
+        left = app.detach_connection(live)
+        self.assertEqual(left["code"], "DETACHED")
+        self.assertNotIn(live, app.presence.state["connections"])
+        self.assertEqual(app.presence.state["connections"].get("bram"), app.engine.campaign.id)
+        self.assertEqual(app.presence.state["connections"].get(TABLE_CONNECTION), app.engine.campaign.id)
+
+        code, body = _post(opener, port, "/api/take", {"item": "lantern", "secret": secret})
+        self.assertEqual(code, 400)
+        self.assertFalse(body["ok"])
+        self.assertFalse(body["applied"])
+        self.assertEqual(body["code"], "NO_SESSION")
+        self.assertNotIn("state", body)
+        self.assertNotIn("view", body)
+        self.assertNotIn("command", body)
+        self.assertNotIn(secret, json.dumps(body))
+        self.assertNotIn(secret, json.dumps(app.presence.state))
+        self.assertEqual(app.engine.campaign.state_signature(), before_signature)
+        self.assertEqual(
+            app.store.load_campaign(app.engine.campaign.id).state_signature(),
+            before_saved,
+        )
+        self.assertEqual(
+            app.store.conn.execute(
+                "SELECT updated_at FROM campaigns WHERE id = ?",
+                (app.engine.campaign.id,),
+            ).fetchone()["updated_at"],
+            before_updated,
+        )
+        self.assertEqual(app.store.conn.total_changes, before_changes)
+        self.assertEqual(json.dumps(app.presence.view("bram")["view"], sort_keys=True), saved_view)
+        again = app.attach_connection("bram")
+        self.assertEqual(again["view"], second["view"])
+
+        app.attach_connection(live)
+        allowed, played = _post(opener, port, "/api/take", {"item": "lantern"})
+        self.assertNotEqual(played.get("code"), "NO_SESSION")
+        self.assertGreater(app.store.conn.total_changes, before_changes)
+        self.assertIn(allowed, (200, 400))
+
+
+def _post(opener, port: int, path: str, obj: dict) -> tuple[int, dict]:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}",
+        data=json.dumps(obj).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with opener.open(req) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read().decode("utf-8"))
