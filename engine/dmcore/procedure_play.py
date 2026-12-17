@@ -292,12 +292,26 @@ def _seat_projection(engine, runner, pc, pending, cancel, executor=None) -> dict
     }
 
 
+def _seat_zones(engine, actor):
+    """The saved screen for this seat. Rust decides which controls offer actions."""
+    from .systems import profile_for
+
+    profile = profile_for(getattr(engine.campaign, "ruleset", "") or "")
+    layout = profile.get("layout")
+    if not isinstance(layout, dict):
+        return None
+    entity = engine.campaign.entities.get(actor)
+    face = "gm" if getattr(entity, "kind", None) == "gm" else "player"
+    zones = layout.get(face)
+    return zones if isinstance(zones, dict) else None
+
+
 def _offer_view(engine, runner, actor, pending) -> dict:
     """The campaign facts the offer command needs. It does not read the database."""
     runner.ensure_actor(actor)
     entity = engine.campaign.entities.get(actor)
     pause = (pending or {}).get("session") or {}
-    return {
+    view = {
         "actor": actor,
         "kind": getattr(entity, "kind", None),
         "present": entity is not None,
@@ -323,6 +337,10 @@ def _offer_view(engine, runner, actor, pending) -> dict:
         "done_procs": list(runner.done_procs),
         "profile": runner.profile,
     }
+    zones = _seat_zones(engine, actor)
+    if zones is not None:
+        view["layout"] = zones
+    return view
 
 
 def _panel_actions(engine, runner, pc, pending, cancel):

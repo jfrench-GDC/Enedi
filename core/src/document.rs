@@ -3,9 +3,12 @@
 //! `migration::import_checks` still translates a procedure section and leaves
 //! the rest of the book outside that draft. This is the path the editor and the
 //! host both call. Characters, kit, world, engine values, seats, and book links
-//! are part of the ruleset. A book with no procedures still keeps those
-//! definitions. A gap, a prose cost, or an unreadable procedure is a diagnostic
-//! and does not publish a plan.
+//! are part of the ruleset. A table layout names the played seats: a player
+//! face that shows Actions or Authored actions is where those procedures are
+//! offered. Shelving both controls removes that offer. The GM face does not
+//! receive them. A book with no procedures still keeps its definitions. A gap,
+//! a prose cost, or an unreadable procedure is a diagnostic and does not
+//! publish a plan.
 
 use crate::migration;
 use crate::model::*;
@@ -878,6 +881,102 @@ fn fold_world(source: &Value, rules: &mut Rules, faults: &mut Vec<Fault>) {
     }
 }
 
+const PLAYED_CONTROLS: &[&str] = &["actions", "authored_actions"];
+
+fn zones_show_actions(zones: &Map<String, Value>) -> bool {
+    PLAYED_CONTROLS.iter().copied().any(|control| {
+        zones.iter().any(|(zone, items)| {
+            zone != "off"
+                && items
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|item| item.as_str() == Some(control)))
+        })
+    })
+}
+
+/// Bind player procedures to the layout faces that show them.
+///
+/// The procedure importer still records a synthetic `actor` seat. Once a
+/// layout is present, that seat is not the one play uses.
+fn publish_played_seats(source: &Value, ruleset: &mut Ruleset) -> Vec<Fault> {
+    let mut faults = Vec::new();
+    let Some(layout) = source.get("layout").and_then(Value::as_object) else {
+        return faults;
+    };
+    if layout.is_empty() {
+        return faults;
+    }
+    let mut played = Vec::new();
+    for (face, zones) in layout {
+        if !atom(face) {
+            continue;
+        }
+        let Some(zones) = zones.as_object() else {
+            faults.push(fault(
+                &format!("/layout/{face}"),
+                "INVALID",
+                "A seat layout lists the controls in each zone",
+            ));
+            continue;
+        };
+        if face != "gm" && zones_show_actions(zones) {
+            played.push(face.clone());
+        }
+    }
+    if !faults.is_empty() {
+        return faults;
+    }
+    ruleset
+        .rules
+        .actions
+        .retain(|action| action.seat != "actor.seat.player");
+    played.sort();
+    let mut procedures: Vec<(String, String)> = ruleset
+        .rules
+        .procedures
+        .iter()
+        .filter(|procedure| procedure.access == Access::Player)
+        .map(|procedure| {
+            (
+                procedure.id.clone(),
+                format!("{}.procedure.{}", procedure.owner, procedure.id),
+            )
+        })
+        .collect();
+    procedures.sort();
+    for face in &played {
+        let seat = format!("table.seat.{face}");
+        let mut bindings = Vec::new();
+        for (id, procedure) in &procedures {
+            let action_id = format!("{face}-{id}");
+            if !ruleset
+                .rules
+                .actions
+                .iter()
+                .any(|action| action.owner == "table" && action.id == action_id)
+            {
+                ruleset.rules.actions.push(Action {
+                    owner: "table".into(),
+                    id: action_id.clone(),
+                    procedure: procedure.clone(),
+                    seat: seat.clone(),
+                });
+            }
+            bindings.push(format!("table.action.{action_id}"));
+        }
+        if !bindings.is_empty()
+            && !ruleset
+                .presentation
+                .panels
+                .iter()
+                .any(|panel| panel.seat == seat)
+        {
+            ruleset.presentation.panels.push(Panel { seat, bindings });
+        }
+    }
+    faults
+}
+
 fn fold_seats(source: &Value, rules: &mut Rules) {
     let Some(layout) = source.get("layout").and_then(Value::as_object) else {
         return;
@@ -975,13 +1074,23 @@ fn definition_count(index: &BTreeMap<String, String>) -> usize {
 
 fn action_list(ruleset: &Ruleset, report: &Report) -> Vec<Value> {
     let mut actions = Vec::new();
+    let mut seen = BTreeSet::new();
     for keys in report.actions.values() {
         for key in keys {
-            let id = key.rsplit('.').next().unwrap_or(key);
-            let label = ruleset
-                .presentation
-                .labels
-                .get(&format!("actor.procedure.{id}"))
+            let action = ruleset
+                .rules
+                .actions
+                .iter()
+                .find(|action| format!("{}.action.{}", action.owner, action.id) == *key);
+            let procedure = action.map(|action| action.procedure.as_str());
+            let id = procedure
+                .and_then(|name| name.rsplit('.').next())
+                .unwrap_or_else(|| key.rsplit('.').next().unwrap_or(key));
+            if !seen.insert(id.to_string()) {
+                continue;
+            }
+            let label = procedure
+                .and_then(|name| ruleset.presentation.labels.get(name))
                 .cloned()
                 .filter(|text| !text.is_empty())
                 .unwrap_or_else(|| id.to_string());
@@ -1010,6 +1119,7 @@ pub fn compile_bundle(source: &Value) -> Value {
     fold_kit(source, &mut ruleset.rules, &mut faults);
     fold_world(source, &mut ruleset.rules, &mut faults);
     fold_seats(source, &mut ruleset.rules);
+    faults.extend(publish_played_seats(source, &mut ruleset));
     fold_book(source, &mut ruleset);
     if !faults.is_empty() {
         return json!({
@@ -1047,6 +1157,8 @@ pub fn compile_bundle(source: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Ruleset;
+    use crate::rehearsal::rehearse;
 
     fn bundle(source: Value) -> Value {
         compile_bundle(&source)
@@ -1151,5 +1263,161 @@ mod tests {
         assert!(fields
             .iter()
             .any(|field| field["id"] == "light" && field["initial"]["number"] == 2));
+    }
+
+    fn seated(layout: Value) -> Value {
+        json!({
+            "name": "Table",
+            "family": "blank",
+            "sheet": "written",
+            "characters": [{"id": "ada", "name": "Ada", "nerve": 2}],
+            "procedures": {
+                "version": 1,
+                "revision": "seats",
+                "resources": [{
+                    "id": "light", "label": "Light", "min": 0, "max": 6,
+                    "initial": 1, "owner": "personal"
+                }],
+                "procedures": [
+                    {
+                        "id": "search",
+                        "label": "Search",
+                        "player_action": true,
+                        "steps": [{"op": "adjust", "resource": "light", "amount": {"lit": -1}}]
+                    },
+                    {
+                        "id": "helper",
+                        "label": "Helper",
+                        "player_action": false,
+                        "steps": [{"op": "adjust", "resource": "light", "amount": {"lit": 1}}]
+                    }
+                ]
+            },
+            "layout": layout
+        })
+    }
+
+    fn action_ids(compiled: &Value) -> Vec<String> {
+        compiled["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_table_layout_offers_search_on_the_player_seat_and_not_the_gm() {
+        let shown = bundle(seated(json!({
+            "player": {"play": ["actions"], "hero": ["sheet"]},
+            "companion": {"play": ["scene"]},
+            "gm": {"scene": ["actions"]}
+        })));
+        assert_eq!(shown["ok"], json!(true), "{}", shown["diagnostics"]);
+        assert_eq!(action_ids(&shown), vec!["search".to_string()]);
+        let report = &shown["report"]["actions"];
+        assert_eq!(
+            report["table.seat.player"],
+            json!(["table.action.player-search"])
+        );
+        assert!(report.get("table.seat.companion").is_none());
+        assert!(report.get("table.seat.gm").is_none());
+        assert!(report.get("actor.seat.player").is_none());
+        let fields = shown["draft"]["rules"]["fields"].as_array().unwrap();
+        assert!(fields
+            .iter()
+            .any(|field| field["owner"] == "ada" && field["id"] == "nerve"));
+        let procedures = shown["draft"]["rules"]["procedures"].as_array().unwrap();
+        assert!(procedures.iter().any(|row| row["id"] == "helper"));
+
+        let moved = bundle(seated(json!({
+            "player": {"hero": ["actions"], "play": ["sheet"]},
+            "companion": {"play": ["scene"]},
+            "gm": {"scene": ["actions"]}
+        })));
+        assert_eq!(moved["report"]["digest"], shown["report"]["digest"]);
+
+        let shelved = bundle(seated(json!({
+            "player": {"play": ["scene"], "off": ["actions", "authored_actions"]},
+            "companion": {"play": ["scene"]},
+            "gm": {"scene": ["actions"]}
+        })));
+        assert_eq!(shelved["ok"], json!(true), "{}", shelved["diagnostics"]);
+        assert!(action_ids(&shelved).is_empty());
+        assert_ne!(shelved["report"]["digest"], shown["report"]["digest"]);
+        let shelved_fields = shelved["draft"]["rules"]["fields"].as_array().unwrap();
+        assert!(shelved_fields
+            .iter()
+            .any(|field| field["owner"] == "ada" && field["id"] == "nerve"));
+
+        let imported = migration::import_checks(&seated(json!({
+            "player": {"play": ["actions"]}
+        })))
+        .expect("the procedure importer stays on its own seat");
+        let imported_actions = imported["draft"]["rules"]["actions"].as_array().unwrap();
+        assert!(imported_actions
+            .iter()
+            .any(|action| action["seat"] == "actor.seat.player" && action["id"] == "search"));
+
+        let rules: Ruleset = serde_json::from_value(shown["draft"].clone()).unwrap();
+        let played = rehearse(
+            &rules,
+            serde_json::from_value(json!({
+                "seed": 1,
+                "commands": [{
+                    "kind": "play",
+                    "seat": "table.seat.player",
+                    "action": "table.action.player-search"
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let receipt = &played["receipts"][0];
+        assert_eq!(receipt["accepted"], json!(true), "{receipt}");
+        assert_eq!(
+            receipt["state"]["balances"]["actor.resource.light"],
+            json!(0)
+        );
+
+        let shelved_rules: Ruleset = serde_json::from_value(shelved["draft"].clone()).unwrap();
+        let refused = rehearse(
+            &shelved_rules,
+            serde_json::from_value(json!({
+                "seed": 1,
+                "commands": [{
+                    "kind": "play",
+                    "seat": "actor.seat.player",
+                    "action": "actor.action.search"
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let refusal = &refused["receipts"][0];
+        assert_eq!(refusal["accepted"], json!(false), "{refusal}");
+        assert_eq!(
+            refusal["state"]["balances"]["actor.resource.light"],
+            json!(1)
+        );
+    }
+
+    #[test]
+    fn a_seat_layout_that_is_not_zones_is_refused() {
+        let compiled = bundle(seated(json!({"player": ["actions"]})));
+        assert_eq!(compiled["ok"], json!(false));
+        assert!(compiled["report"].is_null());
+        let messages: Vec<&str> = compiled["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["message"].as_str().unwrap_or(""))
+            .collect();
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.contains("lists the controls")),
+            "{messages:?}"
+        );
     }
 }

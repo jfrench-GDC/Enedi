@@ -1210,6 +1210,55 @@ class RustAuthority(unittest.TestCase):
             next(row["initial"] for row in document["resources"] if row["id"] == "insight"),
             1,
         )
+    def _screen(self, play, off):
+        systems.save_profile({
+            "id": "authority", "name": "Authority", "family": "blank",
+            "procedures": _book(), "procedures_intent": "replace",
+            "layout": {
+                "player": {"play": play, "off": off},
+                "gm": {"scene": ["actions", "advance"]},
+            },
+        })
+
+    def test_a_shelved_actions_control_is_not_offered_and_changes_nothing(self):
+        """M1. The saved player screen decides whether player procedures are offered."""
+        engine = self.engine
+        self._screen(["scene"], ["actions", "authored_actions"])
+        laid = systems.profile_for("authority")["layout"]["player"]
+        self.assertIn("actions", laid["off"])
+        self.assertIn("authored_actions", laid["off"])
+        self.assertNotIn("actions", laid.get("play") or [])
+        with core_bridge.python_gameplay_disabled():
+            offered = [
+                row["id"] for row in panel(engine, engine.campaign.entities["pc"])["actions"]
+            ]
+            self.assertNotIn("mark", offered)
+            self.assertNotIn("spend", offered)
+            self.assertIn("end-turn", offered)
+            for _ in range(2):
+                with self.assertRaises(EngineError) as refused:
+                    execute_action(
+                        {"type": "kernel_action", "actor": "pc", "action": "mark"}, engine,
+                    )
+                self.assertIn("Put Actions on the player screen", str(refused.exception))
+            self.assertIsNone(_turns(engine))
+            engine = self._reload(engine)
+            offered = [
+                row["id"] for row in panel(engine, engine.campaign.entities["pc"])["actions"]
+            ]
+            self.assertNotIn("mark", offered)
+            self.assertIsNone(_turns(engine))
+
+            self._screen(["actions", "authored_actions"], [])
+            offered = [
+                row["id"] for row in panel(engine, engine.campaign.entities["pc"])["actions"]
+            ]
+            self.assertIn("mark", offered)
+            self.assertIn("end-turn", offered)
+            execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "mark"}, engine,
+            )
+            self.assertEqual(_turns(engine), 2)
 
 
 def _resource(engine, rid):

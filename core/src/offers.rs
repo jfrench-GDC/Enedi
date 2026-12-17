@@ -16,6 +16,9 @@ pub fn offers(view: &str) -> Result<String, String> {
     serde_json::to_string(&body).map_err(|err| err.to_string())
 }
 
+/// The player screen is not showing Actions or Authored actions.
+pub const SHELVED_ACTIONS: &str = "Put Actions on the player screen in Studio";
+
 /// The player-facing reason a play command must be refused. An empty string means it may run.
 pub fn action_blocked(view: &Value, action_id: &str) -> Result<String, String> {
     if action_id.is_empty() {
@@ -30,7 +33,27 @@ pub fn action_blocked(view: &Value, action_id: &str) -> Result<String, String> {
     if row.get("player_action") != Some(&Value::Bool(true)) {
         return Ok("Unknown action".into());
     }
+    if layout_hides_actions(view) {
+        return Ok(SHELVED_ACTIONS.into());
+    }
     blocked(view, text(view.get("actor")).as_str(), &row)
+}
+
+/// `None` when this view has no layout. `true` when both action controls are off the screen.
+fn layout_hides_actions(view: &Value) -> bool {
+    let Some(layout) = view.get("layout") else {
+        return false;
+    };
+    let Some(zones) = layout.as_object() else {
+        return true;
+    };
+    !zones.iter().any(|(zone, items)| {
+        zone != "off"
+            && items.as_array().is_some_and(|rows| {
+                rows.iter()
+                    .any(|item| matches!(item.as_str(), Some("actions" | "authored_actions")))
+            })
+    })
 }
 
 fn resource_rows(view: &Value) -> Vec<Value> {
@@ -128,17 +151,19 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    for row in procedures
-        .iter()
-        .filter(|row| row.get("player_action") == Some(&json!(true)))
-    {
-        let id = text(row.get("id"));
-        actions.push(chip(
-            &id,
-            text(row.get("label")).as_str(),
-            cost_of(row),
-            &blocked(view, &actor, row)?,
-        ));
+    if !layout_hides_actions(view) {
+        for row in procedures
+            .iter()
+            .filter(|row| row.get("player_action") == Some(&json!(true)))
+        {
+            let id = text(row.get("id"));
+            actions.push(chip(
+                &id,
+                text(row.get("label")).as_str(),
+                cost_of(row),
+                &blocked(view, &actor, row)?,
+            ));
+        }
     }
     if !actions
         .iter()
@@ -769,4 +794,101 @@ fn i64_of(value: &Value) -> Option<i64> {
     value
         .as_i64()
         .or_else(|| value.as_f64().map(|number| number as i64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seat(layout: Option<Value>, pending: Option<Value>) -> Value {
+        let mut body = json!({
+            "actor": "pc",
+            "kind": "pc",
+            "present": true,
+            "alive": true,
+            "ended": false,
+            "procedures": [
+                {
+                    "id": "mark",
+                    "label": "Mark",
+                    "player_action": true,
+                    "steps": [{"op": "set", "name": "note"}]
+                },
+                {
+                    "id": "helper",
+                    "label": "Helper",
+                    "player_action": false,
+                    "steps": [{"op": "set", "name": "note"}]
+                }
+            ]
+        });
+        if let Some(layout) = layout {
+            body["layout"] = layout;
+        }
+        if let Some(pending) = pending {
+            body["pending"] = pending;
+        }
+        body
+    }
+
+    fn ids(view: &Value) -> Vec<String> {
+        let parsed: Value = serde_json::from_str(&offers(&view.to_string()).unwrap()).unwrap();
+        parsed["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_layout_without_actions_hides_the_procedure_and_keeps_the_answer() {
+        let open = seat(None, None);
+        let open_ids = ids(&open);
+        assert!(open_ids.contains(&"mark".to_string()));
+        assert!(!open_ids.contains(&"helper".to_string()));
+        assert!(open_ids.contains(&"end-turn".to_string()));
+        assert_ne!(action_blocked(&open, "mark").unwrap(), SHELVED_ACTIONS);
+
+        let shown = seat(Some(json!({"play": ["actions"], "off": []})), None);
+        assert!(ids(&shown).contains(&"mark".to_string()));
+
+        let shelved = seat(
+            Some(json!({"play": ["scene"], "off": ["actions", "authored_actions"]})),
+            None,
+        );
+        let shelved_ids = ids(&shelved);
+        assert!(!shelved_ids.contains(&"mark".to_string()));
+        assert!(shelved_ids.contains(&"end-turn".to_string()));
+        assert_eq!(action_blocked(&shelved, "mark").unwrap(), SHELVED_ACTIONS);
+
+        let waiting = seat(
+            Some(json!({"off": ["actions", "authored_actions"]})),
+            Some(json!({
+                "decision": "kept",
+                "actor": "pc",
+                "pause": {"options": [{"id": "yes", "label": "Yes"}]}
+            })),
+        );
+        let waiting_ids = ids(&waiting);
+        assert!(waiting_ids.contains(&"answer-kept-0".to_string()));
+        assert!(!waiting_ids.contains(&"mark".to_string()));
+        assert!(waiting_ids.contains(&"end-turn".to_string()));
+
+        let reaction = seat(
+            Some(json!({"off": ["actions", "authored_actions"]})),
+            Some(json!({
+                "actor": "pc",
+                "pause": {
+                    "kind": "waiting_reaction",
+                    "procedure": "riposte",
+                    "optional": true
+                }
+            })),
+        );
+        let reaction_ids = ids(&reaction);
+        assert!(reaction_ids.contains(&"riposte".to_string()));
+        assert!(reaction_ids.contains(&"pass".to_string()));
+        assert!(!reaction_ids.contains(&"mark".to_string()));
+    }
 }
