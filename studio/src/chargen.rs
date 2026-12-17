@@ -712,6 +712,13 @@ fn people_author(s: &Studio, k: &Kit, book: &Book) -> El {
             "No characters yet. A person starts with the fields and tracks above.",
         ));
     }
+    panel = panel.child(crate::pickers::text_line(
+        k,
+        s,
+        "@character.trait",
+        "Trait",
+        |_, _| {},
+    ));
     for person in &book.characters {
         let id = str_of(person, "id");
         let name = str_of(person, "name");
@@ -719,7 +726,20 @@ fn people_author(s: &Studio, k: &Kit, book: &Book) -> El {
             continue;
         }
         panel = panel.child(faint(k, &format!("{name}")).key(format!("character-person-{id}")));
+        if let Some(words) = trait_words(person) {
+            panel = panel.child(faint(k, &words.join(", ")).key(format!("character-traits-{id}")));
+        }
         panel = panel.child(person_numbers(k, book, person));
+        let book_id = book.id.clone();
+        let who = id.clone();
+        panel = panel.child(
+            Button::new("Add this trait")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut Studio| add_trait(s, &book_id, &who))
+                .build(k)
+                .h(36.0)
+                .key(format!("character-trait-{id}")),
+        );
     }
     let book_id = book.id.clone();
     panel
@@ -738,6 +758,50 @@ fn people_author(s: &Studio, k: &Kit, book: &Book) -> El {
                 .h(36.0)
                 .key("character-add-person"),
         )
+}
+
+fn trait_words(person: &Value) -> Option<Vec<String>> {
+    let words: Vec<String> = person
+        .get("traits")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter_map(|row| row.as_str().map(str::to_string))
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() { None } else { Some(words) }
+}
+
+fn add_trait(s: &mut Studio, book_id: &str, person_id: &str) {
+    let named = s
+        .drafts
+        .get("@character.trait")
+        .map(|edit| edit.text.trim().to_string())
+        .unwrap_or_default();
+    if named.is_empty() {
+        s.status = "Name the trait.".into();
+        return;
+    }
+    let Some(book) = s.books.iter_mut().find(|book| book.id == book_id) else {
+        return;
+    };
+    let Some(person) = book
+        .characters
+        .iter_mut()
+        .find(|person| str_of(person, "id") == person_id)
+    else {
+        return;
+    };
+    let Some(object) = person.as_object_mut() else {
+        return;
+    };
+    let traits = object.entry("traits").or_insert_with(|| json!([]));
+    let Some(list) = traits.as_array_mut() else {
+        return;
+    };
+    if !list.iter().any(|row| row.as_str() == Some(named.as_str())) {
+        list.push(json!(named));
+    }
+    s.dirty = true;
 }
 
 fn person_numbers(k: &Kit, book: &Book, person: &Value) -> El {

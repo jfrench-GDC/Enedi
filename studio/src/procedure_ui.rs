@@ -1179,12 +1179,19 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
             .child(author::dependencies(s, k, proc))
             .child(connections(k, rows, proc))
             .child(sources(s, k, proc)),
-        "authority" => page
-            .child(who_editor(s, k, proc))
-            .child(automation_editor(k, proc))
-            .child(when_editor(s, k, proc))
-            .child(cost_editor(s, k, proc))
-            .child(author::details(s, k, proc)),
+        "authority" => {
+            // "+ Effect or call" opens this tab. The picker authors a step;
+            // it is not a free-text procedure document.
+            if s.drafts.get(TAB).is_some_and(|edit| edit.text == "effects") {
+                page.child(author::effects(s, k))
+            } else {
+                page.child(who_editor(s, k, proc))
+                    .child(automation_editor(k, proc))
+                    .child(when_editor(s, k, proc))
+                    .child(cost_editor(s, k, proc))
+                    .child(author::details(s, k, proc))
+            }
+        }
         "timing" => page.child(timing_page(k, proc)),
         "preview" => page
             .child(document_intent(s, k))
