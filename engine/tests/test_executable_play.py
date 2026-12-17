@@ -2,41 +2,35 @@
 
 The inventory in test_executable_fields.py still covers difficulty, an item
 cost, a condition, a reaction allowance, a card effect, visibility, a clock
-threshold, and a shared engine value. This file covers the collections that
-play had not yet read. A refused action leaves the opening state in place.
+threshold, and a shared engine value. This file covers every rules collection
+the editable schema marks executable. A refused action leaves the opening
+state in place.
 """
 
+import json
 import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
 
+import enedi_core
+
 from dmcore.authoring_rehearsal import answer_rehearsal, reopen_rehearsal, save_rehearsal
 from dmcore.core_bridge import compile_authoring, rehearse_authoring
 
 
-FIELDS = (
-    "owners",
-    "fields",
-    "facts",
-    "tracks",
-    "resources",
-    "dice",
-    "zones",
-    "decks",
-    "object_types",
-    "templates",
-    "places",
-    "connections",
-    "climates",
-    "clocks",
-    "tables",
-    "procedures",
-    "actions",
-    "seats",
-    "book_entries",
-    "book_links",
-)
+def executable_fields():
+    """Rules collections the published authoring schema marks executable."""
+    document = json.loads(enedi_core.authoring_schema())
+    rules = document["$defs"]["Rules"]["properties"]
+    return tuple(
+        name
+        for name, prop in rules.items()
+        if prop.get("x-enedi-role") == "executable"
+    )
+
+
+FIELDS = executable_fields()
 
 
 def blank():
@@ -334,6 +328,23 @@ def _climates():
     return ("climates", doc(0), case, doc(1), deepcopy(case))
 
 
+def _conditions():
+    def doc(delta):
+        body = blank()
+        body["rules"]["conditions"] = [{
+            "id": "hurt",
+            "owner": "ada",
+            "modifiers": [{"target": "ada.field.might", "delta": {"literal": delta}}],
+            "turns": 1,
+        }]
+        return act(body, [
+            {"op": "effect", "effect": {"op": "apply", "condition": "ada.condition.hurt"}},
+            check({"read": "ada.field.might"}),
+        ])
+    case = command(positions=[1])
+    return ("conditions", doc(0), case, doc(2), deepcopy(case))
+
+
 def _clocks():
     def doc(segments):
         body = blank()
@@ -361,6 +372,19 @@ def _tables():
         }]
         return act(body, [{"op": "lookup", "table": "port.table.odds", "input": {"literal": 1}}])
     return ("tables", doc("even"), command(), doc("odd"), command())
+
+
+def _values():
+    def doc(number):
+        body = blank()
+        body["rules"]["values"] = [{
+            "id": "bonus",
+            "owner": "ada",
+            "initial": {"number": number},
+        }]
+        return act(body, [check({"read": "ada.value.bonus"})])
+    case = command(positions=[1])
+    return ("values", doc(2), case, doc(4), deepcopy(case))
 
 
 def _procedures():
@@ -422,8 +446,8 @@ def scenarios():
     built = [
         _owners(), _fields(), _facts(), _tracks(), _resources(), _dice(), _zones(),
         _decks(), _object_types(), _templates(), _places(), _connections(),
-        _climates(), _clocks(), _tables(), _procedures(), _actions(), _seats(),
-        _book_entries(), _book_links(),
+        _climates(), _conditions(), _clocks(), _tables(), _values(),
+        _procedures(), _actions(), _seats(), _book_entries(), _book_links(),
     ]
     return built
 
