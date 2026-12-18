@@ -10,6 +10,7 @@ pub mod offers;
 pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
+pub mod store;
 pub use compiler::{compile, Report};
 use model::Ruleset;
 pub use model::AUTHORING_FORMAT;
