@@ -1,13 +1,15 @@
 //! Open the campaign SQLite file the Python host already writes.
 //!
-//! Rust can read schema 3 and commit one campaign outcome with its receipt and
-//! replay entry. An optional [`crate::mirror::GraphMirror`] dual-writes after
-//! commit; a missing or failing mirror never changes the SQLite result. The
-//! host switch and Archive stay on Python until those recovery paths move.
+//! Rust owns schema 3 open/migrate, campaign outcomes, content versions, action
+//! and event logs, and seated command identities. An optional
+//! [`crate::mirror::GraphMirror`] dual-writes after commit; a missing or failing
+//! mirror never changes the SQLite result. Live host callers open this store
+//! for writes; Archive lives in [`crate::archive`].
 
 use crate::mirror::{mirror_after_commit, GraphMirror};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Matches `engine/dmcore/state.py` `SCHEMA_VERSION`.
@@ -87,22 +89,23 @@ impl Store {
                 self.path
             ));
         }
-        if ver == SCHEMA_VERSION || ver == 0 {
-            return Ok(());
-        }
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| err.to_string())?;
-        if ver < 2 {
-            migrate_to_v2(&tx)?;
+        if ver != 0 && ver < SCHEMA_VERSION {
+            if ver < 2 {
+                migrate_to_v2(&tx)?;
+            }
+            if ver < 3 {
+                migrate_to_v3(&tx)?;
+            }
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+                .map_err(|err| err.to_string())?;
         }
-        if ver < 3 {
-            migrate_to_v3(&tx)?;
-        }
+        ensure_stats_tables(&tx)?;
         ensure_action_receipt_column(&tx)?;
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)
-            .map_err(|err| err.to_string())?;
+        ensure_procedure_tables(&tx)?;
         tx.commit().map_err(|err| err.to_string())?;
         Ok(())
     }
@@ -232,6 +235,196 @@ impl Store {
         receipt: &Value,
     ) -> Result<i64, String> {
         self.commit_outcome_inner(campaign, entities, spec, receipt, true)
+    }
+
+    /// Path-independent digest of a scenario document for `scenario_versions`.
+    pub fn content_revision(document: &Value) -> Result<String, String> {
+        let canonical = serde_json::to_string(document).map_err(|err| err.to_string())?;
+        // Match Python: sort_keys + compact separators via BTreeMap round-trip.
+        let sorted: Value = serde_json::from_str(&canonical).map_err(|err| err.to_string())?;
+        let text = canonical_json(&sorted);
+        let digest = Sha256::digest(text.as_bytes());
+        Ok(hex_lower(&digest))
+    }
+
+    pub fn upsert_scenario_version(
+        &mut self,
+        scenario_id: &str,
+        document: &Value,
+        source: &str,
+        revision: Option<&str>,
+    ) -> Result<String, String> {
+        let rev = match revision {
+            Some(value) if !value.is_empty() => value.to_string(),
+            _ => Self::content_revision(document)?,
+        };
+        let payload = serde_json::to_string(document).map_err(|err| err.to_string())?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| err.to_string())?;
+        tx.execute(
+            "INSERT INTO scenario_versions (revision, scenario_id, captured_at, source, document)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(revision) DO UPDATE SET
+               scenario_id = excluded.scenario_id,
+               source = CASE
+                 WHEN scenario_versions.source = 'save' THEN 'save'
+                 ELSE excluded.source
+               END",
+            rusqlite::params![rev, scenario_id, stamp(), source, payload],
+        )
+        .map_err(|err| err.to_string())?;
+        tx.commit().map_err(|err| err.to_string())?;
+        Ok(rev)
+    }
+
+    pub fn load_scenario_version(&self, revision: &str) -> Result<Option<Value>, String> {
+        self.conn
+            .query_row(
+                "SELECT revision, scenario_id, captured_at, source, document
+                 FROM scenario_versions WHERE revision = ?",
+                [revision],
+                |row| {
+                    let document_raw: String = row.get(4)?;
+                    let document: Value = serde_json::from_str(&document_raw).map_err(|err| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            4,
+                            rusqlite::types::Type::Text,
+                            Box::new(err),
+                        )
+                    })?;
+                    Ok(serde_json::json!({
+                        "revision": row.get::<_, String>(0)?,
+                        "scenario_id": row.get::<_, String>(1)?,
+                        "captured_at": row.get::<_, String>(2)?,
+                        "source": row.get::<_, String>(3)?,
+                        "document": document,
+                    }))
+                },
+            )
+            .optional()
+            .map_err(|err| err.to_string())
+    }
+
+    pub fn load_action_log(&self, campaign_id: &str) -> Result<Vec<Value>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT seq, ts, spec, ok, error, chooser, state, receipt FROM action_log
+                 WHERE campaign_id = ? ORDER BY seq",
+            )
+            .map_err(|err| err.to_string())?;
+        let rows = stmt
+            .query_map([campaign_id], |row| {
+                let spec_raw: String = row.get(2)?;
+                let state_raw: Option<String> = row.get(6)?;
+                let receipt_raw: Option<String> = row.get(7)?;
+                Ok(serde_json::json!({
+                    "seq": row.get::<_, i64>(0)?,
+                    "ts": row.get::<_, String>(1)?,
+                    "spec": parse_object(Some(spec_raw), "{}")?,
+                    "ok": row.get::<_, i64>(3)? != 0,
+                    "error": row.get::<_, Option<String>>(4)?,
+                    "chooser": row.get::<_, Option<String>>(5)?,
+                    "state": parse_optional(state_raw)?,
+                    "receipt": parse_optional(receipt_raw)?,
+                }))
+            })
+            .map_err(|err| err.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|err| err.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn event_rows(&self, campaign_id: &str) -> Result<Vec<Value>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, ts, type, payload FROM event_log
+                 WHERE campaign_id = ? ORDER BY rowid",
+            )
+            .map_err(|err| err.to_string())?;
+        let rows = stmt
+            .query_map([campaign_id], |row| {
+                let payload_raw: Option<String> = row.get(3)?;
+                Ok(serde_json::json!({
+                    "id": row.get::<_, String>(0)?,
+                    "ts": row.get::<_, String>(1)?,
+                    "type": row.get::<_, String>(2)?,
+                    "payload": parse_object(payload_raw, "{}")?,
+                }))
+            })
+            .map_err(|err| err.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|err| err.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn seated_command(
+        &self,
+        campaign_id: &str,
+        command_id: &str,
+    ) -> Result<Option<Value>, String> {
+        self.conn
+            .query_row(
+                "SELECT request_digest, result FROM procedure_commands
+                 WHERE campaign_id = ? AND command_id = ?",
+                [campaign_id, command_id],
+                |row| {
+                    let result_raw: String = row.get(1)?;
+                    let result: Value = serde_json::from_str(&result_raw).map_err(|err| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            1,
+                            rusqlite::types::Type::Text,
+                            Box::new(err),
+                        )
+                    })?;
+                    Ok(serde_json::json!({
+                        "digest": row.get::<_, String>(0)?,
+                        "result": result,
+                    }))
+                },
+            )
+            .optional()
+            .map_err(|err| err.to_string())
+    }
+
+    pub fn remember_seated_command(
+        &mut self,
+        campaign_id: &str,
+        command_id: &str,
+        kind: &str,
+        digest: &str,
+        result: &Value,
+    ) -> Result<(), String> {
+        let payload = serde_json::to_string(result).map_err(|err| err.to_string())?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| err.to_string())?;
+        tx.execute(
+            "INSERT INTO procedure_commands
+             (campaign_id, command_id, kind, request_digest, result, receipt)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![campaign_id, command_id, kind, digest, payload, command_id],
+        )
+        .map_err(|err| err.to_string())?;
+        tx.commit().map_err(|err| err.to_string())?;
+        Ok(())
+    }
+
+    /// Connection borrowed by Archive when both share one campaign file.
+    pub fn connection(&self) -> &Connection {
+        &self.conn
+    }
+
+    pub fn connection_mut(&mut self) -> &mut Connection {
+        &mut self.conn
     }
 }
 
@@ -469,6 +662,155 @@ fn migrate_to_v3(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
     )
     .map_err(|err| err.to_string())?;
     Ok(())
+}
+
+fn ensure_stats_tables(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS scenario_versions (
+            revision TEXT PRIMARY KEY,
+            scenario_id TEXT NOT NULL,
+            captured_at TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'play',
+            document TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS action_log (
+            campaign_id TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            ts TEXT NOT NULL,
+            spec TEXT NOT NULL,
+            ok INTEGER NOT NULL DEFAULT 1,
+            error TEXT,
+            chooser TEXT,
+            state TEXT,
+            receipt TEXT,
+            PRIMARY KEY (campaign_id, seq)
+        );
+        CREATE TABLE IF NOT EXISTS event_log (
+            id TEXT PRIMARY KEY,
+            campaign_id TEXT NOT NULL,
+            ts TEXT NOT NULL,
+            type TEXT NOT NULL,
+            payload TEXT NOT NULL DEFAULT '{}'
+        );
+        "#,
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+fn ensure_procedure_tables(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS procedure_plans (
+            digest TEXT PRIMARY KEY,
+            compiler INTEGER NOT NULL,
+            catalogue TEXT NOT NULL,
+            document TEXT NOT NULL,
+            source TEXT NOT NULL,
+            operations TEXT NOT NULL,
+            scenario_digest TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS procedure_sessions (
+            campaign_id TEXT PRIMARY KEY,
+            digest TEXT NOT NULL,
+            sequence INTEGER NOT NULL,
+            phase TEXT NOT NULL,
+            session TEXT NOT NULL,
+            random_state TEXT NOT NULL,
+            budgets TEXT NOT NULL,
+            executor TEXT NOT NULL DEFAULT 'python'
+        );
+        CREATE TABLE IF NOT EXISTS procedure_commands (
+            campaign_id TEXT NOT NULL,
+            command_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            request_digest TEXT NOT NULL,
+            result TEXT NOT NULL,
+            receipt TEXT NOT NULL,
+            PRIMARY KEY (campaign_id, command_id)
+        );
+        CREATE TABLE IF NOT EXISTS procedure_events (
+            campaign_id TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            ordinal INTEGER NOT NULL,
+            visibility TEXT NOT NULL,
+            body TEXT NOT NULL,
+            PRIMARY KEY (campaign_id, seq, ordinal)
+        );
+        CREATE TABLE IF NOT EXISTS procedure_outbox (
+            event_id TEXT NOT NULL,
+            sink TEXT NOT NULL,
+            state TEXT NOT NULL,
+            PRIMARY KEY (event_id, sink)
+        );
+        "#,
+    )
+    .map_err(|err| err.to_string())?;
+    ensure_executor_column(tx)?;
+    Ok(())
+}
+
+fn ensure_executor_column(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    let mut stmt = tx
+        .prepare("PRAGMA table_info(procedure_sessions)")
+        .map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| err.to_string())?;
+    let mut names = std::collections::HashSet::new();
+    for row in rows {
+        names.insert(row.map_err(|err| err.to_string())?);
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    if !names.contains("executor") {
+        tx.execute(
+            "ALTER TABLE procedure_sessions ADD COLUMN executor TEXT NOT NULL DEFAULT 'python'",
+            [],
+        )
+        .map_err(|err| err.to_string())?;
+    }
+    tx.execute(
+        "UPDATE procedure_sessions SET executor = 'python' WHERE executor IS NULL OR executor = ''",
+        [],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+fn canonical_json(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let mut parts = Vec::with_capacity(keys.len());
+            for key in keys {
+                parts.push(format!(
+                    "{}:{}",
+                    serde_json::to_string(key).unwrap_or_else(|_| format!("\"{key}\"")),
+                    canonical_json(&map[key])
+                ));
+            }
+            format!("{{{}}}", parts.join(","))
+        }
+        Value::Array(rows) => {
+            let parts: Vec<String> = rows.iter().map(canonical_json).collect();
+            format!("[{}]", parts.join(","))
+        }
+        other => serde_json::to_string(other).unwrap_or_else(|_| "null".into()),
+    }
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0xf) as usize] as char);
+    }
+    out
 }
 
 fn ensure_action_receipt_column(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {

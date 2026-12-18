@@ -270,6 +270,149 @@ def compare_state(left: dict, right: dict) -> dict:
     )
 
 
+def replay_traverse(steps: list, close: dict) -> dict:
+    """Rust owns the action-log walk. The host supplies each apply result."""
+    return _call(
+        _core().replay_traverse,
+        json.dumps(steps, default=str),
+        json.dumps(close, default=str),
+    )
+
+
+def persistence_available(path: str | None = None) -> bool:
+    """Rust owns file-backed campaign persistence. In-memory stays on Python."""
+    if path in (None, "", ":memory:"):
+        return False
+    if not rust_available():
+        return False
+    try:
+        import enedi_core
+    except ImportError:
+        return False
+    return callable(getattr(enedi_core, "store_commit_outcome", None))
+
+
+def store_content_revision(document: dict) -> str:
+    return _core().store_content_revision(json.dumps(document, sort_keys=True, default=str))
+
+
+def store_upsert_scenario_version(
+    path: str, scenario_id: str, document: dict, *, source: str = "play", revision: str | None = None,
+) -> str:
+    return _core().store_upsert_scenario_version(
+        path,
+        scenario_id,
+        json.dumps(document, sort_keys=True, default=str),
+        source,
+        revision,
+    )
+
+
+def store_load_scenario_version(path: str, revision: str) -> dict | None:
+    raw = _core().store_load_scenario_version(path, revision)
+    return json.loads(raw)
+
+
+def store_load_action_log(path: str, campaign_id: str) -> list:
+    return json.loads(_core().store_load_action_log(path, campaign_id))
+
+
+def store_event_rows(path: str, campaign_id: str) -> list:
+    return json.loads(_core().store_event_rows(path, campaign_id))
+
+
+def store_seated_command(path: str, campaign_id: str, command_id: str) -> dict | None:
+    return json.loads(_core().store_seated_command(path, campaign_id, command_id))
+
+
+def store_remember_seated_command(
+    path: str, campaign_id: str, command_id: str, kind: str, digest: str, result: dict,
+) -> None:
+    try:
+        _core().store_remember_seated_command(
+            path,
+            campaign_id,
+            command_id,
+            kind,
+            digest,
+            json.dumps(result, sort_keys=True, default=str),
+        )
+    except ValueError as exc:
+        raise ProcedureError(str(exc)) from exc
+
+
+def store_commit_outcome(
+    path: str, campaign: dict, entities: list, spec: dict, receipt: dict,
+) -> int:
+    try:
+        return int(
+            _core().store_commit_outcome(
+                path,
+                json.dumps(campaign, sort_keys=True, default=str),
+                json.dumps(entities, sort_keys=True, default=str),
+                json.dumps(spec, sort_keys=True, default=str),
+                json.dumps(receipt, sort_keys=True, default=str),
+            )
+        )
+    except ValueError as exc:
+        raise ProcedureError(str(exc)) from exc
+
+
+def archive_commit_turn(
+    path: str,
+    campaign_id: str,
+    session_row: dict,
+    command_row: dict,
+    events: list,
+    *,
+    pending=None,
+    crash: bool = False,
+) -> None:
+    try:
+        _core().archive_commit_turn(
+            path,
+            campaign_id,
+            json.dumps(session_row, sort_keys=True, default=str),
+            json.dumps(command_row, sort_keys=True, default=str),
+            json.dumps(events, sort_keys=True, default=str),
+            None if pending is None else json.dumps(pending, sort_keys=True, default=str),
+            bool(crash),
+        )
+    except ValueError as exc:
+        message = str(exc)
+        if message == "crash":
+            raise ProcedureError("crash") from exc
+        raise ProcedureError(message) from exc
+
+
+def archive_session(path: str, campaign_id: str) -> dict | None:
+    return json.loads(_core().archive_session(path, campaign_id))
+
+
+def archive_command(path: str, campaign_id: str, command_id: str) -> dict | None:
+    return json.loads(_core().archive_command(path, campaign_id, command_id))
+
+
+def archive_put_plan(path: str, published: dict) -> None:
+    _core().archive_put_plan(path, json.dumps(published, sort_keys=True, default=str))
+
+
+def archive_plan_document(path: str, digest: str):
+    return json.loads(_core().archive_plan_document(path, digest))
+
+
+def archive_stored_executor(path: str, campaign_id: str) -> str | None:
+    return _core().archive_stored_executor(path, campaign_id)
+
+
+def archive_acknowledge(path: str, event_id: str, sink: str = "table") -> str:
+    return _core().archive_acknowledge(path, event_id, sink)
+
+
+def archive_counts(path: str) -> dict:
+    return json.loads(_core().archive_counts(path))
+
+
 def offers(view: dict) -> dict:
     """The actions one seat may take. The host supplies the campaign snapshot."""
     return _call(_core().seat_offers, json.dumps(view, allow_nan=False))

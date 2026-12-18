@@ -23,6 +23,20 @@ from .contract import digest_of
 from .contract import _require_public
 from .procedures import ProcedureError, Runner, _checked, view
 
+def _connection_path(connection) -> str | None:
+    """Filesystem path for a sqlite connection, when it is not in-memory."""
+    try:
+        row = connection.execute("PRAGMA database_list").fetchone()
+    except Exception:
+        return None
+    if row is None:
+        return None
+    path = row[2] if not isinstance(row, sqlite3.Row) else row["file"]
+    if not path or path == ":memory:":
+        return None
+    return str(path)
+
+
 def _ensure_executor(conn) -> None:
     """A save records its executor. Older files, and blank cells, stay on Python."""
     names = {row[1] for row in conn.execute("PRAGMA table_info(procedure_sessions)")}
@@ -462,6 +476,7 @@ class Archive:
     """
 
     def __init__(self, path: str):
+        self.path = path
         self.conn = sqlite3.connect(path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
@@ -474,10 +489,26 @@ class Archive:
         archive = cls.__new__(cls)
         archive.conn = connection
         archive.isolated = False
+        archive.path = _connection_path(connection)
         if connection.row_factory is None:
             connection.row_factory = sqlite3.Row
         archive._migrate()
         return archive
+
+    def _rust_path(self) -> str | None:
+        """Isolated file archives commit through Rust.
+
+        ``Archive.on`` keeps the caller's connection so campaign rows and
+        procedure rows share one writer. In-memory stays on Python.
+        """
+        from . import core_bridge
+
+        if not getattr(self, "isolated", False):
+            return None
+        path = getattr(self, "path", None)
+        if not core_bridge.persistence_available(path):
+            return None
+        return path
 
     def _migrate(self) -> None:
         self.conn.executescript(
@@ -529,6 +560,11 @@ class Archive:
         self.conn.commit()
 
     def put_plan(self, published: dict) -> None:
+        rust_path = self._rust_path()
+        if rust_path is not None:
+            from . import core_bridge
+            core_bridge.archive_put_plan(rust_path, published)
+            return
         plan = published["plan"]
         with self.conn:
             self.conn.execute(
@@ -548,6 +584,10 @@ class Archive:
             )
 
     def plan_document(self, digest: str):
+        rust_path = self._rust_path()
+        if rust_path is not None:
+            from . import core_bridge
+            return core_bridge.archive_plan_document(rust_path, digest)
         row = self.conn.execute(
             "SELECT document FROM procedure_plans WHERE digest = ?", (digest,)
         ).fetchone()
@@ -573,6 +613,10 @@ class Archive:
             )
 
     def command(self, campaign_id: str, command_id: str):
+        rust_path = self._rust_path()
+        if rust_path is not None:
+            from . import core_bridge
+            return core_bridge.archive_command(rust_path, campaign_id, command_id)
         row = self.conn.execute(
             """
             SELECT request_digest, result, receipt FROM procedure_commands
@@ -589,6 +633,10 @@ class Archive:
         }
 
     def session(self, campaign_id: str):
+        rust_path = self._rust_path()
+        if rust_path is not None:
+            from . import core_bridge
+            return core_bridge.archive_session(rust_path, campaign_id)
         row = self.conn.execute(
             "SELECT * FROM procedure_sessions WHERE campaign_id = ?", (campaign_id,)
         ).fetchone()
@@ -606,6 +654,10 @@ class Archive:
 
     def stored_executor(self, campaign_id: str) -> str | None:
         """The executor pinned by the first command. None before that command."""
+        rust_path = self._rust_path()
+        if rust_path is not None:
+            from . import core_bridge
+            return core_bridge.archive_stored_executor(rust_path, campaign_id)
         row = self.session(campaign_id)
         if row is None:
             return None
@@ -613,6 +665,14 @@ class Archive:
 
     def commit_turn(self, campaign_id: str, session_row: dict, command_row: dict, events: list, *, pending=None, crash: bool = False) -> None:
         """Session, receipt, events, outbox, and any staged campaign rows commit once."""
+        rust_path = self._rust_path()
+        if rust_path is not None:
+            from . import core_bridge
+            core_bridge.archive_commit_turn(
+                rust_path, campaign_id, session_row, command_row, events,
+                pending=pending, crash=crash,
+            )
+            return
         with self.conn:
             self.conn.execute(
                 """
@@ -703,6 +763,10 @@ class Archive:
             )
 
     def acknowledge(self, event_id: str, sink: str = "table") -> str:
+        rust_path = self._rust_path()
+        if rust_path is not None:
+            from . import core_bridge
+            return core_bridge.archive_acknowledge(rust_path, event_id, sink)
         with self.conn:
             self.conn.execute(
                 """
@@ -718,6 +782,10 @@ class Archive:
         return row["state"] if row else ""
 
     def counts(self) -> dict:
+        rust_path = self._rust_path()
+        if rust_path is not None:
+            from . import core_bridge
+            return core_bridge.archive_counts(rust_path)
         def count(table: str) -> int:
             return self.conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"]
         return {

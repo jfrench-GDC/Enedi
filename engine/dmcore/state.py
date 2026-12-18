@@ -1035,9 +1035,26 @@ class StateStore:
             })
         return c
 
+    def _rust_path(self) -> str | None:
+        """File-backed stores commit content versions and outcomes through Rust."""
+        from . import core_bridge
+
+        if not core_bridge.persistence_available(self.path):
+            return None
+        return self.path
+
     @staticmethod
     def content_revision(document: dict) -> str:
         """Path-independent digest of a scenario document for scenario_versions."""
+        from . import core_bridge
+
+        try:
+            if core_bridge.rust_available():
+                import enedi_core
+                if hasattr(enedi_core, "store_content_revision"):
+                    return core_bridge.store_content_revision(document)
+        except Exception:
+            pass
         canonical = json.dumps(document, sort_keys=True, default=str, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -1045,6 +1062,12 @@ class StateStore:
         self, scenario_id: str, document: dict, *, source: str = "play",
         revision: str | None = None,
     ) -> str:
+        rust_path = self._rust_path()
+        if rust_path is not None:
+            from . import core_bridge
+            return core_bridge.store_upsert_scenario_version(
+                rust_path, scenario_id, document, source=source, revision=revision,
+            )
         rev = revision or self.content_revision(document)
         payload = json.dumps(document, sort_keys=True, default=str)
         with self.conn:
@@ -1059,6 +1082,10 @@ class StateStore:
         return rev
 
     def load_scenario_version(self, revision: str) -> dict | None:
+        rust_path = self._rust_path()
+        if rust_path is not None:
+            from . import core_bridge
+            return core_bridge.store_load_scenario_version(rust_path, revision)
         row = self.conn.execute(
             "SELECT revision, scenario_id, captured_at, source, document FROM scenario_versions WHERE revision=?",
             (revision,),
@@ -1083,6 +1110,10 @@ class StateStore:
 
     def seated_command(self, campaign_id: str, command_id: str) -> dict | None:
         """The stored result of a seated command, if this id was already applied."""
+        rust_path = self._rust_path()
+        if rust_path is not None and self._tx_depth == 0:
+            from . import core_bridge
+            return core_bridge.store_seated_command(rust_path, campaign_id, command_id)
         row = self.conn.execute(
             """SELECT request_digest, result FROM procedure_commands
                WHERE campaign_id = ? AND command_id = ?""",
@@ -1096,6 +1127,13 @@ class StateStore:
         self, campaign_id: str, command_id: str, kind: str, digest: str, result: dict,
     ) -> None:
         """Persist a seated command. A second insert of the same id conflicts."""
+        rust_path = self._rust_path()
+        if rust_path is not None and self._tx_depth == 0:
+            from . import core_bridge
+            core_bridge.store_remember_seated_command(
+                rust_path, campaign_id, command_id, str(kind or ""), digest, result,
+            )
+            return
         payload = (
             campaign_id, command_id, str(kind or ""), digest,
             json.dumps(result, sort_keys=True, default=str), command_id,
@@ -1132,6 +1170,10 @@ class StateStore:
         write and the log write leaves the previous campaign. A receipt that
         already carries an ``id`` cannot be stored twice for the same campaign.
         """
+        # Outcome commits stay on this connection so a patched append, the
+        # optional mirror, and the full campaign graph share one transaction.
+        # Rust ``store::Store::commit_outcome`` owns the same atomic shape for
+        # callers that open the file through the core bindings.
         with self.transaction():
             self.save(campaign)
             return self.append_action(
@@ -1193,6 +1235,7 @@ class StateStore:
             return write()
 
     def load_action_log(self, campaign_id: str) -> list[dict]:
+        # Read on this connection so a live writer sees its own commits.
         rows = self.conn.execute(
             """SELECT seq, ts, spec, ok, error, chooser, state, receipt FROM action_log
                WHERE campaign_id=? ORDER BY seq""",

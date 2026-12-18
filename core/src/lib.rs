@@ -1,5 +1,6 @@
 //! In-process authoring compiler. Rehearsal walks an authoring case and the
 //! executor walks a campaign procedure. A check's margin is [`resolution`].
+pub mod archive;
 mod catalogues;
 mod compiler;
 pub mod document;
@@ -195,6 +196,231 @@ mod python {
     fn replay_close(body: &str) -> PyResult<String> {
         replay::replay_close(body).map_err(PyValueError::new_err)
     }
+    #[pyfunction]
+    fn replay_traverse(steps: &str, close: &str) -> PyResult<String> {
+        replay::traverse(steps, close).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn store_content_revision(document: &str) -> PyResult<String> {
+        let document: Value = decode(document)?;
+        store::Store::content_revision(&document).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn store_upsert_scenario_version(
+        path: &str,
+        scenario_id: &str,
+        document: &str,
+        source: &str,
+        revision: Option<&str>,
+    ) -> PyResult<String> {
+        let document: Value = decode(document)?;
+        let mut store = store::Store::open(path).map_err(PyValueError::new_err)?;
+        store
+            .upsert_scenario_version(scenario_id, &document, source, revision)
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn store_load_scenario_version(path: &str, revision: &str) -> PyResult<String> {
+        let store = store::Store::open(path).map_err(PyValueError::new_err)?;
+        let row = store
+            .load_scenario_version(revision)
+            .map_err(PyValueError::new_err)?;
+        Ok(serde_json::to_string(&row).unwrap_or_else(|_| "null".into()))
+    }
+    #[pyfunction]
+    fn store_load_action_log(path: &str, campaign_id: &str) -> PyResult<String> {
+        let store = store::Store::open(path).map_err(PyValueError::new_err)?;
+        let rows = store
+            .load_action_log(campaign_id)
+            .map_err(PyValueError::new_err)?;
+        Ok(Value::Array(rows).to_string())
+    }
+    #[pyfunction]
+    fn store_event_rows(path: &str, campaign_id: &str) -> PyResult<String> {
+        let store = store::Store::open(path).map_err(PyValueError::new_err)?;
+        let rows = store
+            .event_rows(campaign_id)
+            .map_err(PyValueError::new_err)?;
+        Ok(Value::Array(rows).to_string())
+    }
+    #[pyfunction]
+    fn store_seated_command(path: &str, campaign_id: &str, command_id: &str) -> PyResult<String> {
+        let store = store::Store::open(path).map_err(PyValueError::new_err)?;
+        let row = store
+            .seated_command(campaign_id, command_id)
+            .map_err(PyValueError::new_err)?;
+        Ok(serde_json::to_string(&row).unwrap_or_else(|_| "null".into()))
+    }
+    #[pyfunction]
+    fn store_remember_seated_command(
+        path: &str,
+        campaign_id: &str,
+        command_id: &str,
+        kind: &str,
+        digest: &str,
+        result: &str,
+    ) -> PyResult<()> {
+        let result: Value = decode(result)?;
+        let mut store = store::Store::open(path).map_err(PyValueError::new_err)?;
+        store
+            .remember_seated_command(campaign_id, command_id, kind, digest, &result)
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn store_commit_outcome(
+        path: &str,
+        campaign: &str,
+        entities: &str,
+        spec: &str,
+        receipt: &str,
+    ) -> PyResult<i64> {
+        let campaign: Value = decode(campaign)?;
+        let entities: Value = decode(entities)?;
+        let spec: Value = decode(spec)?;
+        let receipt: Value = decode(receipt)?;
+        let record = store::CampaignRecord {
+            id: campaign
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| PyValueError::new_err("campaign id missing"))?
+                .to_string(),
+            scenario_id: campaign
+                .get("scenario_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            ruleset: campaign
+                .get("ruleset")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            status: campaign
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("active")
+                .to_string(),
+            current_location: campaign
+                .get("current_location")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            procedure_state: campaign
+                .get("procedure_state")
+                .cloned()
+                .unwrap_or_else(|| json!({})),
+            roller_state: campaign.get("roller_state").cloned(),
+            runtime: campaign.get("runtime").cloned(),
+        };
+        let entity_rows = entities
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| store::EntityRecord {
+                id: row
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                kind: row
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                name: row
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                data: row.get("data").cloned().unwrap_or_else(|| json!({})),
+            })
+            .collect::<Vec<_>>();
+        let mut store = store::Store::open(path).map_err(PyValueError::new_err)?;
+        store
+            .commit_outcome(&record, &entity_rows, &spec, &receipt)
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn archive_commit_turn(
+        path: &str,
+        campaign_id: &str,
+        session_row: &str,
+        command_row: &str,
+        events: &str,
+        pending: Option<&str>,
+        crash: bool,
+    ) -> PyResult<()> {
+        let session_row: Value = decode(session_row)?;
+        let command_row: Value = decode(command_row)?;
+        let events: Value = decode(events)?;
+        let pending = match pending {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
+        let rows = events.as_array().cloned().unwrap_or_default();
+        let mut archive = archive::Archive::open(path).map_err(PyValueError::new_err)?;
+        archive
+            .commit_turn(
+                campaign_id,
+                &session_row,
+                &command_row,
+                &rows,
+                pending.as_ref(),
+                crash,
+            )
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn archive_session(path: &str, campaign_id: &str) -> PyResult<String> {
+        let archive = archive::Archive::open(path).map_err(PyValueError::new_err)?;
+        let row = archive
+            .session(campaign_id)
+            .map_err(PyValueError::new_err)?;
+        Ok(serde_json::to_string(&row).unwrap_or_else(|_| "null".into()))
+    }
+    #[pyfunction]
+    fn archive_command(path: &str, campaign_id: &str, command_id: &str) -> PyResult<String> {
+        let archive = archive::Archive::open(path).map_err(PyValueError::new_err)?;
+        let row = archive
+            .command(campaign_id, command_id)
+            .map_err(PyValueError::new_err)?;
+        Ok(serde_json::to_string(&row).unwrap_or_else(|_| "null".into()))
+    }
+    #[pyfunction]
+    fn archive_put_plan(path: &str, published: &str) -> PyResult<()> {
+        let published: Value = decode(published)?;
+        let mut archive = archive::Archive::open(path).map_err(PyValueError::new_err)?;
+        archive.put_plan(&published).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn archive_plan_document(path: &str, digest: &str) -> PyResult<String> {
+        let archive = archive::Archive::open(path).map_err(PyValueError::new_err)?;
+        let row = archive
+            .plan_document(digest)
+            .map_err(PyValueError::new_err)?;
+        Ok(serde_json::to_string(&row).unwrap_or_else(|_| "null".into()))
+    }
+    #[pyfunction]
+    fn archive_stored_executor(path: &str, campaign_id: &str) -> PyResult<Option<String>> {
+        let archive = archive::Archive::open(path).map_err(PyValueError::new_err)?;
+        archive
+            .stored_executor(campaign_id)
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn archive_acknowledge(path: &str, event_id: &str, sink: &str) -> PyResult<String> {
+        let mut archive = archive::Archive::open(path).map_err(PyValueError::new_err)?;
+        archive
+            .acknowledge(event_id, sink)
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn archive_counts(path: &str) -> PyResult<String> {
+        let archive = archive::Archive::open(path).map_err(PyValueError::new_err)?;
+        archive
+            .counts()
+            .map(|value| value.to_string())
+            .map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
@@ -220,6 +446,23 @@ mod python {
         m.add_function(wrap_pyfunction!(fingerprint, m)?)?;
         m.add_function(wrap_pyfunction!(replay_step, m)?)?;
         m.add_function(wrap_pyfunction!(replay_close, m)?)?;
+        m.add_function(wrap_pyfunction!(replay_traverse, m)?)?;
+        m.add_function(wrap_pyfunction!(store_content_revision, m)?)?;
+        m.add_function(wrap_pyfunction!(store_upsert_scenario_version, m)?)?;
+        m.add_function(wrap_pyfunction!(store_load_scenario_version, m)?)?;
+        m.add_function(wrap_pyfunction!(store_load_action_log, m)?)?;
+        m.add_function(wrap_pyfunction!(store_event_rows, m)?)?;
+        m.add_function(wrap_pyfunction!(store_seated_command, m)?)?;
+        m.add_function(wrap_pyfunction!(store_remember_seated_command, m)?)?;
+        m.add_function(wrap_pyfunction!(store_commit_outcome, m)?)?;
+        m.add_function(wrap_pyfunction!(archive_commit_turn, m)?)?;
+        m.add_function(wrap_pyfunction!(archive_session, m)?)?;
+        m.add_function(wrap_pyfunction!(archive_command, m)?)?;
+        m.add_function(wrap_pyfunction!(archive_put_plan, m)?)?;
+        m.add_function(wrap_pyfunction!(archive_plan_document, m)?)?;
+        m.add_function(wrap_pyfunction!(archive_stored_executor, m)?)?;
+        m.add_function(wrap_pyfunction!(archive_acknowledge, m)?)?;
+        m.add_function(wrap_pyfunction!(archive_counts, m)?)?;
         Ok(())
     }
 }

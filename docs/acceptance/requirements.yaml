@@ -321,7 +321,12 @@ requirements:
   - Reduce Python gameplay integration to a thin host adapter.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_m3_persistence.py::M3PersistenceHost::test_the_host_adapts_rust_persistence_without_owning_sql_writes
+  status: complete
+  notes: 'File-backed scenario versions and seated command identity adapt through Rust.
+    Session orchestration and GM prompt delivery stay on the host until M4.
+    '
 - id: '27'
   title: Break up Studio's large application model into focused modules
   acceptance:
@@ -335,7 +340,12 @@ requirements:
   - Consolidate saving, loading, importing, migration and version handling.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_m3_persistence.py::M3PersistenceHost::test_file_backed_versions_and_archive_commit_through_rust
+  status: complete
+  notes: 'Rust owns schema-3 open and migrate, content revisions, scenario versions,
+    and isolated Archive commits. The host adapts those paths on file-backed stores.
+    '
 - id: '29'
   title: Remove duplicated indexing, compilation, availability and status calculations
   acceptance:

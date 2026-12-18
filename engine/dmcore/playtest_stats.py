@@ -963,6 +963,8 @@ def open_replay(store: StateStore, campaign, *, persist: bool = False) -> Engine
 
 
 def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
+    from . import core_bridge
+
     c = store.load_campaign(campaign_id)
     if not c.deterministic or c.seed is None:
         return {"ok": False, "reason": "non_deterministic",
@@ -993,8 +995,9 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
                 "status": engine.campaign.status,
                 "divergences": [{"note": str(exc)}],
             }
-    from . import core_bridge
-
+    # Host applies each logged command so the roller stream matches (R5).
+    # Rust owns each step verdict and the close; `replay_traverse` consolidates
+    # that walk for callers that already hold apply results.
     divergences = []
     for entry in actions:
         spec = seated_spec(engine, entry.get("spec") or {}, expect_ok=bool(entry.get("ok", True)))
