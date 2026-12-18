@@ -56,7 +56,7 @@ def test_no_silent_conversion_of_native_or_unsupported_rules():
         with pytest.raises(ProcedureError):
             import_checks({**profile, **patch})
     row = deepcopy(profile["procedures"]["procedures"][0])
-    row["steps"][0]["explode"] = True
+    row["steps"][0]["explode"] = "yes"
     profile["procedures"]["procedures"].append(row)
     with pytest.raises(ProcedureError, match="/procedures/procedures/1/steps/0/explode"):
         import_checks(profile)
@@ -288,3 +288,34 @@ def test_a_condition_survives_a_replay_and_expires_on_the_next_turn():
     expired = rehearse_authoring(doc, case)["receipts"][1]
     assert expired["accepted"] and expired["state"]["conditions"] == {}
     assert any(row.get("expired") == "port.condition.wet" for row in expired["trace"])
+
+
+def test_authored_extra_faces_compile_rehearse_and_reject_nonterminating_rules():
+    from dmcore.core_bridge import host_plan
+
+    profile = load(PROFILE)
+    row = profile["procedures"]["procedures"][0]
+    row["steps"][0]["explode"] = True
+    draft = import_checks(profile)["draft"]
+    step = draft["rules"]["procedures"][0]["steps"][0]
+    assert step["again"] == 20
+    step["again"] = 18
+    case = load(HERE / "bell-case.json")
+    case["commands"][0]["positions"] = [18, 19, 2]
+    case["commands"][1]["positions"] = [14]
+    report = compile_authoring(draft)
+    assert report["diagnostics"] == []
+    assert host_plan(draft)["plan"]["procedures"][0]["steps"][0]["again"] == 18
+    passed, missed = rehearse_authoring(draft, case)["receipts"]
+    assert passed["captures"]["roll"]["faces"] == [18, 19, 2]
+    assert passed["captures"]["roll"]["readings"]["margin"] == 24
+    assert passed["outputs"] == {"success": True}
+    assert missed["outputs"] == {"success": False}
+    case["commands"][0]["positions"] = [20] * 81
+    refused = rehearse_authoring(draft, case)["receipts"][0]
+    assert not refused["accepted"] and refused["reason"] == "Explosion limit exceeded"
+    for invalid in (1, 21):
+        step["again"] = invalid
+        rejected = compile_authoring(draft)
+        assert not rejected.get("plan") and not rejected.get("host")
+        assert any(d["path"].endswith("/again") for d in rejected["diagnostics"])

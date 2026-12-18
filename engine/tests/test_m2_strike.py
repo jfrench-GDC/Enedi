@@ -168,6 +168,130 @@ class RustStrike(unittest.TestCase):
         self.store.create_campaign(built)
         return Engine(built, store=self.store, roller=Roller(seed=7))
 
+    def test_cp08_two_crews_contribute_to_one_shared_procedure(self):
+        from dmcore.procedures import construct, document
+
+        contribute = construct("contribute", "Add a section", [
+            {"op": "adjust", "resource": "span", "amount": {"lit": 1}},
+        ])
+        roles = [construct(name, name.title(), [{"op": "call", "procedure": "contribute"}],
+                           cost=[{"resource": "effort", "amount": 1}]) for name in ("lash", "hoist")]
+        cross = construct("cross", "Cross", [
+            {"op": "adjust", "resource": "span", "amount": {"lit": -2}},
+        ], available={"calc": "gte", "of": [{"ref": "resource.span"}, {"lit": 2}]})
+        for action in [*roles, cross]:
+            action["player_action"] = True
+        doc = document([contribute, *roles, cross], revision="bridge", resources=[
+            {"id": "effort", "owner": "personal", "min": 0, "max": 1, "initial": 1},
+            {"id": "span", "owner": "shared", "min": 0, "max": 2, "initial": 0},
+        ])
+        with core_bridge.python_gameplay_disabled():
+            engine = self._open("bridge", doc)
+
+            def act(actor, action, command):
+                execute_action({"type": "kernel_action", "actor": actor, "action": action,
+                                "command_id": command}, engine)
+
+            def state(actor):
+                view = panel(engine, engine.campaign.entities[actor])
+                values = {r["id"]: r["current"] for r in view["resources"]}
+                return values["effort"], values["span"], not _offer(engine, actor, "cross")["blocked"]
+
+            act("ada", "lash", "a1")
+            self.assertEqual(state("ada"), (0, 1, False))
+            self.assertEqual(state("bo"), (1, 1, False))
+            with self.assertRaises(EngineError):
+                act("ada", "hoist", "a2")
+            act("bo", "hoist", "b1")
+            engine = Engine(self.store.load_campaign(engine.campaign.id), store=self.store)
+            act("bo", "hoist", "b1")
+            for actor in ("ada", "bo"):
+                self.assertEqual(state(actor), (0, 2, True))
+            act("ada", "cross", "a3")
+            self.assertEqual(state("bo"), (0, 0, False))
+
+    def test_other_seat_adjustment_needs_permission_and_a_current_target(self):
+        for paused in (False, True):
+            with self.subTest(paused=paused), core_bridge.python_gameplay_disabled():
+                steps = [{"op": "adjust", "resource": "depth", "target": "other", "amount": {"lit": 1}}]
+                if paused:
+                    steps.insert(0, {"op": "choice", "as": "take", "type": "boolean",
+                                     "options": [{"id": "yes", "label": "Yes", "value": True}]})
+                row = procedures.construct("share", "Share", steps)
+                row["player_action"] = True
+                doc = procedures.document([row], revision="shoals", resources=[
+                    {"id": "depth", "label": "Depth", "min": 0, "max": 5,
+                     "owner": "personal", "initial": 1, "sheet": {"field": "depth"}},
+                ])
+                self.assertIn("another seat", str(procedures.diagnose(doc)))
+                doc["resources"][0]["other_write"] = True
+                engine = self._open(f"share-{int(paused)}", doc)
+
+                def depth(actor):
+                    rows = panel(engine, engine.campaign.entities[actor])["resources"]
+                    return next(r["current"] for r in rows if r["id"] == "depth")
+
+                self.assertEqual([t["id"] for t in _offer(engine, "ada", "share")["targets"]], ["bo"])
+                request = {"type": "kernel_action", "actor": "ada", "action": "share",
+                           "target": "bo", "command_id": "share-1"}
+                for invalid in ("ada", "ghost"):
+                    with self.assertRaises(EngineError):
+                        execute_action(dict(request, target=invalid, command_id=invalid), engine)
+                if paused:
+                    execute_action(request, engine)
+                    actions = panel(engine, engine.campaign.entities["ada"])["actions"]
+                    answer = next(r["id"] for r in actions if r["id"].startswith("answer-"))
+                    request = {"type": "kernel_action", "actor": "ada", "action": answer,
+                               "command_id": "answer-1"}
+                engine.campaign.entities["bo"].data["hidden"] = True
+                engine.campaign.entities["bo"].data["fields"] = {"depth": "private malformed value"}
+                with self.assertRaisesRegex(EngineError, "No available target"):
+                    execute_action(dict(request, command_id="hidden"), engine)
+                engine.campaign.entities["bo"].data["hidden"] = False
+                if not paused:
+                    with self.assertRaisesRegex(EngineError, "No available target"):
+                        execute_action(dict(request, command_id="invalid-sheet"), engine)
+                del engine.campaign.entities["bo"].data["fields"]
+                self.assertEqual(depth("bo"), 1)
+                execute_action(request, engine)
+                execute_action(request, engine)
+                self.assertEqual((depth("ada"), depth("bo")), (1, 2))
+
+    def test_the_author_selects_cost_die_and_exceptional_faces(self):
+        cases = [
+            (1, 1, {}, 3),
+            (6, 7, {}, 0),
+            (2, 5, {"auto_hit": 2}, 3),
+            (5, 4, {"auto_miss": 5}, 0),
+        ]
+        for index, (face, target, exceptions, expected) in enumerate(cases):
+            with self.subTest(face=face), core_bridge.python_gameplay_disabled():
+                doc = strike_document()
+                doc["pool"] = {"Tide": 3}
+                doc["procedures"][0]["steps"] = [{
+                    "op": "strike", "attribute": "Tide", "sides": 6, "cost": 2,
+                    "ac": target, "damage": 3, **exceptions,
+                }]
+                engine = self._open(f"tide-{index}", doc)
+                engine.roller = FakeRoller(faces=[face])
+                self.assertFalse(_offer(engine, "ada", "strike")["blocked"])
+                request = {"type": "kernel_action", "actor": "ada", "action": "strike",
+                           "target": "bo", "command_id": "wave"}
+                execute_action(request, engine)
+                execute_action(request, engine)
+                self.assertEqual(_wounds(engine, "bo"), expected)
+                self.assertEqual(_pool(engine, "ada"), {"Tide": 1})
+                self.assertEqual(_pool(engine, "bo"), {"Tide": 3})
+                self.assertEqual([r.formula for r in engine.campaign.roll_log], ["1d6"])
+                self.assertIn("Tide x1", _offer(engine, "ada", "strike")["blocked"])
+                with self.assertRaises(EngineError):
+                    execute_action(dict(request, command_id="short"), engine)
+                restored = Engine(self.store.load_campaign(engine.campaign.id),
+                                  store=self.store, roller=FakeRoller())
+                self.assertEqual(_wounds(restored, "bo"), expected)
+                self.assertEqual(_pool(restored, "ada"), {"Tide": 1})
+                self.assertEqual(len(restored.campaign.roll_log), 1)
+
     def test_a_stale_or_invented_target_is_refused_before_payment(self):
         with core_bridge.python_gameplay_disabled():
             engine = self._open("stale-target")
@@ -217,7 +341,8 @@ class RustStrike(unittest.TestCase):
         )
         self.assertEqual(
             steps[0]["effect"],
-            {"op": "strike", "attribute": "Brawn", "damage": 1, "ac": 10},
+            {"op": "strike", "attribute": "Brawn", "damage": 1, "ac": 10,
+             "check": {"cost": 1, "sides": 20, "auto_hit": 20, "auto_miss": 1}},
         )
         host = compile_profile(profile)
         self.assertTrue(host["ok"], host.get("diagnostics"))
@@ -307,7 +432,11 @@ class RustStrike(unittest.TestCase):
         self.assertEqual(systems.resolve_runtime("dicebound"), {"kind": "builtin"})
 
     def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("strike-python")
+        legacy = strike_document()
+        for proc in legacy["procedures"]:
+            for key in ("sides", "cost", "auto_hit", "auto_miss"):
+                del proc["steps"][0][key]
+        engine = self._open("strike-python", legacy)
         engine.campaign.procedure_state = {"done_procs": ["older"]}
         engine.roller = FakeRoller(faces=[15])
         self.assertFalse(_offer(engine, "ada", "strike")["blocked"])

@@ -1,5 +1,6 @@
 """Exercise the installed Rust executor through the real seat and shipped catalogue."""
 
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -151,3 +152,210 @@ class MechanicalNeutrality(unittest.TestCase):
                 "id": "shoals", "name": "Shoals", "family": "blank", "sheet": "written",
                 "runtime_status": "procedures", "built_in": False, "procedures": doc,
             })
+
+    def test_custom_sheet_seed_is_exact_and_never_overwrites_a_paid_balance(self):
+        from dmcore.procedures import construct
+
+        row = construct("launch", "Launch", [
+            {"op": "adjust", "resource": "depth", "amount": {"lit": -1}},
+        ], available={"calc": "gte", "of": [{"ref": "resource.depth"}, {"lit": 1}]})
+        row["player_action"] = True
+        doc = document([row], revision="soundings", resources=[
+            {"id": "depth", "label": "Crew", "owner": "personal", "initial": 0,
+             "min": 0, "max": 9, "sheet": {"field": "sounding"}},
+            {"id": "sounding", "label": "Depth", "owner": "personal", "initial": 8,
+             "min": 0, "max": 9},
+        ])
+        with core_bridge.python_gameplay_disabled(), patch(
+            "dmcore.procedure_play._resolve_sheet", side_effect=AssertionError("Python resolved the sheet")
+        ):
+            engine = _seat(doc, "soundings")
+            self.addCleanup(engine._overlay.cleanup)
+            pc = engine.campaign.entities["pc"]
+            pc.data["fields"] = {"sounding": 2, "depth": 7, "Sounding": 9}
+
+            def balances(host):
+                view = panel(host, host.campaign.entities["pc"])
+                return {r["id"]: r["current"] for r in view["resources"]}
+
+            self.assertEqual(balances(engine), {"depth": 2, "sounding": 8})
+            request = {"type": "kernel_action", "actor": "pc", "action": "launch", "command_id": "launch-1"}
+            execute_action(request, engine)
+            self.assertEqual(balances(engine)["depth"], 1)
+            restored = Engine(engine.store.load_campaign(engine.campaign.id), store=engine.store)
+            restored.campaign.entities["pc"].data["fields"]["sounding"] = 6
+            execute_action(request, restored)
+            self.assertEqual(balances(restored), {"depth": 1, "sounding": 8})
+
+    def test_cp08_acquire_reshuffle_play_and_reload_an_original_deck(self):
+        from dmcore.engine import EngineError
+        from dmcore.procedures import construct
+
+        def move(source, destination):
+            return {"op": "move", "from": source, "to": destination,
+                    "card": {"type": "card", "lit": "sounder"}}
+
+        buy = construct("recruit", "Recruit", [
+            move("quay", "spent"),
+            {"op": "draw", "from": "stack", "to": "crew", "as": "drawn", "reshuffle_from": "spent"},
+        ], cost=[{"resource": "stores", "amount": 1}])
+        play = construct("survey", "Survey", [
+            move("crew", "aboard"), {"op": "adjust", "resource": "charts", "amount": {"lit": 1}},
+        ])
+        for row in (buy, play):
+            row["player_action"] = True
+        doc = document([buy, play], revision="shoals-deck", resources=[
+            {"id": "stores", "min": 0, "max": 3, "initial": 2, "owner": "shared"},
+            {"id": "charts", "min": 0, "max": 3, "initial": 0, "owner": "shared"},
+        ], zones=[{"id": key, "initial": ["sounder"] if key == "quay" else []}
+                  for key in ("quay", "spent", "stack", "crew", "aboard")])
+        with core_bridge.python_gameplay_disabled():
+            host = _seat(doc, "shoals-deck")
+            self.addCleanup(host._overlay.cleanup)
+
+            def status():
+                view = panel(host, host.campaign.entities["pc"])
+                return ({a["id"] for a in view["actions"] if not a["blocked"]} & {"recruit", "survey"},
+                        {r["id"]: r["current"] for r in view["resources"]})
+
+            self.assertEqual(status(), ({"recruit"}, {"stores": 2, "charts": 0}))
+            request = {"type": "kernel_action", "actor": "pc", "action": "recruit", "command_id": "r1"}
+            execute_action(request, host)
+            host = Engine(host.store.load_campaign(host.campaign.id), store=host.store)
+            execute_action(request, host)
+            self.assertEqual(status(), ({"survey"}, {"stores": 1, "charts": 0}))
+            with self.assertRaises(EngineError):
+                execute_action(dict(request, command_id="r2"), host)
+            execute_action(dict(request, action="survey", command_id="s1"), host)
+            self.assertEqual(status(), (set(), {"stores": 1, "charts": 1}))
+            self.assertEqual(host.campaign.procedure_state["zones"]["aboard"], ["sounder"])
+
+    def test_weighted_expansion_uses_rust_faces_and_persists_the_original_draws(self):
+        row = _check("chart", "Chart")
+        row["steps"][0].update(instrument="shoal", explode=True, against={"lit": 19})
+        doc = document([row], revision="weighted")
+        doc["instruments"] = [{"id": "shoal", "faces": [
+            {"value": {"number": 1}, "weight": 2},
+            {"value": {"number": 9}, "weight": 1},
+        ]}]
+        with core_bridge.python_gameplay_disabled(), patch(
+            "dmcore.procedures.roll_supply", side_effect=AssertionError("Python selected a face")
+        ):
+            host = _seat(doc, "weighted")
+            self.addCleanup(host._overlay.cleanup)
+            host.roller.roll.side_effect = [Mock(total=t) for t in (3, 3, 2)]
+            request = {"type": "kernel_action", "actor": "pc", "action": "chart", "command_id": "w1"}
+            result = execute_action(request, host)
+            self.assertTrue(result["hit"])
+            self.assertEqual(result["roll"], 19)
+            self.assertEqual(host.roller.roll.call_count, 3)
+            restored = Engine(host.store.load_campaign(host.campaign.id), store=host.store)
+            execute_action(request, restored)
+            self.assertEqual([(r.formula, list(r.dice)) for r in restored.campaign.roll_log],
+                             [("1d3", [9]), ("1d3", [9]), ("1d3", [1])])
+
+    def test_invalid_instruments_refuse_before_drawing_or_paying(self):
+        from dmcore.engine import EngineError
+
+        die = {"id": "shoal", "faces": [{"value": {"number": 2}}, {"value": {"number": 8}}]}
+        for i, (dice, threshold) in enumerate([
+            ([], 8), ([die, die], 8), ([die], 2), ([die], 9),
+            ([{"id": "shoal", "faces": [{"value": {"symbol": "crest"}}]}], 8),
+            ([{"id": "shoal", "faces": [{"value": {"number": 8}, "weight": 0}]}], 8),
+        ]):
+            with self.subTest(case=i), core_bridge.python_gameplay_disabled():
+                row = _check("sound", "Sound")
+                row["steps"][0].update(instrument="shoal", again=threshold)
+                row["cost"] = [{"resource": "stores", "amount": 1}]
+                doc = document([row], revision="invalid", resources=[
+                    {"id": "stores", "min": 0, "max": 3, "initial": 2, "owner": "shared"},
+                ])
+                doc["instruments"] = dice
+                host = _seat(doc, f"invalid-{i}")
+                self.addCleanup(host._overlay.cleanup)
+                pc = host.campaign.entities["pc"]
+                self.assertTrue(next(a["blocked"] for a in panel(host, pc)["actions"] if a["id"] == "sound"))
+                with self.assertRaises(EngineError):
+                    execute_action({"type": "kernel_action", "actor": "pc", "action": "sound"}, host)
+                self.assertEqual(panel(host, pc)["resources"][0]["current"], 2)
+                host.roller.roll.assert_not_called()
+
+    def test_shipped_ash_ledger_replays_success_miss_and_refusal_with_python_disabled(self):
+        from dmcore.dice import Roller
+        from dmcore.engine import EngineError
+        from dmcore.playtest_stats import replay_playthrough
+
+        shipped = Path(__file__).resolve().parents[1] / "rulesets"
+        with patch.object(systems, "OVERLAY_DIR", shipped), core_bridge.python_gameplay_disabled():
+            for seed, face, success in [(9, 15, True), (1, 5, False)]:
+                with self.subTest(seed=seed):
+                    key = f"bell-{seed}"
+                    scene = {
+                        "id": key, "title": "Belfry", "ruleset": "ash-ledger",
+                        "starting_location": "hall", "locations": [{"id": "hall", "name": "Hall"}],
+                        "party": [{"id": name, "name": name.title(), "hp": 10} for name in ("ada", "bo")],
+                    }
+                    store = StateStore(enable_mirror=False)
+                    campaign = Scenario.from_dict(scene).build_campaign(key, seed=seed)
+                    campaign.seed = seed
+                    campaign.deterministic = True
+                    campaign.play_source = "human"
+                    campaign.scenario_revision = store.upsert_scenario_version(key, scene, source="play")
+                    store.create_campaign(campaign)
+                    engine = Engine(campaign, store=store, roller=Roller(seed=seed))
+                    before = {who: panel(engine, campaign.entities[who]) for who in ("ada", "bo")}
+                    bell = next(a for a in before["ada"]["actions"] if a["id"] == "check-1")
+                    self.assertEqual(bell["blocked"], "")
+                    self.assertEqual(bell["targets"], [])
+                    spec = {"type": "kernel_action", "actor": "ada", "action": "check-1", "command_id": "ring"}
+                    with self.assertRaises(EngineError):
+                        execute_action(dict(spec, target="bo", command_id="denied"), engine)
+                    self.assertEqual(len(engine.roller.history), 0)
+                    # Persist the exact Rust continuation at the host draw boundary.
+                    # Re-open it before supplying the seed. No procedure is substituted.
+                    supply = core_bridge._supply_faces
+                    pauses = []
+
+                    def reopen_draw(result, roller, command, draws):
+                        if result.get("status") == "waiting_roll":
+                            pauses.append(result["waiting"]["sides"])
+                            result = json.loads(json.dumps(result))
+                        return supply(result, roller, command, draws)
+
+                    with patch.object(core_bridge, "_supply_faces", side_effect=reopen_draw):
+                        result = execute_action(spec, engine)
+                    self.assertEqual(pauses, [20])
+                    self.assertEqual((result["roll"], result["hit"]), (face, success))
+                    restored = Engine(store.load_campaign(key), store=store)
+                    self.assertEqual(restored.campaign.procedure_state["executor"], core_bridge.RUST)
+                    execute_action(spec, restored)
+                    self.assertEqual([list(r.dice) for r in restored.campaign.roll_log], [[face]])
+                    self.assertEqual({who: panel(restored, restored.campaign.entities[who])
+                                      for who in ("ada", "bo")}, before)
+                    replayed = replay_playthrough(store, key)
+                    self.assertTrue(replayed["ok"], replayed)
+                    with patch.object(core_bridge, "rust_available", return_value=False):
+                        with self.assertRaisesRegex(EngineError, "EXECUTOR_UNAVAILABLE"):
+                            panel(restored, restored.campaign.entities["ada"])
+                    self.assertEqual(store.load_campaign(key).procedure_state["executor"], core_bridge.RUST)
+
+    def test_studio_check_publishes_the_same_rule_rehearsed_and_played(self):
+        profile = json.loads((Path(__file__).resolve().parents[1] / "rulesets/ash-ledger.json").read_text())
+        profile["procedures"]["procedures"][0]["steps"][0]["again"] = 18
+        bundle = core_bridge.compile_bundle(profile)
+        self.assertTrue(bundle["ok"], bundle["diagnostics"])
+        draft = json.loads(json.dumps(bundle["draft"]))
+        with core_bridge.python_gameplay_disabled():
+            for difficulty in (20, 21):
+                with self.subTest(difficulty=difficulty):
+                    value = next(v for v in draft["rules"]["values"]
+                                 if v["owner"] == "actor" and v["id"] == "check-1")
+                    value["initial"]["number"] = difficulty
+                    plan = core_bridge.host_plan(draft)
+                    self.assertTrue(plan["ok"], plan["diagnostics"])
+                    host = _seat(plan["plan"], f"bell-published-{difficulty}")
+                    self.addCleanup(host._overlay.cleanup)
+                    host.roller.roll.side_effect = [Mock(total=t) for t in (18, 2)]
+                    result = execute_action({"type": "kernel_action", "actor": "pc", "action": "check-1",
+                                             "command_id": "published"}, host)
+                    self.assertEqual((result["roll"], result["hit"]), (20, difficulty == 20))

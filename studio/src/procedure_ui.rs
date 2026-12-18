@@ -693,13 +693,13 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
                 let count = proc["steps"].as_array().map(Vec::len).unwrap_or(0);
                 let op = step.1.get("op").and_then(Value::as_str).unwrap_or("Step");
                 panel = panel
-                    .child(shell::kicker(
-                        k,
-                        &format!("Edit step {:02}  /  {count}", step.0 + 1),
-                    ))
+                    .child(
+                        shell::kicker(k, &format!("Edit step {:02}  /  {count}", step.0 + 1))
+                            .color(shell::muted()),
+                    )
                     .child(crate::paper::side_title(k, op))
                     .child(author::step_controls(s, k, step.0, &step.1))
-                    .child(shell::kicker(k, "Current reading"))
+                    .child(shell::kicker(k, "Current reading").color(shell::muted()))
                     .child(shell::prose(k, &step_sentence(&step.1)))
                     .key("engine-inspector-step");
                 if step.1.get("op").and_then(Value::as_str) == Some("roll") {
@@ -984,7 +984,7 @@ pub fn try_inspector(s: &Studio, k: &Kit) -> El {
 }
 
 fn check_study(s: &Studio, k: &Kit, step: &Value) -> El {
-    if s.compiles_from_rules() {
+    if s.compiles_from_rules() || step.get("again").is_some() || step["explode"] == true {
         return plain_roll_study(s, k, step);
     }
     let reading = s.check_study.reading();
@@ -993,7 +993,7 @@ fn check_study(s: &Studio, k: &Kit, step: &Value) -> El {
         .min_w(0.0)
         .gap(8.0)
         .key("check-study")
-        .child(shell::kicker(k, "This roll"))
+        .child(shell::kicker(k, "This roll").color(shell::muted()))
         .child(shell::prose(k, &reading.explanation).key("check-odds"))
         .child(shell::prose(k, &reading.trace).key("check-trace"))
         .child(shell::prose(k, &s.check_study.reroll_line()).key("check-reroll"))
@@ -1367,7 +1367,7 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
         .gap(8.0)
         .key("engine-steps")
         .child(shell::prose(k, &pid(proc)).key("procedure-try-id"))
-        .child(shell::prose(k, &digest).key("procedure-try-digest"));
+        .child(shell::prose(k, &format!("Draft {}", &digest[..12])).key("procedure-try-digest"));
     let mut resolution = row().w_full().gap(8.0).center_y();
     resolution = resolution.child(crate::paper::label(k, "Resolution").grow(1.0));
     resolution = resolution.child(press(
@@ -1474,12 +1474,23 @@ fn plain_roll_study(_s: &Studio, k: &Kit, step: &Value) -> El {
         .w_full()
         .gap(8.0)
         .key("check-study")
-        .child(shell::kicker(k, "This roll"))
+        .child(shell::kicker(k, "This roll").color(shell::muted()))
         .child(shell::prose(k, &roll_odds(step)).key("check-odds"))
 }
 
 /// What a stored roll succeeds on. `against` is the face the die must meet.
 pub(crate) fn roll_odds(step: &Value) -> String {
+    if let Some(n) = step["again"].as_i64() {
+        return format!(
+            "On {n} or higher, roll again and add the new face. Repeat until a face falls below {n}. Compare the sum with the difficulty."
+        );
+    }
+    if step["explode"] == true {
+        return "Each highest face adds another roll. Compare the sum with the difficulty.".into();
+    }
+    if step.get("instrument").is_some() {
+        return "The selected die uses its authored faces and weights. Test it in Try It.".into();
+    }
     let count = step
         .get("count")
         .and_then(|value| value.get("lit"))
@@ -3096,7 +3107,14 @@ fn step_sentence(step: &Value) -> String {
                 .get("against")
                 .map(|v| format!(" against {}", value_brief(Some(v))))
                 .unwrap_or_default();
-            format!("Roll {count}d{sides}{dc}{tail}")
+            let extra = if let Some(n) = step["again"].as_i64() {
+                format!(", roll again on {n}+")
+            } else if step["explode"] == true {
+                ", roll again on the highest face".into()
+            } else {
+                String::new()
+            };
+            format!("Roll {count}d{sides}{dc}{extra}{tail}")
         }
         "set" => format!(
             "Set {}",

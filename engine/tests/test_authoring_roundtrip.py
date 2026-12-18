@@ -130,8 +130,8 @@ def play_search(plan, archive, campaign_id, command_id):
     return host, published, result, session
 
 
-def balance(session, resource):
-    key = json.dumps(["shared", resource])
+def balance(session, resource, owner="shared"):
+    key = json.dumps([owner, resource])
     values = session["values"]
     if key not in values:
         raise AssertionError(f"{resource} missing from {values}")
@@ -156,6 +156,8 @@ class AuthoringRoundTrip(unittest.TestCase):
         self.assertEqual(hosted["lamp.light"], 2)
         self.assertEqual(hosted["fog.severity"], 1)
         self.assertEqual(hosted["actor.light"], 1)
+        resource = next(r for r in lowered["plan"]["resources"] if r["id"] == "actor.light")
+        self.assertEqual(resource["owner"], "personal")
         self.assertEqual(saved, opened)
 
         archive = Archive(str(Path(directory.name) / "campaign.sqlite"))
@@ -163,7 +165,8 @@ class AuthoringRoundTrip(unittest.TestCase):
             lowered["plan"], archive, "lamp", "search-1",
         )
         self.assertEqual(result["status"], "completed")
-        self.assertEqual(balance(session, "actor.light"), 0)
+        self.assertEqual(balance(session, "actor.light", owner="ada"), 0)
+        self.assertNotIn(json.dumps(["shared", "actor.light"]), session["values"])
         self.assertEqual(balance(session, "ada.nerve"), 2)
         self.assertEqual(balance(session, "lamp.light"), 2)
         self.assertEqual(balance(session, "fog.severity"), 1)
@@ -208,7 +211,7 @@ class AuthoringRoundTrip(unittest.TestCase):
             lowered["plan"], archive, "lamp", "search-1",
         )
         self.assertEqual(result["status"], "completed")
-        spent = balance(session, "actor.light")
+        spent = balance(session, "actor.light", owner="ada")
         self.assertEqual(spent, 0)
         digest = published["digest"]
         stored_links = host.archive.plan_document(digest)["presents"]["book_links"]
@@ -223,7 +226,7 @@ class AuthoringRoundTrip(unittest.TestCase):
             again["plan"], fresh, "lamp", "search-again",
         )
         self.assertEqual(replayed["status"], "completed")
-        self.assertEqual(balance(fresh_session, "actor.light"), spent)
+        self.assertEqual(balance(fresh_session, "actor.light", owner="ada"), spent)
         self.assertEqual(balance(fresh_session, "ada.nerve"), 2)
 
         restored = Archive(archive_path)
@@ -246,4 +249,4 @@ class AuthoringRoundTrip(unittest.TestCase):
             "seat": "ada",
         })
         self.assertEqual(repeated["status"], "completed")
-        self.assertEqual(balance(campaign.archive.session("lamp")["session"], "actor.light"), spent)
+        self.assertEqual(balance(campaign.archive.session("lamp")["session"], "actor.light", owner="ada"), spent)

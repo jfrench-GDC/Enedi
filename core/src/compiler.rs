@@ -127,6 +127,10 @@ impl Checks {
     }
     fn effect(&mut self, src: &str, path: &str, e: &Effect) {
         match e {
+            Effect::Assign { account, value } => {
+                self.link(src, &format!("{path}/account"), account, &["resource"]);
+                self.amount(src, &format!("{path}/value"), value);
+            }
             Effect::Adjust { account, delta } => {
                 self.link(
                     src,
@@ -152,8 +156,50 @@ impl Checks {
                 self.link(src, &format!("{path}/account"), account, &["resource"]);
             }
             Effect::Pool => {}
-            Effect::React { .. } => {}
-            Effect::Strike { .. } => {}
+            Effect::React {
+                die,
+                cost,
+                defence,
+                attribute,
+                blow,
+            } => {
+                if let Some(die) = die {
+                    self.link(src, &format!("{path}/die"), die, &["die"]);
+                    if src.split('.').next() != die.split('.').next() {
+                        self.error(
+                            &format!("{path}/die"),
+                            "INVALID_REFERENCE",
+                            "Use a die owned by this actor",
+                        );
+                    }
+                }
+                if *cost == 0
+                    || *defence == 0
+                    || !crate::migration::atom(attribute)
+                    || !crate::migration::atom(blow)
+                {
+                    self.error(path, "INVALID_REACTION", "Select a pool attribute and incoming action with a positive cost and defence");
+                }
+            }
+            Effect::Strike {
+                attribute,
+                ac,
+                damage,
+                check,
+            } => {
+                if !crate::migration::atom(attribute) || *ac == 0 || *damage == 0 {
+                    self.error(
+                        path,
+                        "INVALID_STRIKE",
+                        "Select a pool attribute, positive difficulty and damage",
+                    );
+                }
+                if let Some(rule) = check {
+                    if let Err(reason) = rule.validate() {
+                        self.error(&format!("{path}/check"), "INVALID_ROLL", reason);
+                    }
+                }
+            }
         }
     }
     fn effects(&mut self, src: &str, path: &str, es: &[Effect]) {
@@ -413,6 +459,7 @@ pub fn compile(doc: &Ruleset) -> Report {
                 }
                 Step::Check {
                     die,
+                    again,
                     against,
                     capture,
                     output,
@@ -425,6 +472,29 @@ pub fn compile(doc: &Ruleset) -> Report {
                                 .any(|f| !matches!(f.value, FaceValue::Number(_)))
                     }) {
                         c.error(&format!("{p}/die"), "NON_NUMERIC_DIE", die);
+                    }
+                    if let Some(at) = again {
+                        if let Some(d) = r
+                            .dice
+                            .iter()
+                            .find(|d| format!("{}.die.{}", d.owner, d.id) == *die)
+                        {
+                            let stops = d
+                                .faces
+                                .iter()
+                                .any(|f| matches!(f.value, FaceValue::Number(n) if n < *at));
+                            let grows = d
+                                .faces
+                                .iter()
+                                .any(|f| matches!(f.value, FaceValue::Number(n) if n >= *at));
+                            if !stops || !grows || *at == 0 {
+                                c.error(
+                                    &format!("{p}/again"),
+                                    "INVALID_EXPANSION",
+                                    "Choose a reachable threshold with a stopping face",
+                                );
+                            }
+                        }
                     }
                     c.amount(key, &format!("{p}/against"), against);
                     for (field, name) in [("capture", capture), ("output", output)] {

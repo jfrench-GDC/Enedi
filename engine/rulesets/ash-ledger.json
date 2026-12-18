@@ -554,6 +554,7 @@
           }
         ],
         "label": "Sound the bell",
+        "player_action": true,
         "outputs": [
           {
             "name": "success",
@@ -593,7 +594,7 @@
         ]
       }
     ],
-    "revision": "1",
+    "revision": "2",
     "version": 1
   },
   "layout": {

@@ -111,7 +111,7 @@ struct Owned {
     face_caps: BTreeMap<String, u32>,
 }
 
-fn sheet_binding(sheet: &Value, path: &str) -> Result<SheetBinding, String> {
+pub(crate) fn sheet_binding(sheet: &Value, path: &str) -> Result<SheetBinding, String> {
     let map = sheet
         .as_object()
         .ok_or_else(|| format!("{path}: sheet needs one binding"))?;
@@ -120,7 +120,7 @@ fn sheet_binding(sheet: &Value, path: &str) -> Result<SheetBinding, String> {
     }
     let (kind, value) = map.iter().next().unwrap();
     match kind.as_str() {
-        "skill" | "action" | "investigative" | "modifier" | "stat" | "attribute" => {
+        "field" | "skill" | "action" | "investigative" | "modifier" | "stat" | "attribute" => {
             let name = value
                 .as_str()
                 .map(str::trim)
@@ -228,11 +228,9 @@ fn effect_one(step: &Value, at: &str, owned: &Owned) -> Result<Option<Effect>, S
                 return Err(format!("{at}: use set or amount, not both"));
             }
             keys(step, &["op", field, "set"], at)?;
-            // A set from zero is an adjust by that amount. Authors refuse a
-            // second write with an availability guard on the resource.
-            return Ok(Some(Effect::Adjust {
+            return Ok(Some(Effect::Assign {
                 account: key,
-                delta: amount_of(&step["set"], &format!("{at}/set"))?,
+                value: amount_of(&step["set"], &format!("{at}/set"))?,
             }));
         }
         keys(step, &["op", field, "amount"], at)?;
@@ -343,7 +341,11 @@ fn open_pool(step: &Value, at: &str, doc: &Ruleset) -> Result<Effect, String> {
 }
 
 fn react_to(step: &Value, at: &str, doc: &Ruleset) -> Result<Effect, String> {
-    keys(step, &["op", "blow", "attribute", "cost", "defence"], at)?;
+    keys(
+        step,
+        &["op", "blow", "attribute", "cost", "defence", "die"],
+        at,
+    )?;
     let blow = ident(&step["blow"], &format!("{at}/blow"))?;
     let attribute = ident(&step["attribute"], &format!("{at}/attribute"))?;
     let cost = whole(&step["cost"], &format!("{at}/cost"))?;
@@ -354,20 +356,25 @@ fn react_to(step: &Value, at: &str, doc: &Ruleset) -> Result<Effect, String> {
     if defence < 1 {
         return Err(format!("{at}/defence: expected a positive defence"));
     }
+    let selected = step
+        .get("die")
+        .map(|v| ident(v, &format!("{at}/die")))
+        .transpose()?;
     let dice: Vec<_> = doc
         .rules
         .dice
         .iter()
-        .filter(|die| die.owner == "actor")
+        .filter(|die| die.owner == "actor" && selected.is_none_or(|id| die.id == id))
         .collect();
     if dice.is_empty() {
-        return Err(format!("{at}: no such die"));
+        return Err(format!("{at}/die: no such die"));
     }
     let width = dice[0].faces.len();
-    if width < 2 || dice.iter().any(|die| die.faces.len() != width) {
-        return Err(format!("{at}: dice must share a face count"));
+    if !(2..=1000).contains(&width) || dice.iter().any(|die| die.faces.len() != width) {
+        return Err(format!("{at}/die: select a die with 2 to 1000 faces"));
     }
     Ok(Effect::React {
+        die: selected.map(|id| format!("actor.die.{id}")),
         blow: blow.into(),
         attribute: attribute.into(),
         cost: u32::try_from(cost).map_err(|_| format!("{at}/cost: a cost is a positive amount"))?,
@@ -377,7 +384,20 @@ fn react_to(step: &Value, at: &str, doc: &Ruleset) -> Result<Effect, String> {
 }
 
 fn strike(step: &Value, at: &str) -> Result<Effect, String> {
-    keys(step, &["op", "attribute", "damage", "ac"], at)?;
+    keys(
+        step,
+        &[
+            "op",
+            "attribute",
+            "damage",
+            "ac",
+            "cost",
+            "sides",
+            "auto_hit",
+            "auto_miss",
+        ],
+        at,
+    )?;
     let attribute = ident(&step["attribute"], &format!("{at}/attribute"))?;
     let damage = u32::try_from(whole(&step["damage"], &format!("{at}/damage"))?)
         .map_err(|_| format!("{at}/damage: expected a positive wound"))?;
@@ -389,7 +409,9 @@ fn strike(step: &Value, at: &str) -> Result<Effect, String> {
     if ac == 0 {
         return Err(format!("{at}/ac: expected armour"));
     }
+    let check = PaidRoll::from_step(step).map_err(|reason| format!("{at}/{reason}"))?;
     Ok(Effect::Strike {
+        check,
         attribute: attribute.into(),
         damage,
         ac,
@@ -775,6 +797,7 @@ struct OptionDraft {
 enum Piece {
     Check {
         die: String,
+        again: Option<i64>,
         against: Amount,
         capture: String,
         output: String,
@@ -1388,6 +1411,8 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                         "source",
                         "instrument",
                         "mode",
+                        "again",
+                        "explode",
                     ],
                     &path,
                 )?;
@@ -1397,7 +1422,38 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                 {
                     return Err(format!("{path}: expected one die for the acting character"));
                 }
+                if step.get("explode").is_some_and(|flag| !flag.is_boolean()) {
+                    return Err(format!(
+                        "{path}/explode: use a boolean or choose a threshold in again"
+                    ));
+                }
                 let die = die_for(step, &path, id, doc, owned)?;
+                let again = match (step.get("again"), step.get("explode")) {
+                    (None, None | Some(Value::Bool(false))) => None,
+                    (Some(n), None) => Some(whole(n, &format!("{path}/again"))?),
+                    (None, Some(Value::Bool(true))) => Some(
+                        doc.rules
+                            .dice
+                            .iter()
+                            .find(|d| format!("{}.die.{}", d.owner, d.id) == die)
+                            .and_then(|d| {
+                                d.faces
+                                    .iter()
+                                    .filter_map(|f| match f.value {
+                                        FaceValue::Number(n) => Some(n),
+                                        _ => None,
+                                    })
+                                    .max()
+                            })
+                            .ok_or_else(|| format!("{path}/explode: expected numeric faces"))?,
+                    ),
+                    _ => return Err(format!("{path}/again: choose one explosion policy")),
+                };
+                if again.is_some() && step.get("against").is_none() {
+                    return Err(format!(
+                        "{path}/against: expansion requires a numeric check"
+                    ));
+                }
                 if step.get("against").is_none() {
                     let summed = step.get("mode").and_then(Value::as_str) == Some("sum");
                     if summed {
@@ -1448,6 +1504,7 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                 }
                 pieces.push(Piece::Check {
                     die,
+                    again,
                     against: against(step, &path, id, doc)?,
                     capture: capture.into(),
                     output: output.into(),
@@ -1571,11 +1628,13 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
         match &pieces[index] {
             Piece::Check {
                 die,
+                again,
                 against,
                 capture,
                 output,
             } => typed.push(Step::Check {
                 die: die.clone(),
+                again: *again,
                 against: against.clone(),
                 capture: capture.clone(),
                 output: output.clone(),

@@ -119,8 +119,9 @@ class RustReact(unittest.TestCase):
         self.addCleanup(overlay.stop)
         self.store = StateStore(enable_mirror=False)
 
-    def _open(self, campaign):
-        doc = react_document()
+    def _open(self, campaign, doc=None):
+        if doc is None:
+            doc = react_document()
         systems.save_profile({
             "id": "react", "name": "React", "family": "blank",
             "procedures": doc, "procedures_intent": "replace",
@@ -158,7 +159,7 @@ class RustReact(unittest.TestCase):
             if row["id"] == "react"
         )
         self.assertEqual(steps[0]["effect"], {
-            "op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2,
+            "op": "react", "die": "actor.die.iron", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2,
         })
         host = compile_profile(profile)
         self.assertTrue(host["ok"], host.get("diagnostics"))
@@ -172,6 +173,20 @@ class RustReact(unittest.TestCase):
         with self.assertRaises(ProcedureError) as refused:
             core_bridge.import_checks(profile)
         self.assertIn("unsupported effect", str(refused.exception).lower())
+
+    def test_the_selected_reaction_die_controls_the_draw_regardless_of_order(self):
+        with core_bridge.python_gameplay_disabled():
+            for index in (0, 1):
+                doc = react_document()
+                doc["dice"].insert(index, {"id": "glass", "cap": 1, "faces": [{} for _ in range(8)]})
+                doc["procedures"][0]["steps"][0]["die"] = "glass"
+                engine = self._open(f"reaction-glass-{index}", doc)
+                self.assertFalse(_offer(engine, "ada", "react")["blocked"])
+                execute_action({"type": "kernel_action", "actor": "ada", "action": "react",
+                                "command_id": "glass"}, engine)
+                self.assertEqual([r.formula for r in engine.campaign.roll_log], ["1d8"])
+                self.assertEqual(_pool(engine, "ada"), {})
+                self.assertEqual(_pool(engine, "bo"), {"Brawn": 1})
 
     def test_a_new_campaign_meets_the_face_and_leaves_the_other_seat(self):
         engine = self._open("react-rust")
@@ -272,7 +287,10 @@ class RustReact(unittest.TestCase):
         self.assertEqual(systems.resolve_runtime("dicebound"), {"kind": "builtin"})
 
     def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("react-python")
+        legacy = react_document()
+        for proc in legacy["procedures"]:
+            del proc["steps"][0]["die"]
+        engine = self._open("react-python", legacy)
         engine.campaign.procedure_state = {"done_procs": ["older"]}
         engine.roller = FakeRoller(faces=[1])
         self.assertFalse(_offer(engine, "ada", "react")["blocked"])

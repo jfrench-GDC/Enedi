@@ -202,9 +202,15 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
 fn mentions_aim(value: &Value) -> bool {
     match value {
         Value::Object(map) => {
+            if map.contains_key("lit") {
+                return false;
+            }
             map.get("ref")
                 .and_then(Value::as_str)
                 .is_some_and(|refer| refer.starts_with("aim.resource."))
+                || (map.get("op").and_then(Value::as_str) == Some("adjust")
+                    && map.get("target").and_then(Value::as_str) == Some("other"))
+                || map.get("op").and_then(Value::as_str) == Some("strike")
                 || map.values().any(mentions_aim)
         }
         Value::Array(items) => items.iter().any(mentions_aim),
@@ -242,12 +248,25 @@ pub(crate) fn procedure_names_another(row: &Value) -> bool {
     let Some(steps) = row.get("steps") else {
         return false;
     };
-    let strikes = steps.as_array().is_some_and(|items| {
-        items
-            .iter()
-            .any(|step| step.get("op").and_then(Value::as_str) == Some("strike"))
-    });
-    strikes || mentions_aim(steps)
+    mentions_aim(steps)
+}
+
+pub(crate) fn permits_other_write(resource: &Value) -> bool {
+    resource.get("owner").and_then(Value::as_str) == Some("personal")
+        && resource.get("other_write").and_then(Value::as_bool) == Some(true)
+}
+
+pub(crate) fn require_target(view: &Value, actor: &str, aim: &str) -> Result<(), String> {
+    if view.get("actor").and_then(Value::as_str) != Some(actor)
+        || view.get("kind").and_then(Value::as_str) != Some("pc")
+        || view.get("alive").and_then(Value::as_bool) != Some(true)
+        || view.get("present").and_then(Value::as_bool) != Some(true)
+        || view.get("ended").and_then(Value::as_bool) != Some(false)
+        || !other_seats(view).iter().any(|seat| seat["id"] == aim)
+    {
+        return Err("No available target".into());
+    }
+    Ok(())
 }
 
 fn chip(id: &str, label: &str, cost: Value, blocked: &str) -> Value {
@@ -379,45 +398,8 @@ fn waiting(pending: &Value, actor: &str) -> String {
 
 fn react_room(view: &Value, step: &Value) -> Result<(), String> {
     let actor = text(view.get("actor"));
-    let blow = text(step.get("blow"));
-    let staged = view
-        .get("blows")
-        .and_then(|blows| blows.get(&actor))
-        .and_then(|blows| blows.get(&blow));
-    if staged.is_none() {
-        return Err(NO_INCOMING_ATTACK.into());
-    }
-    let attribute = text(step.get("attribute"));
-    let need = step.get("cost").and_then(i64_of).unwrap_or(0);
-    let have = view
-        .get("pool")
-        .and_then(|pool| pool.get(&actor))
-        .and_then(|pool| pool.get(&attribute))
-        .and_then(i64_of)
-        .unwrap_or(0);
-    if have < need {
-        return Err(unaffordable_pool(&attribute, need, have));
-    }
-    let dice = view
-        .get("dice")
-        .and_then(|dice| dice.get(&actor))
-        .and_then(Value::as_array)
-        .ok_or_else(|| "no such die".to_string())?;
-    if dice.is_empty() {
-        return Err("no such die".into());
-    }
-    let width = dice
-        .first()
-        .and_then(|die| die.get("faces"))
-        .and_then(Value::as_array)
-        .map(Vec::len)
-        .unwrap_or(0);
-    let same = dice
-        .iter()
-        .all(|die| die.get("faces").and_then(Value::as_array).map(Vec::len) == Some(width));
-    if width < 2 || !same {
-        return Err("dice must share a face count".into());
-    }
+    let owned = |key: &str| view.get(key).and_then(|rows| rows.get(&actor));
+    crate::resolution::reaction_width(step, owned("blows"), owned("pool"), owned("dice"))?;
     Ok(())
 }
 
@@ -486,10 +468,13 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             if matches!(instrument, Some("family" | "storyteller")) {
                 return Err("Unsupported roll instrument".into());
             }
-            if truthy(step.get("again")) || truthy(step.get("explode")) {
-                if instrument.is_some() {
-                    return Err("Unsupported roll instrument".into());
-                }
+            if let Some(id) = step.get("instrument") {
+                crate::executor::live_instrument(
+                    view,
+                    id.as_str().ok_or("Invalid roll instrument")?,
+                    step,
+                )?;
+            } else if truthy(step.get("again")) || truthy(step.get("explode")) {
                 let sides = step.get("sides").and_then(Value::as_i64).unwrap_or(10);
                 let threshold = if truthy(step.get("again")) {
                     step.get("again").and_then(Value::as_i64).unwrap_or(0)
@@ -527,12 +512,21 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 .ok_or_else(|| "Call needs safe input bindings".to_string())?;
             check_path(view, &called, &next, &inputs)?;
         } else if op == "adjust" || op == "advance" {
-            if !matches!(
-                step.get("target").and_then(Value::as_str),
-                None | Some("self")
-            ) && !step.get("target").is_some_and(Value::is_null)
-            {
-                return Err("Choose a self action".into());
+            match step.get("target") {
+                None | Some(Value::Null) => {}
+                Some(target) if target == "self" => {}
+                Some(target)
+                    if target == "other" && op == "adjust" && step.get("track").is_none() =>
+                {
+                    let resource = step
+                        .get("resource")
+                        .and_then(Value::as_str)
+                        .and_then(|id| view.get("resources")?.get(id));
+                    if !resource.is_some_and(permits_other_write) {
+                        return Err("This resource cannot be changed by another seat".into());
+                    }
+                }
+                _ => return Err("Choose a self action".into()),
             }
             if let Some(track) = step
                 .get("track")
@@ -597,7 +591,20 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             }
             if op == "move" {
                 let zone = text(step.get("from"));
-                let card = text(step.get("card"));
+                // Accept the same static card identifier as op_move. Dynamic
+                // expressions need a resolved projection before they can be offered.
+                let card = match &step["card"] {
+                    Value::String(id) => Some(id.as_str()),
+                    Value::Object(obj)
+                        if obj.keys().all(|k| matches!(k.as_str(), "lit" | "type"))
+                            && obj.get("type").is_none_or(|v| v == "card") =>
+                    {
+                        obj.get("lit").and_then(Value::as_str)
+                    }
+                    _ => None,
+                }
+                .filter(|id| !id.is_empty())
+                .ok_or("Unavailable card")?;
                 let present = view
                     .get("zones")
                     .and_then(|zones| zones.get(&zone))
@@ -669,25 +676,15 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
         } else if op == "react" {
             react_room(view, step)?;
         } else if op == "strike" {
-            let attribute = text(step.get("attribute"));
-            if !crate::migration::atom(&attribute) {
-                return Err(format!("unknown attribute {attribute}"));
-            }
-            let damage = step.get("damage").and_then(i64_of).unwrap_or(0);
-            let ac = step.get("ac").and_then(i64_of).unwrap_or(0);
-            if damage < 1 || ac < 1 {
-                return Err("This step needs another table adapter".into());
-            }
+            let (attribute, rule, _, _) = crate::resolution::strike_terms(step)?;
             let actor = text(view.get("actor"));
             let have = view
                 .get("pool")
                 .and_then(|pool| pool.get(&actor))
-                .and_then(|pool| pool.get(attribute.as_str()))
+                .and_then(|pool| pool.get(attribute))
                 .and_then(i64_of)
                 .unwrap_or(0);
-            if have < 1 {
-                return Err(unaffordable_pool(&attribute, 1, have));
-            }
+            rule.balance_after(attribute, have)?;
         } else if op == "wait" {
             if !matches!(
                 step.get("kind").and_then(Value::as_str),

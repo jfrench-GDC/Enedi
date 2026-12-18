@@ -751,12 +751,13 @@ def _entity_view(campaign) -> dict:
     }
 
 
-def _offers(campaign) -> dict:
+def _offers(campaign, *, raw=False) -> dict:
     """What each player can do, including actions the table is currently withholding."""
     runtime = campaign.runtime if isinstance(campaign.runtime, dict) else {}
     document = runtime.get("document") if runtime.get("kind") == "procedures" else None
     if not isinstance(document, dict):
         return {}
+    from . import core_bridge
     from .procedure_play import panel
 
     host = type("Host", (), {})()
@@ -767,11 +768,18 @@ def _offers(campaign) -> dict:
     for entity in sorted(campaign.entities.values(), key=lambda entity: entity.id):
         if entity.kind != "pc":
             continue
-        view = panel(host, entity)
+        try:
+            view = panel(host, entity)
+        except core_bridge.SheetBindingError:
+            # Logging a refusal must not expose another seat's private binding.
+            # Keep an invalid seat distinct from one with no legal actions.
+            offers[entity.id] = {"waiting": "INVALID_SHEET_BINDING", "actions": [],
+                                 "resources": [], "tracks": []}
+            continue
         offers[entity.id] = {
             "waiting": view.get("waiting") or "",
             "actions": [
-                {"id": _offer_id(row.get("id")), "blocked": row.get("blocked") or ""}
+                {"id": row.get("id") if raw else _offer_id(row.get("id")), "blocked": row.get("blocked") or ""}
                 for row in view.get("actions") or []
             ],
             "resources": view.get("resources") or [],
@@ -850,7 +858,7 @@ def _fingerprint_snapshot(campaign) -> dict:
             {"id": entity.id, "kind": entity.kind, "name": entity.name, "data": entity.data}
             for entity in campaign.entities.values()
         ],
-        "offers": _raw_offers(campaign),
+        "offers": _offers(campaign, raw=True),
         "seat_source": {
             "session": session,
             "events": list(session.get("events") or []),
@@ -858,34 +866,6 @@ def _fingerprint_snapshot(campaign) -> dict:
             "people": people,
         },
     }
-
-
-def _raw_offers(campaign) -> dict:
-    runtime = campaign.runtime if isinstance(campaign.runtime, dict) else {}
-    document = runtime.get("document") if runtime.get("kind") == "procedures" else None
-    if not isinstance(document, dict):
-        return {}
-    from .procedure_play import panel
-
-    host = type("Host", (), {})()
-    host.procedure_doc = document
-    host.campaign = campaign
-    host.roller = None
-    offers = {}
-    for entity in campaign.entities.values():
-        if entity.kind != "pc":
-            continue
-        view = panel(host, entity)
-        offers[entity.id] = {
-            "waiting": view.get("waiting") or "",
-            "actions": [
-                {"id": row.get("id"), "blocked": row.get("blocked") or ""}
-                for row in view.get("actions") or []
-            ],
-            "resources": view.get("resources") or [],
-            "tracks": view.get("tracks") or [],
-        }
-    return offers
 
 
 def _legacy_fingerprint(campaign) -> dict:

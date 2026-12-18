@@ -322,6 +322,17 @@ impl<'a> Trial<'a> {
     }
     fn effect(&mut self, e: &'a Effect, depth: u32) -> Result<()> {
         match e {
+            Effect::Assign { account, value } => {
+                let resource = find!(self.r.resources, "resource", account);
+                let after = self.amount(value)?.clamp(resource.min, resource.max);
+                let before = self
+                    .state
+                    .balances
+                    .insert(account.clone(), after)
+                    .ok_or("Missing resource")?;
+                self.events
+                    .push(json!({"account":account,"before":before,"after":after}));
+            }
             Effect::Adjust { account, delta } => self.adjust(account, self.amount(delta)?)?,
             Effect::Apply { condition } => {
                 let turns = find!(self.r.conditions, "condition", condition).turns;
@@ -379,7 +390,7 @@ impl<'a> Trial<'a> {
                     .r
                     .dice
                     .iter()
-                    .filter(|die| die.owner == "actor")
+                    .filter(|die| die.owner == self.actor)
                     .map(|die| format!("{}.die.{}", die.owner, die.id))
                     .collect();
                 if dice.is_empty() {
@@ -391,9 +402,10 @@ impl<'a> Trial<'a> {
                         *gathered.entry(name).or_insert(0) += 1;
                     }
                 }
-                self.state.pools.insert("actor".into(), gathered);
+                self.state.pools.insert(self.actor.clone(), gathered);
             }
             Effect::React {
+                die: selected,
                 blow,
                 attribute,
                 cost,
@@ -402,7 +414,7 @@ impl<'a> Trial<'a> {
                 let pending = self
                     .state
                     .blows
-                    .get("actor")
+                    .get(&self.actor)
                     .and_then(|rows| rows.get(blow));
                 if pending.is_none() {
                     return Err(crate::offers::NO_INCOMING_ATTACK.into());
@@ -410,7 +422,7 @@ impl<'a> Trial<'a> {
                 let have = self
                     .state
                     .pools
-                    .get("actor")
+                    .get(&self.actor)
                     .and_then(|pool| pool.get(attribute))
                     .copied()
                     .unwrap_or(0);
@@ -422,12 +434,17 @@ impl<'a> Trial<'a> {
                     .r
                     .dice
                     .iter()
-                    .find(|die| die.owner == "actor")
+                    .find(|die| {
+                        die.owner == self.actor
+                            && selected
+                                .as_ref()
+                                .is_none_or(|key| *key == format!("{}.die.{}", die.owner, die.id))
+                    })
                     .map(|die| format!("{}.die.{}", die.owner, die.id))
                     .ok_or_else(|| "no such die".to_string())?;
                 let rolled = self.roll_position(&die)?;
                 {
-                    let pool = self.state.pools.entry("actor".into()).or_default();
+                    let pool = self.state.pools.entry(self.actor.clone()).or_default();
                     let left = pool.get(attribute).copied().unwrap_or(0) - need;
                     if left <= 0 {
                         pool.remove(attribute);
@@ -438,19 +455,26 @@ impl<'a> Trial<'a> {
                 let row = self
                     .state
                     .blows
-                    .get_mut("actor")
+                    .get_mut(&self.actor)
                     .and_then(|rows| rows.get_mut(blow))
                     .ok_or_else(|| crate::offers::NO_INCOMING_ATTACK.to_string())?;
                 if rolled >= row.face {
-                    row.defence += i64::from(*defence);
-                    row.would_hit = row.face + row.to_hit >= row.ac + row.defence;
+                    (row.defence, row.would_hit) = crate::resolution::defended(
+                        row.face,
+                        row.to_hit,
+                        row.ac,
+                        row.defence,
+                        i64::from(*defence),
+                    )?;
                 }
             }
             Effect::Strike {
                 attribute,
                 damage,
                 ac,
+                check,
             } => {
+                let rule = check.unwrap_or_else(PaidRoll::legacy_strike);
                 let aim = self.aim.clone();
                 if aim.is_empty() {
                     return Err("no target".into());
@@ -461,33 +485,29 @@ impl<'a> Trial<'a> {
                 let have = self
                     .state
                     .pools
-                    .get("actor")
+                    .get(&self.actor)
                     .and_then(|pool| pool.get(attribute))
                     .copied()
                     .unwrap_or(0);
-                if have < 1 {
-                    return Err(crate::offers::unaffordable_pool(attribute, 1, have));
-                }
+                let left = rule.balance_after(attribute, have)?;
                 let natural = i64::try_from(
                     self.positions
                         .pop_front()
                         .ok_or_else(|| "roll face count".to_string())?,
                 )
                 .map_err(|_| "roll face count".to_string())?;
-                if !(1..=20).contains(&natural) {
-                    return Err("roll face count".into());
-                }
-                let left = have - 1;
-                let pool = self.state.pools.entry("actor".into()).or_default();
+                let hit = rule.hits(natural, i64::from(*ac))?;
+                let pool = self.state.pools.entry(self.actor.clone()).or_default();
                 if left <= 0 {
                     pool.remove(attribute);
                 } else {
                     pool.insert(attribute.clone(), left);
                 }
-                let hit = natural != 1 && (natural == 20 || natural >= i64::from(*ac));
                 if hit {
                     let wound = self.state.wounds.entry(aim).or_insert(0);
-                    *wound += i64::from(*damage);
+                    *wound = wound
+                        .checked_add(i64::from(*damage))
+                        .ok_or("Wound overflow")?;
                 }
             }
         }
@@ -639,7 +659,7 @@ impl<'a> Trial<'a> {
             }
         }
         for effect in &ability.effects {
-            if let Effect::Adjust { delta, .. } = effect {
+            if let Effect::Adjust { delta, .. } | Effect::Assign { value: delta, .. } = effect {
                 if let Some(field) = Self::authored_field(delta) {
                     fields.push(field);
                 }
@@ -891,13 +911,26 @@ impl<'a> Trial<'a> {
                 }
                 Step::Check {
                     die,
+                    again,
                     against,
                     capture,
                     output,
                 } => {
-                    let FaceValue::Number(n) = self.roll(die)? else {
-                        return Err("Expected a number".into());
-                    };
+                    let mut rolled = Vec::new();
+                    let mut n = 0i64;
+                    loop {
+                        let FaceValue::Number(face) = self.roll(die)? else {
+                            return Err("Expected a number".into());
+                        };
+                        rolled.push(face);
+                        n = n.checked_add(face).ok_or("Roll total overflow")?;
+                        if again.is_none_or(|threshold| face < threshold) {
+                            break;
+                        }
+                        if rolled.len() > crate::executor::MAX_EXTRA_FACES {
+                            return Err("Explosion limit exceeded".into());
+                        }
+                    }
                     let dc = self.amount(against)?;
                     let margin = crate::resolution::margin(n, dc)?;
                     let scope = self.scopes.last_mut().ok_or("Missing result")?;
@@ -906,7 +939,7 @@ impl<'a> Trial<'a> {
                         .insert(output.clone(), crate::resolution::succeeds(margin));
                     scope.captures.insert(
                         capture.clone(),
-                        json!({"faces":[n],"readings":{"margin":margin}}),
+                        json!({"faces":rolled,"readings":{"margin":margin}}),
                     );
                     let passed = crate::resolution::succeeds(margin);
                     self.events.push(json!({"capture":capture,"value":n,"threshold":dc,"margin":margin,"outputs":{(output):passed}}));

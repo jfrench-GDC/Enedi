@@ -4,7 +4,190 @@
 //! document. Both ask here for the margin, whether that margin succeeds, whether
 //! a payment fits a balance, and how a modifier changes a total.
 
-use crate::model::Rel;
+use crate::model::{PaidRoll, Rel};
+use serde_json::Value;
+
+impl PaidRoll {
+    // Compatibility for the first procedure pins only. An authored check
+    // without exceptional faces uses the comparison on every face.
+    pub(crate) fn legacy_strike() -> Self {
+        Self {
+            cost: 1,
+            sides: 20,
+            auto_hit: Some(20),
+            auto_miss: Some(1),
+        }
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+        if self.cost == 0 {
+            return Err("cost must be positive");
+        }
+        if !(2..=1000).contains(&self.sides) {
+            return Err("sides must be between 2 and 1000");
+        }
+        if [self.auto_hit, self.auto_miss]
+            .into_iter()
+            .flatten()
+            .any(|f| !(1..=self.sides).contains(&f))
+        {
+            return Err("automatic faces must be on the selected die");
+        }
+        if self.auto_hit.is_some() && self.auto_hit == self.auto_miss {
+            return Err("choose different automatic hit and miss faces");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn from_step(step: &Value) -> Result<Option<Self>, String> {
+        if !["cost", "sides", "auto_hit", "auto_miss"]
+            .iter()
+            .any(|k| step.get(k).is_some())
+        {
+            return Ok(None);
+        }
+        let number = |key: &str| {
+            step.get(key)
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(|| format!("{key}: expected an unsigned integer"))
+        };
+        let optional = |key: &str| step.get(key).map(|_| number(key)).transpose();
+        let rule = Self {
+            cost: number("cost")?,
+            sides: number("sides")?,
+            auto_hit: optional("auto_hit")?,
+            auto_miss: optional("auto_miss")?,
+        };
+        rule.validate()?;
+        Ok(Some(rule))
+    }
+
+    pub(crate) fn hits(&self, face: i64, threshold: i64) -> Result<bool, String> {
+        if !(1..=i64::from(self.sides)).contains(&face) {
+            return Err("roll face count".into());
+        }
+        let shown = Some(face as u32);
+        Ok(shown != self.auto_miss && (shown == self.auto_hit || face >= threshold))
+    }
+
+    pub(crate) fn balance_after(&self, attribute: &str, have: i64) -> Result<i64, String> {
+        let cost = i64::from(self.cost);
+        if have < cost {
+            return Err(crate::offers::unaffordable_pool(
+                attribute,
+                cost,
+                have.max(0),
+            ));
+        }
+        Ok(have - cost)
+    }
+}
+
+/// Decode the same pinned step for projection and execution.
+pub(crate) fn strike_terms(step: &Value) -> Result<(&str, PaidRoll, i64, i64), String> {
+    let attribute = step
+        .get("attribute")
+        .and_then(Value::as_str)
+        .filter(|key| crate::migration::atom(key))
+        .ok_or("Invalid pool attribute")?;
+    let positive = |key: &str| {
+        step.get(key)
+            .and_then(Value::as_i64)
+            .filter(|n| (1..=i64::from(u32::MAX)).contains(n))
+            .ok_or_else(|| format!("{key}: expected a positive integer"))
+    };
+    Ok((
+        attribute,
+        PaidRoll::from_step(step)?.unwrap_or_else(PaidRoll::legacy_strike),
+        positive("damage")?,
+        positive("ac")?,
+    ))
+}
+
+/// Only the acting seat's projected data belongs here. Both the offer
+/// and command must reject an unpayable reaction before any random draw.
+pub(crate) fn reaction_width(
+    step: &Value,
+    blows: Option<&Value>,
+    pool: Option<&Value>,
+    dice: Option<&Value>,
+) -> Result<i64, String> {
+    let key = |field: &str| {
+        step.get(field)
+            .and_then(Value::as_str)
+            .filter(|id| crate::migration::atom(id))
+            .ok_or_else(|| format!("Invalid {field}"))
+    };
+    let blow = key("blow")?;
+    if !blows
+        .and_then(|rows| rows.get(blow))
+        .is_some_and(Value::is_object)
+    {
+        return Err(crate::offers::NO_INCOMING_ATTACK.into());
+    }
+    let attribute = key("attribute")?;
+    let positive = |field: &str| {
+        step.get(field)
+            .and_then(Value::as_i64)
+            .filter(|n| (1..=i64::from(u32::MAX)).contains(n))
+            .ok_or_else(|| format!("Invalid {field}"))
+    };
+    let cost = positive("cost")?;
+    positive("defence")?;
+    let have = pool
+        .and_then(|row| row.get(attribute))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    if have < cost {
+        return Err(crate::offers::unaffordable_pool(
+            attribute,
+            cost,
+            have.max(0),
+        ));
+    }
+    let dice = dice.and_then(Value::as_array).ok_or("no such die")?;
+    let width = |die: &Value| {
+        die.get("faces")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0)
+    };
+    let sides = if step.get("die").is_some() {
+        let id = key("die")?;
+        let mut matches = dice
+            .iter()
+            .filter(|die| die.get("id").and_then(Value::as_str) == Some(id));
+        let selected = matches.next().ok_or("no such die")?;
+        if matches.next().is_some() {
+            return Err("Duplicate die".into());
+        }
+        width(selected)
+    } else {
+        let first = width(dice.first().ok_or("no such die")?);
+        if dice.iter().any(|die| width(die) != first) {
+            return Err("dice must share a face count".into());
+        }
+        first
+    };
+    if !(2..=1000).contains(&sides) {
+        return Err("Invalid action dice".into());
+    }
+    Ok(sides as i64)
+}
+
+pub(crate) fn defended(
+    face: i64,
+    bonus: i64,
+    against: i64,
+    previous: i64,
+    amount: i64,
+) -> Result<(i64, bool), String> {
+    let defence = previous.checked_add(amount).ok_or("Defence overflow")?;
+    let attack = i128::from(face) + i128::from(bonus);
+    let threshold = i128::from(against) + i128::from(defence);
+    Ok((defence, attack >= threshold))
+}
 
 /// Best matching set whose face (height) meets `min_height`.
 ///

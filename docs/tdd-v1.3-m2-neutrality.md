@@ -21,3 +21,17 @@ For example an author defines a pool called Tide, spends one on a visible ally, 
 ## Evidence
 
 For each supported operation compare a renamed graph after mapping identifiers back, two unrelated graphs sharing keys, a changed parameter and a missing binding. Compare legal actions, results, hidden state, projections, history and replay. Include forbidden targets and stale submissions. Run an original system absent from the catalogue from blank Studio authoring through installed play with Python evaluation disabled. A passing importer or catalogue fixture alone cannot establish this. The remaining M2 matrix and CP-01 through CP-09 still apply.
+
+## Live procedure bindings under test
+
+A personal resource with `"sheet": {"field": "sounding"}` reads the exact stable key from the character’s fields when the balance has no saved value. An absent optional key uses the initial balance. A present zero remains zero. A malformed or out-of-range number refuses initialisation. Reload never refreshes a paid balance.
+
+A live `adjust` step with `"target": "other"` requires its resource to declare both `"owner": "personal"` and `"other_write": true`. This permits that write only through an otherwise legal action. It grants no read access. Submission and resumption require a different living, visible player character at the acting seat’s location. A stale selection must leave the pending decision recoverable. The host must not expose private binding failures through another player’s refusal or replay log.
+
+These live examples remain subject to the publication gate. Unsupported typed imports must fail until Studio and rehearsal can preserve the same meaning.
+
+### Authored numeric checks
+
+A single numeric check references a die and a difficulty. Its optional `again` threshold compares the authored face value, before any modifiers, with the threshold. Each qualifying face adds one draw of that same die. Sum all faces before resolving the margin. A weighted die uses weight only for selection. Neither its ticket number nor the length of the face list is a face value.
+
+A valid expansion needs both a qualifying face and a stopping face. Preserve each draw across continuations and refuse a request for more than 80 extra faces. A refused action must publish no partial effects. The saved plan includes the threshold, face values, weights, difficulty reference and result consumers. Changing the difficulty or a linked branch must affect the next published plan. Historical catalogue instruments remain isolated until their authored replacements have equivalent coverage.

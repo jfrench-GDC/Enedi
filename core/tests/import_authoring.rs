@@ -1349,3 +1349,103 @@ fn only_an_explicit_sheet_binding_changes_the_initial_balance_and_digest() {
     );
     assert!(run(&bound, 11).unwrap_err().contains("outside bounds"));
 }
+
+#[test]
+fn paid_roll_uses_only_the_declared_exceptions_and_actor_pool() {
+    let mut body = json!({
+        "version":1, "revision":"shoals",
+        "procedures":[{"id":"wave","label":"Wave","player_action":true,
+            "actor":"self","inputs":[],"outputs":[],
+            "steps":[{"op":"strike","attribute":"Tide","damage":3,"ac":1,"sides":6,"cost":2}]
+        }]
+    });
+    let run = |body: &Value, face: u64| {
+        let rules = serde_json::from_value(draft(body.clone())).unwrap();
+        let case = serde_json::from_value(json!({"seed":7,"pools":{"actor":{"Tide":3}},
+            "commands":[{"kind":"play","seat":"actor.seat.player","action":"actor.action.wave",
+            "positions":[face],"target":"bo"}]}))
+        .unwrap();
+        rehearse(&rules, case).unwrap()["receipts"][0].clone()
+    };
+    let first = run(&body, 1);
+    assert_eq!(first["state"]["wounds"]["bo"], 3);
+    assert_eq!(first["state"]["pools"]["actor"]["Tide"], 1);
+    let invalid = run(&body, 7);
+    assert_eq!(invalid["accepted"], false);
+    assert_eq!(invalid["state"]["pools"]["actor"]["Tide"], 3);
+    body["procedures"][0]["steps"][0]["ac"] = json!(7);
+    assert!(run(&body, 6)["state"].get("wounds").is_none());
+    body["procedures"][0]["steps"][0]["auto_hit"] = json!(2);
+    assert_eq!(run(&body, 2)["state"]["wounds"]["bo"], 3);
+    for (key, invalid) in [
+        ("cost", 0),
+        ("sides", 1001),
+        ("auto_hit", 7),
+        ("auto_miss", 2),
+    ] {
+        let mut broken = body.clone();
+        broken["procedures"][0]["steps"][0][key] = json!(invalid);
+        assert!(import_checks(&profile(broken))
+            .unwrap_err()
+            .contains("/steps/0"));
+    }
+}
+
+#[test]
+fn assigning_a_setting_overwrites_an_existing_balance_on_every_play() {
+    let body = json!({
+        "version":1, "revision":"shoals",
+        "resources":[{"id":"depth","min":0,"max":12,"initial":2,"owner":"personal",
+            "sheet":{"skill":"Pilot"}}],
+        "values":[{"id":"level","type":"number","initial":3}],
+        "procedures":[{"id":"sound","label":"Sound","player_action":true,
+            "actor":"self","inputs":[],"outputs":[],
+            "available":{"calc":"gte","of":[{"ref":"resource.depth"},{"lit":1}]},
+            "steps":[{"op":"adjust","resource":"depth","set":{"ref":"value.level"}}]
+        }]
+    });
+    let source = draft(body);
+    let rules = serde_json::from_value(source.clone()).unwrap();
+    let host = enedi_core::document::host_plan(&source);
+    assert_eq!(host["ok"], true, "{host}");
+    let plan = &host["plan"];
+    assert_eq!(plan["resources"][0]["owner"], "personal");
+    assert_eq!(plan["resources"][0]["sheet"], json!({"skill":"Pilot"}));
+    assert_eq!(
+        plan["procedures"][0]["available"],
+        json!({
+        "calc":"gte","of":[{"ref":"resource.actor.depth"},{"lit":1}]})
+    );
+    assert_eq!(
+        plan["procedures"][0]["steps"][0],
+        json!({
+        "op":"adjust","resource":"actor.depth","set":{"ref":"value.settings.level"}})
+    );
+    let play = json!({"kind":"play","seat":"actor.seat.player","action":"actor.action.sound"});
+    let run = |initial| {
+        let case = serde_json::from_value(json!({"seed":7,"commands":[play,play],
+          "sheet_values":{"actor":{"skill":{"Pilot":initial}}}}))
+        .unwrap();
+        rehearse(&rules, case).unwrap()
+    };
+    let played = run(2);
+    for receipt in played["receipts"].as_array().unwrap() {
+        assert_eq!(receipt["accepted"], true);
+        assert_eq!(receipt["state"]["balances"]["actor.resource.depth"], 3);
+    }
+    let refused = run(0);
+    assert_eq!(refused["receipts"][0]["accepted"], false);
+    assert_eq!(
+        refused["receipts"][0]["state"]["balances"]["actor.resource.depth"],
+        0
+    );
+    let mut unsupported = source.clone();
+    unsupported["rules"]["resources"][0]["sheet"]["source"] = json!("unknown");
+    let report = enedi_core::document::host_plan(&unsupported);
+    assert_eq!(report["ok"], false);
+    assert!(report["plan"].is_null());
+    assert!(report["diagnostics"][0]["path"]
+        .as_str()
+        .unwrap()
+        .ends_with("/sheet"));
+}

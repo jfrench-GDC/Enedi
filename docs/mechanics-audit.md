@@ -1,6 +1,6 @@
 # M2.0 mechanics audit
 
-17 December 2026. Integration of main b190b54 and the local M2 work at 698aeb3. [Design contract](tdd-v1.3-m2-neutrality.md) · [Migration gates](plan.md) · [Ownership and rollback](ownership.md) · [File inventory](mechanics-inventory.tsv)
+18 December 2026. Integration of main b190b54 and the local M2 work at 698aeb3. [Design contract](tdd-v1.3-m2-neutrality.md) · [Migration gates](plan.md) · [Ownership and rollback](ownership.md) · [File inventory](mechanics-inventory.tsv)
 
 ## Scope and method
 
@@ -14,7 +14,7 @@ diff -u docs/mechanics-inventory.tsv /tmp/mechanics-inventory.tsv
 
 | Scope | Scanned | With candidates |
 |---|---:|---:|
-| Rust core | 16 | 11 |
+| Rust core | 17 | 12 |
 | Engine and host | 105 | 95 |
 | Native Studio | 80 | 62 |
 | Browser | 36 | 28 |
@@ -22,7 +22,7 @@ diff -u docs/mechanics-inventory.tsv /tmp/mechanics-inventory.tsv
 | Data and configuration | 99 | 49 |
 | Tools and workflows | 33 | 11 |
 | Tests and fixtures | 216 | 191 |
-| Total | 627 | 474 |
+| Total | 628 | 475 |
 
 Columns count lines containing game vocabulary, possible dispatch, state lookups and policy terms. A line can belong to several columns. The final column samples the first six matching lines. The scan includes comments and embedded tests. A hit is a prompt for review. It cannot detect every numeric constant, indirect lookup, generated branch or implicit default. The findings below come from tracing selected high-risk consumers. The inventory does not certify every line reviewed.
 
@@ -34,10 +34,10 @@ Paths are relative to the repository. P0 blocks claiming a neutral or safe live 
 |---|---|---|
 | P0 | core/src/catalogues.rs resolves by family and call. It contains d20 thresholds, Fourth healing, Fate shifts, Quorum roles and other policy. core/src/executor.rs family_roll and storyteller_roll call named implementations. | Confine to historical plans. Compile editable counts, bands, comparison, cancellation and effects. Run the same graph without the catalogue present. |
 | P0 | engine/dmcore/systems.py resolves builtin, authored and declarative routes. engine/dmcore/engine.py, engines/, kernels.py and procedure_sets.py still judge catalogue play. An example with family blank proves a different route. | Move each profile to validated authored content, compare the live seat and persisted command log with Python disabled, then change routing. Keep old pins readable. |
-| P0 | engine/dmcore/procedure_play.py TableRunner.ensure_actor still seeds through blank_play.py acting_* functions. Some derive modifiers and Quorum bonuses in Python. core/src/migration.rs now retains explicit sheet selectors. Rehearsal consumes owner-scoped numbers. | Move field projection and arithmetic to Rust. Give the author a typed field picker and missing-value policy. Reject cross-owner, invalid and out-of-bounds values before writes. Demonstrate the same initial state on a fresh seat and in rehearsal. |
-| P0 | core/src/executor.rs op_strike, op_react and core/src/rehearsal.rs still embed a one-point spend, attack die, automatic extremes and wound model. The previous attribute allowlist and inferred lowercase face account have been removed. | Decompose into declared payment, draw, predicate, target and effect. Test a six-sided contest with no automatic extremes and a non-damage consequence. |
-| P0 | core/src/offers.rs and executor.rs now share the visible living other-seat check for strike and opposed actions. Recognition still inspects operations and aim references. Arbitrary non-self adjustments and family instruments remain restricted. | Author a target policy, validate capability and ownership on submission and after interruption, and compare private projections. Never whitelist a family or publish a hidden seat to make a test pass. |
-| P0 | core/src/executor.rs live_explosion requests each extra numeric face and records the combined total. Historical non-live rolls use a separate guard. Custom weighted instruments and catalogue recursion still need one policy. | Test exhaustion, interruptions, custom faces and logged replay against one bounded expansion operation. Preserve existing seeded tapes. |
+| P0 | Rust-pinned seats now seed missing balances through core/src/sheet.rs. Custom fields use exact keys. Python acting_* helpers remain on the legacy path and core/src/catalogues.rs retains historical scalar policy. | Replace legacy arithmetic with authored projections. Add a typed Studio picker and compare fresh-seat initialisation with rehearsal. Test missing required sources and import diagnostics. |
+| P0 | Rust strike and reaction now share authored payment, die size and exceptional faces across offers, execution and rehearsal. The damage model and named operations remain coupled to combat. | Replace fixed consequences with independent effects. Demonstrate a contest producing a non-damage consequence and keep historical pins readable. |
+| P0 | Live procedures support an explicit other-seat adjustment on opted-in personal resources. The core rechecks the living, visible, co-located seat at submission and on answer. Recognition still inspects step shapes. | Add typed import, rehearsal, Studio publication and visibility proofs for this permission. Preserve refusal for unsupported target forms. Family instruments still need a general policy. |
+| P0 | core/src/executor.rs live_explosion requests each extra numeric face and records the combined total. Historical non-live rolls use a separate guard. Weighted numeric instruments now use the same bounded live loop. Typed checks share the 80 extra face limit in rehearsal. Catalogue recursion remains separate. | Test exhaustion, interruptions, custom faces and logged replay against one bounded expansion operation. Preserve existing seeded tapes. |
 | P1 | engine/dmcore/systems.py _blank_allowance and procedure_sets.py bake a reaction counter into generated rules. Studio engine_values.rs assigns ranges by identifier. contract.py previously reported a reader solely because a resource was named reaction. | Reader inference has been removed from the host report. Bind the reset to the declared setting in the template, move bounds to metadata and prove zero, rename and unrelated reuse. |
 | P1 | studio/src/odds.rs has a separate Storyteller sampler. rules_engine.rs, desk.rs, model.rs, chargen.rs and procedure_author.rs contain family controls, defaults and presentation. | Inspect each consumer. Retain labelled templates. Replace inferred editor constraints and probability calculations with a typed schema and compiled rehearsal. Verify blank authoring, copy, edits and reopen. |
 | P1 | engine/dmcore/creation/, dice.py, attacks.py, rulings.py and scenario.py contain prerequisites, attribute conventions, combat phases and scenario defaults. | Move legal choices, progression, setup, timing and consequences to declared graphs. Keep factual location, identity, persistence and access checks in the platform. |
@@ -50,7 +50,7 @@ The installed host test in engine/tests/test_m2_neutrality.py compares the disco
 
 | Observed route | Profiles | Sign-off status |
 |---|---|---|
-| procedures | ash-ledger | Rust pin on first projection and reload. No complete live decision matrix. |
+| procedures | ash-ledger | Revision 2 exposes the existing check. Seeded success and miss, forbidden target, serialised roll continuation, retry, reload, two projections, replay and missing-core refusal pass. No persisted player interrupt or private effect in this check. |
 | book_only | deathtodice, ui-smoke-rites | No executable procedure in the shipped document. Keep non-runnable. |
 | authored | vampire-masquerade, world-of-darkness, year-zero | Legacy evaluator remains. |
 | declarative | lantern-struggle, relay-compact | Legacy kernel remains. |
@@ -66,6 +66,20 @@ Still required are seeded success, miss, refusal, interruption, retry and reload
 
 - CP-01 partial. The original Shoals dice probe holds the drawn face at four. Difficulty four grants one mark and unlocks crossing. Difficulty five grants nothing and leaves crossing blocked. The same behaviour holds with tide, reaction and spot as the resource key. A duplicate command takes no further draw.
 - CP-02 partial. The face-edit test binds the printed symbol and the affected personal balance independently. The other seat remains unchanged. A complete follow-on proficiency and spend test is still required.
+- CP-08 partial. In the original Shoals deck, buying a crew card consumes one shared store, reshuffles the discard into the empty stack and enables surveying. After reload, retry and a refused second purchase, playing the card produces a chart. Rust offers now recognise typed literal card IDs. Dynamic card expressions remain restricted.
+- CP-08 partial. In the original bridge project, two actions call the same contribution procedure. Exhausting one seat’s personal effort leaves the other seat free to complete the shared span. The crossing becomes available to both after reload and retry. Crossing consumes the span for both. Equipment and symbol callers still need equivalent evidence.
 - CP-09 partial. Removing the explicit resource from a face step produces a path-specific import error. Continue through Studio publication and each missing consumer class.
 
-The original deckbuilding and cooperative projects and the full Dicebound matrix remain open. The rules schema fixture now carries a separate helper so the existing tally procedure retains its behaviour.
+The full cross-project matrix remains open, including Dicebound. The rules schema fixture now carries a separate helper so the existing tally procedure retains its behaviour.
+
+### Authoring and live checks on 18 December
+
+- Studio now exposes a threshold on numeric single-die checks. The authoring compiler carries it through a saved draft, rehearsal, the host procedure and its result branch. A threshold with no stopping face or no possible extra roll prevents compilation. The installed check test changes only the difficulty from 20 to 21 and observes opposite outcomes on the same total.
+- The campaign roller supplies tickets. Rust maps them to authored weighted faces and rejects missing, ambiguous, malformed and nonterminating instruments. A replay probe observes 9, 9 and 1 across reload and duplicate submission. Dynamic card expressions and family evaluator calls remain outside this route.
+- The Studio interaction test adds and removes the setting. The CPU-rendered desktop, narrow and invalid views exposed overlapping document actions and clipped draft identifiers. The document toolbar now spans the inspector. The full digest is retained in state and abbreviated on screen.
+
+### Additional installed checks on 18 December
+
+- The custom sheet test in engine/tests/test_m2_neutrality.py disables Python gameplay and replaces its sheet resolver with a failing stub. A field with a different key from the balance seeds once. Retry and reload retain the payment.
+- The two-seat test in engine/tests/test_m2_strike.py checks permission diagnostics, self and invented targets, a hidden seat with an invalid private field, a target hidden after interruption, successful resumption and duplicate commands. Only the selected seat gains a point. This exercises live procedure documents. The typed importer still rejects the new permission.
+- The full engine suite reported 1,783 passes, one skip and one failure. Requirement 22 could not start Chromium on this Mac because the operating system denied bootstrap_check_in. The full gate remains unresolved. No acceptance locks or golden tapes changed.

@@ -1180,7 +1180,7 @@ fn difficulty_sources(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
     let mut body = col()
         .w_full()
         .gap(6.0)
-        .child(shell::kicker(k, "Difficulty source"));
+        .child(shell::kicker(k, "Difficulty source").color(shell::muted()));
     let reference = step["against"]["ref"].as_str().unwrap_or("");
     let gm = reference.starts_with("gm_target_");
     if gm {
@@ -1344,7 +1344,7 @@ fn instrument_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
     let mut body = col()
         .w_full()
         .gap(6.0)
-        .child(shell::kicker(k, "Instrument"));
+        .child(shell::kicker(k, "Instrument").color(shell::muted()));
     let current = step["instrument"].as_str().unwrap_or("");
     body = body.child(press(
         k,
@@ -1432,7 +1432,7 @@ fn instrument_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
         .parse::<usize>()
         .unwrap_or(0)
         .min(faces.len().saturating_sub(1));
-    body = body.child(shell::kicker(k, "Faces"));
+    body = body.child(shell::kicker(k, "Faces").color(shell::muted()));
     for (index, face) in faces.iter().enumerate() {
         body = body.child(press(
             k,
@@ -1590,6 +1590,87 @@ fn instrument_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
     body
 }
 
+fn expansion_range(s: &Studio, step: &Value) -> Option<(i64, i64)> {
+    let (low, high) = if let Some(id) = step.get("instrument") {
+        let die = instrument_rows(s)
+            .into_iter()
+            .find(|die| die["id"] == *id)?;
+        let values = die["faces"]
+            .as_array()?
+            .iter()
+            .map(|f| f["value"]["number"].as_i64())
+            .collect::<Option<Vec<_>>>()?;
+        (*values.iter().min()?, *values.iter().max()?)
+    } else {
+        (1, step["sides"].as_i64()?)
+    };
+    (low < high && high != 0).then_some((low.saturating_add(1), high))
+}
+
+fn expansion_controls(s: &Studio, k: &Kit, at: usize, step: &Value, prefix: &str) -> El {
+    let mut panel = col().w_full().min_w(0.0).gap(6.0);
+    let active = step.get("again").is_some() || step["explode"] == true;
+    let bounds = expansion_range(s, step);
+    if !active && (bounds.is_none() || step["against"].is_null() || step["count"]["lit"] != 1) {
+        return panel;
+    }
+    let upper = bounds.map(|(_, high)| high);
+    panel = panel.child(press(
+        k,
+        if active {
+            "Remove extra rolls"
+        } else {
+            "Roll again on high faces"
+        },
+        format!("{prefix}-expand"),
+        active,
+        move |s| {
+            patch_step(s, at, |step| {
+                if let Some(map) = step.as_object_mut() {
+                    map.remove("explode");
+                    map.remove("again");
+                    if !active && let Some(high) = upper {
+                        map.insert("again".into(), json!(high));
+                    }
+                }
+            })
+        },
+    ));
+    if active {
+        if let Some((low, high)) = bounds {
+            let threshold = step["again"].as_i64().unwrap_or(high);
+            panel = panel.child(pickers::number(
+                k,
+                s,
+                &format!("{prefix}-again"),
+                "Roll again at or above",
+                threshold,
+                low..=high,
+                move |s, n| {
+                    patch_step(s, at, |step| {
+                        if let Some(map) = step.as_object_mut() {
+                            map.remove("explode");
+                        }
+                        step["again"] = json!(n);
+                    })
+                },
+            ));
+            if threshold == 0 || !(low..=high).contains(&threshold) {
+                panel = panel.child(shell::prose(
+                    k,
+                    &format!("Choose a threshold from {low} to {high}, excluding zero."),
+                ));
+            }
+        } else {
+            panel = panel.child(shell::prose(
+                k,
+                "Choose a die with two different numeric faces or remove extra rolls.",
+            ));
+        }
+    }
+    panel
+}
+
 pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
     let mut body = col().w_full().min_w(0.0).gap(8.0);
     if !s.book_editable() {
@@ -1651,7 +1732,9 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                     },
                 ));
             }
-            body = body.child(instrument_controls(s, k, at, step));
+            body = body
+                .child(expansion_controls(s, k, at, step, &prefix))
+                .child(instrument_controls(s, k, at, step));
             for (field, title) in [("count", "Dice"), ("against", "Difficulty")] {
                 if let Some(v) = step[field]["lit"].as_i64() {
                     body = body.child(pickers::number(
@@ -1672,7 +1755,7 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                 let draft = key.clone();
                 let width = focus(s, &key).parse::<i64>().unwrap_or(3).clamp(1, 9999);
                 body = body
-                    .child(shell::kicker(k, "Three outcomes"))
+                    .child(shell::kicker(k, "Three outcomes").color(shell::muted()))
                     .child(pickers::number(
                         k,
                         s,
@@ -1690,7 +1773,7 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                         move |s| route_margin(s, &capture, width),
                     ));
             }
-            body = body.child(shell::kicker(k, "Add a rating"));
+            body = body.child(shell::kicker(k, "Add a rating").color(shell::muted()));
             for item in definitions(s, "resources") {
                 let id = pid(&item);
                 let reference = format!("resource.{id}");

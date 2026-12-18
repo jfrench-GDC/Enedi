@@ -321,9 +321,9 @@ class RustQuorumDrift(unittest.TestCase):
         self.assertEqual(steps[0], {
             "op": "effect",
             "effect": {
-                "op": "adjust",
+                "op": "assign",
                 "account": "actor.resource.drift",
-                "delta": {"read": "settings.value.total"},
+                "value": {"read": "settings.value.total"},
             },
         })
         self.assertEqual(steps[1], {

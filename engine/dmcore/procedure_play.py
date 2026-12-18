@@ -37,22 +37,21 @@ class TableRunner(procedures.Runner):
         self.draws = []
 
     def ensure_actor(self, actor: str) -> None:
-        """Copy sheet numbers only when a resource declares ``sheet``.
-
-        Without a binding, the document ``initial`` wins. Rust ``ensure_actor``
-        still seeds initials only; seated play relies on this Python preseed
-        for sheet-backed seats until a later pass ports the same binding.
-        """
-        entity = self.engine.campaign.entities.get(actor)
-        for rid, meta in self.resources.items():
-            if (actor, rid) in self.values:
-                continue
-            binding = meta.get("sheet")
-            if not binding:
-                continue
-            sheet = _resolve_sheet(entity, binding)
-            if sheet is not None:
-                self.values[(actor, rid)] = int(sheet)
+        """Seed each personal balance once, preserving stored values on reload."""
+        missing = {
+            rid: meta for rid, meta in self.resources.items()
+            if (actor, rid) not in self.values and meta.get("sheet") is not None
+        }
+        if missing:
+            entity = self.engine.campaign.entities.get(actor)
+            if _campaign_executor(self.engine) == core_bridge.RUST:
+                seeds = core_bridge.sheet_seeds(missing, getattr(entity, "data", None) or {})
+                self.values.update({(actor, rid): value for rid, value in seeds.items()})
+            else:
+                for rid, meta in missing.items():
+                    value = _resolve_sheet(entity, meta["sheet"])
+                    if value is not None:
+                        self.values[(actor, rid)] = int(value)
         super().ensure_actor(actor)
 
     def _faces_for(self, name, count, sides, die=None):
@@ -76,6 +75,8 @@ def _resolve_sheet(entity, binding):
     kind, name = next(iter(binding.items()))
     from . import blank_play
 
+    if kind == "field":
+        raise procedures.ProcedureError("Custom sheet fields require the Rust executor")
     if kind == "modifier":
         return blank_play.acting_modifier(entity, str(name))
     if kind == "skill":
@@ -366,6 +367,10 @@ def action_strikes(doc, proc_id) -> bool:
 def _mentions_aim(node) -> bool:
     """True when a value reads the aimed seat's resource and not the actor's."""
     if isinstance(node, dict):
+        if "lit" in node:
+            return False
+        if node.get("op") == "adjust" and node.get("target") == "other":
+            return True
         ref = node.get("ref")
         if isinstance(ref, str) and ref.startswith("aim.resource."):
             return True
@@ -460,6 +465,7 @@ def _offer_view(engine, runner, actor, pending) -> dict:
             "pause": pause.get("pause") or {},
         },
         "procedures": list(runner.procedures.values()),
+        "instruments": runner.doc.get("instruments", []),
         "resources": runner.resources,
         "tracks": runner.tracks_meta,
         "zones": {
@@ -786,7 +792,15 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
     if target not in (None, "") and (target != actor or _names_another(runner.doc, name)):
         command["target"] = target
     if action_opposes(runner.doc, name) and target not in (None, "", actor):
-        runner.ensure_actor(str(target))
+        # Do not inspect a private sheet until Rust offers that seat. The
+        # executor still checks the target again on submission and resume.
+        actions = core_bridge.offers(command["view"])["actions"]
+        offered = next((item for item in actions if item["id"] == name), None)
+        if offered and not offered["blocked"] and any(t["id"] == target for t in offered["targets"]):
+            try:
+                runner.ensure_actor(str(target))
+            except core_bridge.SheetBindingError as exc:
+                raise EngineError("No available target") from exc
     if command_id:
         command["id"] = str(command_id)
     runner.external_roller = True
@@ -969,6 +983,8 @@ def _resume(engine, pending, choice, command_id=None):
             "choice": choice,
             "facts": _fact_ids(engine),
         }
+        if session.get("aim") and kind == "answer":
+            command["view"] = _offer_view(engine, runner, pending["actor"], pending)
         if isinstance(choice, dict) and choice.get("actor"):
             command["actor"] = choice["actor"]
         if command_id:

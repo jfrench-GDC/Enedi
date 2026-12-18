@@ -749,6 +749,30 @@
           "properties": {
             "op": {
               "type": "string",
+              "const": "assign",
+              "x-enedi-role": "executable"
+            },
+            "account": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "value": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "account",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
               "const": "adjust",
               "x-enedi-role": "executable"
             },
@@ -924,6 +948,13 @@
               "const": "react",
               "x-enedi-role": "executable"
             },
+            "die": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-enedi-role": "executable"
+            },
             "blow": {
               "type": "string",
               "x-enedi-role": "executable"
@@ -955,7 +986,7 @@
           ]
         },
         {
-          "description": "Spend one pool point and strike the other seat for a flat wound.\nA natural 20 is a hit and is not doubled. A branch cannot do this.",
+          "description": "Resolve an authored paid check against the other seat.\nUnversioned experimental pins lack a check and retain legacy resolution.",
           "type": "object",
           "properties": {
             "op": {
@@ -978,6 +1009,17 @@
               "format": "uint32",
               "minimum": 0,
               "x-enedi-role": "executable"
+            },
+            "check": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PaidRoll"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-enedi-role": "executable"
             }
           },
           "additionalProperties": false,
@@ -988,6 +1030,46 @@
             "ac"
           ]
         }
+      ]
+    },
+    "PaidRoll": {
+      "type": "object",
+      "properties": {
+        "cost": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "x-enedi-role": "executable"
+        },
+        "sides": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "x-enedi-role": "executable"
+        },
+        "auto_hit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "x-enedi-role": "executable"
+        },
+        "auto_miss": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cost",
+        "sides"
       ]
     },
     "Place": {
@@ -1342,6 +1424,14 @@
             },
             "die": {
               "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "again": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
               "x-enedi-role": "executable"
             },
             "against": {

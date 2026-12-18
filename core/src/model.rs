@@ -222,6 +222,10 @@ pub enum Guard {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Effect {
+    Assign {
+        account: String,
+        value: Amount,
+    },
     Adjust {
         account: String,
         delta: Amount,
@@ -256,19 +260,34 @@ pub enum Effect {
     /// Spend this seat's pool and roll its die against a pending blow.
     /// A branch cannot do this.
     React {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        die: Option<String>,
         blow: String,
         attribute: String,
         cost: u32,
         defence: u32,
     },
-    /// Spend one pool point and strike the other seat for a flat wound.
-    /// A natural 20 is a hit and is not doubled. A branch cannot do this.
+    /// Resolve an authored paid check against the other seat.
+    /// Unversioned experimental pins lack a check and retain legacy resolution.
     Strike {
         attribute: String,
         damage: u32,
         ac: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        check: Option<PaidRoll>,
     },
 }
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PaidRoll {
+    pub cost: u32,
+    pub sides: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_hit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_miss: Option<u32>,
+}
+
 record!(ChoiceOption { id:String, label:String, effects:Vec<Effect> });
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -280,6 +299,8 @@ pub enum Step {
     },
     Check {
         die: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        again: Option<i64>,
         against: Amount,
         capture: String,
         output: String,

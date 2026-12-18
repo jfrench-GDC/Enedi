@@ -1246,15 +1246,15 @@ def react_document() -> dict:
     """
     held = construct(
         "react", "React",
-        [{"op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2}],
+        [{"op": "react", "die": "iron", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2}],
     )
     short = construct(
         "react_short", "React short",
-        [{"op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 2, "defence": 2}],
+        [{"op": "react", "die": "iron", "blow": "incoming", "attribute": "Brawn", "cost": 2, "defence": 2}],
     )
     idle = construct(
         "react_idle", "React with nothing incoming",
-        [{"op": "react", "blow": "quiet", "attribute": "Brawn", "cost": 1, "defence": 2}],
+        [{"op": "react", "die": "iron", "blow": "quiet", "attribute": "Brawn", "cost": 1, "defence": 2}],
     )
     for row in (held, short, idle):
         row["player_action"] = True
@@ -1280,11 +1280,13 @@ def strike_document() -> dict:
     """
     strike = construct(
         "strike", "Strike",
-        [{"op": "strike", "attribute": "Brawn", "damage": 1, "ac": 10}],
+        [{"op": "strike", "attribute": "Brawn", "damage": 1, "ac": 10,
+          "cost": 1, "sides": 20, "auto_hit": 20, "auto_miss": 1}],
     )
     bare = construct(
         "strike_bare", "Strike bare",
-        [{"op": "strike", "attribute": "Finesse", "damage": 1, "ac": 10}],
+        [{"op": "strike", "attribute": "Finesse", "damage": 1, "ac": 10,
+          "cost": 1, "sides": 20, "auto_hit": 20, "auto_miss": 1}],
     )
     strike["player_action"] = True
     bare["player_action"] = True

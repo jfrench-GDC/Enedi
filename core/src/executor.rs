@@ -459,6 +459,8 @@ fn command_digest(command: &Value) -> String {
     digest(&Value::Object(payload))
 }
 
+pub(crate) const MAX_EXTRA_FACES: usize = 80;
+
 fn refuse_illegal_dice(count: i64, sides: i64, supply: bool) -> Result<(), String> {
     if !(1..=100).contains(&count) || (!supply && !(2..=1000).contains(&sides)) {
         return Err("Invalid action dice".into());
@@ -613,13 +615,7 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
             return Err("Choose another actor".into());
         }
         let view = command.get("view").ok_or("No available target")?;
-        if view.get("actor").and_then(Value::as_str) != Some(actor)
-            || !crate::offers::other_seats(view)
-                .iter()
-                .any(|seat| seat["id"] == aim)
-        {
-            return Err("No available target".into());
-        }
+        crate::offers::require_target(view, actor, aim)?;
         session_owned["aim"] = json!(aim);
     } else if let Some(target) = command.get("target") {
         if !target.is_null() {
@@ -667,6 +663,18 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
     };
     if kind == "answer" {
         let session_value: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+        if let Some(aim) = session_value
+            .get("aim")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        {
+            let actor = session_value
+                .pointer("/frames/0/actor")
+                .and_then(Value::as_str)
+                .ok_or("Actor unavailable")?;
+            let view = command.get("view").ok_or("No available target")?;
+            crate::offers::require_target(view, actor, aim)?;
+        }
         choice = accept_answer(&session_value, choice)?;
     }
     let break_after_pay = command
@@ -1814,6 +1822,26 @@ impl Runner {
 
     // Each extra face is a separate host draw. Keep the unresolved index across
     // waiting_roll so resuming never consumes the base roll a second time.
+    fn expansion_draw(
+        &mut self,
+        name: &str,
+        count: i64,
+        sides: i64,
+        die: Option<&Value>,
+    ) -> Result<Option<Vec<i64>>, String> {
+        let Some(die) = die else {
+            return self.draw_faces(name, count, sides);
+        };
+        let Some(faces) = self.draw_instrument(name, count, sides, die)? else {
+            return Ok(None);
+        };
+        let numbers = faces
+            .iter()
+            .map(|face| face.as_i64().ok_or("Expected a numeric face"))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(numbers))
+    }
+
     fn live_explosion(
         &mut self,
         name: &str,
@@ -1821,8 +1849,9 @@ impl Runner {
         sides: i64,
         threshold: i64,
         zero: Option<i64>,
+        die: Option<&Value>,
     ) -> Result<Option<Vec<i64>>, String> {
-        if !(2..=sides).contains(&threshold) {
+        if die.is_none() && !(2..=sides).contains(&threshold) {
             return Err("Check the explosion threshold".into());
         }
         let key = self.key_of(self.stack.len() - 1);
@@ -1831,7 +1860,7 @@ impl Runner {
         {
             serde_json::from_value(saved.clone()).map_err(|_| "Invalid explosion continuation")?
         } else {
-            let Some(mut initial) = self.draw_faces(name, count, sides)? else {
+            let Some(mut initial) = self.expansion_draw(name, count, sides, die)? else {
                 return Ok(None);
             };
             for face in &mut initial {
@@ -1843,10 +1872,11 @@ impl Runner {
         };
         while index < faces.len() {
             if faces[index] >= threshold {
-                if faces.len() >= count.max(0) as usize + 80 {
+                if faces.len() >= count.max(0) as usize + MAX_EXTRA_FACES {
                     return Err("Explosion limit exceeded".into());
                 }
-                let Some(extra) = self.draw_faces(&format!("{name}.explode"), 1, sides)? else {
+                let Some(extra) = self.expansion_draw(&format!("{name}.explode"), 1, sides, die)?
+                else {
                     self.mem_set(&key, "explosion", json!([faces, index]));
                     return Ok(None);
                 };
@@ -1863,7 +1893,10 @@ impl Runner {
             .checked_sub(draws)
             .and_then(|i| self.tape.get_mut(i))
         {
-            first["exploded_total"] = json!(faces.iter().sum::<i64>());
+            first["exploded_total"] = json!(faces
+                .iter()
+                .try_fold(0i64, |n, face| n.checked_add(*face))
+                .ok_or("Roll total overflow")?);
         }
         self.mem_remove(&key, "explosion");
         Ok(Some(faces))
@@ -1877,6 +1910,14 @@ impl Runner {
             .unwrap_or_else(|| "roll".into());
         let count = int_or_zero(&self.eval(step.get("count").unwrap_or(&json!({"lit": 1})))?);
         let sides = as_i64(step.get("sides")).filter(|n| *n != 0).unwrap_or(10);
+        if self.external_roller {
+            if let Some(id) = step.get("instrument") {
+                let name = id.as_str().ok_or("Invalid roll instrument")?;
+                if !matches!(name, "family" | "storyteller") {
+                    live_instrument(&self.doc, name, step)?;
+                }
+            }
+        }
         if let Some(die) = self.instrument_die(step) {
             return self.instrument_roll(step, &name, count, sides, &die);
         }
@@ -1891,8 +1932,14 @@ impl Runner {
             } else {
                 sides
             };
-            let Some(grown) =
-                self.live_explosion(&name, count, sides, threshold, as_i64(step.get("zero")))?
+            let Some(grown) = self.live_explosion(
+                &name,
+                count,
+                sides,
+                threshold,
+                as_i64(step.get("zero")),
+                None,
+            )?
             else {
                 return Ok("wait");
             };
@@ -2144,7 +2191,22 @@ impl Runner {
     }
 
     fn op_adjust(&mut self, step: &Value) -> Result<&'static str, String> {
-        let actor = self.target_actor(step.get("target"))?;
+        let actor = if step.get("target").and_then(Value::as_str) == Some("other") {
+            let resource = step
+                .get("resource")
+                .and_then(Value::as_str)
+                .and_then(|id| self.resources.get(id));
+            if self.aim.is_empty()
+                || self.top().map.get("actor").and_then(Value::as_str) == Some(self.aim.as_str())
+                || step.get("track").is_some()
+                || !resource.is_some_and(crate::offers::permits_other_write)
+            {
+                return Err("This resource cannot be changed by another seat".into());
+            }
+            self.aim.clone()
+        } else {
+            self.target_actor(step.get("target"))?
+        };
         if let Some(tid) = step.get("track").and_then(Value::as_str) {
             let key = py_key(&[json!("track"), json!(tid)]);
             let before = as_i64(self.values.get(&key)).unwrap_or(0);
@@ -2185,7 +2247,8 @@ impl Runner {
                 as_i64(Some(raw)).unwrap_or(0)
             };
             let current = self.amount(resource, &actor);
-            self.adjust_top(resource, &actor, value - current, "staged", false, None)?;
+            let change = value.checked_sub(current).ok_or("Balance overflow")?;
+            self.adjust_top(resource, &actor, change, "staged", false, None)?;
         } else {
             let value = int_or_zero(&self.eval(step.get("amount").unwrap_or(&Value::Null))?);
             self.adjust_top(resource, &actor, value, "staged", false, None)?;
@@ -2815,17 +2878,13 @@ impl Runner {
             .unwrap_or("table")
             .to_string();
         self.ensure_actor(&actor);
-        self.react_room(&actor, step)?;
-        let width = self
-            .dice
-            .get(&actor)
-            .and_then(Value::as_array)
-            .and_then(|dice| dice.first())
-            .and_then(|die| die.get("faces"))
-            .and_then(Value::as_array)
-            .map(Vec::len)
-            .unwrap_or(0);
-        let Some(drawn) = self.draw_faces("react", 1, width as i64)? else {
+        let width = crate::resolution::reaction_width(
+            step,
+            self.blows.get(&actor),
+            self.pool.get(&actor),
+            self.dice.get(&actor),
+        )?;
+        let Some(drawn) = self.draw_faces("react", 1, width)? else {
             return Ok("wait");
         };
         let rolled = drawn.first().copied().unwrap_or(0);
@@ -2860,62 +2919,14 @@ impl Runner {
             .ok_or_else(|| crate::offers::NO_INCOMING_ATTACK.to_string())?;
         let face = as_i64(blow.get("face")).unwrap_or(0);
         if rolled >= face {
-            let added = as_i64(blow.get("defence")).unwrap_or(0) + defence;
+            let previous = as_i64(blow.get("defence")).unwrap_or(0);
             let ac = as_i64(blow.get("ac")).unwrap_or(0);
             let to_hit = as_i64(blow.get("to_hit")).unwrap_or(0);
+            let (added, hit) = crate::resolution::defended(face, to_hit, ac, previous, defence)?;
             blow.insert("defence".into(), json!(added));
-            blow.insert("would_hit".into(), json!(face + to_hit >= ac + added));
+            blow.insert("would_hit".into(), json!(hit));
         }
         Ok("next")
-    }
-
-    fn react_room(&self, actor: &str, step: &Value) -> Result<(), String> {
-        let blow_id = step.get("blow").and_then(Value::as_str).unwrap_or("");
-        let staged = self
-            .blows
-            .get(actor)
-            .and_then(Value::as_object)
-            .and_then(|rows| rows.get(blow_id));
-        if staged.is_none() {
-            return Err(crate::offers::NO_INCOMING_ATTACK.into());
-        }
-        let attribute = step.get("attribute").and_then(Value::as_str).unwrap_or("");
-        let need = as_i64(step.get("cost")).unwrap_or(0);
-        let have = self
-            .pool
-            .get(actor)
-            .and_then(Value::as_object)
-            .and_then(|pool| pool.get(attribute))
-            .and_then(|value| as_i64(Some(value)))
-            .unwrap_or(0);
-        if have < need {
-            return Err(crate::offers::unaffordable_pool(attribute, need, have));
-        }
-        let dice = self
-            .dice
-            .get(actor)
-            .and_then(Value::as_array)
-            .ok_or_else(|| "no such die".to_string())?;
-        if dice.is_empty() {
-            return Err("no such die".into());
-        }
-        let width = dice
-            .first()
-            .and_then(|die| die.get("faces"))
-            .and_then(Value::as_array)
-            .map(Vec::len)
-            .unwrap_or(0);
-        let same = dice
-            .iter()
-            .all(|die| die.get("faces").and_then(Value::as_array).map(Vec::len) == Some(width));
-        if width < 2 || !same {
-            return Err("dice must share a face count".into());
-        }
-        Ok(())
-    }
-
-    fn fist_hits(natural: i64, ac: i64) -> bool {
-        natural != 1 && (natural == 20 || natural >= ac)
     }
 
     fn op_strike(&mut self, step: &Value) -> Result<&'static str, String> {
@@ -2924,16 +2935,7 @@ impl Runner {
             .unwrap_or("table")
             .to_string();
         self.ensure_actor(&actor);
-        let attribute = step
-            .get("attribute")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let damage = as_i64(step.get("damage")).unwrap_or(0);
-        let ac = as_i64(step.get("ac")).unwrap_or(0);
-        if !crate::migration::atom(&attribute) || damage < 1 || ac < 1 {
-            return Err("Check the action bindings in Studio".into());
-        }
+        let (attribute, rule, damage, ac) = crate::resolution::strike_terms(step)?;
         let aim = self.aim.clone();
         if aim.is_empty() {
             return Err("no target".into());
@@ -2944,34 +2946,34 @@ impl Runner {
         let have = self
             .pool
             .get(&actor)
-            .and_then(|pool| pool.get(&attribute))
+            .and_then(|pool| pool.get(attribute))
             .and_then(|value| as_i64(Some(value)))
             .unwrap_or(0);
-        if have < 1 {
-            return Err(crate::offers::unaffordable_pool(&attribute, 1, have));
-        }
-        let Some(drawn) = self.draw_faces("strike", 1, 20)? else {
+        let left = rule.balance_after(attribute, have)?;
+        let Some(drawn) = self.draw_faces("strike", 1, i64::from(rule.sides))? else {
             return Ok("wait");
         };
-        let left = have - 1;
+        let hit = rule.hits(drawn.first().copied().unwrap_or(0), ac)?;
         let pool = self
             .pool
             .get_mut(&actor)
             .and_then(Value::as_object_mut)
-            .ok_or_else(|| crate::offers::unaffordable_pool(&attribute, 1, 0))?;
+            .ok_or_else(|| crate::offers::unaffordable_pool(attribute, i64::from(rule.cost), 0))?;
         if left <= 0 {
-            pool.remove(&attribute);
+            pool.remove(attribute);
         } else {
-            pool.insert(attribute, json!(left));
+            pool.insert(attribute.into(), json!(left));
         }
-        let natural = drawn.first().copied().unwrap_or(0);
-        if Self::fist_hits(natural, ac) {
+        if hit {
             let sofar = self
                 .wounds
                 .get(&aim)
                 .and_then(|value| as_i64(Some(value)))
                 .unwrap_or(0);
-            self.wounds.insert(aim, json!(sofar + damage));
+            self.wounds.insert(
+                aim,
+                json!(sofar.checked_add(damage).ok_or("Wound overflow")?),
+            );
         }
         Ok("next")
     }
@@ -3508,10 +3510,28 @@ impl Runner {
         sides: i64,
         die: &Value,
     ) -> Result<&'static str, String> {
-        let Some(faces) = self.draw_instrument(name, count, sides, die)? else {
-            return Ok("wait");
+        let faces = if truthy(step.get("again")) || truthy(step.get("explode")) {
+            let threshold = expansion_threshold(die, step)?;
+            let Some(numbers) =
+                self.live_explosion(name, count, sides, threshold, None, Some(die))?
+            else {
+                return Ok("wait");
+            };
+            numbers.into_iter().map(Value::from).collect()
+        } else {
+            let Some(faces) = self.draw_instrument(name, count, sides, die)? else {
+                return Ok("wait");
+            };
+            faces
         };
         let numbers = numeric_faces(&faces);
+        let sum = numbers
+            .iter()
+            .try_fold(0i64, |n, v| n.checked_add(*v))
+            .ok_or("Roll total overflow")?;
+        if let (Some(min), Some(max)) = (numbers.iter().min(), numbers.iter().max()) {
+            max.checked_sub(*min).ok_or("Roll range overflow")?;
+        }
         let mode = step.get("mode").and_then(Value::as_str).unwrap_or("sum");
         let (base, successes) = if mode == "successes" {
             let threshold = if step
@@ -3539,7 +3559,7 @@ impl Runner {
             let base = match mode {
                 "highest" => numbers.iter().copied().max().unwrap_or(0),
                 "lowest" => numbers.iter().copied().min().unwrap_or(0),
-                _ => numbers.iter().sum(),
+                _ => sum,
             };
             (base, None)
         };
@@ -3551,7 +3571,7 @@ impl Runner {
                 .filter(|text| !text.is_empty())
                 .unwrap_or_else(|| name.to_string()),
         )];
-        let mut bonus = 0;
+        let mut bonus = 0i64;
         for modifier in step
             .get("modifiers")
             .and_then(Value::as_array)
@@ -3559,7 +3579,7 @@ impl Runner {
             .flatten()
         {
             let value = int_or_zero(&self.eval(modifier.get("value").unwrap_or(&Value::Null))?);
-            bonus += value;
+            bonus = bonus.checked_add(value).ok_or("Roll bonus overflow")?;
             parts.push((
                 modifier
                     .get("label")
@@ -3571,7 +3591,7 @@ impl Runner {
             ));
         }
         for (label, value, source) in self.condition_bonus() {
-            bonus += value;
+            bonus = bonus.checked_add(value).ok_or("Roll bonus overflow")?;
             parts.push((label, value, source));
         }
         let final_total = crate::resolution::checked_add(base, bonus).ok_or("Total overflow")?;
@@ -3596,7 +3616,7 @@ impl Runner {
             .and_then(Value::as_object_mut)
             .and_then(|map| map.get_mut(&cap_name))
         {
-            cap["readings"]["sum"] = json!(numbers.iter().sum::<i64>());
+            cap["readings"]["sum"] = json!(sum);
             cap["bonus"] = json!(bonus);
             cap["against"] = against.map(|n| json!(n)).unwrap_or(Value::Null);
             cap["mode"] = json!(mode);
@@ -3718,6 +3738,7 @@ impl Runner {
             "procedure": procedure,
             "instrument": die.get("id").cloned().unwrap_or(Value::Null),
             "supply": supply,
+            "tickets": supply_total(&supply)?,
         });
         self.top_mut().map.insert("waiting_key".into(), json!(key));
         Ok(None)
@@ -4539,17 +4560,21 @@ impl Runner {
                 if !self.effect_live(&effect) {
                     continue;
                 }
-                delta += as_i64(effect.get("add")).unwrap_or(0);
+                delta = delta
+                    .checked_add(as_i64(effect.get("add")).unwrap_or(0))
+                    .ok_or("Balance overflow")?;
             }
         }
         let key = self.slot(resource, actor);
         let before = as_i64(self.values.get(&key)).unwrap_or(0);
         let meta = self.resources.get(resource).cloned().unwrap_or(Value::Null);
+        let raw = before.checked_add(delta).ok_or("Balance overflow")?;
         let after = clamp(
-            before + delta,
+            raw,
             as_i64(meta.get("min")).unwrap_or(0),
-            meta.get("max").and_then(i64_of).or(Some(before + delta)),
+            meta.get("max").and_then(i64_of),
         );
+        let applied = after.checked_sub(before).ok_or("Balance overflow")?;
         self.values.insert(key.clone(), json!(after));
         let label = source.unwrap_or(&format!("{frame_id}:adjust")).to_string();
         self.record(
@@ -4563,7 +4588,7 @@ impl Runner {
             before,
             after,
         );
-        self.listen_gain(resource, actor, after - before, frame_actor);
+        self.listen_gain(resource, actor, applied, frame_actor);
         self.check_events();
         Ok(())
     }
@@ -5412,6 +5437,85 @@ fn numeric_faces(faces: &[Value]) -> Vec<i64> {
     faces.iter().filter_map(i64_of).collect()
 }
 
+/// A named instrument must resolve uniquely. The declared face values, not
+/// the number of weight tickets, determine whether another draw is requested.
+pub(crate) fn live_instrument<'a>(
+    doc: &'a Value,
+    name: &str,
+    step: &Value,
+) -> Result<&'a Value, String> {
+    let mut matches = doc
+        .get("instruments")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("id").and_then(Value::as_str) == Some(name));
+    let die = matches.next().ok_or("Missing roll instrument")?;
+    if name.is_empty() || matches.next().is_some() {
+        return Err("Ambiguous roll instrument".into());
+    }
+    let faces = die
+        .get("faces")
+        .and_then(Value::as_array)
+        .ok_or("Invalid action dice")?;
+    let total = supply_total(faces)?;
+    if total > 1000 {
+        return Err("Invalid action dice".into());
+    }
+    for face in faces {
+        die_face_value(face)?;
+        if face.get("weight").is_some_and(|v| v.as_i64().is_none()) {
+            return Err("Invalid action dice".into());
+        }
+    }
+    if truthy(step.get("again")) || truthy(step.get("explode")) {
+        expansion_threshold(die, step)?;
+    }
+    Ok(die)
+}
+
+fn expansion_threshold(die: &Value, step: &Value) -> Result<i64, String> {
+    let faces = die
+        .get("faces")
+        .and_then(Value::as_array)
+        .ok_or("Invalid action dice")?;
+    let mut min = i64::MAX;
+    let mut max = i64::MIN;
+    for face in faces {
+        let n = face
+            .pointer("/value/number")
+            .and_then(Value::as_i64)
+            .ok_or("Explosion requires numeric faces")?;
+        min = min.min(n);
+        max = max.max(n);
+    }
+    let threshold = if truthy(step.get("again")) {
+        step["again"]
+            .as_i64()
+            .ok_or("Check the explosion threshold")?
+    } else {
+        max
+    };
+    if min >= threshold || threshold > max || step.get("zero").is_some() {
+        return Err("Check the explosion threshold".into());
+    }
+    Ok(threshold)
+}
+
+#[cfg(feature = "python")]
+pub(crate) fn weighted_faces(supply: &Value, tickets: Vec<i64>) -> Result<Value, String> {
+    let faces = supply.as_array().ok_or("Invalid action dice")?;
+    let total = supply_total(faces)?;
+    let mut drawn = Vec::new();
+    for ticket in tickets {
+        if !(1..=total).contains(&ticket) {
+            return Err("Invalid roll ticket".into());
+        }
+        drawn.push(face_at(faces, ticket)?);
+    }
+    Ok(Value::Array(drawn))
+}
+
 fn supply_total(faces: &[Value]) -> Result<i64, String> {
     let mut total = 0i64;
     if faces.is_empty() {
@@ -5422,7 +5526,7 @@ fn supply_total(faces: &[Value]) -> Result<i64, String> {
         if weight < 1 {
             return Err("Invalid action dice".into());
         }
-        total += weight;
+        total = total.checked_add(weight).ok_or("Invalid action dice")?;
     }
     if total < 1 {
         return Err("Invalid action dice".into());

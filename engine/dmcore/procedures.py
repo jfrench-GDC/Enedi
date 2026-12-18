@@ -84,8 +84,8 @@ _STEP_KEYS = {
     "move": _STEP_COMMON | {"card", "from", "to"},
     "face": _STEP_COMMON | {"die", "index", "attribute", "resource"},
     "pool": _STEP_COMMON,
-    "react": _STEP_COMMON | {"blow", "attribute", "cost", "defence"},
-    "strike": _STEP_COMMON | {"attribute", "damage", "ac"},
+    "react": _STEP_COMMON | {"die", "blow", "attribute", "cost", "defence"},
+    "strike": _STEP_COMMON | {"attribute", "damage", "ac", "sides", "cost", "auto_hit", "auto_miss"},
     "reveal": _STEP_COMMON | {"card", "zone"},
     "search": _STEP_COMMON | {"zone", "card"},
     "exchange": _STEP_COMMON | {"left", "right"},
@@ -195,7 +195,7 @@ def _unknown(row: dict, path: str, allowed: set, diags: list) -> None:
 
 
 _SHEET_NAMED = frozenset({
-    "skill", "action", "investigative", "modifier", "stat", "attribute",
+    "field", "skill", "action", "investigative", "modifier", "stat", "attribute",
 })
 _SHEET_FLAGS = frozenset({"fate_points", "stress", "retrieve_bonus"})
 
@@ -336,7 +336,7 @@ def diagnose(document: dict) -> list:
         if not isinstance(row, dict):
             diags.append(_diag(path, "a resource needs an id"))
             continue
-        _unknown(row, path, {"id", "label", "min", "max", "initial", "owner", "sheet"}, diags)
+        _unknown(row, path, {"id", "label", "min", "max", "initial", "owner", "sheet", "other_write"}, diags)
         rid = _id(row.get("id"), path + ".id", diags)
         if rid in resources:
             diags.append(_diag(path, "duplicate resource"))
@@ -350,7 +350,11 @@ def diagnose(document: dict) -> list:
             diags.append(_diag(path, "amounts are whole numbers"))
         elif initial > maximum or initial < int(row.get("min", 0) or 0):
             diags.append(_diag(path + ".initial", "the starting amount does not fit"))
+        if "other_write" in row and (type(row["other_write"]) is not bool or owner != "personal"):
+            diags.append(_diag(path + ".other_write", "choose a personal resource and a boolean permission"))
         _sheet_binding(row.get("sheet"), path + ".sheet", diags)
+        if row.get("sheet") is not None and owner != "personal":
+            diags.append(_diag(path + ".sheet", "a sheet binding requires a personal resource"))
 
     tracks = {}
     for index, row in enumerate(document.get("tracks") or []):
@@ -630,6 +634,11 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
             _walk_steps(step.get("then") or [], env, assigned, calls, at + ".then", diags, resources, procedures)
             _walk_steps(step.get("else") or [], env, assigned, calls, at + ".else", diags, resources, procedures)
         elif op in ("adjust", "advance"):
+            if step.get("target") == "other":
+                target = resources.get(step.get("resource")) or {}
+                if (op != "adjust" or "track" in step or target.get("owner") != "personal"
+                        or target.get("other_write") is not True):
+                    diags.append(_diag(at + ".target", "allow another seat to write this personal resource"))
             if op == "advance" and not step.get("track"):
                 diags.append(_diag(at + ".track", "choose a track"))
             if step.get("track") and "track." + str(step["track"]) not in env:
@@ -2153,6 +2162,8 @@ class Runner:
         return "next"
 
     def _op_adjust(self, frame, step) -> str:
+        if step.get("target") == "other":
+            raise ProcedureError("Other-seat adjustments require the Rust executor")
         actor = self._target_actor(frame, step.get("target"))
         if step.get("track"):
             tid = step["track"]
@@ -2564,6 +2575,8 @@ class Runner:
 
     def react_room(self, actor: str, step: dict) -> None:
         """Refuse before the roll when there is no blow or the pool cannot pay."""
+        if "die" in step:
+            raise ValueError("A selected reaction die requires the Rust executor")
         self.ensure_actor(actor)
         blow_id = str(step.get("blow") or "")
         if blow_id not in (self.blows.get(actor) or {}):
@@ -2651,6 +2664,8 @@ class Runner:
 
     def strike_room(self, actor: str, step: dict) -> None:
         """Refuse before the roll when this pool cannot pay the named point."""
+        if any(key in step for key in ("sides", "cost", "auto_hit", "auto_miss")):
+            raise ValueError("This authored check requires the Rust executor")
         self._seed_pool(actor)
         attribute = str(step.get("attribute") or "")
         if not attribute or not all(c.isascii() and (c.isalnum() or c in "_-") for c in attribute):

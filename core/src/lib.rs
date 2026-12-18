@@ -10,6 +10,7 @@ pub mod offers;
 pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
+pub mod sheet;
 pub use compiler::{compile, Report};
 use model::Ruleset;
 pub use model::AUTHORING_FORMAT;
@@ -193,9 +194,23 @@ mod python {
     fn replay_close(body: &str) -> PyResult<String> {
         replay::replay_close(body).map_err(PyValueError::new_err)
     }
+    #[pyfunction]
+    fn sheet_seeds(resources: &str, data: &str) -> PyResult<String> {
+        sheet::seed(&decode(resources)?, &decode(data)?)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn weighted_faces(supply: &str, tickets: Vec<i64>) -> PyResult<String> {
+        executor::weighted_faces(&decode(supply)?, tickets)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
+        m.add_function(wrap_pyfunction!(sheet_seeds, m)?)?;
+        m.add_function(wrap_pyfunction!(weighted_faces, m)?)?;
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(compile_bundle, m)?)?;
         m.add_function(wrap_pyfunction!(margin, m)?)?;

@@ -269,9 +269,9 @@ class RustQuorumSeal(unittest.TestCase):
         self.assertEqual(steps[0], {
             "op": "effect",
             "effect": {
-                "op": "adjust",
+                "op": "assign",
                 "account": "actor.resource.sealed",
-                "delta": {"read": "settings.value.digest"},
+                "value": {"read": "settings.value.digest"},
             },
         })
         self.assertEqual(steps[1], {
