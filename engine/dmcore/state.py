@@ -538,10 +538,14 @@ class StateStore:
 
     @contextmanager
     def transaction(self):
-        """Several writes commit together. A nested call joins the open transaction."""
+        """Several writes commit together. A nested call joins the open transaction.
+
+        The outer scope takes the write lock immediately so a second connection
+        cannot start another writer for this store while the transaction is open.
+        """
         outer = self._tx_depth == 0
         if outer:
-            self.conn.execute("BEGIN")
+            self.conn.execute("BEGIN IMMEDIATE")
         self._tx_depth += 1
         try:
             yield
