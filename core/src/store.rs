@@ -1,10 +1,12 @@
-//! Read the campaign SQLite file the Python host already writes.
+//! Open the campaign SQLite file the Python host already writes.
 //!
-//! The first M3 slice keeps that database readable from Rust. Writes, the
-//! host switch, and Archive stay on Python until the recovery tests move.
+//! Rust can read schema 3 and commit one campaign outcome with its receipt and
+//! replay entry. The host switch, Archive, and migrations stay on Python until
+//! those recovery paths move.
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Matches `engine/dmcore/state.py` `SCHEMA_VERSION`.
 pub const SCHEMA_VERSION: i32 = 3;
@@ -156,6 +158,168 @@ impl Store {
         }
         Ok(out)
     }
+
+    /// Persist the campaign with the receipt and replay entry of that step.
+    ///
+    /// The three writes share one immediate transaction. A crash before the log
+    /// row leaves the previous campaign. A receipt `id` already on this
+    /// campaign's log is refused so a retry cannot store the same outcome twice.
+    pub fn commit_outcome(
+        &mut self,
+        campaign: &CampaignRecord,
+        entities: &[EntityRecord],
+        spec: &Value,
+        receipt: &Value,
+    ) -> Result<i64, String> {
+        self.commit_outcome_inner(campaign, entities, spec, receipt, false)
+    }
+
+    fn commit_outcome_inner(
+        &mut self,
+        campaign: &CampaignRecord,
+        entities: &[EntityRecord],
+        spec: &Value,
+        receipt: &Value,
+        crash_before_log: bool,
+    ) -> Result<i64, String> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| err.to_string())?;
+        save_campaign(&tx, campaign).map_err(|err| err.to_string())?;
+        for entity in entities {
+            upsert_entity(&tx, &campaign.id, entity).map_err(|err| err.to_string())?;
+        }
+        if crash_before_log {
+            return Err("crash between writes".into());
+        }
+        let seq = append_action(&tx, &campaign.id, spec, receipt).map_err(|err| err.to_string())?;
+        tx.commit().map_err(|err| err.to_string())?;
+        Ok(seq)
+    }
+
+    #[cfg(test)]
+    fn commit_outcome_crash_before_log(
+        &mut self,
+        campaign: &CampaignRecord,
+        entities: &[EntityRecord],
+        spec: &Value,
+        receipt: &Value,
+    ) -> Result<i64, String> {
+        self.commit_outcome_inner(campaign, entities, spec, receipt, true)
+    }
+}
+
+fn save_campaign(tx: &rusqlite::Transaction<'_>, campaign: &CampaignRecord) -> Result<(), String> {
+    let procedure =
+        serde_json::to_string(&campaign.procedure_state).map_err(|err| err.to_string())?;
+    let roller = match &campaign.roller_state {
+        Some(value) => Some(serde_json::to_string(value).map_err(|err| err.to_string())?),
+        None => None,
+    };
+    let runtime = match &campaign.runtime {
+        Some(value) => Some(serde_json::to_string(value).map_err(|err| err.to_string())?),
+        None => None,
+    };
+    let updated = stamp();
+    let changed = tx
+        .execute(
+            "UPDATE campaigns
+             SET status = ?1,
+                 updated_at = ?2,
+                 current_location = ?3,
+                 procedure_state = ?4,
+                 roller_state = ?5,
+                 runtime = ?6
+             WHERE id = ?7",
+            rusqlite::params![
+                campaign.status,
+                updated,
+                campaign.current_location,
+                procedure,
+                roller,
+                runtime,
+                campaign.id,
+            ],
+        )
+        .map_err(|err| err.to_string())?;
+    if changed == 0 {
+        return Err(format!("No campaign {:?} to update", campaign.id));
+    }
+    Ok(())
+}
+
+fn upsert_entity(
+    tx: &rusqlite::Transaction<'_>,
+    campaign_id: &str,
+    entity: &EntityRecord,
+) -> Result<(), String> {
+    let data = serde_json::to_string(&entity.data).map_err(|err| err.to_string())?;
+    tx.execute(
+        "INSERT INTO entities (id, campaign_id, kind, name, data)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(id, campaign_id) DO UPDATE SET
+           kind = excluded.kind,
+           name = excluded.name,
+           data = excluded.data",
+        rusqlite::params![entity.id, campaign_id, entity.kind, entity.name, data],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+fn append_action(
+    tx: &rusqlite::Transaction<'_>,
+    campaign_id: &str,
+    spec: &Value,
+    receipt: &Value,
+) -> Result<i64, String> {
+    if let Some(receipt_id) = receipt.get("id").and_then(Value::as_str) {
+        if !receipt_id.is_empty() {
+            let mut stmt = tx
+                .prepare("SELECT receipt FROM action_log WHERE campaign_id = ?")
+                .map_err(|err| err.to_string())?;
+            let rows = stmt
+                .query_map([campaign_id], |row| {
+                    let raw: Option<String> = row.get(0)?;
+                    parse_optional(raw)
+                })
+                .map_err(|err| err.to_string())?;
+            for row in rows {
+                let prior = row.map_err(|err| err.to_string())?;
+                if let Some(Value::Object(map)) = prior {
+                    if map.get("id").and_then(Value::as_str) == Some(receipt_id) {
+                        return Err("duplicate receipt".into());
+                    }
+                }
+            }
+        }
+    }
+    let next: i64 = tx
+        .query_row(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM action_log WHERE campaign_id = ?",
+            [campaign_id],
+            |row| row.get(0),
+        )
+        .map_err(|err| err.to_string())?;
+    let spec_text = serde_json::to_string(spec).map_err(|err| err.to_string())?;
+    let receipt_text = serde_json::to_string(receipt).map_err(|err| err.to_string())?;
+    tx.execute(
+        "INSERT INTO action_log
+         (campaign_id, seq, ts, spec, ok, error, chooser, state, receipt)
+         VALUES (?1, ?2, ?3, ?4, 1, NULL, NULL, NULL, ?5)",
+        rusqlite::params![campaign_id, next, stamp(), spec_text, receipt_text],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(next)
+}
+
+fn stamp() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    format!("{secs}")
 }
 
 fn parse_object(raw: Option<String>, empty: &str) -> Result<Value, rusqlite::Error> {
@@ -334,6 +498,145 @@ mod tests {
             .query_row("SELECT id FROM campaigns", [], |row| row.get(0))
             .unwrap();
         assert_eq!(id, "future");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn write_open_table(path: &std::path::Path) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(
+            r#"
+            PRAGMA user_version=3;
+            CREATE TABLE campaigns (
+                id TEXT PRIMARY KEY,
+                scenario_id TEXT NOT NULL,
+                ruleset TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                current_location TEXT,
+                objectives TEXT NOT NULL DEFAULT '{}',
+                procedure_state TEXT,
+                roller_state TEXT,
+                runtime TEXT
+            );
+            CREATE TABLE entities (
+                id TEXT NOT NULL,
+                campaign_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                name TEXT NOT NULL,
+                data TEXT NOT NULL,
+                PRIMARY KEY (id, campaign_id)
+            );
+            CREATE TABLE action_log (
+                campaign_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                ts TEXT NOT NULL,
+                spec TEXT NOT NULL,
+                ok INTEGER NOT NULL DEFAULT 1,
+                error TEXT,
+                chooser TEXT,
+                state TEXT,
+                receipt TEXT,
+                PRIMARY KEY (campaign_id, seq)
+            );
+            INSERT INTO campaigns
+                (id, scenario_id, ruleset, status, created_at, updated_at, current_location,
+                 procedure_state, roller_state)
+            VALUES
+                ('played', 'square', 'ember-lite', 'active', '2026', '2026', 'square', '{}', NULL),
+                ('other', 'square', 'ember-lite', 'active', '2026', '2026', 'square', '{}', NULL);
+            INSERT INTO entities (id, campaign_id, kind, name, data)
+            VALUES ('pc', 'played', 'pc', 'Vessa', '{"hp":10,"max_hp":12}');
+            "#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_rust_retry_commits_once_and_a_duplicate_receipt_is_refused() {
+        let path = temp_db("commit-once");
+        write_open_table(&path);
+        let mut store = Store::open(path.to_str().unwrap()).unwrap();
+        let before = store.load_campaign("played").unwrap();
+        let other_before = store.load_campaign("other").unwrap();
+        let entities_before = store.load_entities("played").unwrap();
+        assert!(store.load_action_receipts("played").unwrap().is_empty());
+
+        let mut campaign = before.clone();
+        campaign.procedure_state = json!({"pending": {"decision": "decision-1", "name": "search"}});
+        campaign.roller_state = Some(json!({"seed": 3, "version": 3, "state": [1], "gauss": null}));
+        let entities = vec![EntityRecord {
+            id: "pc".into(),
+            kind: "pc".into(),
+            name: "Vessa".into(),
+            data: json!({"hp": 9, "max_hp": 12}),
+        }];
+        let spec = json!({"type": "kernel_action", "action": "search"});
+        let receipt = json!({
+            "id": "rcpt-search",
+            "ok": true,
+            "outcome": {"id": "waiting"},
+            "decision": "decision-1"
+        });
+
+        let err = store
+            .commit_outcome_crash_before_log(&campaign, &entities, &spec, &receipt)
+            .unwrap_err();
+        assert!(err.contains("crash between writes"), "{err}");
+        assert_eq!(store.load_campaign("played").unwrap(), before);
+        assert_eq!(store.load_entities("played").unwrap(), entities_before);
+        assert!(store.load_action_receipts("played").unwrap().is_empty());
+        assert_eq!(store.load_campaign("other").unwrap(), other_before);
+
+        let seq = store
+            .commit_outcome(&campaign, &entities, &spec, &receipt)
+            .unwrap();
+        assert_eq!(seq, 1);
+        let kept = store.load_campaign("played").unwrap();
+        assert_eq!(
+            kept.procedure_state["pending"]["decision"],
+            json!("decision-1")
+        );
+        assert_eq!(kept.roller_state.as_ref().unwrap()["seed"], json!(3));
+        assert_eq!(
+            store.load_entities("played").unwrap()[0].data["hp"],
+            json!(9)
+        );
+        let receipts = store.load_action_receipts("played").unwrap();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].as_ref().unwrap()["id"], json!("rcpt-search"));
+        assert_eq!(store.load_campaign("other").unwrap(), other_before);
+
+        let mut again = kept.clone();
+        again.procedure_state = json!({});
+        again.roller_state = Some(json!({"seed": 99, "version": 3, "state": [2], "gauss": null}));
+        let again_entities = vec![EntityRecord {
+            id: "pc".into(),
+            kind: "pc".into(),
+            name: "Vessa".into(),
+            data: json!({"hp": 1, "max_hp": 12}),
+        }];
+        let dup = store
+            .commit_outcome(
+                &again,
+                &again_entities,
+                &json!({"type": "kernel_action", "action": "answer"}),
+                &json!({
+                    "id": "rcpt-search",
+                    "ok": true,
+                    "outcome": {"id": "waiting"},
+                    "decision": "decision-1"
+                }),
+            )
+            .unwrap_err();
+        assert!(dup.contains("duplicate receipt"), "{dup}");
+        assert_eq!(store.load_campaign("played").unwrap(), kept);
+        assert_eq!(
+            store.load_entities("played").unwrap()[0].data["hp"],
+            json!(9)
+        );
+        assert_eq!(store.load_action_receipts("played").unwrap().len(), 1);
+        assert_eq!(store.load_campaign("other").unwrap(), other_before);
         let _ = std::fs::remove_file(&path);
     }
 }
