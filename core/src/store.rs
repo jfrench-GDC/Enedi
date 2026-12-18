@@ -46,14 +46,14 @@ pub struct EntityRecord {
 
 impl Store {
     /// Open an existing campaign file. A schema newer than this build is refused
-    /// and the file is left alone. Older schemas are not migrated here yet.
+    /// and the file is left alone. Older schemas migrate up to [`SCHEMA_VERSION`].
     pub fn open(path: &str) -> Result<Self, String> {
         let conn = Connection::open(path).map_err(|err| err.to_string())?;
-        let store = Self {
+        let mut store = Self {
             conn,
             path: path.to_string(),
         };
-        store.check_schema()?;
+        store.migrate_if_needed()?;
         Ok(store)
     }
 
@@ -67,7 +67,7 @@ impl Store {
             .map_err(|err| err.to_string())
     }
 
-    fn check_schema(&self) -> Result<(), String> {
+    fn migrate_if_needed(&mut self) -> Result<(), String> {
         let ver = self.schema_version()?;
         if ver > SCHEMA_VERSION {
             return Err(format!(
@@ -75,12 +75,23 @@ impl Store {
                 self.path
             ));
         }
-        if ver < SCHEMA_VERSION && ver != 0 {
-            return Err(format!(
-                "Campaign DB schema version {ver} needs migration to {SCHEMA_VERSION} ({})",
-                self.path
-            ));
+        if ver == SCHEMA_VERSION || ver == 0 {
+            return Ok(());
         }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| err.to_string())?;
+        if ver < 2 {
+            migrate_to_v2(&tx)?;
+        }
+        if ver < 3 {
+            migrate_to_v3(&tx)?;
+        }
+        ensure_action_receipt_column(&tx)?;
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+            .map_err(|err| err.to_string())?;
+        tx.commit().map_err(|err| err.to_string())?;
         Ok(())
     }
 
@@ -322,6 +333,151 @@ fn stamp() -> String {
     format!("{secs}")
 }
 
+fn campaign_columns(
+    tx: &rusqlite::Transaction<'_>,
+) -> Result<std::collections::HashSet<String>, String> {
+    let mut stmt = tx
+        .prepare("PRAGMA table_info(campaigns)")
+        .map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| err.to_string())?;
+    let mut cols = std::collections::HashSet::new();
+    for row in rows {
+        cols.insert(row.map_err(|err| err.to_string())?);
+    }
+    Ok(cols)
+}
+
+fn migrate_to_v2(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    let cols = campaign_columns(tx)?;
+    if !cols.contains("play_source") {
+        tx.execute(
+            "ALTER TABLE campaigns ADD COLUMN play_source TEXT NOT NULL DEFAULT 'unknown'",
+            [],
+        )
+        .map_err(|err| err.to_string())?;
+    }
+    if !cols.contains("scenario_revision") {
+        tx.execute(
+            "ALTER TABLE campaigns ADD COLUMN scenario_revision TEXT",
+            [],
+        )
+        .map_err(|err| err.to_string())?;
+    }
+    if !cols.contains("seed") {
+        tx.execute("ALTER TABLE campaigns ADD COLUMN seed INTEGER", [])
+            .map_err(|err| err.to_string())?;
+    }
+    if !cols.contains("deterministic") {
+        tx.execute(
+            "ALTER TABLE campaigns ADD COLUMN deterministic INTEGER NOT NULL DEFAULT 1",
+            [],
+        )
+        .map_err(|err| err.to_string())?;
+    }
+    if !cols.contains("procedure_state") {
+        tx.execute("ALTER TABLE campaigns ADD COLUMN procedure_state TEXT", [])
+            .map_err(|err| err.to_string())?;
+    }
+    if !cols.contains("roller_state") {
+        tx.execute("ALTER TABLE campaigns ADD COLUMN roller_state TEXT", [])
+            .map_err(|err| err.to_string())?;
+    }
+    if !cols.contains("runtime") {
+        tx.execute("ALTER TABLE campaigns ADD COLUMN runtime TEXT", [])
+            .map_err(|err| err.to_string())?;
+    }
+    tx.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS scenario_versions (
+            revision TEXT PRIMARY KEY,
+            scenario_id TEXT NOT NULL,
+            captured_at TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'play',
+            document TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS action_log (
+            campaign_id TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            ts TEXT NOT NULL,
+            spec TEXT NOT NULL,
+            ok INTEGER NOT NULL DEFAULT 1,
+            error TEXT,
+            chooser TEXT,
+            state TEXT,
+            receipt TEXT,
+            PRIMARY KEY (campaign_id, seq)
+        );
+        CREATE TABLE IF NOT EXISTS entities (
+            id TEXT NOT NULL,
+            campaign_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            name TEXT NOT NULL,
+            data TEXT NOT NULL,
+            PRIMARY KEY (id, campaign_id)
+        );
+        CREATE TABLE IF NOT EXISTS event_log (
+            id TEXT PRIMARY KEY,
+            campaign_id TEXT NOT NULL,
+            ts TEXT NOT NULL,
+            type TEXT NOT NULL,
+            payload TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE TABLE IF NOT EXISTS roll_log (
+            id TEXT PRIMARY KEY,
+            campaign_id TEXT NOT NULL,
+            ts TEXT NOT NULL,
+            actor TEXT,
+            formula TEXT,
+            total INTEGER,
+            dice TEXT,
+            modifier INTEGER,
+            purpose TEXT,
+            outcome TEXT
+        );
+        "#,
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+fn migrate_to_v3(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(
+        r#"
+        CREATE INDEX IF NOT EXISTS campaigns_stats
+            ON campaigns(scenario_id, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS scenario_versions_stats
+            ON scenario_versions(scenario_id, captured_at DESC);
+        CREATE INDEX IF NOT EXISTS event_log_stats ON event_log(campaign_id, type);
+        CREATE INDEX IF NOT EXISTS roll_log_stats ON roll_log(campaign_id, outcome);
+        "#,
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+fn ensure_action_receipt_column(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    let mut stmt = tx
+        .prepare("PRAGMA table_info(action_log)")
+        .map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|err| err.to_string())?;
+    let mut has_receipt = false;
+    for row in rows {
+        if row.map_err(|err| err.to_string())? == "receipt" {
+            has_receipt = true;
+            break;
+        }
+    }
+    if !has_receipt {
+        tx.execute("ALTER TABLE action_log ADD COLUMN receipt TEXT", [])
+            .map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
 fn parse_object(raw: Option<String>, empty: &str) -> Result<Value, rusqlite::Error> {
     let text = raw.unwrap_or_else(|| empty.to_string());
     serde_json::from_str(&text).map_err(|err| {
@@ -550,6 +706,75 @@ mod tests {
             "#,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn an_old_schema_migrates_and_keeps_the_campaign() {
+        let path = temp_db("v1-migrate");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            r#"
+            PRAGMA user_version=1;
+            CREATE TABLE campaigns (
+                id TEXT PRIMARY KEY,
+                scenario_id TEXT NOT NULL,
+                ruleset TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                current_location TEXT,
+                objectives TEXT NOT NULL DEFAULT '{}'
+            );
+            INSERT INTO campaigns
+                (id, scenario_id, ruleset, created_at, updated_at, current_location)
+            VALUES
+                ('legacy', 'square', 'ember-lite', '2020', '2020', 'square'),
+                ('other', 'square', 'ember-lite', '2020', '2020', 'keep');
+            "#,
+        )
+        .unwrap();
+        drop(conn);
+
+        let mut store = Store::open(path.to_str().unwrap()).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        let legacy = store.load_campaign("legacy").unwrap();
+        assert_eq!(legacy.ruleset, "ember-lite");
+        assert_eq!(legacy.current_location.as_deref(), Some("square"));
+        assert_eq!(legacy.procedure_state, json!({}));
+        assert!(legacy.roller_state.is_none());
+        let other = store.load_campaign("other").unwrap();
+        assert_eq!(other.current_location.as_deref(), Some("keep"));
+
+        let mut campaign = legacy.clone();
+        campaign.procedure_state = json!({"pending": {"decision": "d1"}});
+        campaign.roller_state = Some(json!({"seed": 7}));
+        store
+            .commit_outcome(
+                &campaign,
+                &[],
+                &json!({"type": "kernel_action", "action": "search"}),
+                &json!({"id": "rcpt-legacy", "ok": true}),
+            )
+            .unwrap();
+        assert_eq!(
+            store.load_campaign("legacy").unwrap().roller_state.unwrap()["seed"],
+            json!(7)
+        );
+        assert_eq!(
+            store.load_action_receipts("legacy").unwrap()[0]
+                .as_ref()
+                .unwrap()["id"],
+            json!("rcpt-legacy")
+        );
+        assert_eq!(
+            store
+                .load_campaign("other")
+                .unwrap()
+                .current_location
+                .as_deref(),
+            Some("keep")
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
