@@ -3,8 +3,12 @@
 History that already committed still reloads. Another campaign in the same
 store is a negative control and stays unchanged. This does not record a seated
 command, and it does not change an executor pin.
+
+A crash between the campaign write and the replay entry leaves the previous
+campaign. A retry of that step commits once. A duplicate receipt is refused.
 """
 import os
+import sqlite3
 import tempfile
 import unittest
 
@@ -185,6 +189,106 @@ class CampaignTransactionTests(unittest.TestCase):
             self.assertNotIn("executor", restored.procedure_state)
             self.assertEqual(store.load_action_log("played"), log)
             self.assertEqual(signature(store.load_campaign("other")), other_before)
+
+            with self.assertRaises(EntityNotFoundError):
+                engine.heal("nobody", 1)
+            self.assertEqual(signature(store.load_campaign("played")), kept_signature)
+            self.assertEqual(signature(store.load_campaign("other")), other_before)
+
+    def test_a_retry_commits_once_and_a_duplicate_receipt_is_refused(self):
+        played = _campaign("played", 10, "kept-the-map")
+        other = _campaign("other", 8, "kept-watch")
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "campaigns.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            store.save(played)
+            store.save(other)
+            store.close()
+
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            engine = Engine(store.load_campaign("played"), store=store)
+            store.save(engine.campaign)
+            before = signature(engine.campaign)
+            other_before = signature(store.load_campaign("other"))
+            choice = {"decision": "decision-1", "actor": "pc", "name": "search"}
+            receipt = {
+                "id": "rcpt-search",
+                "ok": True,
+                "outcome": {"id": "waiting"},
+                "decision": "decision-1",
+            }
+            spec = {"type": "kernel_action", "action": "search"}
+
+            engine.campaign.procedure_state = {"pending": choice}
+            engine.campaign.entities["pc"].data["hp"] = 9
+            engine.campaign.roller_state = {
+                "seed": 3, "version": 3, "state": [1], "gauss": None,
+            }
+            real_append = store.append_action
+
+            def crash_before_log(*_args, **_kwargs):
+                raise OSError("crash between writes")
+
+            store.append_action = crash_before_log
+            try:
+                with self.assertRaises(OSError):
+                    store.commit_outcome(
+                        engine.campaign, spec,
+                        state={"pending": "decision-1"}, receipt=receipt,
+                    )
+            finally:
+                store.append_action = real_append
+
+            self.assertEqual(signature(store.load_campaign("played")), before)
+            self.assertEqual(store.load_action_log("played"), [])
+            self.assertEqual(signature(store.load_campaign("other")), other_before)
+            self.assertNotIn("executor", store.load_campaign("played").procedure_state)
+
+            restored = store.load_campaign("played")
+            engine.campaign.__dict__.clear()
+            engine.campaign.__dict__.update(restored.__dict__)
+            engine.campaign.procedure_state = {"pending": choice}
+            engine.campaign.entities["pc"].data["hp"] = 9
+            engine.campaign.roller_state = {
+                "seed": 3, "version": 3, "state": [1], "gauss": None,
+            }
+            store.commit_outcome(
+                engine.campaign, spec,
+                state={"pending": "decision-1"}, receipt=receipt,
+            )
+
+            kept = store.load_campaign("played")
+            log = store.load_action_log("played")
+            self.assertEqual(kept.entities["pc"].hp, 9)
+            self.assertEqual(kept.procedure_state["pending"], choice)
+            self.assertEqual(kept.roller_state["seed"], 3)
+            self.assertEqual(len(log), 1)
+            self.assertEqual(log[0]["receipt"], receipt)
+            self.assertNotIn("executor", kept.procedure_state)
+            kept_signature = signature(kept)
+
+            engine.campaign.procedure_state = {}
+            engine.campaign.entities["pc"].data["hp"] = 1
+            engine.campaign.roller_state = {
+                "seed": 99, "version": 3, "state": [2], "gauss": None,
+            }
+            with self.assertRaises(sqlite3.IntegrityError) as raised:
+                store.commit_outcome(
+                    engine.campaign, spec,
+                    state={"pending": "again"},
+                    receipt={
+                        "id": "rcpt-search",
+                        "ok": True,
+                        "outcome": {"id": "waiting"},
+                        "decision": "decision-1",
+                    },
+                )
+            self.assertIn("duplicate receipt", str(raised.exception))
+            self.assertEqual(signature(store.load_campaign("played")), kept_signature)
+            self.assertEqual(store.load_action_log("played"), log)
+            self.assertEqual(signature(store.load_campaign("other")), other_before)
+            self.assertNotIn("executor", store.load_campaign("other").procedure_state)
 
             with self.assertRaises(EntityNotFoundError):
                 engine.heal("nobody", 1)

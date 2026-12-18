@@ -801,7 +801,7 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
             result = _execute_action_body(spec, engine)
             _log_action(
                 engine, spec, ok=True, chooser=chooser,
-                receipt=_stored_receipt(engine, result),
+                receipt=_stored_receipt(engine, result, command_id),
             )
             if command_id:
                 _remember_command(engine, command_id, spec.get("type") or "", digest, result)
@@ -919,7 +919,7 @@ def _fingerprint(campaign) -> dict | None:
     return seated_fingerprint(campaign)
 
 
-def _stored_receipt(engine: Engine, result: dict) -> dict:
+def _stored_receipt(engine: Engine, result: dict, command_id: str | None = None) -> dict:
     """The outcome this step committed, including an outstanding choice it left open."""
     receipt = dict(result) if isinstance(result, dict) else {"result": result}
     campaign = getattr(engine, "campaign", None)
@@ -929,6 +929,8 @@ def _stored_receipt(engine: Engine, result: dict) -> dict:
     decision = pending.get("decision") if pending else None
     if decision and "decision" not in receipt:
         receipt["decision"] = decision
+    if command_id and "id" not in receipt:
+        receipt["id"] = command_id
     return receipt
 
 
@@ -940,9 +942,18 @@ def _log_action(
     campaign = getattr(engine, "campaign", None)
     if store is None or campaign is None:
         return
+    if receipt is None:
+        stored = None
+    else:
+        command_id = spec.get("command_id") if isinstance(spec, dict) else None
+        if isinstance(command_id, str) and command_id and "id" not in receipt:
+            stored = dict(receipt)
+            stored["id"] = command_id
+        else:
+            stored = receipt
     store.append_action(
         campaign.id, spec, ok=ok, error=error, chooser=chooser,
-        state=_fingerprint(campaign), receipt=receipt,
+        state=_fingerprint(campaign), receipt=stored,
     )
 
 

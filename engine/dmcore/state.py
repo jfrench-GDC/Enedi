@@ -1111,6 +1111,30 @@ class StateStore:
         with self.conn:
             write()
 
+    def commit_outcome(
+        self,
+        campaign: Campaign,
+        spec: dict,
+        *,
+        ok: bool = True,
+        error: str | None = None,
+        chooser: str | None = None,
+        state: dict | None = None,
+        receipt: dict | None = None,
+    ) -> int:
+        """Persist the campaign with the receipt and replay entry of that step.
+
+        The three writes commit once together. A crash between the campaign
+        write and the log write leaves the previous campaign. A receipt that
+        already carries an ``id`` cannot be stored twice for the same campaign.
+        """
+        with self.transaction():
+            self.save(campaign)
+            return self.append_action(
+                campaign.id, spec, ok=ok, error=error, chooser=chooser,
+                state=state, receipt=receipt,
+            )
+
     def append_action(
         self, campaign_id: str, spec: dict, *, ok: bool = True,
         error: str | None = None, chooser: str | None = None,
@@ -1120,14 +1144,31 @@ class StateStore:
 
         A caller that already holds a transaction commits this row with the
         campaign it describes. A failure there rolls the entry and the campaign
-        back together.
+        back together. A receipt ``id`` that is already on this campaign's log
+        is refused so a retry cannot store the same outcome twice.
         """
         payload = None if state is None else json.dumps(state, sort_keys=True, default=str)
         receipt_payload = None if receipt is None else json.dumps(
             receipt, sort_keys=True, default=str,
         )
+        receipt_id = None
+        if isinstance(receipt, dict):
+            raw_id = receipt.get("id")
+            if isinstance(raw_id, str) and raw_id:
+                receipt_id = raw_id
 
         def write() -> int:
+            if receipt_id is not None:
+                for row in self.conn.execute(
+                    "SELECT receipt FROM action_log WHERE campaign_id=?",
+                    (campaign_id,),
+                ):
+                    raw = row["receipt"]
+                    if not raw:
+                        continue
+                    prior = json.loads(raw)
+                    if isinstance(prior, dict) and prior.get("id") == receipt_id:
+                        raise sqlite3.IntegrityError("duplicate receipt")
             row = self.conn.execute(
                 "SELECT COALESCE(MAX(seq), 0) AS m FROM action_log WHERE campaign_id=?",
                 (campaign_id,),
