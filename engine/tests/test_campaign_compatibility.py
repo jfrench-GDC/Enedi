@@ -3,7 +3,8 @@
 An unknown newer schema is refused and the file is left alone. A current-schema
 store beside it still opens. A verified backup restores onto a separate copy so
 the live mutate stays put while the copy recovers RNG, the open choice, and the
-receipt. This does not change an executor pin.
+receipt. A missing or failing graph mirror never changes the SQLite result.
+This does not change an executor pin.
 """
 from __future__ import annotations
 
@@ -231,6 +232,61 @@ class CampaignCompatibilityTests(unittest.TestCase):
             released.commit()
             self.assertEqual(store.load_campaign("played").entities["pc"].hp, 9)
             self.assertEqual(signature(store.load_campaign("other")), other_before)
+
+    def test_a_missing_or_failing_mirror_leaves_the_sqlite_result_alone(self):
+        class BoomMirror:
+            def __init__(self):
+                self.calls = 0
+
+            def sync_campaign(self, campaign):
+                self.calls += 1
+                raise RuntimeError("mirror offline")
+
+        with tempfile.TemporaryDirectory() as folder:
+            quiet_path = os.path.join(folder, "quiet.sqlite")
+            boom_path = os.path.join(folder, "boom.sqlite")
+            quiet = StateStore(quiet_path, enable_mirror=False)
+            self.addCleanup(quiet.close)
+            quiet.save(_campaign("played", 10, "kept-the-map"))
+            quiet.save(_campaign("other", 8, "kept-watch"))
+            played = quiet.load_campaign("played")
+            played.entities["pc"].data["hp"] = 9
+            played.procedure_state = {"pending": {"decision": "d1"}}
+            played.roller_state = {"seed": 3, "version": 3, "state": [1], "gauss": None}
+            quiet.commit_outcome(
+                played,
+                {"type": "kernel_action", "action": "search"},
+                state={"pending": "d1"},
+                receipt={"id": "rcpt-mirror", "ok": True},
+            )
+            quiet_sig = signature(quiet.load_campaign("played"))
+            quiet_log = quiet.load_action_log("played")
+            other_before = signature(quiet.load_campaign("other"))
+
+            boom = StateStore(boom_path, enable_mirror=False)
+            self.addCleanup(boom.close)
+            boom.save(_campaign("played", 10, "kept-the-map"))
+            boom.save(_campaign("other", 8, "kept-watch"))
+            mirror = BoomMirror()
+            boom.mirror = mirror
+            played = boom.load_campaign("played")
+            played.entities["pc"].data["hp"] = 9
+            played.procedure_state = {"pending": {"decision": "d1"}}
+            played.roller_state = {"seed": 3, "version": 3, "state": [1], "gauss": None}
+            boom.commit_outcome(
+                played,
+                {"type": "kernel_action", "action": "search"},
+                state={"pending": "d1"},
+                receipt={"id": "rcpt-mirror", "ok": True},
+            )
+            self.assertEqual(mirror.calls, 1)
+            self.assertEqual(signature(boom.load_campaign("played")), quiet_sig)
+            self.assertEqual(
+                [row["receipt"] for row in boom.load_action_log("played")],
+                [row["receipt"] for row in quiet_log],
+            )
+            self.assertEqual(signature(boom.load_campaign("other")), other_before)
+            self.assertNotIn("executor", boom.load_campaign("played").procedure_state)
 
 
 if __name__ == "__main__":

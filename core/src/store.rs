@@ -1,9 +1,11 @@
 //! Open the campaign SQLite file the Python host already writes.
 //!
 //! Rust can read schema 3 and commit one campaign outcome with its receipt and
-//! replay entry. The host switch, Archive, and migrations stay on Python until
-//! those recovery paths move.
+//! replay entry. An optional [`crate::mirror::GraphMirror`] dual-writes after
+//! commit; a missing or failing mirror never changes the SQLite result. The
+//! host switch and Archive stay on Python until those recovery paths move.
 
+use crate::mirror::{mirror_after_commit, GraphMirror};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,11 +17,15 @@ pub const SCHEMA_VERSION: i32 = 3;
 pub struct Store {
     conn: Connection,
     path: String,
+    mirror: Option<Box<dyn GraphMirror>>,
 }
 
 impl std::fmt::Debug for Store {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Store").field("path", &self.path).finish()
+        f.debug_struct("Store")
+            .field("path", &self.path)
+            .field("mirror", &self.mirror.is_some())
+            .finish()
     }
 }
 
@@ -52,6 +58,7 @@ impl Store {
         let mut store = Self {
             conn,
             path: path.to_string(),
+            mirror: None,
         };
         store.migrate_if_needed()?;
         Ok(store)
@@ -59,6 +66,11 @@ impl Store {
 
     pub fn path(&self) -> &str {
         &self.path
+    }
+
+    /// Attach or clear the optional graph mirror. SQLite remains authoritative.
+    pub fn set_mirror(&mut self, mirror: Option<Box<dyn GraphMirror>>) {
+        self.mirror = mirror;
     }
 
     pub fn schema_version(&self) -> Result<i32, String> {
@@ -182,7 +194,9 @@ impl Store {
         spec: &Value,
         receipt: &Value,
     ) -> Result<i64, String> {
-        self.commit_outcome_inner(campaign, entities, spec, receipt, false)
+        let seq = self.commit_outcome_inner(campaign, entities, spec, receipt, false)?;
+        mirror_after_commit(&mut self.mirror, campaign, entities);
+        Ok(seq)
     }
 
     fn commit_outcome_inner(
@@ -863,5 +877,99 @@ mod tests {
         assert_eq!(store.load_action_receipts("played").unwrap().len(), 1);
         assert_eq!(store.load_campaign("other").unwrap(), other_before);
         let _ = std::fs::remove_file(&path);
+    }
+
+    struct CountingMirror {
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        fail: bool,
+    }
+
+    impl GraphMirror for CountingMirror {
+        fn sync_campaign(
+            &mut self,
+            campaign: &CampaignRecord,
+            entities: &[EntityRecord],
+        ) -> Result<(), String> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(campaign.id, "played");
+            assert_eq!(entities[0].data["hp"], json!(9));
+            if self.fail {
+                Err("mirror offline".into())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_or_failing_mirror_leaves_the_sqlite_result_alone() {
+        let path = temp_db("mirror-neutral");
+        write_open_table(&path);
+        let mut store = Store::open(path.to_str().unwrap()).unwrap();
+        let other_before = store.load_campaign("other").unwrap();
+        let mut campaign = store.load_campaign("played").unwrap();
+        campaign.procedure_state = json!({"pending": {"decision": "d1"}});
+        campaign.roller_state = Some(json!({"seed": 3}));
+        let entities = vec![EntityRecord {
+            id: "pc".into(),
+            kind: "pc".into(),
+            name: "Vessa".into(),
+            data: json!({"hp": 9, "max_hp": 12}),
+        }];
+        let spec = json!({"type": "kernel_action", "action": "search"});
+        let receipt = json!({"id": "rcpt-mirror", "ok": true});
+
+        store
+            .commit_outcome(&campaign, &entities, &spec, &receipt)
+            .unwrap();
+        let without_mirror = store.load_campaign("played").unwrap();
+        let without_entities = store.load_entities("played").unwrap();
+        let without_receipts = store.load_action_receipts("played").unwrap();
+        assert_eq!(without_receipts.len(), 1);
+        assert_eq!(store.load_campaign("other").unwrap(), other_before);
+
+        let path_fail = temp_db("mirror-fail");
+        write_open_table(&path_fail);
+        let mut failing = Store::open(path_fail.to_str().unwrap()).unwrap();
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        failing.set_mirror(Some(Box::new(CountingMirror {
+            calls: calls.clone(),
+            fail: true,
+        })));
+        failing
+            .commit_outcome(&campaign, &entities, &spec, &receipt)
+            .unwrap();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(failing.load_campaign("played").unwrap(), without_mirror);
+        assert_eq!(failing.load_entities("played").unwrap(), without_entities);
+        assert_eq!(
+            failing.load_action_receipts("played").unwrap(),
+            without_receipts
+        );
+        assert_eq!(failing.load_campaign("other").unwrap(), other_before);
+
+        let path_ok = temp_db("mirror-ok");
+        write_open_table(&path_ok);
+        let mut working = Store::open(path_ok.to_str().unwrap()).unwrap();
+        let ok_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        working.set_mirror(Some(Box::new(CountingMirror {
+            calls: ok_calls.clone(),
+            fail: false,
+        })));
+        working
+            .commit_outcome(&campaign, &entities, &spec, &receipt)
+            .unwrap();
+        assert_eq!(ok_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(working.load_campaign("played").unwrap(), without_mirror);
+        assert_eq!(working.load_entities("played").unwrap(), without_entities);
+        assert_eq!(
+            working.load_action_receipts("played").unwrap(),
+            without_receipts
+        );
+        assert_eq!(working.load_campaign("other").unwrap(), other_before);
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&path_fail);
+        let _ = std::fs::remove_file(&path_ok);
     }
 }

@@ -5,6 +5,7 @@ mod compiler;
 pub mod document;
 pub mod executor;
 pub mod migration;
+pub mod mirror;
 pub mod model;
 pub mod offers;
 pub mod rehearsal;
