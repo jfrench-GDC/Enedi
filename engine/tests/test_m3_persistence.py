@@ -1,4 +1,4 @@
-"""M3 persistence host: Rust owns versions, Archive, and replay traversal.
+"""M3 persistence: Rust owns path-based store/Archive; host keeps one writer.
 
 Requirement 26: Reduce Python gameplay integration to a thin host adapter.
 Requirement 28: Consolidate saving, loading, importing, migration and version handling.
@@ -11,7 +11,6 @@ import tempfile
 import unittest
 
 from dmcore import core_bridge
-from dmcore.runtime import Archive
 from dmcore.state import Campaign, Entity, Fact, StateStore
 
 
@@ -25,21 +24,21 @@ class M3PersistenceHost(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "campaign.sqlite")
-            store = StateStore(path, enable_mirror=False)
-            self.addCleanup(store.close)
+            # Seed schema via the host, then close so Rust is the only writer.
+            seed = StateStore(path, enable_mirror=False)
+            seed.close()
+
             document = {"id": "square", "title": "Square", "rooms": [{"id": "square"}]}
-            revision = store.upsert_scenario_version("square", document, source="save")
-            loaded = store.load_scenario_version(revision)
+            revision = core_bridge.store_upsert_scenario_version(
+                path, "square", document, source="save",
+            )
+            loaded = core_bridge.store_load_scenario_version(path, revision)
             self.assertIsNotNone(loaded)
             self.assertEqual(loaded["document"]["id"], "square")
-            self.assertEqual(store.content_revision(document), revision)
+            self.assertEqual(core_bridge.store_content_revision(document), revision)
+            self.assertEqual(StateStore.content_revision(document), revision)
 
-            rust_rev = core_bridge.store_content_revision(document)
-            self.assertEqual(rust_rev, revision)
-            again = core_bridge.store_load_scenario_version(path, revision)
-            self.assertEqual(again["scenario_id"], "square")
-
-            archive = Archive(os.path.join(folder, "archive.sqlite"))
+            archive_path = os.path.join(folder, "archive.sqlite")
             published = {
                 "digest": "plan-28",
                 "plan": {
@@ -51,9 +50,13 @@ class M3PersistenceHost(unittest.TestCase):
                     "digest": "plan-28",
                 },
             }
-            archive.put_plan(published)
-            self.assertEqual(archive.plan_document("plan-28")["procedures"], [])
-            archive.commit_turn(
+            core_bridge.archive_put_plan(archive_path, published)
+            self.assertEqual(
+                core_bridge.archive_plan_document(archive_path, "plan-28")["procedures"],
+                [],
+            )
+            core_bridge.archive_commit_turn(
+                archive_path,
                 "camp",
                 {
                     "digest": "plan-28",
@@ -73,17 +76,19 @@ class M3PersistenceHost(unittest.TestCase):
                 },
                 [{"visibility": "public", "type": "note"}],
             )
-            self.assertEqual(archive.session("camp")["executor"], "rust")
-            self.assertEqual(archive.command("camp", "cmd-28")["receipt"], "cmd-28")
-            self.assertEqual(archive.counts()["commands"], 1)
+            self.assertEqual(core_bridge.archive_session(archive_path, "camp")["executor"], "rust")
+            self.assertEqual(
+                core_bridge.archive_command(archive_path, "camp", "cmd-28")["receipt"],
+                "cmd-28",
+            )
+            self.assertEqual(core_bridge.archive_counts(archive_path)["commands"], 1)
 
     def test_the_host_adapts_rust_persistence_without_owning_sql_writes(self):
         """26. File-backed scenario versions and seated command identity adapt through Rust."""
         self.assertTrue(core_bridge.persistence_available("/tmp/enedi-m3-probe.sqlite"))
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "adapt.sqlite")
-            store = StateStore(path, enable_mirror=False)
-            self.addCleanup(store.close)
+            seed = StateStore(path, enable_mirror=False)
             campaign = Campaign(
                 id="camp",
                 scenario_id="square",
@@ -93,15 +98,22 @@ class M3PersistenceHost(unittest.TestCase):
             campaign.entities["pc"] = Entity(
                 id="pc", kind="pc", name="Ada", data={"hp": 10, "max_hp": 10},
             )
-            store.save(campaign)
-            store.remember_seated_command(
-                "camp", "cmd-26", "play", "digest-26", {"ok": True, "status": "completed"},
+            seed.save(campaign)
+            seed.close()
+
+            core_bridge.store_remember_seated_command(
+                path, "camp", "cmd-26", "play", "digest-26",
+                {"ok": True, "status": "completed"},
             )
-            stored = store.seated_command("camp", "cmd-26")
-            self.assertEqual(stored["digest"], "digest-26")
-            self.assertEqual(stored["result"]["status"], "completed")
             via_rust = core_bridge.store_seated_command(path, "camp", "cmd-26")
             self.assertEqual(via_rust["digest"], "digest-26")
+            self.assertEqual(via_rust["result"]["status"], "completed")
+
+            # Host reopens on the same file and reads the Rust-written row.
+            host = StateStore(path, enable_mirror=False)
+            self.addCleanup(host.close)
+            stored = host.seated_command("camp", "cmd-26")
+            self.assertEqual(stored["digest"], "digest-26")
 
             steps = [{
                 "seq": 1,

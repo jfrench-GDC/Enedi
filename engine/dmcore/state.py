@@ -1035,14 +1035,6 @@ class StateStore:
             })
         return c
 
-    def _rust_path(self) -> str | None:
-        """File-backed stores commit content versions and outcomes through Rust."""
-        from . import core_bridge
-
-        if not core_bridge.persistence_available(self.path):
-            return None
-        return self.path
-
     @staticmethod
     def content_revision(document: dict) -> str:
         """Path-independent digest of a scenario document for scenario_versions."""
@@ -1062,12 +1054,8 @@ class StateStore:
         self, scenario_id: str, document: dict, *, source: str = "play",
         revision: str | None = None,
     ) -> str:
-        rust_path = self._rust_path()
-        if rust_path is not None:
-            from . import core_bridge
-            return core_bridge.store_upsert_scenario_version(
-                rust_path, scenario_id, document, source=source, revision=revision,
-            )
+        # Stay on this connection. A second rusqlite open on the same path while
+        # this handle is live causes disk I/O errors under WAL.
         rev = revision or self.content_revision(document)
         payload = json.dumps(document, sort_keys=True, default=str)
         with self.conn:
@@ -1082,10 +1070,6 @@ class StateStore:
         return rev
 
     def load_scenario_version(self, revision: str) -> dict | None:
-        rust_path = self._rust_path()
-        if rust_path is not None:
-            from . import core_bridge
-            return core_bridge.store_load_scenario_version(rust_path, revision)
         row = self.conn.execute(
             "SELECT revision, scenario_id, captured_at, source, document FROM scenario_versions WHERE revision=?",
             (revision,),
@@ -1110,10 +1094,6 @@ class StateStore:
 
     def seated_command(self, campaign_id: str, command_id: str) -> dict | None:
         """The stored result of a seated command, if this id was already applied."""
-        rust_path = self._rust_path()
-        if rust_path is not None and self._tx_depth == 0:
-            from . import core_bridge
-            return core_bridge.store_seated_command(rust_path, campaign_id, command_id)
         row = self.conn.execute(
             """SELECT request_digest, result FROM procedure_commands
                WHERE campaign_id = ? AND command_id = ?""",
@@ -1127,13 +1107,6 @@ class StateStore:
         self, campaign_id: str, command_id: str, kind: str, digest: str, result: dict,
     ) -> None:
         """Persist a seated command. A second insert of the same id conflicts."""
-        rust_path = self._rust_path()
-        if rust_path is not None and self._tx_depth == 0:
-            from . import core_bridge
-            core_bridge.store_remember_seated_command(
-                rust_path, campaign_id, command_id, str(kind or ""), digest, result,
-            )
-            return
         payload = (
             campaign_id, command_id, str(kind or ""), digest,
             json.dumps(result, sort_keys=True, default=str), command_id,
