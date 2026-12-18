@@ -52,6 +52,7 @@ pub fn seed(resources: &Value, sheet: &Value) -> Result<Value, String> {
             // Stable custom keys are exact. Named adapters for older character
             // formats retain case-insensitive lookup within the selected table.
             "field" => sheet.get("fields").and_then(|fields| fields.get(field)),
+            "track" => sheet.get("tracks").and_then(|tracks| tracks.get(field)),
             "skill" => field_at("skills")?,
             "action" => field_at("actions")?,
             "investigative" => field_at("investigative")?,

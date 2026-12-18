@@ -4375,27 +4375,13 @@ fn prepared_document(s: &Studio) -> Value {
         return doc;
     };
     author::apply_sheet(s, object);
+    author::preview_sheet(s, object);
     if let Some(rows) = object.get_mut("values").and_then(Value::as_array_mut) {
         for row in rows {
             let Some(id) = row.get("id").and_then(Value::as_str).map(str::to_string) else {
                 continue;
             };
             if let Some(number) = s.mechanic(&id).and_then(|value| value.as_i64()) {
-                if let Some(map) = row.as_object_mut() {
-                    map.insert("initial".into(), json!(number));
-                }
-            }
-        }
-    }
-    if let Some(rows) = object.get_mut("resources").and_then(Value::as_array_mut) {
-        for row in rows {
-            let id = row.get("id").and_then(Value::as_str).unwrap_or("");
-            let next = match id {
-                "insight" => sheet_initial(s, "fields", "insight"),
-                "light" => sheet_initial(s, "tracks", "light"),
-                _ => None,
-            };
-            if let Some(number) = next {
                 if let Some(map) = row.as_object_mut() {
                     map.insert("initial".into(), json!(number));
                 }
@@ -4444,14 +4430,14 @@ pub fn author_room_search(s: &mut Studio) {
         &mut doc,
         "resources",
         json!({
-            "id": "light", "label": "Light", "min": 0, "max": 6, "initial": light, "owner": "personal"
+            "id": "light", "label": "Light", "min": 0, "max": 6, "initial": light, "owner": "personal", "sheet":{"track":"light"}
         }),
     );
     ensure_row(
         &mut doc,
         "resources",
         json!({
-            "id": "insight", "label": "Insight", "min": 0, "max": 6, "initial": insight, "owner": "personal"
+            "id": "insight", "label": "Insight", "min": 0, "max": 6, "initial": insight, "owner": "personal", "sheet":{"field":"insight"}
         }),
     );
     ensure_row(

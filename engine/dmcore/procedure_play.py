@@ -75,7 +75,7 @@ def _resolve_sheet(entity, binding):
     kind, name = next(iter(binding.items()))
     from . import blank_play
 
-    if kind == "field":
+    if kind in ("field", "track"):
         raise procedures.ProcedureError("Custom sheet fields require the Rust executor")
     if kind == "modifier":
         return blank_play.acting_modifier(entity, str(name))

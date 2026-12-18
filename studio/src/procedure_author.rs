@@ -87,8 +87,7 @@ fn sheet_rows(s: &Studio) -> Vec<Value> {
             if id.is_empty() {
                 continue;
             }
-            let initial = character_amount_in(s, &book.characters, &id)
-                .unwrap_or_else(|| row.get("initial").and_then(Value::as_i64).unwrap_or(0));
+            let initial = row.get("initial").and_then(Value::as_i64).unwrap_or(0);
             let label = row
                 .get("label")
                 .and_then(Value::as_str)
@@ -146,13 +145,13 @@ fn character_amount_in(s: &Studio, characters: &[Value], id: &str) -> Option<i64
             person.get("id").and_then(Value::as_str) == Some(prefer.as_str())
                 || person.get("name").and_then(Value::as_str) == Some(prefer.as_str())
         });
-        if let Some(amount) = chosen.and_then(|person| person.get(id).and_then(Value::as_i64)) {
-            return Some(amount);
-        }
+        // A missing value belongs to this actor. Never borrow another sheet.
+        return chosen.and_then(|person| person.get(id).and_then(Value::as_i64));
     }
-    characters
-        .iter()
-        .find_map(|person| person.get(id).and_then(Value::as_i64))
+    match characters {
+        [only] => only.get(id).and_then(Value::as_i64),
+        _ => None,
+    }
 }
 
 /// A sheet field or track becomes a resource the runner can read. Tracks can also advance.
@@ -162,9 +161,11 @@ fn ensure_sheet_row(s: &mut Studio, id: &str) {
     };
     let track = row["sheet"] == "tracks";
     let mut stored = row.clone();
-    if let Some(object) = stored.as_object_mut() {
-        object.remove("sheet");
-    }
+    stored["sheet"] = if track {
+        json!({"track":id})
+    } else {
+        json!({"field":id})
+    };
     let mut doc = document_map(s);
     ensure_row(&mut doc, "resources", stored);
     if track {
@@ -182,14 +183,43 @@ fn ensure_sheet_row(s: &mut Studio, id: &str) {
     save_document(s, doc);
 }
 
-/// Copy the sheet, its people, and Engine numbers into the document Try It runs.
+/// Project a chosen character into the transient Try It document only.
+pub(super) fn preview_sheet(s: &Studio, doc: &mut serde_json::Map<String, Value>) {
+    let Some(book) = s.open_book_doc() else {
+        return;
+    };
+    let sheet = sheet_rows(s);
+    if let Some(resources) = doc.get_mut("resources").and_then(Value::as_array_mut) {
+        for resource in resources {
+            let (kind, key) = if let Some(key) = resource["sheet"]["field"].as_str() {
+                ("fields", key)
+            } else if let Some(key) = resource["sheet"]["track"].as_str() {
+                ("tracks", key)
+            } else {
+                continue;
+            };
+            if let Some(source) = sheet
+                .iter()
+                .find(|source| source["sheet"] == kind && source["id"] == key)
+            {
+                resource["initial"] = character_amount_in(s, &book.characters, key)
+                    .map(Value::from)
+                    .unwrap_or_else(|| source["initial"].clone());
+            }
+        }
+    }
+}
+
+/// Materialise sheet declarations and Engine numbers without a player's private values.
 pub(crate) fn apply_sheet(s: &Studio, doc: &mut serde_json::Map<String, Value>) {
     for row in sheet_rows(s) {
         let track = row["sheet"] == "tracks";
         let mut stored = row.clone();
-        if let Some(object) = stored.as_object_mut() {
-            object.remove("sheet");
-        }
+        stored["sheet"] = if track {
+            json!({"track":row["id"]})
+        } else {
+            json!({"field":row["id"]})
+        };
         ensure_row(doc, "resources", stored);
         if track {
             ensure_row(
@@ -2257,6 +2287,51 @@ mod tests {
             prepared["procedures"][0]["steps"][0]["against"]["ref"],
             "value.difficulty"
         );
+    }
+
+    #[test]
+    fn preview_seeds_only_selected_bindings_and_never_another_character() {
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_family = "blank".into();
+        studio.draft_name = rune::TextEdit::new("Shoals");
+        studio.write_ruleset();
+        let book = studio
+            .books
+            .iter_mut()
+            .find(|b| Some(&b.id) == studio.book.as_ref())
+            .unwrap();
+        book.character = json!({"fields":[{"id":"insight","initial":3},{"id":"depth","initial":2}],
+            "tracks":[{"id":"light","initial":4}]});
+        book.characters = vec![json!({"id":"ada","depth":6}), json!({"id":"bo","light":0})];
+        studio.set_draft("@try.actor", "bo");
+        studio.set_mechanic(
+            "procedures",
+            json!({"version":1,"revision":"1","procedures":[],"resources":[
+                {"id":"insight","initial":1},{"id":"light","initial":1},
+                {"id":"reach","initial":1,"sheet":{"field":"depth"}},
+                {"id":"fuel","initial":1,"sheet":{"track":"light"}}
+            ]}),
+        );
+        let doc = prepared_document(&studio);
+        let rows = &doc["resources"];
+        assert_eq!(rows[0]["initial"], 1);
+        assert_eq!(rows[1]["initial"], 1);
+        assert_eq!(rows[2]["initial"], 2);
+        assert_eq!(rows[3]["initial"], 0);
+        studio.set_draft("@try.actor", "ada");
+        assert_eq!(prepared_document(&studio)["resources"][2]["initial"], 6);
+        let mut saved = document_map(&studio);
+        apply_sheet(&studio, &mut saved);
+        assert_eq!(saved["resources"][2]["initial"], 1);
+        let depth = saved["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == "depth")
+            .unwrap();
+        assert_eq!(depth["initial"], 2);
+        assert_eq!(depth["sheet"]["field"], "depth");
     }
 
     #[test]

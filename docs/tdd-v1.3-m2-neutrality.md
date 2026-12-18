@@ -24,7 +24,7 @@ For each supported operation compare a renamed graph after mapping identifiers b
 
 ## Live procedure bindings under test
 
-A personal resource with `"sheet": {"field": "sounding"}` reads the exact stable key from the character’s fields when the balance has no saved value. An absent optional key uses the initial balance. A present zero remains zero. A malformed or out-of-range number refuses initialisation. Reload never refreshes a paid balance.
+A personal resource with `"sheet": {"field": "sounding"}` reads the exact stable key from the character’s fields when the balance has no saved value. A `track` selector reads only the character’s tracks. Try It projects the selected character into a temporary document. Editing a rule must never copy a player’s value into the shared template. An absent optional key uses the initial balance. A present zero remains zero. A malformed or out-of-range number refuses initialisation. Reload never refreshes a paid balance.
 
 A live `adjust` step with `"target": "other"` requires its resource to declare both `"owner": "personal"` and `"other_write": true`. This permits that write only through an otherwise legal action. It grants no read access. Submission and resumption require a different living, visible player character at the acting seat’s location. A stale selection must leave the pending decision recoverable. The host must not expose private binding failures through another player’s refusal or replay log.
 

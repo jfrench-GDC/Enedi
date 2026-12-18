@@ -16,13 +16,13 @@ core	core/src/compiler.rs	0	1	7	5	88,121,131,139,156,162
 core	core/src/document.rs	0	11	9	1	243,245,248,279,330,332
 core	core/src/executor.rs	17	16	73	83	22,82,148,348,368,397
 core	core/src/lib.rs	0	0	0	0	-
-core	core/src/migration.rs	1	8	13	28	134,143,167,346,350,355
+core	core/src/migration.rs	1	8	13	28	135,144,168,347,351,356
 core	core/src/model.rs	1	0	0	2	1,268,286
 core	core/src/offers.rs	1	8	25	1	37,73,91,255,256,341
 core	core/src/rehearsal.rs	0	0	6	14	15,17,87,89,259,380
 core	core/src/replay.rs	0	0	15	0	12,14,15,16,17,18
 core	core/src/resolution.rs	0	0	2	11	17,29,36,43,59,71
-core	core/src/sheet.rs	0	3	2	2	36,50,54,62,79,105
+core	core/src/sheet.rs	0	4	3	2	36,50,54,55,63,80
 test	core/tests/bell-case.json	0	0	0	0	-
 test	core/tests/campaign_command.rs	0	0	15	0	82,84,86,184,192,280
 test	core/tests/compare_state.rs	0	0	3	0	27,30,48
@@ -397,7 +397,7 @@ test	engine/tests/test_m2_gurps_success.py	14	0	26	7	7,56,72,73,74,82
 test	engine/tests/test_m2_icrpg_attempt.py	29	0	25	22	1,4,6,17,30,41
 test	engine/tests/test_m2_lantern_card.py	3	0	18	1	5,33,37,38,50,55
 test	engine/tests/test_m2_lantern_icons.py	2	0	17	0	35,39,40,56,61,81
-test	engine/tests/test_m2_neutrality.py	8	2	14	9	22,23,24,25,26,27
+test	engine/tests/test_m2_neutrality.py	8	2	18	9	22,23,24,25,26,27
 test	engine/tests/test_m2_open_pool.py	9	0	10	0	27,33,34,43,44,47
 test	engine/tests/test_m2_opposed.py	8	0	21	2	40,78,79,80,82,93
 test	engine/tests/test_m2_ore_resolve.py	4	0	19	22	1,5,31,34,36,46
@@ -568,9 +568,9 @@ studio	studio/src/pickers.rs	0	0	1	0	114
 studio	studio/src/pictures.rs	52	0	0	0	139,140,141,142,143,144
 studio	studio/src/platform.rs	2	2	1	0	139,695,1929,2264,2270
 studio	studio/src/play.rs	0	0	0	0	-
-studio	studio/src/procedure_author.rs	0	14	13	14	55,56,58,76,125,160
+studio	studio/src/procedure_author.rs	0	15	23	14	55,56,58,76,124,159
 studio	studio/src/procedure_core.rs	0	2	0	0	9,19
-studio	studio/src/procedure_ui.rs	13	10	25	13	49,88,97,147,987,999
+studio	studio/src/procedure_ui.rs	13	8	25	13	49,88,97,147,987,999
 studio	studio/src/recording.rs	0	0	0	0	-
 studio	studio/src/review.rs	0	0	0	0	-
 studio	studio/src/rulebook_model.rs	3	0	0	1	21,25,285,1282
@@ -598,7 +598,7 @@ test	studio/test_build_catalog.py	25	6	21	0	12,17,28,32,37,43
 studio	studio/web/build.sh	0	0	0	0	-
 studio	studio/web/index.html	0	0	0	0	-
 tool	tools/__init__.py	0	0	0	0	-
-tool	tools/agent_ci.py	0	0	1	0	270
+tool	tools/agent_ci.py	0	0	1	0	276
 tool	tools/enedi-check/Cargo.toml	0	0	0	0	-
 tool	tools/enedi-check/ci-base.sh	0	0	0	0	-
 tool	tools/enedi-check/run.sh	0	0	0	0	-

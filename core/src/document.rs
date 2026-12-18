@@ -1491,6 +1491,7 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
                     && matches!(
                         binding.source.as_str(),
                         "field"
+                            | "track"
                             | "skill"
                             | "action"
                             | "investigative"

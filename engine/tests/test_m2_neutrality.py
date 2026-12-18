@@ -359,3 +359,36 @@ class MechanicalNeutrality(unittest.TestCase):
                     result = execute_action({"type": "kernel_action", "actor": "pc", "action": "check-1",
                                              "command_id": "published"}, host)
                     self.assertEqual((result["roll"], result["hit"]), (20, difficulty == 20))
+
+    def test_explicit_track_binding_survives_compilation_and_never_reads_a_same_named_field(self):
+        from dmcore.procedures import construct
+
+        spend = construct("sail", "Sail", [
+            {"op": "adjust", "resource": "wind", "amount": {"lit": -1}},
+        ], available={"calc": "gte", "of": [{"ref": "resource.wind"}, {"lit": 1}]})
+        spend["player_action"] = True
+        doc = document([spend], revision="r1", resources=[
+            {"id": "wind", "label": "Wind", "owner": "personal", "initial": 3,
+             "min": 0, "max": 5, "sheet": {"track": "reserve"}},
+        ])
+        draft = core_bridge.import_checks({"id": "crossing", "name": "Crossing", "family": "blank",
+                                          "sheet": "written", "procedures": doc})["draft"]
+        plan = core_bridge.host_plan(json.loads(json.dumps(draft)))
+        self.assertTrue(plan["ok"], plan["diagnostics"])
+        self.assertEqual(plan["plan"]["resources"][0]["sheet"], {"track": "reserve"})
+        with core_bridge.python_gameplay_disabled():
+            for value, expected in [(0, 0), (2, 2), (None, 3)]:
+                with self.subTest(value=value):
+                    host = _seat(plan["plan"], f"crossing-{expected}")
+                    self.addCleanup(host._overlay.cleanup)
+                    pc = host.campaign.entities["pc"]
+                    pc.data["fields"] = {"reserve": 5}
+                    pc.data["tracks"] = {} if value is None else {"reserve": value}
+                    view = panel(host, pc)
+                    self.assertEqual(view["resources"][0]["current"], expected)
+                    self.assertEqual(bool(next(a["blocked"] for a in view["actions"] if a["id"] == "sail")),
+                                     expected == 0)
+                    if expected:
+                        execute_action({"type": "kernel_action", "actor": "pc", "action": "sail",
+                                        "command_id": "depart"}, host)
+                        self.assertEqual(panel(host, pc)["resources"][0]["current"], expected - 1)
