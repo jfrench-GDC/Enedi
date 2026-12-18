@@ -397,7 +397,7 @@ test	engine/tests/test_m2_gurps_success.py	14	0	26	7	7,56,72,73,74,82
 test	engine/tests/test_m2_icrpg_attempt.py	29	0	25	22	1,4,6,17,30,41
 test	engine/tests/test_m2_lantern_card.py	3	0	18	1	5,33,37,38,50,55
 test	engine/tests/test_m2_lantern_icons.py	2	0	17	0	35,39,40,56,61,81
-test	engine/tests/test_m2_neutrality.py	8	2	18	9	22,23,24,25,26,27
+test	engine/tests/test_m2_neutrality.py	8	3	18	9	22,23,24,25,26,27
 test	engine/tests/test_m2_open_pool.py	9	0	10	0	27,33,34,43,44,47
 test	engine/tests/test_m2_opposed.py	8	0	21	2	40,78,79,80,82,93
 test	engine/tests/test_m2_ore_resolve.py	4	0	19	22	1,5,31,34,36,46
@@ -413,7 +413,7 @@ test	engine/tests/test_m2_storyteller_explode.py	25	0	27	91	1,4,6,7,8,18
 test	engine/tests/test_m2_storyteller_roll.py	28	0	25	63	1,4,5,6,7,8
 test	engine/tests/test_m2_storyteller_soak.py	27	0	23	101	1,4,5,6,7,17
 test	engine/tests/test_m2_storyteller_willpower.py	33	0	28	50	4,6,7,8,18,31
-test	engine/tests/test_m2_strike.py	36	0	43	23	4,27,42,43,45,49
+test	engine/tests/test_m2_strike.py	36	0	46	23	4,27,42,43,45,49
 test	engine/tests/test_m2_study_seal.py	15	0	16	11	4,8,9,14,15,36
 test	engine/tests/test_m2_tiny_test.py	4	0	8	12	40,45,54,69,86,101
 test	engine/tests/test_m2_vampire_soak.py	51	0	23	105	1,4,5,6,7,8

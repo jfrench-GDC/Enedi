@@ -430,10 +430,19 @@ class RustStrike(unittest.TestCase):
                         execute_action(dict(request, target=invalid, command_id=invalid), engine)
                 if paused:
                     execute_action(request, engine)
+                    engine = Engine(self.store.load_campaign(engine.campaign.id), store=self.store,
+                                    roller=FakeRoller())
+                    self.assertEqual(engine.campaign.procedure_state["executor"], core_bridge.RUST)
+                    self.assertTrue(engine.campaign.procedure_state["pending"])
+                    self.assertEqual((depth("ada"), depth("bo")), (1, 1))
                     actions = panel(engine, engine.campaign.entities["ada"])["actions"]
                     answer = next(r["id"] for r in actions if r["id"].startswith("answer-"))
+                    self.assertNotIn(answer, [r["id"] for r in panel(engine, engine.campaign.entities["bo"])["actions"]])
                     request = {"type": "kernel_action", "actor": "ada", "action": answer,
                                "command_id": "answer-1"}
+                    with self.assertRaises(EngineError):
+                        execute_action(dict(request, actor="bo", command_id="wrong-seat"), engine)
+                    self.assertTrue(engine.campaign.procedure_state["pending"])
                 engine.campaign.entities["bo"].data["hidden"] = True
                 engine.campaign.entities["bo"].data["fields"] = {"depth": "private malformed value"}
                 with self.assertRaisesRegex(EngineError, "No available target"):

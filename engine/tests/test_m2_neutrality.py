@@ -33,17 +33,38 @@ class MechanicalNeutrality(unittest.TestCase):
             self.assertEqual(actual, expected)
             self.assertEqual(set(actual), set(systems.PROFILES) | {p.stem for p in shipped.glob("*.json")})
             for name, route in actual.items():
-                if route != "procedures":
-                    continue
-                with self.subTest(profile=name), core_bridge.python_gameplay_disabled():
+                with (self.subTest(profile=name), core_bridge.python_gameplay_disabled(),
+                      StateStore(enable_mirror=False) as store):
                     scene = Scenario.from_dict({
                         "id": "probe", "title": "Probe", "ruleset": name,
                         "starting_location": "hall", "locations": [{"id": "hall", "name": "Hall"}],
                         "party": [{"id": "ada", "name": "Ada", "hp": 10}],
                     })
+                    if route == "book_only":
+                        with self.assertRaisesRegex(ValueError, "does not have a runnable engine"):
+                            systems.resolve_runtime(name)
+                        with self.assertRaisesRegex(ValueError, "not supported for play"):
+                            scene.build_campaign("probe-" + name, seed=7)
+                        continue
+                    resolved = systems.resolve_runtime(name)
+                    self.assertEqual(resolved["kind"], route)
                     campaign = scene.build_campaign("probe-" + name, seed=7)
-                    store = StateStore(enable_mirror=False)
                     store.create_campaign(campaign)
+                    saved = store.load_campaign(campaign.id)
+                    self.assertEqual(saved.ruleset, name)
+                    self.assertEqual(saved.runtime, campaign.runtime)
+                    if route in {"authored", "builtin"}:
+                        self.assertIsNone(saved.runtime)
+                        self.assertFalse(saved.procedure_state)
+                        continue
+                    self.assertEqual(saved.runtime["kind"], route)
+                    self.assertEqual(saved.runtime["revision"], resolved["revision"])
+                    if route == "declarative":
+                        self.assertEqual(saved.runtime_spec(), resolved["spec"])
+                        self.assertFalse(saved.procedure_state)
+                        continue
+                    self.assertEqual(route, "procedures")
+                    self.assertTrue(saved.runtime["digest"])
                     panel(Engine(campaign, store=store), campaign.entities["ada"])
                     self.assertEqual(campaign.procedure_state.get("executor"), core_bridge.RUST)
                     restored = store.load_campaign(campaign.id)

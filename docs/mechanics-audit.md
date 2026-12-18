@@ -46,7 +46,7 @@ Paths are relative to the repository. P0 blocks claiming a neutral or safe live 
 
 ## Route register
 
-The installed host test in engine/tests/test_m2_neutrality.py runs in both the Rules and Engine gates. It compares the discovered profile set and statuses with the reviewed set. A new file, unexpected route or missing entry fails. It projects and reloads the Rust pin for procedure profiles. It does not exercise a six-outcome matrix for every entry.
+The installed host test in engine/tests/test_m2_neutrality.py runs in both the Rules and Engine gates. It compares the discovered profile set and statuses with the reviewed set. A new file, unexpected route or missing entry fails. It checks the runtime resolver and constructs and reloads all 25 playable campaigns. Both book-only entries must refuse resolution and campaign creation. The 22 builtin and authored campaigns have no runtime snapshot. The two declarative campaigns must retain their kernel specifications. Only procedure campaigns count towards the Rust pin check. It does not exercise a six-outcome matrix for every entry.
 
 | Observed route | Profiles | Sign-off status |
 |---|---|---|
@@ -86,7 +86,7 @@ The full cross-project matrix remains open, including Dicebound. The rules schem
 
 ### Targeted actions and propagation checks
 
-An adjustment can write another character’s personal resource only with explicit permission. Rust walks helper calls to find the target requirement. The host requests the other sheet only after a legal offer. A hidden seat with an invalid private field is refused before any sheet error can surface. Rehearsal takes a scenario view and keeps the target balances separate from the actor. Live decisions use the host view.
+An adjustment can write another character’s personal resource only with explicit permission. Rust walks helper calls to find the target requirement. The host requests the other sheet only after a legal offer. A hidden seat with an invalid private field is refused before any sheet error can surface. A persisted choice survives a database reload. The other seat cannot see or submit the answer, and hiding the target after the pause blocks completion. Rehearsal takes a scenario view and keeps the target balances separate from the actor. Live decisions use the host view.
 
 The installed tests in engine/tests/test_m2_strike.py exercise these transitions with Python gameplay disabled.
 
