@@ -388,6 +388,30 @@ class TestRoundsAndFoes(BaseTest):
         self.assertIsNone(eng._resolve("pc").data.get("pending_attack_queue"))
         self.assertIsNone(eng._resolve("pc").data.get("pending_attack"))
 
+    def test_independent_balance_and_reset_edits_survive_a_profile_save(self):
+        import tempfile
+        from pathlib import Path
+
+        from dmcore import systems
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(systems, "OVERLAY_DIR", Path(tmp)):
+            for key in ("reaction", "brawn"):
+                with self.subTest(resource=key):
+                    opened = systems.save_profile({"name": f"Bell {key}", "family": "dicebound"})
+                    rows = opened["procedures"]["resources"]
+                    balance = next(r for r in rows if r["id"] == key)
+                    balance.update(max=8, initial=3)
+                    pool = next(r for r in opened["procedures"]["procedures"] if r["id"] == "open_pool")
+                    change = next(step for step in pool["steps"] if step.get("resource") == key)
+                    change["set"] = {"lit": 5}
+                    systems.save_profile(opened)
+                    reopened = systems.profile_for(opened["id"])
+                    self.assertEqual(reopened["procedures"], opened["procedures"])
+                    self.assertEqual(reopened["rules"]["reactions_per_round"], 1)
+                    reopened["name"] = "Revised " + key
+                    systems.save_profile(reopened)
+                    self.assertEqual(systems.profile_for(opened["id"])["procedures"], opened["procedures"])
+
     def test_a_reopened_copy_at_two_allows_a_second_response(self):
         """The limit, the pool step, and a second response survive reopening the copy."""
         import tempfile
