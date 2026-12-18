@@ -21,12 +21,14 @@ pub struct Blow {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Case {
+    #[serde(default)]
+    pub target_view: Value,
     pub seed: u64,
     #[serde(default)]
     pub locations: BTreeMap<String, String>,
     /// Already projected numbers by owner, source and field. Never infer by label.
     #[serde(default)]
-    pub sheet_values: BTreeMap<String, BTreeMap<String, BTreeMap<String, i64>>>,
+    pub sheet_values: SheetValues,
     #[serde(default)]
     pub climates: Vec<String>,
     /// Facts already known when the rehearsal opens. Empty when none are.
@@ -65,6 +67,8 @@ pub enum Command {
 }
 #[derive(Clone, Serialize, Default)]
 struct State {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    other_balances: BTreeMap<String, BTreeMap<String, i64>>,
     balances: BTreeMap<String, i64>,
     locations: BTreeMap<String, String>,
     clocks: BTreeMap<String, u32>,
@@ -192,7 +196,10 @@ impl Pending<'_> {
         }
     }
 }
+type SheetValues = BTreeMap<String, BTreeMap<String, BTreeMap<String, i64>>>;
 struct Trial<'a> {
+    target_view: &'a Value,
+    sheet_values: &'a SheetValues,
     stack: Vec<Task<'a>>,
     waiting: Option<Pending<'a>>,
     r: &'a Rules,
@@ -332,6 +339,41 @@ impl<'a> Trial<'a> {
                     .ok_or("Missing resource")?;
                 self.events
                     .push(json!({"account":account,"before":before,"after":after}));
+            }
+            Effect::AdjustOther { account, delta } => {
+                crate::offers::require_target(self.target_view, &self.actor, &self.aim)?;
+                let resource = find!(self.r.resources, "resource", account);
+                if resource.other_write != Some(true) || resource.owner != self.actor {
+                    return Err("Other seat change denied".into());
+                }
+                let balances = self
+                    .state
+                    .other_balances
+                    .entry(self.aim.clone())
+                    .or_default();
+                let before = balances
+                    .get(account)
+                    .copied()
+                    .or_else(|| {
+                        let binding = resource.sheet.as_ref()?;
+                        self.sheet_values
+                            .get(&self.aim)?
+                            .get(&binding.source)?
+                            .get(&binding.field)
+                            .copied()
+                    })
+                    .unwrap_or(resource.initial);
+                if !(resource.min..=resource.max).contains(&before) {
+                    return Err("No available target".into());
+                }
+                let after = before
+                    .checked_add(*delta)
+                    .ok_or("Balance overflow")?
+                    .clamp(resource.min, resource.max);
+                balances.insert(account.clone(), after);
+                self.events.push(
+                    json!({"target":self.aim,"account":account,"before":before,"after":after}),
+                );
             }
             Effect::Adjust { account, delta } => self.adjust(account, self.amount(delta)?)?,
             Effect::Apply { condition } => {
@@ -1289,6 +1331,8 @@ pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Va
             (trial, result)
         } else {
             let mut trial = Trial {
+                target_view: &case.target_view,
+                sheet_values: &case.sheet_values,
                 stack: vec![],
                 waiting: None,
                 r: &r,

@@ -3161,7 +3161,12 @@ fn step_sentence(step: &Value) -> String {
             }
         }
         "adjust" => format!(
-            "Adjust {}",
+            "Adjust {}{}",
+            if step["target"] == "other" {
+                "another character’s "
+            } else {
+                ""
+            },
             step.get("resource")
                 .and_then(Value::as_str)
                 .unwrap_or("a resource")

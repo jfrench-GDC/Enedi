@@ -104,8 +104,8 @@ fn faces(v: &Value, path: &str) -> Result<Vec<Face>, String> {
 }
 
 struct Owned {
-    resources: BTreeMap<String, ()>,
-    tracks: BTreeMap<String, ()>,
+    resources: BTreeMap<String, bool>,
+    tracks: BTreeMap<String, bool>,
     conditions: BTreeMap<String, u32>,
     dice: BTreeMap<String, String>,
     face_caps: BTreeMap<String, u32>,
@@ -153,7 +153,16 @@ fn balance(
     owned: &mut Owned,
 ) -> Result<(), String> {
     let allowed: &[&str] = if kind == "resource" {
-        &["id", "label", "min", "max", "initial", "owner", "sheet"]
+        &[
+            "id",
+            "label",
+            "min",
+            "max",
+            "initial",
+            "owner",
+            "sheet",
+            "other_write",
+        ]
     } else {
         &["id", "label", "min", "max", "initial"]
     };
@@ -177,10 +186,23 @@ fn balance(
     } else {
         &mut owned.tracks
     };
-    if bag.insert(key.clone(), ()).is_some() {
+    let other_write = row
+        .get("other_write")
+        .map(|v| {
+            v.as_bool()
+                .ok_or_else(|| format!("{path}/other_write: expected true or false"))
+        })
+        .transpose()?;
+    if other_write.is_some() && row["owner"] != "personal" {
+        return Err(format!(
+            "{path}/owner: declare personal ownership before granting access"
+        ));
+    }
+    if bag.insert(key.clone(), other_write == Some(true)).is_some() {
         return Err(format!("{path}/id: duplicate {kind}"));
     }
     let row_balance = Balance {
+        other_write,
         sheet,
         owner: "actor".into(),
         id: id.into(),
@@ -220,6 +242,19 @@ fn effect_one(step: &Value, at: &str, owned: &Owned) -> Result<Option<Effect>, S
         };
         if !known {
             return Err(format!("{at}/{field}: missing {kind} {id}"));
+        }
+        if let Some(target) = step.get("target") {
+            keys(step, &["op", "resource", "amount", "target"], at)?;
+            if op != "adjust" || target != "other" || owned.resources.get(&key) != Some(&true) {
+                return Err(format!(
+                    "{at}/target: select another seat only for a permitted personal resource"
+                ));
+            }
+            keys(&step["amount"], &["lit"], &format!("{at}/amount"))?;
+            return Ok(Some(Effect::AdjustOther {
+                account: key,
+                delta: whole(&step["amount"]["lit"], &format!("{at}/amount/lit"))?,
+            }));
         }
         if step.get("set").is_some() {
             if op != "adjust" {

@@ -135,6 +135,7 @@ fn upsert_balance(
         return;
     }
     rows.push(Balance {
+        other_write: None,
         sheet: None,
         id: id.into(),
         owner: owner.into(),
@@ -1262,6 +1263,22 @@ fn lower_effect(path: &str, effect: &Effect) -> Result<Value, Fault> {
             };
             Ok(json!({"op":"adjust","resource":id,"set":lower_number(path,value)?}))
         }
+        Effect::Call { procedure } => {
+            let Some((_, id)) = procedure.split_once(".procedure.") else {
+                return Err(fault(path, "NOT_EXECUTABLE", "select a helper procedure"));
+            };
+            Ok(json!({"op":"call","procedure":id,"inputs":{}}))
+        }
+        Effect::AdjustOther { account, delta } => {
+            let Some(("resource", id)) = hosted_balance(account) else {
+                return Err(fault(
+                    path,
+                    "NOT_EXECUTABLE",
+                    format!("unknown resource {account}"),
+                ));
+            };
+            Ok(json!({"op":"adjust","resource":id,"target":"other","amount":{"lit":delta}}))
+        }
         Effect::Adjust { account, delta } => {
             let Amount::Literal(amount) = delta else {
                 return Err(fault(
@@ -1439,6 +1456,71 @@ pub(crate) fn lower_host(ruleset: &Ruleset) -> Option<Value> {
     host_document(ruleset).ok()
 }
 
+// The v1 host continues after a refused helper. Only publish calls that
+// cannot independently require payment, admission or human approval.
+fn check_host_calls<'a>(
+    rules: &'a Rules,
+    procedure: &'a Procedure,
+    path: &mut Vec<&'a str>,
+    checked: &mut BTreeSet<(&'a str, usize)>,
+) -> Result<(), Vec<Fault>> {
+    let error = |reason| {
+        vec![fault(
+            &format!("/rules/procedures/{}/steps", procedure.id),
+            "NOT_EXECUTABLE",
+            reason,
+        )]
+    };
+    if path.len() >= 8 || path.contains(&procedure.id.as_str()) {
+        return Err(error("Use an acyclic chain of at most eight procedures"));
+    }
+    if checked.contains(&(procedure.id.as_str(), path.len())) {
+        return Ok(());
+    }
+    path.push(&procedure.id);
+    let mut calls = BTreeSet::new();
+    for step in &procedure.steps {
+        match step {
+            Step::Effect {
+                effect: Effect::Call { procedure },
+            } => {
+                calls.insert(procedure);
+            }
+            Step::When { pass, fail, .. } => {
+                for effect in pass.iter().chain(fail) {
+                    if let Effect::Call { procedure } = effect {
+                        calls.insert(procedure);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for key in calls {
+        let Some(helper) = rules
+            .procedures
+            .iter()
+            .find(|p| format!("{}.procedure.{}", p.owner, p.id) == *key)
+        else {
+            return Err(error("Select an existing helper"));
+        };
+        if helper.access != Access::Helper
+            || helper.owner != procedure.owner
+            || !helper.costs.is_empty()
+            || helper.available.is_some()
+            || helper.automation_level != Automation::Automated
+        {
+            return Err(error(
+                "Select an automated helper with the same owner and no cost or availability guard",
+            ));
+        }
+        check_host_calls(rules, helper, path, checked)?;
+    }
+    path.pop();
+    checked.insert((&procedure.id, path.len()));
+    Ok(())
+}
+
 fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
     let rules = &ruleset.rules;
     if rules.procedures.is_empty() {
@@ -1457,6 +1539,10 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
                 format!("procedure {} is already on the host plan", procedure.id),
             )]);
         }
+    }
+    let mut checked = BTreeSet::new();
+    for procedure in &rules.procedures {
+        check_host_calls(rules, procedure, &mut Vec::new(), &mut checked)?;
     }
     let mut resources = Vec::new();
     let mut seen = BTreeMap::new();
@@ -1485,6 +1571,9 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
         if let Some(row) = resources.get_mut(before) {
             if personal {
                 row["owner"] = json!("personal");
+                if let Some(allow) = balance.other_write {
+                    row["other_write"] = json!(allow);
+                }
             }
             if let Some(binding) = &balance.sheet {
                 if personal

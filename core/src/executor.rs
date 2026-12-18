@@ -605,7 +605,7 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
             rows.iter()
                 .find(|row| row.get("id").and_then(Value::as_str) == Some(procedure))
         })
-        .is_some_and(crate::offers::procedure_names_another);
+        .is_some_and(|row| crate::offers::target_use(&session_owned["document"], row).another);
     if other {
         let aim = command.get("target").and_then(Value::as_str).unwrap_or("");
         if aim.is_empty() {

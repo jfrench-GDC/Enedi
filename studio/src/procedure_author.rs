@@ -1701,6 +1701,101 @@ fn expansion_controls(s: &Studio, k: &Kit, at: usize, step: &Value, prefix: &str
     panel
 }
 
+fn adjustment_target(
+    s: &Studio,
+    k: &Kit,
+    prefix: &str,
+    at: usize,
+    branch: Option<(&'static str, usize)>,
+    step: &Value,
+) -> El {
+    let mut body = col().w_full().min_w(0.0).gap(6.0);
+    if step["op"] != "adjust" || !step["amount"]["lit"].is_i64() {
+        return body;
+    }
+    let Some(id) = step["resource"].as_str() else {
+        return body;
+    };
+    let doc = document_map(s);
+    let personal = doc
+        .get("resources")
+        .and_then(Value::as_array)
+        .and_then(|rows| {
+            rows.iter()
+                .find(|r| pid(r) == id && r["owner"] == "personal")
+        });
+    let other = step["target"] == "other";
+    if personal.is_none() && !other {
+        return body;
+    }
+    let permitted = personal.is_some_and(|r| r["other_write"] == true);
+    body = body.child(shell::prose(k, "Whose resource changes?"));
+    for (name, target) in [("Acting character", false), ("Another character", true)] {
+        if target && !permitted && !other {
+            continue;
+        }
+        let key = if target { "other" } else { "self" };
+        body = body.child(press(
+            k,
+            name,
+            format!("{prefix}-{key}"),
+            target == other,
+            move |s| {
+                patch_step(s, at, |parent| {
+                    let child = match branch {
+                        Some((side, index)) => &mut parent[side][index],
+                        None => parent,
+                    };
+                    if target {
+                        child["target"] = json!("other");
+                    } else if let Some(row) = child.as_object_mut() {
+                        row.remove("target");
+                    }
+                })
+            },
+        ));
+    }
+    if other && !permitted {
+        body = body.child(shell::prose(
+            k,
+            "Blocked. Choose the acting character or allow changes to a personal resource.",
+        ));
+    }
+    if let Some(resource) = personal {
+        let id = id.to_owned();
+        let verb = if permitted { "Block" } else { "Allow" };
+        body = body
+            .child(shell::prose(
+                k,
+                &format!(
+                    "This permission applies to {} in every procedure.",
+                    label_of(resource)
+                ),
+            ))
+            .child(press(
+                k,
+                &format!("{verb} changes by other characters"),
+                format!("{prefix}-permit"),
+                false,
+                move |s| {
+                    patch_doc(s, |doc| {
+                        if let Some(row) = doc
+                            .get_mut("resources")
+                            .and_then(Value::as_array_mut)
+                            .and_then(|rows| {
+                                rows.iter_mut()
+                                    .find(|r| pid(r) == id && r["owner"] == "personal")
+                            })
+                        {
+                            row["other_write"] = json!(!permitted);
+                        }
+                    })
+                },
+            ));
+    }
+    body
+}
+
 pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
     let mut body = col().w_full().min_w(0.0).gap(8.0);
     if !s.book_editable() {
@@ -1881,6 +1976,7 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
             }
         }
         "adjust" | "advance" => {
+            body = body.child(adjustment_target(s, k, &prefix, at, None, step));
             if let Some(n) = step["amount"]["lit"].as_i64() {
                 body = body.child(pickers::number(
                     k,
@@ -1911,6 +2007,16 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                 body = body.child(shell::kicker(k, title));
                 for (i, child) in step[side].as_array().into_iter().flatten().enumerate() {
                     body = body.child(shell::prose(k, &step_sentence(child)));
+                    if child["op"] == "adjust" {
+                        body = body.child(adjustment_target(
+                            s,
+                            k,
+                            &format!("{prefix}-{side}-{i}"),
+                            at,
+                            Some((side, i)),
+                            child,
+                        ));
+                    }
                     if let Some(n) = child["amount"]["lit"].as_i64() {
                         body = body.child(pickers::number(
                             k,

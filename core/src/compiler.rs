@@ -26,6 +26,7 @@ pub struct Report {
 }
 #[derive(Default)]
 struct Checks {
+    other_writes: BTreeSet<String>,
     report: Report,
     kinds: BTreeMap<String, &'static str>,
     numeric: BTreeSet<String>,
@@ -130,6 +131,18 @@ impl Checks {
             Effect::Assign { account, value } => {
                 self.link(src, &format!("{path}/account"), account, &["resource"]);
                 self.amount(src, &format!("{path}/value"), value);
+            }
+            Effect::AdjustOther { account, .. } => {
+                self.link(src, &format!("{path}/account"), account, &["resource"]);
+                if !self.other_writes.contains(account)
+                    || src.split('.').next() != account.split('.').next()
+                {
+                    self.error(
+                        &format!("{path}/account"),
+                        "OTHER_WRITE_DENIED",
+                        "Enable other-seat changes on a personal resource",
+                    );
+                }
             }
             Effect::Adjust { account, delta } => {
                 self.link(
@@ -307,6 +320,22 @@ pub fn compile(doc: &Ruleset) -> Report {
     for (rows, kind) in [(&r.tracks, "track"), (&r.resources, "resource")] {
         for x in rows {
             let key = format!("{}.{kind}.{}", x.owner, x.id);
+            if let Some(allowed) = x.other_write {
+                if kind != "resource"
+                    || !r
+                        .owners
+                        .iter()
+                        .any(|o| o.id == x.owner && o.scope == Scope::Character)
+                {
+                    c.error(
+                        &format!("{}/other_write", c.report.index[&key]),
+                        "INVALID_BINDING",
+                        "Only a personal resource can allow other-seat changes",
+                    );
+                } else if allowed {
+                    c.other_writes.insert(key.clone());
+                }
+            }
             if x.sheet.as_ref().is_some_and(|binding| {
                 kind != "resource"
                     || binding.source.trim().is_empty()

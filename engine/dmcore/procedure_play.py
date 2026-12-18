@@ -791,12 +791,13 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
     }
     if target not in (None, "") and (target != actor or _names_another(runner.doc, name)):
         command["target"] = target
-    if action_opposes(runner.doc, name) and target not in (None, "", actor):
+    if target not in (None, "", actor):
         # Do not inspect a private sheet until Rust offers that seat. The
         # executor still checks the target again on submission and resume.
-        actions = core_bridge.offers(command["view"])["actions"]
+        actions = core_bridge.offers(dict(command["view"], include_sheet_request=True))["actions"]
         offered = next((item for item in actions if item["id"] == name), None)
-        if offered and not offered["blocked"] and any(t["id"] == target for t in offered["targets"]):
+        if (offered and offered.get("target_sheet") and not offered["blocked"]
+                and any(t["id"] == target for t in offered["targets"])):
             try:
                 runner.ensure_actor(str(target))
             except core_bridge.SheetBindingError as exc:

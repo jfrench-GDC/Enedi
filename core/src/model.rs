@@ -97,6 +97,8 @@ pub struct Balance {
     pub initial: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheet: Option<SheetBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_write: Option<bool>,
 }
 record!(Die {id:String,owner:String,faces:Vec<Face>});
 record!(Face {
@@ -222,6 +224,10 @@ pub enum Guard {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Effect {
+    AdjustOther {
+        account: String,
+        delta: i64,
+    },
     Assign {
         account: String,
         value: Amount,

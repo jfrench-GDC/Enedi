@@ -404,6 +404,13 @@
             }
           ],
           "x-enedi-role": "executable"
+        },
+        "other_write": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-enedi-role": "executable"
         }
       },
       "additionalProperties": false,
@@ -744,6 +751,31 @@
     },
     "Effect": {
       "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "adjust_other",
+              "x-enedi-role": "executable"
+            },
+            "account": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "delta": {
+              "type": "integer",
+              "format": "int64",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "account",
+            "delta"
+          ]
+        },
         {
           "type": "object",
           "properties": {

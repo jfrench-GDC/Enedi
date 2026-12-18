@@ -3131,16 +3131,73 @@ mod tests {
     #[test]
     #[ignore]
     fn shoot_expansion_editor() {
+        capture_inspector("expansion", expansion_editor, |doc| {
+            doc["procedures"][0]["steps"][0]["sides"] = serde_json::json!(6)
+        });
+    }
+
+    fn other_editor() -> Runtime<Studio> {
+        let mut rt = expansion_editor();
+        let mut doc = rt.state.mechanic("procedures").unwrap();
+        doc["resources"] = serde_json::json!([{"id":"grain","label":"Grain","owner":"personal","min":0,"max":5,"initial":1}]);
+        doc["procedures"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("outputs");
+        doc["procedures"][0]["steps"] =
+            serde_json::json!([{"op":"adjust","resource":"grain","amount":{"lit":1}}]);
+        rt.state.set_mechanic("procedures", doc);
+        rt.invalidate();
+        settle(&mut rt);
+        rt
+    }
+
+    #[test]
+    fn other_editor_requires_a_separate_permission() {
+        let mut rt = other_editor();
+        let toggle = "step-soundings-check-1-0-permit";
+        click(&mut rt, toggle);
+        settle(&mut rt);
+        let doc = rt.state.mechanic("procedures").unwrap();
+        assert_eq!(doc["resources"][0]["other_write"], true);
+        assert!(doc["procedures"][0]["steps"][0].get("target").is_none());
+        click(&mut rt, "step-soundings-check-1-0-other");
+        settle(&mut rt);
+        let doc = rt.state.mechanic("procedures").unwrap();
+        assert_eq!(doc["procedures"][0]["steps"][0]["target"], "other");
+        click(&mut rt, toggle);
+        settle(&mut rt);
+        let doc = rt.state.mechanic("procedures").unwrap();
+        assert_eq!(doc["resources"][0]["other_write"], false);
+        assert_eq!(doc["procedures"][0]["steps"][0]["target"], "other");
+        click(&mut rt, "step-soundings-check-1-0-self");
+        let doc = rt.state.mechanic("procedures").unwrap();
+        assert!(doc["procedures"][0]["steps"][0].get("target").is_none());
+    }
+
+    #[test]
+    #[ignore]
+    fn shoot_other_editor() {
+        capture_inspector("other", other_editor, |doc| {
+            doc["procedures"][0]["steps"][0]["target"] = serde_json::json!("other")
+        });
+    }
+
+    fn capture_inspector(
+        prefix: &str,
+        editor: fn() -> Runtime<Studio>,
+        invalidate: fn(&mut serde_json::Value),
+    ) {
         use rune::render::cpu_boot::{Scene, Target, attach_text, fill_masks, paint};
         for (w, h, name) in [
             (1280u32, 900u32, "desktop"),
             (1024, 800, "narrow"),
             (1024, 800, "invalid"),
         ] {
-            let mut state = expansion_editor().state;
+            let mut state = editor().state;
             if name == "invalid" {
                 let mut doc = state.mechanic("procedures").unwrap();
-                doc["procedures"][0]["steps"][0]["sides"] = serde_json::json!(6);
+                invalidate(&mut doc);
                 state.set_mechanic("procedures", doc);
             }
             let mut rt = Runtime::new(
@@ -3164,7 +3221,7 @@ mod tests {
                 px.swap(0, 2);
             }
             rune::render::write_png(
-                std::path::Path::new(&format!("/tmp/enedi-expansion-{name}.png")),
+                std::path::Path::new(&format!("/tmp/enedi-{prefix}-{name}.png")),
                 w,
                 h,
                 &pixels,

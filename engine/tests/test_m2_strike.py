@@ -210,6 +210,197 @@ class RustStrike(unittest.TestCase):
             act("ada", "cross", "a3")
             self.assertEqual(state("bo"), (0, 0, False))
 
+    def test_cp02_edited_face_funds_a_later_spend_only_for_its_owner(self):
+        from dmcore.blank_play import change_face_document, open_pool_document
+
+        doc = change_face_document()
+        doc["procedures"].extend([open_pool_document()["procedures"][0],
+                                  strike_document()["procedures"][0]])
+        with core_bridge.python_gameplay_disabled():
+            engine = self._open("smith", doc)
+
+            def play(action, key, **options):
+                engine.roller = FakeRoller(faces=[1])
+                return execute_action(dict(type="kernel_action", actor="ada", action=action,
+                                           command_id=key, **options), engine)
+
+            play("open_pool", "blank")
+            self.assertTrue(_offer(engine, "ada", "strike")["blocked"])
+            play("change_face", "edit")
+            play("change_face", "edit")
+            engine = Engine(self.store.load_campaign("smith"), store=self.store)
+            for actor, expected in (("ada", 2), ("bo", 1)):
+                rows = panel(engine, engine.campaign.entities[actor])["resources"]
+                self.assertEqual(next(r["current"] for r in rows if r["id"] == "brawn"), expected)
+            play("open_pool", "written")
+            self.assertEqual(_pool(engine, "ada"), {"Brawn": 1})
+            self.assertFalse(_offer(engine, "ada", "strike")["blocked"])
+            play("strike", "spend", target="bo")
+            self.assertTrue(_offer(engine, "ada", "strike")["blocked"])
+            self.assertEqual(_wounds(engine, "bo"), 0)
+
+    def test_cp03_reaction_allowance_changes_the_offers_after_reload(self):
+        from dmcore.blank_play import react_document
+
+        for allowance in (1, 2):
+            doc = react_document()
+            doc["pools"]["Brawn"] = allowance
+            with self.subTest(allowance=allowance), core_bridge.python_gameplay_disabled():
+                key = f"allowance-{allowance}"
+                engine = self._open(key, doc)
+                self.assertEqual(bool(_offer(engine, "ada", "react_short")["blocked"]), allowance < 2)
+                engine.roller = FakeRoller(faces=[1])
+                request = dict(type="kernel_action", actor="ada", action="react", command_id="guard")
+                execute_action(request, engine)
+                engine = Engine(self.store.load_campaign(key), store=self.store, roller=FakeRoller())
+                execute_action(request, engine)
+                self.assertEqual(_pool(engine, "ada").get("Brawn", 0), allowance - 1)
+                self.assertEqual(_pool(engine, "bo"), {"Brawn": allowance})
+                self.assertEqual(bool(_offer(engine, "ada", "react")["blocked"]), allowance == 1)
+
+    def test_cp04_lantern_changes_the_scene_and_another_characters_options(self):
+        from dmcore.blank_play import equip_document
+
+        doc = equip_document()
+        doc["zones"].append({"id": "beacon", "initial": []})
+        doc["tracks"] = [{"id": "light", "label": "Light", "initial": 0, "min": 0, "max": 1}]
+        doc["resources"].append({"id": "signal", "label": "Signal", "min": 0, "max": 1,
+                                 "initial": 0, "owner": "personal"})
+        for name, start, end, change in (("light", "hand", "beacon", 1), ("darken", "beacon", "hand", -1)):
+            row = procedures.construct(name, name.title(), [
+                {"op": "move", "card": "lantern", "from": start, "to": end},
+                {"op": "advance", "track": "light", "amount": {"lit": change}},
+            ])
+            row["player_action"] = True
+            doc["procedures"].append(row)
+        read = procedures.construct("read", "Read the signal", [
+            {"op": "adjust", "resource": "signal", "amount": {"lit": 1}},
+        ], available={"calc": "gte", "of": [{"ref": "track.light"}, {"lit": 1}]})
+        read["player_action"] = True
+        doc["procedures"].append(read)
+        with core_bridge.python_gameplay_disabled():
+            engine = self._open("beacon", doc)
+            self.assertTrue(_offer(engine, "ada", "light")["blocked"])
+            self.assertTrue(_offer(engine, "bo", "read")["blocked"])
+            for action in ("equip", "light", "read", "darken"):
+                actor = "bo" if action == "read" else "ada"
+                self.assertFalse(_offer(engine, actor, action)["blocked"])
+                request = dict(type="kernel_action", actor=actor, action=action, command_id=action)
+                execute_action(request, engine)
+                engine = Engine(self.store.load_campaign("beacon"), store=self.store)
+                execute_action(request, engine)
+                lit = action in ("light", "read")
+                self.assertEqual(TableRunner(engine).values[("track", "light")], int(lit))
+                self.assertEqual(bool(_offer(engine, "bo", "read")["blocked"]), not lit)
+            for actor, expected in (("ada", 0), ("bo", 1)):
+                rows = panel(engine, engine.campaign.entities[actor])["resources"]
+                self.assertEqual(next(r["current"] for r in rows if r["id"] == "signal"), expected)
+
+    def test_cp05_action_duration_fires_the_scheduled_event_once(self):
+        for duration in (1, 2):
+            row = procedures.construct("weave", "Weave", [
+                {"op": "advance", "track": "day", "amount": {"lit": duration}},
+            ])
+            row["player_action"] = True
+            doc = procedures.document([row], revision="loom",
+                tracks=[{"id": "day", "label": "Day", "initial": 0, "min": 0, "max": 6}],
+                events=[{"id": "sunset", "for": "narrative", "when": {"track": "day", "at": 2}}])
+            with self.subTest(duration=duration), core_bridge.python_gameplay_disabled():
+                key = f"loom-{duration}"
+                engine = self._open(key, doc)
+                for command_id, count in (("a", 1), ("a", 1), ("b", 2)):
+                    execute_action(dict(type="kernel_action", actor="ada", action="weave",
+                                        command_id=command_id), engine)
+                    engine = Engine(self.store.load_campaign(key), store=self.store)
+                    state = engine.campaign.procedure_state
+                    self.assertEqual(state.get("fired", []), ["sunset"] if duration * count >= 2 else [])
+                    self.assertEqual(TableRunner(engine).values[("track", "day")], duration * count)
+
+    def test_cp06_injury_and_cure_change_only_the_bound_check(self):
+        from tests.test_live_dice import _check
+
+        rows = [_check("climb", "Climb"), _check("listen", "Listen")]
+        for name in ("injure", "cure"):
+            row = procedures.construct(name, name.title(), [
+                {"op": "condition", "target": "self", "id": "sprain", "remove": name == "cure"},
+            ])
+            row["player_action"] = True
+            rows.append(row)
+        doc = procedures.document(rows, revision="ridge", conditions=[
+            {"id": "sprain", "label": "Sprain", "modifiers": [{"target": "climb", "delta": -2}]},
+        ])
+        with core_bridge.python_gameplay_disabled():
+            engine = self._open("ridge", doc)
+            for change in ("injure", "cure"):
+                execute_action(dict(type="kernel_action", actor="ada", action=change,
+                                    command_id=change), engine)
+                engine = Engine(self.store.load_campaign("ridge"), store=self.store)
+                for actor, action in (("ada", "climb"), ("ada", "listen"), ("bo", "climb")):
+                    engine.roller = FakeRoller(faces=[4])
+                    result = execute_action(dict(type="kernel_action", actor=actor, action=action,
+                                                command_id=f"{change}-{actor}-{action}"), engine)
+                    self.assertEqual(result["hit"], change == "cure" or actor == "bo" or action == "listen")
+
+    def test_typed_other_seat_roundtrip(self):
+        row = procedures.construct("share", "Share", [
+            {"op": "call", "procedure": "give", "inputs": {}},
+        ])
+        helper = procedures.construct("give", "Give", [
+            {"op": "adjust", "resource": "grain", "target": "other", "amount": {"lit": 2}},
+        ])
+        row["player_action"] = True
+        helper["player_action"] = False
+        doc = procedures.document([row, helper], revision="field", resources=[
+            {"id": "grain", "label": "Grain", "min": 0, "max": 5, "initial": 1,
+             "owner": "personal", "other_write": True, "sheet": {"field": "stock"}},
+        ])
+        source = dict(id="farm", name="Farm", family="blank", sheet="written", procedures=doc)
+        with core_bridge.python_gameplay_disabled():
+            draft = core_bridge.import_checks(source)["draft"]
+            plan = core_bridge.host_plan(draft)["plan"]
+            account = "actor.resource.grain"
+            target = dict(id="bo", kind="pc", location="hall", alive=True, hidden=False)
+            view = dict(actor="actor", kind="pc", location="hall", present=True,
+                        alive=True, ended=False, seats=[target])
+            play = dict(kind="play", seat="actor.seat.player", action="actor.action.share", target="bo")
+            case = dict(seed=7, target_view=view, commands=[play, play],
+                        sheet_values={"bo": {"field": {"stock": 2}}})
+            results = core_bridge.rehearse_authoring(draft, case)["receipts"]
+            self.assertEqual([r["state"]["other_balances"]["bo"][account] for r in results], [4, 5])
+            self.assertEqual(results[-1]["state"]["balances"][account], 1)
+            for change in ({"hidden": True}, {"alive": False}, {"location": "sea"}, {"id": "actor"}):
+                denied = dict(case, target_view=dict(view, seats=[dict(target, **change)]))
+                refusal = core_bridge.rehearse_authoring(draft, denied)["receipts"][0]
+                self.assertFalse(refusal["accepted"])
+                self.assertNotIn("other_balances", refusal["state"])
+                self.assertEqual(refusal["trace"], [])
+            helper_rule = next(r for r in draft["rules"]["procedures"] if r["id"] == "give")
+            recursive = copy.deepcopy(draft)
+            nested = next(r for r in recursive["rules"]["procedures"] if r["id"] == "give")
+            nested["steps"] = [{"op": "effect", "effect": {"op": "call", "procedure": "actor.procedure.give"}}]
+            self.assertFalse(core_bridge.host_plan(recursive)["ok"])
+            helper_rule["automation_level"] = "manual"
+            self.assertFalse(core_bridge.host_plan(draft)["ok"])
+            helper_rule["automation_level"] = "automated"
+            draft["rules"]["resources"][0]["other_write"] = False
+            self.assertFalse(core_bridge.host_plan(draft)["ok"])
+            engine = self._open("farm", plan)
+            private = engine.campaign.entities["bo"].data
+            private.update(hidden=True, fields={"stock": "private malformed value"})
+            self.assertFalse(_offer(engine, "ada", "share")["targets"])
+            with self.assertRaisesRegex(EngineError, "No available target"):
+                execute_action(dict(type="kernel_action", actor="ada", action="share",
+                                    target="bo", command_id="hidden-helper"), engine)
+            engine.campaign.entities["bo"].data.update(hidden=False, fields={"stock": 2})
+            self.assertEqual([t["id"] for t in _offer(engine, "ada", "share")["targets"]], ["bo"])
+            for command_id in ("first", "first", "second"):
+                execute_action(dict(type="kernel_action", actor="ada", action="share",
+                                    target="bo", command_id=command_id), engine)
+                engine = Engine(self.store.load_campaign("farm"), store=self.store, roller=FakeRoller())
+                for actor, expected in (("ada", 1), ("bo", 4 if command_id == "first" else 5)):
+                    rows = panel(engine, engine.campaign.entities[actor])["resources"]
+                    self.assertEqual(next(r["current"] for r in rows if r["id"] == "actor.grain"), expected)
+
     def test_other_seat_adjustment_needs_permission_and_a_current_target(self):
         for paused in (False, True):
             with self.subTest(paused=paused), core_bridge.python_gameplay_disabled():

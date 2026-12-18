@@ -182,7 +182,11 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                 cost_of(row),
                 &blocked(view, &actor, row)?,
             );
-            if procedure_names_another(row) {
+            let target = target_use(view, row);
+            if target.another {
+                if view.get("include_sheet_request") == Some(&Value::Bool(true)) && target.sheet {
+                    action["target_sheet"] = json!(true);
+                }
                 action["target"] = json!("other");
                 action["targets"] = json!(other_seats(view));
             }
@@ -199,23 +203,51 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
     Ok(actions)
 }
 
-fn mentions_aim(value: &Value) -> bool {
-    match value {
-        Value::Object(map) => {
-            if map.contains_key("lit") {
-                return false;
+#[derive(Default)]
+pub(crate) struct TargetUse {
+    pub another: bool,
+    sheet: bool,
+}
+
+/// Walk the same call graph for the offer, sheet request and submission.
+/// A literal object is data even if it contains a step-shaped value.
+pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
+    let mut usage = TargetUse::default();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pending = vec![&row["steps"]];
+    while let Some(node) = pending.pop() {
+        match node {
+            Value::Object(map) if !map.contains_key("lit") => {
+                let op = map.get("op").and_then(Value::as_str);
+                if op == Some("strike") {
+                    usage.another = true;
+                }
+                if (op == Some("adjust") && node["target"] == "other")
+                    || node["ref"]
+                        .as_str()
+                        .is_some_and(|r| r.starts_with("aim.resource."))
+                {
+                    usage.another = true;
+                    usage.sheet = true;
+                    break;
+                }
+                if op == Some("call") {
+                    if let Some(id) = node["procedure"].as_str().filter(|id| seen.insert(*id)) {
+                        if let Some(helper) = doc["procedures"]
+                            .as_array()
+                            .and_then(|rows| rows.iter().find(|r| r["id"] == id))
+                        {
+                            pending.push(&helper["steps"]);
+                        }
+                    }
+                }
+                pending.extend(map.values());
             }
-            map.get("ref")
-                .and_then(Value::as_str)
-                .is_some_and(|refer| refer.starts_with("aim.resource."))
-                || (map.get("op").and_then(Value::as_str) == Some("adjust")
-                    && map.get("target").and_then(Value::as_str) == Some("other"))
-                || map.get("op").and_then(Value::as_str) == Some("strike")
-                || map.values().any(mentions_aim)
+            Value::Array(rows) => pending.extend(rows),
+            _ => {}
         }
-        Value::Array(items) => items.iter().any(mentions_aim),
-        _ => false,
     }
+    usage
 }
 
 // Only the host supplies this scene snapshot. Never trust a client target list.
@@ -242,13 +274,6 @@ pub(crate) fn other_seats(view: &Value) -> Vec<Value> {
         })
         .map(|seat| json!({"id": seat["id"], "name": seat["name"], "kind": "pc"}))
         .collect()
-}
-
-pub(crate) fn procedure_names_another(row: &Value) -> bool {
-    let Some(steps) = row.get("steps") else {
-        return false;
-    };
-    mentions_aim(steps)
 }
 
 pub(crate) fn permits_other_write(resource: &Value) -> bool {
@@ -304,7 +329,7 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
         return Ok("Actor unavailable".into());
     }
-    if procedure_names_another(row) && other_seats(view).is_empty() {
+    if target_use(view, row).another && other_seats(view).is_empty() {
         return Ok("No available target".into());
     }
     if let Some(available) = row.get("available").filter(|node| !node.is_null()) {
