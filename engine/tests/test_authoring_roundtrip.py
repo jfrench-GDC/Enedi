@@ -139,6 +139,13 @@ def balance(session, resource, owner="shared"):
 
 
 class AuthoringRoundTrip(unittest.TestCase):
+    def open_archive(self, path):
+        # unittest runs cleanups in reverse order. Release SQLite before the
+        # temporary directory is removed, including on an assertion failure.
+        archive = Archive(path)
+        self.addCleanup(archive.conn.close)
+        return archive
+
     def test_the_document_ruleset_and_host_plan_keep_one_play(self):
         """P1A-09. Identities survive the round trip, and search spends the same light."""
         installed_core()
@@ -160,7 +167,7 @@ class AuthoringRoundTrip(unittest.TestCase):
         self.assertEqual(resource["owner"], "personal")
         self.assertEqual(saved, opened)
 
-        archive = Archive(str(Path(directory.name) / "campaign.sqlite"))
+        archive = self.open_archive(str(Path(directory.name) / "campaign.sqlite"))
         host, _published, result, session = play_search(
             lowered["plan"], archive, "lamp", "search-1",
         )
@@ -206,7 +213,7 @@ class AuthoringRoundTrip(unittest.TestCase):
         lowered = core_bridge.host_plan(opened)
         self.assertTrue(lowered["ok"], lowered.get("diagnostics"))
         archive_path = str(Path(directory.name) / "campaign.sqlite")
-        archive = Archive(archive_path)
+        archive = self.open_archive(archive_path)
         host, published, result, session = play_search(
             lowered["plan"], archive, "lamp", "search-1",
         )
@@ -221,7 +228,7 @@ class AuthoringRoundTrip(unittest.TestCase):
         again = core_bridge.host_plan(reopened)
         self.assertTrue(again["ok"], again.get("diagnostics"))
         assert_stable(reopened, again["ruleset"], again["plan"])
-        fresh = Archive(str(Path(directory.name) / "fresh.sqlite"))
+        fresh = self.open_archive(str(Path(directory.name) / "fresh.sqlite"))
         _host, _published, replayed, fresh_session = play_search(
             again["plan"], fresh, "lamp", "search-again",
         )
@@ -229,7 +236,7 @@ class AuthoringRoundTrip(unittest.TestCase):
         self.assertEqual(balance(fresh_session, "actor.light", owner="ada"), spent)
         self.assertEqual(balance(fresh_session, "ada.nerve"), 2)
 
-        restored = Archive(archive_path)
+        restored = self.open_archive(archive_path)
         installed = json.loads(
             restored.conn.execute(
                 "SELECT document FROM procedure_plans WHERE digest = ?", (digest,),
