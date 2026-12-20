@@ -1,5 +1,6 @@
 {
   "id": "relay-compact",
+  "check_program": "absorb",
   "name": "Relay Compact",
   "family": "quorum",
   "sheet": "quorum",

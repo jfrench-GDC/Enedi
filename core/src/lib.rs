@@ -1,9 +1,11 @@
 //! In-process authoring compiler. Rehearsal walks an authoring case and the
 //! executor walks a campaign procedure. A check's margin is [`resolution`].
 mod catalogues;
+pub mod checks;
 mod compiler;
 pub mod document;
 pub mod executor;
+pub mod kernel;
 pub mod migration;
 pub mod model;
 pub mod offers;
@@ -175,6 +177,14 @@ mod python {
         executor::complete_command(body, command).map_err(PyValueError::new_err)
     }
     #[pyfunction]
+    fn resolve_kernel(request: &str) -> PyResult<String> {
+        kernel::resolve(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn resolve_check(request: &str) -> PyResult<String> {
+        checks::evaluate(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
     fn seat_offers(view: &str) -> PyResult<String> {
         crate::offers::offers(view).map_err(PyValueError::new_err)
     }
@@ -228,6 +238,8 @@ mod python {
         m.add_function(wrap_pyfunction!(evaluate, m)?)?;
         m.add_function(wrap_pyfunction!(replay_logged, m)?)?;
         m.add_function(wrap_pyfunction!(complete_command, m)?)?;
+        m.add_function(wrap_pyfunction!(resolve_kernel, m)?)?;
+        m.add_function(wrap_pyfunction!(resolve_check, m)?)?;
         m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
         m.add_function(wrap_pyfunction!(compare_state, m)?)?;
         m.add_function(wrap_pyfunction!(fingerprint, m)?)?;

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from dmcore import engines
@@ -140,11 +141,13 @@ class TestStorytellerDispatch(unittest.TestCase):
         self.assertEqual(out.total, 1)
 
     def test_system_check_cod_again_via_tuned_rules(self):
-        eng = self._eng(party={
-            "id": "pc", "name": "Alex",
-            "skills": {"Athletics": 2}, "hp": 7, "max_hp": 7,
-        }, roller=[10, 8, 9])  # first die explodes, then 8; second die 9
-        eng._rules = lambda: {"difficulty": 8, "again": 10}
+        overlay = {"rules": {"difficulty": 8, "again": 10}}
+        with patch("dmcore.systems._read_overlay", return_value=overlay):
+            eng = self._eng(party={
+                "id": "pc", "name": "Alex",
+                "skills": {"Athletics": 2}, "hp": 7, "max_hp": 7,
+            }, roller=[10, 8, 9])  # first die explodes, then 8; second die 9
+        # The campaign must retain those settings after the overlay is gone.
         out = eng.system_check("pc", "Athletics")
         self.assertEqual(out.detail["again"], 10)
         self.assertEqual(len(out.detail["dice"]), 3)

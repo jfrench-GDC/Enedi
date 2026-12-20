@@ -1,0 +1,36 @@
+{
+  "defaults": {},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["kind", ["lower", "$input.difficulty"]],
+      ["up", ["gt", "$input.bonus", 0]],
+      ["down", ["gt", "$input.penalty", 0]],
+      ["focus", ["or", "$input.focus", ["eq", "$kind", "focus"]]],
+      ["target", ["if", "$focus", 4, 5]]
+    ],
+    "draws": [
+      {"count": ["if", "$down", 1, ["if", "$up", 3, 2]], "sides": 6}
+    ],
+    "resolve": [
+      ["hits", ["keep_at_least", "$faces", "$target"]],
+      ["n", ["length", "$hits"]],
+      ["success", ["gt", "$n", 0]],
+      ["action", ["if", ["in", "$kind", "evade", "focus"], "$kind", ["if", "$down", "disadvantage", ["if", "$up", "advantage", "test"]]]]
+    ],
+    "report": {
+      "success": "$success",
+      "natural": ["highest", "$faces"],
+      "total": "$n",
+      "modifier": 0,
+      "difficulty": "$target",
+      "margin": "$n",
+      "dice": "$faces",
+      "level": ["if", "$success", "success", "fail"],
+      "detail": ["merge", {"dice": "$faces", "hits": "$hits", "focus": "$focus", "kind": "$action"}, ["if", ["eq", "$action", "advantage"], {"advantage": true}, ["if", ["eq", "$action", "disadvantage"], {"disadvantage": true}, {}]]]
+    }
+  }
+}

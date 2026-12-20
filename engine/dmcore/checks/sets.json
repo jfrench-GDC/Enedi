@@ -1,0 +1,38 @@
+{
+  "defaults": {"pool_cap": 10, "difficulty_default": 0},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["skill", ["require", ["rating", "$input.ability"]]],
+      ["count", ["min", "$rule.pool_cap", ["max", 0, ["sub", ["int", ["or_else", "$input.pool", "$skill"]], ["max", 0, "$input.penalty"]]]]],
+      ["target", ["max", 0, ["int", ["or_else", "$input.difficulty", ["or_else", "$input.dc", "$rule.difficulty_default"]]]]],
+      ["attack", ["in", ["lower", "$input.purpose"], "attack", "strike", "hit", "fight"]]
+    ],
+    "draws": [
+      {"count": "$count", "sides": 10}
+    ],
+    "resolve": [
+      ["sets", ["groups", "$faces", 2, 1]],
+      ["valid", ["groups", "$faces", 2, "$target"]],
+      ["hit", ["gt", ["length", "$valid"], 0]],
+      ["best", ["if", "$hit", ["at", "$valid", 0], ["list", 0, 0]]],
+      ["face", ["at", "$best", 1]],
+      ["total", ["at", "$best", 0]],
+      ["margin", ["sub", "$face", "$target"]]
+    ],
+    "report": {
+      "success": "$hit",
+      "natural": "$face",
+      "total": "$total",
+      "modifier": 0,
+      "difficulty": "$target",
+      "margin": "$margin",
+      "dice": "$faces",
+      "level": ["if", "$attack", ["if", "$hit", "hit", "miss"], ["if", "$hit", "set", "fail"]],
+      "detail": ["merge", {"dice": "$faces", "width": "$total", "height": "$face", "sets": "$sets"}, ["if", "$hit", {"location": ["at", ["list", "Left leg", "Right leg", "Left arm", "Left arm", "Right arm", "Right arm", "Torso", "Torso", "Torso", "Head"], ["sub", "$face", 1]], "damage": "$total"}, {}]]
+    }
+  }
+}

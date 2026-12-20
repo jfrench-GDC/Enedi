@@ -1,5 +1,6 @@
 {
   "id": "world-of-darkness",
+  "check_program": "cancellation",
   "name": "World of Darkness",
   "family": "storyteller",
   "sheet": "storyteller",

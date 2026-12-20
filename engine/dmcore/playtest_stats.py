@@ -928,7 +928,8 @@ def open_replay(store: StateStore, campaign, *, persist: bool = False) -> Engine
     if not pin:
         raise ValueError("Pinned scenario version is missing")
     scenario = Scenario.from_dict(pin["document"])
-    pinned_runtime = deepcopy(campaign.runtime) if isinstance(campaign.runtime, dict) else None
+    # Historical tables without a snapshot must not pick up a newly published check.
+    pinned_runtime = deepcopy(campaign.runtime) if isinstance(campaign.runtime, dict) else {"kind": "legacy"}
     rebuilt = scenario.build_campaign(
         new_id("replay"), seed=campaign.seed, pinned_runtime=pinned_runtime,
     )

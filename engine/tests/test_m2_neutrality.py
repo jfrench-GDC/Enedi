@@ -26,6 +26,8 @@ class MechanicalNeutrality(unittest.TestCase):
             "book_only": "deathtodice ui-smoke-rites",
             "procedures": "ash-ledger",
         }
+        from tests.test_m2_check_programs import MODES
+
         expected = {name: route for route, ids in routes.items() for name in ids.split()}
         shipped = Path(__file__).resolve().parents[1] / "rulesets"
         with patch.object(systems, "OVERLAY_DIR", shipped):
@@ -53,6 +55,16 @@ class MechanicalNeutrality(unittest.TestCase):
                     saved = store.load_campaign(campaign.id)
                     self.assertEqual(saved.ruleset, name)
                     self.assertEqual(saved.runtime, campaign.runtime)
+                    if name == "lantern-struggle":
+                        self.assertEqual(saved.runtime["executor"], core_bridge.RUST)
+                    if name in MODES:
+                        pin = saved.runtime.get("check", saved.runtime)
+                        self.assertEqual(pin["kind"], "checks")
+                        self.assertEqual(pin["executor"], core_bridge.RUST)
+                        self.assertEqual(pin["spec"]["ruleset"], name)
+                        if route != "declarative":
+                            self.assertIsNone(saved.runtime_spec())
+                            continue
                     if route in {"authored", "builtin"}:
                         self.assertIsNone(saved.runtime)
                         self.assertFalse(saved.procedure_state)

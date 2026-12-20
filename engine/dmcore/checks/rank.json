@@ -1,0 +1,43 @@
+{
+  "defaults": {},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["kind", ["lower", "$input.difficulty"]],
+      ["a", ["or_else", ["rating", "$input.ability"], 0]],
+      ["b", ["int", ["or_else", "$input.target_rank", ["or_else", "$input.dc", 0]]]],
+      ["end", ["in", "$kind", "endurance", "duration", "long"]],
+      ["stuff", ["in", "$kind", "stuff"]],
+      ["changed", ["and", ["not", ["or", "$end", "$stuff"]], ["or", "$input.footing_changed", ["in", "$kind", "footing"]]]],
+      ["word", ["lower", "$input.purpose"]],
+      ["tactic", ["if", ["in", "$word", "help", "cheat", "leave"], "$word", "attribute"]],
+      ["leave", ["and", "$changed", ["eq", "$tactic", "leave"]]],
+      ["attr", ["if", "$end", "Endurance", ["if", ["in", "$input.ability", "Psyche", "Strength", "Endurance", "Warfare"], "$input.ability", "Warfare"]]]
+    ],
+    "draws": [
+      {"count": 0, "sides": 2}
+    ],
+    "resolve": [
+      ["tie", ["or", ["eq", "$a", "$b"], ["and", ["gte", 0, "$a"], ["gte", 0, "$b"]]]],
+      ["wins", ["and", ["gt", "$a", 0], ["or", ["gte", 0, "$b"], ["gt", "$b", "$a"]]]],
+      ["winner", ["if", "$leave", "none", ["if", "$tie", "tie", ["if", "$wins", "a", "b"]]]],
+      ["lean", ["if", ["gt", "$a", 0], "good", ["if", ["gt", 0, "$a"], "bad", "neutral"]]],
+      ["duration", ["if", "$tie", "matched", ["if", "$wins", "lasts", "falters"]]],
+      ["summary", {"attribute": "$attr", "a_rank": "$a", "b_rank": "$b", "winner": "$winner", "footing_changed": "$changed"}]
+    ],
+    "report": {
+      "success": ["not", ["eq", ["if", "$stuff", "none", "$winner"], "b"]],
+      "natural": "$a",
+      "total": "$a",
+      "modifier": ["if", "$stuff", 0, "$b"],
+      "difficulty": ["if", "$stuff", "stuff", "$attr"],
+      "margin": ["if", "$stuff", "$a", ["if", "$leave", 0, ["sub", ["if", ["eq", "$b", 0], 99, "$b"], ["if", ["eq", "$a", 0], 99, "$a"]]]],
+      "dice": "$faces",
+      "level": ["if", "$stuff", "$lean", ["if", "$end", "$duration", ["if", "$leave", "leave", ["if", "$changed", "footing", ["if", "$tie", "tie", ["if", "$wins", "outrank", "outranked"]]]]]],
+      "detail": ["if", "$stuff", {"stuff": "$a", "lean": "$lean", "note": ["if", ["gt", "$a", 0], "Good stuff: lean luck and coincidence toward this character.", ["if", ["gt", 0, "$a"], "Bad stuff: lean luck and coincidence against this character.", "No stuff: no luck lean either way."]]}, ["merge", "$summary", ["if", "$end", {"duration": "$duration"}, ["if", "$changed", {"tactic": "$tactic"}, {}]]]]
+    }
+  }
+}

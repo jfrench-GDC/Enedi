@@ -1,0 +1,48 @@
+{
+  "defaults": {"default_difficulty": 4},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["kind", ["lower", "$input.difficulty"]],
+      ["rating", ["require", ["rating", "$input.ability"]]],
+      ["trained", ["gt", "$rating", 0]],
+      ["clue", ["in", "$kind", "clue", "investigate", "look"]],
+      ["damage", ["in", "$kind", "damage"]],
+      ["contest", ["in", "$kind", "contest"]],
+      ["paid", ["max", 0, "$input.spend"]],
+      ["dc", ["if", ["or", "$clue", "$damage"], 0, ["min", 8, ["max", 2, ["int", ["or_else", "$input.dc", "$rule.default_difficulty"]]]]]],
+      ["target", ["if", "$clue", "clue", ["if", "$damage", "damage", "$dc"]]],
+      ["mod", ["if", "$clue", ["if", "$trained", "$paid", 0], ["if", "$damage", ["sub", "$input.bonus", "$input.penalty"], ["if", "$contest", "$dc", "$paid"]]]]
+    ],
+    "draws": [
+      {"count": ["if", "$clue", 0, ["if", "$contest", 2, 1]], "sides": 6}
+    ],
+    "resolve": [
+      ["face", ["if", "$clue", ["max", 0, "$rating"], ["at", "$faces", 0]]],
+      ["total", ["add", "$face", ["if", "$contest", "$paid", "$mod"]]],
+      ["a", ["gte", "$total", "$dc"]],
+      ["other", ["if", "$contest", ["at", "$faces", 1], 0]],
+      ["bid", ["if", "$contest", ["max", 0, ["int", ["or_else", "$input.pool", 0]]], 0]],
+      ["other_total", ["add", "$other", "$bid"]],
+      ["b", ["gte", "$other_total", "$dc"]],
+      ["winner", ["if", "$a", ["if", "$b", "continue", "a"], "b"]],
+      ["first", {"side": "a", "round": 1, "success": "$a", "natural": "$face", "total": "$total", "modifier": "$paid", "difficulty": "$dc", "level": ["if", "$a", "success", "fail"], "margin": ["sub", "$total", "$dc"], "dc": "$dc", "spend": "$paid"}],
+      ["second", {"side": "b", "round": 1, "success": "$b", "natural": "$other", "total": "$other_total", "modifier": "$bid", "difficulty": "$dc", "level": ["if", "$b", "success", "fail"], "margin": ["sub", "$other_total", "$dc"], "dc": "$dc", "spend": "$bid"}],
+      ["margin", ["if", "$clue", ["if", "$trained", "$paid", -1], ["if", "$damage", "$total", ["if", "$contest", ["if", "$a", ["if", "$b", 0, 1], -1], ["sub", "$total", "$dc"]]]]]
+    ],
+    "report": {
+      "success": ["if", "$clue", "$trained", ["if", "$damage", true, ["if", "$contest", ["eq", "$winner", "a"], "$a"]]],
+      "natural": "$face",
+      "total": "$total",
+      "modifier": "$mod",
+      "difficulty": "$target",
+      "margin": "$margin",
+      "dice": "$faces",
+      "level": ["if", "$clue", ["if", "$trained", ["if", ["gt", "$paid", 0], "extra", "core"], "untrained"], ["if", "$damage", "hit", ["if", "$contest", "$winner", ["if", "$a", "success", "fail"]]]],
+      "detail": ["if", "$clue", {"rating": "$rating", "spend": "$paid", "extra": ["and", "$trained", ["gt", "$paid", 0]]}, ["if", "$damage", {"damage": "$total"}, ["if", "$contest", {"exchanges": ["if", "$a", ["list", "$first", "$second"], ["list", "$first"]], "winner": "$winner", "loser": ["if", "$a", ["if", "$b", null, "b"], "a"], "difficulty": "$dc"}, {"spend": "$paid"}]]]
+    }
+  }
+}

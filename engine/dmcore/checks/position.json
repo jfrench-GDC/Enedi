@@ -1,0 +1,46 @@
+{
+  "defaults": {},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["kind", ["lower", "$input.difficulty"]],
+      ["group", ["get", {"insight": ["list", "Hunt", "Study", "Survey", "Tinker"], "prowess": ["list", "Finesse", "Prowl", "Skirmish", "Wreck"], "resolve": ["list", "Attune", "Command", "Consort", "Sway"]}, ["lower", ["trim", "$input.ability"]]]],
+      ["skill", ["if", ["eq", "$group", null], ["require", ["rating", "$input.ability"]], ["count_fields", "actions", "$group", 1]]],
+      ["resist", ["in", "$kind", "resist", "resistance"]],
+      ["fortune", ["in", "$kind", "fortune"]],
+      ["extra", ["if", ["or", "$fortune", "$resist"], 0, ["max", 0, "$input.bonus"]]],
+      ["mod", ["max", 0, ["if", "$fortune", ["int", ["or_else", "$input.pool", "$skill"]], "$skill"]]],
+      ["size", ["add", "$mod", "$extra"]],
+      ["zero", ["eq", "$size", 0]],
+      ["pos", ["lower", "$input.position"]],
+      ["effect", ["lower", "$input.effect"]],
+      ["position", ["if", ["and", ["not", "$fortune"], ["in", "$pos", "controlled", "desperate"]], "$pos", "risky"]],
+      ["impact", ["if", ["and", ["not", "$fortune"], ["in", "$effect", "limited", "great"]], "$effect", "standard"]],
+      ["target", ["if", "$resist", "resist", ["if", "$fortune", "fortune", "$position"]]]
+    ],
+    "draws": [
+      {"count": ["if", "$zero", 2, "$size"], "sides": 6}
+    ],
+    "resolve": [
+      ["face", ["if", "$zero", ["lowest", "$faces"], ["highest", "$faces"]]],
+      ["crit", ["and", ["not", "$zero"], ["gte", ["frequency", "$faces", 6], 2]]],
+      ["stress", ["if", "$crit", 0, ["sub", 6, "$face"]]],
+      ["margin", ["if", "$resist", ["if", "$crit", 1, ["sub", 0, "$stress"]], ["sub", "$face", 3]]],
+      ["ticks", ["add", ["get", {"limited": 1, "standard": 2, "great": 3}, "$impact"], ["if", "$crit", 1, 0]]]
+    ],
+    "report": {
+      "success": ["or", "$resist", ["gte", "$face", 4]],
+      "natural": "$face",
+      "total": "$face",
+      "modifier": "$mod",
+      "difficulty": "$target",
+      "margin": "$margin",
+      "dice": "$faces",
+      "level": ["if", "$crit", "critical", ["if", "$resist", "resist", ["if", ["eq", "$face", 6], "success", ["if", ["gte", "$face", 4], "partial", "failure"]]]],
+      "detail": ["if", "$resist", {"dice": "$faces", "rating": "$mod", "stress": "$stress", "clear": ["if", "$crit", 1, 0], "critical": "$crit"}, ["merge", {"dice": "$faces", "rating": "$mod", "extra_dice": "$extra", "position": "$position", "effect": "$impact", "zero_dice": "$zero", "clock_ticks": "$ticks", "xp": ["if", ["eq", "$position", "desperate"], 1, 0]}, ["if", "$fortune", {"fortune": true}, {}]]]
+    }
+  }
+}

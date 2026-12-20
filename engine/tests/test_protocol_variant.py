@@ -26,7 +26,8 @@ def test_variant_is_config_only_same_native_module():
 
     base_engine = Engine(baseline.build_campaign("q-min"))
     var_engine = Engine(variant.build_campaign("relay"))
-    assert base_engine.campaign.runtime is None
+    assert base_engine.campaign.runtime["kind"] == "checks"
+    assert baseline.build_campaign("legacy", pinned_runtime={"kind": "legacy"}).runtime is None
     assert var_engine.runtime_host == kernels.PROTOCOL_HOST
     assert var_engine.kernel_spec is None
 
@@ -62,7 +63,8 @@ def test_baseline_quorum_minimal_and_signal_accord_still_pass():
 
     signal = load_scenario(str(SIGNAL))
     engine = Engine(signal.build_campaign("signal-parity"))
-    assert engine.campaign.runtime is None
+    assert engine.campaign.runtime["kind"] == "checks"
+    assert signal.build_campaign("legacy", pinned_runtime={"kind": "legacy"}).runtime is None
     before = engine.campaign.entities["composer"].data["attention"]
     engine.quorum_move("composer", "propose", text="Keep the carrier", cites="seed-carrier")
     assert engine.campaign.entities["composer"].data["attention"] == before

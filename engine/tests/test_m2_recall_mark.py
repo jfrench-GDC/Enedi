@@ -301,6 +301,26 @@ class RustRecallMark(unittest.TestCase):
         self.assertNotIn("dock-barrel", _pages(engine, "ada"))
         self.assertEqual(systems.resolve_runtime("dicebound"), {"kind": "builtin"})
 
+    def test_cp07_one_grant_survives_reload_without_opening_the_other_journal(self):
+        request = {"type": "kernel_action", "actor": "ada", "action": "recall_mark",
+                   "command_id": "private-grant"}
+        with core_bridge.python_gameplay_disabled():
+            engine = self._open(insight=1, sigil=1, campaign="private-grant")
+            execute_action(request, engine)
+            restored = Engine(self.store.load_campaign(engine.campaign.id), store=self.store)
+            self.assertTrue(execute_action(request, restored)["duplicate"])
+            self.assertTrue(_knows(restored, "ada"))
+            self.assertFalse(_knows(restored, "bo"))
+            self.assertEqual(_pages(restored, "ada"), ["dock-barrel"])
+            self.assertNotIn("dock-barrel", _pages(restored, "bo"))
+            self.assertNotIn(MARK, str(restored.journal_for("bo")))
+            self.assertEqual(_current(restored, "ada", "insight"), 0)
+            self.assertEqual(_current(restored, "bo", "insight"), 1)
+            self.assertTrue(_offer(restored, "ada")["blocked"])
+            self.assertFalse(_offer(restored, "bo")["blocked"])
+            replay = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replay["ok"], replay.get("divergences"))
+
     def test_a_new_campaign_grants_the_fact_to_one_seat_and_a_second_recall_spends_nothing(self):
         engine = self._open(insight=1, sigil=1, campaign="recall-rust")
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):

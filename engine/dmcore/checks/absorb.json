@@ -1,0 +1,34 @@
+{
+  "defaults": {"bonuses": {"scout": 2}, "default_opacity": 4},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["skill", ["if", "$input.standalone", ["require", ["rating", "$input.ability"]], null]],
+      ["role", ["lower", ["trim", ["field", "role"]]]],
+      ["mod", ["add", ["or_else", ["get", "$rule.bonuses", "$role"], 0], "$input.spend"]],
+      ["target", ["max", 1, ["int", ["or_else", "$input.dc", ["if", ["in", "$input.opacity", null, 0, ""], "$rule.default_opacity", "$input.opacity"]]]]]
+    ],
+    "draws": [
+      {"count": 1, "sides": 6}
+    ],
+    "resolve": [
+      ["face", ["at", "$faces", 0]],
+      ["total", ["add", "$face", "$mod"]],
+      ["margin", ["sub", "$total", "$target"]]
+    ],
+    "report": {
+      "success": ["gte", "$margin", 0],
+      "natural": "$face",
+      "total": "$total",
+      "modifier": "$mod",
+      "difficulty": "$target",
+      "margin": "$margin",
+      "dice": "$faces",
+      "level": ["if", ["gte", "$margin", 3], "style", ["if", ["gte", "$margin", 0], "success", "fail"]],
+      "detail": {"die": "$face", "opacity": "$target", "bonus": "$mod", "move": "retrieve"}
+    }
+  }
+}

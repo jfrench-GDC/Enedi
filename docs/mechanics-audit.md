@@ -1,6 +1,6 @@
 # M2.0 mechanics audit
 
-18 December 2026. Integration of main b190b54 and the local M2 work at 698aeb3. [Design contract](tdd-v1.3-m2-neutrality.md) · [Migration gates](plan.md) · [Ownership and rollback](ownership.md) · [File inventory](mechanics-inventory.tsv)
+20 December 2026. Check and card migration against main 306f4f4. [Design contract](tdd-v1.3-m2-neutrality.md) · [Migration gates](plan.md) · [Ownership and rollback](ownership.md) · [File inventory](mechanics-inventory.tsv)
 
 ## Scope and method
 
@@ -14,15 +14,15 @@ diff -u docs/mechanics-inventory.tsv /tmp/mechanics-inventory.tsv
 
 | Scope | Scanned | With candidates |
 |---|---:|---:|
-| Rust core | 17 | 12 |
+| Rust core | 19 | 14 |
 | Engine and host | 105 | 95 |
 | Native Studio | 80 | 62 |
 | Browser | 36 | 28 |
 | Site, design, platform and other files | 42 | 27 |
-| Data and configuration | 99 | 49 |
+| Data and configuration | 116 | 66 |
 | Tools and workflows | 33 | 11 |
-| Tests and fixtures | 216 | 191 |
-| Total | 628 | 475 |
+| Tests and fixtures | 217 | 192 |
+| Total | 648 | 495 |
 
 Columns count lines containing game vocabulary, possible dispatch, state lookups and policy terms. A line can belong to several columns. The final column samples the first six matching lines. The scan includes comments and embedded tests. A hit is a prompt for review. It cannot detect every numeric constant, indirect lookup, generated branch or implicit default. The findings below come from tracing selected high-risk consumers. The inventory does not certify every line reviewed.
 
@@ -46,15 +46,17 @@ Paths are relative to the repository. P0 blocks claiming a neutral or safe live 
 
 ## Route register
 
-The installed host test in engine/tests/test_m2_neutrality.py runs in both the Rules and Engine gates. It compares the discovered profile set and statuses with the reviewed set. A new file, unexpected route or missing entry fails. It checks the runtime resolver and constructs and reloads all 25 playable campaigns. Both book-only entries must refuse resolution and campaign creation. The 22 builtin and authored campaigns have no runtime snapshot. The two declarative campaigns must retain their kernel specifications. Only procedure campaigns count towards the Rust pin check. It does not exercise a six-outcome matrix for every entry.
+The installed host test in engine/tests/test_m2_neutrality.py runs in both the Rules and Engine gates. It compares the discovered profile set and statuses with the reviewed set. A new file, unexpected route or missing entry fails. It checks the runtime resolver and constructs and reloads all 25 playable campaigns. Both book-only entries must refuse resolution and campaign creation. New campaigns pin the versioned programs in engine/dmcore/checks through an explicit check_program reference. Relay Compact embeds its check in a declarative snapshot. Lantern Struggle pins the pool executor. Older snapshots retain their original route.
+
+The 23 check profiles compare fixed faces, results, remaining draws and history against historical tables. Each profile has seeded success and miss cases, refusal, interruption before dice, retry, reload, replay and missing executor checks. A deterministic rank comparison varies the opposing rank. The protocol retrieve move also consumes the pinned roll in both Quorum and Relay. A draw request is not a persisted player interruption. Lantern tests compare eight action and face combinations including two card commitments. Seeded strikes also exercise success, miss, interrupted payment, retry, replay, reload and refusal when the executor is missing. Host eligibility, protocol costs and effects, custom formulae, combat and other downstream consumers still need migration. These direct endpoints are outside the shared procedure command path. Studio does not yet author the expression programs.
 
 | Observed route | Profiles | Sign-off status |
 |---|---|---|
 | procedures | ash-ledger | Revision 2 exposes the existing check. Seeded success and miss, forbidden target, serialised roll continuation, retry, reload, two projections, replay and missing-core refusal pass. No persisted player interrupt or private effect in this check. |
 | book_only | deathtodice, ui-smoke-rites | No executable procedure in the shipped document. Keep non-runnable. |
-| authored | vampire-masquerade, world-of-darkness, year-zero | Legacy evaluator remains. |
-| declarative | lantern-struggle, relay-compact | Legacy kernel remains. |
-| builtin | amber, brp, coc7, contextbound, d20, dicebound, ember-lite, fate, fifth, fitd, fourth, gumshoe, gurps, icrpg, ore, osr, quorum, storyteller, tiny | Catalogue decisions remain. |
+| authored | vampire-masquerade, world-of-darkness, year-zero | Rust for new standard checks. Other decisions remain under review. |
+| declarative | lantern-struggle, relay-compact | Rust pool and card actions for Lantern. Rust checks for Relay. Protocol costs and ledger writes remain in Python. |
+| builtin | amber, brp, coc7, contextbound, d20, dicebound, ember-lite, fate, fifth, fitd, fourth, gumshoe, gurps, icrpg, ore, osr, quorum, storyteller, tiny | Rust for new standard checks. Other catalogue decisions remain. |
 
 ## Verification and rollback
 
@@ -99,3 +101,7 @@ The installed tests in engine/tests/test_m2_strike.py exercise these transitions
 | CP-06 | A sprain affects only the bound action and owner. A cure restores the result on the same die face. |
 
 These are procedure campaigns. The shipped Dicebound profile remains on its recorded route. The checks do not certify the complete project matrix, private history or the remaining family migrations.
+
+### Installed propagation probes on 20 December
+
+Running `python -m pytest -q tests/test_m2*.py -k test_cp0` from engine with the installed wheel exercised ten cases and seven subtests. CP-07 in test_m2_recall_mark.py reloads after the first grant. Only the actor knows the fact, sees the journal page and pays. The other seat retains its offer and balance. Replaying the same command does not duplicate the entry. This fills the single-grant reload case alongside CP-01, CP-08 and CP-09 in test_m2_neutrality.py and CP-02 through CP-06 and cooperative CP-08 in test_m2_strike.py. The complete installed project matrix, player interruptions and remaining authoring workflows are open.
