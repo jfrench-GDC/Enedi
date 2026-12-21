@@ -328,10 +328,8 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_m3_persistence.py::M3PersistenceHost::test_the_host_adapts_rust_persistence_without_owning_sql_writes
-  status: complete
-  notes: 'File-backed scenario versions and seated command identity adapt through Rust.
-    Session orchestration and GM prompt delivery stay on the host until M4.
-    '
+  status: partial
+  notes: The binding test closes the host before the Rust write. Live campaign and Archive SQL still run in Python.
 - id: '27'
   title: Break up Studio's large application model into focused modules
   acceptance:
@@ -347,10 +345,8 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_m3_persistence.py::M3PersistenceHost::test_file_backed_versions_and_archive_commit_through_rust
-  status: complete
-  notes: 'Rust owns schema-3 open and migrate, content revisions, scenario versions,
-    and isolated Archive commits. The host adapts those paths on file-backed stores.
-    '
+  status: partial
+  notes: Path-based versions and isolated Archive turns work. Live saves, imports, complete migrations and version compatibility remain open.
 - id: '29'
   title: Remove duplicated indexing, compilation, availability and status calculations
   acceptance:
