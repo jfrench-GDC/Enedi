@@ -699,6 +699,9 @@ class _RustConn:
 
     def set_trace_callback(self, callback) -> None:
         self._trace = callback
+        setter = getattr(self._native, "set_trace", None)
+        if callable(setter):
+            setter(callback)
 
     def setlimit(self, *_args, **_kwargs) -> None:
         return None

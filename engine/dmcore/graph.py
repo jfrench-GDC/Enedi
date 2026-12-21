@@ -7,6 +7,7 @@ reach is dropped, so a truth the graph cannot get to cannot be spoken.
 """
 from __future__ import annotations
 
+import json
 import re
 
 from .ontology import (
@@ -463,9 +464,37 @@ def evidence(campaign, knower: str, mirror=None) -> set[str]:
 
     Slice 1 reads the committed campaign only. ``mirror`` is kept so callers
     do not change. A mirror, even one that is a step behind, does not decide
-    what this person may hear.
+    what this person may hear. When the Rust core is installed, that walk
+    runs there.
     """
     _ = mirror
+    walked = _rust_evidence(campaign, knower)
+    if walked is not None:
+        return walked
+    return _python_evidence(campaign, knower)
+
+
+def _campaign_payload(campaign) -> dict:
+    if hasattr(campaign, "to_dict"):
+        return campaign.to_dict()
+    if isinstance(campaign, dict):
+        return campaign
+    raise TypeError("evidence needs a campaign document")
+
+
+def _rust_evidence(campaign, knower: str) -> set[str] | None:
+    try:
+        import enedi_core
+    except ImportError:
+        return None
+    walk = getattr(enedi_core, "campaign_evidence", None)
+    if not callable(walk):
+        return None
+    payload = json.dumps(_campaign_payload(campaign), sort_keys=True, default=str)
+    return set(walk(payload, knower) or [])
+
+
+def _python_evidence(campaign, knower: str) -> set[str]:
     ent = campaign.entities.get(knower)
     reached: set[str] = {knower}
     loc = None

@@ -327,7 +327,7 @@ impl SqliteGraphMirror {
 
     pub fn evidence(&self, campaign_id: &str, knower: &str) -> Result<Vec<String>, String> {
         let snapshot = self.load_snapshot(campaign_id)?;
-        Ok(walk_evidence(&snapshot, knower).into_iter().collect())
+        Ok(sorted_ids(walk_evidence(&snapshot, knower)))
     }
 
     pub fn npc_may_say(&self, campaign_id: &str, npc_id: &str) -> Result<Vec<String>, String> {
@@ -955,6 +955,116 @@ fn feature_id(location: &str, local: &str) -> String {
     format!("{location}#{local}")
 }
 
+/// Walk evidence on a committed campaign document. The optional mirror is not read.
+pub fn evidence_of_campaign(campaign: &Value, knower: &str) -> Vec<String> {
+    sorted_ids(walk_evidence(&snapshot_from_campaign(campaign), knower))
+}
+
+fn sorted_ids(reached: HashSet<String>) -> Vec<String> {
+    let mut ids: Vec<String> = reached.into_iter().collect();
+    ids.sort();
+    ids
+}
+
+fn snapshot_from_campaign(campaign: &Value) -> MirrorSnapshot {
+    let location = campaign
+        .get("current_location")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mut entities = HashMap::new();
+    let mut hidden = HashMap::new();
+    if let Some(rows) = campaign.get("entities").and_then(Value::as_object) {
+        for (id, entity) in rows {
+            let kind = entity
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let data = entity.get("data").cloned().unwrap_or(json!({}));
+            let loc = if kind == "pc" {
+                location.clone()
+            } else {
+                data.get("location")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let threat = if kind == "pc" {
+                data.get("scenes")
+                    .and_then(|scenes| scenes.get(&location))
+                    .and_then(|scene| scene.get("threat"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+            if kind == "feature" {
+                hidden.insert(
+                    id.clone(),
+                    data.get("hidden").and_then(Value::as_bool).unwrap_or(false),
+                );
+            }
+            entities.insert(
+                id.clone(),
+                MirrorEntity {
+                    id: id.clone(),
+                    kind,
+                    loc,
+                    threat,
+                    alive: entity_alive(entity),
+                    data,
+                },
+            );
+        }
+    }
+    let mut edges = Vec::new();
+    if let Some(rows) = campaign.get("edges").and_then(Value::as_array) {
+        for edge in rows {
+            edges.push((
+                edge.get("src")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                edge.get("dst")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                edge.get("relation")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            ));
+        }
+    }
+    let mut known = HashMap::<String, HashSet<String>>::new();
+    if let Some(rows) = campaign.get("facts").and_then(Value::as_array) {
+        for fact in rows {
+            let id = fact.get("id").and_then(Value::as_str).unwrap_or("");
+            if id.is_empty() {
+                continue;
+            }
+            if let Some(who) = fact.get("known_by").and_then(Value::as_array) {
+                for knower in who {
+                    if let Some(knower) = knower.as_str() {
+                        known
+                            .entry(id.to_string())
+                            .or_default()
+                            .insert(knower.to_string());
+                    }
+                }
+            }
+        }
+    }
+    MirrorSnapshot {
+        location,
+        entities,
+        edges,
+        known,
+        hidden,
+    }
+}
+
 fn walk_evidence(snapshot: &MirrorSnapshot, knower: &str) -> HashSet<String> {
     let mut reached = HashSet::new();
     reached.insert(knower.to_string());
@@ -1159,5 +1269,17 @@ mod tests {
             .utterance_ids("played")
             .unwrap()
             .contains(&"u1".into()));
+    }
+
+    #[test]
+    fn committed_campaign_evidence_does_not_need_the_mirror() {
+        let reached = evidence_of_campaign(&campaign(true), "pc");
+        assert!(reached.contains(&"secret".into()));
+        assert!(reached.contains(&"hall".into()));
+        assert!(reached.contains(&"guide".into()));
+        assert!(reached.contains(&"ally".into()));
+        let without_ally = evidence_of_campaign(&campaign(false), "pc");
+        assert!(!without_ally.contains(&"ally".into()));
+        assert!(without_ally.contains(&"secret".into()));
     }
 }

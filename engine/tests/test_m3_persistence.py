@@ -805,3 +805,50 @@ class M3RemainingGaps(unittest.TestCase):
             self.assertTrue(recovered.ok)
             self.assertNotIn("ally", recovered.entity_ids_by_kind("played", "npc"))
             self.assertIn("secret", recovered.evidence("played", "pc"))
+
+    def test_play_evidence_walks_the_committed_campaign_in_rust(self):
+        """M3 memory integration reads the committed campaign without a Python walk."""
+        from dmcore.graph import evidence
+
+        self.assertTrue(hasattr(__import__("enedi_core"), "campaign_evidence"))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "evidence.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            campaign = _played()
+            store.save(campaign)
+
+            class Behind:
+                ok = True
+
+                def evidence(self, campaign_id, knower):
+                    return set()
+
+            with patch("dmcore.graph._python_evidence", side_effect=AssertionError("python walk")):
+                reached = evidence(campaign, "pc", mirror=Behind())
+            self.assertIn("secret", reached)
+            self.assertIn("pc", reached)
+            stored = set(store._native.campaign_evidence("played", "pc"))
+            self.assertEqual(stored, reached)
+
+    def test_playtest_inspection_reads_stay_on_the_rust_store(self):
+        """26. Dashboard inspection reads the live store without Python SQL."""
+        from dmcore.playtest_stats import scenario_dashboard
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "stats.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            store.upsert_scenario_version("square", {"id": "square", "locations": [{"id": "square"}]})
+            campaign = _played()
+            campaign.scenario_id = "square"
+            campaign.scenario_revision = store.upsert_scenario_version(
+                "square", {"id": "square", "locations": [{"id": "square"}]},
+            )
+            store.save(campaign)
+            statements = []
+            store.conn.set_trace_callback(statements.append)
+            with patch.object(store.conn, "execute", side_effect=AssertionError("python sql")):
+                dashboard = scenario_dashboard(store, "square")
+            self.assertEqual(dashboard["kpi"]["runs"], 1)
+            self.assertTrue(any(sql.lstrip().upper().startswith(("SELECT", "WITH")) for sql in statements))

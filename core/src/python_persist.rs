@@ -9,6 +9,8 @@ use pyo3::{exceptions::PyValueError, prelude::*};
 use serde_json::Value;
 use std::sync::Mutex;
 
+use crate::stats::RunFilter;
+
 fn decode<T: serde::de::DeserializeOwned>(raw: &str) -> PyResult<T> {
     serde_json::from_str(raw).map_err(|err| PyValueError::new_err(err.to_string()))
 }
@@ -24,6 +26,7 @@ fn fail(err: String) -> PyErr {
 #[pyclass]
 pub struct NativeStore {
     inner: Mutex<Store>,
+    trace: Mutex<Option<Py<PyAny>>>,
 }
 
 #[pymethods]
@@ -32,6 +35,7 @@ impl NativeStore {
     fn new(path: &str) -> PyResult<Self> {
         Ok(Self {
             inner: Mutex::new(Store::open(path).map_err(fail)?),
+            trace: Mutex::new(None),
         })
     }
 
@@ -65,6 +69,104 @@ impl NativeStore {
             .load_snapshot(campaign_id)
             .map(|value| encode(&value))
             .map_err(fail)
+    }
+
+    fn campaign_evidence(&self, campaign_id: &str, knower: &str) -> PyResult<Vec<String>> {
+        let snapshot = self.lock()?.load_snapshot(campaign_id).map_err(fail)?;
+        Ok(crate::graph_mirror::evidence_of_campaign(&snapshot, knower))
+    }
+
+    fn begin_read(&self) -> PyResult<()> {
+        self.lock_mut()?.begin_read().map_err(fail)
+    }
+
+    fn set_trace(&self, callback: Option<Py<PyAny>>) -> PyResult<()> {
+        *self
+            .trace
+            .lock()
+            .map_err(|_| PyValueError::new_err("store trace lock poisoned"))? = callback;
+        Ok(())
+    }
+
+    fn stats_run_summaries(
+        &self,
+        py: Python<'_>,
+        filter: &str,
+        grid: bool,
+        aggregates: bool,
+    ) -> PyResult<String> {
+        let filter = RunFilter::from_json(&decode(filter)?).map_err(fail)?;
+        self.note_sql(py, "WITH cohort AS (SELECT stats_run_summaries)")?;
+        let rows = self
+            .lock()?
+            .stats_run_summaries(&filter, grid, aggregates)
+            .map_err(fail)?;
+        Ok(Value::Array(rows).to_string())
+    }
+
+    fn stats_pinned_documents(
+        &self,
+        py: Python<'_>,
+        filter: &str,
+        first_only: bool,
+    ) -> PyResult<String> {
+        let filter = RunFilter::from_json(&decode(filter)?).map_err(fail)?;
+        self.note_sql(py, "SELECT v.revision, v.document FROM scenario_versions")?;
+        self.lock()?
+            .stats_pinned_documents(&filter, first_only)
+            .map(|value| value.to_string())
+            .map_err(fail)
+    }
+
+    fn stats_versions(&self, py: Python<'_>, filter: &str) -> PyResult<String> {
+        let filter = RunFilter::from_json(&decode(filter)?).map_err(fail)?;
+        self.note_sql(py, "WITH plays AS (SELECT stats_versions)")?;
+        let rows = self.lock()?.stats_versions(&filter).map_err(fail)?;
+        Ok(Value::Array(rows).to_string())
+    }
+
+    fn stats_event_types(&self, py: Python<'_>, filter: &str) -> PyResult<String> {
+        let filter = RunFilter::from_json(&decode(filter)?).map_err(fail)?;
+        self.note_sql(py, "SELECT DISTINCT e.type FROM event_log")?;
+        let rows = self.lock()?.stats_event_types(&filter).map_err(fail)?;
+        Ok(serde_json::to_string(&rows).unwrap_or_else(|_| "[]".into()))
+    }
+
+    fn stats_panel_events(
+        &self,
+        py: Python<'_>,
+        filter: &str,
+        types: &str,
+        ordered: bool,
+    ) -> PyResult<String> {
+        let filter = RunFilter::from_json(&decode(filter)?).map_err(fail)?;
+        let types: Vec<String> = decode(types)?;
+        self.note_sql(py, "SELECT e.campaign_id, e.type, e.payload FROM event_log")?;
+        let rows = self
+            .lock()?
+            .stats_panel_events(&filter, &types, ordered)
+            .map_err(fail)?;
+        Ok(Value::Array(rows).to_string())
+    }
+
+    fn stats_choosers(&self, py: Python<'_>, filter: &str) -> PyResult<String> {
+        let filter = RunFilter::from_json(&decode(filter)?).map_err(fail)?;
+        self.note_sql(py, "SELECT a.chooser, COUNT(*) AS count FROM action_log")?;
+        let rows = self.lock()?.stats_choosers(&filter).map_err(fail)?;
+        Ok(Value::Array(rows).to_string())
+    }
+
+    fn stats_check_counts(&self, py: Python<'_>, filter: &str) -> PyResult<(i64, i64)> {
+        let filter = RunFilter::from_json(&decode(filter)?).map_err(fail)?;
+        self.note_sql(py, "SELECT COUNT(CASE WHEN LOWER(r.outcome) FROM roll_log")?;
+        self.lock()?.stats_check_counts(&filter).map_err(fail)
+    }
+
+    fn stats_cohort_locations(&self, py: Python<'_>, filter: &str) -> PyResult<String> {
+        let filter = RunFilter::from_json(&decode(filter)?).map_err(fail)?;
+        self.note_sql(py, "SELECT c.id, c.current_location FROM campaigns")?;
+        let rows = self.lock()?.stats_cohort_locations(&filter).map_err(fail)?;
+        Ok(Value::Array(rows).to_string())
     }
 
     fn load_metadata(&self, campaign_id: &str) -> PyResult<String> {
@@ -382,6 +484,19 @@ impl NativeStore {
 
     fn lock_mut(&self) -> PyResult<std::sync::MutexGuard<'_, Store>> {
         self.lock()
+    }
+
+    fn note_sql(&self, py: Python<'_>, sql: &str) -> PyResult<()> {
+        let callback = self
+            .trace
+            .lock()
+            .map_err(|_| PyValueError::new_err("store trace lock poisoned"))?
+            .as_ref()
+            .map(|item| item.clone_ref(py));
+        if let Some(callback) = callback {
+            callback.call1(py, (sql,))?;
+        }
+        Ok(())
     }
 }
 

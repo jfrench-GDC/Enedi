@@ -19,6 +19,7 @@ pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
 pub mod sheet;
+pub mod stats;
 pub mod store;
 pub use compiler::{compile, Report};
 use model::Ruleset;
@@ -437,6 +438,11 @@ mod python {
             .map_err(PyValueError::new_err)
     }
     #[pyfunction]
+    fn campaign_evidence(campaign: &str, knower: &str) -> PyResult<Vec<String>> {
+        let campaign: Value = decode(campaign)?;
+        Ok(graph_mirror::evidence_of_campaign(&campaign, knower))
+    }
+    #[pyfunction]
     fn sheet_seeds(resources: &str, data: &str) -> PyResult<String> {
         sheet::seed(&decode(resources)?, &decode(data)?)
             .map(|v| v.to_string())
@@ -494,6 +500,7 @@ mod python {
         m.add_function(wrap_pyfunction!(archive_stored_executor, m)?)?;
         m.add_function(wrap_pyfunction!(archive_acknowledge, m)?)?;
         m.add_function(wrap_pyfunction!(archive_counts, m)?)?;
+        m.add_function(wrap_pyfunction!(campaign_evidence, m)?)?;
         m.add_class::<crate::python_persist::NativeStore>()?;
         m.add_class::<crate::python_persist::NativeArchive>()?;
         m.add_class::<crate::python_persist::NativeGraphMirror>()?;

@@ -206,9 +206,29 @@ def _outcome(status: str | None, *, victory: bool, death: bool) -> str:
     return "incomplete" if not status or status == "active" else status
 
 
+def _native_store(store: StateStore):
+    native = getattr(store, "_native", None)
+    if native is not None and callable(getattr(native, "stats_run_summaries", None)):
+        return native
+    return None
+
+
+def _filter_payload(scope: _RunFilter) -> str:
+    return json.dumps({
+        "scenario_id": scope.scenario_id,
+        "source": scope.source,
+        "revision": scope.revision,
+        "deterministic": scope.deterministic,
+        "campaign_id": scope.campaign_id,
+    })
+
+
 def _run_summaries(
     store: StateStore, scope: _RunFilter, *, grid: bool, aggregates: bool = False,
-) -> list[sqlite3.Row]:
+) -> list:
+    native = _native_store(store)
+    if native is not None:
+        return json.loads(native.stats_run_summaries(_filter_payload(scope), grid, aggregates))
     # Keep one result row per campaign regardless of log size. Match on the
     # scenario/cohort in SQL instead of constructing a list of campaign IDs.
     where, params = scope.where()
@@ -250,6 +270,9 @@ def _run_summaries(
 def _pinned_documents(
     store: StateStore, scope: _RunFilter, *, first_only: bool = False,
 ) -> dict[str, dict]:
+    native = _native_store(store)
+    if native is not None:
+        return json.loads(native.stats_pinned_documents(_filter_payload(scope), first_only))
     where, params = scope.where()
     if first_only:
         query = f"""SELECT v.revision, v.document
@@ -314,28 +337,32 @@ def list_playthroughs(
 def _versions(store: StateStore, scope: _RunFilter, live_revision: str | None) -> list[dict]:
     # Compare versions across the same source/dice cohort, not just the active
     # revision or focused row. Event-backed wins need only an indexed existence check.
-    where, params = replace(scope, revision=None, campaign_id=None).where()
-    rows = store.conn.execute(
-        f"""WITH plays AS (
-                SELECT c.scenario_revision, COUNT(*) AS play_count,
-                       SUM(CASE c.status WHEN 'won' THEN 1 WHEN 'lost' THEN 0
-                           ELSE EXISTS (
-                               SELECT 1 FROM event_log e
-                               WHERE e.campaign_id = c.id AND e.type = 'victory'
-                           ) END) AS wins
-                FROM campaigns c WHERE {where} AND c.scenario_revision IS NOT NULL
-                GROUP BY c.scenario_revision
-            )
-            SELECT v.revision, v.scenario_id, v.captured_at, v.source,
-                   COALESCE(p.play_count, 0) AS play_count, p.wins
-            FROM scenario_versions v LEFT JOIN plays p ON p.scenario_revision = v.revision
-            WHERE v.scenario_id = ? ORDER BY v.captured_at DESC, v.rowid""",
-        (*params, scope.scenario_id),
-    )
+    native = _native_store(store)
+    if native is not None:
+        rows = json.loads(native.stats_versions(_filter_payload(scope)))
+    else:
+        where, params = replace(scope, revision=None, campaign_id=None).where()
+        rows = store.conn.execute(
+            f"""WITH plays AS (
+                    SELECT c.scenario_revision, COUNT(*) AS play_count,
+                           SUM(CASE c.status WHEN 'won' THEN 1 WHEN 'lost' THEN 0
+                               ELSE EXISTS (
+                                   SELECT 1 FROM event_log e
+                                   WHERE e.campaign_id = c.id AND e.type = 'victory'
+                               ) END) AS wins
+                    FROM campaigns c WHERE {where} AND c.scenario_revision IS NOT NULL
+                    GROUP BY c.scenario_revision
+                )
+                SELECT v.revision, v.scenario_id, v.captured_at, v.source,
+                       COALESCE(p.play_count, 0) AS play_count, p.wins
+                FROM scenario_versions v LEFT JOIN plays p ON p.scenario_revision = v.revision
+                WHERE v.scenario_id = ? ORDER BY v.captured_at DESC, v.rowid""",
+            (*params, scope.scenario_id),
+        )
     versions = []
     for row in rows:
         version = dict(row)
-        wins = version.pop("wins")
+        wins = version.pop("wins") or 0
         n = version["play_count"]
         versions.append({
             **version,
@@ -348,7 +375,12 @@ def _versions(store: StateStore, scope: _RunFilter, live_revision: str | None) -
 
 def _panel_events(
     store: StateStore, scope: _RunFilter, types: list[str], *, ordered: bool = False,
-) -> sqlite3.Cursor:
+) -> list:
+    native = _native_store(store)
+    if native is not None:
+        return json.loads(
+            native.stats_panel_events(_filter_payload(scope), json.dumps(types), ordered)
+        )
     where, params = scope.where()
     marks = ", ".join("?" for _ in types)
     # Only stuck-row tie-breaking depends on first-seen campaign/event order.
@@ -358,7 +390,7 @@ def _panel_events(
             FROM campaigns c JOIN event_log e ON e.campaign_id = c.id
             WHERE {where} AND e.type IN ({marks}) {order}""",
         (*params, *types),
-    )
+    ).fetchall()
 
 
 def _pct(num: int, n: int) -> float:
@@ -411,13 +443,19 @@ def scenario_dashboard(
         (pins[r["scenario_revision"]] for r in rows if r["scenario_revision"] in pins), {},
     )
     where, params = scope.where()
-    observed = {
-        r["type"] for r in store.conn.execute(
-            f"""SELECT DISTINCT e.type FROM campaigns c JOIN event_log e ON e.campaign_id = c.id
-                WHERE {where}""",
-            params,
-        )
-    } if rows else set()
+    native = _native_store(store)
+    if rows and native is not None:
+        observed = set(json.loads(native.stats_event_types(_filter_payload(scope))))
+    elif rows:
+        observed = {
+            r["type"] for r in store.conn.execute(
+                f"""SELECT DISTINCT e.type FROM campaigns c JOIN event_log e ON e.campaign_id = c.id
+                    WHERE {where}""",
+                params,
+            )
+        }
+    else:
+        observed = set()
     ruleset = str(doc.get("ruleset") or (rows[0]["ruleset"] if rows else "") or "")
     manifest = feature_manifest(doc, ruleset, observed_event_types=observed)
     panels = set(manifest["panels"])
@@ -514,15 +552,23 @@ def scenario_dashboard(
                 })
 
     # Chooser mix
-    chooser = {
-        row["chooser"]: row["count"]
-        for row in store.conn.execute(
-            f"""SELECT a.chooser, COUNT(*) AS count
-                FROM campaigns c JOIN action_log a ON a.campaign_id = c.id
-                WHERE {where} AND a.chooser <> '' GROUP BY a.chooser""",
-            params,
-        )
-    } if rows else {}
+    if rows and native is not None:
+        chooser = {
+            row["chooser"]: row["count"]
+            for row in json.loads(native.stats_choosers(_filter_payload(scope)))
+        }
+    elif rows:
+        chooser = {
+            row["chooser"]: row["count"]
+            for row in store.conn.execute(
+                f"""SELECT a.chooser, COUNT(*) AS count
+                    FROM campaigns c JOIN action_log a ON a.campaign_id = c.id
+                    WHERE {where} AND a.chooser <> '' GROUP BY a.chooser""",
+                params,
+            )
+        }
+    else:
+        chooser = {}
     if chooser:
         manifest["panels"] = sorted(panels | {"chooser"})
 
@@ -542,13 +588,18 @@ def scenario_dashboard(
             done = len(completed[name])
             objectives.append({"name": name, "complete": done, "total": n, "rate": _pct(done, n)})
 
-    check_pass, check_fail = store.conn.execute(
-        f"""SELECT COUNT(CASE WHEN LOWER(r.outcome) IN
-                             ('success', 'hit', 'pass', 'regular', 'hard', 'extreme') THEN 1 END),
-                   COUNT(CASE WHEN LOWER(r.outcome) IN ('fail', 'failure', 'miss') THEN 1 END)
-            FROM campaigns c JOIN roll_log r ON r.campaign_id = c.id WHERE {where}""",
-        params,
-    ).fetchone() if rows else (0, 0)
+    if rows and native is not None:
+        check_pass, check_fail = native.stats_check_counts(_filter_payload(scope))
+    elif rows:
+        check_pass, check_fail = store.conn.execute(
+            f"""SELECT COUNT(CASE WHEN LOWER(r.outcome) IN
+                                 ('success', 'hit', 'pass', 'regular', 'hard', 'extreme') THEN 1 END),
+                       COUNT(CASE WHEN LOWER(r.outcome) IN ('fail', 'failure', 'miss') THEN 1 END)
+                FROM campaigns c JOIN roll_log r ON r.campaign_id = c.id WHERE {where}""",
+            params,
+        ).fetchone()
+    else:
+        check_pass, check_fail = (0, 0)
     checks = {
         "pass": check_pass,
         "fail": check_fail,
@@ -669,9 +720,15 @@ def _cohort_routes(store: StateStore, scope: _RunFilter, doc: dict) -> list[dict
     where, params = scope.where()
     reached: dict[str, set] = defaultdict(set)
     n = 0
-    for row in store.conn.execute(
-        f"SELECT c.id, c.current_location FROM campaigns c WHERE {where}", params,
-    ):
+    native = _native_store(store)
+    location_rows = (
+        json.loads(native.stats_cohort_locations(_filter_payload(scope)))
+        if native is not None
+        else store.conn.execute(
+            f"SELECT c.id, c.current_location FROM campaigns c WHERE {where}", params,
+        )
+    )
+    for row in location_rows:
         reached[row["current_location"]].add(row["id"])
         n += 1
     for event in _panel_events(store, scope, ["move", "arrive"]) if n else ():
@@ -1204,6 +1261,14 @@ def _run_command(
 @contextmanager
 def _read_snapshot(store: StateStore) -> Iterator[None]:
     """Keep multi-query responses consistent without holding snapshots while idle."""
+    native = _native_store(store)
+    if native is not None:
+        native.begin_read()
+        try:
+            yield
+        finally:
+            native.rollback()
+        return
     store.conn.execute("BEGIN")
     try:
         yield
