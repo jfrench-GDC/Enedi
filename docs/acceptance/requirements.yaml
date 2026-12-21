@@ -329,7 +329,7 @@ requirements:
   evidence:
     behavioural_test: engine/tests/test_m3_persistence.py::M3PersistenceHost::test_the_host_adapts_rust_persistence_without_owning_sql_writes
   status: partial
-  notes: The live host now opens one Rust connection and saves through NativeStore. Graph mirror production adapter, remaining SQL inspection callers, and replay apply still sit on the Python host.
+  notes: The live host now opens one Rust connection and saves through NativeStore. The production graph mirror dual-writes through a Rust adapter. Remaining SQL inspection callers and replay apply still sit on the Python host.
 - id: '27'
   title: Break up Studio's large application model into focused modules
   acceptance:
@@ -346,7 +346,7 @@ requirements:
   evidence:
     behavioural_test: engine/tests/test_m3_persistence.py::M3PersistenceHost::test_file_backed_versions_and_archive_commit_through_rust
   status: partial
-  notes: Live saves, v1 migration, missing action and roller columns, and content versions now run on the live Rust store. Historical revision encoding, timestamp ordering, and multi-seat recovery through both readers remain open.
+  notes: Live saves, v1 migration, missing action and roller columns, content versions, historical revision encoding, timestamp ordering, backup integrity, and multi-seat recovery through both readers now run on the live Rust store. Replay apply still sits on the Python host.
 - id: '29'
   title: Remove duplicated indexing, compilation, availability and status calculations
   acceptance:
