@@ -210,6 +210,57 @@ class RustStrike(unittest.TestCase):
             act("ada", "cross", "a3")
             self.assertEqual(state("bo"), (0, 0, False))
 
+    def test_cp08_equipment_symbols_and_partner_call_the_same_rule(self):
+        from dmcore.procedures import construct, document
+
+        helper = construct("raise", "Raise", [
+            {"op": "advance", "track": "mast", "amount": {"lit": 1}},
+        ])
+        helper["player_action"] = False
+        call = {"op": "call", "procedure": "raise", "inputs": {}}
+        rig = construct("rig", "Rig the winch", [
+            {"op": "move", "card": "winch", "from": "hold", "to": "deck"}, call,
+        ])
+        wind = construct("gust", "Read the wind", [
+            {"op": "roll", "as": "wind", "instrument": "vane", "count": {"lit": 1}, "sides": 2},
+            {"op": "branch", "when": {"calc": "eq", "of": [
+                {"read": "wind", "reading": "faces"}, {"lit": ["lift"]},
+            ]}, "then": [call]},
+        ])
+        haul = construct("haul", "Haul", [call], cost=[{"resource": "effort", "amount": 1}])
+        sail = construct("sail", "Sail", [{"op": "advance", "track": "mast", "amount": {"lit": -3}}],
+                         available={"calc": "gte", "of": [{"ref": "track.mast"}, {"lit": 3}]})
+        for row in (rig, wind, haul, sail):
+            row["player_action"] = True
+        doc = document([helper, rig, wind, haul, sail], revision="mast",
+            tracks=[{"id": "mast", "initial": 0, "min": 0, "max": 6}],
+            zones=[{"id": "hold", "initial": ["winch"]}, {"id": "deck", "initial": []}],
+            resources=[{"id": "effort", "owner": "personal", "min": 0, "max": 1, "initial": 1}])
+        doc["instruments"] = [{"id": "vane", "faces": [
+            {"value": {"symbol": "lift"}, "weight": 1},
+            {"value": {"symbol": "calm"}, "weight": 1},
+        ]}]
+        with core_bridge.python_gameplay_disabled():
+            engine = self._open("mast", doc)
+            for index, (actor, action, expected) in enumerate([
+                ("ada", "rig", 1), ("ada", "gust", 1),
+                ("ada", "gust", 2), ("bo", "haul", 3), ("ada", "sail", 0),
+            ]):
+                request = dict(type="kernel_action", actor=actor, action=action, command_id=str(index))
+                self.assertFalse(_offer(engine, actor, action)["blocked"])
+                execute_action(request, engine)
+                engine = Engine(self.store.load_campaign("mast"), store=self.store)
+                self.assertTrue(execute_action(request, engine)["duplicate"])
+                self.assertEqual(TableRunner(engine).values[("track", "mast")], expected)
+                for seat in ("ada", "bo"):
+                    self.assertEqual(bool(_offer(engine, seat, "sail")["blocked"]), expected < 3)
+            self.assertEqual(engine.campaign.procedure_state["zones"]["deck"], ["winch"])
+            self.assertTrue(_offer(engine, "bo", "haul")["blocked"])
+            self.assertFalse(_offer(engine, "ada", "haul")["blocked"])
+            self.assertEqual([r.dice for r in engine.campaign.roll_log], [["calm"], ["lift"]])
+            replay = replay_playthrough(self.store, "mast")
+            self.assertTrue(replay["ok"], replay)
+
     def test_cp02_edited_face_funds_a_later_spend_only_for_its_owner(self):
         from dmcore.blank_play import change_face_document, open_pool_document
 
@@ -239,7 +290,38 @@ class RustStrike(unittest.TestCase):
             self.assertTrue(_offer(engine, "ada", "strike")["blocked"])
             self.assertEqual(_wounds(engine, "bo"), 0)
 
-    def test_cp03_reaction_allowance_changes_the_offers_after_reload(self):
+    def test_cp03_reaction_allowance_is_independent_of_pool_funding(self):
+        from dmcore.blank_play import react_document
+
+        for limit in (1, 2):
+            doc = react_document()
+            doc["pools"]["Brawn"] = 3
+            doc["resources"] = [{"id": "responses", "owner": "personal", "min": 0,
+                                 "max": 2, "initial": limit}]
+            for row in doc["procedures"]:
+                row["cost"] = [{"resource": "responses", "amount": 1}]
+            with self.subTest(limit=limit), core_bridge.python_gameplay_disabled():
+                key = f"response-{limit}"
+                engine = self._open(key, doc)
+                for i in range(limit):
+                    self.assertFalse(_offer(engine, "ada", "react")["blocked"])
+                    request = dict(type="kernel_action", actor="ada", action="react", command_id=str(i))
+                    execute_action(request, engine)
+                    engine = Engine(self.store.load_campaign(key), store=self.store)
+                    self.assertTrue(execute_action(request, engine)["duplicate"])
+                    self.assertEqual(_pool(engine, "ada")["Brawn"], 2 - i)
+                    self.assertEqual(bool(_offer(engine, "ada", "react")["blocked"]), i + 1 == limit)
+                    self.assertFalse(_offer(engine, "bo", "react")["blocked"])
+                before = engine.roller.capture()
+                with self.assertRaises(EngineError):
+                    execute_action(dict(request, command_id="exhausted"), engine)
+                self.assertEqual(engine.roller.capture(), before)
+                self.assertEqual(_pool(engine, "ada")["Brawn"], 3 - limit)
+                self.assertEqual(_pool(engine, "bo")["Brawn"], 3)
+                replay = replay_playthrough(self.store, key)
+                self.assertTrue(replay["ok"], replay)
+
+    def test_cp03_pool_funding_changes_the_offers_after_reload(self):
         from dmcore.blank_play import react_document
 
         for allowance in (1, 2):

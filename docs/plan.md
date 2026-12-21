@@ -91,7 +91,18 @@ Required before M2 sign-off. Follow the [TDD amendment](tdd-v1.3-m2-neutrality.m
 - [ ] Expose the bindings and consumers in Book, Overview, Engine and Engine values. Prove editing and round-trip publication from a blank project.
 - [ ] Prove rename invariance, identifier collisions, parameter sensitivity and an original unseen system on the installed runtime. Compare private and public projections through retry and reload.
 
+**Partial.** The inventory, Rust catalogue literal test, explicit sheet seeds, other-seat permission, typed import, weighted dice and blank-project examples cover individual parts of the amendment. The literal test checks a finite list. It cannot establish neutrality for every identifier. Review remaining implicit bindings in the [audit](mechanics-audit.md), including Studio defaults, catalogue consequences and host decisions. No end-to-end proof covers all four authoring surfaces.
+
 ## M2 — Port real systems through the seated route
+
+**Open.** Based on main at `d648347`. Requirement 25 retains its acceptance evidence. Requirements 24 and 50 remain open. The [ownership ledger](ownership.md) distinguishes live decisions from compatibility paths. No family wave has completed every stage.
+
+| Installed-runtime evidence | Still required |
+|---|---|
+| `test_m2_neutrality.py` checks 27 profiles, reloads 25 playable campaigns and confirms that two book-only profiles refuse play. Ash Ledger uses procedures. The route test runs in both CI suites. | Detect fallback inside each decision. Keep old saves on their recorded routes and fail safely when the selected executor is unavailable. |
+| `test_m2_check_programs.py` compares the 23 standard check profiles and Lantern actions with historical execution. The Rust command path accepts a seat snapshot and requests physical dice. Recorded draws can be replayed, including weighted face values. | Move remaining eligibility, custom formulae, costs and effects into authored rules. Prove persisted player interruption for each profile. Compare legal actions, private and public views, history and subsequent play after restart. |
+| In `test_m2_open_pool.py` two seats share a copy of the shipped Dicebound scenario. A paid edit supplies the Vision used to study the seal. The actor recalls the mark, takes and re-equips the lantern. Retry and reload preserve the private journal and sealed barrel. Rust handles the edit, pool, selected payments and graded check. | Move scene guards, grant and journal decisions, equipment, combat and round consequences out of Python. Continue the same journey through strike, response, restart and replay. Verify both players’ projections and the GM view. |
+| CP-01 through CP-09 have individual probes in `test_m2_neutrality.py`, `test_m2_strike.py` and `test_m2_recall_mark.py`. CP-03 varies a personal reaction allowance with constant pool funding. CP-08 exercises equipment, a symbol and a second seat calling one shared rule. CP-09 blocks five broken references before host installation. | Test allowance resets, verify consumer repair in Studio and complete the cross-project matrix for dice, deckbuilding, cooperative play and Dicebound. Trace P1C 13–21 through authoring, installation and play. |
 
 Use [the family inventory](native-dependencies.md). Migrate one complete player decision at a time. Capture the old behaviour, reuse the Rust catalogue where equivalent, connect the compiler, offers, targets, spend, outcomes, private grants and replay, then switch the new-campaign route. Preserve legacy pins. Avoid family-specific branches when a general authored operation can express the rule.
 

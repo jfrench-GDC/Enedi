@@ -7,6 +7,134 @@
 use crate::model::{PaidRoll, Rel};
 use serde_json::Value;
 
+pub(crate) fn pool_width(dice: &[Value]) -> Result<usize, String> {
+    if dice.is_empty() {
+        return Err("no such die".into());
+    }
+    let width = dice
+        .first()
+        .and_then(|die| die.get("faces"))
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    let same = dice
+        .iter()
+        .all(|die| die.get("faces").and_then(Value::as_array).map(Vec::len) == Some(width));
+    if width < 2 || !same {
+        return Err("dice must share a face count".into());
+    }
+    // Validate every authored face before requesting randomness. A bad
+    // face must not fail only when the player happens to roll it.
+    for die in dice {
+        for face in die["faces"].as_array().ok_or("Missing die faces")? {
+            for (attribute, points) in face.as_object().ok_or("Invalid pool face")? {
+                if attribute.trim().is_empty() || !points.as_i64().is_some_and(|n| n >= 0) {
+                    return Err("A pool face needs named, non-negative whole points".into());
+                }
+            }
+        }
+    }
+    Ok(width)
+}
+
+pub(crate) fn face_room(face: &Value, cap: i64) -> Result<(), String> {
+    let mut remaining = cap;
+    if let Some(pips) = face.as_object() {
+        for value in pips.values() {
+            let points = value
+                .as_i64()
+                .filter(|v| *v >= 0)
+                .ok_or("Invalid face points")?;
+            remaining = remaining.checked_sub(points).ok_or("Face point overflow")?;
+        }
+    }
+    if remaining < 1 {
+        return Err(format!("a face may hold at most {cap} points"));
+    }
+    Ok(())
+}
+
+/// A symbol already on this face does not grant another showing.
+pub(crate) fn raise_face(face: &mut Value, symbol: &str, cap: i64) -> Result<bool, String> {
+    face_room(face, cap)?;
+    let current = face[symbol].as_i64().unwrap_or(0);
+    if !face.is_object() {
+        *face = serde_json::json!({});
+    }
+    face[symbol] = Value::from(current.checked_add(1).ok_or("Face point overflow")?);
+    Ok(current == 0)
+}
+
+/// Apply a paid edit to a private copy. The caller only publishes a completed edit.
+pub(crate) fn edit_face(binding: &Value, inputs: &Value) -> Result<Value, String> {
+    let rules = &binding["spec"];
+    let mut state = binding["state"].clone();
+    let cost = rules["cost"]
+        .as_i64()
+        .filter(|v| *v > 0)
+        .ok_or("Invalid edit cost")?;
+    let balance = state["balance"].as_i64().ok_or("Missing balance")?;
+    if balance < cost {
+        return Err("you have no face-points to spend".into());
+    }
+    let symbol = inputs["attribute"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .ok_or("unknown attribute")?;
+    if !rules["symbols"]
+        .as_array()
+        .is_some_and(|keys| keys.contains(&inputs["attribute"]))
+    {
+        return Err(format!("unknown attribute '{symbol}'"));
+    }
+    let cap = rules["cap"].as_i64().ok_or("Missing face limit")?;
+    let unlocked = state["unlocked"].as_u64().ok_or("Invalid die count")?;
+    let dice = state["dice"].as_array_mut().ok_or("Missing dice")?;
+    if dice.len() as u64 > unlocked {
+        return Err("that die is still locked".into());
+    }
+    pool_width(dice)?;
+    let selector = &inputs["die"];
+    let name = selector.as_str().unwrap_or("").trim();
+    let index = selector
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .or_else(|| name.parse::<usize>().ok())
+        .or_else(|| {
+            dice.iter().position(|d| {
+                d["id"]
+                    .as_str()
+                    .is_some_and(|id| !name.is_empty() && id.eq_ignore_ascii_case(name))
+            })
+        })
+        .ok_or("no such die")?;
+    let die = dice.get_mut(index).ok_or("no such die")?;
+    let id = die["id"].clone();
+    let slot = inputs["face"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or("no such face")?;
+    let face = die["faces"].get_mut(slot).ok_or("no such face")?;
+    raise_face(face, symbol, cap)?;
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for die in dice {
+        for face in die["faces"].as_array().ok_or("Missing die faces")? {
+            for (key, value) in face.as_object().ok_or("Invalid pool face")? {
+                if value.as_i64().is_some_and(|v| v > 0) {
+                    *counts.entry(key.clone()).or_default() += 1;
+                }
+            }
+        }
+    }
+    state["marks"]
+        .as_array_mut()
+        .ok_or("Invalid face marks")?
+        .retain(|m| m["die"] != id || m["index"] != inputs["face"]);
+    state["balance"] = Value::from(balance - cost);
+    state["counts"] = serde_json::json!(counts);
+    Ok(serde_json::json!({"state":state, "index":index}))
+}
+
 impl PaidRoll {
     // Compatibility for the first procedure pins only. An authored check
     // without exceptional faces uses the comparison on every face.

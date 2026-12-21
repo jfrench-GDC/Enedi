@@ -221,3 +221,154 @@ class RustOpenPool(unittest.TestCase):
         self.assertEqual(_pool(engine, "ada"), {"Insight": 1})
         self.assertIsNone(_pool(engine, "bo"))
         self.assertEqual(systems.resolve_runtime("dicebound"), {"kind": "builtin"})
+
+
+class CatalogueRound(unittest.TestCase):
+    def test_shipped_round_uses_pinned_faces_through_reload_retry_and_replay(self):
+        from dmcore.scenario import load_scenario
+
+        scene = load_scenario(str(Path(__file__).resolve().parents[1] /
+                                  "scenarios/nightmare_dicebound.yaml"))
+        with tempfile.TemporaryDirectory() as folder, core_bridge.python_gameplay_disabled():
+            path = str(Path(folder) / "round.db")
+            request = {"type": "roll_round", "actor": "pc", "command_id": "round-1"}
+            with StateStore(path, enable_mirror=False) as store:
+                campaign = scene.build_campaign("pool", seed=37)
+                campaign.seed = 37
+                campaign.scenario_revision = store.upsert_scenario_version(scene.id, scene.raw)
+                store.create_campaign(campaign)
+                host = Engine(campaign, store=store, roller=Roller(seed=37))
+                original = copy.deepcopy(campaign.entities["pc"].data["dice"])
+                legacy = Engine(scene.build_campaign("old", seed=37, pinned_runtime={"kind": "legacy"}),
+                                roller=Roller(seed=37))
+                expected = legacy.roll_round("pc")
+                with patch.object(Engine, "_legacy_round_pool", side_effect=AssertionError), patch.object(
+                    core_bridge, "apply_command", wraps=core_bridge.apply_command,
+                ) as apply:
+                    actual = execute_action(request, host)
+                self.assertEqual(apply.call_count, 1)
+                self.assertEqual(actual["pool"], expected)
+                showed = next(r["shown"] for r in legacy._results if r["kind"] == "roll_round")
+                self.assertEqual(actual["shown"], showed)
+                self.assertEqual(host.roller.capture(), legacy.roller.capture())
+                self.assertEqual(campaign.entities["pc"].data["dice"], original)
+            with StateStore(path, enable_mirror=False) as store, patch.object(
+                Engine, "_legacy_round_pool", side_effect=AssertionError,
+            ):
+                restored = Engine(store.load_campaign("pool"), store=store)
+                before = restored.roller.capture()
+                self.assertEqual(execute_action(request, restored), dict(actual, duplicate=True))
+                self.assertEqual(restored.roller.capture(), before)
+                self.assertEqual(len(store.load_action_log("pool")), 1)
+                replay = replay_playthrough(store, "pool")
+                self.assertTrue(replay["ok"], replay)
+                with patch.object(core_bridge, "rust_available", return_value=False):
+                    with self.assertRaisesRegex(EngineError, "EXECUTOR_UNAVAILABLE"):
+                        execute_action(dict(request, command_id="missing"), restored)
+                self.assertEqual(restored.roller.capture(), before)
+                self.assertEqual(store.load_campaign("pool").entities["pc"].data["pool"], expected)
+
+    def test_paid_edit_changes_the_next_real_roll_and_replays_once(self):
+        from dmcore.scenario import load_scenario
+
+        raw = load_scenario(str(Path(__file__).resolve().parents[1] /
+                                "scenarios/nightmare_dicebound.yaml")).raw
+        raw["party"][0]["face_points"] = 1
+        scene = Scenario.from_dict(raw)
+        edit = dict(type="spend_face", actor="pc", die="ash", face=3,
+                    attribute="Vision", command_id="edit")
+        with tempfile.TemporaryDirectory() as folder, core_bridge.python_gameplay_disabled():
+            path = str(Path(folder) / "edit.db")
+            legacy = Engine(scene.build_campaign("legacy", seed=37, pinned_runtime={"kind": "legacy"}),
+                            roller=Roller(seed=37))
+            expected = legacy.spend_face_point("pc", "ash", 3, "Vision")
+            expected_pool = legacy.roll_round("pc")
+            self.assertEqual(expected_pool["Vision"], 1)
+            with StateStore(path, enable_mirror=False) as store, patch.object(
+                Engine, "_legacy_face_edit", side_effect=AssertionError,
+            ):
+                campaign = scene.build_campaign("edit", seed=37)
+                campaign.seed = 37
+                campaign.scenario_revision = store.upsert_scenario_version(scene.id, raw)
+                store.create_campaign(campaign)
+                host = Engine(campaign, store=store, roller=Roller(seed=37))
+                before = copy.deepcopy(campaign.entities["pc"].data)
+                with self.assertRaisesRegex(EngineError, "at most"):
+                    execute_action(dict(edit, face=0, command_id="cap"), host)
+                self.assertEqual(host.campaign.entities["pc"].data, before)
+                with patch.object(core_bridge, "rust_available", return_value=False):
+                    with self.assertRaisesRegex(EngineError, "EXECUTOR_UNAVAILABLE"):
+                        execute_action(edit, host)
+                self.assertEqual(host.campaign.entities["pc"].data, before)
+                self.assertEqual(len(store.load_action_log("edit")), 1)
+                result = execute_action(edit, host)
+                self.assertEqual(result, dict(expected, ok=True))
+                self.assertEqual(result["proficiency"]["Vision"], before["proficiency"]["Vision"] + 1)
+            with StateStore(path, enable_mirror=False) as store, patch.object(
+                Engine, "_legacy_face_edit", side_effect=AssertionError,
+            ), patch.object(Engine, "_legacy_round_pool", side_effect=AssertionError):
+                host = Engine(store.load_campaign("edit"), store=store)
+                self.assertEqual(execute_action(edit, host), dict(result, duplicate=True))
+                rolled = execute_action(dict(type="roll_round", actor="pc", command_id="roll"), host)
+                self.assertEqual(rolled["pool"], expected_pool)
+                self.assertEqual(host.campaign.entities["pc"].data["face_points"], 0)
+                replay = replay_playthrough(store, "edit")
+                self.assertTrue(replay["ok"], replay)
+
+    def test_seal_and_journal_stay_private_across_restarts(self):
+        from dmcore.gate import Gate
+        from dmcore.scenario import load_scenario
+
+        raw = load_scenario(str(Path(__file__).resolve().parents[1] /
+                                "scenarios/nightmare_dicebound.yaml")).raw
+        raw["party"][0]["face_points"] = 1
+        raw["party"].append(dict(copy.deepcopy(raw["party"][0]), id="bo", name="Bo"))
+        scene = Scenario.from_dict(raw)
+        steps = [
+            dict(type="spend_face", die="ash", face=3, attribute="Vision"),
+            dict(type="roll_round"), dict(type="glance"),
+            dict(type="study", feature="barrel"), dict(type="recall", feature="barrel"),
+            dict(type="take", item="lantern"), dict(type="unequip", item="lantern"),
+            dict(type="equip", item="lantern"),
+        ]
+        legacy = Engine(scene.build_campaign("old", seed=19, pinned_runtime={"kind": "legacy"}),
+                        roller=Roller(seed=19))
+        expected = [execute_action(dict(step, actor="pc"), legacy) for step in steps]
+        self.assertEqual(expected[1]["pool"]["Vision"], 1)
+        self.assertTrue(expected[3]["revealed"])
+        self.assertEqual(expected[4]["unlocked"], ["dock-barrel"])
+        with tempfile.TemporaryDirectory() as folder, core_bridge.python_gameplay_disabled(), patch.object(
+            Engine, "_legacy_face_edit", side_effect=AssertionError,
+        ), patch.object(Engine, "_legacy_round_pool", side_effect=AssertionError), patch.object(
+            Gate, "resolve", side_effect=AssertionError,
+        ), patch("dmcore.engine.affordability_gaps", side_effect=AssertionError):
+            path = str(Path(folder) / "two.db")
+            with StateStore(path, enable_mirror=False) as store:
+                campaign = scene.build_campaign("two", seed=19)
+                campaign.seed = 19
+                campaign.scenario_revision = store.upsert_scenario_version(scene.id, raw)
+                store.create_campaign(campaign)
+            for i, step in enumerate(steps):
+                request = dict(step, actor="pc", command_id=str(i))
+                with StateStore(path, enable_mirror=False) as store:
+                    host = Engine(store.load_campaign("two"), store=store)
+                    if i == 3:
+                        with self.assertRaises(EngineError):
+                            execute_action(dict(request, actor="bo", command_id="blocked"), host)
+                    actual = execute_action(request, host)
+                    self.assertEqual(actual, expected[i])
+                with StateStore(path, enable_mirror=False) as store:
+                    host = Engine(store.load_campaign("two"), store=store)
+                    self.assertEqual(execute_action(request, host), dict(actual, duplicate=True))
+                    pc, other = host._resolve("pc"), host._resolve("bo")
+                    self.assertNotIn("barrel", host._scene(pc).get("examined", []))
+                    self.assertNotIn("barrel", host._scene(other).get("marks_seen", []))
+                    self.assertNotIn("dock-barrel", host._journal_unlocked_ids(other))
+                    if i >= 4:
+                        self.assertIn("dock-barrel", host._journal_unlocked_ids(pc))
+                        self.assertNotIn("Insight", pc.data["pool"])
+                        self.assertNotIn("Vision", pc.data["pool"])
+                    if i == len(steps) - 1:
+                        self.assertEqual(host.roller.capture(), legacy.roller.capture())
+                        replay = replay_playthrough(store, "two")
+                        self.assertTrue(replay["ok"], replay)

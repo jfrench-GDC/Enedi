@@ -145,8 +145,19 @@ def test_check_retry_refusal_reload_and_replay(name, success):
         interrupted = store.load_campaign(name)
         assert not interrupted.roll_log and interrupted.entities == persisted_before.entities
         engine = Engine(interrupted, store=store, roller=Roller(seed=seed))
-        with patch.object(core_bridge, "_call", side_effect=reopen):
+        with (patch.object(core_bridge, "_call", side_effect=reopen),
+              patch.object(core_bridge, "apply_command", wraps=core_bridge.apply_command) as submit):
             result = execute_action(request, engine)
+        assert submit.call_count == 1
+        executor, snapshot, command = submit.call_args.args
+        assert executor == "rust" and command["id"] == request["command_id"]
+        assert snapshot["action_binding"]["actor"] == "ada"
+        replayed = core_bridge.apply_command(executor, snapshot, command, roller=Roller(seed=seed))
+        assert replayed["receipt"]["result"]["success"] is success
+        assert core_bridge.replay_logged(snapshot, replayed["command_log"])["ok"]
+        bad_actor = dict(command, actor="bo")
+        with pytest.raises(ValueError, match="Actor is not available"):
+            core_bridge.apply_command(executor, snapshot, bad_actor, roller=Roller(seed=seed))
         assert result["result"]["success"] is success
         assert len(pauses) == 1
         with patch.object(systems, "check_snapshot", side_effect=AssertionError):
@@ -189,7 +200,13 @@ def test_installed_card_actions_match_old_pins(action, face, target):
         with pytest.raises(EngineError):
             execute_action(dict(request, target="absent", command_id="invalid"), engine)
         assert campaign.entities == before
-        result = execute_action(request, engine)
+        with patch.object(core_bridge, "apply_command", wraps=core_bridge.apply_command) as submit:
+            result = execute_action(request, engine)
+        assert submit.call_count == 1
+        executor, snapshot, command = submit.call_args.args
+        assert executor == "rust" and command["id"] == "first"
+        applied = core_bridge.apply_command(executor, snapshot, command, roller=FakeRoller([face]))
+        assert core_bridge.replay_logged(snapshot, applied["command_log"])["ok"]
         assert result == expected and "hands" not in result
         restored = Engine(store.load_campaign(name), store=store)
         assert execute_action(request, restored) == dict(result, duplicate=True)

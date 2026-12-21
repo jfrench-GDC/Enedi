@@ -128,9 +128,9 @@ class Gate:
             tag=self.tag, ability=self.ability,
         )
 
-    def breakdown(self, natural: int) -> dict:
+    def breakdown(self, natural: int, resolved: "GateOutcome | None" = None) -> dict:
         """A human-readable record of *why* the gate came out as it did, for the GM."""
-        o = self.resolve(natural)
+        o = resolved if resolved is not None else self.resolve(natural)
         return {
             "tag": self.tag or None,
             "ability": self.ability or None,

@@ -1,0 +1,29 @@
+{
+  "rules": {"sides": 20, "floor": 1},
+  "program": {
+    "version": 1,
+    "setup": [
+      ["env", ["int", ["or_else", ["get", "$input.environment", "$input.tag"], ["or_else", ["get", "$input.environment", "$input.ability"], 0]]]],
+      ["target", ["int", ["or_else", ["get", "$input.target", "$input.tag"], ["or_else", ["get", "$input.target", "$input.ability"], 0]]]],
+      ["spent", ["mul", ["sub", 0, "$input.per_point"], "$input.spent"]],
+      ["shift", ["add", ["add", "$env", "$target"], ["sub", "$spent", "$input.choice"]]],
+      ["dc", ["max", "$rule.floor", ["add", "$input.base", "$shift"]]],
+      ["bonus", ["sub", ["add", "$input.proficiency", "$input.excess"], "$input.omen"]]
+    ],
+    "draws": [{"count": ["if", "$input.keep_low", 2, 1], "sides": "$rule.sides"}],
+    "resolve": [
+      ["natural", ["lowest", "$faces"]],
+      ["total", ["add", "$natural", "$bonus"]],
+      ["margin", ["sub", "$total", "$dc"]],
+      ["critical", ["or", ["eq", "$natural", "$rule.sides"], ["gte", "$total", "$input.crit_at"]]],
+      ["level", ["if", "$critical", "crit", ["if", ["gte", "$margin", 0], "success", ["if", ["gte", "$margin", ["sub", 0, "$input.partial"]], "partial", "fail"]]]]
+    ],
+    "report": {
+      "success": ["in", "$level", "success", "crit"],
+      "natural": "$natural", "dice": "$faces", "total": "$total",
+      "modifier": "$bonus", "difficulty": "$dc", "margin": "$margin",
+      "level": "$level",
+      "detail": {"env_mod": "$env", "target_mod": "$target", "spent_mod": "$spent"}
+    }
+  }
+}

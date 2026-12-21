@@ -894,7 +894,7 @@ class Engine:
         try:
             if self._kernel_executor == "rust":
                 from .core_bridge import resolve_kernel
-                resolved = resolve_kernel(spec, action_id, ent.id, tgt.id, before, self.roller)
+                resolved = resolve_kernel(spec, action_id, ent.id, tgt.id, before, self.roller, command_id)
             else:
                 from .core_bridge import require_python_gameplay
                 require_python_gameplay("kernel_action")
@@ -1043,7 +1043,7 @@ class Engine:
                      spend: int = 0, invokes: int = 0, pool: int | None = None,
                      position: str = "risky", effect: str = "standard",
                      focus: bool = False, footing_changed: bool = False,
-                     target_rank: int | None = None, purpose: str | None = None):
+                     target_rank: int | None = None, purpose: str | None = None, command_id=None):
         """Resolve a check using the campaign ruleset's engine family.
 
         Dicebound still uses the pool economy; Call of Cthulhu keeps
@@ -1065,7 +1065,7 @@ class Engine:
                     "penalty": penalty, "spend": spend, "invokes": invokes, "pool": pool,
                     "position": position, "effect": effect, "focus": focus, "purpose": purpose,
                     "footing_changed": footing_changed, "target_rank": target_rank,
-                }, self.roller)
+                }, self.roller, command_id)
             except ProcedureError as exc:
                 raise EngineError(str(exc)) from exc
             if self._check_spec["receipt"] == "percentile":
@@ -2169,9 +2169,30 @@ class Engine:
         return new
 
     # -- dicebound economy (decision D-013) --------------------------------
+    def _legacy_round_pool(self, dice):
+        """Preserve the original roll for saves without a round procedure."""
+        pool: dict = {}
+        shown: list[dict] = []
+        for die in dice:
+            if isinstance(die, dict):
+                faces = [normalise_face(f) for f in die.get("faces", [])]
+                die_id = die.get("id", "die")
+            else:  # a Die object, for direct API use
+                faces = list(die.faces)
+                die_id = die.id
+            n = len(faces)
+            if n == 0:
+                continue
+            value = self.roller.roll(f"d{n}").dice[0]
+            face = faces[(value - 1) % n]
+            shown.append({"die": die_id, "value": value, "face": face})
+            for attr, pts in face.items():
+                pool[attr] = pool.get(attr, 0) + pts
+        return pool, shown
+
     @_phased("roll_round")
     def roll_round(self, actor: str = "pc", purpose: str | None = None,
-                   tick_clock: bool = True) -> dict:
+                   tick_clock: bool = True, command_id=None) -> dict:
         """Dicebound: roll the actor's dice into a fresh attribute-point pool.
 
         Each die lands on one face; the face's attribute-points are summed into the
@@ -2191,23 +2212,17 @@ class Engine:
         if ent.data.get("pending_attack"):
             raise PendingAttackError(actor)
         dice = self._aligned_dice(ent)
-        pool: dict = {}
-        shown: list[dict] = []
-        for die in dice:
-            if isinstance(die, dict):
-                faces = [normalise_face(f) for f in die.get("faces", [])]
-                die_id = die.get("id", "die")
-            else:  # a Die object, for direct API use
-                faces = list(die.faces)
-                die_id = die.id
-            n = len(faces)
-            if n == 0:
-                continue
-            value = self.roller.roll(f"d{n}").dice[0]
-            face = faces[(value - 1) % n]
-            shown.append({"die": die_id, "value": value, "face": face})
-            for attr, pts in face.items():
-                pool[attr] = pool.get(attr, 0) + pts
+        if self._check_spec is not None and "round_procedure" in self._check_spec:
+            from .core_bridge import resolve_round_pool
+            from .procedures import ProcedureError
+            try:
+                pool, shown = resolve_round_pool(
+                    self._check_spec["round_procedure"], ent.id, dice, self.roller, command_id,
+                )
+            except ProcedureError as exc:
+                raise EngineError(str(exc)) from exc
+        else:
+            pool, shown = self._legacy_round_pool(dice)
         ent.data["pool"] = dict(pool)
         # A fresh pool is a fresh round: the reaction allowance comes back (D-038).
         self._reset_reactions(ent)
@@ -2681,7 +2696,7 @@ class Engine:
                             effect["damage"] = (
                                 f"{spec['count']}d{spec['sides']}{spec['mod'] + force:+d}{keep}"
                             )
-            breakdown = gate.breakdown(natural)
+            breakdown = gate.breakdown(natural, res)
             breakdown["force"] = force
             if aim_point is not None:
                 breakdown["weak_point"] = str(aim_point.get("id") or aim_point.get("name") or "")
@@ -3505,6 +3520,29 @@ class Engine:
 
     def _resolve_gate(self, ent: Entity, gate: Gate, purpose: str):
         """Roll the actor's d20 and read the gate, with any omen folded in."""
+        if self._check_spec is not None and "gate" in self._check_spec:
+            from types import SimpleNamespace
+            from .core_bridge import resolve_check
+            from .gate import GateOutcome
+            from .procedures import ProcedureError
+
+            gate = replace(gate, omen=self._omen_penalty(ent))
+            inputs = dict(vars(gate), keep_low=self._omen_lowest(ent))
+            start = len(self.campaign.roll_log)
+            roller = SimpleNamespace(roll=functools.partial(self.roll, actor=ent.id, purpose=purpose))
+            try:
+                report = resolve_check(self._check_spec["gate"], ent, inputs, roller)
+            except ProcedureError as exc:
+                raise EngineError(str(exc)) from exc
+            natural = report["natural"]
+            rec = next(row for row in self.campaign.roll_log[start:] if row.dice[0] == natural)
+            result = GateOutcome(
+                outcome=report["level"], natural=natural, total=report["total"],
+                dc=report["difficulty"], choice=gate.choice, proficiency=gate.proficiency,
+                excess=gate.excess, omen=gate.omen, base=gate.base, tag=gate.tag,
+                ability=gate.ability, **report["detail"],
+            )
+            return natural, gate, result, rec
         natural, rec = self._player_natural(ent, purpose)
         gate = replace(gate, omen=self._omen_penalty(ent))
         return natural, gate, gate.resolve(natural), rec
@@ -4566,6 +4604,21 @@ class Engine:
         self._apply_sanity(ent, heal, "lit room")
         return heal
 
+    def _pay_bound_pool(self, ent, item, action, cost):
+        from .core_bridge import resolve_payment
+        from .procedures import ProcedureError
+
+        try:
+            result = resolve_payment(ent.id, ent.data.get("pool") or {}, cost)
+        except ProcedureError as exc:
+            raise EngineError(str(exc)) from exc
+        if result["missing"]:
+            missing = result["missing"]
+            if action in ("recall", "look"):
+                missing = [line.rsplit(" x", 1)[0] for line in missing]
+            raise UnaffordableError(ent.id, item, action, missing)
+        ent.data["pool"] = result["pool"]
+
     @_phased("look")
     def look(self, actor: str = "pc") -> dict:
         """Spend one Vision to look harder: find what the place (or foe) is hiding.
@@ -4587,15 +4640,20 @@ class Engine:
             raise EngineError("the boat has already left the dock")
         here = self.campaign.entities.get(self.campaign.current_location)
         where = here.name if here is not None else "here"
-        pool = dict(ent.data.get("pool") or {})
-        if int(pool.get("Vision", 0) or 0) < 1:
-            raise UnaffordableError(actor, where, "look", ["Vision"])
-        pool["Vision"] = int(pool["Vision"]) - 1
-        if pool["Vision"] <= 0:
-            del pool["Vision"]
-        ent.data["pool"] = pool
+        costs = (self._check_spec or {}).get("pool_costs")
+        if costs is not None:
+            cost = costs["look"]
+            self._pay_bound_pool(ent, where, "look", cost)
+        else:
+            pool = dict(ent.data.get("pool") or {})
+            if int(pool.get("Vision", 0) or 0) < 1:
+                raise UnaffordableError(actor, where, "look", ["Vision"])
+            pool["Vision"] = int(pool["Vision"]) - 1
+            if pool["Vision"] <= 0:
+                del pool["Vision"]
+            ent.data["pool"] = pool
         check = {"ability": "Vision", "dc": 12, "tag": "perception", "partial": 3}
-        gate = self._build_gate(ent, None, check, {"Vision": 1})
+        gate = self._build_gate(ent, None, check, costs["look"] if costs is not None else {"Vision": 1})
         natural, gate, res, rec = self._resolve_gate(ent, gate, f"look around {where}")
         rec.outcome = res.outcome
         # Looking harder is also looking around: what was lying in the open is
@@ -4668,7 +4726,7 @@ class Engine:
         self.record_fact("character", note, [ent.id])
         self._award_check_points(ent, res.outcome, reason="look")
         breakdown = self._decorate_gate(
-            gate.breakdown(natural),
+            gate.breakdown(natural, res),
             action="Looking harder",
             success="You pierce the fog and make out what was hidden.",
             partial="The fog thins in one place; the rest stays hidden.",
@@ -4738,16 +4796,21 @@ class Engine:
             self._results.append(out)
             self._save()
             return out
-        cost = {str(k): int(v) for k, v in (mark.get("cost") or {"Vision": 1}).items()}
-        pool = dict(ent.data.get("pool") or {})
-        missing = affordability_gaps(pool, cost)
-        if missing:
-            raise UnaffordableError(ent.id, fid or "the mark", "study", missing)
-        for attr, n in cost.items():
-            pool[attr] = int(pool.get(attr, 0) or 0) - n
-            if pool[attr] <= 0:
-                del pool[attr]
-        ent.data["pool"] = pool
+        costs = (self._check_spec or {}).get("pool_costs")
+        if costs is not None:
+            cost = dict(mark.get("cost") or costs["study"])
+            self._pay_bound_pool(ent, fid or "the mark", "study", cost)
+        else:
+            cost = {str(k): int(v) for k, v in (mark.get("cost") or {"Vision": 1}).items()}
+            pool = dict(ent.data.get("pool") or {})
+            missing = affordability_gaps(pool, cost)
+            if missing:
+                raise UnaffordableError(ent.id, fid or "the mark", "study", missing)
+            for attr, n in cost.items():
+                pool[attr] = int(pool.get(attr, 0) or 0) - n
+                if pool[attr] <= 0:
+                    del pool[attr]
+            ent.data["pool"] = pool
         check = mark.get("check") if isinstance(mark.get("check"), dict) else {
             "ability": "Vision", "dc": 12, "tag": "perception", "partial": 3,
         }
@@ -4758,7 +4821,7 @@ class Engine:
         miss_line = str((mark.get("prose") or {}).get("miss") or "").strip() or (
             "Whatever is scored there will not resolve.")
         gate = self._decorate_gate(
-            built.breakdown(natural),
+            built.breakdown(natural, res),
             action="Examining the mark",
             success=seen_line,
             partial=miss_line,
@@ -4809,13 +4872,19 @@ class Engine:
             self._results.append(out)
             self._save()
             return out
-        pool = dict(ent.data.get("pool") or {})
-        if int(pool.get("Insight", 0) or 0) < 1:
-            raise UnaffordableError(ent.id, fid or "the mark", "recall", ["Insight"])
-        pool["Insight"] = int(pool["Insight"]) - 1
-        if pool["Insight"] <= 0:
-            del pool["Insight"]
-        ent.data["pool"] = pool
+        costs = (self._check_spec or {}).get("pool_costs")
+        if costs is not None:
+            cost = costs["recall"]
+            self._pay_bound_pool(ent, fid or "the mark", "recall", cost)
+        else:
+            pool = dict(ent.data.get("pool") or {})
+            if int(pool.get("Insight", 0) or 0) < 1:
+                raise UnaffordableError(ent.id, fid or "the mark", "recall", ["Insight"])
+            pool["Insight"] = int(pool["Insight"]) - 1
+            if pool["Insight"] <= 0:
+                del pool["Insight"]
+            ent.data["pool"] = pool
+            cost = {"Insight": 1}
         unlocked = self._unlock_journal(ent, on="recall", feature=fid)
         book = self._journal_by_id(ent)
         note = ""
@@ -4831,7 +4900,7 @@ class Engine:
         scene["marks_recalled"] = recalled
         self.record_fact("character", note, [ent.id])
         payload = {"actor": ent.id, "feature": fid, "note": note,
-                   "unlocked": unlocked, "cost": {"Insight": 1}}
+                   "unlocked": unlocked, "cost": dict(cost)}
         self.record_event("recall", payload)
         out = {"kind": "recall", **payload}
         self._results.append(out)
@@ -4935,7 +5004,7 @@ class Engine:
             natural, built, res, rec = self._resolve_gate(
                 ent, built, f"read {world.name}")
             rec.outcome = res.outcome
-            gate = built.breakdown(natural)
+            gate = built.breakdown(natural, res)
             if res.outcome not in ("success", "crit"):
                 if res.outcome == "partial":
                     note = "The writing will not settle. You can try again."
@@ -5173,7 +5242,7 @@ class Engine:
                 partial_sfx = self._feature_sound(match, "partial")
                 fail_sfx = self._feature_sound(match, "fail")
                 gate = self._decorate_gate(
-                    built.breakdown(natural),
+                    built.breakdown(natural, res),
                     action=f"Opening the {word}",
                     success=self._feature_line(
                         match, "open", f"You get the {name} open."),
@@ -5375,7 +5444,7 @@ class Engine:
             natural, built, res, rec = self._resolve_gate(
                 ent, built, "ask the captain to take you back")
             rec.outcome = res.outcome
-            gate = built.breakdown(natural)
+            gate = built.breakdown(natural, res)
             if res.outcome in ("success", "crit"):
                 text = lines.get("plea_success") or (
                     "He nods once and casts off. The dock shrinks into the mist. "
@@ -5620,7 +5689,7 @@ class Engine:
             lose = lines.get(lose_key) or (
                 "His hand stays on the blade. This is the only thing he trusts in the fog.")
         gate = self._decorate_gate(
-            built.breakdown(natural),
+            built.breakdown(natural, res),
             action=action,
             success=win,
             partial=near,
@@ -5803,7 +5872,7 @@ class Engine:
         lose = lines.get("wait_fail") or (
             'He will not meet your eye. "I will not stay past what I said."')
         gate = self._decorate_gate(
-            built.breakdown(natural),
+            built.breakdown(natural, res),
             action="Asking him to wait",
             success=win,
             partial=lose,
@@ -6248,7 +6317,7 @@ class Engine:
         return FACE_POINT_COMBAT
 
     def spend_face_point(self, actor: str, die: "int | str", face: int,
-                         attribute: str) -> dict:
+                         attribute: str, *, command_id=None) -> dict:
         """Spend one unspent face-point to raise a pip or fill a blank face.
 
         Respects the per-face cap. Cracked (emptied) faces may be rebuilt.
@@ -6257,6 +6326,49 @@ class Engine:
         ent = self._resolve(actor)
         if self.campaign.ruleset != "dicebound":
             raise EngineError("face-points belong to the dicebound ruleset")
+        if self._check_spec is not None and "face_edit" in self._check_spec:
+            from .core_bridge import resolve_face_edit
+            from .procedures import ProcedureError
+            binding = self._check_spec["face_edit"]
+            attr = canonical_attribute(attribute, {"attributes": binding["symbols"]})
+            state = {
+                "dice": ent.data.get("dice") or [],
+                "unlocked": ent.data.get("dice_unlocked") or binding["count"],
+                "balance": ent.data.get("face_points") or 0,
+                "marks": ent.data.get("hurt_faces") or [],
+            }
+            try:
+                result = resolve_face_edit(binding, ent.id, state, {
+                    "die": die, "face": int(face), "attribute": attr,
+                }, command_id)
+            except ProcedureError as exc:
+                raise EngineError(str(exc)) from exc
+            updated = result["state"]
+            ent.data.update(dice=updated["dice"], proficiency=updated["counts"],
+                            hurt_faces=updated["marks"], face_points=updated["balance"])
+            die_index, face_index = result["index"], int(face)
+        else:
+            die_index, face_index, attr = self._legacy_face_edit(ent, die, face, attribute)
+        built = ent.data["dice"][die_index]
+        nxt = built["faces"][face_index]
+        out = {
+            "kind": "spend_face",
+            "actor": ent.id,
+            "die": built.get("id"),
+            "die_index": die_index,
+            "face": face_index,
+            "attribute": attr,
+            "face_now": dict(nxt),
+            "face_points": ent.data["face_points"],
+            "proficiency": dict(ent.data["proficiency"]),
+        }
+        self.record_event("face_point_spent", out)
+        self._results.append(out)
+        self._save()
+        return out
+
+    def _legacy_face_edit(self, ent, die, face, attribute):
+        """Compatibility with campaigns opened before the edit operation was pinned."""
         points = int(ent.data.get("face_points", 0) or 0)
         if points < 1:
             raise EngineError("you have no face-points to spend")
@@ -6307,21 +6419,7 @@ class Engine:
                     and int(h.get("index", -1)) == face_index)
         ]
         ent.data["hurt_faces"] = hurt
-        out = {
-            "kind": "spend_face",
-            "actor": ent.id,
-            "die": built.get("id"),
-            "die_index": die_index,
-            "face": face_index,
-            "attribute": attr,
-            "face_now": dict(nxt),
-            "face_points": ent.data["face_points"],
-            "proficiency": dict(ent.data["proficiency"]),
-        }
-        self.record_event("face_point_spent", out)
-        self._results.append(out)
-        self._save()
-        return out
+        return die_index, face_index, attr
 
     def unlock_third_die(self, actor: str, *, seed: int | None = None,
                          die_id: str = "bone") -> dict:
@@ -7356,7 +7454,7 @@ class Engine:
                 ent, gate, purpose=f"force {dest.name}")
             result = res.outcome
             rec.outcome = result
-            breakdown = gate.breakdown(natural)
+            breakdown = gate.breakdown(natural, res)
             breakdown["force"] = force_pts
             word = dest.name
             open_line = str(prose.get("success") or prose.get("open")

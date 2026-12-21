@@ -1,6 +1,9 @@
 # Native dependencies
 
-Audit of what a new campaign still runs in Python. Evidence is this tree. There is no `catalog/content` directory; saved profiles are `engine/rulesets/*.json`, which `paths.rulesets_dir()` loads (`DM_CONTENT`, otherwise the `engine/` folder).
+This is the historical family inventory before the M2 check migration. See the [route register](mechanics-audit.md#route-register) and [ownership ledger](ownership.md) for current execution. A builtin label can now include a pinned check program. New Dicebound campaigns also pin face editing, pool opening, selected payments and graded checks.
+
+## Historical baseline
+There is no `catalog/content` directory; saved profiles are `engine/rulesets/*.json`, which `paths.rulesets_dir()` loads (`DM_CONTENT`, otherwise the `engine/` folder).
 
 A new campaign is pinned in `systems.resolve_runtime`, called from `scenario.Scenario.build_campaign`. An id in `systems.PROFILES` returns `{kind: builtin}` and the campaign stores no runtime snapshot (`state.Campaign.runtime_spec`). The Rust executor is recorded only for `kind: procedures`, by `procedure_play.ensure_executor` → `core_bridge.for_new_campaign` (`enedi_core`). `systems._attach_procedures` still attaches a generated document for a family that already has an engine, and that attachment leaves `runtime_status` as builtin, authored, or declarative.
 

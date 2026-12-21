@@ -802,7 +802,8 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
                 _remember_command(engine, command_id, spec.get("type") or "", digest, result)
         return result
     except EngineError as exc:
-        if str(exc) != "command payload conflict":
+        from .core_bridge import ExecutorUnavailable
+        if str(exc) != "command payload conflict" and not isinstance(exc.__cause__, ExecutorUnavailable):
             _commit_refusal(engine, spec, command_id, digest, str(exc), chooser)
         raise
 
@@ -986,6 +987,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
             focus=bool(spec.get("focus")),
             footing_changed=bool(spec.get("footing_changed")),
             target_rank=spec.get("target_rank"),
+            command_id=spec.get("command_id"),
             purpose=spec.get("purpose"),
         )
         out = o.to_dict()
@@ -1009,7 +1011,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         if tick_clock is not True and tick_clock is not False:
             tick_clock = True
         pool = engine.roll_round(actor, purpose=spec.get("purpose"),
-                                 tick_clock=bool(tick_clock))
+                                 tick_clock=bool(tick_clock), command_id=spec.get("command_id"))
         # The pool is what the engine returns; the per-die faces live in the
         # roll_round result it just recorded. A later result (the place's Sanity
         # toll) must not hide those faces or the clock line.
@@ -1119,7 +1121,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
             spec.get("actor", "pc"),
             spec.get("die", 0),
             int(spec.get("face", 0)),
-            str(spec.get("attribute") or ""),
+            str(spec.get("attribute") or ""), command_id=spec.get("command_id"),
         )
         return {"ok": True, **spent}
     if t == "quilp_bargain":  # trade the red-seal scrap for the third die

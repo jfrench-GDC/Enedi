@@ -324,6 +324,10 @@ impl Frame<'_> {
 
 pub fn evaluate(request: &str) -> Result<String> {
     let input: Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
+    Ok(evaluate_value(&input)?.to_string())
+}
+
+pub(crate) fn evaluate_value(input: &Value) -> Result<Value> {
     let plan: Program =
         serde_json::from_value(input["program"].clone()).map_err(|e| e.to_string())?;
     if plan.version != 1 {
@@ -331,7 +335,7 @@ pub fn evaluate(request: &str) -> Result<String> {
     }
     let mut frame = Frame {
         program: &plan,
-        data: &input,
+        data: input,
         vars: BTreeMap::new(),
         budget: 4096,
     };
@@ -365,7 +369,7 @@ pub fn evaluate(request: &str) -> Result<String> {
         }
     }
     if input["faces"].is_null() {
-        return Ok(json!({"status":"waiting_roll","draws":draws}).to_string());
+        return Ok(json!({"status":"waiting_roll","draws":draws}));
     }
     let faces = list(&input["faces"])?;
     if let Some(threshold) = repeat.filter(|_| total > 0) {
@@ -384,7 +388,7 @@ pub fn evaluate(request: &str) -> Result<String> {
             return Err("Check exceeded its draw budget".into());
         }
         if left > 0 {
-            return Ok(json!({"status":"waiting_roll","draws":[[left,sides,false]]}).to_string());
+            return Ok(json!({"status":"waiting_roll","draws":[[left,sides,false]]}));
         }
     } else if faces.len() != total as usize {
         return Err("Wrong number of faces".into());
@@ -421,7 +425,7 @@ pub fn evaluate(request: &str) -> Result<String> {
     {
         return Err("Invalid check result".into());
     }
-    Ok(report.to_string())
+    Ok(report)
 }
 
 #[cfg(test)]

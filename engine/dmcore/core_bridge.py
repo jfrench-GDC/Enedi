@@ -120,13 +120,17 @@ def rehearse_authoring(document: dict, case: dict) -> dict:
     return _call(rehearse, json.dumps(document, allow_nan=False), json.dumps(case, allow_nan=False))
 
 
+class ExecutorUnavailable(ProcedureError):
+    """A missing runtime is retryable after the installation is repaired."""
+
+
 def _core():
     try:
         import enedi_core
     except ImportError as exc:
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: the Rust core is not installed") from exc
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: the Rust core is not installed") from exc
     if not rust_available():
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: this core has no executor")
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: this core has no executor")
     return enedi_core
 
 
@@ -142,44 +146,61 @@ class SheetBindingError(ProcedureError):
     """One seat cannot initialise an authored resource from its sheet."""
 
 
-def resolve_kernel(spec, action, actor, target, state, roller):
-    resolve = getattr(_core(), "resolve_kernel", None)
-    if not callable(resolve):
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for card actions")
-    request = dict(spec=spec, action=action, actor=actor, target=target, state=state)
-    result = _call(resolve, json.dumps(request, allow_nan=False))
-    if result.get("status") == "waiting_roll":
-        request["face"] = roller.roll(f"1d{result['sides']}").total
-        result = _call(resolve, json.dumps(request, allow_nan=False))
-    return result
+def resolve_payment(actor, pool, cost):
+    binding = {"kind": "payment", "actor": actor, "spec": {"cost": cost}, "state": pool}
+    command = {"type": "play", "actor": actor}
+    return apply_command(RUST, {"action_binding": binding}, command)["receipt"]["result"]
 
 
-def resolve_check(spec, actor, inputs, roller):
-    """Supply the requested physical dice. The installed core owns all readings."""
-    resolve = getattr(_core(), "resolve_check", None)
-    if not callable(resolve):
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for pinned checks")
-    request = {"program": spec["program"], "rules": spec["rules"], "sheet": actor.data,
-               "name": actor.name, "inputs": inputs}
-    faces = []
-    for _ in range(101):
-        pause = _call(resolve, json.dumps(request, allow_nan=False))
-        if pause.get("status") != "waiting_roll":
-            return pause
-        for count, sides, together in pause["draws"]:
-            if together:
-                faces.extend(roller.roll(f"{count}d{sides}").dice)
-            else:
-                faces.extend(roller.roll(f"1d{sides}").dice[0] for _ in range(count))
-        request["faces"] = faces
-    raise ProcedureError("Check exceeded its draw budget")
+def resolve_face_edit(spec, actor, state, inputs, command_id=None):
+    binding = {"kind": "face", "actor": actor, "spec": spec, "state": state}
+    command = {"type": "play", "actor": actor, "inputs": inputs}
+    if command_id:
+        command["id"] = command_id
+    return apply_command(RUST, {"action_binding": binding}, command)["receipt"]["result"]
+
+
+def resolve_round_pool(procedure, actor, dice, roller, command_id=None):
+    """Submit the pinned procedure with this seat's current authored dice."""
+    command = {"type": "play", "procedure": procedure["id"], "actor": actor}
+    if command_id:
+        command["id"] = command_id
+    result = apply_command(
+        RUST,
+        {"document": {"procedures": [procedure]}, "external_roller": True,
+         "dice": {actor: dice}},
+        command,
+        roller=roller,
+    )
+    receipt = result["receipt"]
+    if result["status"] != "completed" or "shown" not in receipt:
+        raise ProcedureError("Round procedure must open a pool")
+    return receipt["state"]["pool"][actor], receipt["shown"]
+
+
+def resolve_kernel(spec, action, actor, target, state, roller, command_id=None):
+    binding = {"kind": "pool", "actor": actor, "spec": spec, "state": state}
+    command = {"type": "play", "actor": actor, "action": action, "target": target}
+    if command_id:
+        command["id"] = command_id
+    return apply_command(RUST, {"action_binding": binding}, command, roller=roller)["receipt"]["result"]
+
+
+def resolve_check(spec, actor, inputs, roller, command_id=None):
+    """The host supplies a trusted campaign snapshot and physical dice."""
+    binding = {"kind": "check", "actor": actor.id, "spec": spec, "sheet": actor.data,
+               "name": actor.name}
+    command = {"type": "play", "actor": actor.id, "inputs": inputs}
+    if command_id:
+        command["id"] = command_id
+    return apply_command(RUST, {"action_binding": binding}, command, roller=roller)["receipt"]["result"]
 
 
 def sheet_seeds(resources: dict, data: dict) -> dict:
     """Resolve the acting seat's declared field bindings in the installed core."""
     project = getattr(_core(), "sheet_seeds", None)
     if not callable(project):
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the Rust core for sheet bindings")
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core for sheet bindings")
     try:
         return _call(project, json.dumps(resources, allow_nan=False), json.dumps(data, allow_nan=False))
     except (ProcedureError, ValueError) as exc:
@@ -195,7 +216,7 @@ def check(executor: str) -> str:
 def for_new_campaign() -> str:
     """A supported campaign starts on Rust. An older save keeps the pin it already has."""
     if not rust_available():
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: a new campaign needs the Rust core")
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: a new campaign needs the Rust core")
     return RUST
 
 
@@ -325,19 +346,28 @@ def offers(view: dict) -> dict:
 
 def _supply_faces(result: dict, roller, command: dict, draws: list) -> dict:
     """Draw the faces a paused command requested, then stamp the finished receipt."""
-    for _ in range(100):
+    for _ in range(101):
         if result.get("status") != "waiting_roll":
             payload = dict(command)
             payload["rolls"] = [{"sides": sides, "faces": list(faces)} for sides, faces in draws]
             return _call(_core().complete_command, json.dumps(result), json.dumps(payload))
         pause = result.get("waiting") or {}
+        if "draws" in pause:
+            batch = []
+            for count, sides, together in pause["draws"]:
+                faces = (list(roller.roll(f"{count}d{sides}").dice) if together else
+                         [roller.roll(f"1d{sides}").dice[0] for _ in range(count)])
+                batch.append({"sides": sides, "faces": faces})
+                draws.append((sides, faces))
+            result = resume(RUST, result, {"draws": batch})
+            continue
         count = int(pause.get("count") or 0)
         supply = pause.get("supply")
         if isinstance(supply, list) and supply:
             sides = pause.get("tickets")
             project = getattr(_core(), "weighted_faces", None)
             if not callable(project) or not isinstance(sides, int) or sides < 1:
-                raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the Rust core for weighted rolls")
+                raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core for weighted rolls")
             tickets = [roller.roll(f"1d{sides}").total for _ in range(count)]
             faces = _call(project, json.dumps(supply), tickets)
             draws.append((sides, faces))

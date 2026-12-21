@@ -51,7 +51,41 @@ fn validate(spec: &Value, state: &Value, id: &str) -> Result<()> {
     }
     Ok(())
 }
-fn apply(request: &Value) -> Result<Value> {
+/// Sparse pools omit exhausted symbols. Persistent sheets keep zero balances.
+pub(crate) fn pay(balances: &mut Value, costs: &Value, sparse: bool) -> Result<Vec<String>> {
+    let costs = costs.as_object().ok_or("Missing costs")?;
+    let mut missing = Vec::new();
+    let mut debits = Vec::new();
+    for (id, cost) in costs {
+        let pay = amount(cost)?;
+        let before = match balances.get(id) {
+            Some(n) => amount(n)?,
+            None if sparse => 0,
+            None => return Err("Missing balance".into()),
+        };
+        if id.trim().is_empty() || pay < 0 || before < 0 {
+            return Err("Invalid payment".into());
+        }
+        if before < pay {
+            missing.push(format!("{id} x{}", pay - before));
+        } else {
+            debits.push((id, before - pay));
+        }
+    }
+    if missing.is_empty() && !debits.is_empty() {
+        let pool = balances.as_object_mut().ok_or("Invalid balances")?;
+        for (id, remaining) in debits {
+            if sparse && remaining == 0 {
+                pool.remove(id);
+            } else {
+                pool.insert(id.clone(), json!(remaining));
+            }
+        }
+    }
+    Ok(missing)
+}
+
+pub(crate) fn apply(request: &Value) -> Result<Value> {
     let spec = &request["spec"];
     let name = key(&request["action"])?;
     let actor = key(&request["actor"])?;
@@ -80,14 +114,8 @@ fn apply(request: &Value) -> Result<Value> {
             .ok_or("Card is not in hand")?;
         hand.remove(pos);
     }
-    for (id, cost) in action["cost"].as_object().ok_or("Missing costs")? {
-        let balance = &mut after["balances"][actor][id];
-        let pay = amount(cost)?;
-        let before = amount(balance)?;
-        if pay < 0 || before < pay {
-            return Err("Not enough resources".into());
-        }
-        *balance = json!(before - pay);
+    if !pay(&mut after["balances"][actor], &action["cost"], false)?.is_empty() {
+        return Err("Not enough resources".into());
     }
     let mut out = json!({"action":name,"target":target,"roll":null});
     let effect = if let Some(card) = card {

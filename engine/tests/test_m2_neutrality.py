@@ -173,6 +173,30 @@ class MechanicalNeutrality(unittest.TestCase):
                     self.assertEqual(play(key, 4), (True, (1, True)))
                     self.assertEqual(play(key, 5), (False, (0, False)))
 
+    def test_cp09_broken_draft_references_block_host_publication_until_repaired(self):
+        profile = json.loads((Path(__file__).resolve().parents[1] / "rulesets/ash-ledger.json").read_text())
+        draft = core_bridge.compile_bundle(profile)["draft"]
+        with core_bridge.python_gameplay_disabled():
+            baseline = core_bridge.host_plan(draft)
+            self.assertTrue(baseline["ok"], baseline["diagnostics"])
+            for section, path in (
+                ("values", "/rules/procedures/0/steps/0/against"),
+                ("dice", "/rules/procedures/0/steps/0/die"),
+                ("procedures", "/rules/actions/0/procedure"),
+                ("seats", "/rules/actions/0/seat"),
+                ("actions", "/presentation/panels/0/bindings/0"),
+            ):
+                with self.subTest(section=section):
+                    broken = json.loads(json.dumps(draft))
+                    broken["rules"][section] = []
+                    refused = core_bridge.host_plan(broken)
+                    self.assertFalse(refused["ok"])
+                    self.assertIsNone(refused["plan"])
+                    self.assertIn(path, [issue["path"] for issue in refused["diagnostics"]])
+                    self.assertEqual(broken["rules"][section], [])
+                    broken["rules"][section] = draft["rules"][section]
+                    self.assertEqual(core_bridge.host_plan(broken), baseline)
+
     def test_cp09_a_missing_face_consumer_blocks_import(self):
         from dmcore.blank_play import change_face_document
         from dmcore.procedures import ProcedureError
@@ -278,7 +302,9 @@ class MechanicalNeutrality(unittest.TestCase):
             self.addCleanup(host._overlay.cleanup)
             host.roller.roll.side_effect = [Mock(total=t) for t in (3, 3, 2)]
             request = {"type": "kernel_action", "actor": "pc", "action": "chart", "command_id": "w1"}
-            result = execute_action(request, host)
+            with patch.object(core_bridge, "apply_command", wraps=core_bridge.apply_command) as apply:
+                result = execute_action(request, host)
+            opening = apply.call_args.args[1]
             self.assertTrue(result["hit"])
             self.assertEqual(result["roll"], 19)
             self.assertEqual(host.roller.roll.call_count, 3)
@@ -286,6 +312,24 @@ class MechanicalNeutrality(unittest.TestCase):
             execute_action(request, restored)
             self.assertEqual([(r.formula, list(r.dice)) for r in restored.campaign.roll_log],
                              [("1d3", [9]), ("1d3", [9]), ("1d3", [1])])
+
+            log = restored.campaign.procedure_state["command_log"]
+            self.assertTrue(core_bridge.replay_logged(opening, log)["ok"])
+            self.assertEqual(host.roller.roll.call_count, 3)
+            for change in ("extra", "missing", "wrong die", "invented face"):
+                altered = json.loads(json.dumps(log))
+                rolls = altered["w1"]["request"]["rolls"]
+                if change == "extra":
+                    rolls.append(rolls[-1])
+                elif change == "missing":
+                    rolls.pop()
+                elif change == "wrong die":
+                    rolls[0]["sides"] = 2
+                else:
+                    rolls[-1]["faces"] = [2]
+                # Forging the receipt as well cannot make an impossible draw legal.
+                altered["w1"]["receipt"]["rolls"] = rolls
+                self.assertFalse(core_bridge.replay_logged(opening, altered)["ok"], change)
 
     def test_invalid_instruments_refuse_before_drawing_or_paying(self):
         from dmcore.engine import EngineError

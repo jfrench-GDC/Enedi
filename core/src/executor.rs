@@ -178,6 +178,9 @@ pub fn replay_logged(session: &str, log: &str) -> Result<String, String> {
         (seq.is_none(), seq, *id)
     });
     let mut current = session.to_string();
+    // A resumed seat carries the physical draws made before the choice.
+    // The host includes that prefix again on each answer's receipt.
+    let mut pending_draws = Vec::new();
     let mut divergences = Vec::new();
     for (index, (id, prior)) in ordered.into_iter().enumerate() {
         // Even a refused command occupies a slot, despite leaving state unchanged.
@@ -208,8 +211,8 @@ pub fn replay_logged(session: &str, log: &str) -> Result<String, String> {
                 "note": "digest diverged",
             }));
         }
-        let replayed = match apply_command(&current, &request.to_string()) {
-            Ok(body) => serde_json::from_str(&body).map_err(|e| e.to_string())?,
+        let replayed = match replay_command(&current, request, &mut pending_draws) {
+            Ok(body) => body,
             Err(_) => {
                 divergences.push(json!({
                     "id": id,
@@ -244,6 +247,69 @@ pub fn replay_logged(session: &str, log: &str) -> Result<String, String> {
     .to_string())
 }
 
+/// Feed physical draws only to a replayed pause. A live request cannot
+/// choose its own faces by attaching a recorded list to a play command.
+fn replay_command(
+    session: &str,
+    request: &Value,
+    pending: &mut Vec<Value>,
+) -> Result<Value, String> {
+    let raw = apply_command(session, &request.to_string())?;
+    let mut body: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let Some(recorded) = request.get("rolls") else {
+        return Ok(body);
+    };
+    let draws = recorded.as_array().ok_or("Invalid recorded rolls")?;
+    let prior = match request["type"].as_str() {
+        Some("answer" | "cancel") => pending.as_slice(),
+        _ => &[],
+    };
+    let fresh = draws.strip_prefix(prior).ok_or("Changed pending rolls")?;
+    let mut remaining = fresh;
+    // A deterministic check has an empty batch. Its one continuation
+    // consumes no physical faces, so bound the loop independently.
+    let mut budget = 100;
+    while !terminal(&body) {
+        if budget == 0 {
+            return Err("Replay exceeded its draw budget".into());
+        }
+        budget -= 1;
+        let pause = &body["waiting"];
+        if let Some(groups) = pause["draws"].as_array() {
+            if remaining.len() < groups.len() {
+                return Err("Missing draw group".into());
+            }
+            let (batch, tail) = remaining.split_at(groups.len());
+            body = resume_value(body, &json!({"draws":batch}), false)?;
+            remaining = tail;
+            continue;
+        }
+        let (draw, rest) = remaining.split_first().ok_or("Missing recorded draw")?;
+        remaining = rest;
+        let sides = pause.get("tickets").unwrap_or(&pause["sides"]);
+        let faces = draw["faces"].as_array().ok_or("Missing faces")?;
+        if body["status"] != "waiting_roll"
+            || &draw["sides"] != sides
+            || pause["count"].as_u64() != Some(faces.len() as u64)
+        {
+            return Err("Unexpected recorded draw".into());
+        }
+        body = resume_value(body, &json!({"faces": faces}), false)?;
+    }
+    if !remaining.is_empty() {
+        return Err("Unexpected recorded draw".into());
+    }
+    pending.clear();
+    if matches!(
+        body["status"].as_str(),
+        Some("waiting_choice" | "waiting_participant" | "waiting_reaction")
+    ) {
+        pending.clone_from(draws);
+    }
+    let finished = complete_command(&body.to_string(), &request.to_string())?;
+    serde_json::from_str(&finished).map_err(|e| e.to_string())
+}
+
 fn next_sequence(log: &serde_json::Map<String, Value>) -> i64 {
     log.values()
         .filter_map(|row| row.get("seq").and_then(i64_of))
@@ -275,15 +341,136 @@ pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
         .get("type")
         .and_then(Value::as_str)
         .ok_or_else(|| "a command type is required".to_string())?;
-    let body = match kind {
-        "end_turn" => end_turn_body(session)?,
-        "play" => play_body(session, &command)?,
-        "answer" => resume_body(session, &command, "answer")?,
-        "cancel" => resume_body(session, &command, "cancel")?,
-        other => return Err(format!("unknown command {other}")),
+    // The host selects a previously verified campaign pin. A player payload
+    // cannot supply a program, change the acting seat or inject physical dice.
+    let body = if session_value.get("action_binding").is_some() {
+        if kind != "play" || session_value["pause"].is_object() {
+            return Err("Expected a fresh play on the bound action".into());
+        }
+        bound_play(session_value.clone(), &command)?
+    } else {
+        match kind {
+            "end_turn" => end_turn_body(session)?,
+            "play" => play_body(session, &command)?,
+            "answer" => resume_body(session, &command, "answer")?,
+            "cancel" => resume_body(session, &command, "cancel")?,
+            other => return Err(format!("unknown command {other}")),
+        }
     };
     require_known_facts(&body, &command)?;
     Ok(finish_command(body, &session_value, &command).to_string())
+}
+
+/// Bind a seat snapshot to a reusable check or pool action. Only the
+/// continuation has access to prior draws. The actor and program come from
+/// the campaign, while inputs, action and target come from the request.
+fn bound_play(mut session: Value, command: &Value) -> Result<Value, String> {
+    let binding = &session["action_binding"];
+    let actor = binding["actor"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing seat")?;
+    if command["actor"] != actor {
+        return Err("Actor is not available".into());
+    }
+    let request = match binding["kind"].as_str() {
+        Some("payment") => {
+            if !command["target"].is_null() {
+                return Err("Expected a personal payment".into());
+            }
+            let mut pool = binding["state"].clone();
+            let missing = crate::kernel::pay(&mut pool, &binding["spec"]["cost"], true)?;
+            let status = if missing.is_empty() {
+                "completed"
+            } else {
+                "refused"
+            };
+            session["action_binding"]["state"] = pool.clone();
+            return Ok(json!({"status":status,"session":session,
+                "bound_result":{"pool":pool,"missing":missing}}));
+        }
+        Some("face") => {
+            if !command["target"].is_null() {
+                return Err("Expected a personal edit".into());
+            }
+            let result = crate::resolution::edit_face(binding, &command["inputs"])?;
+            session["action_binding"]["state"] = result["state"].clone();
+            return Ok(json!({"status":"completed","session":session,"bound_result":result}));
+        }
+        Some("check") => {
+            if !command["target"].is_null() || !command["inputs"].is_object() {
+                return Err("Expected check inputs for the acting seat".into());
+            }
+            json!({"program": binding["spec"]["program"], "rules": binding["spec"]["rules"],
+                "sheet": binding["sheet"], "name": binding["name"], "inputs": command["inputs"]})
+        }
+        Some("pool") => json!({"spec": binding["spec"], "actor": actor,
+            "target": command["target"], "action": command["action"], "state": binding["state"]}),
+        _ => return Err("Unsupported action binding".into()),
+    };
+    session["execution"] = request;
+    resolve_bound(session)
+}
+
+fn resolve_bound(mut session: Value) -> Result<Value, String> {
+    let check = session["action_binding"]["kind"] == "check";
+    let result = if check {
+        crate::checks::evaluate_value(&session["execution"])?
+    } else {
+        crate::kernel::apply(&session["execution"])?
+    };
+    if result["status"] == "waiting_roll" {
+        let draws = if check {
+            result["draws"].clone()
+        } else {
+            json!([[1, result["sides"], false]])
+        };
+        session["pause"] = json!({"kind":"waiting_roll", "draws":draws});
+        return Ok(json!({"status":"waiting_roll","waiting":session["pause"],"session":session}));
+    }
+    if !check {
+        for field in ["balances", "tracks", "hands"] {
+            if let Some(values) = result.get(field) {
+                session["action_binding"]["state"][field] = values.clone();
+            }
+        }
+    }
+    if let Some(map) = session.as_object_mut() {
+        map.remove("execution");
+        map.remove("pause");
+    }
+    Ok(json!({"status":"completed","session":session,"bound_result":result}))
+}
+
+fn resume_bound(mut session: Value, choice: &Value) -> Result<Value, String> {
+    let draws = session["pause"]["draws"]
+        .as_array()
+        .ok_or("No draw requested")?;
+    let supplied = choice["draws"].as_array().ok_or("Missing physical draws")?;
+    if supplied.len() != draws.len() {
+        return Err("Wrong number of draws".into());
+    }
+    let mut faces = Vec::new();
+    for (expected, draw) in draws.iter().zip(supplied) {
+        let group = draw["faces"].as_array().ok_or("Missing faces")?;
+        if draw["sides"] != expected[1] || expected[0].as_u64() != Some(group.len() as u64) {
+            return Err("Unexpected recorded draw".into());
+        }
+        faces.extend_from_slice(group);
+    }
+    if session["action_binding"]["kind"] == "check" {
+        let request = &mut session["execution"];
+        if request["faces"].is_null() {
+            request["faces"] = json!([]);
+        }
+        request["faces"]
+            .as_array_mut()
+            .ok_or("Invalid prior draws")?
+            .extend(faces);
+    } else {
+        session["execution"]["face"] = faces.pop().ok_or("Missing face")?;
+    }
+    resolve_bound(session)
 }
 
 /// Stamp the receipt on a finished body, after the host has supplied any faces.
@@ -945,6 +1132,12 @@ fn with_receipt(mut body: Value, command: &Value) -> Value {
     {
         receipt["exploded_total"] = json!(total);
     }
+    if let Some(result) = body.get("bound_result") {
+        receipt["result"] = result.clone();
+    }
+    if let Some(shown) = body.pointer("/session/tape/0/shown") {
+        receipt["shown"] = shown.clone();
+    }
     if let Some(id) = command_identity(command) {
         receipt["id"] = json!(id);
     }
@@ -982,6 +1175,9 @@ pub fn resume_value(
     } else {
         session
     };
+    if data.get("action_binding").is_some() {
+        return resume_bound(data, choice);
+    }
     let pause = data.get("pause").cloned().unwrap_or(Value::Null);
     let token = format!(
         "{}:{}:{}",
@@ -2804,19 +3000,7 @@ impl Runner {
             return Err("no such face".into());
         }
         let face = &faces[index as usize];
-        let sum = face
-            .as_object()
-            .map(|pips| {
-                pips.values()
-                    .filter_map(|value| as_i64(Some(value)))
-                    .sum::<i64>()
-            })
-            .unwrap_or(0);
-        let cap = as_i64(die.get("cap")).unwrap_or(1);
-        if sum + 1 > cap {
-            return Err(format!("a face may hold at most {cap} points"));
-        }
-        Ok(())
+        crate::resolution::face_room(face, as_i64(die.get("cap")).unwrap_or(1))
     }
 
     fn op_pool(&mut self) -> Result<&'static str, String> {
@@ -2831,25 +3015,12 @@ impl Runner {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        if dice.is_empty() {
-            return Err("no such die".into());
-        }
-        let width = dice
-            .first()
-            .and_then(|die| die.get("faces"))
-            .and_then(Value::as_array)
-            .map(Vec::len)
-            .unwrap_or(0);
-        let same = dice
-            .iter()
-            .all(|die| die.get("faces").and_then(Value::as_array).map(Vec::len) == Some(width));
-        if width < 2 || !same {
-            return Err("dice must share a face count".into());
-        }
+        let width = crate::resolution::pool_width(&dice)?;
         let Some(drawn) = self.draw_faces("pool", dice.len() as i64, width as i64)? else {
             return Ok("wait");
         };
         let mut gathered = Obj::new();
+        let mut shown = Vec::with_capacity(dice.len());
         for (die, face_no) in dice.iter().zip(drawn) {
             let Some(face) = die
                 .get("faces")
@@ -2857,16 +3028,23 @@ impl Runner {
                 .and_then(|faces| faces.get((face_no - 1) as usize))
                 .and_then(Value::as_object)
             else {
-                continue;
+                return Err("Invalid pool face".into());
             };
+            shown.push(json!({"die": die["id"], "value": face_no, "face": face}));
             for (attr, pips) in face {
                 let count = as_i64(Some(pips)).unwrap_or(0);
                 if count == 0 {
                     continue;
                 }
                 let sofar = as_i64(gathered.get(attr)).unwrap_or(0);
-                gathered.insert(attr.clone(), json!(sofar + count));
+                gathered.insert(
+                    attr.clone(),
+                    json!(sofar.checked_add(count).ok_or("Pool overflow")?),
+                );
             }
+        }
+        if self.external_roller {
+            self.tape.last_mut().ok_or("Missing pool draw")?["shown"] = json!(shown);
         }
         self.pool.insert(actor, Value::Object(gathered));
         Ok("next")
@@ -3005,20 +3183,13 @@ impl Runner {
             .iter_mut()
             .find(|die| die.get("id").and_then(Value::as_str) == Some(id.as_str()))
             .ok_or_else(|| format!("no such die {id}"))?;
+        let cap = as_i64(die.get("cap")).unwrap_or(1);
         let face = die
             .get_mut("faces")
             .and_then(Value::as_array_mut)
             .and_then(|faces| faces.get_mut(index))
             .ok_or_else(|| "no such face".to_string())?;
-        let shown = as_i64(face.get(&attribute)).unwrap_or(0) > 0;
-        let next = as_i64(face.get(&attribute)).unwrap_or(0) + 1;
-        if !face.is_object() {
-            *face = json!({});
-        }
-        face.as_object_mut()
-            .ok_or_else(|| "no such face".to_string())?
-            .insert(attribute.clone(), json!(next));
-        if !shown {
+        if crate::resolution::raise_face(face, &attribute, cap)? {
             self.adjust_top(
                 step["resource"].as_str().ok_or("Missing resource")?,
                 &actor,
@@ -3712,6 +3883,13 @@ impl Runner {
             if drawn.len() != count.max(0) as usize {
                 return Err("roll face count".into());
             }
+            let allowed = supply
+                .iter()
+                .map(die_face_value)
+                .collect::<Result<Vec<_>, _>>()?;
+            if drawn.iter().any(|face| !allowed.contains(face)) {
+                return Err("Face is absent from the pinned die".into());
+            }
             if let Some(slot) = self
                 .top_mut()
                 .map
@@ -3813,8 +3991,8 @@ impl Runner {
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter_map(i64_of)
-                .collect();
+                .map(|v| v.as_i64().ok_or("Expected a whole die face"))
+                .collect::<Result<_, _>>()?;
             let need = count.max(0) as usize;
             if nums.len() != need || nums.iter().any(|face| *face < 1 || *face > sides) {
                 return Err("roll face count".into());

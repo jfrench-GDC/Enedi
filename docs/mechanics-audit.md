@@ -1,6 +1,6 @@
 # M2.0 mechanics audit
 
-20 December 2026. Check and card migration against main 306f4f4. [Design contract](tdd-v1.3-m2-neutrality.md) · [Migration gates](plan.md) · [Ownership and rollback](ownership.md) · [File inventory](mechanics-inventory.tsv)
+M2 command migration against main d648347. [Design contract](tdd-v1.3-m2-neutrality.md) · [Migration gates](plan.md) · [Ownership and rollback](ownership.md) · [File inventory](mechanics-inventory.tsv)
 
 ## Scope and method
 
@@ -19,10 +19,10 @@ diff -u docs/mechanics-inventory.tsv /tmp/mechanics-inventory.tsv
 | Native Studio | 80 | 62 |
 | Browser | 36 | 28 |
 | Site, design, platform and other files | 42 | 27 |
-| Data and configuration | 116 | 66 |
+| Data and configuration | 117 | 67 |
 | Tools and workflows | 33 | 11 |
 | Tests and fixtures | 217 | 192 |
-| Total | 648 | 495 |
+| Total | 649 | 496 |
 
 Columns count lines containing game vocabulary, possible dispatch, state lookups and policy terms. A line can belong to several columns. The final column samples the first six matching lines. The scan includes comments and embedded tests. A hit is a prompt for review. It cannot detect every numeric constant, indirect lookup, generated branch or implicit default. The findings below come from tracing selected high-risk consumers. The inventory does not certify every line reviewed.
 
@@ -48,7 +48,7 @@ Paths are relative to the repository. P0 blocks claiming a neutral or safe live 
 
 The installed host test in engine/tests/test_m2_neutrality.py runs in both the Rules and Engine gates. It compares the discovered profile set and statuses with the reviewed set. A new file, unexpected route or missing entry fails. It checks the runtime resolver and constructs and reloads all 25 playable campaigns. Both book-only entries must refuse resolution and campaign creation. New campaigns pin the versioned programs in engine/dmcore/checks through an explicit check_program reference. Relay Compact embeds its check in a declarative snapshot. Lantern Struggle pins the pool executor. Older snapshots retain their original route.
 
-The 23 check profiles compare fixed faces, results, remaining draws and history against historical tables. Each profile has seeded success and miss cases, refusal, interruption before dice, retry, reload, replay and missing executor checks. A deterministic rank comparison varies the opposing rank. The protocol retrieve move also consumes the pinned roll in both Quorum and Relay. A draw request is not a persisted player interruption. Lantern tests compare eight action and face combinations including two card commitments. Seeded strikes also exercise success, miss, interrupted payment, retry, replay, reload and refusal when the executor is missing. Host eligibility, protocol costs and effects, custom formulae, combat and other downstream consumers still need migration. These direct endpoints are outside the shared procedure command path. Studio does not yet author the expression programs.
+The 23 check profiles compare fixed faces, results, remaining draws and history against historical tables. Each profile has seeded success and miss cases, refusal, interruption before dice, retry, reload, replay and missing executor checks. A deterministic rank comparison varies the opposing rank. The protocol retrieve move also consumes the pinned roll in both Quorum and Relay. A draw request is not a persisted player interruption. Lantern tests compare eight action and face combinations including two card commitments. Seeded strikes also exercise success, miss, interrupted payment, retry, replay, reload and refusal when the executor is missing. Host eligibility, protocol costs and effects, custom formulae, combat and other downstream consumers still need migration. The host now submits standard checks and card actions through Rust apply_command. The command reads its program, sheet and eligible actor from the campaign binding. Command replay verifies physical draw groups and outcomes. The host still owns storage of the public result and retry identity. Studio does not yet author the expression programs.
 
 | Observed route | Profiles | Sign-off status |
 |---|---|---|
@@ -69,8 +69,8 @@ Still required are seeded success, miss, refusal, interruption, retry and reload
 - CP-01 partial. The original Shoals dice probe holds the drawn face at four. Difficulty four grants one mark and unlocks crossing. Difficulty five grants nothing and leaves crossing blocked. The same behaviour holds with tide, reaction and spot as the resource key. A duplicate command takes no further draw.
 - CP-02 partial. The face-edit test binds the printed symbol and the affected personal balance independently. The other seat remains unchanged. A complete follow-on proficiency and spend test is still required.
 - CP-08 partial. In the original Shoals deck, buying a crew card consumes one shared store, reshuffles the discard into the empty stack and enables surveying. After reload, retry and a refused second purchase, playing the card produces a chart. Rust offers now recognise typed literal card IDs. Dynamic card expressions remain restricted.
-- CP-08 partial. In the original bridge project, two actions call the same contribution procedure. Exhausting one seat’s personal effort leaves the other seat free to complete the shared span. The crossing becomes available to both after reload and retry. Crossing consumes the span for both. Equipment and symbol callers still need equivalent evidence.
-- CP-09 partial. Removing the explicit resource from a face step produces a path-specific import error. Continue through Studio publication and each missing consumer class.
+- CP-08 partial. In the original bridge project, two actions call the same contribution procedure. Exhausting one seat’s personal effort leaves the other seat free to complete the shared span. The crossing becomes available to both after reload and retry. Crossing consumes the span for both. The seeded mast test also moves equipment, rolls calm then lift and has a partner contribute to the same procedure. It checks both seats’ next offers through retry, reload and replay.
+- CP-09 partial. Removing the explicit resource from a face step produces a path-specific import error. Deleting a value, die, procedure, seat or panel action from the Ash Ledger draft blocks host publication with a specific field path. Restoring the reference restores the original plan. Studio repair and the remaining consumer classes are open.
 
 The full cross-project matrix remains open, including Dicebound. The rules schema fixture now carries a separate helper so the existing tally procedure retains its behaviour.
 
@@ -95,7 +95,7 @@ The installed tests in engine/tests/test_m2_strike.py exercise these transitions
 | Probe | Observable result |
 |---|---|
 | CP-02 | Rolling the same face before and after an edit changes one character’s proficiency, spend and next offer. |
-| CP-03 | Changing the available pool from one to two changes the affordable reactions after a retry and reload. This does not cover every reset window. |
+| CP-03 | Changing the available pool from one to two changes the affordable reactions after a retry and reload. A second test holds funding at three, varies a personal response allowance from one to two and proves exhaustion, refusal, seat isolation, retry and replay. Reset windows remain open. |
 | CP-04 | Moving a lantern from a pack to a hand and then to a beacon lights the scene. Another seat can read a signal until the light goes out. |
 | CP-05 | Changing the duration of weaving changes when sunset fires. Retry does not advance the day. |
 | CP-06 | A sprain affects only the bound action and owner. A cure restores the result on the same die face. |
@@ -105,3 +105,10 @@ These are procedure campaigns. The shipped Dicebound profile remains on its reco
 ### Installed propagation probes on 20 December
 
 Running `python -m pytest -q tests/test_m2*.py -k test_cp0` from engine with the installed wheel exercised ten cases and seven subtests. CP-07 in test_m2_recall_mark.py reloads after the first grant. Only the actor knows the fact, sees the journal page and pays. The other seat retains its offer and balance. Replaying the same command does not duplicate the entry. This fills the single-grant reload case alongside CP-01, CP-08 and CP-09 in test_m2_neutrality.py and CP-02 through CP-06 and cooperative CP-08 in test_m2_strike.py. The complete installed project matrix, player interruptions and remaining authoring workflows are open.
+
+
+## Dicebound on new check pins
+
+The two-seat test in test_m2_open_pool.py gives the starting actor one face point in a copy of the installed scenario. Seed 19 shows the edited face. Both historical and new routes expose the same round, study, recall and equipment results. The new route reopens the database between commands and retries. A second seat cannot pay for study and never acquires the first seat’s mark or journal page. This verifies stored seat state. Client projections, GM visibility, combat continuation and authoring the complete sequence are still open.
+
+The graded check program selects the lower die when requested, applies the environment, resistance, spend and omen terms, and grades the margin. The host still assembles those terms and applies consequences. An executor outage leaves the command available for retry. A rules refusal keeps its identity. See the [ownership ledger](ownership.md) for the compatibility boundaries.

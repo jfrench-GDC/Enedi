@@ -219,6 +219,10 @@ PROFILES = {
     "dicebound": {
         **_BASE,
         "check_program": "addition",
+        "face_edit": {"cost": 1},
+        "gate_program": "graded",
+        "pool_costs": {"study": {"Vision": 1}, "recall": {"Insight": 1}, "look": {"Vision": 1}},
+        "round_procedure": {"id": "open_pool", "steps": [{"op": "pool"}]},
         "id": "dicebound",
         "name": "Dicebound",
         "family": "dicebound",
@@ -1304,6 +1308,20 @@ def check_snapshot(ruleset: str) -> dict | None:
     spec = {"ruleset": ruleset, "family": base["family"], "program": definition["program"],
             "receipt": definition.get("receipt", "outcome"),
             "rules": {k: settings.get(k, v) for k, v in definition["defaults"].items()}}
+    if "pool_costs" in base:
+        spec["pool_costs"] = copy.deepcopy(base["pool_costs"])
+    if "gate_program" in base:
+        gate = base["gate_program"]
+        if not isinstance(gate, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", gate):
+            raise ValueError("Invalid gate program reference")
+        spec["gate"] = json.loads(source.with_name(f"{gate}.json").read_text(encoding="utf-8"))
+    if "face_edit" in base:
+        from .dice import allowed_attributes, dice_shape
+        count, _, cap, _ = dice_shape(settings)
+        spec["face_edit"] = dict(base["face_edit"], cap=cap, count=count,
+                                 symbols=list(allowed_attributes(settings)))
+    if "round_procedure" in base:
+        spec["round_procedure"] = copy.deepcopy(base["round_procedure"])
     return {"kind": "checks", "executor": "rust", "spec": spec, "digest": _spec_digest(spec)}
 
 
