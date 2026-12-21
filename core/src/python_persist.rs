@@ -546,3 +546,131 @@ impl NativeArchive {
 fn archive_connection(archive: &Archive) -> &rusqlite::Connection {
     archive.connection()
 }
+
+#[pyclass]
+pub struct NativeGraphMirror {
+    inner: Mutex<crate::graph_mirror::SqliteGraphMirror>,
+}
+
+#[pymethods]
+impl NativeGraphMirror {
+    #[new]
+    fn new(path: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: Mutex::new(crate::graph_mirror::SqliteGraphMirror::open(path).map_err(fail)?),
+        })
+    }
+
+    #[getter]
+    fn ok(&self) -> bool {
+        true
+    }
+
+    #[getter]
+    fn last_sync_mode(&self) -> PyResult<String> {
+        Ok(self.lock()?.last_sync_mode.clone())
+    }
+
+    #[getter]
+    fn replace_count(&self) -> PyResult<u64> {
+        Ok(self.lock()?.replace_count)
+    }
+
+    #[getter]
+    fn incremental_count(&self) -> PyResult<u64> {
+        Ok(self.lock()?.incremental_count)
+    }
+
+    fn sync_campaign(&self, campaign: &str, force: bool) -> PyResult<String> {
+        let campaign: Value = decode(campaign)?;
+        self.lock_mut()?
+            .sync_campaign_json(&campaign, force)
+            .map_err(fail)
+    }
+
+    fn replace_campaign(&self, campaign: &str) -> PyResult<()> {
+        let campaign: Value = decode(campaign)?;
+        self.lock_mut()?
+            .replace_campaign_json(&campaign)
+            .map_err(fail)
+    }
+
+    fn record_utterance(&self, campaign_id: &str, utterance: &str) -> PyResult<()> {
+        let utterance: Value = decode(utterance)?;
+        self.lock_mut()?
+            .record_utterance(campaign_id, &utterance)
+            .map_err(fail)
+    }
+
+    fn evidence(&self, campaign_id: &str, knower: &str) -> PyResult<Vec<String>> {
+        self.lock()?.evidence(campaign_id, knower).map_err(fail)
+    }
+
+    fn npc_may_say(&self, campaign_id: &str, npc_id: &str) -> PyResult<Vec<String>> {
+        self.lock()?.npc_may_say(campaign_id, npc_id).map_err(fail)
+    }
+
+    fn entity_ids_by_kind(&self, campaign_id: &str, kind: &str) -> PyResult<Vec<String>> {
+        self.lock()?
+            .entity_ids_by_kind(campaign_id, kind)
+            .map_err(fail)
+    }
+
+    fn event_ids(&self, campaign_id: &str, kind: Option<&str>) -> PyResult<Vec<String>> {
+        self.lock()?.event_ids(campaign_id, kind).map_err(fail)
+    }
+
+    fn play_event_entity_ids(&self, campaign_id: &str) -> PyResult<Vec<String>> {
+        self.lock()?
+            .play_event_entity_ids(campaign_id)
+            .map_err(fail)
+    }
+
+    fn protocol_event_entity_ids(&self, campaign_id: &str, last_n: usize) -> PyResult<Vec<String>> {
+        self.lock()?
+            .protocol_event_entity_ids(campaign_id, last_n)
+            .map_err(fail)
+    }
+
+    fn utterance_ids(&self, campaign_id: &str) -> PyResult<Vec<String>> {
+        self.lock()?.utterance_ids(campaign_id).map_err(fail)
+    }
+
+    fn utterance_texts(&self, campaign_id: &str) -> PyResult<Vec<String>> {
+        self.lock()?.utterance_texts(campaign_id).map_err(fail)
+    }
+
+    fn quorum_warrant_ids(&self, campaign_id: &str) -> PyResult<Vec<String>> {
+        self.lock()?.quorum_warrant_ids(campaign_id).map_err(fail)
+    }
+
+    fn frame_warrant_ids(&self, campaign_id: &str) -> PyResult<Vec<String>> {
+        self.lock()?.frame_warrant_ids(campaign_id).map_err(fail)
+    }
+
+    fn edge_pairs(&self, campaign_id: &str, relation: &str) -> PyResult<Vec<(String, String)>> {
+        self.lock()?.edge_pairs(campaign_id, relation).map_err(fail)
+    }
+
+    fn backup_to(&self, path: &str) -> PyResult<bool> {
+        self.lock()?.backup_to(path).map_err(fail)
+    }
+
+    fn close(&self) -> PyResult<()> {
+        Ok(())
+    }
+}
+
+impl NativeGraphMirror {
+    fn lock(&self) -> PyResult<std::sync::MutexGuard<'_, crate::graph_mirror::SqliteGraphMirror>> {
+        self.inner
+            .lock()
+            .map_err(|_| PyValueError::new_err("graph mirror lock poisoned"))
+    }
+
+    fn lock_mut(
+        &self,
+    ) -> PyResult<std::sync::MutexGuard<'_, crate::graph_mirror::SqliteGraphMirror>> {
+        self.lock()
+    }
+}

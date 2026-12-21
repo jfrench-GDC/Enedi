@@ -283,6 +283,187 @@ class Campaign:
 # --------------------------------------------------------------------------- #
 # Backup / restore (file-level; desktop O-012 drill)
 # --------------------------------------------------------------------------- #
+class HostGraphMirror:
+    """Host adapter over the Rust graph sidecar. Campaign objects stay on this side."""
+
+    def __init__(self, native) -> None:
+        self._native = native
+
+    @property
+    def ok(self) -> bool:
+        return bool(getattr(self._native, "ok", False))
+
+    @property
+    def last_sync_mode(self) -> str:
+        return str(getattr(self._native, "last_sync_mode", "noop"))
+
+    @property
+    def replace_count(self) -> int:
+        return int(getattr(self._native, "replace_count", 0))
+
+    @property
+    def incremental_count(self) -> int:
+        return int(getattr(self._native, "incremental_count", 0))
+
+    def _payload(self, campaign) -> str:
+        if hasattr(campaign, "to_dict"):
+            campaign = campaign.to_dict()
+        return json.dumps(campaign, sort_keys=True, default=str)
+
+    def sync_campaign(self, campaign, *, force: bool = False) -> str:
+        if not self.ok or campaign is None:
+            return "noop"
+        return str(self._native.sync_campaign(self._payload(campaign), bool(force)))
+
+    def replace_campaign(self, campaign) -> None:
+        if not self.ok or campaign is None:
+            return
+        self._native.replace_campaign(self._payload(campaign))
+
+    def record_utterance(self, campaign_id: str, utterance: dict) -> None:
+        if not self.ok:
+            return
+        self._native.record_utterance(
+            campaign_id, json.dumps(utterance, sort_keys=True, default=str),
+        )
+
+    def evidence(self, campaign_id: str, knower: str) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.evidence(campaign_id, knower) or [])
+
+    def npc_may_say(self, campaign_id: str, npc_id: str) -> list[str]:
+        if not self.ok:
+            return []
+        return list(self._native.npc_may_say(campaign_id, npc_id) or [])
+
+    def entity_ids_by_kind(self, campaign_id: str, kind: str) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.entity_ids_by_kind(campaign_id, kind) or [])
+
+    def event_ids(self, campaign_id: str, type: str | None = None) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.event_ids(campaign_id, type) or [])
+
+    def play_event_entity_ids(self, campaign_id: str) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.play_event_entity_ids(campaign_id) or [])
+
+    def protocol_event_entity_ids(self, campaign_id: str, last_n: int = 10) -> list[str]:
+        if not self.ok:
+            return []
+        return list(self._native.protocol_event_entity_ids(campaign_id, int(last_n)) or [])
+
+    def utterance_ids(self, campaign_id: str) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.utterance_ids(campaign_id) or [])
+
+    def utterance_texts(self, campaign_id: str) -> list[str]:
+        if not self.ok:
+            return []
+        return list(self._native.utterance_texts(campaign_id) or [])
+
+    def quorum_warrant_ids(self, campaign_id: str) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.quorum_warrant_ids(campaign_id) or [])
+
+    def frame_warrant_ids(self, campaign_id: str) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.frame_warrant_ids(campaign_id) or [])
+
+    def edge_pairs(self, campaign_id: str, relation: str) -> set[tuple[str, str]]:
+        if not self.ok:
+            return set()
+        return {tuple(pair) for pair in (self._native.edge_pairs(campaign_id, relation) or [])}
+
+    def backup_to(self, path: str) -> bool:
+        if not self.ok:
+            return False
+        return bool(self._native.backup_to(path))
+
+    def close(self) -> None:
+        closer = getattr(self._native, "close", None)
+        if callable(closer):
+            closer()
+
+
+class _NoopGraphMirror:
+    ok = False
+    last_sync_mode = "noop"
+    replace_count = 0
+    incremental_count = 0
+
+    def sync_campaign(self, campaign, *, force: bool = False) -> str:
+        return "noop"
+
+    def replace_campaign(self, campaign) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    def backup_to(self, path: str) -> bool:
+        return False
+
+    def evidence(self, campaign_id: str, knower: str) -> set[str]:
+        return set()
+
+    def npc_may_say(self, campaign_id: str, npc_id: str) -> list[str]:
+        return []
+
+    def entity_ids_by_kind(self, campaign_id: str, kind: str) -> set[str]:
+        return set()
+
+    def event_ids(self, campaign_id: str, type: str | None = None) -> set[str]:
+        return set()
+
+    def play_event_entity_ids(self, campaign_id: str) -> set[str]:
+        return set()
+
+    def protocol_event_entity_ids(self, campaign_id: str, last_n: int = 10) -> list[str]:
+        return []
+
+    def utterance_ids(self, campaign_id: str) -> set[str]:
+        return set()
+
+    def utterance_texts(self, campaign_id: str) -> list[str]:
+        return []
+
+    def quorum_warrant_ids(self, campaign_id: str) -> set[str]:
+        return set()
+
+    def frame_warrant_ids(self, campaign_id: str) -> set[str]:
+        return set()
+
+    def edge_pairs(self, campaign_id: str, relation: str) -> set[tuple[str, str]]:
+        return set()
+
+    def record_utterance(self, campaign_id: str, utterance: dict) -> None:
+        return None
+
+
+def open_graph_mirror(path: str | None = None) -> HostGraphMirror | _NoopGraphMirror:
+    """Open the production graph sidecar. Rust owns the adapter when the core is present."""
+    try:
+        import enedi_core
+        native_cls = getattr(enedi_core, "NativeGraphMirror", None)
+    except ImportError:
+        native_cls = None
+    if callable(native_cls):
+        try:
+            return HostGraphMirror(native_cls(path or ":memory:"))
+        except Exception:
+            return _NoopGraphMirror()
+    from .mnestic_store import open_mirror
+    return open_mirror(path)
+
+
 def mirror_sidecar_path(sqlite_path: str) -> "str | None":
     """Path of the Mnestic sidecar for a on-disk campaign DB, or None if N/A."""
     if not sqlite_path or sqlite_path == ":memory:":
@@ -298,6 +479,18 @@ def _remove_sqlite_tree(path: str) -> None:
         candidate = path + suffix
         if os.path.exists(candidate):
             os.remove(candidate)
+
+
+def _assert_sqlite_integrity(path: str) -> None:
+    """Refuse a backup or restore whose SQLite file fails ``PRAGMA integrity_check``."""
+    probe = sqlite3.connect(path)
+    try:
+        row = probe.execute("PRAGMA integrity_check").fetchone()
+    finally:
+        probe.close()
+    result = row[0] if row is not None else ""
+    if result != "ok":
+        raise RuntimeError(f"Backup integrity check failed: {result}")
 
 
 def _copy_sqlite_tree(src: str, dest: str) -> None:
@@ -338,6 +531,7 @@ def backup_campaign_files(
             finally:
                 dest.close()
             schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
+        _assert_sqlite_integrity(dest_sqlite)
     else:
         if not os.path.exists(sqlite_path):
             raise FileNotFoundError(sqlite_path)
@@ -347,6 +541,7 @@ def backup_campaign_files(
             schema_version = probe.execute("PRAGMA user_version").fetchone()[0]
         finally:
             probe.close()
+    _assert_sqlite_integrity(dest_sqlite)
 
     mnestic_dest = os.path.join(dest_dir, _BACKUP_SQLITE_NAME + ".mnestic.db")
     mnestic_out = None
@@ -386,6 +581,7 @@ def restore_campaign_files(backup_dir: str, dest_sqlite: str) -> dict:
     src_sqlite = os.path.join(backup_dir, _BACKUP_SQLITE_NAME)
     if not os.path.exists(src_sqlite):
         raise FileNotFoundError(f"No {_BACKUP_SQLITE_NAME!r} in {backup_dir}")
+    _assert_sqlite_integrity(src_sqlite)
     parent = os.path.dirname(os.path.abspath(dest_sqlite))
     if parent:
         os.makedirs(parent, exist_ok=True)
@@ -631,21 +827,20 @@ class StateStore:
             except Exception:
                 self.conn.close()
                 raise
-        # Dual-write: Mnestic mirrors the graph for Datalog evidence / knowledge.
-        # SQLite remains the engine source of truth. Missing mnestic → no-op mirror.
+        # Dual-write: the graph mirror records evidence and knowledge.
+        # SQLite remains the engine source of truth. A missing adapter is a no-op.
         if not enable_mirror:
             self.mirror = None
         elif mirror is not None:
             self.mirror = mirror
         else:
-            from .mnestic_store import open_mirror
             if mirror_path is not None:
                 mpath = mirror_path
             elif path and path != ":memory:":
                 mpath = mirror_sidecar_path(path) or ":memory:"
             else:
                 mpath = ":memory:"
-            self.mirror = open_mirror(mpath)
+            self.mirror = open_graph_mirror(mpath)
 
     def schema_version(self) -> int:
         """SQLite ``user_version`` stamped by ``_migrate`` on open."""

@@ -6,6 +6,7 @@ pub mod checks;
 mod compiler;
 pub mod document;
 pub mod executor;
+pub mod graph_mirror;
 pub mod host_store;
 pub mod kernel;
 pub mod migration;
@@ -495,6 +496,7 @@ mod python {
         m.add_function(wrap_pyfunction!(archive_counts, m)?)?;
         m.add_class::<crate::python_persist::NativeStore>()?;
         m.add_class::<crate::python_persist::NativeArchive>()?;
+        m.add_class::<crate::python_persist::NativeGraphMirror>()?;
         Ok(())
     }
 }

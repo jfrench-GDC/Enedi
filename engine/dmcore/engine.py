@@ -521,6 +521,9 @@ class Engine:
         # An open play transaction still holds this attempt, so that reload waits
         # until the owner has rolled the attempt back.
         from .graph import sync_perception, sync_quorum
+        roller = self.roller
+        roller_before = roller.capture() if hasattr(roller, "capture") else None
+        results_before = list(self._results)
         sync_quorum(self.campaign)
         for ent in self.campaign.entities.values():
             if ent.kind in ("pc", "npc"):
@@ -531,6 +534,9 @@ class Engine:
                 self.store.save(self.campaign)
             except Exception:
                 self._restore_persisted_campaign()
+                if roller_before is not None and hasattr(roller, "restore"):
+                    roller.restore(roller_before)
+                self._results[:] = results_before
                 raise
 
     def _restore_persisted_campaign(self) -> None:
