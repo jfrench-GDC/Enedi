@@ -883,18 +883,18 @@ def cancel(engine, decision, command_id=None, *, record=True):
         with atomic_play(engine):
             result = _resume(engine, pending, {"option": "cancel"}, command_id=command_id)
             if record:
-                from .session import _command_identity, _log_action, _remember_command
+                from .session import _command_identity, _commit_play_step
 
                 logged = {"type": "procedure_cancel", "actor": pending.get("actor")}
+                digest = None
                 if command_id:
                     logged["command_id"] = command_id
-                _log_action(
+                    _, digest = _command_identity(spec)
+                _commit_play_step(
                     engine, logged, ok=True, chooser="gm",
                     receipt=_play_receipt(engine, result),
+                    command_id=command_id, digest=digest, result=result,
                 )
-                if command_id:
-                    _, digest = _command_identity(spec)
-                    _remember_command(engine, command_id, "procedure_cancel", digest, result)
             return result
     except EngineError as exc:
         _keep_refusal(engine, spec, command_id, exc, record=record)
@@ -938,12 +938,18 @@ def answer(engine, decision, value, command_id=None, *, record=True):
             else:
                 result = _resume(engine, pending, {"value": value}, command_id=command_id)
             if record:
-                _note_gm_answer(engine, pending, value, command_id=command_id, receipt=result)
-                if command_id:
-                    from .session import _command_identity, _remember_command
+                from .session import _command_identity, _commit_play_step
 
+                logged = {"type": "procedure_answer", "value": value, "actor": pending.get("actor")}
+                digest = None
+                if command_id:
+                    logged["command_id"] = command_id
                     _, digest = _command_identity(spec)
-                    _remember_command(engine, command_id, "procedure_answer", digest, result)
+                _commit_play_step(
+                    engine, logged, ok=True, chooser="gm",
+                    receipt=_play_receipt(engine, result),
+                    command_id=command_id, digest=digest, result=result,
+                )
             return result
     except EngineError as exc:
         _keep_refusal(engine, spec, command_id, exc, record=record)
@@ -964,19 +970,6 @@ def _play_receipt(engine, result) -> dict:
     from .session import _stored_receipt
 
     return _stored_receipt(engine, result)
-
-
-def _note_gm_answer(engine, pending, value, command_id=None, receipt=None) -> None:
-    """The GM's decision is part of the action log, without the ephemeral ticket."""
-    from .session import _log_action
-
-    spec = {"type": "procedure_answer", "value": value, "actor": pending.get("actor")}
-    if command_id:
-        spec["command_id"] = command_id
-    _log_action(
-        engine, spec, ok=True, chooser="gm",
-        receipt=None if receipt is None else _play_receipt(engine, receipt),
-    )
 
 
 def _resume(engine, pending, choice, command_id=None):

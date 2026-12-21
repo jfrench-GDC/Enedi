@@ -799,12 +799,11 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
     try:
         with atomic_play(engine):
             result = _execute_action_body(spec, engine)
-            _log_action(
+            _commit_play_step(
                 engine, spec, ok=True, chooser=chooser,
                 receipt=_stored_receipt(engine, result, command_id),
+                command_id=command_id, digest=digest, result=result,
             )
-            if command_id:
-                _remember_command(engine, command_id, spec.get("type") or "", digest, result)
         return result
     except EngineError as exc:
         if str(exc) != "command payload conflict":
@@ -902,14 +901,11 @@ def _commit_refusal(
     if store is None or campaign is None or not hasattr(store, "transaction"):
         return
     with store.transaction():
-        if command_id and digest:
-            _remember_command(
-                engine, command_id, spec.get("type") or "", digest,
-                {"ok": False, "error": message},
-            )
-        _log_action(
+        _commit_play_step(
             engine, spec, ok=False, error=message, chooser=chooser,
             receipt={"ok": False, "error": message},
+            command_id=command_id, digest=digest,
+            result={"ok": False, "error": message} if command_id and digest else None,
         )
 
 
@@ -932,6 +928,41 @@ def _stored_receipt(engine: Engine, result: dict, command_id: str | None = None)
     if command_id and "id" not in receipt:
         receipt["id"] = command_id
     return receipt
+
+
+def _commit_play_step(
+    engine: Engine, spec: dict, *, ok: bool, error: str | None = None,
+    chooser: str | None = None, receipt: dict | None = None,
+    command_id: str | None = None, digest: str | None = None,
+    result: dict | None = None,
+) -> None:
+    """Write the receipt, replay entry, and command identity together."""
+    store = getattr(engine, "store", None)
+    campaign = getattr(engine, "campaign", None)
+    if store is None or campaign is None:
+        return
+    stored = receipt
+    if stored is not None:
+        raw_id = spec.get("command_id") if isinstance(spec, dict) else None
+        if isinstance(raw_id, str) and raw_id and "id" not in stored:
+            stored = dict(stored)
+            stored["id"] = raw_id
+    if hasattr(store, "commit_play_step"):
+        try:
+            store.commit_play_step(
+                campaign.id, spec, ok=ok, error=error, chooser=chooser,
+                state=_fingerprint(campaign), receipt=stored,
+                command_id=command_id, kind=spec.get("type") or "",
+                digest=digest, result=result,
+            )
+        except sqlite3.IntegrityError as exc:
+            raise EngineError("command payload conflict") from exc
+        return
+    _log_action(
+        engine, spec, ok=ok, error=error, chooser=chooser, receipt=stored,
+    )
+    if command_id and digest and result is not None:
+        _remember_command(engine, command_id, spec.get("type") or "", digest, result)
 
 
 def _log_action(

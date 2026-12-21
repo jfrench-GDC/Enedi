@@ -3,7 +3,7 @@
 #![cfg(feature = "python")]
 
 use crate::archive::Archive;
-use crate::host_store::HostAction;
+use crate::host_store::{HostAction, SeatedIdentity};
 use crate::store::Store;
 use pyo3::{exceptions::PyValueError, prelude::*};
 use serde_json::Value;
@@ -278,6 +278,7 @@ impl NativeStore {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (campaign, spec, ok, error=None, chooser=None, state=None, receipt=None, command_id=None, kind=None, digest=None, result=None, crash_after=None))]
     fn commit_outcome(
         &self,
         campaign: &str,
@@ -287,6 +288,11 @@ impl NativeStore {
         chooser: Option<&str>,
         state: Option<&str>,
         receipt: Option<&str>,
+        command_id: Option<&str>,
+        kind: Option<&str>,
+        digest: Option<&str>,
+        result: Option<&str>,
+        crash_after: Option<&str>,
     ) -> PyResult<i64> {
         let campaign: Value = decode(campaign)?;
         let spec: Value = decode(spec)?;
@@ -298,13 +304,29 @@ impl NativeStore {
             Some(raw) => Some(decode::<Value>(raw)?),
             None => None,
         };
+        let result = match result {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
         let campaign_id = campaign
             .get("id")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        let identity = match (command_id, digest, result.as_ref()) {
+            (Some(command_id), Some(digest), Some(result)) if !command_id.is_empty() => {
+                Some(SeatedIdentity {
+                    campaign_id: &campaign_id,
+                    command_id,
+                    kind: kind.unwrap_or(""),
+                    digest,
+                    result,
+                })
+            }
+            _ => None,
+        };
         self.lock_mut()?
-            .commit_host_outcome(
+            .commit_host_outcome_with_identity(
                 &campaign,
                 HostAction {
                     campaign_id: &campaign_id,
@@ -315,6 +337,67 @@ impl NativeStore {
                     state: state.as_ref(),
                     receipt: receipt.as_ref(),
                 },
+                identity,
+                crash_after,
+            )
+            .map_err(fail)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (campaign_id, spec, ok, error=None, chooser=None, state=None, receipt=None, command_id=None, kind=None, digest=None, result=None, crash_after=None))]
+    fn commit_receipt(
+        &self,
+        campaign_id: &str,
+        spec: &str,
+        ok: bool,
+        error: Option<&str>,
+        chooser: Option<&str>,
+        state: Option<&str>,
+        receipt: Option<&str>,
+        command_id: Option<&str>,
+        kind: Option<&str>,
+        digest: Option<&str>,
+        result: Option<&str>,
+        crash_after: Option<&str>,
+    ) -> PyResult<i64> {
+        let spec: Value = decode(spec)?;
+        let state = match state {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
+        let receipt = match receipt {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
+        let result = match result {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
+        let identity = match (command_id, digest, result.as_ref()) {
+            (Some(command_id), Some(digest), Some(result)) if !command_id.is_empty() => {
+                Some(SeatedIdentity {
+                    campaign_id,
+                    command_id,
+                    kind: kind.unwrap_or(""),
+                    digest,
+                    result,
+                })
+            }
+            _ => None,
+        };
+        self.lock_mut()?
+            .commit_receipt_and_identity(
+                HostAction {
+                    campaign_id,
+                    spec: &spec,
+                    ok,
+                    error,
+                    chooser,
+                    state: state.as_ref(),
+                    receipt: receipt.as_ref(),
+                },
+                identity,
+                crash_after,
             )
             .map_err(fail)
     }

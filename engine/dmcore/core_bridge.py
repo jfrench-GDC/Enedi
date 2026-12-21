@@ -328,7 +328,7 @@ def replay_traverse(steps: list, close: dict) -> dict:
 
 
 def persistence_available(path: str | None = None) -> bool:
-    """Rust owns file-backed campaign persistence. In-memory stays on Python."""
+    """Rust owns file-backed campaign persistence. In-memory uses NativeStore when it is installed."""
     if path in (None, "", ":memory:"):
         return False
     if not rust_available():

@@ -490,6 +490,11 @@ class Archive:
             self._native = native_cls(path)
             self.conn = _RustConn(self._native, archive=True)
             return
+        if path and path != ":memory:":
+            raise RuntimeError(
+                "A file-backed archive needs the native store. "
+                "Python SQLite cannot write a live archive file."
+            )
         self.conn = sqlite3.connect(path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")

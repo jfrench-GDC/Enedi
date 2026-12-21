@@ -816,14 +816,19 @@ class StateStore:
                 raise
             self.conn = _RustConn(self._native)
         else:
+            # A live campaign file stays on Rust. Python SQLite is only the
+            # in-memory test store when the native module is absent.
+            if path and path != ":memory:":
+                raise RuntimeError(
+                    "A file-backed campaign needs the native store. "
+                    "Python SQLite cannot write a live campaign file."
+                )
             # The phone server handles one request at a time (single-threaded), so writes
             # are serialised. The flag lets a test harness drive the server from another
             # thread without tripping sqlite3's creator-thread check.
             self.conn = sqlite3.connect(path, check_same_thread=False)
             self.conn.row_factory = sqlite3.Row
             try:
-                if path != ":memory:":
-                    self.conn.execute("PRAGMA journal_mode=WAL")
                 self.conn.execute("PRAGMA foreign_keys=ON")
                 self._create()
                 self._migrate()
@@ -1247,6 +1252,8 @@ class StateStore:
                     json.dumps(payload, sort_keys=True, default=str)
                 )
                 self._upsert_entities(c)
+                if getattr(self, "crash_after", None) == "campaign":
+                    raise OSError("crash after campaign write")
                 if transcript is not None:
                     self._write_transcript(c.id, transcript)
                 return updated
@@ -1308,6 +1315,8 @@ class StateStore:
                 self.conn.execute("UPDATE campaigns SET roller_state = ? WHERE id = ?",
                                   (json.dumps(c.roller_state), c.id))
             self._upsert_entities(c)
+            if getattr(self, "crash_after", None) == "campaign":
+                raise OSError("crash after campaign write")
             if transcript is not None:
                 self._write_transcript(c.id, transcript)
             if head_slot is not None:
@@ -1658,19 +1667,99 @@ class StateStore:
         chooser: str | None = None,
         state: dict | None = None,
         receipt: dict | None = None,
+        command_id: str | None = None,
+        kind: str = "",
+        digest: str | None = None,
+        result: dict | None = None,
+        crash_after: str | None = None,
     ) -> int:
-        """Persist the campaign with the receipt and replay entry of that step.
+        """Persist the campaign with the receipt, replay entry, and command identity.
 
-        The three writes commit once together. A crash between the campaign
-        write and the log write leaves the previous campaign. A receipt that
-        already carries an ``id`` cannot be stored twice for the same campaign.
+        The writes commit once together. A crash after the campaign write, after
+        the receipt, or after the identity row leaves the previous campaign.
+        A receipt that already carries an ``id`` cannot be stored twice for the
+        same campaign.
         """
         with self.transaction():
             self.save(campaign)
-            return self.append_action(
+            if crash_after == "campaign":
+                raise OSError("crash after campaign write")
+            return self.commit_play_step(
                 campaign.id, spec, ok=ok, error=error, chooser=chooser,
+                state=state, receipt=receipt, command_id=command_id, kind=kind,
+                digest=digest, result=result, crash_after=crash_after,
+            )
+
+    def commit_play_step(
+        self,
+        campaign_id: str,
+        spec: dict,
+        *,
+        ok: bool = True,
+        error: str | None = None,
+        chooser: str | None = None,
+        state: dict | None = None,
+        receipt: dict | None = None,
+        command_id: str | None = None,
+        kind: str = "",
+        digest: str | None = None,
+        result: dict | None = None,
+        crash_after: str | None = None,
+    ) -> int:
+        """Write the receipt, replay entry, and command identity in one transaction.
+
+        The campaign snapshot is already in the open play transaction. A crash
+        between the receipt and the identity row rolls both back with that
+        snapshot.
+        """
+        with self.transaction():
+            hook = crash_after if crash_after is not None else getattr(self, "crash_after", None)
+            if (
+                self._native is not None
+                and hook is None
+                and getattr(self.append_action, "__func__", None) is StateStore.append_action
+                and getattr(self.remember_seated_command, "__func__", None)
+                is StateStore.remember_seated_command
+            ):
+                try:
+                    return int(
+                        self._native.commit_receipt(
+                            campaign_id,
+                            json.dumps(spec, sort_keys=True, default=str),
+                            ok,
+                            error,
+                            chooser,
+                            None if state is None else json.dumps(state, sort_keys=True, default=str),
+                            None if receipt is None else json.dumps(
+                                receipt, sort_keys=True, default=str,
+                            ),
+                            command_id,
+                            kind,
+                            digest,
+                            None if result is None else json.dumps(
+                                result, sort_keys=True, default=str,
+                            ),
+                            None,
+                        )
+                    )
+                except Exception as exc:
+                    message = str(exc)
+                    if "duplicate receipt" in message:
+                        raise sqlite3.IntegrityError("duplicate receipt") from exc
+                    if "UNIQUE" in message or "constraint" in message.lower():
+                        raise sqlite3.IntegrityError(message) from exc
+                    raise
+            seq = self.append_action(
+                campaign_id, spec, ok=ok, error=error, chooser=chooser,
                 state=state, receipt=receipt,
             )
+            if hook == "receipt":
+                raise OSError("crash after receipt write")
+            if command_id and digest and result is not None:
+                self.remember_seated_command(campaign_id, command_id, kind, digest, result)
+            if hook == "identity":
+                raise OSError("crash after identity write")
+            return seq
 
     def append_action(
         self, campaign_id: str, spec: dict, *, ok: bool = True,

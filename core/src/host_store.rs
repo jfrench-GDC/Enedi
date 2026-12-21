@@ -277,6 +277,14 @@ fn as_str<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
+pub struct SeatedIdentity<'a> {
+    pub campaign_id: &'a str,
+    pub command_id: &'a str,
+    pub kind: &'a str,
+    pub digest: &'a str,
+    pub result: &'a Value,
+}
+
 pub struct HostAction<'a> {
     pub campaign_id: &'a str,
     pub spec: &'a Value,
@@ -434,15 +442,59 @@ impl Store {
         self.with_write(|conn| append_host_action(conn, action))
     }
 
+    pub fn commit_receipt_and_identity(
+        &mut self,
+        action: HostAction<'_>,
+        identity: Option<SeatedIdentity<'_>>,
+        crash_after: Option<&str>,
+    ) -> Result<i64, String> {
+        self.with_write(|conn| {
+            let seq = append_host_action(conn, action)?;
+            if crash_after == Some("receipt") {
+                return Err("crash after receipt write".into());
+            }
+            if let Some(identity) = identity {
+                remember_seated_on(conn, identity)?;
+            }
+            if crash_after == Some("identity") {
+                return Err("crash after identity write".into());
+            }
+            Ok(seq)
+        })
+    }
+
     pub fn commit_host_outcome(
         &mut self,
         campaign: &Value,
         action: HostAction<'_>,
     ) -> Result<i64, String> {
+        self.commit_host_outcome_with_identity(campaign, action, None, None)
+    }
+
+    pub fn commit_host_outcome_with_identity(
+        &mut self,
+        campaign: &Value,
+        action: HostAction<'_>,
+        identity: Option<SeatedIdentity<'_>>,
+        crash_after: Option<&str>,
+    ) -> Result<i64, String> {
         let updated = iso_now(&self.conn)?;
         self.with_write(|conn| {
             write_snapshot(conn, campaign, &updated)?;
-            append_host_action(conn, action)
+            if crash_after == Some("campaign") {
+                return Err("crash after campaign write".into());
+            }
+            let seq = append_host_action(conn, action)?;
+            if crash_after == Some("receipt") {
+                return Err("crash after receipt write".into());
+            }
+            if let Some(identity) = identity {
+                remember_seated_on(conn, identity)?;
+            }
+            if crash_after == Some("identity") {
+                return Err("crash after identity write".into());
+            }
+            Ok(seq)
         })
     }
 
@@ -1224,6 +1276,25 @@ fn pin_plan(conn: &Connection, published: &Value, scenario_digest: &str) -> Resu
     Ok(())
 }
 
+fn remember_seated_on(conn: &Connection, identity: SeatedIdentity<'_>) -> Result<(), String> {
+    let payload = json_text(identity.result)?;
+    conn.execute(
+        "INSERT INTO procedure_commands
+         (campaign_id, command_id, kind, request_digest, result, receipt)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![
+            identity.campaign_id,
+            identity.command_id,
+            identity.kind,
+            identity.digest,
+            payload,
+            identity.command_id
+        ],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
 fn note_host_command(
     conn: &Connection,
     campaign_id: &str,
@@ -1665,6 +1736,167 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(version, SCHEMA_VERSION + 1);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn played_campaign(hp: i64) -> serde_json::Value {
+        json!({
+            "id": "played",
+            "scenario_id": "square",
+            "ruleset": "harbour",
+            "status": "active",
+            "created_at": "2026-12-21T00:00:00Z",
+            "current_location": "square",
+            "objectives": {},
+            "entities": {
+                "pc": {"id": "pc", "kind": "pc", "name": "Ada", "data": {"hp": hp, "max_hp": 12}}
+            },
+            "edges": [],
+            "facts": [],
+            "roll_log": [],
+            "event_log": [],
+            "utterances": [],
+            "procedure_state": {},
+            "roller_state": {"seed": 7, "version": 3, "state": [4], "gauss": null},
+            "runtime": null,
+            "play_source": "scripted",
+            "deterministic": true
+        })
+    }
+
+    #[test]
+    fn a_crash_at_each_write_boundary_leaves_the_previous_campaign() {
+        let path = temp_db("crash-boundary");
+        let mut store = Store::open(path.to_str().unwrap()).unwrap();
+        store.save_snapshot(&played_campaign(10)).unwrap();
+        let spec = json!({"type": "heal", "target": "pc", "command_id": "heal-1"});
+        let receipt = json!({"id": "heal-1", "ok": true});
+        let result = json!({"ok": true, "status": "completed"});
+        let identity = SeatedIdentity {
+            campaign_id: "played",
+            command_id: "heal-1",
+            kind: "heal",
+            digest: "digest-heal-1",
+            result: &result,
+        };
+        let action = HostAction {
+            campaign_id: "played",
+            spec: &spec,
+            ok: true,
+            error: None,
+            chooser: None,
+            state: None,
+            receipt: Some(&receipt),
+        };
+
+        let err = store
+            .commit_host_outcome_with_identity(
+                &played_campaign(9),
+                action,
+                Some(identity),
+                Some("campaign"),
+            )
+            .unwrap_err();
+        assert!(err.contains("crash after campaign write"));
+        assert_eq!(
+            store.load_snapshot("played").unwrap()["entities"]["pc"]["data"]["hp"],
+            10
+        );
+        assert!(store.load_action_log("played").unwrap().is_empty());
+        assert!(store.seated_command("played", "heal-1").unwrap().is_none());
+
+        let identity = SeatedIdentity {
+            campaign_id: "played",
+            command_id: "heal-1",
+            kind: "heal",
+            digest: "digest-heal-1",
+            result: &result,
+        };
+        let action = HostAction {
+            campaign_id: "played",
+            spec: &spec,
+            ok: true,
+            error: None,
+            chooser: None,
+            state: None,
+            receipt: Some(&receipt),
+        };
+        let err = store
+            .commit_host_outcome_with_identity(
+                &played_campaign(9),
+                action,
+                Some(identity),
+                Some("receipt"),
+            )
+            .unwrap_err();
+        assert!(err.contains("crash after receipt write"));
+        assert_eq!(
+            store.load_snapshot("played").unwrap()["entities"]["pc"]["data"]["hp"],
+            10
+        );
+        assert!(store.load_action_log("played").unwrap().is_empty());
+        assert!(store.seated_command("played", "heal-1").unwrap().is_none());
+
+        let identity = SeatedIdentity {
+            campaign_id: "played",
+            command_id: "heal-1",
+            kind: "heal",
+            digest: "digest-heal-1",
+            result: &result,
+        };
+        let action = HostAction {
+            campaign_id: "played",
+            spec: &spec,
+            ok: true,
+            error: None,
+            chooser: None,
+            state: None,
+            receipt: Some(&receipt),
+        };
+        let err = store
+            .commit_host_outcome_with_identity(
+                &played_campaign(9),
+                action,
+                Some(identity),
+                Some("identity"),
+            )
+            .unwrap_err();
+        assert!(err.contains("crash after identity write"));
+        assert_eq!(
+            store.load_snapshot("played").unwrap()["entities"]["pc"]["data"]["hp"],
+            10
+        );
+        assert!(store.load_action_log("played").unwrap().is_empty());
+        assert!(store.seated_command("played", "heal-1").unwrap().is_none());
+
+        let identity = SeatedIdentity {
+            campaign_id: "played",
+            command_id: "heal-1",
+            kind: "heal",
+            digest: "digest-heal-1",
+            result: &result,
+        };
+        let action = HostAction {
+            campaign_id: "played",
+            spec: &spec,
+            ok: true,
+            error: None,
+            chooser: None,
+            state: None,
+            receipt: Some(&receipt),
+        };
+        store
+            .commit_host_outcome_with_identity(&played_campaign(9), action, Some(identity), None)
+            .unwrap();
+        assert_eq!(
+            store.load_snapshot("played").unwrap()["entities"]["pc"]["data"]["hp"],
+            9
+        );
+        assert_eq!(store.load_action_log("played").unwrap().len(), 1);
+        assert_eq!(
+            store.seated_command("played", "heal-1").unwrap().unwrap()["digest"],
+            "digest-heal-1"
+        );
         let _ = std::fs::remove_file(&path);
     }
 }

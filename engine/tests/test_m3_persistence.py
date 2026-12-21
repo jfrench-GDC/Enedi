@@ -536,12 +536,8 @@ class M3RemainingGaps(unittest.TestCase):
             self.assertEqual(len(store.load_action_log("played")), 1)
 
             engine.campaign.entities["pc"].data["hp"] = 4
-            real_remember = store.remember_seated_command
-
-            def boom(*_args, **_kwargs):
-                raise OSError("identity write failed")
-
-            store.remember_seated_command = boom
+            before_log = store.load_action_log("played")
+            store.crash_after = "identity"
             try:
                 with self.assertRaises(OSError):
                     execute_action(
@@ -549,9 +545,11 @@ class M3RemainingGaps(unittest.TestCase):
                         engine,
                     )
             finally:
-                store.remember_seated_command = real_remember
+                store.crash_after = None
             self.assertIsNone(store.seated_command("played", "glance-1"))
             self.assertEqual(store.load_campaign("played").entities["pc"].hp, before_hp)
+            self.assertEqual(store.load_action_log("played"), before_log)
+            self.assertEqual(engine.campaign.entities["pc"].hp, 4)
 
             look = construct(
                 "look", "Look",
@@ -852,3 +850,126 @@ class M3RemainingGaps(unittest.TestCase):
                 dashboard = scenario_dashboard(store, "square")
             self.assertEqual(dashboard["kpi"]["runs"], 1)
             self.assertTrue(any(sql.lstrip().upper().startswith(("SELECT", "WITH")) for sql in statements))
+
+    def test_a_crash_at_each_write_boundary_leaves_state_unchanged(self):
+        """A crash after the campaign, receipt, or identity write leaves the previous state."""
+        from dmcore.dice import Roller
+        from dmcore.engine import Engine
+        from dmcore.session import execute_action
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "crash.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            campaign = _played()
+            store.create_campaign(campaign, transcript="Ada waits.")
+            engine = Engine(store.load_campaign("played"), store=store, roller=Roller(seed=3))
+            before_hp = engine.campaign.entities["pc"].hp
+            before_roller = engine.roller.capture()
+            before_log = store.load_action_log("played")
+            spec = {"type": "heal", "target": "pc", "amount": 1, "command_id": "crash-1"}
+
+            for boundary in ("campaign", "receipt", "identity"):
+                store.crash_after = boundary
+                try:
+                    with self.assertRaises(OSError):
+                        execute_action(spec, engine)
+                finally:
+                    store.crash_after = None
+                self.assertEqual(store.load_campaign("played").entities["pc"].hp, before_hp)
+                self.assertEqual(engine.campaign.entities["pc"].hp, before_hp)
+                self.assertEqual(engine.roller.capture(), before_roller)
+                self.assertEqual(store.load_action_log("played"), before_log)
+                self.assertIsNone(store.seated_command("played", "crash-1"))
+
+            played = store.load_campaign("played")
+            played.entities["pc"].data["hp"] = 8
+            with self.assertRaises(OSError):
+                store.commit_outcome(
+                    played,
+                    spec,
+                    receipt={"id": "crash-1", "ok": True},
+                    command_id="crash-1",
+                    kind="heal",
+                    digest="digest-crash-1",
+                    result={"ok": True},
+                    crash_after="receipt",
+                )
+            self.assertEqual(store.load_campaign("played").entities["pc"].hp, before_hp)
+            self.assertEqual(store.load_action_log("played"), before_log)
+            self.assertIsNone(store.seated_command("played", "crash-1"))
+
+            result = execute_action(spec, engine)
+            self.assertTrue(result.get("ok", True))
+            self.assertEqual(len(store.load_action_log("played")), len(before_log) + 1)
+            self.assertIsNotNone(store.seated_command("played", "crash-1"))
+            retry = execute_action(spec, engine)
+            self.assertTrue(retry.get("duplicate"))
+            self.assertEqual(len(store.load_action_log("played")), len(before_log) + 1)
+
+            real_transcript = store._write_transcript
+
+            def boom_transcript(*_args, **_kwargs):
+                raise OSError("transcript write failed")
+
+            store._write_transcript = boom_transcript
+            other = _played()
+            other.id = "transcript-crash"
+            try:
+                with self.assertRaises(OSError):
+                    store.create_campaign(other, transcript="should not stick")
+            finally:
+                store._write_transcript = real_transcript
+            with self.assertRaises(KeyError):
+                store.load_campaign("transcript-crash")
+            self.assertEqual(store.load_campaign("played").entities["pc"].hp, engine.campaign.entities["pc"].hp)
+
+            real_version = store.upsert_scenario_version
+
+            def boom_version(*_args, **_kwargs):
+                raise OSError("version write failed")
+
+            store.upsert_scenario_version = boom_version
+            try:
+                with self.assertRaises(OSError):
+                    store.upsert_scenario_version("square", {"id": "square", "title": "crash"})
+            finally:
+                store.upsert_scenario_version = real_version
+            self.assertIsNone(store.load_scenario_version(store.content_revision({"id": "square", "title": "crash"})))
+
+    def test_a_missing_native_store_cannot_write_a_live_campaign_file(self):
+        """26. A missing native store cannot silently write a live campaign through Python."""
+        import builtins
+        import sys
+
+        removed = {}
+        for name in list(sys.modules):
+            if name == "enedi_core" or name.startswith("enedi_core."):
+                removed[name] = sys.modules.pop(name)
+        real_import = builtins.__import__
+
+        def guarded(name, globals=None, locals=None, fromlist=(), level=0):
+            if str(name).split(".", 1)[0] == "enedi_core":
+                raise ImportError("enedi_core is not installed")
+            return real_import(name, globals, locals, fromlist, level)
+
+        builtins.__import__ = guarded
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "live.sqlite")
+                with self.assertRaises(RuntimeError) as store_err:
+                    StateStore(path, enable_mirror=False)
+                self.assertIn("native store", str(store_err.exception))
+                with self.assertRaises(RuntimeError) as archive_err:
+                    Archive(path)
+                self.assertIn("native store", str(archive_err.exception))
+                self.assertFalse(os.path.exists(path))
+                memory = StateStore(":memory:", enable_mirror=False)
+                self.addCleanup(memory.close)
+                memory.save(_played())
+                self.assertEqual(memory.load_campaign("played").entities["pc"].hp, 10)
+                archive = Archive(":memory:")
+                self.addCleanup(archive.conn.close)
+        finally:
+            builtins.__import__ = real_import
+            sys.modules.update(removed)
