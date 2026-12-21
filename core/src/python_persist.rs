@@ -1,0 +1,548 @@
+//! PyO3 handles that keep the live campaign connection in Rust.
+
+#![cfg(feature = "python")]
+
+use crate::archive::Archive;
+use crate::host_store::HostAction;
+use crate::store::Store;
+use pyo3::{exceptions::PyValueError, prelude::*};
+use serde_json::Value;
+use std::sync::Mutex;
+
+fn decode<T: serde::de::DeserializeOwned>(raw: &str) -> PyResult<T> {
+    serde_json::from_str(raw).map_err(|err| PyValueError::new_err(err.to_string()))
+}
+
+fn encode(value: &Value) -> String {
+    value.to_string()
+}
+
+fn fail(err: String) -> PyErr {
+    PyValueError::new_err(err)
+}
+
+#[pyclass]
+pub struct NativeStore {
+    inner: Mutex<Store>,
+}
+
+#[pymethods]
+impl NativeStore {
+    #[new]
+    fn new(path: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: Mutex::new(Store::open(path).map_err(fail)?),
+        })
+    }
+
+    fn path(&self) -> PyResult<String> {
+        Ok(self.lock()?.path().to_string())
+    }
+
+    fn schema_version(&self) -> PyResult<i32> {
+        self.lock()?.schema_version().map_err(fail)
+    }
+
+    fn begin_immediate(&self) -> PyResult<()> {
+        self.lock_mut()?.begin_immediate().map_err(fail)
+    }
+
+    fn commit(&self) -> PyResult<()> {
+        self.lock_mut()?.commit_hold().map_err(fail)
+    }
+
+    fn rollback(&self) -> PyResult<()> {
+        self.lock_mut()?.rollback_hold().map_err(fail)
+    }
+
+    fn save_snapshot(&self, campaign: &str) -> PyResult<String> {
+        let campaign: Value = decode(campaign)?;
+        self.lock_mut()?.save_snapshot(&campaign).map_err(fail)
+    }
+
+    fn load_snapshot(&self, campaign_id: &str) -> PyResult<String> {
+        self.lock()?
+            .load_snapshot(campaign_id)
+            .map(|value| encode(&value))
+            .map_err(fail)
+    }
+
+    fn load_metadata(&self, campaign_id: &str) -> PyResult<String> {
+        self.lock()?
+            .load_metadata(campaign_id)
+            .map(|value| encode(&value))
+            .map_err(fail)
+    }
+
+    fn campaign_head(&self, slot: &str, scenario_id: &str) -> PyResult<Option<String>> {
+        self.lock()?.campaign_head(slot, scenario_id).map_err(fail)
+    }
+
+    fn set_campaign_head(&self, slot: &str, scenario_id: &str, campaign_id: &str) -> PyResult<()> {
+        self.lock_mut()?
+            .set_campaign_head(slot, scenario_id, campaign_id)
+            .map_err(fail)
+    }
+
+    fn read_transcript(&self, campaign_id: &str) -> PyResult<Option<String>> {
+        self.lock()?.read_transcript(campaign_id).map_err(fail)
+    }
+
+    fn save_transcript(&self, campaign_id: &str, contents: &str) -> PyResult<()> {
+        self.lock_mut()?
+            .save_transcript(campaign_id, contents)
+            .map_err(fail)
+    }
+
+    fn upsert_scenario_version(
+        &self,
+        scenario_id: &str,
+        document: &str,
+        source: &str,
+        revision: Option<&str>,
+    ) -> PyResult<String> {
+        let document: Value = decode(document)?;
+        self.lock_mut()?
+            .upsert_scenario_version(scenario_id, &document, source, revision)
+            .map_err(fail)
+    }
+
+    fn load_scenario_version(&self, revision: &str) -> PyResult<String> {
+        let row = self.lock()?.load_scenario_version(revision).map_err(fail)?;
+        Ok(encode(&row.unwrap_or(Value::Null)))
+    }
+
+    fn list_scenario_versions(&self, scenario_id: &str) -> PyResult<String> {
+        let rows = self
+            .lock()?
+            .list_scenario_versions(scenario_id)
+            .map_err(fail)?;
+        Ok(Value::Array(rows).to_string())
+    }
+
+    fn seated_command(&self, campaign_id: &str, command_id: &str) -> PyResult<String> {
+        let row = self
+            .lock()?
+            .seated_command(campaign_id, command_id)
+            .map_err(fail)?;
+        Ok(encode(&row.unwrap_or(Value::Null)))
+    }
+
+    fn remember_seated_command(
+        &self,
+        campaign_id: &str,
+        command_id: &str,
+        kind: &str,
+        digest: &str,
+        result: &str,
+    ) -> PyResult<()> {
+        let result: Value = decode(result)?;
+        self.lock_mut()?
+            .remember_seated_command(campaign_id, command_id, kind, digest, &result)
+            .map_err(fail)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn append_action(
+        &self,
+        campaign_id: &str,
+        spec: &str,
+        ok: bool,
+        error: Option<&str>,
+        chooser: Option<&str>,
+        state: Option<&str>,
+        receipt: Option<&str>,
+    ) -> PyResult<i64> {
+        let spec: Value = decode(spec)?;
+        let state = match state {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
+        let receipt = match receipt {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
+        self.lock_mut()?
+            .append_host_action(HostAction {
+                campaign_id,
+                spec: &spec,
+                ok,
+                error,
+                chooser,
+                state: state.as_ref(),
+                receipt: receipt.as_ref(),
+            })
+            .map_err(fail)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn commit_outcome(
+        &self,
+        campaign: &str,
+        spec: &str,
+        ok: bool,
+        error: Option<&str>,
+        chooser: Option<&str>,
+        state: Option<&str>,
+        receipt: Option<&str>,
+    ) -> PyResult<i64> {
+        let campaign: Value = decode(campaign)?;
+        let spec: Value = decode(spec)?;
+        let state = match state {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
+        let receipt = match receipt {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
+        let campaign_id = campaign
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        self.lock_mut()?
+            .commit_host_outcome(
+                &campaign,
+                HostAction {
+                    campaign_id: &campaign_id,
+                    spec: &spec,
+                    ok,
+                    error,
+                    chooser,
+                    state: state.as_ref(),
+                    receipt: receipt.as_ref(),
+                },
+            )
+            .map_err(fail)
+    }
+
+    fn load_action_log(&self, campaign_id: &str) -> PyResult<String> {
+        let rows = self.lock()?.load_action_log(campaign_id).map_err(fail)?;
+        Ok(Value::Array(rows).to_string())
+    }
+
+    fn event_rows(&self, campaign_id: &str) -> PyResult<String> {
+        let rows = self.lock()?.event_rows(campaign_id).map_err(fail)?;
+        Ok(Value::Array(rows).to_string())
+    }
+
+    fn roll_rows(&self, campaign_id: &str) -> PyResult<String> {
+        let rows = self.lock()?.roll_rows(campaign_id).map_err(fail)?;
+        Ok(Value::Array(rows).to_string())
+    }
+
+    fn backup_to(&self, dest_path: &str) -> PyResult<i32> {
+        self.lock()?.backup_to(dest_path).map_err(fail)
+    }
+
+    fn execute(&self, sql: &str, params: &str) -> PyResult<String> {
+        let params: Vec<Value> = if params.trim().is_empty() {
+            Vec::new()
+        } else {
+            decode(params)?
+        };
+        self.lock()?
+            .execute_sql(sql, &params)
+            .map(|value| encode(&value))
+            .map_err(fail)
+    }
+
+    fn executescript(&self, sql: &str) -> PyResult<()> {
+        self.lock()?.execute_script(sql).map_err(fail)
+    }
+
+    fn pin_plan(&self, published: &str, scenario_digest: &str) -> PyResult<()> {
+        let published: Value = decode(published)?;
+        self.lock_mut()?
+            .pin_plan(&published, scenario_digest)
+            .map_err(fail)
+    }
+
+    fn commit_campaign_segment(
+        &self,
+        campaign_id: &str,
+        session_row: &str,
+        command_row: &str,
+        events: &str,
+        crash: bool,
+    ) -> PyResult<String> {
+        let session_row: Value = decode(session_row)?;
+        let command_row: Value = decode(command_row)?;
+        let events: Value = decode(events)?;
+        let rows = events.as_array().cloned().unwrap_or_default();
+        self.lock_mut()?
+            .commit_campaign_segment(campaign_id, &session_row, &command_row, &rows, crash)
+            .map_err(fail)
+    }
+
+    fn archive_put_plan(&self, published: &str) -> PyResult<()> {
+        let published: Value = decode(published)?;
+        self.lock_mut()?.archive_put_plan(&published).map_err(fail)
+    }
+
+    fn archive_plan_document(&self, digest: &str) -> PyResult<String> {
+        let row = self.lock()?.archive_plan_document(digest).map_err(fail)?;
+        Ok(encode(&row.unwrap_or(Value::Null)))
+    }
+
+    fn archive_note_command(&self, campaign_id: &str, command_row: &str) -> PyResult<()> {
+        let command_row: Value = decode(command_row)?;
+        self.lock_mut()?
+            .archive_note_command(campaign_id, &command_row)
+            .map_err(fail)
+    }
+
+    fn archive_command(&self, campaign_id: &str, command_id: &str) -> PyResult<String> {
+        let row = self
+            .lock()?
+            .archive_command(campaign_id, command_id)
+            .map_err(fail)?;
+        Ok(encode(&row.unwrap_or(Value::Null)))
+    }
+
+    fn archive_session(&self, campaign_id: &str) -> PyResult<String> {
+        let row = self.lock()?.archive_session(campaign_id).map_err(fail)?;
+        Ok(encode(&row.unwrap_or(Value::Null)))
+    }
+
+    fn archive_events(&self, campaign_id: &str, seq: i64) -> PyResult<String> {
+        let rows = self
+            .lock()?
+            .archive_events(campaign_id, seq)
+            .map_err(fail)?;
+        Ok(Value::Array(rows).to_string())
+    }
+
+    fn archive_commands_of_kind(&self, campaign_id: &str, kind: &str) -> PyResult<String> {
+        let rows = self
+            .lock()?
+            .archive_commands_of_kind(campaign_id, kind)
+            .map_err(fail)?;
+        Ok(Value::Array(rows).to_string())
+    }
+
+    fn campaign_seed(&self, campaign_id: &str) -> PyResult<Option<i64>> {
+        self.lock()?.campaign_seed(campaign_id).map_err(fail)
+    }
+
+    fn archive_commit_turn(
+        &self,
+        campaign_id: &str,
+        session_row: &str,
+        command_row: &str,
+        events: &str,
+        pending: Option<&str>,
+        crash: bool,
+    ) -> PyResult<()> {
+        let session_row: Value = decode(session_row)?;
+        let command_row: Value = decode(command_row)?;
+        let events: Value = decode(events)?;
+        let rows = events.as_array().cloned().unwrap_or_default();
+        let pending = match pending {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
+        self.lock_mut()?
+            .archive_commit_turn(
+                campaign_id,
+                &session_row,
+                &command_row,
+                &rows,
+                pending.as_ref(),
+                crash,
+            )
+            .map_err(fail)
+    }
+
+    fn archive_acknowledge(&self, event_id: &str, sink: &str) -> PyResult<String> {
+        self.lock_mut()?
+            .archive_acknowledge(event_id, sink)
+            .map_err(fail)
+    }
+
+    fn archive_counts(&self) -> PyResult<String> {
+        self.lock()?
+            .archive_counts()
+            .map(|value| encode(&value))
+            .map_err(fail)
+    }
+
+    fn close(&self) -> PyResult<()> {
+        Ok(())
+    }
+}
+
+impl NativeStore {
+    fn lock(&self) -> PyResult<std::sync::MutexGuard<'_, Store>> {
+        self.inner
+            .lock()
+            .map_err(|_| PyValueError::new_err("store lock poisoned"))
+    }
+
+    fn lock_mut(&self) -> PyResult<std::sync::MutexGuard<'_, Store>> {
+        self.lock()
+    }
+}
+
+#[pyclass]
+pub struct NativeArchive {
+    inner: Mutex<Archive>,
+}
+
+#[pymethods]
+impl NativeArchive {
+    #[new]
+    fn new(path: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: Mutex::new(Archive::open(path).map_err(fail)?),
+        })
+    }
+
+    fn path(&self) -> PyResult<String> {
+        Ok(self.lock()?.path().to_string())
+    }
+
+    fn put_plan(&self, published: &str) -> PyResult<()> {
+        let published: Value = decode(published)?;
+        self.lock_mut()?.put_plan(&published).map_err(fail)
+    }
+
+    fn plan_document(&self, digest: &str) -> PyResult<String> {
+        let row = self.lock()?.plan_document(digest).map_err(fail)?;
+        Ok(encode(&row.unwrap_or(Value::Null)))
+    }
+
+    fn note_command(&self, campaign_id: &str, command_row: &str) -> PyResult<()> {
+        let command_row: Value = decode(command_row)?;
+        self.lock_mut()?
+            .note_command(campaign_id, &command_row)
+            .map_err(fail)
+    }
+
+    fn command(&self, campaign_id: &str, command_id: &str) -> PyResult<String> {
+        let row = self
+            .lock()?
+            .command(campaign_id, command_id)
+            .map_err(fail)?;
+        Ok(encode(&row.unwrap_or(Value::Null)))
+    }
+
+    fn session(&self, campaign_id: &str) -> PyResult<String> {
+        let row = self.lock()?.session(campaign_id).map_err(fail)?;
+        Ok(encode(&row.unwrap_or(Value::Null)))
+    }
+
+    fn events(&self, campaign_id: &str, seq: i64) -> PyResult<String> {
+        let rows = self.lock()?.events(campaign_id, seq).map_err(fail)?;
+        Ok(Value::Array(rows).to_string())
+    }
+
+    fn commands_of_kind(&self, campaign_id: &str, kind: &str) -> PyResult<String> {
+        let rows = self
+            .lock()?
+            .commands_of_kind(campaign_id, kind)
+            .map_err(fail)?;
+        Ok(Value::Array(rows).to_string())
+    }
+
+    fn stored_executor(&self, campaign_id: &str) -> PyResult<Option<String>> {
+        self.lock()?.stored_executor(campaign_id).map_err(fail)
+    }
+
+    fn commit_turn(
+        &self,
+        campaign_id: &str,
+        session_row: &str,
+        command_row: &str,
+        events: &str,
+        pending: Option<&str>,
+        crash: bool,
+    ) -> PyResult<()> {
+        let session_row: Value = decode(session_row)?;
+        let command_row: Value = decode(command_row)?;
+        let events: Value = decode(events)?;
+        let rows = events.as_array().cloned().unwrap_or_default();
+        let pending = match pending {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
+        self.lock_mut()?
+            .commit_turn(
+                campaign_id,
+                &session_row,
+                &command_row,
+                &rows,
+                pending.as_ref(),
+                crash,
+            )
+            .map_err(fail)
+    }
+
+    fn acknowledge(&self, event_id: &str, sink: &str) -> PyResult<String> {
+        self.lock_mut()?.acknowledge(event_id, sink).map_err(fail)
+    }
+
+    fn counts(&self) -> PyResult<String> {
+        self.lock()?
+            .counts()
+            .map(|value| encode(&value))
+            .map_err(fail)
+    }
+
+    fn execute(&self, sql: &str, params: &str) -> PyResult<String> {
+        let params: Vec<Value> = if params.trim().is_empty() {
+            Vec::new()
+        } else {
+            decode(params)?
+        };
+        let archive = self.lock()?;
+        crate::host_store::execute_archive_sql(archive_connection(&archive), sql, &params)
+            .map(|value| encode(&value))
+            .map_err(fail)
+    }
+
+    fn executescript(&self, sql: &str) -> PyResult<()> {
+        archive_connection(&*self.lock()?)
+            .execute_batch(sql)
+            .map_err(|err| fail(err.to_string()))
+    }
+
+    fn begin_immediate(&self) -> PyResult<()> {
+        archive_connection(&*self.lock()?)
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(|err| fail(err.to_string()))
+    }
+
+    fn commit(&self) -> PyResult<()> {
+        archive_connection(&*self.lock()?)
+            .execute_batch("COMMIT")
+            .map_err(|err| fail(err.to_string()))
+    }
+
+    fn rollback(&self) -> PyResult<()> {
+        archive_connection(&*self.lock()?)
+            .execute_batch("ROLLBACK")
+            .map_err(|err| fail(err.to_string()))
+    }
+
+    fn close(&self) -> PyResult<()> {
+        Ok(())
+    }
+}
+
+impl NativeArchive {
+    fn lock(&self) -> PyResult<std::sync::MutexGuard<'_, Archive>> {
+        self.inner
+            .lock()
+            .map_err(|_| PyValueError::new_err("archive lock poisoned"))
+    }
+
+    fn lock_mut(&self) -> PyResult<std::sync::MutexGuard<'_, Archive>> {
+        self.lock()
+    }
+}
+
+fn archive_connection(archive: &Archive) -> &rusqlite::Connection {
+    archive.connection()
+}

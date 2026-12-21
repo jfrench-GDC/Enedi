@@ -58,6 +58,10 @@ impl Archive {
         self.isolated
     }
 
+    pub fn connection(&self) -> &Connection {
+        &self.conn
+    }
+
     fn migrate(&mut self) -> Result<(), String> {
         let tx = self
             .conn
@@ -86,6 +90,14 @@ impl Archive {
 
     pub fn session(&self, campaign_id: &str) -> Result<Option<Value>, String> {
         session(&self.conn, campaign_id)
+    }
+
+    pub fn events(&self, campaign_id: &str, seq: i64) -> Result<Vec<Value>, String> {
+        events_conn(&self.conn, campaign_id, seq)
+    }
+
+    pub fn commands_of_kind(&self, campaign_id: &str, kind: &str) -> Result<Vec<Value>, String> {
+        commands_of_kind_conn(&self.conn, campaign_id, kind)
     }
 
     pub fn stored_executor(&self, campaign_id: &str) -> Result<Option<String>, String> {
@@ -145,6 +157,14 @@ impl StoreArchive<'_> {
 
     pub fn session(&self, campaign_id: &str) -> Result<Option<Value>, String> {
         session(self.store.connection(), campaign_id)
+    }
+
+    pub fn events(&self, campaign_id: &str, seq: i64) -> Result<Vec<Value>, String> {
+        events_conn(self.store.connection(), campaign_id, seq)
+    }
+
+    pub fn commands_of_kind(&self, campaign_id: &str, kind: &str) -> Result<Vec<Value>, String> {
+        commands_of_kind_conn(self.store.connection(), campaign_id, kind)
     }
 
     pub fn stored_executor(&self, campaign_id: &str) -> Result<Option<String>, String> {
@@ -315,6 +335,80 @@ fn put_plan(conn: &Connection, published: &Value) -> Result<(), String> {
     )
     .map_err(|err| err.to_string())?;
     Ok(())
+}
+
+pub(crate) fn plan_document_conn(conn: &Connection, digest: &str) -> Result<Option<Value>, String> {
+    plan_document(conn, digest)
+}
+
+pub(crate) fn events_conn(
+    conn: &Connection,
+    campaign_id: &str,
+    seq: i64,
+) -> Result<Vec<Value>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT body FROM procedure_events
+             WHERE campaign_id = ?1 AND seq = ?2
+             ORDER BY ordinal",
+        )
+        .map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map(rusqlite::params![campaign_id, seq], |row| {
+            let raw: String = row.get(0)?;
+            serde_json::from_str(&raw).map_err(|err| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(err),
+                )
+            })
+        })
+        .map_err(|err| err.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|err| err.to_string())?);
+    }
+    Ok(out)
+}
+
+pub(crate) fn commands_of_kind_conn(
+    conn: &Connection,
+    campaign_id: &str,
+    kind: &str,
+) -> Result<Vec<Value>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT command_id, kind, request_digest, result, receipt
+             FROM procedure_commands
+             WHERE campaign_id = ?1 AND kind = ?2
+             ORDER BY command_id",
+        )
+        .map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map(rusqlite::params![campaign_id, kind], |row| {
+            let result_raw: String = row.get(3)?;
+            let result: Value = serde_json::from_str(&result_raw).map_err(|err| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    3,
+                    rusqlite::types::Type::Text,
+                    Box::new(err),
+                )
+            })?;
+            Ok(serde_json::json!({
+                "command_id": row.get::<_, String>(0)?,
+                "kind": row.get::<_, String>(1)?,
+                "request": row.get::<_, String>(2)?,
+                "result": result,
+                "receipt": row.get::<_, String>(4)?,
+            }))
+        })
+        .map_err(|err| err.to_string())?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|err| err.to_string())?);
+    }
+    Ok(out)
 }
 
 fn plan_document(conn: &Connection, digest: &str) -> Result<Option<Value>, String> {

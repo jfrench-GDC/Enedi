@@ -6,11 +6,14 @@ pub mod checks;
 mod compiler;
 pub mod document;
 pub mod executor;
+pub mod host_store;
 pub mod kernel;
 pub mod migration;
 pub mod mirror;
 pub mod model;
 pub mod offers;
+#[cfg(feature = "python")]
+mod python_persist;
 pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
@@ -490,6 +493,8 @@ mod python {
         m.add_function(wrap_pyfunction!(archive_stored_executor, m)?)?;
         m.add_function(wrap_pyfunction!(archive_acknowledge, m)?)?;
         m.add_function(wrap_pyfunction!(archive_counts, m)?)?;
+        m.add_class::<crate::python_persist::NativeStore>()?;
+        m.add_class::<crate::python_persist::NativeArchive>()?;
         Ok(())
     }
 }

@@ -977,8 +977,9 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
                 "divergences": [{"note": str(exc)}],
             }
     # Host applies each logged command so the roller stream matches (R5).
-    # Rust owns each step verdict and the close; `replay_traverse` consolidates
-    # that walk for callers that already hold apply results.
+    # Rust owns the walk: `replay_traverse` steps the apply results in seq order
+    # and returns the close verdict.
+    steps = []
     divergences = []
     for entry in actions:
         spec = seated_spec(engine, entry.get("spec") or {}, expect_ok=bool(entry.get("ok", True)))
@@ -991,30 +992,31 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
         except EngineError as exc:
             if expect_ok:
                 error = str(exc)
-        if core_bridge.rust_available():
-            step = core_bridge.replay_step({
-                "seq": entry.get("seq"),
-                "spec": spec,
-                "expect_ok": expect_ok,
-                "error": error,
-                "succeeded_unexpectedly": unexpected,
-                "seated": seated,
-                "actual": seated_fingerprint(engine.campaign) if seated else None,
-                "recorded": entry.get("state"),
-            })
-            divergences.extend(step["divergences"])
-        else:
-            divergences.extend(_legacy_step(entry, spec, expect_ok, error, unexpected, seated, engine))
-    if core_bridge.rust_available():
-        return core_bridge.replay_close({
-            "divergences": divergences,
-            "final_location": engine.campaign.current_location,
-            "expected_location": c.current_location,
-            "status": engine.campaign.status,
+        step = {
+            "seq": entry.get("seq"),
+            "spec": spec,
+            "expect_ok": expect_ok,
+            "error": error,
+            "succeeded_unexpectedly": unexpected,
             "seated": seated,
             "actual": seated_fingerprint(engine.campaign) if seated else None,
-            "recorded": seated_fingerprint(c) if seated else None,
-        })
+            "recorded": entry.get("state"),
+        }
+        if core_bridge.rust_available():
+            steps.append(step)
+        else:
+            divergences.extend(_legacy_step(entry, spec, expect_ok, error, unexpected, seated, engine))
+    close = {
+        "divergences": divergences,
+        "final_location": engine.campaign.current_location,
+        "expected_location": c.current_location,
+        "status": engine.campaign.status,
+        "seated": seated,
+        "actual": seated_fingerprint(engine.campaign) if seated else None,
+        "recorded": seated_fingerprint(c) if seated else None,
+    }
+    if core_bridge.rust_available():
+        return core_bridge.replay_traverse(steps, close)
     return _legacy_close(engine, c, divergences, seated)
 
 

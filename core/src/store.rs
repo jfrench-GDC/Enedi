@@ -17,9 +17,10 @@ pub const SCHEMA_VERSION: i32 = 3;
 
 /// An open campaign database. One connection; callers serialise writers.
 pub struct Store {
-    conn: Connection,
-    path: String,
-    mirror: Option<Box<dyn GraphMirror>>,
+    pub(crate) conn: Connection,
+    pub(crate) path: String,
+    pub(crate) mirror: Option<Box<dyn GraphMirror>>,
+    pub(crate) tx_hold: u32,
 }
 
 impl std::fmt::Debug for Store {
@@ -55,15 +56,47 @@ pub struct EntityRecord {
 impl Store {
     /// Open an existing campaign file. A schema newer than this build is refused
     /// and the file is left alone. Older schemas migrate up to [`SCHEMA_VERSION`].
+    /// A new file receives the current schema. Live host callers keep this
+    /// connection open; they do not open a second SQLite handle on the same path.
     pub fn open(path: &str) -> Result<Self, String> {
-        let conn = Connection::open(path).map_err(|err| err.to_string())?;
+        let conn = if path == ":memory:" {
+            Connection::open_in_memory().map_err(|err| err.to_string())?
+        } else {
+            Connection::open(path).map_err(|err| err.to_string())?
+        };
         let mut store = Self {
             conn,
             path: path.to_string(),
             mirror: None,
+            tx_hold: 0,
         };
+        store.refuse_future_schema()?;
+        store.configure()?;
         store.migrate_if_needed()?;
         Ok(store)
+    }
+
+    fn refuse_future_schema(&self) -> Result<(), String> {
+        let ver = self.schema_version()?;
+        if ver > SCHEMA_VERSION {
+            return Err(format!(
+                "Campaign DB schema version {ver} is newer than supported {SCHEMA_VERSION} ({})",
+                self.path
+            ));
+        }
+        Ok(())
+    }
+
+    fn configure(&self) -> Result<(), String> {
+        if self.path != ":memory:" {
+            self.conn
+                .pragma_update(None, "journal_mode", "WAL")
+                .map_err(|err| err.to_string())?;
+        }
+        self.conn
+            .pragma_update(None, "foreign_keys", "ON")
+            .map_err(|err| err.to_string())?;
+        Ok(())
     }
 
     pub fn path(&self) -> &str {
@@ -93,7 +126,11 @@ impl Store {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| err.to_string())?;
-        if ver != 0 && ver < SCHEMA_VERSION {
+        crate::host_store::create_base_schema(&tx)?;
+        if ver == 0 {
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+                .map_err(|err| err.to_string())?;
+        } else if ver < SCHEMA_VERSION {
             if ver < 2 {
                 migrate_to_v2(&tx)?;
             }
@@ -103,9 +140,11 @@ impl Store {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)
                 .map_err(|err| err.to_string())?;
         }
+        crate::host_store::ensure_base_columns(&tx)?;
         ensure_stats_tables(&tx)?;
         ensure_action_receipt_column(&tx)?;
         ensure_procedure_tables(&tx)?;
+        crate::host_store::ensure_host_procedure_columns(&tx)?;
         tx.commit().map_err(|err| err.to_string())?;
         Ok(())
     }
@@ -210,20 +249,16 @@ impl Store {
         receipt: &Value,
         crash_before_log: bool,
     ) -> Result<i64, String> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|err| err.to_string())?;
-        save_campaign(&tx, campaign).map_err(|err| err.to_string())?;
-        for entity in entities {
-            upsert_entity(&tx, &campaign.id, entity).map_err(|err| err.to_string())?;
-        }
-        if crash_before_log {
-            return Err("crash between writes".into());
-        }
-        let seq = append_action(&tx, &campaign.id, spec, receipt).map_err(|err| err.to_string())?;
-        tx.commit().map_err(|err| err.to_string())?;
-        Ok(seq)
+        self.with_write(|conn| {
+            save_campaign(conn, campaign)?;
+            for entity in entities {
+                upsert_entity(conn, &campaign.id, entity)?;
+            }
+            if crash_before_log {
+                return Err("crash between writes".into());
+            }
+            append_action(conn, &campaign.id, spec, receipt)
+        })
     }
 
     #[cfg(test)]
@@ -259,23 +294,21 @@ impl Store {
             _ => Self::content_revision(document)?,
         };
         let payload = serde_json::to_string(document).map_err(|err| err.to_string())?;
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+        self.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO scenario_versions (revision, scenario_id, captured_at, source, document)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(revision) DO UPDATE SET
+                   scenario_id = excluded.scenario_id,
+                   source = CASE
+                     WHEN scenario_versions.source = 'save' THEN 'save'
+                     ELSE excluded.source
+                   END",
+                rusqlite::params![rev, scenario_id, stamp(), source, payload],
+            )
             .map_err(|err| err.to_string())?;
-        tx.execute(
-            "INSERT INTO scenario_versions (revision, scenario_id, captured_at, source, document)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(revision) DO UPDATE SET
-               scenario_id = excluded.scenario_id,
-               source = CASE
-                 WHEN scenario_versions.source = 'save' THEN 'save'
-                 ELSE excluded.source
-               END",
-            rusqlite::params![rev, scenario_id, stamp(), source, payload],
-        )
-        .map_err(|err| err.to_string())?;
-        tx.commit().map_err(|err| err.to_string())?;
+            Ok(())
+        })?;
         Ok(rev)
     }
 
@@ -403,19 +436,16 @@ impl Store {
         result: &Value,
     ) -> Result<(), String> {
         let payload = serde_json::to_string(result).map_err(|err| err.to_string())?;
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+        self.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO procedure_commands
+                 (campaign_id, command_id, kind, request_digest, result, receipt)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![campaign_id, command_id, kind, digest, payload, command_id],
+            )
             .map_err(|err| err.to_string())?;
-        tx.execute(
-            "INSERT INTO procedure_commands
-             (campaign_id, command_id, kind, request_digest, result, receipt)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            rusqlite::params![campaign_id, command_id, kind, digest, payload, command_id],
-        )
-        .map_err(|err| err.to_string())?;
-        tx.commit().map_err(|err| err.to_string())?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Connection borrowed by Archive when both share one campaign file.
@@ -428,7 +458,7 @@ impl Store {
     }
 }
 
-fn save_campaign(tx: &rusqlite::Transaction<'_>, campaign: &CampaignRecord) -> Result<(), String> {
+fn save_campaign(tx: &Connection, campaign: &CampaignRecord) -> Result<(), String> {
     let procedure =
         serde_json::to_string(&campaign.procedure_state).map_err(|err| err.to_string())?;
     let roller = match &campaign.roller_state {
@@ -467,11 +497,7 @@ fn save_campaign(tx: &rusqlite::Transaction<'_>, campaign: &CampaignRecord) -> R
     Ok(())
 }
 
-fn upsert_entity(
-    tx: &rusqlite::Transaction<'_>,
-    campaign_id: &str,
-    entity: &EntityRecord,
-) -> Result<(), String> {
+fn upsert_entity(tx: &Connection, campaign_id: &str, entity: &EntityRecord) -> Result<(), String> {
     let data = serde_json::to_string(&entity.data).map_err(|err| err.to_string())?;
     tx.execute(
         "INSERT INTO entities (id, campaign_id, kind, name, data)
@@ -487,7 +513,7 @@ fn upsert_entity(
 }
 
 fn append_action(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &Connection,
     campaign_id: &str,
     spec: &Value,
     receipt: &Value,

@@ -1627,36 +1627,30 @@ class RustAuthority(unittest.TestCase):
             self.assertIn("no longer open", stale_row["error"])
             fingerprints = []
             verdicts = []
-            steps = []
+            walks = []
             real_fingerprint = core_bridge.fingerprint
-            real_close = core_bridge.replay_close
-            real_step = core_bridge.replay_step
+            real_traverse = core_bridge.replay_traverse
 
             def spy_fingerprint(snapshot):
                 found = real_fingerprint(snapshot)
                 fingerprints.append(found)
                 return found
 
-            def spy_close(body):
-                verdict = real_close(body)
+            def spy_traverse(steps, close):
+                verdict = real_traverse(steps, close)
+                walks.append(steps)
                 verdicts.append(verdict)
                 return verdict
 
-            def spy_step(step):
-                found = real_step(step)
-                steps.append(step)
-                return found
-
             with patch.object(procedures.Runner, "start", side_effect=AssertionError("python")), \
                  patch.object(core_bridge, "fingerprint", spy_fingerprint), \
-                 patch.object(core_bridge, "replay_close", spy_close), \
-                 patch.object(core_bridge, "replay_step", spy_step):
+                 patch.object(core_bridge, "replay_traverse", spy_traverse):
                 replayed = replay_playthrough(self.store, engine.campaign.id)
             self.assertIs(replayed, verdicts[-1])
             self.assertTrue(replayed["ok"], replayed.get("divergences"))
             self.assertGreaterEqual(len(fingerprints), 1)
             self.assertIn("rolls", fingerprints[-1])
-            self.assertEqual(len(steps), len(log))
+            self.assertEqual(len(walks[-1]), len(log))
             self.assertEqual(
                 [record.dice for record in self.store.load_campaign(engine.campaign.id).roll_log],
                 [[first], [second]],

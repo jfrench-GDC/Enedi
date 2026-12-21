@@ -477,10 +477,22 @@ class Archive:
 
     def __init__(self, path: str):
         self.path = path
+        self._native = None
+        self._store_native = None
+        self.isolated = True
+        try:
+            import enedi_core
+            native_cls = getattr(enedi_core, "NativeArchive", None)
+        except ImportError:
+            native_cls = None
+        if callable(native_cls):
+            from .state import _RustConn
+            self._native = native_cls(path)
+            self.conn = _RustConn(self._native, archive=True)
+            return
         self.conn = sqlite3.connect(path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys=ON")
-        self.isolated = True
         self._migrate()
 
     @classmethod
@@ -490,6 +502,10 @@ class Archive:
         archive.conn = connection
         archive.isolated = False
         archive.path = _connection_path(connection)
+        archive._native = None
+        archive._store_native = getattr(connection, "_native", None)
+        if archive._store_native is not None and hasattr(archive._store_native, "archive_session"):
+            return archive
         if connection.row_factory is None:
             connection.row_factory = sqlite3.Row
         archive._migrate()
@@ -545,6 +561,12 @@ class Archive:
         self.conn.commit()
 
     def put_plan(self, published: dict) -> None:
+        if self._store_native is not None:
+            self._store_native.archive_put_plan(json.dumps(published, sort_keys=True, default=str))
+            return
+        if self._native is not None:
+            self._native.put_plan(json.dumps(published, sort_keys=True, default=str))
+            return
         plan = published["plan"]
         with self.conn:
             self.conn.execute(
@@ -564,6 +586,10 @@ class Archive:
             )
 
     def plan_document(self, digest: str):
+        if self._store_native is not None:
+            return json.loads(self._store_native.archive_plan_document(digest))
+        if self._native is not None:
+            return json.loads(self._native.plan_document(digest))
         row = self.conn.execute(
             "SELECT document FROM procedure_plans WHERE digest = ?", (digest,)
         ).fetchone()
@@ -571,6 +597,16 @@ class Archive:
 
     def note_command(self, campaign_id: str, command_row: dict) -> None:
         """Record a proposal or confirmation without touching the open session."""
+        if self._store_native is not None:
+            self._store_native.archive_note_command(
+                campaign_id, json.dumps(command_row, sort_keys=True, default=str),
+            )
+            return
+        if self._native is not None:
+            self._native.note_command(
+                campaign_id, json.dumps(command_row, sort_keys=True, default=str),
+            )
+            return
         with self.conn:
             self.conn.execute(
                 """
@@ -589,6 +625,10 @@ class Archive:
             )
 
     def command(self, campaign_id: str, command_id: str):
+        if self._store_native is not None:
+            return json.loads(self._store_native.archive_command(campaign_id, command_id))
+        if self._native is not None:
+            return json.loads(self._native.command(campaign_id, command_id))
         row = self.conn.execute(
             """
             SELECT request_digest, result, receipt FROM procedure_commands
@@ -605,6 +645,10 @@ class Archive:
         }
 
     def session(self, campaign_id: str):
+        if self._store_native is not None:
+            return json.loads(self._store_native.archive_session(campaign_id))
+        if self._native is not None:
+            return json.loads(self._native.session(campaign_id))
         row = self.conn.execute(
             "SELECT * FROM procedure_sessions WHERE campaign_id = ?", (campaign_id,)
         ).fetchone()
@@ -622,13 +666,96 @@ class Archive:
 
     def stored_executor(self, campaign_id: str) -> str | None:
         """The executor pinned by the first command. None before that command."""
+        if self._store_native is not None:
+            row = self.session(campaign_id)
+            if row is None:
+                return None
+            return str(row.get("executor") or "python")
+        if self._native is not None:
+            return self._native.stored_executor(campaign_id)
         row = self.session(campaign_id)
         if row is None:
             return None
         return str(row.get("executor") or "python")
 
+    def events(self, campaign_id: str, seq: int) -> list:
+        if self._store_native is not None:
+            return json.loads(self._store_native.archive_events(campaign_id, int(seq)))
+        if self._native is not None:
+            return json.loads(self._native.events(campaign_id, int(seq)))
+        rows = self.conn.execute(
+            """
+            SELECT body FROM procedure_events
+            WHERE campaign_id = ? AND seq = ?
+            ORDER BY ordinal
+            """,
+            (campaign_id, seq),
+        ).fetchall()
+        return [json.loads(row["body"]) for row in rows]
+
+    def commands_of_kind(self, campaign_id: str, kind: str) -> list:
+        if self._store_native is not None:
+            return json.loads(self._store_native.archive_commands_of_kind(campaign_id, kind))
+        if self._native is not None:
+            return json.loads(self._native.commands_of_kind(campaign_id, kind))
+        rows = self.conn.execute(
+            """
+            SELECT command_id, kind, request_digest, result, receipt
+            FROM procedure_commands
+            WHERE campaign_id = ? AND kind = ?
+            ORDER BY command_id
+            """,
+            (campaign_id, kind),
+        ).fetchall()
+        return [
+            {
+                "command_id": row["command_id"],
+                "kind": row["kind"],
+                "request": row["request_digest"],
+                "result": json.loads(row["result"]),
+                "receipt": row["receipt"],
+            }
+            for row in rows
+        ]
+
+    def campaign_seed(self, campaign_id: str) -> int:
+        if self._store_native is not None:
+            seed = self._store_native.campaign_seed(campaign_id)
+            if seed is None:
+                return 1
+            return int(seed) & 0x7FFFFFFF or 1
+        try:
+            row = self.conn.execute(
+                "SELECT seed FROM campaigns WHERE id = ?",
+                (campaign_id,),
+            ).fetchone()
+        except sqlite3.Error:
+            return 1
+        if row is None or row["seed"] is None:
+            return 1
+        return int(row["seed"]) & 0x7FFFFFFF or 1
+
     def commit_turn(self, campaign_id: str, session_row: dict, command_row: dict, events: list, *, pending=None, crash: bool = False) -> None:
         """Session, receipt, events, outbox, and any staged campaign rows commit once."""
+        if self._store_native is not None or self._native is not None:
+            handle = self._store_native or self._native
+            method = (
+                handle.archive_commit_turn
+                if self._store_native is not None
+                else handle.commit_turn
+            )
+            try:
+                method(
+                    campaign_id,
+                    json.dumps(session_row, sort_keys=True, default=str),
+                    json.dumps(command_row, sort_keys=True, default=str),
+                    json.dumps(events, sort_keys=True, default=str),
+                    None if pending is None else json.dumps(pending, sort_keys=True, default=str),
+                    bool(crash),
+                )
+            except Exception as exc:
+                raise ProcedureError(str(exc)) from exc
+            return
         with self.conn:
             self.conn.execute(
                 """
@@ -719,6 +846,10 @@ class Archive:
             )
 
     def acknowledge(self, event_id: str, sink: str = "table") -> str:
+        if self._store_native is not None:
+            return self._store_native.archive_acknowledge(event_id, sink)
+        if self._native is not None:
+            return self._native.acknowledge(event_id, sink)
         with self.conn:
             self.conn.execute(
                 """
@@ -734,6 +865,10 @@ class Archive:
         return row["state"] if row else ""
 
     def counts(self) -> dict:
+        if self._store_native is not None:
+            return json.loads(self._store_native.archive_counts())
+        if self._native is not None:
+            return json.loads(self._native.counts())
         def count(table: str) -> int:
             return self.conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"]
         return {
@@ -747,6 +882,10 @@ class Archive:
 
 def pin_campaign_plan(store, published: dict, scenario_digest: str) -> None:
     """A referenced plan is not replaced."""
+    native = getattr(store, "_native", None)
+    if native is not None:
+        native.pin_plan(json.dumps(published, sort_keys=True, default=str), scenario_digest)
+        return
     plan = published["plan"]
     store.conn.execute(
         """
@@ -769,6 +908,18 @@ def pin_campaign_plan(store, published: dict, scenario_digest: str) -> None:
 
 def commit_campaign_segment(store, campaign_id: str, session_row: dict, command_row: dict, events: list, *, crash: bool = False) -> str:
     """Session, receipt, events, and the campaign log commit together or not at all."""
+    native = getattr(store, "_native", None)
+    if native is not None:
+        try:
+            return native.commit_campaign_segment(
+                campaign_id,
+                json.dumps(session_row, sort_keys=True, default=str),
+                json.dumps(command_row, sort_keys=True, default=str),
+                json.dumps(events, sort_keys=True, default=str),
+                bool(crash),
+            )
+        except Exception as exc:
+            raise ProcedureError(str(exc)) from exc
     conn = store.conn
     conn.execute("BEGIN")
     try:
@@ -1081,15 +1232,8 @@ class Host:
         return response
 
     def _proposal(self, decision: str, seat: str):
-        rows = self.archive.conn.execute(
-            """
-            SELECT result FROM procedure_commands
-            WHERE campaign_id = ? AND kind = 'propose'
-            """,
-            (self.campaign_id,),
-        ).fetchall()
-        for row in rows:
-            stored = json.loads(row["result"])
+        for row in self.archive.commands_of_kind(self.campaign_id, "propose"):
+            stored = row.get("result") or {}
             response = stored.get("response") or {}
             if stored.get("seat") == seat and response.get("decision_id") == decision:
                 return response
@@ -1099,18 +1243,8 @@ class Host:
         current = self.archive.session(self.campaign_id)
         if current is None:
             return {"status": "requested", "events": [], "outputs": {}, "values": {}, "hidden": [], "who": who}
-        events = []
         sequence = current["sequence"]
-        rows = self.archive.conn.execute(
-            """
-            SELECT body FROM procedure_events
-            WHERE campaign_id = ? AND seq = ?
-            ORDER BY ordinal
-            """,
-            (self.campaign_id, sequence),
-        ).fetchall()
-        for row in rows:
-            events.append(json.loads(row["body"]))
+        events = self.archive.events(self.campaign_id, sequence)
         session = current["session"]
         outputs = {}
         for frame in list(session.get("projection") or []) + list(session.get("frames") or []):
@@ -1190,16 +1324,7 @@ class Host:
         return "root-1"
 
     def _campaign_seed(self) -> int:
-        try:
-            row = self.archive.conn.execute(
-                "SELECT seed FROM campaigns WHERE id = ?",
-                (self.campaign_id,),
-            ).fetchone()
-        except sqlite3.Error:
-            return 1
-        if row is None or row["seed"] is None:
-            return 1
-        return int(row["seed"]) & 0x7FFFFFFF or 1
+        return self.archive.campaign_seed(self.campaign_id)
 
     def _stream_seed(self) -> int:
         """One stream for this campaign seed and the host-assigned root."""
