@@ -145,6 +145,7 @@ impl Store {
         ensure_action_receipt_column(&tx)?;
         ensure_procedure_tables(&tx)?;
         crate::host_store::ensure_host_procedure_columns(&tx)?;
+        normalize_unix_timestamps(&tx)?;
         tx.commit().map_err(|err| err.to_string())?;
         Ok(())
     }
@@ -273,11 +274,11 @@ impl Store {
     }
 
     /// Path-independent digest of a scenario document for `scenario_versions`.
+    ///
+    /// Matches Python `json.dumps(..., sort_keys=True, default=str, separators=(",", ":"))`,
+    /// including `ensure_ascii` escapes, so a historical revision still names the same document.
     pub fn content_revision(document: &Value) -> Result<String, String> {
-        let canonical = serde_json::to_string(document).map_err(|err| err.to_string())?;
-        // Match Python: sort_keys + compact separators via BTreeMap round-trip.
-        let sorted: Value = serde_json::from_str(&canonical).map_err(|err| err.to_string())?;
-        let text = canonical_json(&sorted);
+        let text = canonical_json(document);
         let digest = Sha256::digest(text.as_bytes());
         Ok(hex_lower(&digest))
     }
@@ -293,7 +294,7 @@ impl Store {
             Some(value) if !value.is_empty() => value.to_string(),
             _ => Self::content_revision(document)?,
         };
-        let payload = serde_json::to_string(document).map_err(|err| err.to_string())?;
+        let payload = python_stored_json(document);
         self.with_write(|conn| {
             conn.execute(
                 "INSERT INTO scenario_versions (revision, scenario_id, captured_at, source, document)
@@ -563,7 +564,62 @@ fn stamp() -> String {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    format!("{secs}")
+    iso_utc(secs)
+}
+
+/// UTC timestamp matching Python `time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())`.
+fn iso_utc(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let tod = secs % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    let hour = tod / 3_600;
+    let minute = (tod % 3_600) / 60;
+    let second = tod % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+fn normalize_unix_timestamps(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    const TABLES: &[(&str, &str)] = &[
+        ("scenario_versions", "captured_at"),
+        ("action_log", "ts"),
+        ("event_log", "ts"),
+        ("roll_log", "ts"),
+        ("campaigns", "created_at"),
+        ("campaigns", "updated_at"),
+    ];
+    for (table, column) in TABLES {
+        let sql = format!(
+            "UPDATE {table}
+             SET {column} = strftime('%Y-%m-%dT%H:%M:%SZ', CAST({column} AS INTEGER), 'unixepoch')
+             WHERE {column} GLOB '[0-9]*' AND {column} NOT LIKE '%-%' AND {column} NOT LIKE '%T%'"
+        );
+        match tx.execute(&sql, []) {
+            Ok(_) => {}
+            Err(err) => {
+                let message = err.to_string();
+                if message.contains("no such table") || message.contains("no such column") {
+                    continue;
+                }
+                return Err(message);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Howard Hinnant's civil-from-days, Unix epoch.
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (year as i32, m as u32, d as u32)
 }
 
 fn campaign_columns(
@@ -807,26 +863,125 @@ fn ensure_executor_column(tx: &rusqlite::Transaction<'_>) -> Result<(), String> 
 }
 
 fn canonical_json(value: &Value) -> String {
+    python_json(value, true)
+}
+
+/// Python `json.dumps(document, sort_keys=True, default=str)` used when storing a version.
+fn python_stored_json(value: &Value) -> String {
+    python_json(value, false)
+}
+
+fn python_json(value: &Value, compact: bool) -> String {
     match value {
         Value::Object(map) => {
             let mut keys: Vec<&String> = map.keys().collect();
             keys.sort();
             let mut parts = Vec::with_capacity(keys.len());
             for key in keys {
-                parts.push(format!(
-                    "{}:{}",
-                    serde_json::to_string(key).unwrap_or_else(|_| format!("\"{key}\"")),
-                    canonical_json(&map[key])
-                ));
+                let rendered = format!(
+                    "{}:{}{}",
+                    python_string(key),
+                    if compact { "" } else { " " },
+                    python_json(&map[key], compact)
+                );
+                parts.push(rendered);
             }
-            format!("{{{}}}", parts.join(","))
+            let sep = if compact { "," } else { ", " };
+            format!("{{{}}}", parts.join(sep))
         }
         Value::Array(rows) => {
-            let parts: Vec<String> = rows.iter().map(canonical_json).collect();
-            format!("[{}]", parts.join(","))
+            let parts: Vec<String> = rows.iter().map(|row| python_json(row, compact)).collect();
+            let sep = if compact { "," } else { ", " };
+            format!("[{}]", parts.join(sep))
         }
-        other => serde_json::to_string(other).unwrap_or_else(|_| "null".into()),
+        Value::String(text) => python_string(text),
+        Value::Number(number) => python_number(number),
+        Value::Bool(true) => "true".into(),
+        Value::Bool(false) => "false".into(),
+        Value::Null => "null".into(),
     }
+}
+
+fn python_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || (c as u32) == 0x7f => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c if (c as u32) < 0x80 => out.push(c),
+            c => {
+                let mut buf = [0u16; 2];
+                for unit in c.encode_utf16(&mut buf) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn python_number(number: &serde_json::Number) -> String {
+    if let Some(value) = number.as_i64() {
+        return value.to_string();
+    }
+    if let Some(value) = number.as_u64() {
+        return value.to_string();
+    }
+    let Some(value) = number.as_f64() else {
+        return number.to_string();
+    };
+    python_float(value)
+}
+
+fn python_float(value: f64) -> String {
+    if value.is_nan() {
+        return "NaN".into();
+    }
+    if value.is_infinite() {
+        return if value.is_sign_positive() {
+            "Infinity".into()
+        } else {
+            "-Infinity".into()
+        };
+    }
+    let raw = serde_json::Number::from_f64(value)
+        .map(|number| number.to_string())
+        .unwrap_or_else(|| value.to_string());
+    python_float_repr(&raw)
+}
+
+/// Pad a scientific exponent to two digits, matching CPython `float.__repr__`.
+fn python_float_repr(raw: &str) -> String {
+    let Some(index) = raw.find(['e', 'E']) else {
+        if raw.contains('.') {
+            return raw.to_string();
+        }
+        return format!("{raw}.0");
+    };
+    let (mantissa, exponent) = raw.split_at(index);
+    let exponent = &exponent[1..];
+    let (sign, digits) = if let Some(rest) = exponent.strip_prefix('+') {
+        ('+', rest)
+    } else if let Some(rest) = exponent.strip_prefix('-') {
+        ('-', rest)
+    } else {
+        ('+', exponent)
+    };
+    let padded = if digits.len() >= 2 {
+        digits.to_string()
+    } else {
+        format!("{digits:0>2}")
+    };
+    format!("{mantissa}e{sign}{padded}")
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -1339,5 +1494,76 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&path_fail);
         let _ = std::fs::remove_file(&path_ok);
+    }
+
+    #[test]
+    fn historical_revision_encoding_matches_python_json() {
+        let cafe = json!({"id": "cafe", "note": "naïve", "title": "Café"});
+        assert_eq!(
+            Store::content_revision(&cafe).unwrap(),
+            "4d37eda12ff6761209c064dd9e38432f0338fb01389ba35348f8f7861a9414a1"
+        );
+        let emoji = json!({"t": "😀"});
+        let python = {
+            use sha2::{Digest, Sha256};
+            let digest = Sha256::digest(br#"{"t":"\ud83d\ude00"}"#);
+            hex_lower(&digest)
+        };
+        assert_eq!(Store::content_revision(&emoji).unwrap(), python);
+        let tiny = json!({"n": 1e-7});
+        assert_eq!(canonical_json(&tiny), r#"{"n":1e-07}"#);
+    }
+
+    #[test]
+    fn version_timestamps_use_iso_utc_and_sort_newest_first() {
+        assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso_utc(1_767_000_000), "2025-12-29T09:20:00Z");
+        let path = temp_db("version-order");
+        let mut store = Store::open(path.to_str().unwrap()).unwrap();
+        store
+            .upsert_scenario_version("square", &json!({"id": "square", "n": 1}), "save", None)
+            .unwrap();
+        store
+            .upsert_scenario_version("square", &json!({"id": "square", "n": 2}), "play", None)
+            .unwrap();
+        let mut stmt = store
+            .connection()
+            .prepare(
+                "SELECT captured_at FROM scenario_versions WHERE scenario_id='square' ORDER BY captured_at DESC",
+            )
+            .unwrap();
+        let stamps: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(|row| row.unwrap())
+            .collect();
+        assert_eq!(stamps.len(), 2);
+        for captured in &stamps {
+            assert!(
+                captured.contains('T') && captured.ends_with('Z'),
+                "{captured}"
+            );
+        }
+        assert!(stamps[0] >= stamps[1]);
+        store
+            .connection()
+            .execute(
+                "UPDATE scenario_versions SET captured_at='1700000000' WHERE source='save'",
+                [],
+            )
+            .unwrap();
+        drop(stmt);
+        drop(store);
+        let reopened = Store::open(path.to_str().unwrap()).unwrap();
+        let converted: String = reopened
+            .connection()
+            .query_row(
+                "SELECT captured_at FROM scenario_versions WHERE source='save'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(converted, "2023-11-14T22:13:20Z");
+        let _ = std::fs::remove_file(&path);
     }
 }
