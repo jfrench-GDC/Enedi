@@ -211,10 +211,7 @@ def test_failed_persistence_rolls_back_action(authored):
         engine = Engine(campaign, store, roller=Roller(seed=0))
         store.save(campaign)
         before = campaign.to_dict()
-        store.conn.execute("""
-            CREATE TRIGGER reject_event BEFORE INSERT ON event_log
-            BEGIN SELECT RAISE(ABORT, 'test write failure'); END
-        """)
+        store.install_abort_trigger("event_log")
         with pytest.raises(sqlite3.IntegrityError, match="test write failure"):
             dispatch(engine, "strike", target="foe")
         assert campaign.to_dict() == before
@@ -355,10 +352,7 @@ def test_card_refusals_and_failed_writes_leave_typed_state_unchanged(authored):
         pc.data["kernel_resources"]["effort"] = 1
         store.save(campaign)
         before = campaign.to_dict()
-        store.conn.execute("""
-            CREATE TRIGGER reject_event BEFORE INSERT ON event_log
-            BEGIN SELECT RAISE(ABORT, 'test write failure'); END
-        """)
+        store.install_abort_trigger("event_log")
         with pytest.raises(sqlite3.IntegrityError, match="test write failure"):
             dispatch(engine, "interpret", target="foe")
         assert campaign.to_dict() == before

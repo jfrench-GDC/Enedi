@@ -437,6 +437,24 @@ impl NativeStore {
         self.lock()?.execute_script(sql).map_err(fail)
     }
 
+    fn rewrite_action_state(&self, campaign_id: &str, seq: i64, state: &str) -> PyResult<()> {
+        let state: Value = decode(state)?;
+        self.lock_mut()?
+            .rewrite_action_state(campaign_id, seq, &state)
+            .map_err(fail)
+    }
+
+    fn install_abort_trigger(&self, table: &str, message: &str) -> PyResult<()> {
+        self.lock_mut()?
+            .install_abort_trigger(table, message)
+            .map_err(fail)
+    }
+
+    fn import_campaign(&self, campaign: &str) -> PyResult<String> {
+        let campaign: Value = decode(campaign)?;
+        self.lock_mut()?.import_campaign(&campaign).map_err(fail)
+    }
+
     fn pin_plan(&self, published: &str, scenario_digest: &str) -> PyResult<()> {
         let published: Value = decode(published)?;
         self.lock_mut()?
@@ -509,6 +527,26 @@ impl NativeStore {
 
     fn campaign_seed(&self, campaign_id: &str) -> PyResult<Option<i64>> {
         self.lock()?.campaign_seed(campaign_id).map_err(fail)
+    }
+
+    fn archive_seed_session(
+        &self,
+        campaign_id: &str,
+        digest: &str,
+        executor: &str,
+        budgets: &str,
+    ) -> PyResult<()> {
+        let budgets: Value = decode(budgets)?;
+        self.lock_mut()?
+            .archive_seed_session(campaign_id, digest, executor, &budgets)
+            .map_err(fail)
+    }
+
+    fn archive_put_session(&self, campaign_id: &str, session_row: &str) -> PyResult<()> {
+        let session_row: Value = decode(session_row)?;
+        self.lock_mut()?
+            .archive_put_session(campaign_id, &session_row)
+            .map_err(fail)
     }
 
     fn archive_commit_turn(
@@ -701,9 +739,27 @@ impl NativeArchive {
     }
 
     fn executescript(&self, sql: &str) -> PyResult<()> {
-        archive_connection(&*self.lock()?)
-            .execute_batch(sql)
-            .map_err(|err| fail(err.to_string()))
+        crate::host_store::refuse_archive_script(sql).map_err(fail)
+    }
+
+    fn put_session(&self, campaign_id: &str, session_row: &str) -> PyResult<()> {
+        let session_row: Value = decode(session_row)?;
+        self.lock_mut()?
+            .put_session(campaign_id, &session_row)
+            .map_err(fail)
+    }
+
+    fn seed_session(
+        &self,
+        campaign_id: &str,
+        digest: &str,
+        executor: &str,
+        budgets: &str,
+    ) -> PyResult<()> {
+        let budgets: Value = decode(budgets)?;
+        self.lock_mut()?
+            .seed_session(campaign_id, digest, executor, &budgets)
+            .map_err(fail)
     }
 
     fn begin_immediate(&self) -> PyResult<()> {

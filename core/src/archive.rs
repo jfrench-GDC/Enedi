@@ -92,6 +92,10 @@ impl Archive {
         session(&self.conn, campaign_id)
     }
 
+    pub fn put_session(&mut self, campaign_id: &str, session_row: &Value) -> Result<(), String> {
+        put_session(&self.conn, campaign_id, session_row)
+    }
+
     pub fn events(&self, campaign_id: &str, seq: i64) -> Result<Vec<Value>, String> {
         events_conn(&self.conn, campaign_id, seq)
     }
@@ -122,6 +126,29 @@ impl Archive {
             pending,
             crash,
         )
+    }
+
+    pub fn seed_session(
+        &mut self,
+        campaign_id: &str,
+        digest: &str,
+        executor: &str,
+        budgets: &Value,
+    ) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO procedure_sessions
+                 (campaign_id, digest, sequence, phase, session, random_state, budgets, executor)
+                 VALUES (?1, ?2, 1, 'completed', '{}', '{}', ?3, ?4)",
+                rusqlite::params![
+                    campaign_id,
+                    digest,
+                    serde_json::to_string(budgets).map_err(|err| err.to_string())?,
+                    executor
+                ],
+            )
+            .map_err(|err| err.to_string())?;
+        Ok(())
     }
 
     pub fn acknowledge(&mut self, event_id: &str, sink: &str) -> Result<String, String> {
@@ -157,6 +184,10 @@ impl StoreArchive<'_> {
 
     pub fn session(&self, campaign_id: &str) -> Result<Option<Value>, String> {
         session(self.store.connection(), campaign_id)
+    }
+
+    pub fn put_session(&mut self, campaign_id: &str, session_row: &Value) -> Result<(), String> {
+        put_session(self.store.connection(), campaign_id, session_row)
     }
 
     pub fn events(&self, campaign_id: &str, seq: i64) -> Result<Vec<Value>, String> {
@@ -480,6 +511,66 @@ fn command(
     )
     .optional()
     .map_err(|err| err.to_string())
+}
+
+pub(crate) fn put_session(
+    conn: &Connection,
+    campaign_id: &str,
+    session_row: &Value,
+) -> Result<(), String> {
+    let digest = session_row
+        .get("digest")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "session digest missing".to_string())?;
+    let sequence = session_row
+        .get("sequence")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| "session sequence missing".to_string())?;
+    let phase = session_row
+        .get("phase")
+        .and_then(Value::as_str)
+        .unwrap_or("running");
+    let session = session_row
+        .get("session")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    let random_state = session_row
+        .get("random_state")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    let budgets = session_row
+        .get("budgets")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    let executor = session_row
+        .get("executor")
+        .and_then(Value::as_str)
+        .unwrap_or("python");
+    conn.execute(
+        "INSERT INTO procedure_sessions
+         (campaign_id, digest, sequence, phase, session, random_state, budgets, executor)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT(campaign_id) DO UPDATE SET
+            digest = excluded.digest,
+            sequence = excluded.sequence,
+            phase = excluded.phase,
+            session = excluded.session,
+            random_state = excluded.random_state,
+            budgets = excluded.budgets,
+            executor = excluded.executor",
+        rusqlite::params![
+            campaign_id,
+            digest,
+            sequence,
+            phase,
+            serde_json::to_string(&session).map_err(|err| err.to_string())?,
+            serde_json::to_string(&random_state).map_err(|err| err.to_string())?,
+            serde_json::to_string(&budgets).map_err(|err| err.to_string())?,
+            executor
+        ],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
 }
 
 fn session(conn: &Connection, campaign_id: &str) -> Result<Option<Value>, String> {

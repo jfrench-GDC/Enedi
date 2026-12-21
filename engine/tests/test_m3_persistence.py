@@ -744,8 +744,8 @@ class M3RemainingGaps(unittest.TestCase):
         self.assertEqual(panel(recovered, via_store.entities["ada"])["actions"], kept_offers["actions"])
         rolled = recovered.roller.roll("1d6").total
         self.assertEqual(rolled, next_face)
-        if session_before is not None:
-            self.assertEqual(via_archive.session(campaign.id)["digest"], session_before["digest"])
+        self.assertIsNotNone(session_before)
+        self.assertEqual(via_archive.session(campaign.id)["digest"], session_before["digest"])
         ask = procedure_play.gm_prompt(recovered.campaign)
         self.assertEqual(ask["actor"], "bo")
         from unittest.mock import Mock
@@ -973,3 +973,69 @@ class M3RemainingGaps(unittest.TestCase):
         finally:
             builtins.__import__ = real_import
             sys.modules.update(removed)
+
+    def test_a_live_native_campaign_refuses_python_sql_writes(self):
+        """26. A live native campaign refuses Python SQL writes on the Rust connection."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "live.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            store.save(_played())
+            with self.assertRaises(sqlite3.OperationalError) as refused:
+                store.conn.execute(
+                    "UPDATE campaigns SET status=? WHERE id=?",
+                    ("probed", "played"),
+                )
+            self.assertIn("cannot write", str(refused.exception))
+            with self.assertRaises(Exception) as native:
+                store._native.execute(
+                    "UPDATE campaigns SET status=? WHERE id=?",
+                    json.dumps(["probed", "played"]),
+                )
+            self.assertIn("cannot write", str(native.exception))
+            self.assertEqual(store.load_campaign("played").status, "active")
+
+    def test_campaign_import_writes_through_the_rust_store(self):
+        """28. Importing a campaign document writes through the live Rust store."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "import.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            source = _played()
+            imported = store.import_campaign(source.to_dict())
+            self.assertEqual(imported.entities["pc"].hp, 10)
+            store.close()
+            reopened = StateStore(path, enable_mirror=False)
+            self.addCleanup(reopened.close)
+            self.assertEqual(reopened.load_campaign("played").entities["pc"].name, "Ada")
+            self.assertIsNotNone(reopened._native)
+
+    def test_native_revision_evidence_and_mirror_do_not_fall_back_to_python(self):
+        """A native revision, evidence walk, or mirror failure does not use Python."""
+        from dmcore.graph import evidence
+        from dmcore.state import open_graph_mirror
+
+        document = {"id": "square", "title": "Square"}
+        with patch("dmcore.core_bridge.store_content_revision", side_effect=RuntimeError("native digest failed")):
+            with self.assertRaises(RuntimeError):
+                StateStore.content_revision(document)
+        campaign = _played()
+        with patch("enedi_core.campaign_evidence", side_effect=RuntimeError("native walk failed")):
+            with self.assertRaises(RuntimeError):
+                evidence(campaign, "pc")
+        with patch("enedi_core.NativeGraphMirror", side_effect=RuntimeError("native mirror failed")):
+            with self.assertRaises(RuntimeError):
+                open_graph_mirror(":memory:")
+
+    def test_pinned_runtime_replay_and_seated_replay_run_on_a_live_file(self):
+        """03 and 08 persistence evidence on a live file-backed campaign."""
+        from tests.test_procedure_play import ProcedurePlay
+
+        case = ProcedurePlay("test_replay_uses_the_pinned_runtime_when_the_profile_is_gone")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        self.assertNotEqual(case.store.path, ":memory:")
+        self.assertTrue(os.path.isfile(case.store.path))
+        self.assertIsNotNone(case.store._native)
+        case.test_replay_uses_the_pinned_runtime_when_the_profile_is_gone()
+        case.test_seated_replay_keeps_both_players_the_gm_and_a_reload()

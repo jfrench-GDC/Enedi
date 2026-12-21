@@ -600,6 +600,61 @@ class Archive:
         ).fetchone()
         return json.loads(row["document"]) if row else None
 
+    def put_session(self, campaign_id: str, session_row: dict) -> None:
+        """Write or replace one procedure session through the native archive handle."""
+        payload = json.dumps(session_row, sort_keys=True, default=str)
+        if self._store_native is not None:
+            self._store_native.archive_put_session(campaign_id, payload)
+            return
+        if self._native is not None:
+            self._native.put_session(campaign_id, payload)
+            return
+        with self.conn:
+            self.conn.execute(
+                """
+                INSERT INTO procedure_sessions
+                    (campaign_id, digest, sequence, phase, session, random_state, budgets, executor)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(campaign_id) DO UPDATE SET
+                    digest = excluded.digest,
+                    sequence = excluded.sequence,
+                    phase = excluded.phase,
+                    session = excluded.session,
+                    random_state = excluded.random_state,
+                    budgets = excluded.budgets,
+                    executor = excluded.executor
+                """,
+                (
+                    campaign_id,
+                    session_row["digest"],
+                    int(session_row["sequence"]),
+                    session_row.get("phase") or "running",
+                    json.dumps(session_row.get("session") or {}),
+                    json.dumps(session_row.get("random_state") or {}),
+                    json.dumps(session_row.get("budgets") or {}),
+                    session_row.get("executor") or "python",
+                ),
+            )
+
+    def seed_session(self, campaign_id: str, digest: str, executor: str, budgets: dict) -> None:
+        """Write one procedure session through the native archive handle."""
+        payload = json.dumps(budgets, sort_keys=True, default=str)
+        if self._store_native is not None:
+            self._store_native.archive_seed_session(campaign_id, digest, executor, payload)
+            return
+        if self._native is not None:
+            self._native.seed_session(campaign_id, digest, executor, payload)
+            return
+        with self.conn:
+            self.conn.execute(
+                """
+                INSERT INTO procedure_sessions
+                    (campaign_id, digest, sequence, phase, session, random_state, budgets, executor)
+                VALUES (?, ?, 1, 'completed', '{}', '{}', ?, ?)
+                """,
+                (campaign_id, digest, payload, executor),
+            )
+
     def note_command(self, campaign_id: str, command_row: dict) -> None:
         """Record a proposal or confirmation without touching the open session."""
         if self._store_native is not None:

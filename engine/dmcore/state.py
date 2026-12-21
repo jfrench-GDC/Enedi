@@ -452,16 +452,13 @@ def open_graph_mirror(path: str | None = None) -> HostGraphMirror | _NoopGraphMi
     """Open the production graph sidecar. Rust owns the adapter when the core is present."""
     try:
         import enedi_core
-        native_cls = getattr(enedi_core, "NativeGraphMirror", None)
     except ImportError:
-        native_cls = None
-    if callable(native_cls):
-        try:
-            return HostGraphMirror(native_cls(path or ":memory:"))
-        except Exception:
-            return _NoopGraphMirror()
-    from .mnestic_store import open_mirror
-    return open_mirror(path)
+        from .mnestic_store import open_mirror
+        return open_mirror(path)
+    native_cls = getattr(enedi_core, "NativeGraphMirror", None)
+    if not callable(native_cls):
+        raise RuntimeError("The native graph mirror is missing")
+    return HostGraphMirror(native_cls(path or ":memory:"))
 
 
 def mirror_sidecar_path(sqlite_path: str) -> "str | None":
@@ -659,14 +656,21 @@ class _RustConn:
     def execute(self, sql, params=()):
         if self._trace is not None:
             self._trace(sql)
+        text = str(sql).strip().rstrip(";").strip()
+        head = text.split(None, 1)[0].upper() if text else ""
+        if (
+            ";" in text
+            or head not in {"SELECT", "WITH", "EXPLAIN", "PRAGMA"}
+            or (head == "PRAGMA" and "=" in str(sql))
+        ):
+            raise sqlite3.OperationalError("Python SQL cannot write a live campaign")
         payload = json.loads(
             self._native.execute(sql, json.dumps(list(params), default=str))
         )
         return _RustCursor(payload)
 
     def executescript(self, sql):
-        self._native.executescript(sql)
-        return self
+        raise sqlite3.OperationalError("Python SQL cannot write a live campaign")
 
     def commit(self):
         if hasattr(self._native, "commit"):
@@ -1550,13 +1554,8 @@ class StateStore:
         """Path-independent digest of a scenario document for scenario_versions."""
         from . import core_bridge
 
-        try:
-            if core_bridge.rust_available():
-                import enedi_core
-                if hasattr(enedi_core, "store_content_revision"):
-                    return core_bridge.store_content_revision(document)
-        except Exception:
-            pass
+        if core_bridge.rust_available():
+            return core_bridge.store_content_revision(document)
         canonical = json.dumps(document, sort_keys=True, default=str, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -1714,15 +1713,9 @@ class StateStore:
         """
         with self.transaction():
             hook = crash_after if crash_after is not None else getattr(self, "crash_after", None)
-            if (
-                self._native is not None
-                and hook is None
-                and getattr(self.append_action, "__func__", None) is StateStore.append_action
-                and getattr(self.remember_seated_command, "__func__", None)
-                is StateStore.remember_seated_command
-            ):
+            if self._native is not None:
                 try:
-                    return int(
+                    seq = int(
                         self._native.commit_receipt(
                             campaign_id,
                             json.dumps(spec, sort_keys=True, default=str),
@@ -1739,7 +1732,7 @@ class StateStore:
                             None if result is None else json.dumps(
                                 result, sort_keys=True, default=str,
                             ),
-                            None,
+                            hook,
                         )
                     )
                 except Exception as exc:
@@ -1748,7 +1741,11 @@ class StateStore:
                         raise sqlite3.IntegrityError("duplicate receipt") from exc
                     if "UNIQUE" in message or "constraint" in message.lower():
                         raise sqlite3.IntegrityError(message) from exc
+                    if "crash after" in message:
+                        raise OSError(message) from exc
                     raise
+                self._remember_procedure_archive(campaign_id)
+                return seq
             seq = self.append_action(
                 campaign_id, spec, ok=ok, error=error, chooser=chooser,
                 state=state, receipt=receipt,
@@ -1759,7 +1756,64 @@ class StateStore:
                 self.remember_seated_command(campaign_id, command_id, kind, digest, result)
             if hook == "identity":
                 raise OSError("crash after identity write")
+            self._remember_procedure_archive(campaign_id)
             return seq
+
+    def _remember_procedure_archive(self, campaign_id: str) -> None:
+        """Keep the Archive session digest with the seated procedure campaign."""
+        campaign = self.load_campaign(campaign_id)
+        runtime = campaign.runtime if isinstance(campaign.runtime, dict) else {}
+        digest = runtime.get("digest")
+        if runtime.get("kind") != "procedures" or not isinstance(digest, str) or not digest:
+            return
+        from .runtime import Archive
+
+        archive = Archive.on(self.conn)
+        current = archive.session(campaign_id)
+        if current is not None and current.get("digest") not in (None, digest):
+            return
+        state = campaign.procedure_state if isinstance(campaign.procedure_state, dict) else {}
+        pending = state.get("pending")
+        archive.put_session(campaign_id, {
+            "digest": digest,
+            "sequence": len(self.load_action_log(campaign_id)) or 1,
+            "phase": "waiting" if pending else "running",
+            "session": state,
+            "random_state": campaign.roller_state or {},
+            "budgets": {},
+            "executor": state.get("executor") or "rust",
+        })
+
+    def rewrite_action_state(self, campaign_id: str, seq: int, state: dict) -> None:
+        """Replace one logged fingerprint. Replay uses this only as a native write."""
+        if self._native is None:
+            self.conn.execute(
+                "UPDATE action_log SET state=? WHERE campaign_id=? AND seq=?",
+                (json.dumps(state, sort_keys=True), campaign_id, seq),
+            )
+            return
+        self._native.rewrite_action_state(
+            campaign_id, int(seq), json.dumps(state, sort_keys=True, default=str),
+        )
+
+    def install_abort_trigger(self, table: str, message: str = "test write failure") -> None:
+        """Abort the next insert on ``table``. Used to prove a failed write rolls back."""
+        if self._native is None:
+            self.conn.execute(
+                f"""CREATE TRIGGER reject_{table} BEFORE INSERT ON {table}
+                    BEGIN SELECT RAISE(ABORT, '{message}'); END"""
+            )
+            return
+        self._native.install_abort_trigger(table, message)
+
+    def import_campaign(self, document: dict) -> Campaign:
+        """Write an imported campaign document through the live store."""
+        if self._native is not None:
+            self._native.import_campaign(json.dumps(document, sort_keys=True, default=str))
+            return self.load_campaign(document["id"])
+        campaign = _campaign_from_snapshot(document)
+        self.save(campaign)
+        return self.load_campaign(campaign.id)
 
     def append_action(
         self, campaign_id: str, spec: dict, *, ok: bool = True,

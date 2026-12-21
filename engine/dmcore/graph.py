@@ -471,7 +471,11 @@ def evidence(campaign, knower: str, mirror=None) -> set[str]:
     walked = _rust_evidence(campaign, knower)
     if walked is not None:
         return walked
-    return _python_evidence(campaign, knower)
+    try:
+        import enedi_core
+    except ImportError:
+        return _python_evidence(campaign, knower)
+    raise RuntimeError("The native campaign evidence walk is missing")
 
 
 def _campaign_payload(campaign) -> dict:
@@ -489,7 +493,7 @@ def _rust_evidence(campaign, knower: str) -> set[str] | None:
         return None
     walk = getattr(enedi_core, "campaign_evidence", None)
     if not callable(walk):
-        return None
+        raise RuntimeError("The native campaign evidence walk is missing")
     payload = json.dumps(_campaign_payload(campaign), sort_keys=True, default=str)
     return set(walk(payload, knower) or [])
 

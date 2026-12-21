@@ -330,15 +330,7 @@ class CampaignExecutorTests(_Files, unittest.TestCase):
         published = _published("pinned")
         path = self._path("pinned.sqlite")
         archive = self._open(path)
-        archive.conn.execute(
-            """
-            INSERT INTO procedure_sessions
-                (campaign_id, digest, sequence, phase, session, random_state, budgets, executor)
-            VALUES (?, ?, 1, 'completed', '{}', '{}', ?, 'rust')
-            """,
-            ("pinned", published["digest"], json.dumps(LIMITS)),
-        )
-        archive.conn.commit()
+        archive.seed_session("pinned", published["digest"], "rust", LIMITS)
 
         with hide_rust_core():
             self.assertFalse(core_bridge.rust_available())

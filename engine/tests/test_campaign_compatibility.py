@@ -226,10 +226,10 @@ class CampaignCompatibilityTests(unittest.TestCase):
             self.addCleanup(released.close)
             released.execute("PRAGMA busy_timeout=1000")
             released.execute("BEGIN IMMEDIATE")
-            released.execute(
-                "UPDATE campaigns SET status='active' WHERE id='played'",
-            )
-            released.commit()
+            released.rollback()
+            played = store.load_campaign("played")
+            played.status = "active"
+            store.save(played)
             self.assertEqual(store.load_campaign("played").entities["pc"].hp, 9)
             self.assertEqual(signature(store.load_campaign("other")), other_before)
 

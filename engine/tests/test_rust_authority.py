@@ -746,7 +746,7 @@ class RustAuthority(unittest.TestCase):
             def boom(*_args, **_kwargs):
                 raise sqlite3.OperationalError("log failed")
 
-            with patch.object(engine.store, "append_action", side_effect=boom):
+            with patch.object(engine.store, "commit_play_step", side_effect=boom):
                 with self.assertRaises(sqlite3.OperationalError):
                     execute_action({
                         "type": "kernel_action", "actor": "pc", "action": "spend",
@@ -776,7 +776,7 @@ class RustAuthority(unittest.TestCase):
                 {"type": "kernel_action", "actor": "pc", "action": "mark"}, desk,
             )
             ask = gm_prompt(desk.campaign)
-            with patch.object(desk.store, "append_action", side_effect=boom):
+            with patch.object(desk.store, "commit_play_step", side_effect=boom):
                 with self.assertRaises(sqlite3.OperationalError):
                     gm_desk.act(Mock(engine=desk), {
                         "op": "procedure_answer", "decision": ask["decision"],

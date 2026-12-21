@@ -45,7 +45,8 @@ class ProcedurePlay(unittest.TestCase):
         overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
         overlay.start()
         self.addCleanup(overlay.stop)
-        self.store = StateStore(enable_mirror=False)
+        self.store = StateStore(str(Path(folder.name) / "campaign.sqlite"), enable_mirror=False)
+        self.addCleanup(self.store.close)
         self.scenario = Scenario("room", "Room", "my-test", starting_location="hall",
             locations={"hall": Location("hall", "Hall")},
             party=[{"id": "pc", "name": "Charles", "hp": 10}],
@@ -513,20 +514,14 @@ class ProcedurePlay(unittest.TestCase):
 
         log = self.store.load_action_log(campaign.id)
         self.assertTrue(all(row["state"] for row in log))
-        self.store.conn.execute(
-            "UPDATE action_log SET state=? WHERE campaign_id=? AND seq=?",
-            (json.dumps({"zones": {"hand": ["unearned"]}}), campaign.id, log[0]["seq"]),
+        self.store.rewrite_action_state(
+            campaign.id, log[0]["seq"], {"zones": {"hand": ["unearned"]}},
         )
-        self.store.conn.commit()
         stepped = replay_playthrough(self.store, campaign.id)
         self.assertFalse(stepped["ok"])
         self.assertTrue(any(row.get("seq") == log[0]["seq"] for row in stepped["divergences"]))
 
-        honest = json.dumps(log[0]["state"], sort_keys=True)
-        self.store.conn.execute(
-            "UPDATE action_log SET state=? WHERE campaign_id=? AND seq=?",
-            (honest, campaign.id, log[0]["seq"]),
-        )
+        self.store.rewrite_action_state(campaign.id, log[0]["seq"], log[0]["state"])
         saved = self.store.load_campaign(campaign.id)
         saved.procedure_state.setdefault("zones", {})
         saved.procedure_state["zones"]["hand"] = ["unearned"]
@@ -637,7 +632,7 @@ class ProcedurePlay(unittest.TestCase):
         def boom(*_args, **_kwargs):
             raise sqlite3.OperationalError("log failed")
 
-        with patch.object(engine.store, "append_action", side_effect=boom):
+        with patch.object(engine.store, "commit_play_step", side_effect=boom):
             with self.assertRaises(sqlite3.OperationalError):
                 advance_turn(engine)
         self.assertEqual(self._search_bonus(engine), -2)
@@ -863,7 +858,7 @@ class ProcedurePlay(unittest.TestCase):
             calls["n"] += 1
             raise sqlite3.OperationalError("log failed")
 
-        with patch.object(engine.store, "append_action", side_effect=boom):
+        with patch.object(engine.store, "commit_play_step", side_effect=boom):
             with self.assertRaises(sqlite3.OperationalError):
                 self.play(engine, "search")
         self.assertGreaterEqual(calls["n"], 1)
@@ -909,7 +904,7 @@ class ProcedurePlay(unittest.TestCase):
 
         failed = open_table("choice-fail")
         before = signature(failed.campaign)
-        with patch.object(self.store, "append_action", side_effect=boom):
+        with patch.object(self.store, "commit_play_step", side_effect=boom):
             with self.assertRaises(sqlite3.OperationalError):
                 self.play(failed, "search")
         self.assertEqual(signature(failed.campaign), before)
@@ -953,7 +948,7 @@ class ProcedurePlay(unittest.TestCase):
             row["id"] for row in panel(kept, kept.campaign.entities["pc"])["actions"]
             if str(row["id"]).startswith("answer-")
         )
-        with patch.object(self.store, "append_action", side_effect=boom):
+        with patch.object(self.store, "commit_play_step", side_effect=boom):
             with self.assertRaises(sqlite3.OperationalError):
                 self.play(kept, answer)
         self.assertEqual(signature(kept.campaign), held)

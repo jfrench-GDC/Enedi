@@ -225,20 +225,12 @@ class CampaignTransactionTests(unittest.TestCase):
             engine.campaign.roller_state = {
                 "seed": 3, "version": 3, "state": [1], "gauss": None,
             }
-            real_append = store.append_action
-
-            def crash_before_log(*_args, **_kwargs):
-                raise OSError("crash between writes")
-
-            store.append_action = crash_before_log
-            try:
-                with self.assertRaises(OSError):
-                    store.commit_outcome(
-                        engine.campaign, spec,
-                        state={"pending": "decision-1"}, receipt=receipt,
-                    )
-            finally:
-                store.append_action = real_append
+            with self.assertRaises(OSError):
+                store.commit_outcome(
+                    engine.campaign, spec,
+                    state={"pending": "decision-1"}, receipt=receipt,
+                    crash_after="receipt",
+                )
 
             self.assertEqual(signature(store.load_campaign("played")), before)
             self.assertEqual(store.load_action_log("played"), [])

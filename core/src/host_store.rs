@@ -566,7 +566,46 @@ impl Store {
     }
 
     pub fn execute_script(&self, sql: &str) -> Result<(), String> {
-        self.conn.execute_batch(sql).map_err(|err| err.to_string())
+        let _ = sql;
+        Err("Python SQL cannot write a live campaign".into())
+    }
+
+    pub fn rewrite_action_state(
+        &mut self,
+        campaign_id: &str,
+        seq: i64,
+        state: &Value,
+    ) -> Result<(), String> {
+        let payload = json_text(state)?;
+        self.with_write(|conn| {
+            conn.execute(
+                "UPDATE action_log SET state=?1 WHERE campaign_id=?2 AND seq=?3",
+                rusqlite::params![payload, campaign_id, seq],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn install_abort_trigger(&mut self, table: &str, message: &str) -> Result<(), String> {
+        if table.is_empty()
+            || !table
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        {
+            return Err("trigger table is not a simple name".into());
+        }
+        let trigger = format!("reject_{table}");
+        let sql = format!(
+            "CREATE TRIGGER {trigger} BEFORE INSERT ON {table}
+             BEGIN SELECT RAISE(ABORT, {}); END",
+            sql_quote(message)
+        );
+        self.with_write(|conn| conn.execute_batch(&sql).map_err(|err| err.to_string()))
+    }
+
+    pub fn import_campaign(&mut self, campaign: &Value) -> Result<String, String> {
+        self.save_snapshot(campaign)
     }
 
     pub fn pin_plan(&mut self, published: &Value, scenario_digest: &str) -> Result<(), String> {
@@ -608,6 +647,33 @@ impl Store {
         command_id: &str,
     ) -> Result<Option<Value>, String> {
         host_command(&self.conn, campaign_id, command_id)
+    }
+
+    pub fn archive_seed_session(
+        &mut self,
+        campaign_id: &str,
+        digest: &str,
+        executor: &str,
+        budgets: &Value,
+    ) -> Result<(), String> {
+        self.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO procedure_sessions
+                 (campaign_id, digest, sequence, phase, session, random_state, budgets, executor)
+                 VALUES (?1, ?2, 1, 'completed', '{}', '{}', ?3, ?4)",
+                rusqlite::params![campaign_id, digest, json_text(budgets)?, executor],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn archive_put_session(
+        &mut self,
+        campaign_id: &str,
+        session_row: &Value,
+    ) -> Result<(), String> {
+        self.with_write(|conn| crate::archive::put_session(conn, campaign_id, session_row))
     }
 
     pub fn archive_session(&self, campaign_id: &str) -> Result<Option<Value>, String> {
@@ -1594,19 +1660,40 @@ pub fn execute_archive_sql(
     execute_sql(conn, sql, params)
 }
 
+fn sql_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+pub fn refuse_archive_script(sql: &str) -> Result<(), String> {
+    let _ = sql;
+    Err("Python SQL cannot write a live campaign".into())
+}
+
+fn refuse_sql_write(sql: &str) -> Result<(), String> {
+    let trimmed = sql.trim().trim_end_matches(';').trim();
+    if trimmed.contains(';') {
+        return Err("Python SQL cannot write a live campaign".into());
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    if upper.starts_with("SELECT")
+        || upper.starts_with("WITH")
+        || upper.starts_with("EXPLAIN")
+        || (upper.starts_with("PRAGMA") && !upper.contains('='))
+    {
+        return Ok(());
+    }
+    Err("Python SQL cannot write a live campaign".into())
+}
+
 fn execute_sql(conn: &Connection, sql: &str, params: &[Value]) -> Result<Value, String> {
     let trimmed = sql.trim();
     let upper = trimmed.to_ascii_uppercase();
-    if upper == "BEGIN" || upper == "BEGIN IMMEDIATE" || upper.starts_with("BEGIN ") {
-        conn.execute_batch(trimmed).map_err(|err| err.to_string())?;
-        return Ok(json!({"columns": [], "rows": [], "rowcount": 0}));
-    }
-    if upper == "COMMIT" || upper == "ROLLBACK" {
-        conn.execute_batch(trimmed).map_err(|err| err.to_string())?;
-        return Ok(json!({"columns": [], "rows": [], "rowcount": 0}));
-    }
+    refuse_sql_write(trimmed)?;
     let bound: Vec<rusqlite::types::Value> = params.iter().map(json_to_sql).collect();
     let mut stmt = conn.prepare(sql).map_err(|err| err.to_string())?;
+    if !stmt.readonly() {
+        return Err("Python SQL cannot write a live campaign".into());
+    }
     let columns: Vec<String> = stmt.column_names().map(str::to_string).collect();
     if stmt.readonly()
         || upper.starts_with("SELECT")
@@ -1629,10 +1716,7 @@ fn execute_sql(conn: &Connection, sql: &str, params: &[Value]) -> Result<Value, 
         }
         return Ok(json!({"columns": columns, "rows": out, "rowcount": out.len()}));
     }
-    let rowcount = stmt
-        .execute(params_from_iter(bound.iter()))
-        .map_err(|err| err.to_string())?;
-    Ok(json!({"columns": [], "rows": [], "rowcount": rowcount}))
+    Err("Python SQL cannot write a live campaign".into())
 }
 
 fn json_to_sql(value: &Value) -> rusqlite::types::Value {
