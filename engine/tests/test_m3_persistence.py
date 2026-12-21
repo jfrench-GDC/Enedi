@@ -426,3 +426,382 @@ class M3LiveHostPersistence(unittest.TestCase):
             )
             self.addCleanup(restored.close)
             self.assertEqual(restored.load_campaign("played").entities["pc"].hp, 10)
+
+
+class M3RemainingGaps(unittest.TestCase):
+    def test_historical_revision_encoding_and_timestamp_order(self):
+        """28. A historical Unicode revision still names the same document, and versions list newest first."""
+        import hashlib
+        from datetime import datetime, timezone
+
+        document = {"id": "cafe", "title": "Café", "note": "naïve"}
+        historical = hashlib.sha256(
+            json.dumps(document, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(StateStore.content_revision(document), historical)
+        self.assertEqual(core_bridge.store_content_revision(document), historical)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "versions.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            first = store.upsert_scenario_version("cafe", document, source="save")
+            self.assertEqual(first, historical)
+            loaded = store.load_scenario_version(historical)
+            self.assertEqual(loaded["document"]["title"], "Café")
+            store.close()
+
+            raw = sqlite3.connect(path)
+            raw.execute(
+                "UPDATE scenario_versions SET captured_at=? WHERE revision=?",
+                ("1700000000", historical),
+            )
+            raw.commit()
+            raw.close()
+
+            reopened = StateStore(path, enable_mirror=False)
+            self.addCleanup(reopened.close)
+            converted = reopened.load_scenario_version(historical)
+            self.assertEqual(converted["captured_at"], "2023-11-14T22:13:20Z")
+            later = {"id": "cafe", "title": "Café", "note": "later"}
+            reopened.upsert_scenario_version("cafe", later, source="play")
+            listed = reopened.list_scenario_versions("cafe")
+            self.assertEqual(len(listed), 2)
+            self.assertGreaterEqual(listed[0]["captured_at"], listed[1]["captured_at"])
+            for row in listed:
+                self.assertIn("T", row["captured_at"])
+                self.assertTrue(row["captured_at"].endswith("Z"))
+            datetime.strptime(listed[0]["captured_at"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=timezone.utc
+            )
+
+    def test_backup_integrity_is_checked(self):
+        """28. A verified backup passes integrity_check, and a corrupt copy is refused."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "live.sqlite")
+            backup_dir = os.path.join(folder, "backup")
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            store.save(_played())
+            meta = store.backup(backup_dir)
+            probe = sqlite3.connect(meta["sqlite"])
+            try:
+                self.assertEqual(probe.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            finally:
+                probe.close()
+            with open(meta["sqlite"], "r+b") as handle:
+                handle.seek(0)
+                handle.write(b"CORRUPT")
+            with self.assertRaises(Exception):
+                StateStore.restore_from_backup(
+                    backup_dir, os.path.join(folder, "copy.sqlite"), enable_mirror=False,
+                )
+
+    def test_native_refusal_command_identity_stale_pin_and_race(self):
+        """Native refusals, command identity, stale sequences, changed pins, and raced retries."""
+        from dmcore.contract import publish
+        from dmcore.dice import Roller
+        from dmcore.engine import Engine, EngineError
+        from dmcore.procedures import ProcedureError, construct, document
+        from dmcore.runtime import Archive, Host
+        from dmcore.session import execute_action
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "live.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            campaign = _played()
+            store.create_campaign(campaign, transcript="Ada waits.")
+            engine = Engine(store.load_campaign("played"), store=store, roller=Roller(seed=3))
+            before_hp = engine.campaign.entities["pc"].hp
+            before_roller = engine.roller.capture()
+            with self.assertRaises(EngineError):
+                execute_action(
+                    {"type": "heal", "target": "nobody", "amount": 1, "command_id": "refuse-1"},
+                    engine,
+                )
+            self.assertEqual(engine.campaign.entities["pc"].hp, before_hp)
+            self.assertEqual(store.load_campaign("played").entities["pc"].hp, before_hp)
+            self.assertEqual(engine.roller.capture(), before_roller)
+            stored = store.seated_command("played", "refuse-1")
+            self.assertIsNotNone(stored)
+            self.assertFalse(stored["result"]["ok"])
+            log = store.load_action_log("played")
+            self.assertEqual(len(log), 1)
+            self.assertFalse(log[0]["ok"])
+            with self.assertRaises(EngineError):
+                execute_action(
+                    {"type": "heal", "target": "nobody", "amount": 1, "command_id": "refuse-1"},
+                    engine,
+                )
+            self.assertEqual(len(store.load_action_log("played")), 1)
+
+            engine.campaign.entities["pc"].data["hp"] = 4
+            real_remember = store.remember_seated_command
+
+            def boom(*_args, **_kwargs):
+                raise OSError("identity write failed")
+
+            store.remember_seated_command = boom
+            try:
+                with self.assertRaises(OSError):
+                    execute_action(
+                        {"type": "heal", "target": "pc", "amount": 1, "command_id": "glance-1"},
+                        engine,
+                    )
+            finally:
+                store.remember_seated_command = real_remember
+            self.assertIsNone(store.seated_command("played", "glance-1"))
+            self.assertEqual(store.load_campaign("played").entities["pc"].hp, before_hp)
+
+            look = construct(
+                "look", "Look",
+                [{"op": "set", "name": "n", "type": "number", "value": {"lit": 1}}],
+                outputs=[{"name": "n", "type": "number"}],
+            )
+            published = publish(document([look], revision="m3-pin"), ruleset_id="m3-pin")
+            archive = Archive.on(store.conn)
+            host = Host(archive, published, campaign_id="played")
+            started = host.accept_offer({
+                "command_id": "c-start", "campaign_id": "played", "kind": "start",
+                "procedure": "look", "seen_sequence": 0,
+            }, seat="gm")
+            self.assertEqual(started["outputs"]["n"], 1)
+            with self.assertRaises(ProcedureError) as stale:
+                host.accept_offer({
+                    "command_id": "c-stale", "campaign_id": "played", "kind": "start",
+                    "procedure": "look", "seen_sequence": 0,
+                }, seat="gm")
+            self.assertEqual(str(stale.exception), "revalidate")
+            changed = dict(published)
+            changed["digest"] = "changed-pin"
+            with self.assertRaises(ProcedureError) as refused_pin:
+                Host(archive, changed, campaign_id="played")
+            self.assertIn("PLAN_UNAVAILABLE", str(refused_pin.exception))
+            unknown = Campaign(
+                id="unknown-pin", scenario_id="square", ruleset="ember-lite",
+                current_location="square",
+            )
+            unknown.entities["pc"] = campaign.entities["pc"]
+            unknown.procedure_state = {"executor": "rust-9"}
+            store.save(unknown)
+            from dmcore import procedure_play
+            stranger = Engine(store.load_campaign("unknown-pin"), store=store)
+            with self.assertRaises(EngineError) as unknown_pin:
+                procedure_play.panel(stranger, stranger.campaign.entities["pc"])
+            self.assertIn("EXECUTOR_INCOMPATIBLE", str(unknown_pin.exception))
+
+            raced = []
+
+            def retry():
+                local = Engine(store.load_campaign("played"), store=store, roller=Roller(seed=3))
+                try:
+                    raced.append(execute_action(
+                        {"type": "heal", "target": "pc", "amount": 1, "command_id": "race-1"},
+                        local,
+                    ))
+                except Exception as exc:
+                    raced.append(exc)
+
+            import threading
+            workers = [threading.Thread(target=retry) for _ in range(2)]
+            for worker in workers:
+                worker.start()
+            for worker in workers:
+                worker.join()
+            successes = [row for row in raced if isinstance(row, dict)]
+            self.assertTrue(successes)
+            self.assertEqual(
+                len([row for row in store.load_action_log("played") if row["spec"].get("command_id") == "race-1"]),
+                1,
+            )
+            self.assertIsNotNone(store.seated_command("played", "race-1"))
+
+    def test_direct_save_failure_restores_the_live_roller(self):
+        """A direct save failure puts the live roller and unpublished results back."""
+        from dmcore.dice import Roller
+        from dmcore.engine import Engine
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "roller.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            campaign = _played()
+            store.save(campaign)
+            engine = Engine(store.load_campaign("played"), store=store, roller=Roller(seed=11))
+            before = engine.roller.capture()
+            engine.roller.roll("1d6")
+            rolled = engine.roller.capture()
+            self.assertNotEqual(rolled, before)
+            with patch.object(store, "save", side_effect=OSError("no space")):
+                with self.assertRaises(OSError):
+                    engine.record_event("noted", {"n": 1})
+            self.assertEqual(engine.roller.capture(), rolled)
+            self.assertEqual(store.load_campaign("played").entities["pc"].hp, 10)
+
+    def test_multi_seat_recovery_through_both_readers(self):
+        """28. Both readers recover the same multi-seat history after the profile is replaced."""
+        from pathlib import Path
+
+        from dmcore import gm_desk, procedure_play, systems
+        from dmcore.dice import Roller
+        from dmcore.engine import Engine
+        from dmcore.procedure_play import panel
+        from dmcore.runtime import Archive
+        from dmcore.scenario import Scenario
+        from dmcore.session import execute_action
+        from tests.test_procedure_play import search_book
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+
+        live_path = os.path.join(folder.name, "live.sqlite")
+        copy_path = os.path.join(folder.name, "copy.sqlite")
+        backup_dir = os.path.join(folder.name, "backup")
+        store = StateStore(live_path)
+        self.addCleanup(store.close)
+
+        doc = search_book(1)
+        doc["procedures"][0]["automation_level"] = "assisted"
+        follow = doc["procedures"][2]
+        follow["automation_level"] = "adjudicated"
+        follow["steps"] = [
+            {"op": "roll", "as": "roll", "count": {"lit": 1}, "sides": 6, "against": {"lit": 1}},
+            {"op": "adjust", "resource": "light", "amount": {"lit": 1}},
+        ]
+        systems.save_profile({"id": "my-test", "name": "My test", "family": "blank",
+                              "procedures": doc, "procedures_intent": "replace"})
+        document = {
+            "id": "room", "title": "Room", "ruleset": "my-test", "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "ada", "name": "Ada", "hp": 10}, {"id": "bo", "name": "Bo", "hp": 10}],
+            "facts": [{"id": "map", "text": "A map", "known_by": ["ada"]}],
+        }
+        scenario = Scenario.from_dict(document)
+        campaign = scenario.build_campaign("seated-recover", seed=42)
+        campaign.seed = 42
+        campaign.deterministic = True
+        campaign.play_source = "human"
+        campaign.scenario_revision = store.upsert_scenario_version("room", document, source="play")
+        store.create_campaign(campaign, transcript="Ada searches. Bo follows.")
+        engine = Engine(campaign, store=store, roller=Roller(seed=42))
+
+        def play(current, actor, action):
+            return execute_action(
+                {"type": "kernel_action", "actor": actor, "action": action},
+                current, chooser=actor,
+            )
+
+        started = play(engine, "ada", "search")
+        self.assertEqual(started["outcome"]["id"], "waiting")
+        engine = Engine(store.load_campaign(campaign.id), store=store, roller=Roller(seed=42))
+        resume = next(
+            row["id"] for row in panel(engine, engine.campaign.entities["ada"])["actions"]
+            if str(row["id"]).startswith("answer-")
+        )
+        play(engine, "ada", resume)
+        engine = Engine(store.load_campaign(campaign.id), store=store, roller=Roller(seed=42))
+        play(engine, "bo", "follow")
+        engine = Engine(store.load_campaign(campaign.id), store=store, roller=Roller(seed=42))
+        kept = store.load_campaign(campaign.id)
+        kept_offers = panel(engine, kept.entities["ada"])
+        kept_pending = dict(kept.procedure_state.get("pending") or {})
+        kept_next = Roller(seed=42)
+        kept_next.restore(kept.roller_state)
+        next_face = kept_next.roll("1d6").total
+        transcript = store.read_transcript(campaign.id)
+        archive = Archive.on(store.conn)
+        session_before = archive.session(campaign.id)
+
+        store.backup(backup_dir)
+        store.close()
+
+        profile = Path(folder.name) / "my-test.json"
+        if profile.exists():
+            profile.unlink()
+        systems.save_profile({"id": "my-test", "name": "Replacement", "family": "blank",
+                              "procedures": search_book(99), "procedures_intent": "replace"})
+        live = StateStore(live_path, enable_mirror=False)
+        self.addCleanup(live.close)
+        mutated = live.load_campaign(campaign.id)
+        mutated.entities["ada"].data["hp"] = 1
+        live.save(mutated)
+
+        restored = StateStore.restore_from_backup(backup_dir, copy_path)
+        self.addCleanup(restored.close)
+        via_store = restored.load_campaign(campaign.id)
+        via_archive = Archive.on(restored.conn)
+        self.assertEqual(via_store.entities["ada"].hp, 10)
+        self.assertEqual(via_store.entities["bo"].hp, 10)
+        self.assertEqual(
+            [(fact.id, sorted(fact.known_by)) for fact in via_store.facts],
+            [("map", ["ada"])],
+        )
+        self.assertEqual(via_store.procedure_state.get("pending") or {}, kept_pending)
+        self.assertEqual(restored.read_transcript(campaign.id), transcript)
+        recovered = Engine(via_store, store=restored, roller=Roller(seed=42))
+        recovered.roller.restore(via_store.roller_state)
+        self.assertEqual(panel(recovered, via_store.entities["ada"])["actions"], kept_offers["actions"])
+        rolled = recovered.roller.roll("1d6").total
+        self.assertEqual(rolled, next_face)
+        if session_before is not None:
+            self.assertEqual(via_archive.session(campaign.id)["digest"], session_before["digest"])
+        ask = procedure_play.gm_prompt(recovered.campaign)
+        self.assertEqual(ask["actor"], "bo")
+        from unittest.mock import Mock
+        gm_desk.act(Mock(engine=recovered), {
+            "op": "procedure_answer", "decision": ask["decision"], "value": "Approve",
+        })
+        continued = restored.load_campaign(campaign.id)
+        self.assertEqual(len(continued.roll_log), 2)
+        self.assertEqual(live.load_campaign(campaign.id).entities["ada"].hp, 1)
+
+    def test_production_graph_mirror_absent_failing_and_recovered(self):
+        """A missing, failing, or recovered production mirror leaves the SQLite history alone."""
+        from dmcore.state import open_graph_mirror
+
+        class FailingMirror:
+            ok = True
+
+            def sync_campaign(self, campaign, *, force=False):
+                raise RuntimeError("mirror offline")
+
+            def replace_campaign(self, campaign):
+                raise RuntimeError("mirror offline")
+
+            def close(self):
+                return None
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "graph.sqlite")
+            absent = StateStore(path, enable_mirror=False)
+            played = _played()
+            absent.save(played)
+            without = absent.load_campaign("played")
+            absent.close()
+
+            failing = StateStore(path, mirror=FailingMirror())
+            failing.save(failing.load_campaign("played"))
+            self.assertEqual(failing.load_campaign("played").entities["pc"].hp, without.entities["pc"].hp)
+            failing.close()
+
+            live = StateStore(path)
+            self.addCleanup(live.close)
+            self.assertTrue(live.mirror.ok)
+            campaign = live.load_campaign("played")
+            live.save(campaign)
+            self.assertIn("ally", live.mirror.entity_ids_by_kind("played", "npc"))
+            campaign.entities.pop("ally")
+            campaign.facts[0].known_by = ["pc", "ally"]
+            live.save(campaign)
+            self.assertNotIn("ally", live.mirror.entity_ids_by_kind("played", "npc"))
+            self.assertEqual(live.load_campaign("played").entities["pc"].hp, 10)
+            sidecar = path + ".mnestic.db"
+            live.close()
+            recovered = open_graph_mirror(sidecar)
+            self.addCleanup(recovered.close)
+            self.assertTrue(recovered.ok)
+            self.assertNotIn("ally", recovered.entity_ids_by_kind("played", "npc"))
+            self.assertIn("secret", recovered.evidence("played", "pc"))

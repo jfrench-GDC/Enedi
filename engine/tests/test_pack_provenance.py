@@ -7,9 +7,8 @@ import unittest
 
 from dmcore.engine import Engine
 from dmcore.graph import protocol_pack, sync_quorum
-from dmcore.mnestic_store import mnestic_available, open_mirror
 from dmcore.scenario import load_scenario
-from dmcore.state import StateStore, new_id, now
+from dmcore.state import StateStore, new_id, now, open_graph_mirror
 from tests._util import FakeRoller
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -181,8 +180,8 @@ class TestPackProvenance(unittest.TestCase):
             finally:
                 again.close()
 
-            if had_mirror and mnestic_available():
-                mirror = open_mirror(mpath)
+            if had_mirror:
+                mirror = open_graph_mirror(mpath)
                 try:
                     self.assertTrue(mirror.ok)
                     py_events = {e["event_id"] for e in before["events"] if e.get("event_id")}
@@ -202,7 +201,6 @@ class TestPackProvenance(unittest.TestCase):
                     mirror.close()
 
 
-@unittest.skipUnless(mnestic_available(), "mnestic not installed")
 class TestPackProvenanceMnestic(unittest.TestCase):
     def test_live_mirror_agrees_on_key_ids_after_save(self):
         scenario = load_scenario(FIXTURE)

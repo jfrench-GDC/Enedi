@@ -7,7 +7,7 @@ import unittest
 
 from dmcore.engine import Engine
 from dmcore.graph import protocol_pack, sync_quorum
-from dmcore.mnestic_store import mnestic_available, open_mirror
+from dmcore.state import open_graph_mirror
 from dmcore.scenario import load_scenario
 from dmcore.state import StateStore
 from tests._util import FakeRoller
@@ -16,7 +16,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(HERE, "..", "scenarios", "fixtures", "quorum_minimal.yaml")
 
 
-@unittest.skipUnless(mnestic_available(), "mnestic not installed")
 class TestMnesticIncremental(unittest.TestCase):
     def test_second_save_is_incremental_and_keeps_prior_warrants(self) -> None:
         scenario = load_scenario(FIXTURE)
@@ -91,7 +90,7 @@ class TestMnesticIncremental(unittest.TestCase):
             mpath = store.path + ".mnestic.db"
             store.close()
 
-            again = open_mirror(mpath)
+            again = open_graph_mirror(mpath)
             try:
                 self.assertTrue(again.ok)
                 after = again.entity_ids_by_kind(cid, "warrant")
