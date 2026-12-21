@@ -1011,6 +1011,9 @@ class StateStore:
         return row["contents"] if row else None
 
     def _write_transcript(self, campaign_id: str, contents: str) -> None:
+        if self._native is not None:
+            self._native.save_transcript(campaign_id, contents)
+            return
         self.conn.execute(
             """INSERT INTO table_transcripts (campaign_id, contents) VALUES (?, ?)
                ON CONFLICT(campaign_id) DO UPDATE SET contents=excluded.contents""",
@@ -1019,7 +1022,16 @@ class StateStore:
 
     def save_transcript(self, campaign_id: str, contents: str) -> None:
         if self._native is not None:
-            self._native.save_transcript(campaign_id, contents)
+            if self._tx_depth:
+                self._write_transcript(campaign_id, contents)
+                return
+            self._native.begin_immediate()
+            try:
+                self._write_transcript(campaign_id, contents)
+                self._native.commit()
+            except Exception:
+                self._native.rollback()
+                raise
             return
         with self.conn:
             self._write_transcript(campaign_id, contents)
@@ -1029,8 +1041,6 @@ class StateStore:
     ) -> str:
         if self._native is not None:
             payload = c.to_dict()
-            if transcript is not None:
-                payload["transcript"] = transcript
             if head_slot is not None:
                 payload["head_slot"] = head_slot
 
@@ -1039,6 +1049,8 @@ class StateStore:
                     json.dumps(payload, sort_keys=True, default=str)
                 )
                 self._upsert_entities(c)
+                if transcript is not None:
+                    self._write_transcript(c.id, transcript)
                 return updated
 
             try:
