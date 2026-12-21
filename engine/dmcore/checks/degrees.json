@@ -1,0 +1,36 @@
+{
+  "defaults": {"default_dc": 15, "degrees": false},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["kind", ["lower", "$input.difficulty"]],
+      ["mod", ["sub", ["add", ["require", ["rating", "$input.ability"]], "$input.bonus"], "$input.penalty"]],
+      ["target", ["int", ["or_else", "$input.dc", "$rule.default_dc"]]],
+      ["degrees", ["or", "$rule.degrees", ["in", "$kind", "degrees", "degree", "pf2e"]]],
+      ["attack", ["in", "$kind", "attack", "power", "ac", "fortitude", "reflex", "will"]]
+    ],
+    "draws": [
+      {"count": 1, "sides": 20}
+    ],
+    "resolve": [
+      ["face", ["at", "$faces", 0]],
+      ["total", ["add", "$face", "$mod"]],
+      ["margin", ["sub", "$total", "$target"]],
+      ["hit", ["and", ["gte", "$margin", 0], ["or", "$degrees", ["gt", "$face", 1]]]]
+    ],
+    "report": {
+      "success": "$hit",
+      "natural": "$face",
+      "total": "$total",
+      "modifier": "$mod",
+      "difficulty": "$target",
+      "margin": "$margin",
+      "dice": "$faces",
+      "level": ["if", "$degrees", ["if", ["gte", "$margin", 10], "critical", ["if", ["gte", "$margin", 0], "success", ["if", ["gte", -10, "$margin"], "critical-fail", "fail"]]], ["if", ["and", "$hit", ["gte", "$face", 20]], "critical", ["if", "$attack", ["if", "$hit", "hit", "miss"], ["if", "$hit", "success", "fail"]]]],
+      "detail": ["if", "$attack", {"defence": "$target", "degrees": "$degrees"}, {"dc": "$target", "degrees": "$degrees"}]
+    }
+  }
+}

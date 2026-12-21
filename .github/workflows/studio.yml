@@ -42,7 +42,7 @@ jobs:
         run: |
           brew install ffmpeg
           python -m pip install --upgrade pip
-          python -m pip install -r engine/requirements.txt pytest "maturin>=1.7,<2"
+          python -m pip install -r engine/requirements.txt pytest jsonschema "maturin>=1.7,<2"
 
       - name: Rust toolchain
         run: rustup show
@@ -55,6 +55,19 @@ jobs:
             studio/target
             core/target
           key: studio-${{ runner.os }}-${{ hashFiles('studio/Cargo.lock', 'core/Cargo.lock') }}
+
+      # The engine suite also executes the browser evidence for requirement 22.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install browser evidence
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install chromium
+      - name: Verify desk command retries before the engine suite
+        working-directory: e2e
+        run: npx playwright test --project=desks --reporter=line
 
       - name: Engine tests
         run: python tools/agent_ci.py --engine

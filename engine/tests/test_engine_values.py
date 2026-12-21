@@ -45,6 +45,7 @@ def _profile():
                 {
                     "id": "guard",
                     "label": "Guard",
+                    "available": {"calc": "gte", "of": [{"ref": "value.reactions_per_round"}, {"lit": 1}]},
                     "steps": [{"op": "adjust", "resource": "reaction", "amount": {"lit": -1}}],
                 },
             ],
@@ -73,6 +74,19 @@ class TestEngineValues(unittest.TestCase):
         changed["rules"]["target"] = 9
         again = compile_profile(changed)
         self.assertEqual(run(again["plan"]["document"], "search")["outputs"]["total"], 9)
+
+    def test_an_unrelated_resource_called_reaction_does_not_bind_a_setting(self):
+        profile = _profile()
+        guard = profile["procedures"]["procedures"][-1]
+        del guard["available"]
+        compiled = compile_profile(profile)
+        self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
+        self.assertEqual(compiled["readers"]["reactions_per_round"], [])
+        profile["rules"]["reactions_per_round"] = 0
+        guard["available"] = {"calc": "gte", "of": [{"ref": "value.reactions_per_round"}, {"lit": 1}]}
+        compiled = compile_profile(profile)
+        self.assertEqual(compiled["readers"]["reactions_per_round"], ["guard"])
+        self.assertEqual(run(compiled["plan"]["document"], "guard")["status"], "refused")
 
     def test_a_new_ruleset_keeps_an_author_value_and_a_family_sheet_does_not(self):
         written = merge_rules("written", {"target": 4, "quiet": False})

@@ -34,3 +34,7 @@ cargo test --locked --manifest-path core/Cargo.toml
 ```
 
 Python bridge tests and the tape check are `--rules` and `--tapes` in that same script. A pytest path on its own does not count as green. Mutation testing (`cargo-mutants`) is not a CI gate yet. Run it on the module you changed when the tests only assert a digest or a happy path.
+
+## M2.0 — Mechanical neutrality
+
+Follow the [TDD amendment](../docs/tdd-v1.3-m2-neutrality.md). Keep game names, attribute lists, costs and consequences in authored data. Never infer behaviour from a label, key, filename or family. Trace each binding from Studio through Rust validation, offers, execution and reload. Test renamed keys, unrelated reuse, changed parameters and denied access. Record legacy exceptions and their removal proof in the audit. Do not introduce a Python evaluator or mark catalogue examples as profile coverage.

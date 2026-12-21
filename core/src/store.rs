@@ -914,7 +914,7 @@ mod tests {
             rusqlite::params![
                 "played",
                 "square",
-                "ember-lite",
+                "harbour",
                 json!({"pending": {"decision": "decision-1"}}).to_string(),
                 json!({"seed": 3, "version": 3, "state": [1], "gauss": null}).to_string(),
             ],
@@ -936,7 +936,7 @@ mod tests {
         conn.execute(
             "INSERT INTO campaigns
              (id, scenario_id, ruleset, status, created_at, updated_at, current_location)
-             VALUES ('other', 'square', 'ember-lite', 'active', '2026', '2026', 'square')",
+             VALUES ('other', 'square', 'harbour', 'active', '2026', '2026', 'square')",
             [],
         )
         .unwrap();
@@ -950,7 +950,7 @@ mod tests {
         assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
 
         let played = store.load_campaign("played").unwrap();
-        assert_eq!(played.ruleset, "ember-lite");
+        assert_eq!(played.ruleset, "harbour");
         assert_eq!(played.current_location.as_deref(), Some("square"));
         assert_eq!(
             played.procedure_state["pending"]["decision"],
@@ -991,7 +991,7 @@ mod tests {
              );
              INSERT INTO campaigns
                  (id, scenario_id, ruleset, status, created_at, updated_at, current_location)
-             VALUES ('future', 'square', 'ember-lite', 'active', '2026', '2026', 'square');",
+             VALUES ('future', 'square', 'harbour', 'active', '2026', '2026', 'square');",
             SCHEMA_VERSION + 1
         ))
         .unwrap();
@@ -1055,8 +1055,8 @@ mod tests {
                 (id, scenario_id, ruleset, status, created_at, updated_at, current_location,
                  procedure_state, roller_state)
             VALUES
-                ('played', 'square', 'ember-lite', 'active', '2026', '2026', 'square', '{}', NULL),
-                ('other', 'square', 'ember-lite', 'active', '2026', '2026', 'square', '{}', NULL);
+                ('played', 'square', 'harbour', 'active', '2026', '2026', 'square', '{}', NULL),
+                ('other', 'square', 'harbour', 'active', '2026', '2026', 'square', '{}', NULL);
             INSERT INTO entities (id, campaign_id, kind, name, data)
             VALUES ('pc', 'played', 'pc', 'Vessa', '{"hp":10,"max_hp":12}');
             "#,
@@ -1084,8 +1084,8 @@ mod tests {
             INSERT INTO campaigns
                 (id, scenario_id, ruleset, created_at, updated_at, current_location)
             VALUES
-                ('legacy', 'square', 'ember-lite', '2020', '2020', 'square'),
-                ('other', 'square', 'ember-lite', '2020', '2020', 'keep');
+                ('legacy', 'square', 'harbour', '2020', '2020', 'square'),
+                ('other', 'square', 'harbour', '2020', '2020', 'keep');
             "#,
         )
         .unwrap();
@@ -1094,7 +1094,7 @@ mod tests {
         let mut store = Store::open(path.to_str().unwrap()).unwrap();
         assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
         let legacy = store.load_campaign("legacy").unwrap();
-        assert_eq!(legacy.ruleset, "ember-lite");
+        assert_eq!(legacy.ruleset, "harbour");
         assert_eq!(legacy.current_location.as_deref(), Some("square"));
         assert_eq!(legacy.procedure_state, json!({}));
         assert!(legacy.roller_state.is_none());

@@ -434,13 +434,7 @@ pub fn resolve(
             num(params, "bonus", 0),
         ),
         ("quorum", "normalize_role") => as_text(quorum_role(&text(params, "role", "ada"))),
-        ("quorum", "retrieve_bonus") => {
-            as_int(if quorum_role(&text(params, "role", "ada")) == "scout" {
-                2
-            } else {
-                0
-            })
-        }
+        ("quorum", "retrieve_bonus") => as_int(retrieve_bonus(&text(params, "role", "ada"))),
         ("quorum", "attention_discount") => as_int(quorum_discount(
             &text(params, "role", "ada"),
             &text(params, "move", "ada"),
@@ -1818,6 +1812,41 @@ fn coc_damage(total: i64) -> (String, i64) {
         return (format!("{}d6", 4 + steps), 5 + steps);
     }
     ("-2".into(), -2)
+}
+
+fn retrieve_bonus(role: &str) -> i64 {
+    if quorum_role(role) == "scout" {
+        2
+    } else {
+        0
+    }
+}
+
+// Compatibility for the three named flags in pre-M2 sheet definitions.
+// New projects can bind a numeric field without invoking this adapter.
+pub(crate) fn legacy_sheet_scalar(sheet: &Value, key: &str) -> Result<Option<i64>, String> {
+    let value = match key {
+        "stress" | "fate_points" => sheet.get(key),
+        "retrieve_bonus" => {
+            if let Some(bonus) = sheet.get("bonus").filter(|v| !v.is_null() && *v != "") {
+                Some(bonus)
+            } else {
+                return Ok(sheet
+                    .get("role")
+                    .and_then(Value::as_str)
+                    .map(retrieve_bonus));
+            }
+        }
+        _ => return Err("Unknown sheet selector".into()),
+    };
+    value
+        .filter(|v| !v.is_null() && *v != "")
+        .map(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str()?.trim().parse().ok())
+                .ok_or_else(|| "Expected a numeric sheet value".into())
+        })
+        .transpose()
 }
 
 fn quorum_role(role: &str) -> &'static str {

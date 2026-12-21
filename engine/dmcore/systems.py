@@ -218,6 +218,7 @@ def _normalize_credit(value, *, default_developer=""):
 PROFILES = {
     "dicebound": {
         **_BASE,
+        "check_program": "addition",
         "id": "dicebound",
         "name": "Dicebound",
         "family": "dicebound",
@@ -410,6 +411,7 @@ PROFILES = {
     },
     "coc7": {
         **_BASE,
+        "check_program": "digits",
         "id": "coc7",
         "name": "Call of Cthulhu",
         "family": "brp",
@@ -425,6 +427,7 @@ PROFILES = {
     },
     "brp": {
         **_BASE,
+        "check_program": "digits",
         "id": "brp",
         "name": "Basic Roleplaying",
         "family": "brp",
@@ -436,6 +439,7 @@ PROFILES = {
     },
     "ember-lite": {
         **_BASE,
+        "check_program": "addition",
         "id": "ember-lite",
         "name": "Ember-Lite",
         "family": "ember",
@@ -494,6 +498,7 @@ PROFILES = {
     },
     "ore": {
         **_BASE,
+        "check_program": "sets",
         "id": "ore",
         "name": "One-Roll Engine",
         "family": "ore",
@@ -511,6 +516,7 @@ PROFILES = {
     },
     "fitd": {
         **_BASE,
+        "check_program": "position",
         "id": "fitd",
         "name": "Forged in the Dark",
         "family": "fitd",
@@ -530,6 +536,7 @@ PROFILES = {
     },
     "gumshoe": {
         **_BASE,
+        "check_program": "spend",
         "id": "gumshoe",
         "name": "Gumshoe",
         "family": "gumshoe",
@@ -550,6 +557,7 @@ PROFILES = {
     },
     "osr": {
         **_BASE,
+        "check_program": "tables",
         "id": "osr",
         "name": "Old school",
         "family": "osr",
@@ -565,6 +573,7 @@ PROFILES = {
     },
     "tiny": {
         **_BASE,
+        "check_program": "count",
         "id": "tiny",
         "name": "TinyD6",
         "family": "tiny",
@@ -577,6 +586,7 @@ PROFILES = {
     },
     "icrpg": {
         **_BASE,
+        "check_program": "effort",
         "id": "icrpg",
         "name": "Index Card RPG",
         "family": "icrpg",
@@ -589,6 +599,7 @@ PROFILES = {
     },
     "gurps": {
         **_BASE,
+        "check_program": "opposed",
         "id": "gurps",
         "name": "GURPS",
         "family": "gurps",
@@ -605,6 +616,7 @@ PROFILES = {
     },
     "d20": {
         **_BASE,
+        "check_program": "fixed",
         "id": "d20",
         "name": "d20 System",
         "family": "d20",
@@ -617,6 +629,7 @@ PROFILES = {
     },
     "fourth": {
         **_BASE,
+        "check_program": "degrees",
         "id": "fourth",
         "name": "4th edition line",
         "family": "fourth",
@@ -634,6 +647,7 @@ PROFILES = {
     },
     "fifth": {
         **_BASE,
+        "check_program": "keep",
         "id": "fifth",
         "name": "5th edition",
         "family": "fifth",
@@ -646,6 +660,7 @@ PROFILES = {
     },
     "fate": {
         **_BASE,
+        "check_program": "shifts",
         "id": "fate",
         "name": "Fate",
         "family": "fate",
@@ -665,6 +680,7 @@ PROFILES = {
     # AI-native Fate reskin: agents negotiate contested context in The Lattice.
     "contextbound": {
         **_BASE,
+        "check_program": "shifts",
         "id": "contextbound",
         "name": "Contextbound",
         "family": "fate",
@@ -698,6 +714,7 @@ PROFILES = {
     # Protocol-first AI-native family: typed moves, Ledger, Frame digest, Attention.
     "quorum": {
         **_BASE,
+        "check_program": "absorb",
         "id": "quorum",
         "name": "Quorum",
         "family": "quorum",
@@ -732,6 +749,7 @@ PROFILES = {
     },
     "storyteller": {
         **_BASE,
+        "check_program": "cancellation",
         "id": "storyteller",
         "name": "Storyteller",
         "family": "storyteller",
@@ -752,6 +770,7 @@ PROFILES = {
     },
     "amber": {
         **_BASE,
+        "check_program": "rank",
         "id": "amber",
         "name": "Amber Diceless",
         "family": "amber",
@@ -1016,37 +1035,6 @@ def _with_catalog_kit(key: str, kit: dict) -> dict:
     return kits.normalize_kit(out)
 
 
-def _same_allowance(posted: dict, generated: dict | None) -> bool:
-    """True when two procedure documents differ only by the baked reaction allowance."""
-    if not isinstance(generated, dict):
-        return False
-    return _blank_allowance(posted) == _blank_allowance(generated)
-
-
-def _blank_allowance(document: dict) -> dict:
-    document = copy.deepcopy(document)
-    for resource in document.get("resources") or []:
-        if isinstance(resource, dict) and resource.get("id") == "reaction":
-            resource["max"] = 0
-            resource["initial"] = 0
-    for proc in document.get("procedures") or []:
-        if isinstance(proc, dict):
-            _blank_allowance_steps(proc.get("steps"))
-    return document
-
-
-def _blank_allowance_steps(steps) -> None:
-    if not isinstance(steps, list):
-        return
-    for step in steps:
-        if not isinstance(step, dict):
-            continue
-        if step.get("op") == "adjust" and step.get("resource") == "reaction" and isinstance(step.get("set"), dict):
-            step["set"]["lit"] = 0
-        for key in ("steps", "then", "else"):
-            _blank_allowance_steps(step.get(key))
-
-
 def _studio_document(document: dict) -> dict:
     """Allow a definition-only draft. It cannot become a campaign plan."""
     from . import procedures
@@ -1300,6 +1288,25 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     return merged
 
 
+def check_snapshot(ruleset: str) -> dict | None:
+    """Freeze the declared check and numeric settings when a new table opens."""
+    from .state import _spec_digest
+
+    base = PROFILES.get(ruleset) or _read_overlay(ruleset) or {}
+    binding = base.get("check_program")
+    if binding is None:
+        return None
+    if not isinstance(binding, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", binding):
+        raise ValueError("Invalid check program reference")
+    source = Path(__file__).with_name("checks") / f"{binding}.json"
+    definition = json.loads(source.read_text(encoding="utf-8"))
+    settings = profile_for(ruleset).get("rules", {})
+    spec = {"ruleset": ruleset, "family": base["family"], "program": definition["program"],
+            "receipt": definition.get("receipt", "outcome"),
+            "rules": {k: settings.get(k, v) for k, v in definition["defaults"].items()}}
+    return {"kind": "checks", "executor": "rust", "spec": spec, "digest": _spec_digest(spec)}
+
+
 def resolve_runtime(ruleset: str) -> dict:
     key = str(ruleset or "").strip().lower()
     if key in PROFILES:
@@ -1498,6 +1505,8 @@ def _save_profile(posted: dict) -> dict:
             posted["credit"] if "credit" in posted else current.get("credit")
         ),
     }
+    if saved.get("check_program") and family == saved.get("family"):
+        out["check_program"] = saved["check_program"]
     for flag in _BOOL_KEYS:
         out[flag] = bool(posted[flag]) if flag in posted else bool(current.get(flag))
     if protocol:
@@ -1631,11 +1640,10 @@ def _save_profile(posted: dict) -> dict:
             # The same authored document posted again is not an echo of generated
             # rules. Saving a chapter or a label must never clear it.
             out["procedures"] = stored_rules
-        elif document in (generated, echoed) or _same_allowance(document, generated):
-            # A client posting the profile back is echoing what it was shown.
-            # The reaction allowance is baked into that preview, so a new limit
-            # must not freeze the old number. Keep stored author rules over an
-            # echo; with none stored, the preview stays generated.
+        elif document in (generated, echoed):
+            # Compare the entire document with the previous and new previews.
+            # Changing a rule can regenerate the preview. Editing a resource
+            # or its reset independently must survive a save under any name.
             if stored_rules is not None:
                 out["procedures"] = stored_rules
         elif stored_rules is not None:

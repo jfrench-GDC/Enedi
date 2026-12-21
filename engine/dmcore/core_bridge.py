@@ -138,6 +138,54 @@ def _call(function, *args, **kwargs) -> dict:
         raise ProcedureError(str(exc)) from exc
 
 
+class SheetBindingError(ProcedureError):
+    """One seat cannot initialise an authored resource from its sheet."""
+
+
+def resolve_kernel(spec, action, actor, target, state, roller):
+    resolve = getattr(_core(), "resolve_kernel", None)
+    if not callable(resolve):
+        raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for card actions")
+    request = dict(spec=spec, action=action, actor=actor, target=target, state=state)
+    result = _call(resolve, json.dumps(request, allow_nan=False))
+    if result.get("status") == "waiting_roll":
+        request["face"] = roller.roll(f"1d{result['sides']}").total
+        result = _call(resolve, json.dumps(request, allow_nan=False))
+    return result
+
+
+def resolve_check(spec, actor, inputs, roller):
+    """Supply the requested physical dice. The installed core owns all readings."""
+    resolve = getattr(_core(), "resolve_check", None)
+    if not callable(resolve):
+        raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for pinned checks")
+    request = {"program": spec["program"], "rules": spec["rules"], "sheet": actor.data,
+               "name": actor.name, "inputs": inputs}
+    faces = []
+    for _ in range(101):
+        pause = _call(resolve, json.dumps(request, allow_nan=False))
+        if pause.get("status") != "waiting_roll":
+            return pause
+        for count, sides, together in pause["draws"]:
+            if together:
+                faces.extend(roller.roll(f"{count}d{sides}").dice)
+            else:
+                faces.extend(roller.roll(f"1d{sides}").dice[0] for _ in range(count))
+        request["faces"] = faces
+    raise ProcedureError("Check exceeded its draw budget")
+
+
+def sheet_seeds(resources: dict, data: dict) -> dict:
+    """Resolve the acting seat's declared field bindings in the installed core."""
+    project = getattr(_core(), "sheet_seeds", None)
+    if not callable(project):
+        raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the Rust core for sheet bindings")
+    try:
+        return _call(project, json.dumps(resources, allow_nan=False), json.dumps(data, allow_nan=False))
+    except (ProcedureError, ValueError) as exc:
+        raise SheetBindingError(str(exc)) from exc
+
+
 def check(executor: str) -> str:
     if executor not in EXECUTORS:
         raise ProcedureError(f"unknown executor {executor}")
@@ -420,8 +468,6 @@ def offers(view: dict) -> dict:
 
 def _supply_faces(result: dict, roller, command: dict, draws: list) -> dict:
     """Draw the faces a paused command requested, then stamp the finished receipt."""
-    from . import procedures
-
     for _ in range(100):
         if result.get("status") != "waiting_roll":
             payload = dict(command)
@@ -431,8 +477,13 @@ def _supply_faces(result: dict, roller, command: dict, draws: list) -> dict:
         count = int(pause.get("count") or 0)
         supply = pause.get("supply")
         if isinstance(supply, list) and supply:
-            faces = procedures.roll_supply(roller, supply, count)
-            draws.append((procedures.supply_total(supply), faces))
+            sides = pause.get("tickets")
+            project = getattr(_core(), "weighted_faces", None)
+            if not callable(project) or not isinstance(sides, int) or sides < 1:
+                raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the Rust core for weighted rolls")
+            tickets = [roller.roll(f"1d{sides}").total for _ in range(count)]
+            faces = _call(project, json.dumps(supply), tickets)
+            draws.append((sides, faces))
         else:
             sides = int(pause.get("sides") or 0)
             faces = [roller.roll(f"1d{sides}").total for _ in range(count)]

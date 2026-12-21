@@ -135,6 +135,8 @@ fn upsert_balance(
         return;
     }
     rows.push(Balance {
+        other_write: None,
+        sheet: None,
         id: id.into(),
         owner: owner.into(),
         min,
@@ -1201,8 +1203,82 @@ fn procedure_label(ruleset: &Ruleset, procedure: &Procedure) -> String {
         .unwrap_or_else(|| procedure.id.clone())
 }
 
+fn lower_number(path: &str, amount: &Amount) -> Result<Value, Fault> {
+    match amount {
+        Amount::Literal(n) => Ok(json!({"lit":n})),
+        Amount::Read(key) => {
+            let parts = key.split('.').collect::<Vec<_>>();
+            let [owner, kind, id] = parts.as_slice() else {
+                return Err(fault(path, "INVALID_REFERENCE", key.clone()));
+            };
+            let prefix = match *kind {
+                "value" => "value",
+                "field" | "resource" => "resource",
+                "track" => "track",
+                _ => return Err(fault(path, "NOT_EXECUTABLE", key.clone())),
+            };
+            Ok(json!({"ref":format!("{prefix}.{owner}.{id}")}))
+        }
+    }
+}
+
+fn lower_guard(path: &str, guard: &Guard) -> Result<Value, Fault> {
+    match guard {
+        Guard::Compare { op, left, right } => Ok(json!({
+            "calc":op, "of":[lower_number(path, left)?, lower_number(path, right)?]
+        })),
+        Guard::All { of } => {
+            let parts = of
+                .iter()
+                .enumerate()
+                .map(|(index, guard)| lower_guard(&format!("{path}/of/{index}"), guard))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(json!({"all":parts}))
+        }
+        Guard::After { procedure } => {
+            let (_, id) = procedure
+                .split_once(".procedure.")
+                .ok_or_else(|| fault(path, "INVALID_REFERENCE", procedure.clone()))?;
+            Ok(json!({"after":id}))
+        }
+        // Owner-scoped knowledge needs a proven scenario mapping. Dropping the
+        // owner or the predicate here would expose an action to the wrong seat.
+        Guard::Fact { .. } => Err(fault(
+            path,
+            "NOT_EXECUTABLE",
+            "Bind this fact to a scenario before publication",
+        )),
+    }
+}
+
 fn lower_effect(path: &str, effect: &Effect) -> Result<Value, Fault> {
     match effect {
+        Effect::Assign { account, value } => {
+            let Some(("resource", id)) = hosted_balance(account) else {
+                return Err(fault(
+                    path,
+                    "NOT_EXECUTABLE",
+                    format!("unknown resource {account}"),
+                ));
+            };
+            Ok(json!({"op":"adjust","resource":id,"set":lower_number(path,value)?}))
+        }
+        Effect::Call { procedure } => {
+            let Some((_, id)) = procedure.split_once(".procedure.") else {
+                return Err(fault(path, "NOT_EXECUTABLE", "select a helper procedure"));
+            };
+            Ok(json!({"op":"call","procedure":id,"inputs":{}}))
+        }
+        Effect::AdjustOther { account, delta } => {
+            let Some(("resource", id)) = hosted_balance(account) else {
+                return Err(fault(
+                    path,
+                    "NOT_EXECUTABLE",
+                    format!("unknown resource {account}"),
+                ));
+            };
+            Ok(json!({"op":"adjust","resource":id,"target":"other","amount":{"lit":delta}}))
+        }
         Effect::Adjust { account, delta } => {
             let Amount::Literal(amount) = delta else {
                 return Err(fault(
@@ -1280,7 +1356,35 @@ fn lower_cost(procedure: &Procedure, index: usize, cost: &Cost) -> Result<Value,
 fn lower_procedure(ruleset: &Ruleset, procedure: &Procedure) -> Result<Value, Fault> {
     let mut steps = Vec::new();
     for (index, step) in procedure.steps.iter().enumerate() {
-        steps.push(lower_step(procedure, index, step)?);
+        let path = format!("/rules/procedures/{}/steps/{index}", procedure.id);
+        match step {
+            Step::Check {
+                die,
+                against,
+                capture,
+                output,
+                again,
+            } => {
+                let mut roll = json!({"op":"roll","as":capture,"count":{"lit":1},"instrument":die,
+                    "against":lower_number(&path,against)?});
+                if let Some(n) = again {
+                    roll["again"] = json!(n);
+                }
+                steps.push(roll);
+                steps.push(json!({"op":"set","name":output,"type":"boolean",
+                    "value":{"calc":"gte","of":[{"read":capture,"reading":"margin"},{"lit":0}]}}));
+            }
+            Step::When { output, pass, fail } => {
+                let lower = |effects: &[Effect]| {
+                    effects
+                        .iter()
+                        .map(|effect| lower_effect(&path, effect))
+                        .collect::<Result<Vec<_>, _>>()
+                };
+                steps.push(json!({"op":"branch","when":{"ref":output},"then":lower(pass)?,"else":lower(fail)?}));
+            }
+            _ => steps.push(lower_step(procedure, index, step)?),
+        }
     }
     let mut costs = Vec::new();
     for (index, cost) in procedure.costs.iter().enumerate() {
@@ -1293,6 +1397,23 @@ fn lower_procedure(ruleset: &Ruleset, procedure: &Procedure) -> Result<Value, Fa
         "automation_level": automation_name(procedure.automation_level),
         "steps": steps,
     });
+    let outputs = procedure
+        .steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Check { output, .. } => Some(json!({"name":output,"type":"boolean"})),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if !outputs.is_empty() {
+        row["outputs"] = json!(outputs);
+    }
+    if let Some(guard) = &procedure.available {
+        row["available"] = lower_guard(
+            &format!("/rules/procedures/{}/available", procedure.id),
+            guard,
+        )?;
+    }
     if !costs.is_empty() {
         row["cost"] = Value::Array(costs);
     }
@@ -1335,6 +1456,71 @@ pub(crate) fn lower_host(ruleset: &Ruleset) -> Option<Value> {
     host_document(ruleset).ok()
 }
 
+// The v1 host continues after a refused helper. Only publish calls that
+// cannot independently require payment, admission or human approval.
+fn check_host_calls<'a>(
+    rules: &'a Rules,
+    procedure: &'a Procedure,
+    path: &mut Vec<&'a str>,
+    checked: &mut BTreeSet<(&'a str, usize)>,
+) -> Result<(), Vec<Fault>> {
+    let error = |reason| {
+        vec![fault(
+            &format!("/rules/procedures/{}/steps", procedure.id),
+            "NOT_EXECUTABLE",
+            reason,
+        )]
+    };
+    if path.len() >= 8 || path.contains(&procedure.id.as_str()) {
+        return Err(error("Use an acyclic chain of at most eight procedures"));
+    }
+    if checked.contains(&(procedure.id.as_str(), path.len())) {
+        return Ok(());
+    }
+    path.push(&procedure.id);
+    let mut calls = BTreeSet::new();
+    for step in &procedure.steps {
+        match step {
+            Step::Effect {
+                effect: Effect::Call { procedure },
+            } => {
+                calls.insert(procedure);
+            }
+            Step::When { pass, fail, .. } => {
+                for effect in pass.iter().chain(fail) {
+                    if let Effect::Call { procedure } = effect {
+                        calls.insert(procedure);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for key in calls {
+        let Some(helper) = rules
+            .procedures
+            .iter()
+            .find(|p| format!("{}.procedure.{}", p.owner, p.id) == *key)
+        else {
+            return Err(error("Select an existing helper"));
+        };
+        if helper.access != Access::Helper
+            || helper.owner != procedure.owner
+            || !helper.costs.is_empty()
+            || helper.available.is_some()
+            || helper.automation_level != Automation::Automated
+        {
+            return Err(error(
+                "Select an automated helper with the same owner and no cost or availability guard",
+            ));
+        }
+        check_host_calls(rules, helper, path, checked)?;
+    }
+    path.pop();
+    checked.insert((&procedure.id, path.len()));
+    Ok(())
+}
+
 fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
     let rules = &ruleset.rules;
     if rules.procedures.is_empty() {
@@ -1354,10 +1540,19 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
             )]);
         }
     }
+    let mut checked = BTreeSet::new();
+    for procedure in &rules.procedures {
+        check_host_calls(rules, procedure, &mut Vec::new(), &mut checked)?;
+    }
     let mut resources = Vec::new();
     let mut seen = BTreeMap::new();
     let mut faults = Vec::new();
     for balance in &rules.resources {
+        let personal = rules
+            .owners
+            .iter()
+            .any(|owner| owner.id == balance.owner && owner.scope == Scope::Character);
+        let before = resources.len();
         if let Err(error) = push_resource(
             &mut resources,
             &mut seen,
@@ -1371,6 +1566,38 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
             &format!("/rules/resources/{}.{}", balance.owner, balance.id),
         ) {
             faults.push(error);
+            continue;
+        }
+        if let Some(row) = resources.get_mut(before) {
+            if personal {
+                row["owner"] = json!("personal");
+                if let Some(allow) = balance.other_write {
+                    row["other_write"] = json!(allow);
+                }
+            }
+            if let Some(binding) = &balance.sheet {
+                if personal
+                    && matches!(
+                        binding.source.as_str(),
+                        "field"
+                            | "track"
+                            | "skill"
+                            | "action"
+                            | "investigative"
+                            | "modifier"
+                            | "stat"
+                            | "attribute"
+                    )
+                {
+                    row["sheet"] = json!({ (binding.source.clone()):binding.field });
+                } else {
+                    faults.push(fault(
+                        &format!("/rules/resources/{}.{}/sheet", balance.owner, balance.id),
+                        "NOT_EXECUTABLE",
+                        "Bind a supported field on a personal resource",
+                    ));
+                }
+            }
         }
     }
     for field in &rules.fields {
@@ -1443,7 +1670,7 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
     if !faults.is_empty() {
         return Err(faults);
     }
-    Ok(json!({
+    let mut plan = json!({
         "version": 1,
         "revision": "authoring",
         "resources": resources,
@@ -1458,7 +1685,29 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
             "book_entries": rules.book_entries,
             "book_links": rules.book_links,
         },
-    }))
+    });
+    let used = rules
+        .procedures
+        .iter()
+        .flat_map(|p| p.steps.iter())
+        .filter_map(|step| match step {
+            Step::Check { die, .. } => Some(die.as_str()),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    if !used.is_empty() {
+        let mut instruments = Vec::new();
+        for die in &rules.dice {
+            let key = format!("{}.die.{}", die.owner, die.id);
+            if !used.contains(key.as_str()) {
+                continue;
+            }
+            let instrument = json!({"id":key,"faces":die.faces});
+            instruments.push(instrument);
+        }
+        plan["instruments"] = Value::Array(instruments);
+    }
+    Ok(plan)
 }
 
 /// The plan the installed host stores and plays.

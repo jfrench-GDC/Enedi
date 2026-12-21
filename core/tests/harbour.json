@@ -9,9 +9,9 @@
       {"owner":"ada","id":"traits","initial":{"list":["Keen","Quiet"]}}
     ],
     "tracks":[{"owner":"ada","id":"light","min":0,"max":6,"initial":1}],
-    "resources":[{"owner":"ada","id":"oil","min":0,"max":3,"initial":3}],
+    "resources":[{"owner":"ada","id":"oil","other_write":true,"min":0,"max":3,"initial":3,"sheet":{"source":"skill","field":"Supply"}}],
     "dice":[{"owner":"ada","id":"signal","faces":[{"weight":1,"value":{"symbol":"Glow"}},{"weight":2,"value":"blank"},{"weight":1,"value":{"number":0}}]}, {"owner":"ada","id":"toss","faces":[{"weight":1,"value":{"number":1}},{"weight":1,"value":{"number":2}}]}],
-    "zones":[{"owner":"ada","id":"hand","visibility":"owner","capacity":2}],
+    "zones":[{"owner":"ada","id":"hand","visibility":"owner","capacity":2,"cards":["lantern"]}],
     "decks":[{"owner":"ada","id":"kit","zone":"ada.zone.hand","cards":["lamp.template.brass"]}],
     "object_types":[{"owner":"lamp","id":"lantern","fields":["lamp.field.light"]}],
     "templates":[{"owner":"lamp","id":"brass","object_type":"lamp.type.lantern","abilities":[
@@ -64,6 +64,19 @@
         {"op":"margin","left":"total","right":{"literal":4},"capture":"margin"},
         {"op":"pass","margin":"margin","output":"found"},
         {"op":"remember","amount":{"read":"ada.resource.oil"},"output":"spare"}
+      ]},
+      {"owner":"ada","id":"flare","access":"helper","automation_level":"automated","available":{"kind":"all","of":[{"kind":"compare","op":"gte","left":{"read":"ada.track.light"},"right":{"literal":0}}]},"steps":[
+        {"op":"effect","effect":{"op":"assign","account":"ada.resource.oil","value":{"literal":2}}},
+        {"op":"effect","effect":{"op":"grant","fact":"port.fact.chart"}},
+        {"op":"effect","effect":{"op":"move","card":"lantern","from":"ada.zone.hand","to":"ada.zone.hand"}},
+        {"op":"effect","effect":{"op":"face","die":"ada.die.signal","index":1,"attribute":"Tide","cap":1,"account":"ada.resource.oil"}},
+        {"op":"effect","effect":{"op":"pool"}},
+        {"op":"effect","effect":{"op":"react","die":"ada.die.signal","blow":"incoming","attribute":"Tide","cost":1,"defence":2}},
+        {"op":"effect","effect":{"op":"strike","attribute":"Tide","damage":1,"ac":10,"check":{"cost":2,"sides":6,"auto_hit":6,"auto_miss":2}}}
+      ]},
+      {"owner":"ada","id":"surge","access":"helper","automation_level":"automated","steps":[
+        {"op":"check","die":"ada.die.toss","again":2,"against":{"literal":3},"capture":"wash","output":"high"},
+        {"op":"effect","effect":{"op":"adjust_other","account":"ada.resource.oil","delta":-1}}
       ]}
     ],
     "actions":[{"owner":"ada","id":"board","procedure":"ada.procedure.board","seat":"ada.seat.player"},{"owner":"ada","id":"signal","procedure":"ada.procedure.signal","seat":"ada.seat.player"}],

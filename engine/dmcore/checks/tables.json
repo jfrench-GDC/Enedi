@@ -1,0 +1,46 @@
+{
+  "defaults": {"chance_success": 1},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["kind", ["lower", "$input.difficulty"]],
+      ["rating", ["require", ["rating", "$input.ability"]]],
+      ["chance", ["in", "$kind", "chance", "search", "listen", "door", "trap", "surprise"]],
+      ["attack", ["in", "$kind", "attack", "hit", "to-hit", "to_hit"]],
+      ["reaction", ["in", "$kind", "reaction"]],
+      ["morale", ["in", "$kind", "morale"]],
+      ["thief", ["in", "$kind", "thief"]],
+      ["wander", ["in", "$kind", "wandering"]],
+      ["pair", ["or", "$reaction", "$morale"]],
+      ["turn", ["if", "$wander", ["int", ["or_else", "$input.dc", 0]], 0]],
+      ["skip", ["and", ["gt", "$turn", 0], ["not", ["eq", "$turn", ["mul", 2, ["div", "$turn", 2]]]]]],
+      ["mod", ["if", "$attack", ["sub", ["add", ["require", ["rating", "$input.ability"]], "$input.bonus"], "$input.penalty"], 0]],
+      ["target", ["if", "$reaction", "reaction", ["if", "$thief", "$rating", ["if", "$wander", ["if", "$skip", 2, 1], ["if", "$chance", ["max", 1, ["or_else", "$input.dc", "$rule.chance_success"]], ["int", ["or_else", "$input.dc", ["if", "$attack", 10, ["if", ["not", ["eq", "$rating", 0]], "$rating", ["if", "$morale", 7, 15]]]]]]]]]]
+    ],
+    "draws": [
+      {"count": ["if", "$pair", 2, 1], "sides": ["if", "$thief", 100, ["if", ["in", true, "$pair", "$chance", "$wander"], 6, 20]], "together": true}
+    ],
+    "resolve": [
+      ["face", ["if", "$skip", 0, ["sum", "$faces"]]],
+      ["total", ["add", "$face", "$mod"]],
+      ["low", ["in", true, "$chance", "$thief", "$wander", "$morale"]],
+      ["margin", ["if", "$skip", 0, ["if", "$reaction", ["sub", "$total", 7], ["if", "$low", ["sub", "$target", "$total"], ["sub", "$total", "$target"]]]]],
+      ["hit", ["if", "$skip", false, ["if", "$reaction", ["gte", "$total", 6], ["if", "$attack", ["and", ["gt", "$face", 1], ["or", ["gte", "$face", 20], ["gte", "$margin", 0]]], ["gte", "$margin", 0]]]]],
+      ["label", ["if", ["gte", 2, "$total"], "attacks", ["if", ["gte", 5, "$total"], "hostile", ["if", ["gte", 8, "$total"], "uncertain", ["if", ["gte", 11, "$total"], "indifferent", "friendly"]]]]]
+    ],
+    "report": {
+      "success": "$hit",
+      "natural": "$face",
+      "total": "$total",
+      "modifier": "$mod",
+      "difficulty": "$target",
+      "margin": "$margin",
+      "dice": "$faces",
+      "level": ["if", "$wander", ["if", "$skip", "skip", ["if", "$hit", "appear", "quiet"]], ["if", "$reaction", "$label", ["if", "$morale", ["if", "$hit", "stand", "flee"], ["if", "$attack", ["if", "$hit", "hit", "miss"], ["if", "$hit", "success", "fail"]]]]],
+      "detail": ["if", "$wander", ["merge", {"due": ["not", "$skip"], "turn": "$turn", "every": 2, "appeared": "$hit"}, ["if", "$skip", {}, {"die": "1d6"}]], ["if", "$attack", {"ac_target": "$target"}, ["if", "$chance", {"die": "1d6"}, ["if", "$thief", {"percent": "$rating"}, ["if", "$reaction", {"reaction": "$label", "table": "reaction"}, ["if", "$morale", {"morale": "$target", "table": "morale"}, {}]]]]]]
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "defaults": {"default_dc": 15},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["kind", ["lower", "$input.difficulty"]],
+      ["mod", ["sub", ["add", ["require", ["rating", "$input.ability"]], "$input.bonus"], "$input.penalty"]],
+      ["target", ["int", ["or_else", "$input.dc", "$rule.default_dc"]]],
+      ["fixed", ["if", ["in", "$kind", "take10", "take-10", "take_10", "take 10"], 10, ["if", ["in", "$kind", "take20", "take-20", "take_20", "take 20"], 20, 0]]],
+      ["attack", ["eq", "$kind", "attack"]],
+      ["init", ["in", "$kind", "init", "initiative"]]
+    ],
+    "draws": [
+      {"count": ["if", ["eq", "$fixed", 0], 1, 0], "sides": 20}
+    ],
+    "resolve": [
+      ["face", ["if", ["gt", "$fixed", 0], "$fixed", ["at", "$faces", 0]]],
+      ["total", ["add", "$face", "$mod"]],
+      ["margin", ["sub", "$total", "$target"]],
+      ["threat", ["gte", "$face", 20]],
+      ["fumble", ["gte", 1, "$face"]],
+      ["hit", ["if", "$init", true, ["if", "$attack", ["if", "$fumble", false, ["if", "$threat", true, ["gte", "$margin", 0]]], ["gte", "$margin", 0]]]]
+    ],
+    "report": {
+      "success": "$hit",
+      "natural": "$face",
+      "total": "$total",
+      "modifier": "$mod",
+      "difficulty": ["if", "$init", null, "$target"],
+      "margin": ["if", "$init", "$total", "$margin"],
+      "dice": ["list", "$face"],
+      "level": ["if", "$init", "initiative", ["if", "$attack", ["if", "$fumble", "fumble", ["if", "$threat", "threat", ["if", "$hit", "hit", "miss"]]], ["if", "$hit", "success", "fail"]]],
+      "detail": ["if", "$init", {"initiative": "$total"}, ["if", "$attack", {"critical": false, "threat": "$threat"}, {}]]
+    }
+  }
+}

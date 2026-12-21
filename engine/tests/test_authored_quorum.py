@@ -174,7 +174,8 @@ def test_pinned_protocol_priority_cost_and_loss(variant):
 def test_signal_accord_still_needs_all_three_seals():
     scenario = load_scenario(str(Path(__file__).parent.parent / "scenarios" / "signal_accord.yaml"))
     engine = Engine(scenario.build_campaign("signal-accord"))
-    assert engine.campaign.runtime is None
+    assert engine.campaign.runtime["kind"] == "checks"
+    assert scenario.build_campaign("legacy", pinned_runtime={"kind": "legacy"}).runtime is None
     before = engine.campaign.entities["composer"].data["attention"]
     engine.quorum_move("composer", "propose", text="Keep the carrier", cites="seed-carrier")
     assert engine.campaign.entities["composer"].data["attention"] == before

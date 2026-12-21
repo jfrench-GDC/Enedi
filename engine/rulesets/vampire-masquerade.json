@@ -1,5 +1,6 @@
 {
   "id": "vampire-masquerade",
+  "check_program": "cancellation",
   "name": "Vampire: The Masquerade",
   "family": "storyteller",
   "sheet": "storyteller",

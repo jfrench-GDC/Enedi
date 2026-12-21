@@ -534,3 +534,918 @@ fn a_prose_cost_stays_a_field_error_apart_from_search() {
         "{messages:?}"
     );
 }
+
+#[test]
+fn a_declared_fact_can_be_granted_and_a_branch_cannot() {
+    let body = json!({
+        "version": 1,
+        "revision": "m2-recall-mark",
+        "facts": ["dock-barrel"],
+        "resources": [
+            {"id": "insight", "label": "Insight", "min": 0, "max": 9, "initial": 1, "owner": "personal"},
+            {"id": "sigil", "label": "Sigil", "min": 0, "max": 1, "initial": 1, "owner": "personal"},
+            {"id": "recalled", "label": "Recalled", "min": 0, "max": 1, "initial": 0, "owner": "personal"}
+        ],
+        "procedures": [{
+            "id": "recall_mark",
+            "label": "Recall the mark",
+            "player_action": true,
+            "actor": "self",
+            "inputs": [],
+            "outputs": [],
+            "cost": [{"resource": "insight", "amount": 1}],
+            "available": {"all": [
+                {"calc": "eq", "of": [{"ref": "resource.sigil"}, {"lit": 1}]},
+                {"calc": "eq", "of": [{"ref": "resource.recalled"}, {"lit": 0}]}
+            ]},
+            "steps": [
+                {"op": "emit", "event": "learn", "for": "scenario", "payload": {"fact": "dock-barrel"}},
+                {"op": "adjust", "resource": "recalled", "amount": {"lit": 1}}
+            ]
+        }]
+    });
+    let imported = draft(body.clone());
+    let steps = imported["rules"]["procedures"][0]["steps"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        steps[0]["effect"],
+        json!({"op": "grant", "fact": "actor.fact.dock-barrel"})
+    );
+    assert_eq!(steps[1]["effect"]["op"], "adjust");
+    assert_eq!(
+        imported["rules"]["procedures"][0]["costs"],
+        json!([{"account": "actor.resource.insight", "amount": {"literal": 1}}])
+    );
+    assert_eq!(
+        imported["rules"]["procedures"][0]["available"],
+        json!({
+            "kind": "all",
+            "of": [
+                {"kind": "compare", "op": "eq", "left": {"read": "actor.resource.sigil"}, "right": {"literal": 1}},
+                {"kind": "compare", "op": "eq", "left": {"read": "actor.resource.recalled"}, "right": {"literal": 0}}
+            ]
+        })
+    );
+    let rules = serde_json::from_value(imported).unwrap();
+    let case = json!({"seed": 1, "commands": [
+        {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.recall_mark"},
+        {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.recall_mark"}
+    ]});
+    let out = rehearse(&rules, serde_json::from_value(case).unwrap()).unwrap();
+    let first = &out["receipts"][0];
+    assert_eq!(first["accepted"], true);
+    assert_eq!(first["state"]["balances"]["actor.resource.insight"], 0);
+    assert_eq!(first["state"]["balances"]["actor.resource.recalled"], 1);
+    assert_eq!(first["state"]["balances"]["actor.resource.sigil"], 1);
+    assert!(first["state"]["facts"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("actor.fact.dock-barrel")));
+    let second = &out["receipts"][1];
+    assert_eq!(second["accepted"], false);
+    assert!(second["reason"]
+        .as_str()
+        .unwrap_or("")
+        .contains("Requirement not met"));
+    assert_eq!(second["state"]["balances"]["actor.resource.insight"], 0);
+    assert_eq!(second["state"]["balances"]["actor.resource.recalled"], 1);
+    assert_eq!(second["state"]["balances"]["actor.resource.sigil"], 1);
+
+    let mut unread = body.clone();
+    for row in unread["resources"].as_array_mut().unwrap() {
+        if row["id"] == "sigil" {
+            row["initial"] = json!(0);
+        }
+    }
+    let unread_rules = serde_json::from_value(draft(unread)).unwrap();
+    let unread_case = json!({"seed": 1, "commands": [
+        {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.recall_mark"}
+    ]});
+    let unread_out = rehearse(&unread_rules, serde_json::from_value(unread_case).unwrap()).unwrap();
+    let refused = &unread_out["receipts"][0];
+    assert_eq!(refused["accepted"], false);
+    assert!(
+        refused["reason"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Requirement not met"),
+        "{refused}"
+    );
+    assert_eq!(refused["state"]["balances"]["actor.resource.insight"], 1);
+    assert_eq!(refused["state"]["balances"]["actor.resource.sigil"], 0);
+    assert_eq!(refused["state"]["balances"]["actor.resource.recalled"], 0);
+    assert!(!refused["state"]["facts"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("actor.fact.dock-barrel")));
+
+    let mut missing = body.clone();
+    missing["facts"] = json!([]);
+    let err = import_checks(&profile(missing)).unwrap_err();
+    assert!(err.contains("missing fact dock-barrel"), "{err}");
+
+    let mut narrative = body.clone();
+    narrative["procedures"][0]["steps"] = json!([
+        {"op": "emit", "event": "marked", "for": "table", "payload": {}}
+    ]);
+    let err = import_checks(&profile(narrative)).unwrap_err();
+    assert!(err.contains("unsupported effect"), "{err}");
+
+    let mut branched = check(json!([
+        {"op": "branch", "when": {"ref": "success"}, "then": [
+            {"op": "emit", "event": "learn", "for": "scenario", "payload": {"fact": "dock-barrel"}}
+        ], "else": []}
+    ]));
+    branched["facts"] = json!(["dock-barrel"]);
+    let err = import_checks(&profile(branched)).unwrap_err();
+    assert!(err.contains("unsupported effect"), "{err}");
+    assert!(!err.contains("missing fact"), "{err}");
+}
+
+#[test]
+fn a_placed_card_moves_from_the_pack_to_the_hand() {
+    let body = json!({
+        "version": 1,
+        "revision": "m2-equip",
+        "zones": [
+            {"id": "pack", "initial": ["lantern"]},
+            {"id": "hand", "initial": []}
+        ],
+        "resources": [
+            {"id": "delay", "label": "Delay", "min": 0, "max": 1, "initial": 0, "owner": "personal"}
+        ],
+        "procedures": [{
+            "id": "equip",
+            "label": "Equip",
+            "player_action": true,
+            "actor": "self",
+            "inputs": [],
+            "outputs": [],
+            "available": {"calc": "eq", "of": [{"ref": "resource.delay"}, {"lit": 0}]},
+            "steps": [
+                {"op": "move", "card": "lantern", "from": "pack", "to": "hand"},
+                {"op": "adjust", "resource": "delay", "amount": {"lit": 1}}
+            ]
+        }]
+    });
+    let imported = draft(body.clone());
+    assert_eq!(
+        imported["rules"]["procedures"][0]["steps"][0]["effect"],
+        json!({"op": "move", "card": "lantern", "from": "actor.zone.pack", "to": "actor.zone.hand"})
+    );
+    assert_eq!(
+        imported["rules"]["procedures"][0]["steps"][1]["effect"]["op"],
+        "adjust"
+    );
+    let rules = serde_json::from_value(imported).unwrap();
+    let case = json!({"seed": 1, "commands": [
+        {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.equip"},
+        {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.equip"}
+    ]});
+    let out = rehearse(&rules, serde_json::from_value(case).unwrap()).unwrap();
+    let first = &out["receipts"][0];
+    assert_eq!(first["accepted"], true);
+    assert_eq!(
+        first["state"]["zones"]["actor.zone.hand"],
+        json!(["lantern"])
+    );
+    assert_eq!(first["state"]["zones"]["actor.zone.pack"], json!([]));
+    assert_eq!(first["state"]["balances"]["actor.resource.delay"], 1);
+    let second = &out["receipts"][1];
+    assert_eq!(second["accepted"], false);
+    assert!(second["reason"]
+        .as_str()
+        .unwrap_or("")
+        .contains("Requirement not met"));
+    assert_eq!(
+        second["state"]["zones"]["actor.zone.hand"],
+        json!(["lantern"])
+    );
+    assert_eq!(second["state"]["balances"]["actor.resource.delay"], 1);
+
+    let mut branched = body.clone();
+    branched["procedures"][0]["steps"] = json!([{
+        "op": "branch",
+        "when": {"lit": true, "type": "boolean"},
+        "then": [{"op": "move", "card": "lantern", "from": "pack", "to": "hand"}],
+        "else": []
+    }]);
+    let err = import_checks(&profile(branched)).unwrap_err();
+    assert!(err.contains("unsupported effect"), "{err}");
+}
+
+#[test]
+fn a_face_point_writes_brawn_on_a_blank_face() {
+    let body = json!({
+        "version": 1,
+        "revision": "m2-change-face",
+        "dice": [{
+            "id": "iron",
+            "cap": 1,
+            "faces": [{}, {"Brawn": 1}, {}, {}]
+        }],
+        "resources": [
+            {"id": "face_points", "label": "Face points", "min": 0, "max": 9, "initial": 1, "owner": "personal"},
+            {"id": "brawn", "label": "Brawn", "min": 0, "max": 9, "initial": 1, "owner": "personal"}
+        ],
+        "procedures": [{
+            "id": "change_face",
+            "label": "Change a face",
+            "player_action": true,
+            "actor": "self",
+            "inputs": [],
+            "outputs": [],
+            "cost": [{"resource": "face_points", "amount": 1}],
+            "available": {"calc": "gte", "of": [{"ref": "resource.face_points"}, {"lit": 1}]},
+            "steps": [
+                {"op": "face", "resource": "brawn", "die": "iron", "index": 0, "attribute": "Brawn"}
+            ]
+        }, {
+            "id": "raise_full",
+            "label": "Raise a full face",
+            "player_action": true,
+            "actor": "self",
+            "inputs": [],
+            "outputs": [],
+            "cost": [{"resource": "face_points", "amount": 1}],
+            "available": {"calc": "gte", "of": [{"ref": "resource.face_points"}, {"lit": 1}]},
+            "steps": [
+                {"op": "face", "resource": "brawn", "die": "iron", "index": 1, "attribute": "Brawn"}
+            ]
+        }]
+    });
+    let imported = draft(body.clone());
+    assert_eq!(
+        imported["rules"]["procedures"][0]["steps"][0]["effect"],
+        json!({
+            "op": "face",
+            "die": "actor.die.iron",
+            "index": 0,
+            "attribute": "Brawn",
+            "cap": 1,
+            "account": "actor.resource.brawn"
+        })
+    );
+    let rules = serde_json::from_value(imported).unwrap();
+    let changed = rehearse(
+        &rules,
+        serde_json::from_value(json!({"seed": 1, "commands": [
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.change_face"},
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.change_face"}
+        ]}))
+        .unwrap(),
+    )
+    .unwrap();
+    let first = &changed["receipts"][0];
+    assert_eq!(first["accepted"], true);
+    assert_eq!(first["state"]["balances"]["actor.resource.face_points"], 0);
+    assert_eq!(first["state"]["balances"]["actor.resource.brawn"], 2);
+    assert_eq!(
+        first["state"]["faces"]["actor.die.iron"][0],
+        json!({"Brawn": 1})
+    );
+    let second = &changed["receipts"][1];
+    assert_eq!(second["accepted"], false);
+    assert!(second["reason"]
+        .as_str()
+        .unwrap_or("")
+        .contains("Requirement not met"));
+    assert_eq!(second["state"]["balances"]["actor.resource.face_points"], 0);
+    assert_eq!(second["state"]["balances"]["actor.resource.brawn"], 2);
+
+    let full = rehearse(
+        &rules,
+        serde_json::from_value(json!({"seed": 1, "commands": [
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.raise_full"}
+        ]}))
+        .unwrap(),
+    )
+    .unwrap();
+    let refused = &full["receipts"][0];
+    assert_eq!(refused["accepted"], false);
+    assert!(refused["reason"]
+        .as_str()
+        .unwrap_or("")
+        .contains("a face may hold at most 1 points"));
+    assert_eq!(
+        refused["state"]["balances"]["actor.resource.face_points"],
+        1
+    );
+    assert_eq!(refused["state"]["balances"]["actor.resource.brawn"], 1);
+    assert!(refused["state"].get("faces").is_none());
+
+    let mut branched = body.clone();
+    branched["procedures"][0]["steps"] = json!([{
+        "op": "branch",
+        "when": {"lit": true, "type": "boolean"},
+        "then": [{"op": "face", "resource": "brawn", "die": "iron", "index": 0, "attribute": "Brawn"}],
+        "else": []
+    }]);
+    let err = import_checks(&profile(branched)).unwrap_err();
+    assert!(err.contains("unsupported effect"), "{err}");
+}
+
+#[test]
+fn a_roll_replaces_the_pool_and_a_blank_face_adds_nothing() {
+    let body = json!({
+        "version": 1,
+        "revision": "m2-open-pool",
+        "dice": [{
+            "id": "iron",
+            "cap": 1,
+            "faces": [{"Brawn": 1}, {}, {"Finesse": 1}, {"Insight": 1}]
+        }],
+        "procedures": [{
+            "id": "open_pool",
+            "label": "Open the pool",
+            "player_action": true,
+            "actor": "self",
+            "inputs": [],
+            "outputs": [],
+            "steps": [{"op": "pool"}]
+        }]
+    });
+    let imported = draft(body.clone());
+    assert_eq!(
+        imported["rules"]["procedures"][0]["steps"][0]["effect"],
+        json!({"op": "pool"})
+    );
+    let rules = serde_json::from_value(imported).unwrap();
+    let opened = rehearse(
+        &rules,
+        serde_json::from_value(json!({"seed": 1, "commands": [
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.open_pool", "positions": [1]},
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.open_pool", "positions": [2]}
+        ]}))
+        .unwrap(),
+    )
+    .unwrap();
+    let first = &opened["receipts"][0];
+    assert_eq!(first["accepted"], true);
+    assert_eq!(first["state"]["pools"]["actor"], json!({"Brawn": 1}));
+    let second = &opened["receipts"][1];
+    assert_eq!(second["accepted"], true);
+    assert_eq!(second["state"]["pools"]["actor"], json!({}));
+
+    let mut branched = body.clone();
+    branched["procedures"][0]["steps"] = json!([{
+        "op": "branch",
+        "when": {"lit": true, "type": "boolean"},
+        "then": [{"op": "pool"}],
+        "else": []
+    }]);
+    let err = import_checks(&profile(branched)).unwrap_err();
+    assert!(err.contains("unsupported effect"), "{err}");
+}
+
+fn ability_check(modifier: i64) -> Value {
+    json!({
+        "version": 1,
+        "revision": "m2-ember-check",
+        "resources": [
+            {"id": "modifier", "label": "Modifier", "min": -5, "max": 20, "initial": modifier, "owner": "personal"},
+            {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+            {"id": "hp", "label": "Hit points", "min": 0, "max": 99, "initial": 10, "owner": "personal"}
+        ],
+        "values": [{"id": "target", "label": "Difficulty", "type": "number", "initial": 12}],
+        "procedures": [{
+            "id": "check",
+            "label": "Ability check",
+            "player_action": true,
+            "actor": "self",
+            "inputs": [],
+            "outputs": [
+                {"name": "total", "type": "number"},
+                {"name": "success", "type": "boolean"},
+                {"name": "mark", "type": "number"}
+            ],
+            "steps": [
+                {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 20, "mode": "sum"},
+                {"op": "set", "name": "total", "type": "number", "value": {
+                    "calc": "add", "of": [
+                        {"read": "die", "reading": "sum"},
+                        {"ref": "resource.modifier"}
+                    ]
+                }},
+                {"op": "compare", "as": "margin", "left": {"ref": "total"}, "right": {"ref": "value.target"}},
+                {"op": "set", "name": "success", "type": "boolean", "value": {
+                    "calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]
+                }},
+                {"op": "branch", "when": {"ref": "success"}, "then": [
+                    {"op": "adjust", "resource": "mark", "amount": {"lit": 1}}
+                ]},
+                {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+                {"op": "commit"}
+            ]
+        }]
+    })
+}
+
+fn play_check(modifier: i64, position: usize) -> Value {
+    let imported = draft(ability_check(modifier));
+    let steps = &imported["rules"]["procedures"][0]["steps"];
+    assert_eq!(steps[0]["op"], "sum");
+    assert_eq!(steps[1]["op"], "add");
+    assert_eq!(steps[1]["right"]["read"], "actor.resource.modifier");
+    assert_eq!(steps[2]["op"], "margin");
+    assert_eq!(steps[2]["right"]["read"], "settings.value.target");
+    assert_eq!(steps[3]["op"], "pass");
+    assert_eq!(steps[4]["op"], "when");
+    assert_eq!(
+        steps[4]["pass"],
+        json!([{"op": "adjust", "account": "actor.resource.mark", "delta": {"literal": 1}}])
+    );
+    assert_eq!(steps[4]["fail"], json!([]));
+    assert_eq!(steps[5]["op"], "remember");
+    let rules = serde_json::from_value(imported).unwrap();
+    let case = json!({
+        "seed": 1,
+        "commands": [{
+            "kind": "play",
+            "seat": "actor.seat.player",
+            "action": "actor.action.check",
+            "positions": [position]
+        }]
+    });
+    rehearse(&rules, serde_json::from_value(case).unwrap()).unwrap()["receipts"][0].clone()
+}
+
+fn osr_save() -> Value {
+    json!({
+        "version": 1,
+        "revision": "m2-osr-save",
+        "resources": [
+            {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+            {"id": "hp", "label": "Hit points", "min": 0, "max": 99, "initial": 10, "owner": "personal"}
+        ],
+        "values": [{"id": "target", "label": "Save", "type": "number", "initial": 12}],
+        "procedures": [{
+            "id": "save",
+            "label": "Save throw",
+            "player_action": true,
+            "actor": "self",
+            "inputs": [],
+            "outputs": [
+                {"name": "total", "type": "number"},
+                {"name": "success", "type": "boolean"},
+                {"name": "mark", "type": "number"}
+            ],
+            "steps": [
+                {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 20, "mode": "sum"},
+                {"op": "set", "name": "total", "type": "number", "value": {
+                    "read": "die", "reading": "sum"
+                }},
+                {"op": "compare", "as": "margin", "left": {"ref": "total"}, "right": {"ref": "value.target"}},
+                {"op": "set", "name": "success", "type": "boolean", "value": {
+                    "calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]
+                }},
+                {"op": "branch", "when": {"ref": "success"}, "then": [
+                    {"op": "adjust", "resource": "mark", "amount": {"lit": 1}}
+                ]},
+                {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+                {"op": "commit"}
+            ]
+        }]
+    })
+}
+
+fn play_save(position: usize) -> Value {
+    let imported = draft(osr_save());
+    let steps = &imported["rules"]["procedures"][0]["steps"];
+    assert_eq!(steps[0]["op"], "sum");
+    assert_eq!(steps[1]["op"], "add");
+    assert_eq!(steps[1]["right"], json!({"literal": 0}));
+    assert_eq!(steps[2]["op"], "margin");
+    assert_eq!(steps[2]["right"]["read"], "settings.value.target");
+    assert_eq!(steps[3]["op"], "pass");
+    assert_eq!(steps[4]["op"], "when");
+    assert_eq!(
+        steps[4]["pass"],
+        json!([{"op": "adjust", "account": "actor.resource.mark", "delta": {"literal": 1}}])
+    );
+    assert_eq!(steps[4]["fail"], json!([]));
+    let rules = serde_json::from_value(imported).unwrap();
+    let case = json!({
+        "seed": 1,
+        "commands": [{
+            "kind": "play",
+            "seat": "actor.seat.player",
+            "action": "actor.action.save",
+            "positions": [position]
+        }]
+    });
+    rehearse(&rules, serde_json::from_value(case).unwrap()).unwrap()["receipts"][0].clone()
+}
+
+#[test]
+fn a_natural_save_ties_and_one_under_leaves_the_mark() {
+    // Face 11 is one under 12. The mark and the hit points stay.
+    let missed = play_save(11);
+    assert_eq!(missed["accepted"], true, "{missed}");
+    assert_eq!(missed["captures"]["die"]["faces"], json!([11]));
+    assert_eq!(
+        missed["captures"]["total"],
+        json!({"die": 11, "bonus": 0, "total": 11})
+    );
+    assert_eq!(missed["captures"]["margin"]["margin"], json!(-1));
+    assert_eq!(missed["outputs"]["success"], false);
+    assert_eq!(missed["state"]["balances"]["actor.resource.mark"], 0);
+    assert_eq!(missed["state"]["balances"]["actor.resource.hp"], 10);
+
+    // Face 12 meets the target. A higher face also marks the pass.
+    let tied = play_save(12);
+    assert_eq!(tied["accepted"], true, "{tied}");
+    assert_eq!(tied["captures"]["total"]["total"], json!(12));
+    assert_eq!(tied["captures"]["margin"]["margin"], json!(0));
+    assert_eq!(tied["outputs"]["success"], true);
+    assert_eq!(tied["state"]["balances"]["actor.resource.mark"], 1);
+    assert_eq!(tied["state"]["balances"]["actor.resource.hp"], 10);
+
+    let hit = play_save(13);
+    assert_eq!(hit["accepted"], true, "{hit}");
+    assert_eq!(hit["captures"]["total"]["total"], json!(13));
+    assert_eq!(hit["outputs"]["success"], true);
+    assert_eq!(hit["state"]["balances"]["actor.resource.mark"], 1);
+    assert_eq!(hit["state"]["balances"]["actor.resource.hp"], 10);
+    assert_ne!(missed["outputs"]["success"], tied["outputs"]["success"]);
+}
+
+#[test]
+fn a_check_adds_the_modifier_and_one_under_leaves_the_mark() {
+    // Face 11 plus nothing is one under 12. The mark and the hit points stay.
+    let missed = play_check(0, 11);
+    assert_eq!(missed["accepted"], true, "{missed}");
+    assert_eq!(missed["captures"]["die"]["faces"], json!([11]));
+    assert_eq!(
+        missed["captures"]["total"],
+        json!({"die": 11, "bonus": 0, "total": 11})
+    );
+    assert_eq!(missed["captures"]["margin"]["margin"], json!(-1));
+    assert_eq!(missed["outputs"]["success"], false);
+    assert_eq!(missed["state"]["balances"]["actor.resource.mark"], 0);
+    assert_eq!(missed["state"]["balances"]["actor.resource.modifier"], 0);
+    assert_eq!(missed["state"]["balances"]["actor.resource.hp"], 10);
+
+    // The same face plus one is a tie, and plus two is over. Both mark the pass.
+    let tied = play_check(1, 11);
+    assert_eq!(tied["accepted"], true, "{tied}");
+    assert_eq!(tied["captures"]["total"]["total"], json!(12));
+    assert_eq!(tied["captures"]["margin"]["margin"], json!(0));
+    assert_eq!(tied["outputs"]["success"], true);
+    assert_eq!(tied["state"]["balances"]["actor.resource.mark"], 1);
+    assert_eq!(tied["state"]["balances"]["actor.resource.modifier"], 1);
+    assert_eq!(tied["state"]["balances"]["actor.resource.hp"], 10);
+
+    let hit = play_check(2, 11);
+    assert_eq!(hit["accepted"], true, "{hit}");
+    assert_eq!(hit["captures"]["total"]["total"], json!(13));
+    assert_eq!(hit["outputs"]["success"], true);
+    assert_eq!(hit["state"]["balances"]["actor.resource.mark"], 1);
+    assert_eq!(hit["state"]["balances"]["actor.resource.hp"], 10);
+    assert_ne!(missed["outputs"]["success"], tied["outputs"]["success"]);
+}
+
+#[test]
+fn a_reaction_meets_the_standing_face_and_a_short_pool_spends_nothing() {
+    let body = json!({
+        "version": 1,
+        "revision": "m2-react",
+        "dice": [{
+            "id": "iron",
+            "cap": 1,
+            "faces": [{}, {}, {}, {}]
+        }],
+        "pools": {"Brawn": 1},
+        "blows": [{"id": "incoming", "face": 1, "ac": 1, "to_hit": 0}],
+        "procedures": [
+            {
+                "id": "react",
+                "label": "React",
+                "player_action": true,
+                "actor": "self",
+                "inputs": [],
+                "outputs": [],
+                "steps": [{"op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2}]
+            },
+            {
+                "id": "react_short",
+                "label": "React short",
+                "player_action": true,
+                "actor": "self",
+                "inputs": [],
+                "outputs": [],
+                "steps": [{"op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 2, "defence": 2}]
+            },
+            {
+                "id": "react_idle",
+                "label": "React with nothing incoming",
+                "player_action": true,
+                "actor": "self",
+                "inputs": [],
+                "outputs": [],
+                "steps": [{"op": "react", "blow": "quiet", "attribute": "Brawn", "cost": 1, "defence": 2}]
+            }
+        ]
+    });
+    let imported = draft(body.clone());
+    assert_eq!(
+        imported["rules"]["procedures"][0]["steps"][0]["effect"],
+        json!({"op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2})
+    );
+    let rules = serde_json::from_value(imported).unwrap();
+    let opened = rehearse(
+        &rules,
+        serde_json::from_value(json!({
+            "seed": 1,
+            "pools": {"actor": {"Brawn": 1}},
+            "blows": {"actor": {"incoming": {
+                "face": 1, "ac": 1, "to_hit": 0, "defence": 0, "would_hit": true
+            }}},
+            "commands": [
+                {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.react_short"},
+                {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.react_idle"},
+                {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.react", "positions": [1]}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let short = &opened["receipts"][0];
+    assert_eq!(short["accepted"], false);
+    assert!(short["reason"]
+        .as_str()
+        .unwrap_or("")
+        .contains("don't cover"));
+    assert_eq!(short["state"]["pools"]["actor"]["Brawn"], 1);
+    assert_eq!(short["state"]["blows"]["actor"]["incoming"]["face"], 1);
+    assert_eq!(
+        short["state"]["blows"]["actor"]["incoming"]["would_hit"],
+        true
+    );
+    let idle = &opened["receipts"][1];
+    assert_eq!(idle["accepted"], false);
+    assert!(idle["reason"]
+        .as_str()
+        .unwrap_or("")
+        .contains("no incoming attack"));
+    assert_eq!(idle["state"]["pools"]["actor"]["Brawn"], 1);
+    assert_eq!(idle["state"]["blows"]["actor"]["incoming"]["face"], 1);
+    assert_eq!(
+        idle["state"]["blows"]["actor"]["incoming"]["would_hit"],
+        true
+    );
+    let met = &opened["receipts"][2];
+    assert_eq!(met["accepted"], true);
+    assert!(met["state"]["pools"]["actor"].get("Brawn").is_none());
+    assert_eq!(met["state"]["blows"]["actor"]["incoming"]["face"], 1);
+    assert_eq!(met["state"]["blows"]["actor"]["incoming"]["defence"], 2);
+    assert_eq!(
+        met["state"]["blows"]["actor"]["incoming"]["would_hit"],
+        false
+    );
+
+    let mut branched = body.clone();
+    branched["procedures"][0]["steps"] = json!([{
+        "op": "branch",
+        "when": {"lit": true, "type": "boolean"},
+        "then": [{"op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2}],
+        "else": []
+    }]);
+    let err = import_checks(&profile(branched)).unwrap_err();
+    assert!(err.contains("unsupported effect"), "{err}");
+}
+
+#[test]
+fn a_strike_spends_one_point_and_a_natural_twenty_is_not_doubled() {
+    let body = json!({
+        "version": 1,
+        "revision": "m2-strike",
+        "pool": {"Brawn": 1},
+        "procedures": [{
+            "id": "strike",
+            "label": "Strike",
+            "player_action": true,
+            "actor": "self",
+            "inputs": [],
+            "outputs": [],
+            "steps": [{"op": "strike", "attribute": "Brawn", "damage": 1, "ac": 10}]
+        }]
+    });
+    let imported = draft(body.clone());
+    assert_eq!(
+        imported["rules"]["procedures"][0]["steps"][0]["effect"],
+        json!({"op": "strike", "attribute": "Brawn", "damage": 1, "ac": 10})
+    );
+    let rules = serde_json::from_value(imported).unwrap();
+    let missed = rehearse(
+        &rules,
+        serde_json::from_value(json!({"seed": 7, "pools": {"actor": {"Brawn": 1}}, "commands": [
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.strike", "positions": [1], "target": "bo"},
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.strike", "target": "bo"}
+        ]}))
+        .unwrap(),
+    )
+    .unwrap();
+    let fumble = &missed["receipts"][0];
+    assert_eq!(fumble["accepted"], true);
+    assert_eq!(fumble["state"]["pools"]["actor"], json!({}));
+    assert!(fumble["state"].get("wounds").is_none());
+    let bare = &missed["receipts"][1];
+    assert_eq!(bare["accepted"], false);
+    assert!(
+        bare["reason"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Your dice this round don't cover the Brawn x1 that needs"),
+        "{}",
+        bare["reason"]
+    );
+    assert_eq!(bare["state"]["pools"]["actor"], json!({}));
+    assert!(bare["state"].get("wounds").is_none());
+
+    let struck = rehearse(
+        &rules,
+        serde_json::from_value(json!({"seed": 7, "pools": {"actor": {"Brawn": 1}}, "commands": [
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.strike", "positions": [20], "target": "bo"}
+        ]}))
+        .unwrap(),
+    )
+    .unwrap();
+    let hit = &struck["receipts"][0];
+    assert_eq!(hit["accepted"], true);
+    assert_eq!(hit["state"]["wounds"]["bo"], 1);
+    assert_eq!(hit["state"]["pools"]["actor"], json!({}));
+
+    let refused = rehearse(
+        &rules,
+        serde_json::from_value(json!({"seed": 7, "pools": {"actor": {"Brawn": 1}}, "commands": [
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.strike", "target": "actor"},
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.strike"}
+        ]}))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(refused["receipts"][0]["accepted"], false);
+    assert!(refused["receipts"][0]["reason"]
+        .as_str()
+        .unwrap_or("")
+        .contains("Choose another actor"));
+    assert_eq!(
+        refused["receipts"][0]["state"]["pools"]["actor"]["Brawn"],
+        1
+    );
+    assert_eq!(refused["receipts"][1]["accepted"], false);
+    assert!(refused["receipts"][1]["reason"]
+        .as_str()
+        .unwrap_or("")
+        .contains("no target"));
+    assert_eq!(
+        refused["receipts"][1]["state"]["pools"]["actor"]["Brawn"],
+        1
+    );
+
+    let mut branched = body.clone();
+    branched["procedures"][0]["steps"] = json!([{
+        "op": "branch",
+        "when": {"lit": true, "type": "boolean"},
+        "then": [{"op": "strike", "attribute": "Brawn", "damage": 1, "ac": 10}],
+        "else": []
+    }]);
+    let err = import_checks(&profile(branched)).unwrap_err();
+    assert!(err.contains("unsupported effect"), "{err}");
+}
+
+#[test]
+fn only_an_explicit_sheet_binding_changes_the_initial_balance_and_digest() {
+    let mut body = check(json!([]));
+    body["resources"] =
+        json!([{"id":"spot","label":"Tide","owner":"personal","min":0,"max":10,"initial":4}]);
+    let plain = serde_json::from_value(draft(body.clone())).unwrap();
+    body["resources"][0]["sheet"] = json!({"skill":"Tide"});
+    let bound = serde_json::from_value(draft(body)).unwrap();
+    assert_ne!(compile(&plain).digest, compile(&bound).digest);
+    let run = |rules, value| {
+        rehearse(
+            rules,
+            serde_json::from_value(json!({
+                "seed":7, "commands":[{"kind":"play","seat":"actor.seat.player","action":"actor.action.check-1","positions":[16]}],
+                "sheet_values":{"actor":{"skill":{"Tide":value}},"other":{"skill":{"Tide":9}}}
+            }))
+            .unwrap(),
+        )
+    };
+    assert_eq!(
+        run(&plain, 7).unwrap()["receipts"][0]["state"]["balances"]["actor.resource.spot"],
+        4
+    );
+    assert_eq!(
+        run(&bound, 0).unwrap()["receipts"][0]["state"]["balances"]["actor.resource.spot"],
+        0
+    );
+    assert_eq!(
+        run(&bound, 7).unwrap()["receipts"][0]["state"]["balances"]["actor.resource.spot"],
+        7
+    );
+    assert!(run(&bound, 11).unwrap_err().contains("outside bounds"));
+}
+
+#[test]
+fn paid_roll_uses_only_the_declared_exceptions_and_actor_pool() {
+    let mut body = json!({
+        "version":1, "revision":"shoals",
+        "procedures":[{"id":"wave","label":"Wave","player_action":true,
+            "actor":"self","inputs":[],"outputs":[],
+            "steps":[{"op":"strike","attribute":"Tide","damage":3,"ac":1,"sides":6,"cost":2}]
+        }]
+    });
+    let run = |body: &Value, face: u64| {
+        let rules = serde_json::from_value(draft(body.clone())).unwrap();
+        let case = serde_json::from_value(json!({"seed":7,"pools":{"actor":{"Tide":3}},
+            "commands":[{"kind":"play","seat":"actor.seat.player","action":"actor.action.wave",
+            "positions":[face],"target":"bo"}]}))
+        .unwrap();
+        rehearse(&rules, case).unwrap()["receipts"][0].clone()
+    };
+    let first = run(&body, 1);
+    assert_eq!(first["state"]["wounds"]["bo"], 3);
+    assert_eq!(first["state"]["pools"]["actor"]["Tide"], 1);
+    let invalid = run(&body, 7);
+    assert_eq!(invalid["accepted"], false);
+    assert_eq!(invalid["state"]["pools"]["actor"]["Tide"], 3);
+    body["procedures"][0]["steps"][0]["ac"] = json!(7);
+    assert!(run(&body, 6)["state"].get("wounds").is_none());
+    body["procedures"][0]["steps"][0]["auto_hit"] = json!(2);
+    assert_eq!(run(&body, 2)["state"]["wounds"]["bo"], 3);
+    for (key, invalid) in [
+        ("cost", 0),
+        ("sides", 1001),
+        ("auto_hit", 7),
+        ("auto_miss", 2),
+    ] {
+        let mut broken = body.clone();
+        broken["procedures"][0]["steps"][0][key] = json!(invalid);
+        assert!(import_checks(&profile(broken))
+            .unwrap_err()
+            .contains("/steps/0"));
+    }
+}
+
+#[test]
+fn assigning_a_setting_overwrites_an_existing_balance_on_every_play() {
+    let body = json!({
+        "version":1, "revision":"shoals",
+        "resources":[{"id":"depth","min":0,"max":12,"initial":2,"owner":"personal",
+            "sheet":{"skill":"Pilot"}}],
+        "values":[{"id":"level","type":"number","initial":3}],
+        "procedures":[{"id":"sound","label":"Sound","player_action":true,
+            "actor":"self","inputs":[],"outputs":[],
+            "available":{"calc":"gte","of":[{"ref":"resource.depth"},{"lit":1}]},
+            "steps":[{"op":"adjust","resource":"depth","set":{"ref":"value.level"}}]
+        }]
+    });
+    let source = draft(body);
+    let rules = serde_json::from_value(source.clone()).unwrap();
+    let host = enedi_core::document::host_plan(&source);
+    assert_eq!(host["ok"], true, "{host}");
+    let plan = &host["plan"];
+    assert_eq!(plan["resources"][0]["owner"], "personal");
+    assert_eq!(plan["resources"][0]["sheet"], json!({"skill":"Pilot"}));
+    assert_eq!(
+        plan["procedures"][0]["available"],
+        json!({
+        "calc":"gte","of":[{"ref":"resource.actor.depth"},{"lit":1}]})
+    );
+    assert_eq!(
+        plan["procedures"][0]["steps"][0],
+        json!({
+        "op":"adjust","resource":"actor.depth","set":{"ref":"value.settings.level"}})
+    );
+    let play = json!({"kind":"play","seat":"actor.seat.player","action":"actor.action.sound"});
+    let run = |initial| {
+        let case = serde_json::from_value(json!({"seed":7,"commands":[play,play],
+          "sheet_values":{"actor":{"skill":{"Pilot":initial}}}}))
+        .unwrap();
+        rehearse(&rules, case).unwrap()
+    };
+    let played = run(2);
+    for receipt in played["receipts"].as_array().unwrap() {
+        assert_eq!(receipt["accepted"], true);
+        assert_eq!(receipt["state"]["balances"]["actor.resource.depth"], 3);
+    }
+    let refused = run(0);
+    assert_eq!(refused["receipts"][0]["accepted"], false);
+    assert_eq!(
+        refused["receipts"][0]["state"]["balances"]["actor.resource.depth"],
+        0
+    );
+    let mut unsupported = source.clone();
+    unsupported["rules"]["resources"][0]["sheet"]["source"] = json!("unknown");
+    let report = enedi_core::document::host_plan(&unsupported);
+    assert_eq!(report["ok"], false);
+    assert!(report["plan"].is_null());
+    assert!(report["diagnostics"][0]["path"]
+        .as_str()
+        .unwrap()
+        .ends_with("/sheet"));
+}

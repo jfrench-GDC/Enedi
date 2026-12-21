@@ -26,6 +26,7 @@ pub struct Report {
 }
 #[derive(Default)]
 struct Checks {
+    other_writes: BTreeSet<String>,
     report: Report,
     kinds: BTreeMap<String, &'static str>,
     numeric: BTreeSet<String>,
@@ -106,6 +107,11 @@ impl Checks {
             Guard::After { procedure } => {
                 self.link(src, &format!("{path}/procedure"), procedure, &["procedure"])
             }
+            Guard::All { of } => {
+                for (index, guard) in of.iter().enumerate() {
+                    self.guard(src, &format!("{path}/of/{index}"), guard);
+                }
+            }
         }
     }
     fn cost(&mut self, src: &str, path: &str, c: &Cost) {
@@ -122,6 +128,22 @@ impl Checks {
     }
     fn effect(&mut self, src: &str, path: &str, e: &Effect) {
         match e {
+            Effect::Assign { account, value } => {
+                self.link(src, &format!("{path}/account"), account, &["resource"]);
+                self.amount(src, &format!("{path}/value"), value);
+            }
+            Effect::AdjustOther { account, .. } => {
+                self.link(src, &format!("{path}/account"), account, &["resource"]);
+                if !self.other_writes.contains(account)
+                    || src.split('.').next() != account.split('.').next()
+                {
+                    self.error(
+                        &format!("{path}/account"),
+                        "OTHER_WRITE_DENIED",
+                        "Enable other-seat changes on a personal resource",
+                    );
+                }
+            }
             Effect::Adjust { account, delta } => {
                 self.link(
                     src,
@@ -136,6 +158,60 @@ impl Checks {
             }
             Effect::Apply { condition } => {
                 self.link(src, &format!("{path}/condition"), condition, &["condition"])
+            }
+            Effect::Grant { fact } => self.link(src, &format!("{path}/fact"), fact, &["fact"]),
+            Effect::Move { from, to, .. } => {
+                self.link(src, &format!("{path}/from"), from, &["zone"]);
+                self.link(src, &format!("{path}/to"), to, &["zone"]);
+            }
+            Effect::Face { die, account, .. } => {
+                self.link(src, &format!("{path}/die"), die, &["die"]);
+                self.link(src, &format!("{path}/account"), account, &["resource"]);
+            }
+            Effect::Pool => {}
+            Effect::React {
+                die,
+                cost,
+                defence,
+                attribute,
+                blow,
+            } => {
+                if let Some(die) = die {
+                    self.link(src, &format!("{path}/die"), die, &["die"]);
+                    if src.split('.').next() != die.split('.').next() {
+                        self.error(
+                            &format!("{path}/die"),
+                            "INVALID_REFERENCE",
+                            "Use a die owned by this actor",
+                        );
+                    }
+                }
+                if *cost == 0
+                    || *defence == 0
+                    || !crate::migration::atom(attribute)
+                    || !crate::migration::atom(blow)
+                {
+                    self.error(path, "INVALID_REACTION", "Select a pool attribute and incoming action with a positive cost and defence");
+                }
+            }
+            Effect::Strike {
+                attribute,
+                ac,
+                damage,
+                check,
+            } => {
+                if !crate::migration::atom(attribute) || *ac == 0 || *damage == 0 {
+                    self.error(
+                        path,
+                        "INVALID_STRIKE",
+                        "Select a pool attribute, positive difficulty and damage",
+                    );
+                }
+                if let Some(rule) = check {
+                    if let Err(reason) = rule.validate() {
+                        self.error(&format!("{path}/check"), "INVALID_ROLL", reason);
+                    }
+                }
             }
         }
     }
@@ -244,6 +320,33 @@ pub fn compile(doc: &Ruleset) -> Report {
     for (rows, kind) in [(&r.tracks, "track"), (&r.resources, "resource")] {
         for x in rows {
             let key = format!("{}.{kind}.{}", x.owner, x.id);
+            if let Some(allowed) = x.other_write {
+                if kind != "resource"
+                    || !r
+                        .owners
+                        .iter()
+                        .any(|o| o.id == x.owner && o.scope == Scope::Character)
+                {
+                    c.error(
+                        &format!("{}/other_write", c.report.index[&key]),
+                        "INVALID_BINDING",
+                        "Only a personal resource can allow other-seat changes",
+                    );
+                } else if allowed {
+                    c.other_writes.insert(key.clone());
+                }
+            }
+            if x.sheet.as_ref().is_some_and(|binding| {
+                kind != "resource"
+                    || binding.source.trim().is_empty()
+                    || binding.field.trim().is_empty()
+            }) {
+                c.error(
+                    &format!("{}/sheet", c.report.index[&key]),
+                    "INVALID_BINDING",
+                    "Select a numeric source and field on a resource",
+                );
+            }
             if !(x.min..=x.max).contains(&x.initial) {
                 c.error(
                     &format!("{}/initial", c.report.index[&key]),
@@ -385,6 +488,7 @@ pub fn compile(doc: &Ruleset) -> Report {
                 }
                 Step::Check {
                     die,
+                    again,
                     against,
                     capture,
                     output,
@@ -397,6 +501,29 @@ pub fn compile(doc: &Ruleset) -> Report {
                                 .any(|f| !matches!(f.value, FaceValue::Number(_)))
                     }) {
                         c.error(&format!("{p}/die"), "NON_NUMERIC_DIE", die);
+                    }
+                    if let Some(at) = again {
+                        if let Some(d) = r
+                            .dice
+                            .iter()
+                            .find(|d| format!("{}.die.{}", d.owner, d.id) == *die)
+                        {
+                            let stops = d
+                                .faces
+                                .iter()
+                                .any(|f| matches!(f.value, FaceValue::Number(n) if n < *at));
+                            let grows = d
+                                .faces
+                                .iter()
+                                .any(|f| matches!(f.value, FaceValue::Number(n) if n >= *at));
+                            if !stops || !grows || *at == 0 {
+                                c.error(
+                                    &format!("{p}/again"),
+                                    "INVALID_EXPANSION",
+                                    "Choose a reachable threshold with a stopping face",
+                                );
+                            }
+                        }
                     }
                     c.amount(key, &format!("{p}/against"), against);
                     for (field, name) in [("capture", capture), ("output", output)] {
@@ -442,7 +569,8 @@ pub fn compile(doc: &Ruleset) -> Report {
                     right,
                     capture,
                 } => {
-                    if !totals.contains(left.as_str()) {
+                    // A natural sum is the total. A sheet bonus writes a total first.
+                    if !totals.contains(left.as_str()) && !sums.contains(left.as_str()) {
                         c.error(&format!("{p}/left"), "MISSING_RESULT", left);
                     }
                     c.amount(key, &format!("{p}/right"), right);

@@ -45,3 +45,7 @@ Fix in T1.3.
 `book_plan.freshness`, added in `8312fe7`, marks an entry stale only when both the sentence and the procedure digest changed. The comment says to flag a changed procedure. T0.5.10 needs the generated section marked stale when the rule underneath it changes.
 
 `book_plan.compile` is still an input. The build order makes the Book a generated reading view. That is stage 0.5, not a page to revert.
+
+### M2.0 — Named examples and executable requirements
+
+The [neutrality amendment](tdd-v1.3-m2-neutrality.md) governs new work. Named examples describe acceptance scenarios. A game-specific outcome in a design example belongs in the example's authored graph. Every supported binding needs an editable source, a validated consumer and an observable consequence. Preserve the historical baseline and original acceptance IDs.

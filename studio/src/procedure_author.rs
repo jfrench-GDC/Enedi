@@ -87,8 +87,7 @@ fn sheet_rows(s: &Studio) -> Vec<Value> {
             if id.is_empty() {
                 continue;
             }
-            let initial = character_amount_in(s, &book.characters, &id)
-                .unwrap_or_else(|| row.get("initial").and_then(Value::as_i64).unwrap_or(0));
+            let initial = row.get("initial").and_then(Value::as_i64).unwrap_or(0);
             let label = row
                 .get("label")
                 .and_then(Value::as_str)
@@ -146,13 +145,13 @@ fn character_amount_in(s: &Studio, characters: &[Value], id: &str) -> Option<i64
             person.get("id").and_then(Value::as_str) == Some(prefer.as_str())
                 || person.get("name").and_then(Value::as_str) == Some(prefer.as_str())
         });
-        if let Some(amount) = chosen.and_then(|person| person.get(id).and_then(Value::as_i64)) {
-            return Some(amount);
-        }
+        // A missing value belongs to this actor. Never borrow another sheet.
+        return chosen.and_then(|person| person.get(id).and_then(Value::as_i64));
     }
-    characters
-        .iter()
-        .find_map(|person| person.get(id).and_then(Value::as_i64))
+    match characters {
+        [only] => only.get(id).and_then(Value::as_i64),
+        _ => None,
+    }
 }
 
 /// A sheet field or track becomes a resource the runner can read. Tracks can also advance.
@@ -162,9 +161,11 @@ fn ensure_sheet_row(s: &mut Studio, id: &str) {
     };
     let track = row["sheet"] == "tracks";
     let mut stored = row.clone();
-    if let Some(object) = stored.as_object_mut() {
-        object.remove("sheet");
-    }
+    stored["sheet"] = if track {
+        json!({"track":id})
+    } else {
+        json!({"field":id})
+    };
     let mut doc = document_map(s);
     ensure_row(&mut doc, "resources", stored);
     if track {
@@ -182,14 +183,43 @@ fn ensure_sheet_row(s: &mut Studio, id: &str) {
     save_document(s, doc);
 }
 
-/// Copy the sheet, its people, and Engine numbers into the document Try It runs.
+/// Project a chosen character into the transient Try It document only.
+pub(super) fn preview_sheet(s: &Studio, doc: &mut serde_json::Map<String, Value>) {
+    let Some(book) = s.open_book_doc() else {
+        return;
+    };
+    let sheet = sheet_rows(s);
+    if let Some(resources) = doc.get_mut("resources").and_then(Value::as_array_mut) {
+        for resource in resources {
+            let (kind, key) = if let Some(key) = resource["sheet"]["field"].as_str() {
+                ("fields", key)
+            } else if let Some(key) = resource["sheet"]["track"].as_str() {
+                ("tracks", key)
+            } else {
+                continue;
+            };
+            if let Some(source) = sheet
+                .iter()
+                .find(|source| source["sheet"] == kind && source["id"] == key)
+            {
+                resource["initial"] = character_amount_in(s, &book.characters, key)
+                    .map(Value::from)
+                    .unwrap_or_else(|| source["initial"].clone());
+            }
+        }
+    }
+}
+
+/// Materialise sheet declarations and Engine numbers without a player's private values.
 pub(crate) fn apply_sheet(s: &Studio, doc: &mut serde_json::Map<String, Value>) {
     for row in sheet_rows(s) {
         let track = row["sheet"] == "tracks";
         let mut stored = row.clone();
-        if let Some(object) = stored.as_object_mut() {
-            object.remove("sheet");
-        }
+        stored["sheet"] = if track {
+            json!({"track":row["id"]})
+        } else {
+            json!({"field":row["id"]})
+        };
         ensure_row(doc, "resources", stored);
         if track {
             ensure_row(
@@ -1180,7 +1210,7 @@ fn difficulty_sources(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
     let mut body = col()
         .w_full()
         .gap(6.0)
-        .child(shell::kicker(k, "Difficulty source"));
+        .child(shell::kicker(k, "Difficulty source").color(shell::muted()));
     let reference = step["against"]["ref"].as_str().unwrap_or("");
     let gm = reference.starts_with("gm_target_");
     if gm {
@@ -1344,7 +1374,7 @@ fn instrument_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
     let mut body = col()
         .w_full()
         .gap(6.0)
-        .child(shell::kicker(k, "Instrument"));
+        .child(shell::kicker(k, "Instrument").color(shell::muted()));
     let current = step["instrument"].as_str().unwrap_or("");
     body = body.child(press(
         k,
@@ -1432,7 +1462,7 @@ fn instrument_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
         .parse::<usize>()
         .unwrap_or(0)
         .min(faces.len().saturating_sub(1));
-    body = body.child(shell::kicker(k, "Faces"));
+    body = body.child(shell::kicker(k, "Faces").color(shell::muted()));
     for (index, face) in faces.iter().enumerate() {
         body = body.child(press(
             k,
@@ -1590,6 +1620,182 @@ fn instrument_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
     body
 }
 
+fn expansion_range(s: &Studio, step: &Value) -> Option<(i64, i64)> {
+    let (low, high) = if let Some(id) = step.get("instrument") {
+        let die = instrument_rows(s)
+            .into_iter()
+            .find(|die| die["id"] == *id)?;
+        let values = die["faces"]
+            .as_array()?
+            .iter()
+            .map(|f| f["value"]["number"].as_i64())
+            .collect::<Option<Vec<_>>>()?;
+        (*values.iter().min()?, *values.iter().max()?)
+    } else {
+        (1, step["sides"].as_i64()?)
+    };
+    (low < high && high != 0).then_some((low.saturating_add(1), high))
+}
+
+fn expansion_controls(s: &Studio, k: &Kit, at: usize, step: &Value, prefix: &str) -> El {
+    let mut panel = col().w_full().min_w(0.0).gap(6.0);
+    let active = step.get("again").is_some() || step["explode"] == true;
+    let bounds = expansion_range(s, step);
+    if !active && (bounds.is_none() || step["against"].is_null() || step["count"]["lit"] != 1) {
+        return panel;
+    }
+    let upper = bounds.map(|(_, high)| high);
+    panel = panel.child(press(
+        k,
+        if active {
+            "Remove extra rolls"
+        } else {
+            "Roll again on high faces"
+        },
+        format!("{prefix}-expand"),
+        active,
+        move |s| {
+            patch_step(s, at, |step| {
+                if let Some(map) = step.as_object_mut() {
+                    map.remove("explode");
+                    map.remove("again");
+                    if !active && let Some(high) = upper {
+                        map.insert("again".into(), json!(high));
+                    }
+                }
+            })
+        },
+    ));
+    if active {
+        if let Some((low, high)) = bounds {
+            let threshold = step["again"].as_i64().unwrap_or(high);
+            panel = panel.child(pickers::number(
+                k,
+                s,
+                &format!("{prefix}-again"),
+                "Roll again at or above",
+                threshold,
+                low..=high,
+                move |s, n| {
+                    patch_step(s, at, |step| {
+                        if let Some(map) = step.as_object_mut() {
+                            map.remove("explode");
+                        }
+                        step["again"] = json!(n);
+                    })
+                },
+            ));
+            if threshold == 0 || !(low..=high).contains(&threshold) {
+                panel = panel.child(shell::prose(
+                    k,
+                    &format!("Choose a threshold from {low} to {high}, excluding zero."),
+                ));
+            }
+        } else {
+            panel = panel.child(shell::prose(
+                k,
+                "Choose a die with two different numeric faces or remove extra rolls.",
+            ));
+        }
+    }
+    panel
+}
+
+fn adjustment_target(
+    s: &Studio,
+    k: &Kit,
+    prefix: &str,
+    at: usize,
+    branch: Option<(&'static str, usize)>,
+    step: &Value,
+) -> El {
+    let mut body = col().w_full().min_w(0.0).gap(6.0);
+    if step["op"] != "adjust" || !step["amount"]["lit"].is_i64() {
+        return body;
+    }
+    let Some(id) = step["resource"].as_str() else {
+        return body;
+    };
+    let doc = document_map(s);
+    let personal = doc
+        .get("resources")
+        .and_then(Value::as_array)
+        .and_then(|rows| {
+            rows.iter()
+                .find(|r| pid(r) == id && r["owner"] == "personal")
+        });
+    let other = step["target"] == "other";
+    if personal.is_none() && !other {
+        return body;
+    }
+    let permitted = personal.is_some_and(|r| r["other_write"] == true);
+    body = body.child(shell::prose(k, "Whose resource changes?"));
+    for (name, target) in [("Acting character", false), ("Another character", true)] {
+        if target && !permitted && !other {
+            continue;
+        }
+        let key = if target { "other" } else { "self" };
+        body = body.child(press(
+            k,
+            name,
+            format!("{prefix}-{key}"),
+            target == other,
+            move |s| {
+                patch_step(s, at, |parent| {
+                    let child = match branch {
+                        Some((side, index)) => &mut parent[side][index],
+                        None => parent,
+                    };
+                    if target {
+                        child["target"] = json!("other");
+                    } else if let Some(row) = child.as_object_mut() {
+                        row.remove("target");
+                    }
+                })
+            },
+        ));
+    }
+    if other && !permitted {
+        body = body.child(shell::prose(
+            k,
+            "Blocked. Choose the acting character or allow changes to a personal resource.",
+        ));
+    }
+    if let Some(resource) = personal {
+        let id = id.to_owned();
+        let verb = if permitted { "Block" } else { "Allow" };
+        body = body
+            .child(shell::prose(
+                k,
+                &format!(
+                    "This permission applies to {} in every procedure.",
+                    label_of(resource)
+                ),
+            ))
+            .child(press(
+                k,
+                &format!("{verb} changes by other characters"),
+                format!("{prefix}-permit"),
+                false,
+                move |s| {
+                    patch_doc(s, |doc| {
+                        if let Some(row) = doc
+                            .get_mut("resources")
+                            .and_then(Value::as_array_mut)
+                            .and_then(|rows| {
+                                rows.iter_mut()
+                                    .find(|r| pid(r) == id && r["owner"] == "personal")
+                            })
+                        {
+                            row["other_write"] = json!(!permitted);
+                        }
+                    })
+                },
+            ));
+    }
+    body
+}
+
 pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
     let mut body = col().w_full().min_w(0.0).gap(8.0);
     if !s.book_editable() {
@@ -1651,7 +1857,9 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                     },
                 ));
             }
-            body = body.child(instrument_controls(s, k, at, step));
+            body = body
+                .child(expansion_controls(s, k, at, step, &prefix))
+                .child(instrument_controls(s, k, at, step));
             for (field, title) in [("count", "Dice"), ("against", "Difficulty")] {
                 if let Some(v) = step[field]["lit"].as_i64() {
                     body = body.child(pickers::number(
@@ -1672,7 +1880,7 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                 let draft = key.clone();
                 let width = focus(s, &key).parse::<i64>().unwrap_or(3).clamp(1, 9999);
                 body = body
-                    .child(shell::kicker(k, "Three outcomes"))
+                    .child(shell::kicker(k, "Three outcomes").color(shell::muted()))
                     .child(pickers::number(
                         k,
                         s,
@@ -1690,7 +1898,7 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                         move |s| route_margin(s, &capture, width),
                     ));
             }
-            body = body.child(shell::kicker(k, "Add a rating"));
+            body = body.child(shell::kicker(k, "Add a rating").color(shell::muted()));
             for item in definitions(s, "resources") {
                 let id = pid(&item);
                 let reference = format!("resource.{id}");
@@ -1768,6 +1976,7 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
             }
         }
         "adjust" | "advance" => {
+            body = body.child(adjustment_target(s, k, &prefix, at, None, step));
             if let Some(n) = step["amount"]["lit"].as_i64() {
                 body = body.child(pickers::number(
                     k,
@@ -1798,6 +2007,16 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                 body = body.child(shell::kicker(k, title));
                 for (i, child) in step[side].as_array().into_iter().flatten().enumerate() {
                     body = body.child(shell::prose(k, &step_sentence(child)));
+                    if child["op"] == "adjust" {
+                        body = body.child(adjustment_target(
+                            s,
+                            k,
+                            &format!("{prefix}-{side}-{i}"),
+                            at,
+                            Some((side, i)),
+                            child,
+                        ));
+                    }
                     if let Some(n) = child["amount"]["lit"].as_i64() {
                         body = body.child(pickers::number(
                             k,
@@ -2174,6 +2393,51 @@ mod tests {
             prepared["procedures"][0]["steps"][0]["against"]["ref"],
             "value.difficulty"
         );
+    }
+
+    #[test]
+    fn preview_seeds_only_selected_bindings_and_never_another_character() {
+        let mut studio = Studio::sample();
+        studio.show_my_rules();
+        studio.draft_family = "blank".into();
+        studio.draft_name = rune::TextEdit::new("Shoals");
+        studio.write_ruleset();
+        let book = studio
+            .books
+            .iter_mut()
+            .find(|b| Some(&b.id) == studio.book.as_ref())
+            .unwrap();
+        book.character = json!({"fields":[{"id":"insight","initial":3},{"id":"depth","initial":2}],
+            "tracks":[{"id":"light","initial":4}]});
+        book.characters = vec![json!({"id":"ada","depth":6}), json!({"id":"bo","light":0})];
+        studio.set_draft("@try.actor", "bo");
+        studio.set_mechanic(
+            "procedures",
+            json!({"version":1,"revision":"1","procedures":[],"resources":[
+                {"id":"insight","initial":1},{"id":"light","initial":1},
+                {"id":"reach","initial":1,"sheet":{"field":"depth"}},
+                {"id":"fuel","initial":1,"sheet":{"track":"light"}}
+            ]}),
+        );
+        let doc = prepared_document(&studio);
+        let rows = &doc["resources"];
+        assert_eq!(rows[0]["initial"], 1);
+        assert_eq!(rows[1]["initial"], 1);
+        assert_eq!(rows[2]["initial"], 2);
+        assert_eq!(rows[3]["initial"], 0);
+        studio.set_draft("@try.actor", "ada");
+        assert_eq!(prepared_document(&studio)["resources"][2]["initial"], 6);
+        let mut saved = document_map(&studio);
+        apply_sheet(&studio, &mut saved);
+        assert_eq!(saved["resources"][2]["initial"], 1);
+        let depth = saved["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == "depth")
+            .unwrap();
+        assert_eq!(depth["initial"], 2);
+        assert_eq!(depth["sheet"]["field"], "depth");
     }
 
     #[test]

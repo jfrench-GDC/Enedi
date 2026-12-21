@@ -829,16 +829,29 @@ class Scenario:
         from . import kernels
         from .state import Campaign, Entity, Edge, Fact, KERNEL_ACTOR_KINDS, pin_declarative_runtime
 
+        check_pin = None
         if pinned_runtime is not None:
             if not isinstance(pinned_runtime, dict) or not pinned_runtime.get("kind"):
                 raise ValueError("Pinned runtime is missing")
             # Replay already holds the executable rules. Do not consult the live profile.
             runtime = pinned_runtime
+            if runtime["kind"] == "legacy" and _resolve_runtime(self.ruleset)["kind"] not in ("builtin", "authored"):
+                raise ValueError("Pinned runtime is missing")
             snapshot = deepcopy(runtime) if runtime.get("kind") == "declarative" else None
+            if runtime["kind"] == "checks":
+                check_pin = deepcopy(runtime)
         else:
             runtime = _resolve_runtime(self.ruleset)
-            snapshot = (pin_declarative_runtime(runtime["spec"], runtime.get("revision"))
-                        if runtime["kind"] == "declarative" else None)
+            from .systems import check_snapshot
+            snapshot = None
+            if runtime["kind"] == "declarative":
+                pool_host = runtime["spec"]["host"] == kernels.HOST
+                snapshot = pin_declarative_runtime(
+                    runtime["spec"], runtime.get("revision"),
+                    executor="rust" if pool_host else None,
+                    check=None if pool_host else check_snapshot(self.ruleset))
+            elif runtime["kind"] in ("builtin", "authored"):
+                check_pin = check_snapshot(self.ruleset)
         protocol = kernels.quorum_protocol_for(self.ruleset, snapshot["spec"] if snapshot else None)
         if runtime.get("kind") == "procedures":
             if pinned_runtime is not None:
@@ -852,7 +865,7 @@ class Scenario:
             scenario_id=self.id,
             ruleset=self.ruleset,
             current_location=self.starting_location or None,
-            runtime=snapshot,
+            runtime=check_pin or snapshot,
         )
         if snapshot is not None:
             hard = [issue for issue in self.validate(campaign=c) if not issue.startswith("warning:")]

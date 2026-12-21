@@ -1,0 +1,38 @@
+{
+  "receipt": "check",
+  "defaults": {"dc_easy": 15, "dc_medium": 15, "dc_hard": 15, "attributes": ["Brawn", "Finesse", "Vision", "Insight"], "aliases": {"Resolve": "Insight"}},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["kind", ["lower", "$input.difficulty"]],
+      ["name", ["trim", "$input.ability"]],
+      ["title", ["title_first", "$name"]],
+      ["alias", ["get", "$rule.aliases", "$title"]],
+      ["attr", ["if", ["contains", "$rule.attributes", "$name"], "$name", ["if", ["contains", "$rule.attributes", "$title"], "$title", ["if", ["contains", "$rule.attributes", "$alias"], "$alias", "$title"]]]],
+      ["target", ["int", ["or_else", "$input.dc", ["if", ["in", "$kind", "easy"], "$rule.dc_easy", ["if", ["in", "$kind", "medium"], "$rule.dc_medium", ["if", ["in", "$kind", "hard"], "$rule.dc_hard", ["deny", "a check needs a difficulty"]]]]]]],
+      ["mod", ["int", ["if", ["in", ["get", ["field", "modifiers"], "$attr"], null, 0, ""], ["if", ["in", ["get", ["field", "modifiers"], "$input.ability"], null, 0, ""], ["if", ["in", ["get", ["field", "proficiency"], "$attr"], null, 0, ""], ["if", ["in", ["get", ["field", "proficiency"], "$input.ability"], null, 0, ""], ["or_else", ["rating", "$name"], 0], ["get", ["field", "proficiency"], "$input.ability"]], ["get", ["field", "proficiency"], "$attr"]], ["get", ["field", "modifiers"], "$input.ability"]], ["get", ["field", "modifiers"], "$attr"]]]]
+    ],
+    "draws": [
+      {"count": 1, "sides": 20}
+    ],
+    "resolve": [
+      ["face", ["at", "$faces", 0]],
+      ["total", ["add", "$face", "$mod"]],
+      ["margin", ["sub", "$total", "$target"]]
+    ],
+    "report": {
+      "success": ["gte", "$margin", 0],
+      "natural": "$face",
+      "total": "$total",
+      "modifier": "$mod",
+      "difficulty": "$target",
+      "margin": "$margin",
+      "dice": "$faces",
+      "level": ["if", ["gte", "$margin", 0], "success", "fail"],
+      "detail": {}
+    }
+  }
+}

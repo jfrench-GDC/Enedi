@@ -19,3 +19,7 @@ Preserve the original product requirement. You may improve the implementation. Y
 - Saved campaigns stay reproducible. Do not re-pin an old save.
 
 Detail: `README.md` (founding statement), `AGENTS.md`, `docs/ownership.md`, `.cursor/rules/01-definition-of-done.mdc`.
+
+## M2.0 — Mechanical neutrality
+
+Follow the [TDD amendment](../../docs/tdd-v1.3-m2-neutrality.md). Keep game names, attribute lists, costs and consequences in authored data. Never infer behaviour from a label, key, filename or family. Trace each binding from Studio through Rust validation, offers, execution and reload. Test renamed keys, unrelated reuse, changed parameters and denied access. Record legacy exceptions and their removal proof in the audit. Do not introduce a Python evaluator or mark catalogue examples as profile coverage.

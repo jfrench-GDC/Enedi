@@ -313,8 +313,13 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_command_path.py::TestCommandPath::test_compile_evaluate_execute_project_and_replay_stay_separate
-  status: open
-  notes: Reopened after the M1 sign-off. Replay follows the recorded sequence and compares the id, digest, command, status, events, effects, conditions, and receipt. The host stores that record. A digest alone is not replayable. This row stays open.
+  status: complete
+  notes: >-
+    Accepted against 1b5b811. The bound test calls compilation, evaluation,
+    execution, projection and replay separately. It replays Search, the timing
+    window and Brace from the opening session using the host's stored records.
+    A changed event diverges. The Rust campaign_command tests also cover
+    reordered keys, changed identities and missing refusals.
 - id: '26'
   title: Reduce Python gameplay integration to a thin host adapter
   acceptance:

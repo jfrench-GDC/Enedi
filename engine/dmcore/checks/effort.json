@@ -1,0 +1,41 @@
+{
+  "defaults": {"target_default": 12},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["kind", ["lower", "$input.difficulty"]],
+      ["stat", ["require", ["rating", "$input.ability"]]],
+      ["effort", ["in", "$kind", "effort", "effort-roll", "ultimate"]],
+      ["extra", ["eq", "$kind", "ultimate"]],
+      ["hard", ["eq", "$kind", "hard"]],
+      ["easy", ["eq", "$kind", "easy"]],
+      ["mod", ["if", "$effort", "$input.bonus", "$stat"]],
+      ["target", ["if", "$effort", "effort", ["add", ["int", ["or_else", "$input.dc", "$rule.target_default"]], ["if", "$hard", 3, ["if", "$easy", -3, 0]]]]]
+    ],
+    "draws": [
+      {"count": 1, "sides": ["if", "$effort", ["if", ["in", "$stat", 4, 6, 8, 10, 12], "$stat", 4], 20]},
+      {"count": ["if", "$extra", 1, 0], "sides": 12}
+    ],
+    "resolve": [
+      ["face", ["at", "$faces", 0]],
+      ["more", ["if", "$extra", ["at", "$faces", 1], 0]],
+      ["total", ["add", ["add", "$face", "$mod"], "$more"]],
+      ["margin", ["if", "$effort", "$total", ["sub", "$total", "$target"]]],
+      ["crit", ["gte", "$face", 20]]
+    ],
+    "report": {
+      "success": ["or", "$effort", ["or", "$crit", ["gte", "$margin", 0]]],
+      "natural": "$face",
+      "total": "$total",
+      "modifier": "$mod",
+      "difficulty": "$target",
+      "margin": "$margin",
+      "dice": "$faces",
+      "level": ["if", "$effort", ["if", "$extra", "ultimate", "effort"], ["if", "$crit", "critical", ["if", ["gte", "$margin", 0], "success", "fail"]]],
+      "detail": ["if", "$effort", {"effort": "$total", "ultimate": "$extra", "ultimate_die": "$more"}, {"target": "$target", "ultimate": "$crit", "easy": "$easy", "hard": "$hard"}]
+    }
+  }
+}

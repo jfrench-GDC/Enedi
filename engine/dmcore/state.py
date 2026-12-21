@@ -56,15 +56,25 @@ def _spec_digest(spec: dict) -> str:
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
 
-def pin_declarative_runtime(spec: dict | None, revision: str | None) -> dict:
+def pin_declarative_runtime(spec: dict | None, revision: str | None, *,
+                            executor=None, check=None) -> dict:
     """Capture a detached executable spec; its digest covers the spec, not the book."""
     from . import kernels
 
     if not isinstance(revision, str) or not revision:
         raise ValueError("An authored runtime must have a profile revision")
     spec = kernels.validate(spec)
-    return {"kind": "declarative", "spec": spec, "revision": revision,
-            "digest": _spec_digest(spec)}
+    pin = {"kind": "declarative", "spec": spec, "revision": revision}
+    if executor is not None:
+        if executor != "rust" or spec["host"] != kernels.HOST:
+            raise ValueError("Invalid kernel executor")
+        pin["executor"] = executor
+    if check is not None:
+        if spec["host"] != kernels.PROTOCOL_HOST:
+            raise ValueError("Invalid check host")
+        pin["check"] = check
+    pin["digest"] = _spec_digest(pin if executor is not None or check is not None else spec)
+    return pin
 
 
 # --------------------------------------------------------------------------- #
@@ -192,6 +202,12 @@ class Campaign:
         """Verify and detach the pinned spec without consulting an authored profile."""
         from .systems import PROFILES, profile_for
 
+        if isinstance(self.runtime, dict) and self.runtime.get("kind") == "checks":
+            spec = self.runtime.get("spec")
+            if (self.runtime.get("executor") != "rust" or not isinstance(spec, dict)
+                    or spec.get("ruleset") != self.ruleset or self.runtime.get("digest") != _spec_digest(spec)):
+                raise ValueError("Invalid pinned check program")
+            return None
         builtin = self.ruleset in PROFILES
         if not builtin and isinstance(self.runtime, dict) and self.runtime.get("kind") == "procedures":
             from .procedure_play import pin
@@ -211,7 +227,14 @@ class Campaign:
         runtime = self.runtime
         if builtin or authored or not isinstance(runtime, dict) or runtime.get("kind") != "declarative":
             raise ValueError(f"Invalid pinned runtime for {self.ruleset!r}")
-        pinned = pin_declarative_runtime(runtime.get("spec"), runtime.get("revision"))
+        check = runtime.get("check")
+        if check is not None and (not isinstance(check, dict) or check.get("kind") != "checks"
+                                  or check.get("executor") != "rust"
+                                  or check.get("spec", {}).get("ruleset") != self.ruleset
+                                  or check.get("digest") != _spec_digest(check.get("spec"))):
+            raise ValueError("Invalid pinned check program")
+        pinned = pin_declarative_runtime(runtime.get("spec"), runtime.get("revision"),
+                                         executor=runtime.get("executor"), check=check)
         if runtime.get("digest") != pinned["digest"]:
             raise ValueError(f"Pinned runtime digest does not match for {self.ruleset!r}")
         return pinned["spec"]

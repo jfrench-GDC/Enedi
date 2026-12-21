@@ -125,6 +125,7 @@ OWNED = (
     "/docs/acceptance/",
     "/tools/quality/",
     "/.github/workflows/quality.yml",
+    "/.github/actions/setup-acceptance/",
     "/.github/CODEOWNERS",
     "/justfile",
     "/.cursor/rules/13-acceptance-integrity.mdc",
@@ -588,6 +589,22 @@ def _register(evidence: dict[str, str]) -> tuple[dict, dict]:
         }
     }
     return requirements, locks
+
+
+class AcceptanceWorkflow(unittest.TestCase):
+    def test_both_register_readers_prepare_evidence_before_checking_it(self):
+        workflow = yaml.safe_load((REPO / ".github/workflows/quality.yml").read_text())
+        for job, command in (
+            ("standards", "verify-acceptance"),
+            ("enedi-check", "-- ci"),
+        ):
+            with self.subTest(job=job):
+                steps = workflow["jobs"][job]["steps"]
+                check = next(i for i, step in enumerate(steps) if command in step.get("run", ""))
+                self.assertIn(
+                    "./.github/actions/setup-acceptance",
+                    [step.get("uses") for step in steps[:check]],
+                )
 
 
 class CodeOwners(unittest.TestCase):

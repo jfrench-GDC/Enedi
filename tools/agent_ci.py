@@ -21,7 +21,7 @@ Default (no flags, or ``--all``), in order:
 4. ``cargo fmt --check``, ``cargo test --locked``, and
    ``cargo clippy --locked --all-targets --features python -- -D warnings``.
 5. ``cargo test`` for ``studio/Cargo.toml`` with working directory ``studio/``
-   and ``RUNE_PERF_WARN=0``.
+   and ``RUNE_PERF_WARN=0``. Studio uses the gate interpreter through ``DM_PYTHON``.
 6. From ``engine/``: ``python tools/record_procedure_tapes.py --check``, then
    the same command with ``--executor rust``.
 
@@ -63,6 +63,10 @@ RULES_PYTEST = (
     "engine/tests/test_nested_procedures.py",
     "engine/tests/test_one_compiler.py",
     "engine/tests/test_rust_authority.py",
+    "engine/tests/test_authoring_roundtrip.py",
+    "engine/tests/test_m2_neutrality.py",
+    *(p.relative_to(ROOT).as_posix() for p in sorted((ROOT / "engine/tests").glob("test_m2_*.py"))
+      if p.name != "test_m2_neutrality.py"),
 )
 
 _PYTEST_SUMMARY = re.compile(
@@ -212,7 +216,9 @@ def clippy_step() -> Step:
 
 
 def studio_step() -> Step:
-    updates = {"RUNE_PERF_WARN": "0"}
+    # Studio's Finder lookup can select an unrelated system installation.
+    # Exercise the wheel that this gate installed in the active interpreter.
+    updates = {"RUNE_PERF_WARN": "0", "DM_PYTHON": sys.executable}
     return Step(
         kind="cargo",
         argv=["cargo", "test"],

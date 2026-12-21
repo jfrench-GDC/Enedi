@@ -39,3 +39,7 @@ These are separate from the family kernels. Pack import (`pypdf`, PyMuPDF `fitz`
 | `enedi_core` (PyO3 module from `core/`, loaded in `core_bridge`) | `for_new_campaign`, `start`, `resume`, `tick` after a procedures pin | Procedure lifecycle only. A builtin, authored, or declarative campaign does not call it to resolve a check. `compile_authoring` is the authoring compiler. |
 | `sherpa_onnx` | `serve` `POST /api/transcribe` → `voice.ParakeetTranscriber.transcribe_bytes` → `voice._sherpa` | On-device speech to text. A missing import skips dictation. It does not grade dice. |
 | `mnestic` (`CozoDbPy`) | `StateStore.__init__` → `mnestic_store.open_mirror`; `StateStore._mirror` on each save | Graph mirror beside the SQLite campaign. SQLite remains the source of truth. A missing package is a no-op mirror. |
+
+## M2.0 review
+
+Use the [mechanics audit](mechanics-audit.md) alongside this caller inventory. A Rust function that selects a rule by family remains a migration dependency until the player route uses the authored graph. Keep its legacy replay path isolated and verify each replacement against the original pin.

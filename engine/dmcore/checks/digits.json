@@ -1,0 +1,43 @@
+{
+  "receipt": "percentile",
+  "defaults": {"hard_divisor": 2, "extreme_divisor": 5, "critical_roll": 1, "fumble_roll": 100, "fumble_from": 96, "fumble_below": 50},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["skill", ["require", ["rating", "$input.ability"]]],
+      ["kind", ["if", ["in", "$input.difficulty", null, 0, ""], "regular", "$input.difficulty"]],
+      ["target", ["if", ["in", "$kind", "regular", "hard", "extreme"], "$kind", ["deny", "Choose a valid difficulty"]]],
+      ["net", ["sub", "$input.bonus", "$input.penalty"]],
+      ["n", ["add", 1, ["max", "$net", ["sub", 0, "$net"]]]],
+      ["hard", ["div", "$skill", "$rule.hard_divisor"]],
+      ["extreme", ["div", "$skill", "$rule.extreme_divisor"]],
+      ["dc", ["if", ["in", "$kind", "extreme"], "$extreme", ["if", ["in", "$kind", "hard"], "$hard", "$skill"]]]
+    ],
+    "draws": [
+      {"count": ["add", "$n", 1], "sides": 10, "zero_face": true}
+    ],
+    "resolve": [
+      ["digits", ["map_remainder", "$faces", 10]],
+      ["tens", ["take", "$digits", "$n"]],
+      ["units", ["at", "$digits", "$n"]],
+      ["ten", ["if", ["gt", 0, "$net"], ["highest", "$tens"], ["lowest", "$tens"]]],
+      ["face", ["if", ["in", ["add", ["mul", "$ten", 10], "$units"], null, 0, ""], 100, ["add", ["mul", "$ten", 10], "$units"]]],
+      ["grade", ["if", ["eq", "$face", "$rule.critical_roll"], "critical", ["if", ["or", ["eq", "$face", "$rule.fumble_roll"], ["and", ["gt", "$rule.fumble_below", "$skill"], ["gte", "$face", "$rule.fumble_from"]]], "fumble", ["if", ["and", ["gt", "$skill", 0], ["gte", "$extreme", "$face"]], "extreme", ["if", ["and", ["gt", "$skill", 0], ["gte", "$hard", "$face"]], "hard", ["if", ["gte", "$skill", "$face"], "regular", "fail"]]]]]],
+      ["margin", ["sub", "$dc", "$face"]]
+    ],
+    "report": {
+      "success": ["if", ["in", "$grade", "critical", "extreme"], true, ["if", ["eq", "$grade", "hard"], ["not", ["in", "$kind", "extreme"]], ["if", ["eq", "$grade", "regular"], ["in", "$kind", "regular"], false]]],
+      "natural": "$face",
+      "total": "$face",
+      "modifier": 0,
+      "difficulty": "$target",
+      "margin": "$margin",
+      "dice": "$digits",
+      "level": "$grade",
+      "detail": {"tens": "$tens", "units": "$units", "value": "$skill", "hard_div": "$rule.hard_divisor", "extreme_div": "$rule.extreme_divisor", "dc": "$dc"}
+    }
+  }
+}

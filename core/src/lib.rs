@@ -2,9 +2,11 @@
 //! executor walks a campaign procedure. A check's margin is [`resolution`].
 pub mod archive;
 mod catalogues;
+pub mod checks;
 mod compiler;
 pub mod document;
 pub mod executor;
+pub mod kernel;
 pub mod migration;
 pub mod mirror;
 pub mod model;
@@ -12,6 +14,7 @@ pub mod offers;
 pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
+pub mod sheet;
 pub mod store;
 pub use compiler::{compile, Report};
 use model::Ruleset;
@@ -175,6 +178,14 @@ mod python {
     #[pyfunction]
     fn complete_command(body: &str, command: &str) -> PyResult<String> {
         executor::complete_command(body, command).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn resolve_kernel(request: &str) -> PyResult<String> {
+        kernel::resolve(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn resolve_check(request: &str) -> PyResult<String> {
+        checks::evaluate(request).map_err(PyValueError::new_err)
     }
     #[pyfunction]
     fn seat_offers(view: &str) -> PyResult<String> {
@@ -421,9 +432,23 @@ mod python {
             .map(|value| value.to_string())
             .map_err(PyValueError::new_err)
     }
+    #[pyfunction]
+    fn sheet_seeds(resources: &str, data: &str) -> PyResult<String> {
+        sheet::seed(&decode(resources)?, &decode(data)?)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn weighted_faces(supply: &str, tickets: Vec<i64>) -> PyResult<String> {
+        executor::weighted_faces(&decode(supply)?, tickets)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
+        m.add_function(wrap_pyfunction!(sheet_seeds, m)?)?;
+        m.add_function(wrap_pyfunction!(weighted_faces, m)?)?;
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(compile_bundle, m)?)?;
         m.add_function(wrap_pyfunction!(margin, m)?)?;
@@ -441,6 +466,8 @@ mod python {
         m.add_function(wrap_pyfunction!(evaluate, m)?)?;
         m.add_function(wrap_pyfunction!(replay_logged, m)?)?;
         m.add_function(wrap_pyfunction!(complete_command, m)?)?;
+        m.add_function(wrap_pyfunction!(resolve_kernel, m)?)?;
+        m.add_function(wrap_pyfunction!(resolve_check, m)?)?;
         m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
         m.add_function(wrap_pyfunction!(compare_state, m)?)?;
         m.add_function(wrap_pyfunction!(fingerprint, m)?)?;

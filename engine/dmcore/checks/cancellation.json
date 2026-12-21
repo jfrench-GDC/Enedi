@@ -1,0 +1,52 @@
+{
+  "defaults": {"difficulty": 6, "again": 0, "ones_cancel": true, "botch": true, "marginal_at": 1, "complete_at": 3, "exceptional_at": 5, "willpower_gain": 1, "initiative": ["Dexterity", "Wits"], "health": [[1, 0], [2, -1], [3, -1], [4, -2], [5, -2], [6, -5], [7, -99]]},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["initiative", ["eq", ["lower", ["trim", "$input.ability"]], "initiative"]],
+      ["parts", ["split", "$input.ability", "+"]],
+      ["skill", ["if", "$initiative", 0, ["if", ["eq", "$parts", null], ["require", ["rating", "$input.ability"]], ["ratings", "$parts"]]]],
+      ["base", ["max", 0, ["int", ["or_else", "$input.pool", "$skill"]]]],
+      ["marked", ["field", "health_marked"]],
+      ["adjust", ["if", ["or", "$initiative", ["in", "$marked", null, ""]], 0, ["band", "$rule.health", "$marked", 0]]],
+      ["size", ["if", "$initiative", 1, ["if", ["gte", -99, "$adjust"], ["deny", "Actor is incapacitated and cannot act"], ["max", 0, ["add", "$base", "$adjust"]]]]],
+      ["n", ["if", ["or", ["gt", "$size", 0], ["gt", "$input.spend", 0]], "$size", ["deny", "Actor has an empty dice pool"]]],
+      ["again", ["if", ["or", "$initiative", ["in", "$rule.again", null, 0, false]], null, ["min", 10, ["max", 2, "$rule.again"]]]],
+      ["target", ["if", "$initiative", null, ["int", ["or_else", "$input.dc", "$rule.difficulty"]]]],
+      ["cut", ["if", "$initiative", 1, ["min", 10, ["max", 2, "$target"]]]],
+      ["paid", ["max", 0, ["mul", "$input.spend", "$rule.willpower_gain"]]],
+      ["bonus", ["if", "$initiative", ["ratings", "$rule.initiative"], 0]]
+    ],
+    "draws": [
+      {"count": "$n", "sides": 10, "again": "$again"}
+    ],
+    "resolve": [
+      ["raw", ["length", ["keep_at_least", "$faces", "$cut"]]],
+      ["ones", ["frequency", "$faces", 1]],
+      ["after", ["max", 0, ["sub", "$raw", ["if", "$rule.ones_cancel", "$ones", 0]]]],
+      ["prior", ["if", ["gte", "$after", "$rule.marginal_at"], "$after", 0]],
+      ["net", ["add", "$prior", "$paid"]],
+      ["hit", ["gte", "$net", "$rule.marginal_at"]],
+      ["bad", ["and", ["and", "$rule.botch", ["gt", "$ones", 0]], ["and", ["eq", "$after", 0], ["eq", "$paid", 0]]]],
+      ["face", ["if", ["eq", ["length", "$faces"], 0], 0, ["highest", "$faces"]]],
+      ["total", ["if", "$initiative", ["add", "$face", "$bonus"], ["if", "$hit", "$net", 0]]],
+      ["mod", ["if", "$initiative", "$bonus", ["length", "$faces"]]],
+      ["margin", "$total"],
+      ["expanded", ["if", ["eq", "$again", null], ["list"], ["keep_at_least", "$faces", "$again"]]]
+    ],
+    "report": {
+      "success": ["or", "$initiative", "$hit"],
+      "natural": "$face",
+      "total": "$total",
+      "modifier": "$mod",
+      "difficulty": "$target",
+      "margin": "$margin",
+      "dice": "$faces",
+      "level": ["if", "$initiative", "initiative", ["if", "$bad", "botch", ["if", ["not", "$hit"], "fail", ["if", ["gte", "$net", "$rule.exceptional_at"], "exceptional", ["if", ["gte", "$net", "$rule.complete_at"], "complete", "marginal"]]]]],
+      "detail": ["if", "$initiative", {"dice": "$faces", "bonus": "$bonus", "ratings": "$rule.initiative", "successes": "$total"}, ["merge", {"dice": "$faces", "successes": "$total", "raw_successes": "$raw", "ones": "$ones", "again": "$again", "exploded": "$expanded", "extra_successes": 0}, ["if", ["gt", "$paid", 0], {"willpower_spent": "$paid", "prior_successes": "$prior"}, {}]]]
+    }
+  }
+}

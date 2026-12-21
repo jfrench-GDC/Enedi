@@ -387,4 +387,8 @@ def run_evidence(root: Path, spec: str) -> EvidenceResult:
     except OSError:
         return EvidenceResult(False, "failed")
     output = result.stdout + "\n" + result.stderr
-    return judge_output(kind, result.returncode, output, _selector(spec))
+    verdict = judge_output(kind, result.returncode, output, _selector(spec))
+    if kind == "playwright" and not verdict.ok:
+        # Keep the register verdict concise and expose the browser error in pytest capture.
+        print(output[-4000:], file=sys.stderr)
+    return verdict

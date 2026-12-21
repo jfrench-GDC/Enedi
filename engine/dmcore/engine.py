@@ -467,6 +467,10 @@ class Engine:
     ) -> None:
         self.campaign = campaign
         self._runtime_spec = campaign.runtime_spec()
+        runtime = campaign.runtime or {}
+        checks = runtime if runtime.get("kind") == "checks" else runtime.get("check")
+        self._check_spec = deepcopy(checks["spec"]) if checks else None
+        self._kernel_executor = runtime.get("executor") if runtime.get("kind") == "declarative" else None
         self.procedure_doc = ((campaign.runtime or {}).get("document")
                               if (campaign.runtime or {}).get("kind") == "procedures" else None)
         self._quorum_protocol = kernels.quorum_protocol_for(campaign.ruleset, self._runtime_spec)
@@ -875,10 +879,16 @@ class Engine:
         """Resolve a player action against pinned rules and the authoritative scene."""
         if self.procedure_doc is not None:
             from . import core_bridge
-            from .procedure_play import ensure_executor, perform
+            from .procedure_play import _names_another, ensure_executor, perform
             pinned = ensure_executor(self, persist=self.store is not None)
-            if pinned != core_bridge.RUST and target not in (None, "", actor):
-                raise EngineError("This action targets yourself")
+            if pinned != core_bridge.RUST:
+                if _names_another(self.procedure_doc, action_id):
+                    if target in (None, ""):
+                        raise EngineError("no target")
+                    if target == actor:
+                        raise EngineError("Choose another actor")
+                elif target not in (None, "", actor):
+                    raise EngineError("This action targets yourself")
             return perform(self, actor, action_id, command_id=command_id, target=target)
         spec = self._kernel_spec
         if spec is None:
@@ -907,8 +917,14 @@ class Engine:
         before = {key: {pid: member.data[field] for pid, member in participants.items()}
                   for key, field in fields.items()}
         try:
-            resolved = kernels.resolve(spec, action_id, ent.id, tgt.id, **before,
-                                       roll_die=lambda sides: self.roller.roll(f"1d{sides}").total)
+            if self._kernel_executor == "rust":
+                from .core_bridge import resolve_kernel
+                resolved = resolve_kernel(spec, action_id, ent.id, tgt.id, before, self.roller)
+            else:
+                from .core_bridge import require_python_gameplay
+                require_python_gameplay("kernel_action")
+                resolved = kernels.resolve(spec, action_id, ent.id, tgt.id, **before,
+                                           roll_die=lambda sides: self.roller.roll(f"1d{sides}").total)
         except ValueError as exc:
             raise EngineError(str(exc)) from exc
 
@@ -975,6 +991,8 @@ class Engine:
         Returns a :class:`rules.CheckOutcome`. The modifier is applied to the
         recorded roll so the log reads naturally (e.g. "1d20+3 = 16").
         """
+        if self._check_spec and self._check_spec["receipt"] == "check" and formula == "1d20":
+            return self.system_check(actor, ability, dc=dc, purpose=purpose)
         ent = self._resolve(actor)
         attr = canonical_attribute(ability, self._rules())
         mod = (ent.data.get("modifiers") or {}).get(attr, 0) or (ent.data.get("modifiers") or {}).get(ability, 0)
@@ -1007,6 +1025,9 @@ class Engine:
         Luck or Sanity stored on the actor. The engine rolls. It does not invent
         the level.
         """
+        if self._check_spec and self._check_spec["receipt"] == "percentile":
+            return self.system_check(actor, ability, difficulty=difficulty, bonus=bonus,
+                                     penalty=penalty, purpose=purpose)
         from .coc import PercentileOutcome, choose_tens, grade, percentile
 
         ent = self._resolve(actor)
@@ -1054,9 +1075,32 @@ class Engine:
         :meth:`coc_check`. Every other built-in profile rolls here.
         """
         from . import engines
-        from .state import RollRecord
 
         ruleset = self.campaign.ruleset
+        if self._check_spec is not None:
+            from . import core_bridge
+            from .procedures import ProcedureError
+            from .engines.common import Outcome
+            ent = self._resolve(actor)
+            try:
+                report = core_bridge.resolve_check(self._check_spec, ent, {
+                    "standalone": True,
+                    "opacity": self._quorum_state().get("opacity") if self.supports_quorum else None,
+                    "ability": ability, "difficulty": difficulty, "dc": dc, "bonus": bonus,
+                    "penalty": penalty, "spend": spend, "invokes": invokes, "pool": pool,
+                    "position": position, "effect": effect, "focus": focus, "purpose": purpose,
+                    "footing_changed": footing_changed, "target_rank": target_rank,
+                }, self.roller)
+            except ProcedureError as exc:
+                raise EngineError(str(exc)) from exc
+            if self._check_spec["receipt"] == "percentile":
+                return self._record_percentile(ent, ability, actor, purpose, report)
+            if self._check_spec["receipt"] == "check":
+                return self._record_ability(ability, actor, purpose, report)
+            faces = report.pop("dice")
+            return self._record_check(ent, ability, self._check_spec["family"], purpose, faces, Outcome(**report))
+        from .core_bridge import require_python_gameplay
+        require_python_gameplay("system_check")
         family = "quorum" if self.supports_quorum else engines.family_for(ruleset)
         if family == "brp" or ruleset == "coc7":
             return self.coc_check(
@@ -1446,6 +1490,45 @@ class Engine:
             outcome = engines.quorum.retrieve(face, opacity, bonus=bonus)
         else:
             raise EngineError(f"no resolution engine for ruleset {ruleset!r}")
+
+        return self._record_check(ent, ability, family, purpose, dice_faces, outcome)
+
+    def _record_percentile(self, ent, ability, actor, purpose, report):
+        from .coc import PercentileOutcome
+        detail = report["detail"]
+        outcome = PercentileOutcome(
+            roll=report["total"], value=detail["value"], difficulty=report["difficulty"],
+            level=report["level"], tens=tuple(detail["tens"]), units=detail["units"],
+            hard_div=detail["hard_div"], extreme_div=detail["extreme_div"],
+            resolved_success=report["success"], resolved_dc=detail["dc"])
+        self.campaign.roll_log.append(self._percentile_record(
+            ent.id, outcome.roll, outcome.tens, outcome.units,
+            purpose or f"{ability} {outcome.difficulty}", outcome.level))
+        self._results.append({"kind": "check", "ability": ability,
+                              "result": dict(outcome.to_dict(), ability=ability)})
+        self._save()
+        return outcome
+
+    def _record_ability(self, ability, actor, purpose, report):
+        from .dice import Roll
+        from .state import RollRecord
+        mod = report["modifier"]
+        dc = report["difficulty"]
+        formula = "1d20" + (f"{mod:+}" if mod else "")
+        faces = tuple(report["dice"])
+        roll = Roll(formula, faces, mod, faces)
+        rec = RollRecord(new_id("r"), self.campaign.id, now(), actor, formula, report["total"],
+                         list(faces), mod, purpose or f"{ability} check vs DC {dc}", report["level"])
+        self.campaign.roll_log.append(rec)
+        outcome = rules.CheckOutcome(report["success"], report["natural"], mod, dc)
+        self._results.extend([{"kind": "roll", "formula": formula, "result": roll.to_dict(),
+                               "actor": actor, "purpose": rec.purpose},
+                              {"kind": "check", "ability": ability, "dc": dc, "result": outcome.to_dict()}])
+        self._save()
+        return outcome
+
+    def _record_check(self, ent, ability, family, purpose, dice_faces, outcome):
+        from .state import RollRecord
 
         self.campaign.roll_log.append(RollRecord(
             id=new_id("roll"),
@@ -7765,11 +7848,24 @@ class Engine:
         cache = list(state.get("cache") or [])
         if not cache:
             raise EngineError("the retrieve cache is empty")
-        opacity = int(state.get("opacity") or _eng.quorum.DEFAULT_OPACITY)
-        face = int(self.roller.roll("1d6").dice[0])
-        role = _eng.quorum.normalize_role(ent.data.get("role"))
-        bonus = _eng.quorum.retrieve_bonus(role)
-        outcome = _eng.quorum.retrieve(face, opacity, bonus=bonus)
+        if self._check_spec is not None:
+            from . import core_bridge
+            from .engines.common import Outcome
+            try:
+                report = core_bridge.resolve_check(self._check_spec, ent, {
+                    "standalone": False, "opacity": state.get("opacity"), "dc": None, "spend": 0,
+                }, self.roller)
+            except ValueError as exc:
+                raise EngineError(str(exc)) from exc
+            report.pop("dice")
+            outcome = Outcome(**report)
+            opacity = outcome.difficulty
+        else:
+            opacity = int(state.get("opacity") or _eng.quorum.DEFAULT_OPACITY)
+            face = int(self.roller.roll("1d6").dice[0])
+            role = _eng.quorum.normalize_role(ent.data.get("role"))
+            bonus = _eng.quorum.retrieve_bonus(role)
+            outcome = _eng.quorum.retrieve(face, opacity, bonus=bonus)
         detail = {
             "check": outcome.to_dict(),
             "opacity": opacity,

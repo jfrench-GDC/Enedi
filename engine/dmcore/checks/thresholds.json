@@ -1,0 +1,42 @@
+{
+  "defaults": {"success_on": 6, "die_sides": 6, "need": 1, "read": "count"},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["parts", ["split", "$input.ability", "+"]],
+      ["skill", ["if", ["eq", "$parts", null], ["require", ["rating", "$input.ability"]], ["ratings", "$parts"]]],
+      ["base", ["max", 0, ["int", ["or_else", "$input.pool", "$skill"]]]],
+      ["count", ["add", "$base", ["sub", "$input.bonus", "$input.penalty"]]],
+      ["n", ["if", ["gt", "$count", 0], "$count", ["deny", "Actor has an empty dice pool"]]],
+      ["mode", ["lower", ["trim", "$rule.read"]]],
+      ["read", ["if", ["in", "$mode", "any", "highest"], "$mode", "count"]],
+      ["top", ["eq", "$read", "highest"]],
+      ["target", ["min", "$rule.die_sides", ["max", 1, "$rule.success_on"]]],
+      ["need", ["if", ["eq", "$read", "count"], ["max", 1, ["int", ["or_else", "$input.dc", "$rule.need"]]], 1]]
+    ],
+    "draws": [
+      {"count": "$n", "sides": "$rule.die_sides"}
+    ],
+    "resolve": [
+      ["face", ["highest", "$faces"]],
+      ["hits", ["keep_at_least", ["if", "$top", ["list", "$face"], "$faces"], "$target"]],
+      ["hit", ["gte", ["length", "$hits"], "$need"]],
+      ["total", ["if", "$top", "$face", ["length", "$hits"]]],
+      ["margin", ["max", 0, ["sub", "$total", ["if", "$top", "$target", "$need"]]]]
+    ],
+    "report": {
+      "success": "$hit",
+      "natural": "$face",
+      "total": "$total",
+      "modifier": 0,
+      "difficulty": "$target",
+      "margin": "$margin",
+      "dice": "$faces",
+      "level": ["if", ["not", "$hit"], "fail", ["if", "$top", "success", ["if", ["gte", "$margin", 2], "exceptional", "success"]]],
+      "detail": {"dice": "$faces", "hits": "$hits", "need": "$need", "read": "$read", "sides": "$rule.die_sides"}
+    }
+  }
+}

@@ -1,0 +1,171 @@
+//! Atomic resolution of validated resource, track and card actions.
+//! Participants have already been filtered by the host's scene and seat view.
+use serde_json::{json, Value};
+type Result<T> = std::result::Result<T, String>;
+
+fn rows(v: &Value) -> impl Iterator<Item = &Value> {
+    v.as_array().into_iter().flatten()
+}
+fn amount(v: &Value) -> Result<i64> {
+    v.as_i64().ok_or_else(|| "Invalid amount".into())
+}
+fn key(v: &Value) -> Result<&str> {
+    v.as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Missing identifier".into())
+}
+fn definition<'a>(values: &'a Value, id: &str) -> Result<&'a Value> {
+    rows(values)
+        .find(|x| x["id"] == id)
+        .ok_or_else(|| "Unknown definition".into())
+}
+fn validate(spec: &Value, state: &Value, id: &str) -> Result<()> {
+    for (section, field) in [("resources", "balances"), ("tracks", "tracks")] {
+        if let Some(limits) = spec.get(section) {
+            let values = state[field][id]
+                .as_object()
+                .ok_or("Target is not available")?;
+            if values.len() != rows(limits).count() {
+                return Err("Target is not available".into());
+            }
+            for row in rows(limits) {
+                let n = amount(&state[field][id][key(&row["id"])?])?;
+                if !(0..=amount(&row["maximum"])?).contains(&n) {
+                    return Err("Target is not available".into());
+                }
+            }
+        }
+    }
+    if let Some(cards) = spec.get("card_struggle") {
+        let mut seen = std::collections::BTreeSet::new();
+        for card in state["hands"][id]
+            .as_array()
+            .ok_or("Target is not available")?
+        {
+            let name = key(card)?;
+            if !seen.insert(name) {
+                return Err("Invalid hand".into());
+            }
+            definition(&cards["cards"], name)?;
+        }
+    }
+    Ok(())
+}
+fn apply(request: &Value) -> Result<Value> {
+    let spec = &request["spec"];
+    let name = key(&request["action"])?;
+    let actor = key(&request["actor"])?;
+    let target = key(&request["target"])?;
+    let cards = &spec["card_struggle"]["cards"];
+    let (action, card) = rows(&spec["actions"])
+        .map(|a| (a, None))
+        .chain(rows(cards).flat_map(|card| rows(&card["plays"]).map(move |a| (a, Some(card)))))
+        .find(|(a, _)| a["id"] == name)
+        .ok_or("Unknown action")?;
+    let personal = card.is_none() && action["target"] == "self";
+    if personal && actor != target {
+        return Err("This action targets yourself".into());
+    }
+    if !personal && actor == target {
+        return Err("Choose another actor".into());
+    }
+    let mut after = request["state"].clone();
+    validate(spec, &after, actor)?;
+    validate(spec, &after, target)?;
+    if let Some(card) = card {
+        let hand = after["hands"][actor].as_array_mut().ok_or("Missing hand")?;
+        let pos = hand
+            .iter()
+            .position(|id| *id == card["id"])
+            .ok_or("Card is not in hand")?;
+        hand.remove(pos);
+    }
+    for (id, cost) in action["cost"].as_object().ok_or("Missing costs")? {
+        let balance = &mut after["balances"][actor][id];
+        let pay = amount(cost)?;
+        let before = amount(balance)?;
+        if pay < 0 || before < pay {
+            return Err("Not enough resources".into());
+        }
+        *balance = json!(before - pay);
+    }
+    let mut out = json!({"action":name,"target":target,"roll":null});
+    let effect = if let Some(card) = card {
+        let icon = key(&action["icon"])?;
+        let icons = |c: &Value| c["icons"].get(icon).map(amount).unwrap_or(Ok(0));
+        let strength = icons(card)?;
+        if strength < amount(&action["icon_cost"])? {
+            return Err("Not enough icons on card".into());
+        }
+        let mut opposition = 0i64;
+        for id in rows(&after["hands"][target]) {
+            opposition = opposition
+                .checked_add(icons(definition(cards, key(id)?)?)?)
+                .ok_or("Icon overflow")?;
+        }
+        let (branch, label) = match strength.cmp(&opposition) {
+            std::cmp::Ordering::Greater => ("win", "Win"),
+            std::cmp::Ordering::Equal => ("tie", "Tie"),
+            std::cmp::Ordering::Less => ("loss", "Loss"),
+        };
+        out["struggle"] = json!({"card":card["id"],"icon":icon,"icon_cost":action["icon_cost"],"strength":strength,"opposition":opposition});
+        out["outcome"] = json!({"id":branch,"label":label});
+        &action[branch]
+    } else if let Some(roll) = action.get("roll") {
+        let sides = amount(&roll["sides"])?;
+        if !(2..=1000).contains(&sides) {
+            return Err("Invalid action dice".into());
+        }
+        let Some(draw) = request.get("face") else {
+            return Ok(json!({"status":"waiting_roll","sides":sides}));
+        };
+        let face = amount(draw)?;
+        if !(1..=sides).contains(&face) {
+            return Err("Invalid die face".into());
+        }
+        out["roll"] = json!(face);
+        if let Some(bands) = roll.get("outcomes") {
+            let row = rows(bands)
+                .find(|row| {
+                    row["min"].as_i64().is_some_and(|n| n <= face)
+                        && row["max"].as_i64().is_some_and(|n| n >= face)
+                })
+                .ok_or("Missing outcome")?;
+            out["outcome"] = json!({"id":row["id"],"label":row["label"]});
+            &row["effect"]
+        } else {
+            let hit = face >= amount(&roll["threshold"])?;
+            out["hit"] = json!(hit);
+            &action[if hit { "hit" } else { "miss" }]
+        }
+    } else {
+        out["hit"] = json!(true);
+        &action["hit"]
+    };
+    let binding = match effect["kind"].as_str() {
+        Some("adjust") => Some(("resources", "balances", "resource")),
+        Some("adjust_track") => Some(("tracks", "tracks", "track")),
+        Some("none") => None,
+        None if effect.is_null() => None,
+        _ => return Err("Unsupported effect".into()),
+    };
+    if let Some((section, field, key_name)) = binding {
+        let id = key(&effect[key_name])?;
+        let limit = amount(&definition(&spec[section], id)?["maximum"])?;
+        let value = &mut after[field][target][id];
+        *value = json!(amount(value)?
+            .checked_add(amount(&effect["amount"])?)
+            .ok_or("Balance overflow")?
+            .clamp(0, limit));
+    }
+    for field in ["balances", "tracks", "hands"] {
+        if let Some(values) = after.get(field) {
+            out[field] = values.clone();
+        }
+    }
+    Ok(out)
+}
+pub fn resolve(request: &str) -> Result<String> {
+    let input = serde_json::from_str(request).map_err(|e| e.to_string())?;
+    Ok(apply(&input)?.to_string())
+}

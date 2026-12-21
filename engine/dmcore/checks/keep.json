@@ -1,0 +1,45 @@
+{
+  "defaults": {"dc_medium": 15, "dc_easy": 10, "dc_hard": 20},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["kind", ["lower", "$input.difficulty"]],
+      ["up", ["and", ["gt", "$input.bonus", 0], ["not", ["gt", "$input.penalty", 0]]]],
+      ["down", ["and", ["gt", "$input.penalty", 0], ["not", ["gt", "$input.bonus", 0]]]],
+      ["death", ["eq", "$kind", "death"]],
+      ["attack", ["eq", "$kind", "attack"]],
+      ["hold", ["eq", "$kind", "concentration"]],
+      ["rating", ["require", ["rating", "$input.ability"]]],
+      ["mod", ["if", "$death", 0, "$rating"]],
+      ["dc", ["int", ["or_else", "$input.dc", ["if", ["eq", "$kind", "easy"], "$rule.dc_easy", ["if", ["eq", "$kind", "hard"], "$rule.dc_hard", "$rule.dc_medium"]]]]],
+      ["damage", ["max", 0, "$dc"]],
+      ["target", ["if", "$death", 10, ["if", "$hold", ["max", 10, ["div", "$damage", 2]], "$dc"]]]
+    ],
+    "draws": [
+      {"count": ["if", ["or", "$up", "$down"], 2, 1], "sides": 20}
+    ],
+    "resolve": [
+      ["face", ["if", "$death", ["at", "$faces", 0], ["if", "$up", ["highest", "$faces"], ["if", "$down", ["lowest", "$faces"], ["at", "$faces", 0]]]]],
+      ["total", ["add", "$face", "$mod"]],
+      ["margin", ["sub", "$total", "$target"]],
+      ["high", ["gte", "$face", 20]],
+      ["low", ["gte", 1, "$face"]],
+      ["hit", ["if", "$attack", ["if", "$low", false, ["if", "$high", true, ["gte", "$margin", 0]]], ["gte", "$margin", 0]]],
+      ["common", {"advantage": "$up", "disadvantage": "$down", "dice": "$faces"}]
+    ],
+    "report": {
+      "success": "$hit",
+      "natural": "$face",
+      "total": "$total",
+      "modifier": "$mod",
+      "difficulty": "$target",
+      "margin": "$margin",
+      "dice": "$faces",
+      "level": ["if", "$death", ["if", "$high", "revive", ["if", "$low", "critical-fail", ["if", "$hit", "success", "fail"]]], ["if", "$attack", ["if", "$high", "critical", ["if", "$low", "fumble", ["if", "$hit", "hit", "miss"]]], ["if", "$hold", ["if", "$hit", "hold", "break"], ["if", "$hit", "success", "fail"]]]],
+      "detail": ["if", "$death", {"failures": ["if", "$low", 2, ["if", "$hit", 0, 1]], "successes": ["if", "$high", 3, ["if", "$hit", 1, 0]]}, ["merge", "$common", ["if", "$attack", {"critical": "$high"}, ["if", "$hold", {"damage": "$damage", "held": "$hit"}, {}]]]]
+    }
+  }
+}

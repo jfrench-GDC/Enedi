@@ -130,8 +130,8 @@ def play_search(plan, archive, campaign_id, command_id):
     return host, published, result, session
 
 
-def balance(session, resource):
-    key = json.dumps(["shared", resource])
+def balance(session, resource, owner="shared"):
+    key = json.dumps([owner, resource])
     values = session["values"]
     if key not in values:
         raise AssertionError(f"{resource} missing from {values}")
@@ -139,6 +139,13 @@ def balance(session, resource):
 
 
 class AuthoringRoundTrip(unittest.TestCase):
+    def open_archive(self, path):
+        # unittest runs cleanups in reverse order. Release SQLite before the
+        # temporary directory is removed, including on an assertion failure.
+        archive = Archive(path)
+        self.addCleanup(archive.conn.close)
+        return archive
+
     def test_the_document_ruleset_and_host_plan_keep_one_play(self):
         """P1A-09. Identities survive the round trip, and search spends the same light."""
         installed_core()
@@ -156,14 +163,17 @@ class AuthoringRoundTrip(unittest.TestCase):
         self.assertEqual(hosted["lamp.light"], 2)
         self.assertEqual(hosted["fog.severity"], 1)
         self.assertEqual(hosted["actor.light"], 1)
+        resource = next(r for r in lowered["plan"]["resources"] if r["id"] == "actor.light")
+        self.assertEqual(resource["owner"], "personal")
         self.assertEqual(saved, opened)
 
-        archive = Archive(str(Path(directory.name) / "campaign.sqlite"))
+        archive = self.open_archive(str(Path(directory.name) / "campaign.sqlite"))
         host, _published, result, session = play_search(
             lowered["plan"], archive, "lamp", "search-1",
         )
         self.assertEqual(result["status"], "completed")
-        self.assertEqual(balance(session, "actor.light"), 0)
+        self.assertEqual(balance(session, "actor.light", owner="ada"), 0)
+        self.assertNotIn(json.dumps(["shared", "actor.light"]), session["values"])
         self.assertEqual(balance(session, "ada.nerve"), 2)
         self.assertEqual(balance(session, "lamp.light"), 2)
         self.assertEqual(balance(session, "fog.severity"), 1)
@@ -203,12 +213,12 @@ class AuthoringRoundTrip(unittest.TestCase):
         lowered = core_bridge.host_plan(opened)
         self.assertTrue(lowered["ok"], lowered.get("diagnostics"))
         archive_path = str(Path(directory.name) / "campaign.sqlite")
-        archive = Archive(archive_path)
+        archive = self.open_archive(archive_path)
         host, published, result, session = play_search(
             lowered["plan"], archive, "lamp", "search-1",
         )
         self.assertEqual(result["status"], "completed")
-        spent = balance(session, "actor.light")
+        spent = balance(session, "actor.light", owner="ada")
         self.assertEqual(spent, 0)
         digest = published["digest"]
         stored_links = host.archive.plan_document(digest)["presents"]["book_links"]
@@ -218,15 +228,15 @@ class AuthoringRoundTrip(unittest.TestCase):
         again = core_bridge.host_plan(reopened)
         self.assertTrue(again["ok"], again.get("diagnostics"))
         assert_stable(reopened, again["ruleset"], again["plan"])
-        fresh = Archive(str(Path(directory.name) / "fresh.sqlite"))
+        fresh = self.open_archive(str(Path(directory.name) / "fresh.sqlite"))
         _host, _published, replayed, fresh_session = play_search(
             again["plan"], fresh, "lamp", "search-again",
         )
         self.assertEqual(replayed["status"], "completed")
-        self.assertEqual(balance(fresh_session, "actor.light"), spent)
+        self.assertEqual(balance(fresh_session, "actor.light", owner="ada"), spent)
         self.assertEqual(balance(fresh_session, "ada.nerve"), 2)
 
-        restored = Archive(archive_path)
+        restored = self.open_archive(archive_path)
         installed = json.loads(
             restored.conn.execute(
                 "SELECT document FROM procedure_plans WHERE digest = ?", (digest,),
@@ -246,4 +256,4 @@ class AuthoringRoundTrip(unittest.TestCase):
             "seat": "ada",
         })
         self.assertEqual(repeated["status"], "completed")
-        self.assertEqual(balance(campaign.archive.session("lamp")["session"], "actor.light"), spent)
+        self.assertEqual(balance(campaign.archive.session("lamp")["session"], "actor.light", owner="ada"), spent)

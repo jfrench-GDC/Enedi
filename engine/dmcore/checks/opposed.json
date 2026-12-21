@@ -1,0 +1,45 @@
+{
+  "defaults": {},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["kind", ["lower", "$input.difficulty"]],
+      ["askill", ["sub", ["add", ["require", ["rating", "$input.ability"]], "$input.bonus"], "$input.penalty"]],
+      ["contest", ["in", "$kind", "contest", "quick"]],
+      ["bskill", ["if", "$contest", ["int", ["or_else", "$input.dc", ["or_else", "$input.target_rank", 10]]], 0]]
+    ],
+    "draws": [
+      {"count": ["if", "$contest", 6, 3], "sides": 6}
+    ],
+    "resolve": [
+      ["adice", ["if", true, ["list", ["at", "$faces", 0], ["at", "$faces", 1], ["at", "$faces", 2]], ["list"]]],
+      ["asum", ["sum", "$adice"]],
+      ["amargin", ["sub", "$askill", "$asum"]],
+      ["agrade", ["if", ["gte", 4, "$asum"], "critical", ["if", ["or", ["eq", "$asum", 18], ["and", ["eq", "$asum", 17], ["gte", 15, "$askill"]]], "critical-fail", ["if", ["or", ["and", ["gte", "$askill", 16], ["gte", 6, "$asum"]], ["and", ["gte", "$askill", 15], ["gte", 5, "$asum"]]], "critical", ["if", ["gte", "$askill", "$asum"], "success", ["if", ["gte", -10, "$amargin"], "critical-fail", "fail"]]]]]],
+      ["aok", ["in", "$agrade", "critical", "success"]],
+      ["a", {"success": "$aok", "natural": "$asum", "total": "$asum", "modifier": "$askill", "difficulty": "$askill", "level": "$agrade", "margin": "$amargin", "dc": "$askill", "dice": "$adice", "skill": "$askill"}],
+      ["bdice", ["if", "$contest", ["list", ["at", "$faces", 3], ["at", "$faces", 4], ["at", "$faces", 5]], ["list"]]],
+      ["bsum", ["sum", "$bdice"]],
+      ["bmargin", ["sub", "$bskill", "$bsum"]],
+      ["bgrade", ["if", ["gte", 4, "$bsum"], "critical", ["if", ["or", ["eq", "$bsum", 18], ["and", ["eq", "$bsum", 17], ["gte", 15, "$bskill"]]], "critical-fail", ["if", ["or", ["and", ["gte", "$bskill", 16], ["gte", 6, "$bsum"]], ["and", ["gte", "$bskill", 15], ["gte", 5, "$bsum"]]], "critical", ["if", ["gte", "$bskill", "$bsum"], "success", ["if", ["gte", -10, "$bmargin"], "critical-fail", "fail"]]]]]],
+      ["bok", ["in", "$bgrade", "critical", "success"]],
+      ["b", {"success": "$bok", "natural": "$bsum", "total": "$bsum", "modifier": "$bskill", "difficulty": "$bskill", "level": "$bgrade", "margin": "$bmargin", "dc": "$bskill", "dice": "$bdice", "skill": "$bskill"}],
+      ["diff", ["sub", "$amargin", "$bmargin"]],
+      ["win", ["if", ["eq", "$aok", "$bok"], ["if", ["gt", "$diff", 0], "a", ["if", ["eq", "$diff", 0], "tie", "b"]], ["if", "$aok", "a", "b"]]]
+    ],
+    "report": {
+      "success": ["if", "$contest", ["eq", "$win", "a"], "$aok"],
+      "natural": "$asum",
+      "total": "$asum",
+      "modifier": "$askill",
+      "difficulty": "$askill",
+      "margin": ["if", "$contest", "$diff", "$amargin"],
+      "dice": "$faces",
+      "level": ["if", "$contest", "$win", "$agrade"],
+      "detail": ["if", "$contest", {"a": "$a", "b": "$b", "winner": "$win"}, ["merge", {"dice": "$adice", "skill": "$askill"}, ["if", ["in", "$kind", "defense", "block", "dodge", "parry"], {"defense": "$kind"}, {}]]]
+    }
+  }
+}

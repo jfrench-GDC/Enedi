@@ -221,3 +221,7 @@ Stopship: any path that executes unknown verbs, marks a book-only overlay as `en
 | AI authoring (patches into kernels) | [design-ai-authoring.md](./design-ai-authoring.md) |
 | Graph memory (procedures / events) | [design-graph-memory.md](./design-graph-memory.md) |
 | Platform roadmap + usability | [roadmap-platform.md](./roadmap-platform.md) |
+
+## M2.0 — Mechanical neutrality
+
+Follow the [TDD amendment](tdd-v1.3-m2-neutrality.md). Studio owns explicit authoring and dependency inspection. Rust compiles the graph and owns offers, resolution, projections and replay. The host transports requests and persists results. Isolate legacy translations at import. Track residual exceptions in the [audit](mechanics-audit.md).

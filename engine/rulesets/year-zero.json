@@ -1,5 +1,6 @@
 {
   "id": "year-zero",
+  "check_program": "thresholds",
   "name": "Year Zero",
   "family": "pool",
   "sheet": "pool",

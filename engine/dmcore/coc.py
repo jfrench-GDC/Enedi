@@ -212,9 +212,13 @@ class PercentileOutcome:
     units: int
     hard_div: int = 2
     extreme_div: int = 5
+    resolved_success: bool | None = None
+    resolved_dc: int | None = None
 
     @property
     def success(self) -> bool:
+        if self.resolved_success is not None:
+            return self.resolved_success
         return meets(self.level, self.difficulty)
 
     @property
@@ -223,6 +227,8 @@ class PercentileOutcome:
 
     @property
     def dc(self) -> int:
+        if self.resolved_dc is not None:
+            return self.resolved_dc
         return threshold(self.value, self.difficulty, hard=self.hard_div, extreme=self.extreme_div)
 
     def to_dict(self) -> dict:

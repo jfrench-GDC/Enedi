@@ -113,3 +113,7 @@ Rustfmt and Clippy already gate `core/` through `python tools/agent_ci.py --core
 ## Specialist review
 
 The implementing agent is not the only judge of a substantial feature. Roles are in `docs/quality/agent-roles.md`. For a small, local fix, one pass is enough. For a new mechanic or a Studio surface, say which roles you covered and which evidence is still missing.
+
+## M2.0 — Mechanical neutrality
+
+Follow the [TDD amendment](docs/tdd-v1.3-m2-neutrality.md). Keep game names, attribute lists, costs and consequences in authored data. Never infer behaviour from a label, key, filename or family. Trace each binding from Studio through Rust validation, offers, execution and reload. Test renamed keys, unrelated reuse, changed parameters and denied access. Record legacy exceptions and their removal proof in the audit. Do not introduce a Python evaluator or mark catalogue examples as profile coverage.

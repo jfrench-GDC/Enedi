@@ -1,0 +1,38 @@
+{
+  "defaults": {},
+  "program": {
+    "version": 1,
+    "specialties": ["skills", "abilities"],
+    "sources": ["skills", "characteristics", "actions", "attributes", "stats", "effort", "modifiers", "pools", "ranks", "investigative", "general", "abilities"],
+    "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
+    "setup": [
+      ["skill", ["require", ["rating", "$input.ability"]]],
+      ["mode", ["lower", "$input.purpose"]],
+      ["reroll", ["or", ["starts", "$mode", "reroll"], ["eq", "$mode", "invoke-reroll"]]],
+      ["invoke", ["and", ["in", "$mode", "invoke", "invoke-plus2", "plus2"], ["gte", 0, "$input.invokes"]]],
+      ["n", ["if", "$reroll", 0, ["if", "$invoke", 1, ["max", 0, "$input.invokes"]]]],
+      ["mod", ["add", "$skill", ["mul", 2, "$n"]]],
+      ["target", ["int", ["or_else", "$input.dc", ["if", ["in", "$input.difficulty", null, ""], 0, "$input.difficulty"]]]]
+    ],
+    "draws": [
+      {"count": ["if", "$reroll", 8, 4], "sides": 3}
+    ],
+    "resolve": [
+      ["dice", ["offset", ["if", "$reroll", ["list", ["at", "$faces", 4], ["at", "$faces", 5], ["at", "$faces", 6], ["at", "$faces", 7]], "$faces"], -2]],
+      ["face", ["sum", "$dice"]],
+      ["total", ["add", "$face", "$mod"]],
+      ["margin", ["sub", "$total", "$target"]]
+    ],
+    "report": {
+      "success": ["gte", "$margin", 0],
+      "natural": "$face",
+      "total": "$total",
+      "modifier": "$mod",
+      "difficulty": "$target",
+      "margin": "$margin",
+      "dice": "$dice",
+      "level": ["if", ["gte", "$margin", 3], "style", ["if", ["gt", "$margin", 0], "success", ["if", ["gte", "$margin", 0], "tie", "fail"]]],
+      "detail": ["merge", {"dice": "$dice", "skill": "$skill", "invokes": "$n", "shifts": "$margin"}, ["if", "$reroll", {"mode": "reroll", "fate_point_cost": 1}, ["if", "$invoke", {"mode": "plus2", "fate_point_cost": 1}, {}]]]
+    }
+  }
+}

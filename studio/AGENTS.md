@@ -33,3 +33,7 @@ cargo test --locked --manifest-path studio/Cargo.toml shoot_ruleset_nav -- --ign
 Look at the PNG. A test that only asserts a widget key exists has not checked the layout. For a UI change, capture the screen you touched, including the narrow inspector and an invalid or empty state when those exist.
 
 `DM_ENGINE_DIR` and `DM_CONTENT` must point at this checkout when a test reads engine content. See `core/README.md` for `native_bound_check`.
+
+## M2.0 authoring boundary
+
+Follow the [neutrality amendment](../docs/tdd-v1.3-m2-neutrality.md). Keep presets editable. Offer controls from declared types, source fields and permitted targets. Show actual readers in Overview, Book and Engine values. Preserve references through rename, copy, save and reload. Use the compiled plan for preview and odds. Verify a blank project without catalogue names.

@@ -23,3 +23,7 @@ Golden tapes live with the procedure runner. Update them by recording, then chec
 ## Web table
 
 `engine/dmcore/web/` is the player and GM browser. Behavioural parity with Studio is tracked in `docs/studio-parity.md`. Paint for new web UI follows `design/DESIGN.md`. The token sheet inside `engine/dmcore/web/DESIGN.md` describes the retired navy and brass theme.
+
+## M2.0 host boundary
+
+Follow the [neutrality amendment](../docs/tdd-v1.3-m2-neutrality.md). Send trusted scene facts and typed inputs. Never derive costs, skill defaults or effects from an identifier. Test a fabricated target, a target hidden since projection, and unrelated games sharing resource keys. Keep the native evaluator disabled on a negative routing test and require an explicit failure. Never repin old saves.

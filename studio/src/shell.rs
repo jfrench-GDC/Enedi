@@ -243,10 +243,14 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
         )
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
-        .toolbar_in_panel()
         .flat_main(true)
         .frame_inset(0.0)
         .reduced_motion(cx.is_reduced_motion());
+    // A rule editor has a persistent inspector. Let the document toolbar
+    // span it so a narrow step list cannot push Save into the inspector.
+    if s.surface != Surface::Rules || s.book.is_none() {
+        split = split.toolbar_in_panel();
+    }
     // At the table the navigation starts folded, so its toggle stays in reach.
     if s.surface != Surface::Desk {
         split = split.hide_sidebar_toggle();
