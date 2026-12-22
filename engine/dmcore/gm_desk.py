@@ -940,6 +940,13 @@ def act(app, body: dict) -> dict:
     """Run one GM power. Returns ``{"message": str, ...}``. Raises EngineError."""
     from .systems import profile_for
 
+    ask = getattr(app, "_refusal_for_command", None)
+    if callable(ask):
+        refusal = ask()
+        if refusal is not None:
+            from .serve import NoSession
+            raise NoSession(refusal)
+
     op = str(body.get("op") or "").strip()
     eng = app.engine
     if op == "procedure_answer":

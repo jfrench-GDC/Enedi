@@ -2,8 +2,8 @@
 
 The Rust host stores the campaign once. Each connection reads that save.
 A command with no attached session is refused and the save stays as it was.
-An attached command is not applied here. The live table server asks this
-gate before it writes a command. The CLI still runs its own session.
+An attached command is not applied here. The live table server, the CLI,
+and the GM desk ask this gate before they write a command.
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 
 from .procedures import ProcedureError
+
+CLI_CONNECTION = "cli"
 
 
 def _core():
@@ -71,3 +73,28 @@ class SessionHost:
         body = _call({"op": op, "state": self.state, **fields})
         self.state = body["state"]
         return body
+
+
+def campaign_snapshot(engine) -> dict:
+    """The saved campaign a connection reads. Timestamps are not part of it."""
+    return json.loads(json.dumps(engine.campaign.state_signature(), default=str))
+
+
+def open_cli_presence(engine) -> SessionHost:
+    """Save this CLI campaign once and attach the CLI connection to it."""
+    host = SessionHost()
+    campaign_id = str(engine.campaign.id)
+    saved = host.save(campaign_id, campaign_snapshot(engine))
+    if not saved.get("ok"):
+        raise ProcedureError(str(saved.get("message") or "could not save the campaign"))
+    attached = host.attach(CLI_CONNECTION, campaign_id)
+    if not attached.get("ok"):
+        raise ProcedureError(str(attached.get("message") or "could not attach the CLI"))
+    return host
+
+
+def publish_cli_campaign(host: SessionHost, engine) -> None:
+    """Replace the saved CLI campaign after a turn that changed it."""
+    saved = host.save(str(engine.campaign.id), campaign_snapshot(engine))
+    if not saved.get("ok"):
+        raise ProcedureError(str(saved.get("message") or "could not save the campaign"))

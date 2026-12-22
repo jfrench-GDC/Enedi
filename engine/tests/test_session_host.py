@@ -1,7 +1,7 @@
 """A second connection reads one saved campaign. A command with no session does not.
 
 The Rust host is the presence gate. It does not apply the command.
-The live table asks that gate before it writes a command.
+The live table, the CLI, and the GM desk ask that gate before they write a command.
 """
 
 import json
@@ -13,11 +13,19 @@ import unittest
 import urllib.error
 import urllib.request
 from copy import deepcopy
+from types import SimpleNamespace
 
+from dmcore import gm_desk
+from dmcore.cli import _build
+from dmcore.dice import Roller
+from dmcore.engine import Engine
 from dmcore.procedures import ProcedureError
 from dmcore.provider import ScriptedProvider
-from dmcore.serve import TABLE_CONNECTION, build_app, make_server
-from dmcore.session_host import SessionHost
+from dmcore.scenario import load_scenario
+from dmcore.serve import TABLE_CONNECTION, App, NoSession, build_app, make_server
+from dmcore.session import Session
+from dmcore.session_host import CLI_CONNECTION, SessionHost, open_cli_presence
+from dmcore.state import StateStore
 
 
 def _installed() -> bool:
@@ -200,6 +208,111 @@ class SessionHostTests(unittest.TestCase):
             before_saved,
         )
         self.assertIn(allowed, (200, 400))
+
+    def test_the_cli_refuses_a_command_with_no_session_without_writing(self):
+        """A CLI turn with no attached session is the gate's refusal, and the save stays."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        database = os.path.join(folder.name, "cli.sqlite")
+        scenario = load_scenario(
+            os.path.join(os.path.dirname(__file__), "..", "scenarios", "ember_hollow.yaml")
+        )
+        store = StateStore(database)
+        self.addCleanup(store.close)
+        campaign = scenario.build_campaign("cli-table", seed=1)
+        store.create_campaign(campaign)
+        engine = Engine(campaign, store=store, roller=Roller(seed=1))
+        presence = open_cli_presence(engine)
+        session = Session(
+            scenario, engine, manual=True,
+            presence=presence, connection_id=CLI_CONNECTION,
+        )
+        self.assertEqual(presence.state["connections"].get(CLI_CONNECTION), campaign.id)
+        before = engine.campaign.state_signature()
+        before_saved = store.load_campaign(campaign.id).state_signature()
+        before_log = store.load_action_log(campaign.id)
+        left = presence.detach(CLI_CONNECTION)
+        self.assertEqual(left["code"], "DETACHED")
+        refused = session.turn("@transfer pc halven ring")
+        self.assertEqual(refused.results, [])
+        self.assertEqual(len(refused.rejections), 1)
+        self.assertEqual(refused.rejections[0]["code"], "NO_SESSION")
+        self.assertFalse(engine.has_item("halven", "ring"))
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(store.load_campaign(campaign.id).state_signature(), before_saved)
+        self.assertEqual(store.load_action_log(campaign.id), before_log)
+        presence.attach(CLI_CONNECTION, campaign.id)
+        played = session.turn("@transfer pc halven ring")
+        self.assertFalse(played.rejections)
+        self.assertTrue(engine.has_item("halven", "ring"))
+        self.assertNotEqual(store.load_campaign(campaign.id).state_signature(), before_saved)
+
+    def test_cli_build_attaches_the_cli_connection(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        held = {}
+
+        def capture(self, *, max_turns=None):
+            held["presence"] = self.presence
+            held["connection_id"] = self.connection_id
+
+        original = Session.interactive
+        Session.interactive = capture
+        self.addCleanup(setattr, Session, "interactive", original)
+        _build(SimpleNamespace(
+            scenario=os.path.join(
+                os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml"
+            ),
+            validate=False,
+            force=True,
+            db=os.path.join(folder.name, "cli-build.sqlite"),
+            seed=1,
+            resume=None,
+            campaign="cli-build",
+            print_state=False,
+            demo=False,
+            manual=True,
+            provider="scripted",
+            model=None,
+        ))
+        self.assertEqual(held["connection_id"], CLI_CONNECTION)
+        self.assertEqual(
+            held["presence"].state["connections"].get(CLI_CONNECTION),
+            "cli-build",
+        )
+
+    def test_the_gm_desk_refuses_a_command_with_no_session_without_writing(self):
+        """A GM power with no attached session is the gate's refusal, and the save stays."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        app = build_app(
+            os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml"),
+            db=os.path.join(folder.name, "gm.sqlite"),
+            campaign_id="gm-table",
+            provider=ScriptedProvider(["The fog stays where it is."]),
+            seed=1,
+            token="table-token",
+            manual=True,
+        )
+        self.addCleanup(app.store.close)
+        before = app.engine.campaign.state_signature()
+        before_saved = app.store.load_campaign(app.engine.campaign.id).state_signature()
+        before_log = app.store.load_action_log(app.engine.campaign.id)
+        left = app.detach_connection(TABLE_CONNECTION)
+        self.assertEqual(left["code"], "DETACHED")
+        with self.assertRaises(NoSession) as raised:
+            gm_desk.act(app, {"op": "calendar", "share": True})
+        self.assertEqual(raised.exception.body["code"], "NO_SESSION")
+        self.assertEqual(app.engine.campaign.state_signature(), before)
+        self.assertEqual(
+            app.store.load_campaign(app.engine.campaign.id).state_signature(),
+            before_saved,
+        )
+        self.assertEqual(app.store.load_action_log(app.engine.campaign.id), before_log)
+        app.attach_connection(TABLE_CONNECTION)
+        played = app.commit_action(App.gm_act, {"op": "calendar", "share": True})
+        self.assertTrue(played.get("message") or played.get("result"))
+        self.assertTrue(app.gm_desk().data["calendar"].get("share"))
 
 
 def _post(opener, port: int, path: str, obj: dict) -> tuple[int, dict]:

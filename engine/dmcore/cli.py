@@ -21,6 +21,7 @@ from .engine import Engine
 from .provider import build_provider, ScriptedProvider
 from .scenario import load_scenario
 from .session import Session
+from .session_host import CLI_CONNECTION, open_cli_presence
 from .state import StateStore
 
 DEFAULT_DB = os.environ.get("DM_DB", os.path.join("data", "session.sqlite"))
@@ -77,12 +78,17 @@ def _build(args) -> tuple:
         print(json.dumps(engine.view(), indent=2))
         return
 
+    presence = open_cli_presence(engine)
+
     # Interactive path (the demo returns early above). Only the AI-GM mode needs a
     # live provider; a human GM just types @-commands, so we don't build/print one.
     if not args.demo:
         manual = args.manual or args.provider == "scripted"
         if manual:
-            session = Session(scenario, engine, provider=None, manual=True, out=print)
+            session = Session(
+                scenario, engine, provider=None, manual=True, out=print,
+                presence=presence, connection_id=CLI_CONNECTION,
+            )
         else:
             if args.provider == "scripted":
                 provider = ScriptedProvider()
@@ -90,7 +96,10 @@ def _build(args) -> tuple:
                 provider = build_provider(args.provider, model=args.model, auto_local=True)
                 print(f"Using provider: {provider.name}" +
                       (f" (model {provider.model})" if hasattr(provider, "model") else ""))
-            session = Session(scenario, engine, provider=provider, manual=False, out=print)
+            session = Session(
+                scenario, engine, provider=provider, manual=False, out=print,
+                presence=presence, connection_id=CLI_CONNECTION,
+            )
 
     if args.demo:
         # A scripted, non-interactive run so the slice is demoable with no model.
@@ -99,7 +108,10 @@ def _build(args) -> tuple:
         engine.clear_results()
 
         print("\n--- DEMO PHASE 1: human-GM mode (typed @-commands = the commit button) ---")
-        human = Session(scenario, engine, manual=True, out=print)
+        human = Session(
+            scenario, engine, manual=True, out=print,
+            presence=presence, connection_id=CLI_CONNECTION,
+        )
         for line in [
             "@move the-bridge",
             "@check pc WIS 15",
@@ -133,7 +145,10 @@ def _build(args) -> tuple:
             '{"actions": [{"type": "transfer", "from": "pc", "to": "halven", "item": "ring"}]}\n'
             "```",
         ])
-        ai = Session(scenario, engine, provider=ai_provider, manual=False, out=print)
+        ai = Session(
+            scenario, engine, provider=ai_provider, manual=False, out=print,
+            presence=presence, connection_id=CLI_CONNECTION,
+        )
         for line in [
             "We show Halven the signet and ask for passage to the Hollow.",
             "We try to give Halven the ring again, but we already gave it to him.",
