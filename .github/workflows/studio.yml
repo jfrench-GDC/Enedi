@@ -78,6 +78,8 @@ jobs:
       - name: Studio for browsers
         working-directory: studio
         run: |
+          # Apple clang cannot compile sqlite-wasm-rs for wasm32-unknown-unknown.
+          source ./web/ensure-wasm-clang.sh
           rustup target add wasm32-unknown-unknown
           version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock","rb"))["package"] if p["name"]=="wasm-bindgen"))')
           cargo install wasm-bindgen-cli --version "$version" --locked
