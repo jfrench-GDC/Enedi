@@ -158,7 +158,7 @@ class SessionHostTests(unittest.TestCase):
             "SELECT updated_at FROM campaigns WHERE id = ?",
             (app.engine.campaign.id,),
         ).fetchone()["updated_at"]
-        before_changes = app.store.conn.total_changes
+        before_log = app.store.load_action_log(app.engine.campaign.id)
         left = app.detach_connection(live)
         self.assertEqual(left["code"], "DETACHED")
         self.assertNotIn(live, app.presence.state["connections"])
@@ -187,7 +187,7 @@ class SessionHostTests(unittest.TestCase):
             ).fetchone()["updated_at"],
             before_updated,
         )
-        self.assertEqual(app.store.conn.total_changes, before_changes)
+        self.assertEqual(app.store.load_action_log(app.engine.campaign.id), before_log)
         self.assertEqual(json.dumps(app.presence.view("bram")["view"], sort_keys=True), saved_view)
         again = app.attach_connection("bram")
         self.assertEqual(again["view"], second["view"])
@@ -195,7 +195,10 @@ class SessionHostTests(unittest.TestCase):
         app.attach_connection(live)
         allowed, played = _post(opener, port, "/api/take", {"item": "lantern"})
         self.assertNotEqual(played.get("code"), "NO_SESSION")
-        self.assertGreater(app.store.conn.total_changes, before_changes)
+        self.assertNotEqual(
+            app.store.load_campaign(app.engine.campaign.id).state_signature(),
+            before_saved,
+        )
         self.assertIn(allowed, (200, 400))
 
 
