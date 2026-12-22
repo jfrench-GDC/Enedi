@@ -40,7 +40,7 @@ jobs:
 
       - name: Python dependencies
         run: |
-          brew install ffmpeg
+          brew install ffmpeg librsvg
           python -m pip install --upgrade pip
           python -m pip install -r engine/requirements.txt pytest jsonschema "maturin>=1.7,<2"
 
