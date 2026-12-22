@@ -19,9 +19,21 @@ def _host(executor: str, name: str) -> Host:
     directory = tempfile.TemporaryDirectory()
     archive = Archive(str(Path(directory.name) / "procedures.sqlite"))
     published = publish_rule(search_document(), mode="adjudicated", ruleset_id=name)
-    host = Host(archive, published, campaign_id=name, executor=executor)
+    try:
+        host = Host(archive, published, campaign_id=name, executor=executor)
+    except Exception:
+        archive.close()
+        directory.cleanup()
+        raise
     host._directory = directory
     return host
+
+
+def _close_host(host: Host) -> None:
+    host.archive.close()
+    directory = getattr(host, "_directory", None)
+    if directory is not None:
+        directory.cleanup()
 
 
 def _play(host: Host, difficulty: int) -> list:
@@ -43,13 +55,16 @@ class ExecutorChoiceTests(unittest.TestCase):
 
     def test_a_new_host_uses_rust(self):
         directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
         archive = Archive(str(Path(directory.name) / "procedures.sqlite"))
+        self.addCleanup(archive.close)
         published = publish_rule(search_document(), mode="adjudicated", ruleset_id="plain")
         host = Host(archive, published, campaign_id="plain")
         self.assertEqual(host.executor, core_bridge.RUST)
 
     def test_a_python_save_reopens_on_python(self):
         host = _host(core_bridge.PYTHON, "old")
+        self.addCleanup(_close_host, host)
         _play(host, 4)
         again = Host(host.archive, host.published, campaign_id="old")
         self.assertEqual(again.executor, core_bridge.PYTHON)
@@ -60,6 +75,7 @@ class ExecutorChoiceTests(unittest.TestCase):
     @unittest.skipIf(core_bridge.rust_available(), "the Rust core is installed")
     def test_a_missing_core_is_an_error_not_a_fallback(self):
         host = _host("rust", "missing")
+        self.addCleanup(_close_host, host)
         with self.assertRaises(ProcedureError):
             _play(host, 4)
 
@@ -69,6 +85,7 @@ class RustMatchesPythonTests(unittest.TestCase):
     def test_a_new_blank_campaign_uses_rust_and_a_reload_keeps_it(self):
         from dmcore.blank_play import LookTable
         table = LookTable(12)
+        self.addCleanup(_close_host, table.host)
         self.assertEqual(table.host.executor, core_bridge.RUST)
         table.look()
         again = Host(table.host.archive, table.host.published, campaign_id="cp01")
@@ -114,8 +131,12 @@ class RustMatchesPythonTests(unittest.TestCase):
     def test_the_paper_search_plays_the_same_on_both_executors(self):
         for difficulty in (4, 5):
             with self.subTest(difficulty=difficulty):
-                python = _play(_host("python", "py"), difficulty)
-                rust = _play(_host("rust", "rs"), difficulty)
+                python_host = _host("python", "py")
+                rust_host = _host("rust", "rs")
+                self.addCleanup(_close_host, python_host)
+                self.addCleanup(_close_host, rust_host)
+                python = _play(python_host, difficulty)
+                rust = _play(rust_host, difficulty)
                 self.assertEqual(rust, python)
 
 

@@ -80,10 +80,6 @@ class _Files:
 
     def tearDown(self):
         for store in self.stores:
-            try:
-                store.conn.execute("SELECT 1")
-            except sqlite3.ProgrammingError:
-                continue
             store.close()
 
     def _open(self, path):

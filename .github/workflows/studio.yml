@@ -72,6 +72,10 @@ jobs:
       - name: Engine tests
         run: python tools/agent_ci.py --engine
 
+      - name: Studio format
+        working-directory: studio
+        run: cargo fmt --check
+
       - name: Studio tests
         run: python tools/agent_ci.py --studio
 

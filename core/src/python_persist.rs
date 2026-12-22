@@ -7,7 +7,8 @@ use crate::host_store::{HostAction, SeatedIdentity};
 use crate::store::Store;
 use pyo3::{exceptions::PyValueError, prelude::*};
 use serde_json::Value;
-use std::sync::Mutex;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Mutex, MutexGuard};
 
 use crate::stats::RunFilter;
 
@@ -23,9 +24,54 @@ fn fail(err: String) -> PyErr {
     PyValueError::new_err(err)
 }
 
+/// A live handle. `close` drops the SQLite connection so Windows can delete the file.
+struct OpenGuard<'a, T> {
+    guard: MutexGuard<'a, Option<T>>,
+}
+
+impl<T> Deref for OpenGuard<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.guard
+            .as_ref()
+            .expect("lock rejects a closed native handle")
+    }
+}
+
+impl<T> DerefMut for OpenGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.guard
+            .as_mut()
+            .expect("lock rejects a closed native handle")
+    }
+}
+
+fn lock_open<'a, T>(
+    slot: &'a Mutex<Option<T>>,
+    poisoned: &str,
+    closed: &str,
+) -> PyResult<OpenGuard<'a, T>> {
+    let guard = slot
+        .lock()
+        .map_err(|_| PyValueError::new_err(poisoned.to_string()))?;
+    if guard.is_none() {
+        return Err(PyValueError::new_err(closed.to_string()));
+    }
+    Ok(OpenGuard { guard })
+}
+
+fn close_slot<T>(slot: &Mutex<Option<T>>, poisoned: &str) -> PyResult<()> {
+    let mut guard = slot
+        .lock()
+        .map_err(|_| PyValueError::new_err(poisoned.to_string()))?;
+    *guard = None;
+    Ok(())
+}
+
 #[pyclass]
 pub struct NativeStore {
-    inner: Mutex<Store>,
+    inner: Mutex<Option<Store>>,
     trace: Mutex<Option<Py<PyAny>>>,
 }
 
@@ -34,7 +80,7 @@ impl NativeStore {
     #[new]
     fn new(path: &str) -> PyResult<Self> {
         Ok(Self {
-            inner: Mutex::new(Store::open(path).map_err(fail)?),
+            inner: Mutex::new(Some(Store::open(path).map_err(fail)?)),
             trace: Mutex::new(None),
         })
     }
@@ -592,18 +638,20 @@ impl NativeStore {
     }
 
     fn close(&self) -> PyResult<()> {
-        Ok(())
+        close_slot(&self.inner, "store lock poisoned")
     }
 }
 
 impl NativeStore {
-    fn lock(&self) -> PyResult<std::sync::MutexGuard<'_, Store>> {
-        self.inner
-            .lock()
-            .map_err(|_| PyValueError::new_err("store lock poisoned"))
+    fn lock(&self) -> PyResult<OpenGuard<'_, Store>> {
+        lock_open(
+            &self.inner,
+            "store lock poisoned",
+            "The campaign store is closed.",
+        )
     }
 
-    fn lock_mut(&self) -> PyResult<std::sync::MutexGuard<'_, Store>> {
+    fn lock_mut(&self) -> PyResult<OpenGuard<'_, Store>> {
         self.lock()
     }
 
@@ -623,7 +671,7 @@ impl NativeStore {
 
 #[pyclass]
 pub struct NativeArchive {
-    inner: Mutex<Archive>,
+    inner: Mutex<Option<Archive>>,
 }
 
 #[pymethods]
@@ -631,7 +679,7 @@ impl NativeArchive {
     #[new]
     fn new(path: &str) -> PyResult<Self> {
         Ok(Self {
-            inner: Mutex::new(Archive::open(path).map_err(fail)?),
+            inner: Mutex::new(Some(Archive::open(path).map_err(fail)?)),
         })
     }
 
@@ -763,36 +811,41 @@ impl NativeArchive {
     }
 
     fn begin_immediate(&self) -> PyResult<()> {
-        archive_connection(&*self.lock()?)
+        let archive = self.lock()?;
+        archive_connection(&archive)
             .execute_batch("BEGIN IMMEDIATE")
             .map_err(|err| fail(err.to_string()))
     }
 
     fn commit(&self) -> PyResult<()> {
-        archive_connection(&*self.lock()?)
+        let archive = self.lock()?;
+        archive_connection(&archive)
             .execute_batch("COMMIT")
             .map_err(|err| fail(err.to_string()))
     }
 
     fn rollback(&self) -> PyResult<()> {
-        archive_connection(&*self.lock()?)
+        let archive = self.lock()?;
+        archive_connection(&archive)
             .execute_batch("ROLLBACK")
             .map_err(|err| fail(err.to_string()))
     }
 
     fn close(&self) -> PyResult<()> {
-        Ok(())
+        close_slot(&self.inner, "archive lock poisoned")
     }
 }
 
 impl NativeArchive {
-    fn lock(&self) -> PyResult<std::sync::MutexGuard<'_, Archive>> {
-        self.inner
-            .lock()
-            .map_err(|_| PyValueError::new_err("archive lock poisoned"))
+    fn lock(&self) -> PyResult<OpenGuard<'_, Archive>> {
+        lock_open(
+            &self.inner,
+            "archive lock poisoned",
+            "The archive is closed.",
+        )
     }
 
-    fn lock_mut(&self) -> PyResult<std::sync::MutexGuard<'_, Archive>> {
+    fn lock_mut(&self) -> PyResult<OpenGuard<'_, Archive>> {
         self.lock()
     }
 }
@@ -803,7 +856,7 @@ fn archive_connection(archive: &Archive) -> &rusqlite::Connection {
 
 #[pyclass]
 pub struct NativeGraphMirror {
-    inner: Mutex<crate::graph_mirror::SqliteGraphMirror>,
+    inner: Mutex<Option<crate::graph_mirror::SqliteGraphMirror>>,
 }
 
 #[pymethods]
@@ -811,7 +864,9 @@ impl NativeGraphMirror {
     #[new]
     fn new(path: &str) -> PyResult<Self> {
         Ok(Self {
-            inner: Mutex::new(crate::graph_mirror::SqliteGraphMirror::open(path).map_err(fail)?),
+            inner: Mutex::new(Some(
+                crate::graph_mirror::SqliteGraphMirror::open(path).map_err(fail)?,
+            )),
         })
     }
 
@@ -911,20 +966,20 @@ impl NativeGraphMirror {
     }
 
     fn close(&self) -> PyResult<()> {
-        Ok(())
+        close_slot(&self.inner, "graph mirror lock poisoned")
     }
 }
 
 impl NativeGraphMirror {
-    fn lock(&self) -> PyResult<std::sync::MutexGuard<'_, crate::graph_mirror::SqliteGraphMirror>> {
-        self.inner
-            .lock()
-            .map_err(|_| PyValueError::new_err("graph mirror lock poisoned"))
+    fn lock(&self) -> PyResult<OpenGuard<'_, crate::graph_mirror::SqliteGraphMirror>> {
+        lock_open(
+            &self.inner,
+            "graph mirror lock poisoned",
+            "The graph mirror is closed.",
+        )
     }
 
-    fn lock_mut(
-        &self,
-    ) -> PyResult<std::sync::MutexGuard<'_, crate::graph_mirror::SqliteGraphMirror>> {
+    fn lock_mut(&self) -> PyResult<OpenGuard<'_, crate::graph_mirror::SqliteGraphMirror>> {
         self.lock()
     }
 }
