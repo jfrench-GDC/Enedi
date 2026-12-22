@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field
 
@@ -757,21 +757,22 @@ def atomic_play(engine: Engine):
     A nested call joins the transaction already opened for this action.
     """
     store = getattr(engine, "store", None)
-    campaign = getattr(engine, "campaign", None)
-    if store is None or campaign is None or getattr(store, "_tx_depth", 0):
-        yield
-        return
-    snapshot = deepcopy(campaign)
-    roller = getattr(engine, "roller", None)
-    roller_state = roller.capture() if hasattr(roller, "capture") else None
-    try:
-        with store.transaction():
+    with getattr(store, "play_lock", nullcontext()):
+        campaign = getattr(engine, "campaign", None)
+        if store is None or campaign is None or getattr(store, "_tx_depth", 0):
             yield
-    except Exception:
-        _restore_campaign(campaign, snapshot)
-        if roller_state is not None and hasattr(roller, "restore"):
-            roller.restore(roller_state)
-        raise
+            return
+        snapshot = deepcopy(campaign)
+        roller = getattr(engine, "roller", None)
+        roller_state = roller.capture() if hasattr(roller, "capture") else None
+        try:
+            with store.transaction():
+                yield
+        except Exception:
+            _restore_campaign(campaign, snapshot)
+            if roller_state is not None and hasattr(roller, "restore"):
+                roller.restore(roller_state)
+            raise
 
 
 def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) -> dict:
@@ -792,24 +793,27 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
     free so the retry can run, and it leaves no replay entry. A rules refusal
     and its replay entry commit together.
     """
-    command_id, digest = _command_identity(spec)
-    prior = replay_seated(engine, spec)
-    if prior is not None:
-        return prior
-    try:
-        with atomic_play(engine):
-            result = _execute_action_body(spec, engine)
-            _commit_play_step(
-                engine, spec, ok=True, chooser=chooser,
-                receipt=_stored_receipt(engine, result, command_id),
-                command_id=command_id, digest=digest, result=result,
-            )
-        return result
-    except EngineError as exc:
-        from .core_bridge import ExecutorUnavailable
-        if str(exc) != "command payload conflict" and not isinstance(exc.__cause__, ExecutorUnavailable):
-            _commit_refusal(engine, spec, command_id, digest, str(exc), chooser)
-        raise
+    # Retry lookup and settlement must share the connection lock across engines.
+    store = getattr(engine, "store", None)
+    with getattr(store, "play_lock", nullcontext()):
+        command_id, digest = _command_identity(spec)
+        prior = replay_seated(engine, spec)
+        if prior is not None:
+            return prior
+        try:
+            with atomic_play(engine):
+                result = _execute_action_body(spec, engine)
+                _commit_play_step(
+                    engine, spec, ok=True, chooser=chooser,
+                    receipt=_stored_receipt(engine, result, command_id),
+                    command_id=command_id, digest=digest, result=result,
+                )
+            return result
+        except EngineError as exc:
+            from .core_bridge import ExecutorUnavailable
+            if str(exc) != "command payload conflict" and not isinstance(exc.__cause__, ExecutorUnavailable):
+                _commit_refusal(engine, spec, command_id, digest, str(exc), chooser)
+            raise
 
 
 def replay_seated(engine: Engine, spec: dict) -> dict | None:
@@ -1050,6 +1054,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
             focus=bool(spec.get("focus")),
             footing_changed=bool(spec.get("footing_changed")),
             target_rank=spec.get("target_rank"),
+            seated=True,
             command_id=spec.get("command_id"),
             purpose=spec.get("purpose"),
         )

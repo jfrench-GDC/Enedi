@@ -322,6 +322,52 @@ class MechanicalNeutrality(unittest.TestCase):
             log["finish"]["request"]["rolls"][0]["faces"] = [4]
             self.assertFalse(core_bridge.replay_logged(opening, log)["ok"])
 
+    def test_weighted_expansion_limit_rolls_back_cost_and_accepts_exact_boundary(self):
+        from dmcore.engine import EngineError
+
+        row = _check("sound", "Sound")
+        row["steps"][0].update(instrument="depth", again=8, against={"lit": 721})
+        row["cost"] = [{"resource": "line", "amount": 1}]
+        doc = document([row], revision="depth", resources=[
+            {"id": "line", "owner": "personal", "min": 0, "max": 1, "initial": 1},
+        ])
+        doc["instruments"] = [{"id": "depth", "faces": [
+            {"value": {"number": 1}, "weight": 2},
+            {"value": {"number": 9}, "weight": 1},
+        ]}]
+        with core_bridge.python_gameplay_disabled():
+            host = _seat(doc, "limit")
+            self.addCleanup(host._overlay.cleanup)
+            self.addCleanup(host.store.close)
+            request = dict(type="kernel_action", actor="pc", action="sound", command_id="too-many")
+
+            def available(engine):
+                view = panel(engine, engine.campaign.entities["pc"])
+                self.assertEqual(view["resources"][0]["current"], int(not view["actions"][0]["blocked"]))
+                return not view["actions"][0]["blocked"]
+
+            self.assertTrue(available(host))
+            host.roller.roll.return_value.total = 3
+            for _ in range(2):
+                with self.assertRaisesRegex(EngineError, "Explosion limit exceeded"):
+                    execute_action(request, host)
+            self.assertEqual(host.roller.roll.call_count, 81)
+            self.assertTrue(available(host))
+            self.assertEqual(host.campaign.roll_log, [])
+            loaded = Engine(host.store.load_campaign(host.campaign.id), store=host.store, roller=Mock())
+            self.assertTrue(available(loaded))
+            loaded.roller.roll.side_effect = [Mock(total=t) for t in [3] * 80 + [1]]
+            exact = dict(request, command_id="exact")
+            with patch.object(core_bridge, "apply_command", wraps=core_bridge.apply_command) as apply:
+                result = execute_action(exact, loaded)
+            self.assertEqual((result["roll"], result["hit"]), (721, True))
+            restored = Engine(host.store.load_campaign(host.campaign.id), store=host.store)
+            self.assertTrue(execute_action(exact, restored)["duplicate"])
+            self.assertFalse(available(restored))
+            self.assertEqual(len(restored.campaign.roll_log), 81)
+            log = restored.campaign.procedure_state["command_log"]
+            self.assertTrue(core_bridge.replay_logged(apply.call_args.args[1], log)["ok"])
+
     def test_weighted_expansion_uses_rust_faces_and_persists_the_original_draws(self):
         row = _check("chart", "Chart")
         row["steps"][0].update(instrument="shoal", explode=True, against={"lit": 19})

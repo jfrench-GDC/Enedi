@@ -1,6 +1,6 @@
 # M2.0 mechanics audit
 
-M2 command migration against main d648347. [Design contract](tdd-v1.3-m2-neutrality.md) · [Migration gates](plan.md) · [Ownership and rollback](ownership.md) · [File inventory](mechanics-inventory.tsv)
+M2 command migration against main f592a1e. [Design contract](tdd-v1.3-m2-neutrality.md) · [Migration gates](plan.md) · [Ownership and rollback](ownership.md) · [File inventory](mechanics-inventory.tsv)
 
 ## Scope and method
 
@@ -14,15 +14,15 @@ diff -u docs/mechanics-inventory.tsv /tmp/mechanics-inventory.tsv
 
 | Scope | Scanned | With candidates |
 |---|---:|---:|
-| Rust core | 19 | 14 |
+| Rust core | 26 | 20 |
 | Engine and host | 105 | 95 |
 | Native Studio | 80 | 62 |
 | Browser | 36 | 28 |
 | Site, design, platform and other files | 42 | 27 |
-| Data and configuration | 117 | 67 |
+| Data and configuration | 118 | 68 |
 | Tools and workflows | 33 | 11 |
-| Tests and fixtures | 217 | 192 |
-| Total | 649 | 496 |
+| Tests and fixtures | 220 | 195 |
+| Total | 660 | 506 |
 
 Columns count lines containing game vocabulary, possible dispatch, state lookups and policy terms. A line can belong to several columns. The final column samples the first six matching lines. The scan includes comments and embedded tests. A hit is a prompt for review. It cannot detect every numeric constant, indirect lookup, generated branch or implicit default. The findings below come from tracing selected high-risk consumers. The inventory does not certify every line reviewed.
 
@@ -37,7 +37,7 @@ Paths are relative to the repository. P0 blocks claiming a neutral or safe live 
 | P0 | Rust-pinned seats now seed missing balances through core/src/sheet.rs. Custom fields and tracks use exact keys. Studio previews read the selected character only and retain template defaults on save. Python acting_* helpers remain on the legacy path and core/src/catalogues.rs retains historical scalar policy. | Replace legacy arithmetic with authored projections. Add a typed Studio picker and compare fresh-seat initialisation with rehearsal. Test missing required sources and import diagnostics. |
 | P0 | Rust strike and reaction now share authored payment, die size and exceptional faces across offers, execution and rehearsal. The damage model and named operations remain coupled to combat. | Replace fixed consequences with independent effects. Demonstrate a contest producing a non-damage consequence and keep historical pins readable. |
 | P0 | Live procedures support an explicit other-seat adjustment on opted-in personal resources. The core rechecks the living, visible, co-located seat at submission and on answer. Studio edits the permission and target separately. Typed import, rehearsal and host publication preserve both. A helper can supply the target requirement. | Prove the complete saved Studio project through installation and redacted replay. Preserve refusal for unsupported target forms. Family instruments still need a general policy. |
-| P0 | core/src/executor.rs live_explosion requests each extra numeric face and records the combined total. Historical non-live rolls use a separate guard. Weighted numeric instruments now use the same bounded live loop. Typed checks share the 80 extra face limit in rehearsal. Catalogue recursion remains separate. | Test exhaustion, interruptions, custom faces and logged replay against one bounded expansion operation. Preserve existing seeded tapes. |
+| P0 | core/src/executor.rs live_explosion requests each extra numeric face and records the combined total. Historical non-live rolls use a separate guard. Weighted numeric instruments now use the same bounded live loop. Typed checks share the 80 extra face limit in rehearsal. Catalogue recursion remains separate. | The installed test accepts exactly 80 extra weighted faces and replays them. Requesting an 81st restores the cost and log. Verify interrupted expansion through Studio publication. Preserve existing seeded tapes. |
 | P1 | The save path compares the previous and regenerated documents in full. Editing a resource or reset named reaction no longer loses the change. The legacy template in procedure_sets.py still bakes in the allowance. Studio engine_values.rs still assigns legacy ranges by identifier. contract.py previously reported a reader solely because a resource was named reaction. | Reader inference has been removed from the host report. Bind the reset to the declared setting in the template, move bounds to metadata and prove zero, rename and unrelated reuse. |
 | P1 | studio/src/odds.rs has a separate Storyteller sampler. rules_engine.rs, desk.rs, model.rs, chargen.rs and procedure_author.rs contain family controls, defaults and presentation. | Inspect each consumer. Retain labelled templates. Replace inferred editor constraints and probability calculations with a typed schema and compiled rehearsal. Verify blank authoring, copy, edits and reopen. |
 | P1 | engine/dmcore/creation/, dice.py, attacks.py, rulings.py and scenario.py contain prerequisites, attribute conventions, combat phases and scenario defaults. | Move legal choices, progression, setup, timing and consequences to declared graphs. Keep factual location, identity, persistence and access checks in the platform. |
@@ -109,6 +109,12 @@ Running `python -m pytest -q tests/test_m2*.py -k test_cp0` from engine with the
 
 ## Dicebound on new check pins
 
-The two-seat test in test_m2_open_pool.py gives the starting actor one face point in a copy of the installed scenario. Seed 19 shows the edited face. Both historical and new routes expose the same round, study, recall and equipment results. The new route reopens the database between commands and retries. A second seat cannot pay for study and never acquires the first seat’s mark or journal page. This verifies stored seat state. The same game continues through the dock clock, strike and reaction. Reload uses the acting seat’s round token even when another player sorts first in SQLite. Client projections, GM visibility, combat migration and authoring the complete sequence are still open.
+The two-seat test in test_m2_open_pool.py gives the starting actor one face point in a copy of the installed scenario. Seed 19 shows the edited face. Both historical and new routes expose the same round, study, recall and equipment results. The new route reopens the database between commands and retries. A second seat cannot pay for study and never acquires the first seat’s mark or journal page. This verifies stored seat state. The same game continues through the dock clock, strike and reaction. Reload uses the acting seat’s round token even when another player sorts first in SQLite. The two player payloads and GM world view show who can recall the mark and who owns the resulting fact. The test checks the complete second player payload for the private passage. Browser journeys, combat migration and authoring the complete sequence are still open.
 
 The graded check program selects the lower die when requested, applies the environment, resistance, spend and omen terms, and grades the margin. The host still assembles those terms and applies consequences. An executor outage leaves the command available for retry. A rules refusal keeps its identity. See the [ownership ledger](ownership.md) for the compatibility boundaries.
+
+## Seated costs
+
+The installed Fate and Contextbound profiles bind their own field and cost expression. Checks use that declaration only for a seated play. Historical pins and direct grading retain their existing behaviour. The test changes the field key between tide, reaction and spot, changes the price, removes the binding and supplies a false balance in the input. Rust reads the seat snapshot, refuses an invalid price or missing funds before a draw and leaves an unrelated field unchanged. The installed route exercises a failed native store commit, retry, duplicate and replay. An editor for this declaration remains open.
+
+Dicebound reaction, ability and place affordability now use the same pool calculation as their payments. The pinned paid attack program handles the normal and exceptional faces and base damage. The host still supplies the chosen target, circumstances and enemy armour. Moving those guards, injury scaling and subsequent world changes into authored rules remains necessary.

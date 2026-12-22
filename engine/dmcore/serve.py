@@ -68,7 +68,7 @@ from .author import (
     save_document,
 )
 from .dice import Roller, attribute_points, validate_character_dice
-from .engine import (Engine, EngineError, affordability_gaps, player_rejection,
+from .engine import (Engine, EngineError, player_rejection,
                      validate_vitals, VITALS_PER_LEVEL, vitals_budget)
 from .provider import Provider, build_provider
 from .scenario import CREATION_KEYS, load_scenario
@@ -977,6 +977,11 @@ class App:
             profile = dict(profile, runtime_status="procedures", engine=True)
             profile.pop("procedures", None)
             profile["layout"] = normalize_layout(profile, profile.get("layout"))
+        # The authored panel already contains this seat's legal actions and cards.
+        # The source spec also contains the opposition's starting hand.
+        if "kernels" in profile:
+            profile = dict(profile)
+            profile.pop("kernels")
         # A plea that already succeeded used to leave you standing on the dock.
         self._close_stuck_plea()
         # Saved die_count / die_sides reshape existing characters before the UI
@@ -998,7 +1003,7 @@ class App:
                 if not isinstance(ab, dict):
                     continue
                 cost = {str(k): int(v) for k, v in (ab.get("cost") or {}).items()}
-                gaps = affordability_gaps(pool, cost)
+                gaps = self.engine.pool_payment(pc, cost)["missing"]
                 rows.append({
                     "name": ab.get("name") or ab.get("id"),
                     "cost": cost,
@@ -2113,8 +2118,7 @@ class App:
         info: dict = {}
         if cost:
             info["cost"] = cost
-            pool = dict(pc.data.get("pool") or {})
-            info["affordable"] = not affordability_gaps(pool, cost)
+            info["affordable"] = not self.engine.pool_payment(pc, cost)["missing"]
         else:
             info["affordable"] = True
         if need_item:
@@ -2246,15 +2250,18 @@ class App:
         balances = pc.data["kernel_resources"] if state_ok else {}
         hand = pc.data.get("kernel_hand", []) if state_ok else []
         targets = self.engine.kernel_targets(pc.id) if available else []
+        blocks = {}
+        unavailable = "Actor unavailable"
+        if available:
+            from .core_bridge import ExecutorUnavailable
+            try:
+                blocks = self.engine.kernel_blocks(balances, hand, bool(targets))
+            except ExecutorUnavailable:
+                unavailable = "EXECUTOR_UNAVAILABLE"
         actions = []
         for action in kernels.actions(spec):
             choices = targets if action["target"] == "actor" else []
-            if not available:
-                reason = "Actor unavailable"
-            else:
-                reason = kernels.cost_block(action, balances, hand)
-                if not reason and action["target"] == "actor" and not choices:
-                    reason = "No available target"
+            reason = blocks.get(action["id"], unavailable)
             row = {key: action[key] for key in ("id", "label", "cost", "target")}
             row.update(targets=choices, blocked=reason)
             if "card" in action:
@@ -2384,6 +2391,8 @@ class App:
             if act_type == "challenge" and not isinstance(spec.get("warrant"), str):
                 return False, "choose a warrant", self.state_payload()
             spec["actor"] = self._actor()
+            if isinstance(body.get("command_id"), str) and body["command_id"]:
+                spec["command_id"] = body["command_id"]
         elif claimed_seat:
             # Shared join token (no guest scope) still must not spoof another seat.
             spec["actor"] = claimed_seat
@@ -2391,10 +2400,10 @@ class App:
             # Host/GM exception: unseated tooling may direct a named party id.
             spec["actor"] = spec.get("actor") or self._actor()
 
-        # Fate invoke spend: decrement fate points before the check.
+        # Only historical snapshots rely on a separate desk payment.
         invokes = int(spec.get("invokes") or 0)
         purpose = str(spec.get("purpose") or "").lower()
-        spend_fate = act_type == "check" and family in ("fate",) and (
+        spend_fate = act_type == "check" and not self.engine.has_seated_cost and family in ("fate",) and (
             invokes > 0 or purpose.startswith("invoke"))
         if spend_fate and invokes <= 0:
             spec["invokes"] = 1

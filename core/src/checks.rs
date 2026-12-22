@@ -17,9 +17,18 @@ struct Program {
     #[serde(default)]
     aliases: BTreeMap<String, String>,
     setup: Vec<(String, Value)>,
+    #[serde(default)]
+    cost: Option<CheckCost>,
     draws: Vec<Draw>,
     resolve: Vec<(String, Value)>,
     report: Value,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckCost {
+    field: String,
+    label: String,
+    amount: Value,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -340,6 +349,29 @@ pub(crate) fn evaluate_value(input: &Value) -> Result<Value> {
         budget: 4096,
     };
     frame.bind(&plan.setup)?;
+    // Validate against the trusted seat before requesting any physical faces.
+    // A pending draw never carries a committed debit.
+    let mut change = None;
+    if let Some(cost) = &plan.cost {
+        if cost.field.trim().is_empty() || cost.label.trim().is_empty() {
+            return Err("A check cost needs a field and a label".into());
+        }
+        let price = number(&frame.eval(&cost.amount)?)?;
+        if price < 0 {
+            return Err("Invalid check cost".into());
+        }
+        if price > 0 {
+            let before = input["sheet"]
+                .get(&cost.field)
+                .map(number)
+                .transpose()?
+                .unwrap_or(0);
+            if !crate::resolution::can_afford(before, price, 0) {
+                return Err(format!("need {price} {} (have {before})", cost.label));
+            }
+            change = Some(json!({"field":cost.field,"before":before,"after":before - price}));
+        }
+    }
     let mut draws = Vec::new();
     let mut zero_faces = Vec::new();
     let mut total = 0;
@@ -412,7 +444,7 @@ pub(crate) fn evaluate_value(input: &Value) -> Result<Value> {
         return Err("Reserved faces binding".into());
     }
     frame.bind(&plan.resolve)?;
-    let report = frame.eval(&plan.report)?;
+    let mut report = frame.eval(&plan.report)?;
     flag(&report["success"])?;
     for field in ["natural", "total", "modifier", "margin"] {
         report[field]
@@ -425,12 +457,70 @@ pub(crate) fn evaluate_value(input: &Value) -> Result<Value> {
     {
         return Err("Invalid check result".into());
     }
+    if report.get("debit").is_some() {
+        return Err("Reserved check output".into());
+    }
+    if let Some(change) = change {
+        report["debit"] = change;
+    }
     Ok(report)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paid_check_reads_only_the_bound_balance_and_commits_after_drawing() {
+        for key in ["tide", "reaction", "spot"] {
+            let session = json!({"action_binding":{
+                "kind":"check","actor":"p","sheet":{(key):2,"other":8},
+                "spec":{"rules":{"price":2},"program":{
+                    "version":1, "setup":[], "resolve":[],
+                    "cost":{"field":key,"label":"credit","amount":"$rule.price"},
+                    "draws":[{"count":1,"sides":6}],
+                    "report":{"success":true,"natural":["sum","$faces"],"dice":"$faces",
+                        "total":["sum","$faces"],"modifier":0,"margin":0,"level":"ok","detail":{}}
+                }}
+            }});
+            let request = json!({"schema":1,"type":"play","actor":"p","id":"try",
+                "inputs":{"price":0,"sheet":{(key):20}}});
+            let play = |snapshot: &Value| {
+                crate::executor::apply_command(&snapshot.to_string(), &request.to_string())
+            };
+            let pending: Value = serde_json::from_str(&play(&session).unwrap()).unwrap();
+            assert_eq!(pending["status"], "waiting_roll");
+            assert_eq!(pending["session"]["action_binding"]["sheet"][key], 2);
+            let resume = |face| {
+                crate::executor::resume_value(
+                    pending.clone(),
+                    &json!({"draws":[{"sides":6,"faces":[face]}]}),
+                    false,
+                )
+            };
+            assert!(resume(7).is_err());
+            let finished = resume(5).unwrap();
+            assert_eq!(finished["session"]["action_binding"]["sheet"][key], 0);
+            assert_eq!(finished["session"]["action_binding"]["sheet"]["other"], 8);
+            let mut changed = session.clone();
+            changed["action_binding"]["spec"]["rules"]["price"] = json!(1);
+            let adjusted: Value = serde_json::from_str(&play(&changed).unwrap()).unwrap();
+            let result = crate::executor::resume_value(
+                adjusted,
+                &json!({"draws":[{"sides":6,"faces":[5]}]}),
+                false,
+            )
+            .unwrap();
+            assert_eq!(result["session"]["action_binding"]["sheet"][key], 1);
+            changed["action_binding"]["sheet"]
+                .as_object_mut()
+                .unwrap()
+                .remove(key);
+            assert!(play(&changed).unwrap_err().contains("need 1 credit"));
+            changed["action_binding"]["spec"]["rules"]["price"] = json!(-1);
+            assert!(play(&changed).unwrap_err().contains("Invalid check cost"));
+        }
+    }
 
     #[test]
     fn repeat_requires_exact_faces_and_bounds_recursive_draws() {

@@ -129,15 +129,73 @@ pub(crate) fn select_payment(spec: &Value, pool: &Value, preference: &Value) -> 
     Ok(json!({"missing":missing}))
 }
 
+fn actions(spec: &Value) -> impl Iterator<Item = (&Value, Option<&Value>)> {
+    let cards = &spec["card_struggle"]["cards"];
+    rows(&spec["actions"])
+        .map(|a| (a, None))
+        .chain(rows(cards).flat_map(|card| rows(&card["plays"]).map(move |a| (a, Some(card)))))
+}
+
+// Both callers own a disposable copy. Discard it on any refusal.
+fn charge(
+    action: &Value,
+    card: Option<&Value>,
+    balances: &mut Value,
+    hand: &mut Value,
+) -> Result<()> {
+    if let Some(card) = card {
+        let hand = hand.as_array_mut().ok_or("Missing hand")?;
+        let pos = hand
+            .iter()
+            .position(|id| *id == card["id"])
+            .ok_or("Card is not in hand")?;
+        hand.remove(pos);
+    }
+    if !pay(balances, &action["cost"], false)?.is_empty() {
+        return Err("Not enough resources".into());
+    }
+    if let Some(card) = card {
+        let icon = key(&action["icon"])?;
+        if card["icons"].get(icon).map(amount).unwrap_or(Ok(0))? < amount(&action["icon_cost"])? {
+            return Err("Not enough icons on card".into());
+        }
+    }
+    Ok(())
+}
+
+/// Only the actor's holdings and availability of a legal target enter the offer.
+pub fn offers(request: &str) -> Result<String> {
+    let input: Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
+    let mut reasons = serde_json::Map::new();
+    for (action, card) in actions(&input["spec"]) {
+        let name = key(&action["id"])?;
+        let reason = match charge(
+            action,
+            card,
+            &mut input["balances"].clone(),
+            &mut input["hand"].clone(),
+        ) {
+            Err(message) => message,
+            Ok(())
+                if (card.is_some() || action["target"] != "self")
+                    && input["has_target"] != true =>
+            {
+                "No available target".to_string()
+            }
+            Ok(()) => String::new(),
+        };
+        reasons.insert(name.to_owned(), Value::String(reason));
+    }
+    Ok(Value::Object(reasons).to_string())
+}
+
 pub(crate) fn apply(request: &Value) -> Result<Value> {
     let spec = &request["spec"];
     let name = key(&request["action"])?;
     let actor = key(&request["actor"])?;
     let target = key(&request["target"])?;
     let cards = &spec["card_struggle"]["cards"];
-    let (action, card) = rows(&spec["actions"])
-        .map(|a| (a, None))
-        .chain(rows(cards).flat_map(|card| rows(&card["plays"]).map(move |a| (a, Some(card)))))
+    let (action, card) = actions(spec)
         .find(|(a, _)| a["id"] == name)
         .ok_or("Unknown action")?;
     let personal = card.is_none() && action["target"] == "self";
@@ -150,25 +208,16 @@ pub(crate) fn apply(request: &Value) -> Result<Value> {
     let mut after = request["state"].clone();
     validate(spec, &after, actor)?;
     validate(spec, &after, target)?;
-    if let Some(card) = card {
-        let hand = after["hands"][actor].as_array_mut().ok_or("Missing hand")?;
-        let pos = hand
-            .iter()
-            .position(|id| *id == card["id"])
-            .ok_or("Card is not in hand")?;
-        hand.remove(pos);
-    }
-    if !pay(&mut after["balances"][actor], &action["cost"], false)?.is_empty() {
-        return Err("Not enough resources".into());
+    let mut hand = after["hands"][actor].clone();
+    charge(action, card, &mut after["balances"][actor], &mut hand)?;
+    if card.is_some() {
+        after["hands"][actor] = hand;
     }
     let mut out = json!({"action":name,"target":target,"roll":null});
     let effect = if let Some(card) = card {
         let icon = key(&action["icon"])?;
         let icons = |c: &Value| c["icons"].get(icon).map(amount).unwrap_or(Ok(0));
         let strength = icons(card)?;
-        if strength < amount(&action["icon_cost"])? {
-            return Err("Not enough icons on card".into());
-        }
         let mut opposition = 0i64;
         for id in rows(&after["hands"][target]) {
             opposition = opposition

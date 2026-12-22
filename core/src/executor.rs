@@ -451,6 +451,12 @@ fn resolve_bound(mut session: Value) -> Result<Value, String> {
         session["pause"] = json!({"kind":"waiting_roll", "draws":draws});
         return Ok(json!({"status":"waiting_roll","waiting":session["pause"],"session":session}));
     }
+    if check {
+        if let Some(change) = result.get("debit") {
+            let field = change["field"].as_str().ok_or("Missing field")?;
+            session["action_binding"]["sheet"][field] = change["after"].clone();
+        }
+    }
     if let Some(payment) = session["execution"].get("payment").cloned() {
         session["action_binding"]["state"] = payment["pool"].clone();
         result["payment"] = payment;

@@ -291,7 +291,7 @@ class RustStrike(unittest.TestCase):
             self.assertEqual(_wounds(engine, "bo"), 0)
 
     def test_cp03_reaction_allowance_is_independent_of_pool_funding(self):
-        from dmcore.blank_play import react_document
+        from dmcore.blank_play import construct, react_document
 
         for limit in (1, 2):
             doc = react_document()
@@ -300,6 +300,13 @@ class RustStrike(unittest.TestCase):
                                  "max": 2, "initial": limit}]
             for row in doc["procedures"]:
                 row["cost"] = [{"resource": "responses", "amount": 1}]
+            refresh = construct(
+                "new_watch", "Start another watch",
+                [{"op": "adjust", "resource": "responses", "amount": {"lit": limit}}],
+                available={"calc": "gte", "of": [{"lit": 0}, {"ref": "resource.responses"}]},
+            )
+            refresh["player_action"] = True
+            doc["procedures"].append(refresh)
             with self.subTest(limit=limit), core_bridge.python_gameplay_disabled():
                 key = f"response-{limit}"
                 engine = self._open(key, doc)
@@ -317,6 +324,18 @@ class RustStrike(unittest.TestCase):
                     execute_action(dict(request, command_id="exhausted"), engine)
                 self.assertEqual(engine.roller.capture(), before)
                 self.assertEqual(_pool(engine, "ada")["Brawn"], 3 - limit)
+                self.assertEqual(_pool(engine, "bo")["Brawn"], 3)
+                self.assertFalse(_offer(engine, "ada", "new_watch")["blocked"])
+                self.assertTrue(_offer(engine, "bo", "new_watch")["blocked"])
+                reset = dict(request, action="new_watch", command_id="reset")
+                execute_action(reset, engine)
+                engine = Engine(self.store.load_campaign(key), store=self.store)
+                self.assertTrue(execute_action(reset, engine)["duplicate"])
+                self.assertTrue(_offer(engine, "ada", "new_watch")["blocked"])
+                self.assertFalse(_offer(engine, "ada", "react")["blocked"])
+                self.assertEqual(_pool(engine, "ada")["Brawn"], 3 - limit)
+                execute_action(dict(request, command_id="again"), engine)
+                self.assertEqual(_pool(engine, "ada").get("Brawn", 0), 2 - limit)
                 self.assertEqual(_pool(engine, "bo")["Brawn"], 3)
                 replay = replay_playthrough(self.store, key)
                 self.assertTrue(replay["ok"], replay)

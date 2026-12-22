@@ -388,6 +388,8 @@ class CatalogueRound(unittest.TestCase):
                     self.assertNotIn("dock-barrel", host._journal_unlocked_ids(other))
                     if i >= 4:
                         self.assertIn("dock-barrel", host._journal_unlocked_ids(pc))
+                    if i in (3, 4, len(steps) - 1):
+                        self._check_seal_views(scene, store, i == 3, expected[4]["note"])
                     if i == 4:
                         self.assertNotIn("Insight", pc.data["pool"])
                         self.assertNotIn("Vision", pc.data["pool"])
@@ -398,3 +400,29 @@ class CatalogueRound(unittest.TestCase):
                         self.assertEqual(host.roller.capture(), legacy.roller.capture())
                         replay = replay_playthrough(store, "two")
                         self.assertTrue(replay["ok"], replay)
+
+    def _check_seal_views(self, scene, store, awaiting_recall, private_text):
+        from dmcore import gm_desk, serve
+        from dmcore.provider import ScriptedProvider
+
+        app = serve.App(scene, Engine(store.load_campaign("two"), store=store), store,
+                        ScriptedProvider([]), "local", "two", seed=19, manual=True)
+        views = {}
+        for seat in ("pc", "bo"):
+            with patch.object(serve._request_ctx, "seat", seat, create=True), patch.object(
+                serve._request_ctx, "gm", False, create=True,
+            ):
+                views[seat] = app.state_payload()
+            self.assertEqual(views[seat]["seat"], seat)
+        self.assertEqual(views["pc"]["scene"]["recall_mark"], awaiting_recall)
+        self.assertFalse(views["bo"]["scene"]["recall_mark"])
+        self.assertNotIn(private_text, json.dumps(views["bo"], ensure_ascii=False))
+        for seat, should_see in (("pc", not awaiting_recall), ("bo", False)):
+            facts = [row["text"] for row in views[seat]["facts"]]
+            self.assertEqual(private_text in facts, should_see)
+            journal = json.dumps(views[seat]["journal"], ensure_ascii=False)
+            self.assertEqual("dock-barrel" in journal, should_see)
+        with patch.object(serve._request_ctx, "gm", True, create=True):
+            gm = gm_desk.world(app)
+        grants = [fact["known_by"] for fact in gm["facts"] if fact["text"] == private_text]
+        self.assertEqual(grants, [] if awaiting_recall else [["pc"]])

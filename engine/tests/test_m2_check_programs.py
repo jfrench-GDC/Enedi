@@ -307,3 +307,271 @@ def test_paid_check_uses_pinned_alternatives_and_refuses_before_drawing():
         spec["rules"]["fist_cost"] = 4
         assert core_bridge.apply_command("rust", session, command, roller=roller)["status"] == "refused"
         assert roller.queue == [1]
+
+
+@pytest.mark.parametrize("name", ["fate", "contextbound"])
+@pytest.mark.parametrize("purpose,invokes,price", [("invoke", 0, 1), ("reroll", 0, 1),
+                                                  ("plus2", 0, 1), ("overcome", 2, 2)])
+def test_seated_check_cost_is_atomic_and_replays_only_for_the_actor(name, purpose, invokes, price, tmp_path):
+    source = scene(name)
+    for row in source["party"]:
+        row["fate_points"] = price
+    path = str(tmp_path / "paid.db")
+    request = dict(type="check", actor="ada", ability="Test", purpose=purpose,
+                   invokes=invokes, dc=3, command_id="paid")
+    with core_bridge.python_gameplay_disabled():
+        with StateStore(path, enable_mirror=False) as store:
+            campaign = Scenario.from_dict(source).build_campaign(name, seed=7)
+            campaign.seed = 7
+            campaign.deterministic = True
+            campaign.scenario_revision = store.upsert_scenario_version(name, source, source="play")
+            store.create_campaign(campaign)
+            engine = Engine(campaign, store=store, roller=Roller(seed=7))
+            before = engine.roller.capture()
+            with patch.object(store, "commit_play_step", side_effect=OSError("interrupted commit")):
+                with pytest.raises(OSError):
+                    execute_action(request, engine)
+            assert engine.roller.capture() == before
+            assert engine.campaign.entities["ada"].data["fate_points"] == price
+            assert store.load_campaign(name).entities["ada"].data["fate_points"] == price
+            assert store.load_action_log(name) == []
+            result = execute_action(request, engine)
+            assert engine.campaign.entities["ada"].data["fate_points"] == 0
+            assert engine.campaign.entities["bo"].data["fate_points"] == price
+        with StateStore(path, enable_mirror=False) as store:
+            restored = Engine(store.load_campaign(name), store=store)
+            assert restored.campaign.entities["ada"].data["fate_points"] == 0
+            before = restored.roller.capture()
+            assert execute_action(request, restored) == dict(result, duplicate=True)
+            for _ in range(2):
+                with pytest.raises(EngineError, match="fate point"):
+                    execute_action(dict(request, command_id="empty"), restored)
+            assert restored.roller.capture() == before
+            assert len(store.load_action_log(name)) == 2
+            replay = replay_playthrough(store, name)
+            assert replay["ok"], replay
+
+
+@pytest.mark.parametrize("name", ["fate", "contextbound"])
+def test_seated_desk_cannot_charge_another_player_or_repeat_an_invocation(name, tmp_path):
+    from dmcore import serve
+    from dmcore.provider import ScriptedProvider
+
+    source = scene(name)
+    for row in source["party"]:
+        row["fate_points"] = 2
+    book = Scenario.from_dict(source)
+    with (StateStore(str(tmp_path / "desk.db"), enable_mirror=False) as store,
+          core_bridge.python_gameplay_disabled(),
+          patch.object(serve._request_ctx, "seat", "ada", create=True),
+          patch.object(serve._request_ctx, "gm", False, create=True)):
+        campaign = book.build_campaign(name, seed=7)
+        store.create_campaign(campaign)
+        host = Engine(campaign, store=store, roller=Roller(seed=7))
+        app = serve.App(book, host, store, ScriptedProvider([]), "local", name, manual=True)
+        request = dict(type="check", actor="bo", ability="Test", purpose="invoke",
+                       command_id="once", invokes=50)
+        for _ in range(2):
+            ok, error, view = app.run_act(request, player_only=True)
+            assert ok, error
+            assert view["seat"] == "ada"
+            saved = store.load_campaign(name)
+            assert saved.entities["ada"].data["fate_points"] == 1
+            assert saved.entities["bo"].data["fate_points"] == 2
+            assert len(saved.roll_log) == 1
+            assert len(store.load_action_log(name)) == 1
+
+
+def test_older_check_pin_keeps_the_original_desk_payment(tmp_path):
+    from dmcore import serve
+    from dmcore.provider import ScriptedProvider
+    from dmcore.state import _spec_digest
+
+    source = scene("fate")
+    source["party"][0]["fate_points"] = 2
+    book = Scenario.from_dict(source)
+    pin = systems.check_snapshot("fate")
+    del pin["spec"]["seated_cost"]
+    pin["digest"] = _spec_digest(pin["spec"])
+    with (StateStore(str(tmp_path / "old.db"), enable_mirror=False) as store,
+          patch.object(serve._request_ctx, "seat", "ada", create=True),
+          patch.object(serve._request_ctx, "gm", False, create=True)):
+        campaign = book.build_campaign("old", seed=7, pinned_runtime=pin)
+        store.create_campaign(campaign)
+        host = Engine(store.load_campaign("old"), store=store, roller=Roller(seed=7))
+        assert not host.has_seated_cost
+        app = serve.App(book, host, store, ScriptedProvider([]), "local", "old", manual=True)
+        ok, error, _ = app.run_act(dict(type="check", ability="Test", purpose="invoke", dc=2))
+        assert ok, error
+        saved = store.load_campaign("old")
+        assert saved.entities["ada"].data["fate_points"] == 1
+        assert saved.runtime == pin
+
+
+def test_two_engines_retry_one_paid_command_on_the_same_store(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    source = scene("fate")
+    source["party"][0]["fate_points"] = 2
+    request = dict(type="check", actor="ada", ability="Test", purpose="invoke",
+                   dc=3, command_id="shared")
+    ready = Barrier(2)
+    with StateStore(str(tmp_path / "shared.db"), enable_mirror=False) as store:
+        campaign = Scenario.from_dict(source).build_campaign("shared", seed=7)
+        store.create_campaign(campaign)
+
+        def retry():
+            engine = Engine(store.load_campaign("shared"), store=store, roller=Roller(seed=7))
+            ready.wait(timeout=10)
+            return execute_action(request, engine)
+
+        # The compatibility switch is process-wide. Hold it until both workers exit.
+        with core_bridge.python_gameplay_disabled(), ThreadPoolExecutor(max_workers=2) as workers:
+            attempts = [workers.submit(retry) for _ in range(2)]
+            first, second = sorted((attempt.result() for attempt in attempts),
+                                   key=lambda row: bool(row.get("duplicate")))
+        assert not first.get("duplicate")
+        assert second == dict(first, duplicate=True)
+        saved = store.load_campaign("shared")
+        assert saved.entities["ada"].data["fate_points"] == 1
+        assert len(saved.roll_log) == len(store.load_action_log("shared")) == 1
+
+
+@pytest.mark.parametrize("name", MODES)
+def test_guest_retry_and_next_turn_after_reopening_the_database(name, tmp_path):
+    from dmcore import serve
+    from dmcore.provider import ScriptedProvider
+
+    def desk(store, host):
+        return serve.App(book, host, store, ScriptedProvider([]), "local", name, manual=True)
+
+    def views(app):
+        result = {}
+        for seat in ("ada", "bo"):
+            with patch.object(serve._request_ctx, "seat", seat, create=True):
+                view = app.state_payload()
+                assert view["seat"] == seat
+                assert ("private soundings" in json.dumps(view)) == (seat == "ada")
+                result[seat] = {k: view[k] for k in ("facts", "journal", "scene", "system", "pc", "hand")}
+        return result
+
+    path = str(tmp_path / "turns.db")
+    book = Scenario.from_dict(scene(name))
+    request = dict(type="check", ability="Test", actor="bo", command_id="first")
+    with (core_bridge.python_gameplay_disabled(),
+          patch.object(serve._request_ctx, "seat", "ada", create=True),
+          patch.object(serve._request_ctx, "gm", False, create=True)):
+        with StateStore(path, enable_mirror=False) as store:
+            campaign = book.build_campaign(name, seed=5)
+            campaign.seed = 5
+            campaign.deterministic = True
+            store.create_campaign(campaign)
+            host = Engine(campaign, store=store, roller=Roller(seed=5))
+            host.record_fact("note", "private soundings", known_by=["ada"])
+            app = desk(store, host)
+            ok, error, _ = app.run_act(request, player_only=True)
+            assert ok, error
+            assert [r.actor for r in campaign.roll_log] == ["ada"]
+            expected = views(app)
+            state = host.roller.capture()
+            history = store.load_action_log(name)
+            assert len(history) == 1
+            control = Engine(deepcopy(campaign), roller=Roller(seed=5))
+            control.roller.restore(state)
+            next_spec = dict(history[0]["spec"], actor="bo", command_id="second")
+            execute_action(next_spec, control)
+
+        with StateStore(path, enable_mirror=False) as store:
+            host = Engine(store.load_campaign(name), store=store)
+            app = desk(store, host)
+            assert views(app) == expected
+            ok, error, _ = app.run_act(request, player_only=True)
+            assert ok, error
+            assert views(app) == expected
+            assert host.roller.capture() == state
+            assert store.load_action_log(name) == history
+            with patch.object(serve._request_ctx, "seat", "bo"):
+                ok, error, _ = app.run_act(dict(request, actor="ada", command_id="second"), player_only=True)
+                assert ok, error
+            saved = store.load_campaign(name)
+            assert [r.actor for r in saved.roll_log] == ["ada", "bo"]
+            assert len(store.load_action_log(name)) == 2
+            assert saved.roller_state == control.roller.capture()
+            for field in ("formula", "total", "dice", "modifier", "purpose", "outcome"):
+                assert getattr(saved.roll_log[-1], field) == getattr(control.campaign.roll_log[-1], field)
+            views(app)
+
+
+@pytest.mark.parametrize("action,outcome,track,current", [
+    ("interpret", "win", "resolve", 1), ("unravel", "loss", "alarm", 1),
+])
+def test_card_offers_and_commitments_are_private_after_restart(action, outcome, track, current, tmp_path):
+    from dmcore import serve
+    from dmcore.provider import ScriptedProvider
+
+    name = "lantern-struggle"
+    book = Scenario.from_dict(scene(name))
+    path = str(tmp_path / "cards.db")
+    command = dict(type="kernel_action", actor="bo", action=action, target="bo", command_id="play")
+
+    def desk(store, campaign):
+        return serve.App(book, Engine(campaign, store=store), store, ScriptedProvider([]),
+                         "local", name, manual=True)
+
+    def blocked(view):
+        return next(row["blocked"] for row in view["authored"]["actions"] if row["id"] == action)
+
+    def verify_views(app):
+        view = app.state_payload()
+        assert "tangled_mark" not in json.dumps(view)
+        assert not view["authored"]["hand"]
+        assert blocked(view) == "Card is not in hand"
+        with patch.object(serve._request_ctx, "seat", "bo"):
+            other = app.state_payload()
+            assert [card["id"] for card in other["authored"]["hand"]] == ["tangled_mark"]
+            assert blocked(other) == "Card is not in hand"
+
+    with (core_bridge.python_gameplay_disabled(),
+          patch("dmcore.kernels.cost_block", side_effect=AssertionError),
+          patch("dmcore.kernels.resolve", side_effect=AssertionError),
+          patch.object(serve._request_ctx, "seat", "ada", create=True),
+          patch.object(serve._request_ctx, "gm", False, create=True)):
+        with StateStore(path, enable_mirror=False) as store:
+            campaign = book.build_campaign(name, seed=5)
+            campaign.entities["bo"].data["kernel_hand"] = ["tangled_mark"]
+            store.create_campaign(campaign)
+            app = desk(store, campaign)
+            with patch.object(core_bridge, "rust_available", return_value=False):
+                assert blocked(app.state_payload()) == "EXECUTOR_UNAVAILABLE"
+            assert not blocked(app.state_payload())
+            for target, field, value, reason in [
+                ("bo", "hidden", True, "No available target"),
+                ("ada", "kernel_resources", {"effort": 0, "guard": 5}, "Not enough resources"),
+            ]:
+                initial = deepcopy(campaign.entities[target].data)
+                campaign.entities[target].data[field] = value
+                try:
+                    assert blocked(app.state_payload()) == reason
+                    denied = dict(command, command_id=field)
+                    ok, error, _ = app.run_act(denied, player_only=True)
+                    assert not ok, error
+                    assert campaign.entities["ada"].data["kernel_hand"] == ["lantern_notes"]
+                finally:
+                    campaign.entities[target].data = initial
+            assert not blocked(app.state_payload())
+            ok, error, view = app.run_act(command, player_only=True)
+            assert ok, error
+            assert view["transcript"][-1]["meta"]["outcome"]["id"] == outcome
+            verify_views(app)
+        with StateStore(path, enable_mirror=False) as store:
+            app = desk(store, store.load_campaign(name))
+            verify_views(app)
+            assert app.run_act(command, player_only=True)[0]
+            assert [entry["ok"] for entry in store.load_action_log(name)] == [False, False, True]
+            assert not app.run_act(dict(command, command_id="spent"), player_only=True)[0]
+            verify_views(app)
+            saved = store.load_campaign(name)
+            assert saved.entities["ada"].data["kernel_resources"]["effort"] == 1
+            assert saved.entities["bo"].data["kernel_resources"]["effort"] == 2
+            assert saved.entities["bo"].data["kernel_tracks"][track] == current

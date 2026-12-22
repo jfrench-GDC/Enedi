@@ -1,5 +1,10 @@
 {
   "defaults": {},
+  "seated_cost": {
+    "field": "fate_points",
+    "label": "fate point(s)",
+    "amount": ["if", "$reroll", 1, "$n"]
+  },
   "program": {
     "version": 1,
     "specialties": ["skills", "abilities"],

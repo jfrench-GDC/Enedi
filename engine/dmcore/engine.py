@@ -869,6 +869,20 @@ class Engine:
             return False
         return True
 
+    def kernel_blocks(self, balances, hand, has_target):
+        """Ask the pinned evaluator about the acting seat's possible actions."""
+        from . import core_bridge
+        if self._kernel_executor == core_bridge.RUST:
+            return core_bridge.kernel_offers(self._kernel_spec, balances, hand, has_target)
+        core_bridge.require_python_gameplay("kernel offers")
+        reasons = {}
+        for action in kernels.actions(self._kernel_spec):
+            reason = kernels.cost_block(action, balances, hand)
+            if not reason and action["target"] == "actor" and not has_target:
+                reason = "No available target"
+            reasons[action["id"]] = reason
+        return reasons
+
     def kernel_targets(self, actor: str) -> list[dict]:
         """Other visible, living, co-located actors selectable by a player."""
         if self._kernel_spec is None:
@@ -1069,12 +1083,17 @@ class Engine:
         self._save()
         return outcome
 
+    @property
+    def has_seated_cost(self):
+        return self._check_spec is not None and "seated_cost" in self._check_spec
+
     def system_check(self, actor: str, ability: str, *,
                      difficulty=None, dc=None, bonus: int = 0, penalty: int = 0,
                      spend: int = 0, invokes: int = 0, pool: int | None = None,
                      position: str = "risky", effect: str = "standard",
                      focus: bool = False, footing_changed: bool = False,
-                     target_rank: int | None = None, purpose: str | None = None, command_id=None):
+                     target_rank: int | None = None, purpose: str | None = None, command_id=None,
+                     seated=False):
         """Resolve a check using the campaign ruleset's engine family.
 
         Dicebound still uses the pool economy; Call of Cthulhu keeps
@@ -1088,8 +1107,13 @@ class Engine:
             from .procedures import ProcedureError
             from .engines.common import Outcome
             ent = self._resolve(actor)
+            plan = self._check_spec
+            if seated and self.has_seated_cost:
+                # Direct system_check calls grade a roll for historical callers.
+                # A seated submission also binds the pinned cost before drawing.
+                plan = dict(plan, program=dict(plan["program"], cost=plan["seated_cost"]))
             try:
-                report = core_bridge.resolve_check(self._check_spec, ent, {
+                report = core_bridge.resolve_check(plan, ent, {
                     "standalone": True,
                     "opacity": self._quorum_state().get("opacity") if self.supports_quorum else None,
                     "ability": ability, "difficulty": difficulty, "dc": dc, "bonus": bonus,
@@ -1099,6 +1123,9 @@ class Engine:
                 }, self.roller, command_id)
             except ProcedureError as exc:
                 raise EngineError(str(exc)) from exc
+            debit = report.pop("debit", None)
+            if debit is not None:
+                ent.data[debit["field"]] = debit["after"]
             if self._check_spec["receipt"] == "percentile":
                 return self._record_percentile(ent, ability, actor, purpose, report)
             if self._check_spec["receipt"] == "check":
@@ -1931,7 +1958,6 @@ class Engine:
         options: list = []
         if code is None and pending is not None:
             taken = {str(x) for x in (pending.get("used") or [])}
-            pool = dict(ent.data.get("pool") or {})
             for r in pending.get("reactions") or []:
                 rid = str(r.get("id") or "")
                 if not rid or rid in taken:
@@ -1939,9 +1965,7 @@ class Engine:
                 cost = {str(k): int(v) for k, v in (r.get("cost") or {}).items()}
                 options.append({
                     "id": rid, "name": str(r.get("name") or rid),
-                    "affordable": (not self._bound_payment(ent, cost)["missing"]
-                                   if "pool_costs" in (self._check_spec or {})
-                                   else not affordability_gaps(pool, cost)),
+                    "affordable": not self.pool_payment(ent, cost)["missing"],
                 })
         return {
             "allowed": code is None,
@@ -1985,18 +2009,7 @@ class Engine:
         if reaction_id in used:
             raise ReactionError(f"reaction {reaction_id!r} already used this attack")
         cost = {str(k): int(v) for k, v in (reaction.get("cost") or {}).items()}
-        if "pool_costs" in (self._check_spec or {}):
-            self._pay_bound_pool(ent, "reaction", reaction_id, cost)
-        else:
-            pool = dict(ent.data.get("pool") or {})
-            missing = affordability_gaps(pool, cost)
-            if missing:
-                raise UnaffordableError(actor, "reaction", reaction_id, missing)
-            for attr, n in cost.items():
-                pool[attr] = pool.get(attr, 0) - n
-                if pool[attr] <= 0:
-                    del pool[attr]
-            ent.data["pool"] = pool
+        self._pay_bound_pool(ent, "reaction", reaction_id, cost)
         used.append(reaction_id)
         pending["used"] = used
         # One more try is spent this round, whatever the die says (D-038).
@@ -2674,18 +2687,13 @@ class Engine:
                                       "missing": short or extra_keys})
                 raise UnaffordableError(actor, item_label, ability, short or extra_keys)
             commit = {k: int(declared.get(k, need)) for k, need in cost.items()}
-        pool = dict(ent.data.get("pool") or {})
-        missing = affordability_gaps(pool, commit)
+        payment = self.pool_payment(ent, commit)
+        missing = payment["missing"]
         if missing:
             self._results.append({"kind": kind, "actor": actor, "item": item_label,
                                   "rejected": True, "reason": "unaffordable", "missing": missing})
             raise UnaffordableError(actor, item_label, ability, missing)
-        # Commit the cost: the dice are spent whether the attempt succeeds or not.
-        for attr, n in commit.items():
-            pool[attr] = pool.get(attr, 0) - n
-            if pool[attr] <= 0:
-                del pool[attr]
-        ent.data["pool"] = pool
+        ent.data["pool"] = payment["pool"]
         # Resolve the outcome. A card that declares a `check` is resolved through the
         # *situational* gate (decision D-013 / open question O-019): its difficulty is
         # derived, not flat — the environment (the current location's modifiers), the
@@ -4676,7 +4684,17 @@ class Engine:
         self._apply_sanity(ent, heal, "lit room")
         return heal
 
-    def _bound_payment(self, ent, cost):
+    def pool_payment(self, ent, cost):
+        """Project a payment without changing the seat. Old pins keep their evaluator."""
+        if "pool_costs" not in (self._check_spec or {}):
+            pool = dict(ent.data.get("pool") or {})
+            missing = affordability_gaps(pool, cost)
+            if not missing:
+                for attr, n in cost.items():
+                    pool[attr] = pool.get(attr, 0) - n
+                    if pool[attr] <= 0:
+                        del pool[attr]
+            return {"pool": pool, "missing": missing}
         from .core_bridge import resolve_payment
         from .procedures import ProcedureError
 
@@ -4685,12 +4703,11 @@ class Engine:
         except ProcedureError as exc:
             raise EngineError(str(exc)) from exc
 
-
-    def _pay_bound_pool(self, ent, item, action, cost):
-        result = self._bound_payment(ent, cost)
+    def _pay_bound_pool(self, ent, item, action, cost, *, compact=False):
+        result = self.pool_payment(ent, cost)
         if result["missing"]:
             missing = result["missing"]
-            if action in ("recall", "look"):
+            if compact:
                 missing = [line.rsplit(" x", 1)[0] for line in missing]
             raise UnaffordableError(ent.id, item, action, missing)
         ent.data["pool"] = result["pool"]
@@ -4719,7 +4736,7 @@ class Engine:
         costs = (self._check_spec or {}).get("pool_costs")
         if costs is not None:
             cost = costs["look"]
-            self._pay_bound_pool(ent, where, "look", cost)
+            self._pay_bound_pool(ent, where, "look", cost, compact=True)
         else:
             pool = dict(ent.data.get("pool") or {})
             if int(pool.get("Vision", 0) or 0) < 1:
@@ -4951,7 +4968,7 @@ class Engine:
         costs = (self._check_spec or {}).get("pool_costs")
         if costs is not None:
             cost = costs["recall"]
-            self._pay_bound_pool(ent, fid or "the mark", "recall", cost)
+            self._pay_bound_pool(ent, fid or "the mark", "recall", cost, compact=True)
         else:
             pool = dict(ent.data.get("pool") or {})
             if int(pool.get("Insight", 0) or 0) < 1:
@@ -5294,16 +5311,7 @@ class Engine:
         if not opened and (check or cost):
             commit = dict(cost)
             if commit:
-                pool = dict(ent.data.get("pool") or {})
-                missing = affordability_gaps(pool, commit)
-                if missing:
-                    raise UnaffordableError(ent.id, str(match.get("id") or name),
-                                            "examine", missing)
-                for attr, n in commit.items():
-                    pool[attr] = pool.get(attr, 0) - n
-                    if pool[attr] <= 0:
-                        del pool[attr]
-                ent.data["pool"] = pool
+                self._pay_bound_pool(ent, str(match.get("id") or name), "examine", commit)
             if not check:
                 # Tool + spend alone can open a sealed place with no roll.
                 pass
@@ -5726,15 +5734,7 @@ class Engine:
         cost = dict(spec["cost"])
         # Pool points are committed before the dice, hit or miss (like the wait).
         if cost:
-            pool = dict(ent.data.get("pool") or {})
-            missing = affordability_gaps(pool, cost)
-            if missing:
-                raise UnaffordableError(ent.id, "the skiffman", "knife", missing)
-            for attr, n in cost.items():
-                pool[attr] = pool.get(attr, 0) - n
-                if pool[attr] <= 0:
-                    del pool[attr]
-            ent.data["pool"] = pool
+            self._pay_bound_pool(ent, "the skiffman", "knife", cost)
         check = {"ability": check_ability, "dc": spec["dc"],
                  "tag": "persuade" if persuade else str(spec.get("tag") or "force"),
                  "partial": 3}
@@ -7449,8 +7449,7 @@ class Engine:
                     if ability else "Force the door"),
             }
             if who is not None and cost:
-                pool = dict(who.data.get("pool") or {})
-                info["force"]["affordable"] = not affordability_gaps(pool, cost)
+                info["force"]["affordable"] = not self.pool_payment(who, cost)["missing"]
             elif cost:
                 info["force"]["affordable"] = False
             else:
@@ -7507,15 +7506,7 @@ class Engine:
             if short or extra:
                 raise UnaffordableError(actor, dest.id, "force", short or extra)
             commit = {k: int(declared.get(k, need)) for k, need in cost.items()}
-        pool = dict(ent.data.get("pool") or {})
-        missing = affordability_gaps(pool, commit)
-        if missing:
-            raise UnaffordableError(actor, dest.id, "force", missing)
-        for attr, n in commit.items():
-            pool[attr] = pool.get(attr, 0) - n
-            if pool[attr] <= 0:
-                del pool[attr]
-        ent.data["pool"] = pool
+        self._pay_bound_pool(ent, dest.id, "force", commit)
         check = force.get("check") if isinstance(force.get("check"), dict) else {}
         prose = force.get("prose") if isinstance(force.get("prose"), dict) else {}
         result = "done"

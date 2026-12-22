@@ -178,6 +178,14 @@ def resolve_round_pool(procedure, actor, dice, roller, command_id=None):
     return receipt["state"]["pool"][actor], receipt["shown"]
 
 
+def kernel_offers(spec, balances, hand, has_target):
+    project = getattr(_core(), "kernel_offers", None)
+    if not callable(project):
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core for card offers")
+    return _call(project, json.dumps({"spec": spec, "balances": balances,
+                                      "hand": hand, "has_target": has_target}))
+
+
 def resolve_kernel(spec, action, actor, target, state, roller, command_id=None):
     binding = {"kind": "pool", "actor": actor, "spec": spec, "state": state}
     command = {"type": "play", "actor": actor, "action": action, "target": target}

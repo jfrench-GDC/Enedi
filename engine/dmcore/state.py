@@ -27,6 +27,8 @@ import os
 import shutil
 import sqlite3
 import time
+from functools import wraps
+from threading import RLock
 import uuid
 from contextlib import contextmanager
 from copy import deepcopy
@@ -791,6 +793,15 @@ def _campaign_from_snapshot(snapshot: dict) -> Campaign:
     return campaign
 
 
+def _serialized(method):
+    """Keep reads and writes on this connection out of another thread's play step."""
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self.play_lock:
+            return method(self, *args, **kwargs)
+    return call
+
+
 class StateStore:
     """A SQLite-backed persistent store. The source of truth for a campaign.
 
@@ -807,6 +818,7 @@ class StateStore:
                  mirror_path: "str | None" = None, enable_mirror: bool = True) -> None:
         self.path = path
         self._native = None
+        self.play_lock = RLock()
         self._tx_depth = 0
         self._pending_mirrors = []
         if _native_store_available():
@@ -971,37 +983,38 @@ class StateStore:
         The outer scope takes the write lock immediately so a second connection
         cannot start another writer for this store while the transaction is open.
         """
-        outer = self._tx_depth == 0
-        if outer:
-            if self._native is not None:
-                self._native.begin_immediate()
-            else:
-                self.conn.execute("BEGIN IMMEDIATE")
-        self._tx_depth += 1
-        try:
-            yield
+        with self.play_lock:
+            outer = self._tx_depth == 0
             if outer:
                 if self._native is not None:
-                    self._native.commit()
+                    self._native.begin_immediate()
                 else:
-                    self.conn.commit()
-                mirrors = self._pending_mirrors
-                self._pending_mirrors = []
-                for campaign in mirrors:
-                    self._mirror(campaign)
-        except Exception:
-            if outer:
-                try:
+                    self.conn.execute("BEGIN IMMEDIATE")
+            self._tx_depth += 1
+            try:
+                yield
+                if outer:
                     if self._native is not None:
-                        self._native.rollback()
+                        self._native.commit()
                     else:
-                        self.conn.rollback()
-                except sqlite3.Error:
-                    pass
-                self._pending_mirrors = []
-            raise
-        finally:
-            self._tx_depth -= 1
+                        self.conn.commit()
+                    mirrors = self._pending_mirrors
+                    self._pending_mirrors = []
+                    for campaign in mirrors:
+                        self._mirror(campaign)
+            except Exception:
+                if outer:
+                    try:
+                        if self._native is not None:
+                            self._native.rollback()
+                        else:
+                            self.conn.rollback()
+                    except sqlite3.Error:
+                        pass
+                    self._pending_mirrors = []
+                raise
+            finally:
+                self._tx_depth -= 1
 
     def _migrate_to_v2(self) -> None:
         """Playtest Stats: campaign provenance, scenario_versions, action_log."""
@@ -1227,6 +1240,7 @@ class StateStore:
             (campaign_id, contents),
         )
 
+    @_serialized
     def save_transcript(self, campaign_id: str, contents: str) -> None:
         if self._native is not None:
             if self._tx_depth:
@@ -1243,6 +1257,7 @@ class StateStore:
         with self.conn:
             self._write_transcript(campaign_id, contents)
 
+    @_serialized
     def create_campaign(
         self, c: Campaign, *, transcript: str | None = None, head_slot: str | None = None,
     ) -> str:
@@ -1491,6 +1506,7 @@ class StateStore:
             roller_state=json.loads(row["roller_state"]) if "roller_state" in keys and row["roller_state"] else None,
         )
 
+    @_serialized
     def load_campaign(self, campaign_id: str) -> Campaign:
         """Reconstruct a campaign from its rows. This is 'resume'."""
         if self._native is not None:
@@ -1611,6 +1627,7 @@ class StateStore:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    @_serialized
     def seated_command(self, campaign_id: str, command_id: str) -> dict | None:
         """The stored result of a seated command, if this id was already applied."""
         if self._native is not None:
@@ -1624,6 +1641,7 @@ class StateStore:
             return None
         return {"digest": row["request_digest"], "result": json.loads(row["result"])}
 
+    @_serialized
     def remember_seated_command(
         self, campaign_id: str, command_id: str, kind: str, digest: str, result: dict,
     ) -> None:
@@ -1815,6 +1833,7 @@ class StateStore:
         self.save(campaign)
         return self.load_campaign(campaign.id)
 
+    @_serialized
     def append_action(
         self, campaign_id: str, spec: dict, *, ok: bool = True,
         error: str | None = None, chooser: str | None = None,
@@ -1886,6 +1905,7 @@ class StateStore:
         with self.conn:
             return write()
 
+    @_serialized
     def load_action_log(self, campaign_id: str) -> list[dict]:
         if self._native is not None:
             return json.loads(self._native.load_action_log(campaign_id))

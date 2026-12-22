@@ -1309,6 +1309,8 @@ def check_snapshot(ruleset: str) -> dict | None:
     spec = {"ruleset": ruleset, "family": base["family"], "program": definition["program"],
             "receipt": definition.get("receipt", "outcome"),
             "rules": {k: settings.get(k, v) for k, v in definition["defaults"].items()}}
+    if "seated_cost" in definition:
+        spec["seated_cost"] = definition["seated_cost"]
     if "pool_costs" in base:
         spec["pool_costs"] = copy.deepcopy(base["pool_costs"])
     for action in ("gate", "strike"):

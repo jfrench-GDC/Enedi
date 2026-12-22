@@ -185,6 +185,10 @@ mod python {
         executor::complete_command(body, command).map_err(PyValueError::new_err)
     }
     #[pyfunction]
+    fn kernel_offers(request: &str) -> PyResult<String> {
+        kernel::offers(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
     fn resolve_kernel(request: &str) -> PyResult<String> {
         kernel::resolve(request).map_err(PyValueError::new_err)
     }
@@ -476,6 +480,7 @@ mod python {
         m.add_function(wrap_pyfunction!(evaluate, m)?)?;
         m.add_function(wrap_pyfunction!(replay_logged, m)?)?;
         m.add_function(wrap_pyfunction!(complete_command, m)?)?;
+        m.add_function(wrap_pyfunction!(kernel_offers, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_kernel, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_check, m)?)?;
         m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
