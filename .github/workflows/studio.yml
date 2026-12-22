@@ -82,6 +82,8 @@ jobs:
       - name: Studio for browsers
         working-directory: studio
         run: |
+          # sqlite-wasm-rs compiles SQLite C for wasm32. Apple clang has no wasm32 target.
+          source web/wasm-cc.sh
           rustup target add wasm32-unknown-unknown
           version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock","rb"))["package"] if p["name"]=="wasm-bindgen"))')
           cargo install wasm-bindgen-cli --version "$version" --locked

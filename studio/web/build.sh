@@ -3,6 +3,9 @@
 # folder at /play, /join and /gm. Extra arguments go to Rune's web-build.sh (e.g. --opt, --dev).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# sqlite-wasm-rs needs a clang that can emit wasm32. Apple clang cannot.
+# shellcheck source=wasm-cc.sh
+source web/wasm-cc.sh
 rune=$(cargo metadata --format-version 1 --filter-platform wasm32-unknown-unknown | python3 -c '
 import json, pathlib, sys
 m = json.load(sys.stdin)
