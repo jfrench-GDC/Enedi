@@ -1,15 +1,19 @@
 //! In-process authoring compiler. Rehearsal walks an authoring case and the
 //! executor walks a campaign procedure. A check's margin is [`resolution`].
+#[cfg(not(target_arch = "wasm32"))]
 pub mod archive;
 mod catalogues;
 pub mod checks;
 mod compiler;
 pub mod document;
 pub mod executor;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod graph_mirror;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod host_store;
 pub mod kernel;
 pub mod migration;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod mirror;
 pub mod model;
 pub mod offers;
@@ -19,7 +23,9 @@ pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
 pub mod sheet;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod stats;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod store;
 pub use compiler::{compile, Report};
 use model::Ruleset;
