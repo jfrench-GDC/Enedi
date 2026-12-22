@@ -283,6 +283,184 @@ class Campaign:
 # --------------------------------------------------------------------------- #
 # Backup / restore (file-level; desktop O-012 drill)
 # --------------------------------------------------------------------------- #
+class HostGraphMirror:
+    """Host adapter over the Rust graph sidecar. Campaign objects stay on this side."""
+
+    def __init__(self, native) -> None:
+        self._native = native
+
+    @property
+    def ok(self) -> bool:
+        return bool(getattr(self._native, "ok", False))
+
+    @property
+    def last_sync_mode(self) -> str:
+        return str(getattr(self._native, "last_sync_mode", "noop"))
+
+    @property
+    def replace_count(self) -> int:
+        return int(getattr(self._native, "replace_count", 0))
+
+    @property
+    def incremental_count(self) -> int:
+        return int(getattr(self._native, "incremental_count", 0))
+
+    def _payload(self, campaign) -> str:
+        if hasattr(campaign, "to_dict"):
+            campaign = campaign.to_dict()
+        return json.dumps(campaign, sort_keys=True, default=str)
+
+    def sync_campaign(self, campaign, *, force: bool = False) -> str:
+        if not self.ok or campaign is None:
+            return "noop"
+        return str(self._native.sync_campaign(self._payload(campaign), bool(force)))
+
+    def replace_campaign(self, campaign) -> None:
+        if not self.ok or campaign is None:
+            return
+        self._native.replace_campaign(self._payload(campaign))
+
+    def record_utterance(self, campaign_id: str, utterance: dict) -> None:
+        if not self.ok:
+            return
+        self._native.record_utterance(
+            campaign_id, json.dumps(utterance, sort_keys=True, default=str),
+        )
+
+    def evidence(self, campaign_id: str, knower: str) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.evidence(campaign_id, knower) or [])
+
+    def npc_may_say(self, campaign_id: str, npc_id: str) -> list[str]:
+        if not self.ok:
+            return []
+        return list(self._native.npc_may_say(campaign_id, npc_id) or [])
+
+    def entity_ids_by_kind(self, campaign_id: str, kind: str) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.entity_ids_by_kind(campaign_id, kind) or [])
+
+    def event_ids(self, campaign_id: str, type: str | None = None) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.event_ids(campaign_id, type) or [])
+
+    def play_event_entity_ids(self, campaign_id: str) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.play_event_entity_ids(campaign_id) or [])
+
+    def protocol_event_entity_ids(self, campaign_id: str, last_n: int = 10) -> list[str]:
+        if not self.ok:
+            return []
+        return list(self._native.protocol_event_entity_ids(campaign_id, int(last_n)) or [])
+
+    def utterance_ids(self, campaign_id: str) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.utterance_ids(campaign_id) or [])
+
+    def utterance_texts(self, campaign_id: str) -> list[str]:
+        if not self.ok:
+            return []
+        return list(self._native.utterance_texts(campaign_id) or [])
+
+    def quorum_warrant_ids(self, campaign_id: str) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.quorum_warrant_ids(campaign_id) or [])
+
+    def frame_warrant_ids(self, campaign_id: str) -> set[str]:
+        if not self.ok:
+            return set()
+        return set(self._native.frame_warrant_ids(campaign_id) or [])
+
+    def edge_pairs(self, campaign_id: str, relation: str) -> set[tuple[str, str]]:
+        if not self.ok:
+            return set()
+        return {tuple(pair) for pair in (self._native.edge_pairs(campaign_id, relation) or [])}
+
+    def backup_to(self, path: str) -> bool:
+        if not self.ok:
+            return False
+        return bool(self._native.backup_to(path))
+
+    def close(self) -> None:
+        closer = getattr(self._native, "close", None)
+        if callable(closer):
+            closer()
+
+
+class _NoopGraphMirror:
+    ok = False
+    last_sync_mode = "noop"
+    replace_count = 0
+    incremental_count = 0
+
+    def sync_campaign(self, campaign, *, force: bool = False) -> str:
+        return "noop"
+
+    def replace_campaign(self, campaign) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    def backup_to(self, path: str) -> bool:
+        return False
+
+    def evidence(self, campaign_id: str, knower: str) -> set[str]:
+        return set()
+
+    def npc_may_say(self, campaign_id: str, npc_id: str) -> list[str]:
+        return []
+
+    def entity_ids_by_kind(self, campaign_id: str, kind: str) -> set[str]:
+        return set()
+
+    def event_ids(self, campaign_id: str, type: str | None = None) -> set[str]:
+        return set()
+
+    def play_event_entity_ids(self, campaign_id: str) -> set[str]:
+        return set()
+
+    def protocol_event_entity_ids(self, campaign_id: str, last_n: int = 10) -> list[str]:
+        return []
+
+    def utterance_ids(self, campaign_id: str) -> set[str]:
+        return set()
+
+    def utterance_texts(self, campaign_id: str) -> list[str]:
+        return []
+
+    def quorum_warrant_ids(self, campaign_id: str) -> set[str]:
+        return set()
+
+    def frame_warrant_ids(self, campaign_id: str) -> set[str]:
+        return set()
+
+    def edge_pairs(self, campaign_id: str, relation: str) -> set[tuple[str, str]]:
+        return set()
+
+    def record_utterance(self, campaign_id: str, utterance: dict) -> None:
+        return None
+
+
+def open_graph_mirror(path: str | None = None) -> HostGraphMirror | _NoopGraphMirror:
+    """Open the production graph sidecar. Rust owns the adapter when the core is present."""
+    try:
+        import enedi_core
+    except ImportError:
+        from .mnestic_store import open_mirror
+        return open_mirror(path)
+    native_cls = getattr(enedi_core, "NativeGraphMirror", None)
+    if not callable(native_cls):
+        raise RuntimeError("The native graph mirror is missing")
+    return HostGraphMirror(native_cls(path or ":memory:"))
+
+
 def mirror_sidecar_path(sqlite_path: str) -> "str | None":
     """Path of the Mnestic sidecar for a on-disk campaign DB, or None if N/A."""
     if not sqlite_path or sqlite_path == ":memory:":
@@ -298,6 +476,18 @@ def _remove_sqlite_tree(path: str) -> None:
         candidate = path + suffix
         if os.path.exists(candidate):
             os.remove(candidate)
+
+
+def _assert_sqlite_integrity(path: str) -> None:
+    """Refuse a backup or restore whose SQLite file fails ``PRAGMA integrity_check``."""
+    probe = sqlite3.connect(path)
+    try:
+        row = probe.execute("PRAGMA integrity_check").fetchone()
+    finally:
+        probe.close()
+    result = row[0] if row is not None else ""
+    if result != "ok":
+        raise RuntimeError(f"Backup integrity check failed: {result}")
 
 
 def _copy_sqlite_tree(src: str, dest: str) -> None:
@@ -328,13 +518,17 @@ def backup_campaign_files(
     os.makedirs(dest_dir, exist_ok=True)
     dest_sqlite = os.path.join(dest_dir, _BACKUP_SQLITE_NAME)
     if connection is not None:
-        connection.commit()
-        dest = sqlite3.connect(dest_sqlite)
-        try:
-            connection.backup(dest)
-        finally:
-            dest.close()
-        schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if hasattr(connection, "backup_to"):
+            schema_version = connection.backup_to(dest_sqlite)
+        else:
+            connection.commit()
+            dest = sqlite3.connect(dest_sqlite)
+            try:
+                connection.backup(dest)
+            finally:
+                dest.close()
+            schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
+        _assert_sqlite_integrity(dest_sqlite)
     else:
         if not os.path.exists(sqlite_path):
             raise FileNotFoundError(sqlite_path)
@@ -344,6 +538,7 @@ def backup_campaign_files(
             schema_version = probe.execute("PRAGMA user_version").fetchone()[0]
         finally:
             probe.close()
+    _assert_sqlite_integrity(dest_sqlite)
 
     mnestic_dest = os.path.join(dest_dir, _BACKUP_SQLITE_NAME + ".mnestic.db")
     mnestic_out = None
@@ -383,6 +578,7 @@ def restore_campaign_files(backup_dir: str, dest_sqlite: str) -> dict:
     src_sqlite = os.path.join(backup_dir, _BACKUP_SQLITE_NAME)
     if not os.path.exists(src_sqlite):
         raise FileNotFoundError(f"No {_BACKUP_SQLITE_NAME!r} in {backup_dir}")
+    _assert_sqlite_integrity(src_sqlite)
     parent = os.path.dirname(os.path.abspath(dest_sqlite))
     if parent:
         os.makedirs(parent, exist_ok=True)
@@ -404,6 +600,197 @@ def restore_campaign_files(backup_dir: str, dest_sqlite: str) -> dict:
 # --------------------------------------------------------------------------- #
 # Persistent store
 # --------------------------------------------------------------------------- #
+class _RustRow(dict):
+    """sqlite3.Row stand-in for callers that still read ``store.conn``."""
+
+    def __init__(self, mapping: dict, values: list):
+        super().__init__(mapping)
+        self._values = list(values)
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return self._values[key]
+        return super().__getitem__(key)
+
+    def keys(self):
+        return super().keys()
+
+    def __iter__(self):
+        return iter(self._values)
+
+
+class _RustCursor:
+    def __init__(self, payload: dict):
+        self._rows = [
+            _RustRow(row.get("map") or {}, row.get("values") or [])
+            for row in payload.get("rows") or []
+        ]
+        self.rowcount = int(payload.get("rowcount") or 0)
+        self._index = 0
+
+    def fetchone(self):
+        if self._index >= len(self._rows):
+            return None
+        row = self._rows[self._index]
+        self._index += 1
+        return row
+
+    def fetchall(self):
+        rows = self._rows[self._index :]
+        self._index = len(self._rows)
+        return rows
+
+    def __iter__(self):
+        return iter(self.fetchall())
+
+
+class _RustConn:
+    """Inspection and remaining SQL callers share the Rust-owned connection."""
+
+    def __init__(self, native, *, archive: bool = False):
+        self._native = native
+        self._archive = archive
+        self.row_factory = None
+        self._trace = None
+
+    def execute(self, sql, params=()):
+        if self._trace is not None:
+            self._trace(sql)
+        text = str(sql).strip().rstrip(";").strip()
+        head = text.split(None, 1)[0].upper() if text else ""
+        if (
+            ";" in text
+            or head not in {"SELECT", "WITH", "EXPLAIN", "PRAGMA"}
+            or (head == "PRAGMA" and "=" in str(sql))
+        ):
+            raise sqlite3.OperationalError("Python SQL cannot write a live campaign")
+        payload = json.loads(
+            self._native.execute(sql, json.dumps(list(params), default=str))
+        )
+        return _RustCursor(payload)
+
+    def executescript(self, sql):
+        raise sqlite3.OperationalError("Python SQL cannot write a live campaign")
+
+    def commit(self):
+        if hasattr(self._native, "commit"):
+            try:
+                self._native.commit()
+            except Exception as exc:
+                if "no transaction is active" not in str(exc):
+                    raise
+
+    def rollback(self):
+        if hasattr(self._native, "rollback"):
+            try:
+                self._native.rollback()
+            except Exception as exc:
+                if "no transaction is active" not in str(exc):
+                    raise
+
+    def close(self):
+        closer = getattr(self._native, "close", None)
+        if callable(closer):
+            closer()
+
+    def backup_to(self, dest_sqlite: str) -> int:
+        return int(self._native.backup_to(dest_sqlite))
+
+    def backup(self, dest) -> None:
+        row = dest.execute("PRAGMA database_list").fetchone()
+        path = row[2] if not isinstance(row, sqlite3.Row) else row["file"]
+        self.backup_to(path)
+
+    def set_trace_callback(self, callback) -> None:
+        self._trace = callback
+        setter = getattr(self._native, "set_trace", None)
+        if callable(setter):
+            setter(callback)
+
+    def setlimit(self, *_args, **_kwargs) -> None:
+        return None
+
+    def __enter__(self):
+        self._native.begin_immediate()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if exc_type is None:
+            self._native.commit()
+        else:
+            self._native.rollback()
+
+
+def _native_store_available() -> bool:
+    try:
+        import enedi_core
+    except ImportError:
+        return False
+    return callable(getattr(enedi_core, "NativeStore", None))
+
+
+def _campaign_from_snapshot(snapshot: dict) -> Campaign:
+    campaign = Campaign(
+        id=snapshot["id"],
+        scenario_id=snapshot["scenario_id"],
+        ruleset=snapshot["ruleset"],
+        status=snapshot.get("status") or "active",
+        created_at=snapshot.get("created_at") or now(),
+        updated_at=snapshot.get("updated_at") or now(),
+        current_location=snapshot.get("current_location"),
+        objectives=snapshot.get("objectives") or {},
+        procedure_state=snapshot.get("procedure_state") or {},
+        runtime=snapshot.get("runtime"),
+        play_source=str(snapshot.get("play_source") or "unknown"),
+        scenario_revision=snapshot.get("scenario_revision"),
+        seed=snapshot.get("seed"),
+        deterministic=bool(snapshot.get("deterministic", True)),
+        roller_state=snapshot.get("roller_state"),
+    )
+    for entity_id, entity in (snapshot.get("entities") or {}).items():
+        campaign.entities[entity_id] = Entity(
+            id=entity.get("id") or entity_id,
+            kind=entity.get("kind") or "",
+            name=entity.get("name") or "",
+            data=entity.get("data") or {},
+        )
+    for edge in snapshot.get("edges") or []:
+        campaign.edges.append(
+            Edge(edge["src"], edge["dst"], edge["relation"], edge.get("data") or {})
+        )
+    for fact in snapshot.get("facts") or []:
+        campaign.facts.append(
+            Fact(fact["id"], fact["kind"], fact["text"], fact.get("known_by") or [])
+        )
+    for roll in snapshot.get("roll_log") or []:
+        campaign.roll_log.append(
+            RollRecord(
+                id=roll["id"],
+                campaign_id=roll.get("campaign_id") or campaign.id,
+                ts=roll.get("ts") or "",
+                actor=roll.get("actor") or "",
+                formula=roll.get("formula") or "",
+                total=int(roll.get("total") or 0),
+                dice=roll.get("dice") or [],
+                modifier=int(roll.get("modifier") or 0),
+                purpose=roll.get("purpose") or "",
+                outcome=roll.get("outcome"),
+            )
+        )
+    for event in snapshot.get("event_log") or []:
+        campaign.event_log.append(
+            EventRecord(
+                id=event["id"],
+                campaign_id=event.get("campaign_id") or campaign.id,
+                ts=event.get("ts") or "",
+                type=event.get("type") or "",
+                payload=event.get("payload") or {},
+            )
+        )
+    campaign.utterances = list(snapshot.get("utterances") or [])
+    return campaign
+
+
 class StateStore:
     """A SQLite-backed persistent store. The source of truth for a campaign.
 
@@ -419,40 +806,58 @@ class StateStore:
     def __init__(self, path: str = ":memory:", *, mirror=None,
                  mirror_path: "str | None" = None, enable_mirror: bool = True) -> None:
         self.path = path
-        # The phone server handles one request at a time (single-threaded), so writes
-        # are serialised. The flag lets a test harness drive the server from another
-        # thread without tripping sqlite3's creator-thread check.
-        self.conn = sqlite3.connect(path, check_same_thread=False)
-        self.conn.row_factory = sqlite3.Row
+        self._native = None
         self._tx_depth = 0
         self._pending_mirrors = []
-        try:
-            if path != ":memory:":
-                self.conn.execute("PRAGMA journal_mode=WAL")
-            self.conn.execute("PRAGMA foreign_keys=ON")
-            self._create()
-            self._migrate()
-        except Exception:
-            self.conn.close()
-            raise
-        # Dual-write: Mnestic mirrors the graph for Datalog evidence / knowledge.
-        # SQLite remains the engine source of truth. Missing mnestic → no-op mirror.
+        if _native_store_available():
+            import enedi_core
+            try:
+                self._native = enedi_core.NativeStore(path)
+            except Exception as exc:
+                message = str(exc)
+                if "newer than supported" in message:
+                    raise RuntimeError(message) from exc
+                raise
+            self.conn = _RustConn(self._native)
+        else:
+            # A live campaign file stays on Rust. Python SQLite is only the
+            # in-memory test store when the native module is absent.
+            if path and path != ":memory:":
+                raise RuntimeError(
+                    "A file-backed campaign needs the native store. "
+                    "Python SQLite cannot write a live campaign file."
+                )
+            # The phone server handles one request at a time (single-threaded), so writes
+            # are serialised. The flag lets a test harness drive the server from another
+            # thread without tripping sqlite3's creator-thread check.
+            self.conn = sqlite3.connect(path, check_same_thread=False)
+            self.conn.row_factory = sqlite3.Row
+            try:
+                self.conn.execute("PRAGMA foreign_keys=ON")
+                self._create()
+                self._migrate()
+            except Exception:
+                self.conn.close()
+                raise
+        # Dual-write: the graph mirror records evidence and knowledge.
+        # SQLite remains the engine source of truth. A missing adapter is a no-op.
         if not enable_mirror:
             self.mirror = None
         elif mirror is not None:
             self.mirror = mirror
         else:
-            from .mnestic_store import open_mirror
             if mirror_path is not None:
                 mpath = mirror_path
             elif path and path != ":memory:":
                 mpath = mirror_sidecar_path(path) or ":memory:"
             else:
                 mpath = ":memory:"
-            self.mirror = open_mirror(mpath)
+            self.mirror = open_graph_mirror(mpath)
 
     def schema_version(self) -> int:
         """SQLite ``user_version`` stamped by ``_migrate`` on open."""
+        if self._native is not None:
+            return int(self._native.schema_version())
         return int(self.conn.execute("PRAGMA user_version").fetchone()[0])
 
     def _migrate(self) -> None:
@@ -547,23 +952,39 @@ class StateStore:
         self.conn.commit()
 
     def _ensure_action_state(self) -> None:
-        """Each logged action can carry the gameplay state that followed it."""
+        """Each logged action can carry the state and the receipt that followed it."""
         cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(action_log)")}
+        changed = False
         if cols and "state" not in cols:
             self.conn.execute("ALTER TABLE action_log ADD COLUMN state TEXT")
+            changed = True
+        if cols and "receipt" not in cols:
+            self.conn.execute("ALTER TABLE action_log ADD COLUMN receipt TEXT")
+            changed = True
+        if changed:
             self.conn.commit()
 
     @contextmanager
     def transaction(self):
-        """Several writes commit together. A nested call joins the open transaction."""
+        """Several writes commit together. A nested call joins the open transaction.
+
+        The outer scope takes the write lock immediately so a second connection
+        cannot start another writer for this store while the transaction is open.
+        """
         outer = self._tx_depth == 0
         if outer:
-            self.conn.execute("BEGIN")
+            if self._native is not None:
+                self._native.begin_immediate()
+            else:
+                self.conn.execute("BEGIN IMMEDIATE")
         self._tx_depth += 1
         try:
             yield
             if outer:
-                self.conn.commit()
+                if self._native is not None:
+                    self._native.commit()
+                else:
+                    self.conn.commit()
                 mirrors = self._pending_mirrors
                 self._pending_mirrors = []
                 for campaign in mirrors:
@@ -571,7 +992,10 @@ class StateStore:
         except Exception:
             if outer:
                 try:
-                    self.conn.rollback()
+                    if self._native is not None:
+                        self._native.rollback()
+                    else:
+                        self.conn.rollback()
                 except sqlite3.Error:
                     pass
                 self._pending_mirrors = []
@@ -612,6 +1036,7 @@ class StateStore:
                 error       TEXT,
                 chooser     TEXT,
                 state       TEXT,
+                receipt     TEXT,
                 PRIMARY KEY (campaign_id, seq)
             );
             """
@@ -734,6 +1159,7 @@ class StateStore:
                 error       TEXT,
                 chooser     TEXT,
                 state       TEXT,
+                receipt     TEXT,
                 PRIMARY KEY (campaign_id, seq)
             );
             """
@@ -761,6 +1187,8 @@ class StateStore:
 
     # -- campaign metadata --
     def campaign_head(self, slot: str, scenario_id: str) -> str | None:
+        if self._native is not None:
+            return self._native.campaign_head(slot, scenario_id)
         row = self.conn.execute(
             "SELECT campaign_id FROM campaign_heads WHERE slot=? AND scenario_id=?",
             (slot, scenario_id),
@@ -768,6 +1196,9 @@ class StateStore:
         return row["campaign_id"] if row else None
 
     def set_campaign_head(self, slot: str, scenario_id: str, campaign_id: str) -> None:
+        if self._native is not None:
+            self._native.set_campaign_head(slot, scenario_id, campaign_id)
+            return
         with self.conn:
             self._write_campaign_head(slot, scenario_id, campaign_id)
 
@@ -779,12 +1210,17 @@ class StateStore:
         )
 
     def read_transcript(self, campaign_id: str) -> str | None:
+        if self._native is not None:
+            return self._native.read_transcript(campaign_id)
         row = self.conn.execute(
             "SELECT contents FROM table_transcripts WHERE campaign_id=?", (campaign_id,),
         ).fetchone()
         return row["contents"] if row else None
 
     def _write_transcript(self, campaign_id: str, contents: str) -> None:
+        if self._native is not None:
+            self._native.save_transcript(campaign_id, contents)
+            return
         self.conn.execute(
             """INSERT INTO table_transcripts (campaign_id, contents) VALUES (?, ?)
                ON CONFLICT(campaign_id) DO UPDATE SET contents=excluded.contents""",
@@ -792,12 +1228,62 @@ class StateStore:
         )
 
     def save_transcript(self, campaign_id: str, contents: str) -> None:
+        if self._native is not None:
+            if self._tx_depth:
+                self._write_transcript(campaign_id, contents)
+                return
+            self._native.begin_immediate()
+            try:
+                self._write_transcript(campaign_id, contents)
+                self._native.commit()
+            except Exception:
+                self._native.rollback()
+                raise
+            return
         with self.conn:
             self._write_transcript(campaign_id, contents)
 
     def create_campaign(
         self, c: Campaign, *, transcript: str | None = None, head_slot: str | None = None,
     ) -> str:
+        if self._native is not None:
+            payload = c.to_dict()
+            if head_slot is not None:
+                payload["head_slot"] = head_slot
+
+            def write_native() -> str:
+                updated = self._native.save_snapshot(
+                    json.dumps(payload, sort_keys=True, default=str)
+                )
+                self._upsert_entities(c)
+                if getattr(self, "crash_after", None) == "campaign":
+                    raise OSError("crash after campaign write")
+                if transcript is not None:
+                    self._write_transcript(c.id, transcript)
+                return updated
+
+            try:
+                if self._tx_depth:
+                    updated_at = write_native()
+                    self._pending_mirrors.append(c)
+                else:
+                    self._native.begin_immediate()
+                    try:
+                        updated_at = write_native()
+                        self._native.commit()
+                    except Exception:
+                        self._native.rollback()
+                        raise
+                    self._mirror(c)
+            except Exception as exc:
+                message = str(exc)
+                if "test write failure" in message or "constraint" in message.lower() or "abort" in message.lower():
+                    raise sqlite3.IntegrityError(message) from exc
+                if isinstance(exc, (ValueError, OSError, sqlite3.IntegrityError)):
+                    raise
+                raise ValueError(message) from exc
+            c.updated_at = updated_at
+            return c.id
         updated_at = now()
 
         def write() -> None:
@@ -833,6 +1319,8 @@ class StateStore:
                 self.conn.execute("UPDATE campaigns SET roller_state = ? WHERE id = ?",
                                   (json.dumps(c.roller_state), c.id))
             self._upsert_entities(c)
+            if getattr(self, "crash_after", None) == "campaign":
+                raise OSError("crash after campaign write")
             if transcript is not None:
                 self._write_transcript(c.id, transcript)
             if head_slot is not None:
@@ -864,6 +1352,9 @@ class StateStore:
             pass
 
     def _upsert_entities(self, c: Campaign) -> None:
+        if self._native is not None:
+            self._native.save_snapshot(json.dumps(c.to_dict(), sort_keys=True, default=str))
+            return
         for e in c.entities.values():
             self.conn.execute(
                 """INSERT INTO entities (id, campaign_id, kind, name, data)
@@ -962,11 +1453,22 @@ class StateStore:
             )
 
     def save(self, c: Campaign) -> None:
-        """Persist a campaign (idempotent). This is 'save' in save/resume."""
+        """Persist one campaign in a single transaction.
+
+        A failure rolls the write back, so the stored campaign and every other
+        campaign in this file stay as they were. History already committed
+        remains. This is 'save' in save/resume.
+        """
         self.create_campaign(c)
 
     def load_campaign_metadata(self, campaign_id: str) -> Campaign:
         """Read campaign metadata without hydrating graph, rolls, or events."""
+        if self._native is not None:
+            try:
+                snapshot = json.loads(self._native.load_metadata(campaign_id))
+            except Exception as exc:
+                raise KeyError(str(exc)) from exc
+            return _campaign_from_snapshot(snapshot)
         row = self.conn.execute("SELECT * FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
         if not row:
             raise KeyError(f"No campaign {campaign_id!r} in {self.path}")
@@ -991,6 +1493,12 @@ class StateStore:
 
     def load_campaign(self, campaign_id: str) -> Campaign:
         """Reconstruct a campaign from its rows. This is 'resume'."""
+        if self._native is not None:
+            try:
+                snapshot = json.loads(self._native.load_snapshot(campaign_id))
+            except Exception as exc:
+                raise KeyError(str(exc)) from exc
+            return _campaign_from_snapshot(snapshot)
         c = self.load_campaign_metadata(campaign_id)
         for e in self.conn.execute(
             "SELECT * FROM entities WHERE campaign_id=? ORDER BY id", (campaign_id,)
@@ -1044,6 +1552,10 @@ class StateStore:
     @staticmethod
     def content_revision(document: dict) -> str:
         """Path-independent digest of a scenario document for scenario_versions."""
+        from . import core_bridge
+
+        if core_bridge.rust_available():
+            return core_bridge.store_content_revision(document)
         canonical = json.dumps(document, sort_keys=True, default=str, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -1051,6 +1563,13 @@ class StateStore:
         self, scenario_id: str, document: dict, *, source: str = "play",
         revision: str | None = None,
     ) -> str:
+        if self._native is not None:
+            return self._native.upsert_scenario_version(
+                scenario_id,
+                json.dumps(document, sort_keys=True, default=str),
+                source,
+                revision,
+            )
         rev = revision or self.content_revision(document)
         payload = json.dumps(document, sort_keys=True, default=str)
         with self.conn:
@@ -1065,6 +1584,9 @@ class StateStore:
         return rev
 
     def load_scenario_version(self, revision: str) -> dict | None:
+        if self._native is not None:
+            loaded = json.loads(self._native.load_scenario_version(revision))
+            return loaded
         row = self.conn.execute(
             "SELECT revision, scenario_id, captured_at, source, document FROM scenario_versions WHERE revision=?",
             (revision,),
@@ -1080,6 +1602,8 @@ class StateStore:
         }
 
     def list_scenario_versions(self, scenario_id: str) -> list[dict]:
+        if self._native is not None:
+            return json.loads(self._native.list_scenario_versions(scenario_id))
         rows = self.conn.execute(
             """SELECT revision, scenario_id, captured_at, source
                FROM scenario_versions WHERE scenario_id=? ORDER BY captured_at DESC""",
@@ -1089,6 +1613,8 @@ class StateStore:
 
     def seated_command(self, campaign_id: str, command_id: str) -> dict | None:
         """The stored result of a seated command, if this id was already applied."""
+        if self._native is not None:
+            return json.loads(self._native.seated_command(campaign_id, command_id))
         row = self.conn.execute(
             """SELECT request_digest, result FROM procedure_commands
                WHERE campaign_id = ? AND command_id = ?""",
@@ -1102,6 +1628,15 @@ class StateStore:
         self, campaign_id: str, command_id: str, kind: str, digest: str, result: dict,
     ) -> None:
         """Persist a seated command. A second insert of the same id conflicts."""
+        if self._native is not None:
+            try:
+                self._native.remember_seated_command(
+                    campaign_id, command_id, kind, digest,
+                    json.dumps(result, sort_keys=True, default=str),
+                )
+            except Exception as exc:
+                raise sqlite3.IntegrityError(str(exc)) from exc
+            return
         payload = (
             campaign_id, command_id, str(kind or ""), digest,
             json.dumps(result, sort_keys=True, default=str), command_id,
@@ -1121,24 +1656,228 @@ class StateStore:
         with self.conn:
             write()
 
+    def commit_outcome(
+        self,
+        campaign: Campaign,
+        spec: dict,
+        *,
+        ok: bool = True,
+        error: str | None = None,
+        chooser: str | None = None,
+        state: dict | None = None,
+        receipt: dict | None = None,
+        command_id: str | None = None,
+        kind: str = "",
+        digest: str | None = None,
+        result: dict | None = None,
+        crash_after: str | None = None,
+    ) -> int:
+        """Persist the campaign with the receipt, replay entry, and command identity.
+
+        The writes commit once together. A crash after the campaign write, after
+        the receipt, or after the identity row leaves the previous campaign.
+        A receipt that already carries an ``id`` cannot be stored twice for the
+        same campaign.
+        """
+        with self.transaction():
+            self.save(campaign)
+            if crash_after == "campaign":
+                raise OSError("crash after campaign write")
+            return self.commit_play_step(
+                campaign.id, spec, ok=ok, error=error, chooser=chooser,
+                state=state, receipt=receipt, command_id=command_id, kind=kind,
+                digest=digest, result=result, crash_after=crash_after,
+            )
+
+    def commit_play_step(
+        self,
+        campaign_id: str,
+        spec: dict,
+        *,
+        ok: bool = True,
+        error: str | None = None,
+        chooser: str | None = None,
+        state: dict | None = None,
+        receipt: dict | None = None,
+        command_id: str | None = None,
+        kind: str = "",
+        digest: str | None = None,
+        result: dict | None = None,
+        crash_after: str | None = None,
+    ) -> int:
+        """Write the receipt, replay entry, and command identity in one transaction.
+
+        The campaign snapshot is already in the open play transaction. A crash
+        between the receipt and the identity row rolls both back with that
+        snapshot.
+        """
+        with self.transaction():
+            hook = crash_after if crash_after is not None else getattr(self, "crash_after", None)
+            if self._native is not None:
+                try:
+                    seq = int(
+                        self._native.commit_receipt(
+                            campaign_id,
+                            json.dumps(spec, sort_keys=True, default=str),
+                            ok,
+                            error,
+                            chooser,
+                            None if state is None else json.dumps(state, sort_keys=True, default=str),
+                            None if receipt is None else json.dumps(
+                                receipt, sort_keys=True, default=str,
+                            ),
+                            command_id,
+                            kind,
+                            digest,
+                            None if result is None else json.dumps(
+                                result, sort_keys=True, default=str,
+                            ),
+                            hook,
+                        )
+                    )
+                except Exception as exc:
+                    message = str(exc)
+                    if "duplicate receipt" in message:
+                        raise sqlite3.IntegrityError("duplicate receipt") from exc
+                    if "UNIQUE" in message or "constraint" in message.lower():
+                        raise sqlite3.IntegrityError(message) from exc
+                    if "crash after" in message:
+                        raise OSError(message) from exc
+                    raise
+                self._remember_procedure_archive(campaign_id)
+                return seq
+            seq = self.append_action(
+                campaign_id, spec, ok=ok, error=error, chooser=chooser,
+                state=state, receipt=receipt,
+            )
+            if hook == "receipt":
+                raise OSError("crash after receipt write")
+            if command_id and digest and result is not None:
+                self.remember_seated_command(campaign_id, command_id, kind, digest, result)
+            if hook == "identity":
+                raise OSError("crash after identity write")
+            self._remember_procedure_archive(campaign_id)
+            return seq
+
+    def _remember_procedure_archive(self, campaign_id: str) -> None:
+        """Keep the Archive session digest with the seated procedure campaign."""
+        campaign = self.load_campaign(campaign_id)
+        runtime = campaign.runtime if isinstance(campaign.runtime, dict) else {}
+        digest = runtime.get("digest")
+        if runtime.get("kind") != "procedures" or not isinstance(digest, str) or not digest:
+            return
+        from .runtime import Archive
+
+        archive = Archive.on(self.conn)
+        current = archive.session(campaign_id)
+        if current is not None and current.get("digest") not in (None, digest):
+            return
+        state = campaign.procedure_state if isinstance(campaign.procedure_state, dict) else {}
+        pending = state.get("pending")
+        archive.put_session(campaign_id, {
+            "digest": digest,
+            "sequence": len(self.load_action_log(campaign_id)) or 1,
+            "phase": "waiting" if pending else "running",
+            "session": state,
+            "random_state": campaign.roller_state or {},
+            "budgets": {},
+            "executor": state.get("executor") or "rust",
+        })
+
+    def rewrite_action_state(self, campaign_id: str, seq: int, state: dict) -> None:
+        """Replace one logged fingerprint. Replay uses this only as a native write."""
+        if self._native is None:
+            self.conn.execute(
+                "UPDATE action_log SET state=? WHERE campaign_id=? AND seq=?",
+                (json.dumps(state, sort_keys=True), campaign_id, seq),
+            )
+            return
+        self._native.rewrite_action_state(
+            campaign_id, int(seq), json.dumps(state, sort_keys=True, default=str),
+        )
+
+    def install_abort_trigger(self, table: str, message: str = "test write failure") -> None:
+        """Abort the next insert on ``table``. Used to prove a failed write rolls back."""
+        if self._native is None:
+            self.conn.execute(
+                f"""CREATE TRIGGER reject_{table} BEFORE INSERT ON {table}
+                    BEGIN SELECT RAISE(ABORT, '{message}'); END"""
+            )
+            return
+        self._native.install_abort_trigger(table, message)
+
+    def import_campaign(self, document: dict) -> Campaign:
+        """Write an imported campaign document through the live store."""
+        if self._native is not None:
+            self._native.import_campaign(json.dumps(document, sort_keys=True, default=str))
+            return self.load_campaign(document["id"])
+        campaign = _campaign_from_snapshot(document)
+        self.save(campaign)
+        return self.load_campaign(campaign.id)
+
     def append_action(
         self, campaign_id: str, spec: dict, *, ok: bool = True,
         error: str | None = None, chooser: str | None = None,
-        state: dict | None = None,
+        state: dict | None = None, receipt: dict | None = None,
     ) -> int:
+        """Append one replay entry and, when given, the receipt of that step.
+
+        A caller that already holds a transaction commits this row with the
+        campaign it describes. A failure there rolls the entry and the campaign
+        back together. A receipt ``id`` that is already on this campaign's log
+        is refused so a retry cannot store the same outcome twice.
+        """
         payload = None if state is None else json.dumps(state, sort_keys=True, default=str)
+        receipt_payload = None if receipt is None else json.dumps(
+            receipt, sort_keys=True, default=str,
+        )
+        if self._native is not None:
+            try:
+                return int(
+                    self._native.append_action(
+                        campaign_id,
+                        json.dumps(spec, sort_keys=True, default=str),
+                        ok,
+                        error,
+                        chooser,
+                        None if payload is None else payload,
+                        None if receipt_payload is None else receipt_payload,
+                    )
+                )
+            except Exception as exc:
+                message = str(exc)
+                if "duplicate receipt" in message:
+                    raise sqlite3.IntegrityError("duplicate receipt") from exc
+                raise
+        receipt_id = None
+        if isinstance(receipt, dict):
+            raw_id = receipt.get("id")
+            if isinstance(raw_id, str) and raw_id:
+                receipt_id = raw_id
 
         def write() -> int:
+            if receipt_id is not None:
+                for row in self.conn.execute(
+                    "SELECT receipt FROM action_log WHERE campaign_id=?",
+                    (campaign_id,),
+                ):
+                    raw = row["receipt"]
+                    if not raw:
+                        continue
+                    prior = json.loads(raw)
+                    if isinstance(prior, dict) and prior.get("id") == receipt_id:
+                        raise sqlite3.IntegrityError("duplicate receipt")
             row = self.conn.execute(
                 "SELECT COALESCE(MAX(seq), 0) AS m FROM action_log WHERE campaign_id=?",
                 (campaign_id,),
             ).fetchone()
             seq = int(row["m"] or 0) + 1
             self.conn.execute(
-                """INSERT INTO action_log (campaign_id, seq, ts, spec, ok, error, chooser, state)
-                   VALUES (?,?,?,?,?,?,?,?)""",
+                """INSERT INTO action_log
+                   (campaign_id, seq, ts, spec, ok, error, chooser, state, receipt)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
                 (campaign_id, seq, now(), json.dumps(spec, sort_keys=True, default=str),
-                 1 if ok else 0, error, chooser, payload),
+                 1 if ok else 0, error, chooser, payload, receipt_payload),
             )
             return seq
 
@@ -1148,14 +1887,18 @@ class StateStore:
             return write()
 
     def load_action_log(self, campaign_id: str) -> list[dict]:
+        if self._native is not None:
+            return json.loads(self._native.load_action_log(campaign_id))
+        # Read on this connection so a live writer sees its own commits.
         rows = self.conn.execute(
-            """SELECT seq, ts, spec, ok, error, chooser, state FROM action_log
+            """SELECT seq, ts, spec, ok, error, chooser, state, receipt FROM action_log
                WHERE campaign_id=? ORDER BY seq""",
             (campaign_id,),
         ).fetchall()
         out = []
         for r in rows:
             raw = r["state"]
+            raw_receipt = r["receipt"]
             out.append({
                 "seq": r["seq"],
                 "ts": r["ts"],
@@ -1164,10 +1907,13 @@ class StateStore:
                 "error": r["error"],
                 "chooser": r["chooser"],
                 "state": json.loads(raw) if raw else None,
+                "receipt": json.loads(raw_receipt) if raw_receipt else None,
             })
         return out
 
     def event_rows(self, campaign_id: str) -> list[dict]:
+        if self._native is not None:
+            return json.loads(self._native.event_rows(campaign_id))
         rows = self.conn.execute(
             "SELECT id, ts, type, payload FROM event_log WHERE campaign_id=? ORDER BY rowid",
             (campaign_id,),
@@ -1179,6 +1925,8 @@ class StateStore:
         ]
 
     def roll_rows(self, campaign_id: str) -> list[dict]:
+        if self._native is not None:
+            return json.loads(self._native.roll_rows(campaign_id))
         rows = self.conn.execute(
             """SELECT id, ts, actor, formula, total, dice, modifier, purpose, outcome
                FROM roll_log WHERE campaign_id=? ORDER BY rowid""",
@@ -1200,6 +1948,9 @@ class StateStore:
                 mirror.close()
             except Exception:
                 pass
+        if self._native is not None:
+            self._native.close()
+            return
         self.conn.close()
 
     def __enter__(self) -> "StateStore":

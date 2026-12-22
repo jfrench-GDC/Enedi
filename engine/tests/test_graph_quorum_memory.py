@@ -6,7 +6,6 @@ import unittest
 
 from dmcore.engine import Engine
 from dmcore.graph import describe, ground_utterance, protocol_pack, sync_quorum
-from dmcore.mnestic_store import mnestic_available
 from dmcore.scenario import load_scenario
 from dmcore.state import Entity, StateStore, new_id, now
 from tests._util import FakeRoller
@@ -98,7 +97,6 @@ class TestQuorumGraphProjection(unittest.TestCase):
         )
 
 
-@unittest.skipUnless(mnestic_available(), "mnestic not installed")
 class TestQuorumMnesticMirror(unittest.TestCase):
     def test_mirror_sees_warrants_and_quorum_move_after_save(self):
         scenario = load_scenario(FIXTURE)
@@ -255,7 +253,6 @@ class TestProtocolPack(unittest.TestCase):
         self.assertTrue(pack["events"])
 
 
-@unittest.skipUnless(mnestic_available(), "mnestic not installed")
 class TestProtocolPackMnestic(unittest.TestCase):
     def test_mirror_frame_warrant_ids_and_pack_intersect(self):
         scenario = load_scenario(FIXTURE)

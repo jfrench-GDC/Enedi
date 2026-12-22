@@ -1,4 +1,7 @@
 //! Canonical seated state and the replay verdict.
+//!
+//! [`traverse`] owns the action-log walk. The host supplies each apply result;
+//! Rust loads the log shape, steps in seq order, and returns the verdict.
 use serde_json::{json, Map, Value};
 
 pub fn compare_state(left: &str, right: &str) -> Result<String, String> {
@@ -69,6 +72,34 @@ pub fn replay_step(step: &str) -> Result<String, String> {
 
 pub fn replay_close(body: &str) -> Result<String, String> {
     let body: Value = serde_json::from_str(body).map_err(|err| err.to_string())?;
+    Ok(close_value(&body).to_string())
+}
+
+/// Walk recorded steps. Each entry in `steps` is one apply result from the host:
+/// `{seq, spec, expect_ok, error, succeeded_unexpectedly, seated, actual, recorded}`.
+/// `close` carries final location/status fingerprints for [`replay_close`].
+pub fn traverse(steps: &str, close: &str) -> Result<String, String> {
+    let steps: Value = serde_json::from_str(steps).map_err(|err| err.to_string())?;
+    let close: Value = serde_json::from_str(close).map_err(|err| err.to_string())?;
+    let rows = steps
+        .as_array()
+        .ok_or_else(|| "replay steps must be an array".to_string())?;
+    let mut divergences = Vec::new();
+    for row in rows {
+        let step = replay_step(&row.to_string())?;
+        let step: Value = serde_json::from_str(&step).map_err(|err| err.to_string())?;
+        if let Some(rows) = step.get("divergences").and_then(Value::as_array) {
+            divergences.extend(rows.iter().cloned());
+        }
+    }
+    let mut body = close.clone();
+    if let Some(map) = body.as_object_mut() {
+        map.insert("divergences".into(), Value::Array(divergences));
+    }
+    Ok(close_value(&body).to_string())
+}
+
+fn close_value(body: &Value) -> Value {
     let mut divergences = body
         .get("divergences")
         .and_then(Value::as_array)
@@ -91,7 +122,7 @@ pub fn replay_close(body: &str) -> Result<String, String> {
         ok = false;
         divergences.push(json!({ "note": "seated state diverged" }));
     }
-    Ok(json!({
+    json!({
         "ok": ok,
         "reason": if ok { Value::Null } else { json!("diverged") },
         "final_location": final_location,
@@ -99,7 +130,6 @@ pub fn replay_close(body: &str) -> Result<String, String> {
         "status": body.get("status").cloned().unwrap_or(Value::Null),
         "divergences": divergences,
     })
-    .to_string())
 }
 
 fn pending_view(pending: Option<&Value>) -> Value {

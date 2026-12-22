@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from dmcore.graph import evidence, index_world, sync_perception
-from dmcore.mnestic_store import mnestic_available, open_mirror
+from dmcore.state import open_graph_mirror
 from dmcore.provider import ScriptedProvider
 from dmcore.serve import build_app
 
@@ -15,7 +15,6 @@ DOCK = os.path.join(HERE, "..", "scenarios", "nightmare_dicebound.yaml")
 TOKEN = "mnestic-test"
 
 
-@unittest.skipUnless(mnestic_available(), "mnestic not installed")
 class TestMnesticParity(unittest.TestCase):
     def _app(self, db: str = ":memory:"):
         return build_app(
@@ -87,7 +86,7 @@ class TestMnesticParity(unittest.TestCase):
                 mpath = app.store.path + ".mnestic.db"
             finally:
                 app.store.close()
-            again = open_mirror(mpath)
+            again = open_graph_mirror(mpath)
             try:
                 self.assertTrue(again.ok)
                 after = again.evidence(cid, "pc")

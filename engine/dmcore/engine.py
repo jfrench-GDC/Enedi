@@ -517,14 +517,45 @@ class Engine:
         # A successful change records what the actor can now reach, as edges.
         # A rejected action never gets here, so a refusal cannot grow the graph.
         # NPCs get public reveals / open features so their surroundings stay live.
+        # A failed write reloads the last committed campaign, including its history.
+        # An open play transaction still holds this attempt, so that reload waits
+        # until the owner has rolled the attempt back.
         from .graph import sync_perception, sync_quorum
+        roller = self.roller
+        roller_before = roller.capture() if hasattr(roller, "capture") else None
+        results_before = list(self._results)
         sync_quorum(self.campaign)
         for ent in self.campaign.entities.values():
             if ent.kind in ("pc", "npc"):
                 sync_perception(self.campaign, ent.id)
         self._capture_roller()
         if self.persist and self.store is not None:
-            self.store.save(self.campaign)
+            try:
+                self.store.save(self.campaign)
+            except Exception:
+                self._restore_persisted_campaign()
+                if roller_before is not None and hasattr(roller, "restore"):
+                    roller.restore(roller_before)
+                self._results[:] = results_before
+                raise
+
+    def _restore_persisted_campaign(self) -> None:
+        """Put the live campaign back to the last committed rows.
+
+        Callers keep the same campaign object. A campaign that has never been
+        stored stays as it is, and the original save error still propagates.
+        An open transaction still contains this attempt. Reading it would revive
+        the unsaved edit, so the transaction owner rolls those rows back instead.
+        """
+        store = self.store
+        if store is None or getattr(store, "_tx_depth", 0):
+            return
+        try:
+            saved = store.load_campaign(self.campaign.id)
+        except KeyError:
+            return
+        self.campaign.__dict__.clear()
+        self.campaign.__dict__.update(saved.__dict__)
 
     def _capture_roller(self) -> None:
         roller = self.roller

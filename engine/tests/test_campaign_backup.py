@@ -7,13 +7,13 @@ import unittest
 
 from dmcore.engine import Engine
 from dmcore.graph import protocol_pack, sync_quorum
-from dmcore.mnestic_store import mnestic_available, open_mirror
 from dmcore.scenario import load_scenario
 from dmcore.state import (
     SCHEMA_VERSION,
     StateStore,
     backup_campaign_files,
     mirror_sidecar_path,
+    open_graph_mirror,
     restore_campaign_files,
 )
 from tests._util import FakeRoller
@@ -119,10 +119,10 @@ class TestCampaignBackup(unittest.TestCase):
             finally:
                 again.close()
 
-            if had_mirror and mnestic_available():
+            if had_mirror:
                 mpath = restored_paths["mnestic"] or mirror_sidecar_path(live)
                 self.assertTrue(mpath and os.path.exists(mpath))
-                mirror = open_mirror(mpath)
+                mirror = open_graph_mirror(mpath)
                 try:
                     self.assertTrue(mirror.ok)
                     py_events = {

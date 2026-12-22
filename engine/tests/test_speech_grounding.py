@@ -16,7 +16,6 @@ from dmcore.graph import (
     sync_perception,
     sync_quorum,
 )
-from dmcore.mnestic_store import mnestic_available
 from dmcore.scenario import load_scenario
 from dmcore.state import Campaign, Edge, Entity, StateStore, new_id, now
 from tests._util import FakeRoller, make_campaign, BaseTest
@@ -215,7 +214,6 @@ class TestListenerGrounding(unittest.TestCase):
         self.assertIn("Silver Key", ground_text(camp, clue, mirror=Behind(), listeners=["alice"]))
 
 
-@unittest.skipUnless(mnestic_available(), "mnestic not installed")
 class TestSpeechGroundingMnestic(BaseTest):
     def test_grounded_utterance_round_trip_in_mirror(self):
         scenario = load_scenario(QUORUM)
