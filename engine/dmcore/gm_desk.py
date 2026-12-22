@@ -938,14 +938,17 @@ def _give(app, ref: str, to: Entity) -> dict:
 
 def act(app, body: dict) -> dict:
     """Run one GM power. Returns ``{"message": str, ...}``. Raises EngineError."""
+    from .session_host import SessionHost
     from .systems import profile_for
 
-    ask = getattr(app, "_refusal_for_command", None)
-    if callable(ask):
-        refusal = ask()
-        if refusal is not None:
-            from .serve import NoSession
-            raise NoSession(refusal)
+    # A Mock invents every attribute, including the gate. Only a real host asks.
+    if isinstance(getattr(app, "presence", None), SessionHost):
+        ask = getattr(app, "_refusal_for_command", None)
+        if callable(ask):
+            refusal = ask()
+            if refusal is not None:
+                from .serve import NoSession
+                raise NoSession(refusal)
 
     op = str(body.get("op") or "").strip()
     eng = app.engine

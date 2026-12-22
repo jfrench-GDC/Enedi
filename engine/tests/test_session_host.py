@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 from copy import deepcopy
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from dmcore import gm_desk
 from dmcore.cli import _build
@@ -280,6 +281,28 @@ class SessionHostTests(unittest.TestCase):
             held["presence"].state["connections"].get(CLI_CONNECTION),
             "cli-build",
         )
+
+    def test_a_gm_desk_mock_without_a_host_still_runs_the_power(self):
+        """A Mock invents the gate. That invented refusal must not stop a GM power."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        scenario = load_scenario(
+            os.path.join(os.path.dirname(__file__), "..", "scenarios", "ember_hollow.yaml")
+        )
+        store = StateStore(os.path.join(folder.name, "mock-gm.sqlite"))
+        self.addCleanup(store.close)
+        campaign = scenario.build_campaign("mock-gm", seed=1)
+        store.create_campaign(campaign)
+        engine = Engine(campaign, store=store, roller=Roller(seed=1))
+        desk = Mock(engine=engine)
+        held = SimpleNamespace(data={"calendar": {
+            "day": 1, "minute": 0, "travel_minutes": 0, "months": ["Frost"],
+        }})
+        held.save = lambda: None
+        desk.gm_desk.return_value = held
+        played = gm_desk.act(desk, {"op": "calendar", "share": True})
+        self.assertTrue(played.get("message"))
+        self.assertTrue(held.data["calendar"].get("share"))
 
     def test_the_gm_desk_refuses_a_command_with_no_session_without_writing(self):
         """A GM power with no attached session is the gate's refusal, and the save stays."""
