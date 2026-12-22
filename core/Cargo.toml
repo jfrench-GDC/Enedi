@@ -21,5 +21,10 @@ rusqlite = { version = "0.44.0", features = ["backup"] }
 [target.'cfg(windows)'.dependencies]
 rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
 
+# wasm32-unknown-unknown links sqlite-wasm-rs. The wasm-bindgen feature supplies
+# the clock, sleep, random, and timezone hooks that a browser build needs.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+rusqlite = { version = "0.44.0", features = ["backup", "wasm-bindgen"] }
+
 [build-dependencies]
 pyo3-build-config = { version = "0.29", optional = true }

@@ -87,7 +87,7 @@ jobs:
           rustup target add wasm32-unknown-unknown
           version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock","rb"))["package"] if p["name"]=="wasm-bindgen"))')
           cargo install wasm-bindgen-cli --version "$version" --locked
-          cargo check --target wasm32-unknown-unknown --no-default-features
+          cargo build --locked --target wasm32-unknown-unknown --no-default-features
 
       - name: Import signing certificate
         if: env.HAS_CERT == 'true'
