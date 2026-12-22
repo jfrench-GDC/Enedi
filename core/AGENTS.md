@@ -12,6 +12,7 @@
 - A refusal discards tentative writes. Do not expose rehearsal `attempted_trace` as a campaign endpoint.
 - The host may draw the faces Rust requests. Rust names count and sides and refuses an illegal die. The host draw is not a second rules engine.
 - Rehearsal (`rehearse`) and the live executor must agree on mechanical outcomes for mechanics this crate claims.
+- `content` (`core/src/content.rs`) reads YAML and JSON. `authoring_v2` is the only rules format it accepts. A scenario import keeps the places, people, facts, and other sections the file already wrote. An unknown format, a missing name, or an unreachable place is refused, and nothing is imported.
 
 ## When you add a mechanic
 

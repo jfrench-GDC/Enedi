@@ -4,6 +4,7 @@
     python -m dmcore.cli --scenario scenarios/ember_hollow.yaml --manual   # human GM, typed
     python -m dmcore.cli --scenario scenarios/ember_hollow.yaml --resume <id>
     python -m dmcore.cli --scenario scenarios/ember_hollow.yaml --validate  # just check the scenario
+    python -m dmcore.cli --scenario scenarios/ember_hollow.yaml --rust-import  # Rust reader only
     python -m dmcore.cli --scenario scenarios/ember_hollow.yaml --print-state
     python -m dmcore.cli --scenario scenarios/ember_hollow.yaml --demo      # scripted, non-interactive
 
@@ -27,6 +28,20 @@ DEFAULT_DB = os.environ.get("DM_DB", os.path.join("data", "session.sqlite"))
 
 
 def _build(args) -> tuple:
+    if getattr(args, "rust_import", False):
+        from .content_import import import_path
+        report = import_path(args.scenario)
+        if not report.get("ok"):
+            print(f"Rust import refused {args.scenario!r}. Nothing was imported.")
+            for diagnostic in report.get("diagnostics") or []:
+                path = diagnostic.get("path") or "/"
+                message = diagnostic.get("message") or diagnostic.get("code") or "refused"
+                print(f"  - {path}: {message}")
+            raise SystemExit(1)
+        document = report.get("document") or {}
+        print(f"Rust import kept {document.get('id')!r}.")
+        return
+
     scenario = load_scenario(args.scenario)
 
     issues = scenario.validate()
@@ -165,6 +180,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seed", type=int, default=None, help="seed dice for reproducible runs")
     p.add_argument("--manual", action="store_true", help="human-GM mode (typed @-commands)")
     p.add_argument("--validate", action="store_true", help="validate the scenario and exit")
+    p.add_argument("--rust-import", action="store_true",
+                   help="read the file with the Rust importer and exit")
     p.add_argument("--print-state", action="store_true", help="print current state and exit")
     p.add_argument("--demo", action="store_true", help="run a scripted, non-interactive demo")
     p.add_argument("--force", action="store_true", help="run despite validation warnings")

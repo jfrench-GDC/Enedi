@@ -6,6 +6,7 @@ played seats are the seats the file named. An asset path that leaves the file
 is refused and nothing is imported.
 """
 import json
+import os
 
 import pytest
 
@@ -1112,3 +1113,40 @@ def test_a_journal_entry_without_an_id_or_an_unknown_feature_is_not_imported():
     assert "document" not in refused_file
     assert refused_file["diagnostics"][0]["code"] == "UNSUPPORTED_FIELD"
     assert refused_file["diagnostics"][0]["path"] == "/journal_file"
+
+
+def test_the_host_imports_a_scenario_the_rust_reader_accepts(tmp_path):
+    from dmcore.content_import import export_scenario, import_path, import_scenario
+
+    path = tmp_path / "bell.yaml"
+    path.write_text(json.dumps(corridor()), encoding="utf-8")
+    report = import_path(str(path))
+    assert report["ok"] is True, report
+    assert report["document"]["id"] == "bell"
+    assert report["document"]["starting_location"] == "square"
+    again = import_scenario(export_scenario(report["document"], "yaml")["body"])
+    assert again["document"] == report["document"]
+
+
+def test_the_host_refuses_an_unknown_saved_format_and_imports_nothing(tmp_path):
+    from dmcore.content_import import import_path
+
+    path = tmp_path / "bell.yaml"
+    path.write_text("format: pack_v0\nid: bell\n", encoding="utf-8")
+    report = import_path(str(path))
+    assert report["ok"] is False
+    assert "document" not in report
+    assert report["diagnostics"][0]["code"] == "UNKNOWN_FORMAT"
+
+
+def test_the_python_loader_still_opens_a_catalog_file_the_rust_reader_refuses():
+    from dmcore.content_import import import_path
+    from dmcore.scenario import load_scenario
+
+    path = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml")
+    loaded = load_scenario(path)
+    assert loaded.id == "minster-requiem"
+    report = import_path(path)
+    assert report["ok"] is False
+    assert "document" not in report
+    assert report["diagnostics"]
