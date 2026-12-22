@@ -457,6 +457,33 @@ impl Store {
     pub fn connection_mut(&mut self) -> &mut Connection {
         &mut self.conn
     }
+
+    /// Release the SQLite handle. An open hold is rolled back first so a close
+    /// cannot commit a half-written campaign. A failed close returns the store
+    /// still open.
+    pub fn close(mut self) -> Result<(), Box<(Self, String)>> {
+        if let Err(err) = self.rollback_hold() {
+            return Err(Box::new((self, err)));
+        }
+        let Store {
+            conn,
+            path,
+            mirror,
+            tx_hold,
+        } = self;
+        match conn.close() {
+            Ok(()) => Ok(()),
+            Err((conn, err)) => Err(Box::new((
+                Store {
+                    conn,
+                    path,
+                    mirror,
+                    tx_hold,
+                },
+                err.to_string(),
+            ))),
+        }
+    }
 }
 
 fn save_campaign(tx: &Connection, campaign: &CampaignRecord) -> Result<(), String> {
@@ -1565,5 +1592,55 @@ mod tests {
             .unwrap();
         assert_eq!(converted, "2023-11-14T22:13:20Z");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn close_rolls_back_an_open_hold_and_releases_the_file() {
+        let path = temp_db("close-hold");
+        let mut store = Store::open(path.to_str().unwrap()).unwrap();
+        store
+            .save_snapshot(&json!({
+                "id": "played",
+                "scenario_id": "square",
+                "ruleset": "harbour",
+                "current_location": "square",
+                "entities": {},
+            }))
+            .unwrap();
+        store
+            .save_snapshot(&json!({
+                "id": "other",
+                "scenario_id": "square",
+                "ruleset": "harbour",
+                "current_location": "gate",
+                "entities": {},
+            }))
+            .unwrap();
+        store.begin_immediate().unwrap();
+        store
+            .save_snapshot(&json!({
+                "id": "played",
+                "scenario_id": "square",
+                "ruleset": "harbour",
+                "current_location": "cellar",
+                "entities": {},
+            }))
+            .unwrap();
+        store.close().unwrap();
+        let reopened = Store::open(path.to_str().unwrap()).unwrap();
+        assert_eq!(
+            reopened.load_snapshot("played").unwrap()["current_location"],
+            json!("square")
+        );
+        assert_eq!(
+            reopened.load_snapshot("other").unwrap()["current_location"],
+            json!("gate")
+        );
+        reopened.close().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let wal = format!("{}-wal", path.display());
+        let shm = format!("{}-shm", path.display());
+        let _ = std::fs::remove_file(wal);
+        let _ = std::fs::remove_file(shm);
     }
 }
