@@ -349,6 +349,8 @@ class CatalogueRound(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, core_bridge.python_gameplay_disabled(), patch.object(
             Engine, "_legacy_face_edit", side_effect=AssertionError,
         ), patch.object(Engine, "_legacy_round_pool", side_effect=AssertionError), patch.object(
+            Engine, "_legacy_strike", side_effect=AssertionError,
+        ), patch.object(
             Gate, "resolve", side_effect=AssertionError,
         ), patch("dmcore.engine.affordability_gaps", side_effect=AssertionError):
             path = str(Path(folder) / "two.db")

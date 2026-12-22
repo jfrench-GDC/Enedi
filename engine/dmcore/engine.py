@@ -2762,22 +2762,8 @@ class Engine:
         self._save()
         return out
 
-    @_phased("strike")
-    def strike(self, actor: str, target: str, attribute: str | None = None,
-               purpose: str | None = None) -> dict:
-        """A bare-fisted attack: 1 Brawn or 1 Finesse, no bonus, no critical.
-
-        The fallback when no weapon is in hand. It costs one attribute-point from the
-        round's pool (the player names Brawn or Finesse; omitted, the engine takes the
-        first the pool can pay). The d20 carries no to-hit bonus, a hit deals a flat
-        1 damage, and a natural 20 is only a hit — never a doubled critical. A hit wakes
-        the threat; Dicebound enemies open on the next ``roll_round`` (D-015).
-        """
-        ent = self._resolve(actor)
-        self._require_alive(ent)
-        if ent.data.get("pending_attack"):
-            raise PendingAttackError(actor)
-        tgt, aim_point = self._resolve_combat_aim(ent, target)
+    def _legacy_strike(self, ent, tgt, aim_point, actor, attribute, purpose):
+        """Preserve the evaluator of campaigns without a paid check pin."""
         tuned = self._rules()
         cost = int(tuned.get("fist_cost", 1))
         names = tuned.get("fist_attributes") or ["Brawn", "Finesse"]
@@ -2808,12 +2794,50 @@ class Engine:
         rec.outcome = "hit" if hit else "miss"
         damage = 0
         critical = False
-        glancing = False
         if hit:
             damage = int(tuned.get("fist_damage", 1))
             if tuned.get("fist_crit") and natural == crit_on:
                 critical = True
                 damage *= mult
+        return attr, cost, natural, ac, hit, critical, damage
+
+    @_phased("strike")
+    def strike(self, actor: str, target: str, attribute: str | None = None,
+               purpose: str | None = None, *, command_id=None) -> dict:
+        """A bare-fisted attack: 1 Brawn or 1 Finesse, no bonus, no critical.
+
+        The fallback when no weapon is in hand. It costs one attribute-point from the
+        round's pool (the player names Brawn or Finesse; omitted, the engine takes the
+        first the pool can pay). The d20 carries no to-hit bonus, a hit deals a flat
+        1 damage, and a natural 20 is only a hit — never a doubled critical. A hit wakes
+        the threat; Dicebound enemies open on the next ``roll_round`` (D-015).
+        """
+        ent = self._resolve(actor)
+        self._require_alive(ent)
+        if ent.data.get("pending_attack"):
+            raise PendingAttackError(actor)
+        tgt, aim_point = self._resolve_combat_aim(ent, target)
+        if "strike" in (self._check_spec or {}):
+            report, rec = self._recorded_program(ent, self._check_spec["strike"], {
+                "penalty": self._omen_penalty(ent),
+                "keep_low": self._omen_lowest(ent), "defence": int(tgt.ac or 0),
+                "aimed": aim_point is not None, "shift": int((aim_point or {}).get("ac_mod") or 0),
+            }, purpose or f"bare fist at {tgt.name}", command_id,
+               target=tgt.id, preference=str(attribute or ""))
+            if "missing" in report:
+                raise UnaffordableError(actor, "fists", "strike", [" or ".join(report["missing"])])
+            paid = report["payment"]
+            ent.data["pool"] = paid["pool"]
+            attr, cost = paid["resource"], paid["amount"]
+            natural, ac, hit = report["natural"], report["difficulty"], report["success"]
+            critical, damage = report["detail"]["critical"], report["detail"]["damage"]
+            rec.outcome = report["level"]
+        else:
+            attr, cost, natural, ac, hit, critical, damage = self._legacy_strike(
+                ent, tgt, aim_point, actor, attribute, purpose,
+            )
+        glancing = False
+        if hit:
             scaled = self._scale_body_shot(tgt, damage, aim_point)
             glancing = bool(aim_point is None and scaled != damage)
             damage = scaled
@@ -3527,24 +3551,32 @@ class Engine:
                 rec = second
         return natural, rec
 
+    def _recorded_program(self, ent, program, inputs, purpose, command_id=None, **selection):
+        """Supply physical dice and link the selected face to its roll record."""
+        from types import SimpleNamespace
+        from .core_bridge import resolve_check
+        from .procedures import ProcedureError
+
+        start = len(self.campaign.roll_log)
+        roller = SimpleNamespace(roll=functools.partial(self.roll, actor=ent.id, purpose=purpose))
+        try:
+            report = resolve_check(program, ent, inputs, roller, command_id, **selection)
+        except ProcedureError as exc:
+            raise EngineError(str(exc)) from exc
+        if "missing" in report:
+            return report, None
+        rec = next(row for row in self.campaign.roll_log[start:] if row.dice[0] == report["natural"])
+        return report, rec
+
     def _resolve_gate(self, ent: Entity, gate: Gate, purpose: str):
         """Roll the actor's d20 and read the gate, with any omen folded in."""
         if self._check_spec is not None and "gate" in self._check_spec:
-            from types import SimpleNamespace
-            from .core_bridge import resolve_check
             from .gate import GateOutcome
-            from .procedures import ProcedureError
 
             gate = replace(gate, omen=self._omen_penalty(ent))
             inputs = dict(vars(gate), keep_low=self._omen_lowest(ent))
-            start = len(self.campaign.roll_log)
-            roller = SimpleNamespace(roll=functools.partial(self.roll, actor=ent.id, purpose=purpose))
-            try:
-                report = resolve_check(self._check_spec["gate"], ent, inputs, roller)
-            except ProcedureError as exc:
-                raise EngineError(str(exc)) from exc
+            report, rec = self._recorded_program(ent, self._check_spec["gate"], inputs, purpose)
             natural = report["natural"]
-            rec = next(row for row in self.campaign.roll_log[start:] if row.dice[0] == natural)
             result = GateOutcome(
                 outcome=report["level"], natural=natural, total=report["total"],
                 dc=report["difficulty"], choice=gate.choice, proficiency=gate.proficiency,

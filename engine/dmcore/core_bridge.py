@@ -186,11 +186,14 @@ def resolve_kernel(spec, action, actor, target, state, roller, command_id=None):
     return apply_command(RUST, {"action_binding": binding}, command, roller=roller)["receipt"]["result"]
 
 
-def resolve_check(spec, actor, inputs, roller, command_id=None):
+def resolve_check(spec, actor, inputs, roller, command_id=None, *, target=None, preference=None):
     """The host supplies a trusted campaign snapshot and physical dice."""
     binding = {"kind": "check", "actor": actor.id, "spec": spec, "sheet": actor.data,
                "name": actor.name}
     command = {"type": "play", "actor": actor.id, "inputs": inputs}
+    if "payment" in spec:
+        binding.update(state=actor.data.get("pool") or {}, context=inputs, target=target)
+        command.update(target=target, inputs={"preference": preference})
     if command_id:
         command["id"] = command_id
     return apply_command(RUST, {"action_binding": binding}, command, roller=roller)["receipt"]["result"]
@@ -290,7 +293,7 @@ def apply_command(executor: str, session: dict, command: dict, *, roller=None, d
         if roller is not None and not result.get("duplicate"):
             result = _supply_faces(result, roller, command, list(drawn or []), data.get("command_log"))
     result["command"] = kind
-    result["ok"] = True
+    result["ok"] = result.get("status") != "refused"
     receipt = result.get("receipt") if isinstance(result.get("receipt"), dict) else {}
     receipt.setdefault("schema", RECEIPT_SCHEMA)
     receipt.setdefault("command", kind)

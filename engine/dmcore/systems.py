@@ -221,6 +221,7 @@ PROFILES = {
         "check_program": "addition",
         "face_edit": {"cost": 1},
         "gate_program": "graded",
+        "strike_program": "paid_attack",
         "pool_costs": {"study": {"Vision": 1}, "recall": {"Insight": 1}, "look": {"Vision": 1}},
         "round_procedure": {"id": "open_pool", "steps": [{"op": "pool"}]},
         "id": "dicebound",
@@ -1310,11 +1311,17 @@ def check_snapshot(ruleset: str) -> dict | None:
             "rules": {k: settings.get(k, v) for k, v in definition["defaults"].items()}}
     if "pool_costs" in base:
         spec["pool_costs"] = copy.deepcopy(base["pool_costs"])
-    if "gate_program" in base:
-        gate = base["gate_program"]
-        if not isinstance(gate, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", gate):
-            raise ValueError("Invalid gate program reference")
-        spec["gate"] = json.loads(source.with_name(f"{gate}.json").read_text(encoding="utf-8"))
+    for action in ("gate", "strike"):
+        reference = f"{action}_program"
+        if reference not in base:
+            continue
+        program = base[reference]
+        if not isinstance(program, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", program):
+            raise ValueError(f"Invalid {action} program reference")
+        plan = json.loads(source.with_name(f"{program}.json").read_text(encoding="utf-8"))
+        if "defaults" in plan:
+            plan["rules"] = {k: settings.get(k, v) for k, v in plan.pop("defaults").items()}
+        spec[action] = plan
     if "face_edit" in base:
         from .dice import allowed_attributes, dice_shape
         count, _, cap, _ = dice_shape(settings)

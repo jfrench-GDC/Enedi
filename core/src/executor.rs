@@ -398,11 +398,34 @@ fn bound_play(mut session: Value, command: &Value) -> Result<Value, String> {
             return Ok(json!({"status":"completed","session":session,"bound_result":result}));
         }
         Some("check") => {
-            if !command["target"].is_null() || !command["inputs"].is_object() {
+            if command["target"] != binding["target"] || !command["inputs"].is_object() {
                 return Err("Expected check inputs for the acting seat".into());
             }
-            json!({"program": binding["spec"]["program"], "rules": binding["spec"]["rules"],
-                "sheet": binding["sheet"], "name": binding["name"], "inputs": command["inputs"]})
+            let mut request = json!({"program": binding["spec"]["program"], "rules": binding["spec"]["rules"],
+                "sheet": binding["sheet"], "name": binding["name"], "inputs": command["inputs"]});
+            if binding["spec"].get("payment").is_some() {
+                if !binding["context"].is_object()
+                    || command["inputs"]
+                        .as_object()
+                        .is_none_or(|inputs| inputs.len() != 1)
+                    || !binding["target"]
+                        .as_str()
+                        .is_some_and(|id| !id.is_empty() && id != actor)
+                {
+                    return Err("Invalid payment or target".into());
+                }
+                request["inputs"] = binding["context"].clone();
+                let paid = crate::kernel::select_payment(
+                    &binding["spec"],
+                    &binding["state"],
+                    &command["inputs"]["preference"],
+                )?;
+                if paid.get("missing").is_some() {
+                    return Ok(json!({"status":"refused", "session":session, "bound_result":paid}));
+                }
+                request["payment"] = paid;
+            }
+            request
         }
         Some("pool") => json!({"spec": binding["spec"], "actor": actor,
             "target": command["target"], "action": command["action"], "state": binding["state"]}),
@@ -414,7 +437,7 @@ fn bound_play(mut session: Value, command: &Value) -> Result<Value, String> {
 
 fn resolve_bound(mut session: Value) -> Result<Value, String> {
     let check = session["action_binding"]["kind"] == "check";
-    let result = if check {
+    let mut result = if check {
         crate::checks::evaluate_value(&session["execution"])?
     } else {
         crate::kernel::apply(&session["execution"])?
@@ -427,6 +450,10 @@ fn resolve_bound(mut session: Value) -> Result<Value, String> {
         };
         session["pause"] = json!({"kind":"waiting_roll", "draws":draws});
         return Ok(json!({"status":"waiting_roll","waiting":session["pause"],"session":session}));
+    }
+    if let Some(payment) = session["execution"].get("payment").cloned() {
+        session["action_binding"]["state"] = payment["pool"].clone();
+        result["payment"] = payment;
     }
     if !check {
         for field in ["balances", "tracks", "hands"] {
@@ -530,7 +557,7 @@ fn matching_command<'a>(session: &'a Value, command: &Value) -> Result<Option<&'
 fn duplicate_body(session: &Value, prior: &Value) -> Value {
     json!({
         "duplicate": true,
-        "ok": true,
+        "ok": prior["status"] != "refused",
         "command": prior.get("command").cloned().unwrap_or(Value::Null),
         "status": prior.get("status").cloned().unwrap_or(Value::Null),
         "receipt": prior.get("receipt").cloned().unwrap_or(json!({})),
@@ -1146,7 +1173,7 @@ fn with_receipt(mut body: Value, command: &Value) -> Value {
     }
     if let Some(map) = body.as_object_mut() {
         map.insert("command".into(), json!(kind));
-        map.insert("ok".into(), json!(true));
+        map.insert("ok".into(), json!(receipt["status"] != "refused"));
         map.insert("receipt".into(), receipt);
     }
     body

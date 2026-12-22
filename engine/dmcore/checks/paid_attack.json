@@ -1,0 +1,31 @@
+{
+  "defaults": {
+    "fist_cost": 1, "fist_attributes": ["Brawn", "Finesse"],
+    "fist_to_hit": 0, "fist_damage": 1, "fist_crit": false,
+    "crit_natural": 20, "fumble_natural": 1, "crit_multiplier": 2
+  },
+  "payment": {"options": "fist_attributes", "amount": "fist_cost"},
+  "program": {
+    "version": 1,
+    "setup": [
+      ["modifier", ["sub", "$rule.fist_to_hit", "$input.penalty"]],
+      ["difficulty", ["if", "$input.aimed", ["max", 1, ["add", "$input.defence", "$input.shift"]], "$input.defence"]]
+    ],
+    "draws": [{"count": ["if", "$input.keep_low", 2, 1], "sides": 20}],
+    "resolve": [
+      ["natural", ["lowest", "$faces"]],
+      ["total", ["add", "$natural", "$modifier"]],
+      ["margin", ["sub", "$total", "$difficulty"]],
+      ["high", ["eq", "$natural", "$rule.crit_natural"]],
+      ["hit", ["and", ["not", ["eq", "$natural", "$rule.fumble_natural"]], ["or", "$high", ["gte", "$margin", 0]]]],
+      ["critical", ["and", "$hit", ["and", "$rule.fist_crit", "$high"]]],
+      ["damage", ["if", "$hit", ["mul", "$rule.fist_damage", ["if", "$critical", "$rule.crit_multiplier", 1]], 0]]
+    ],
+    "report": {
+      "success": "$hit", "natural": "$natural", "total": "$total", "modifier": "$modifier",
+      "difficulty": "$difficulty", "margin": "$margin", "dice": "$faces",
+      "level": ["if", "$hit", "hit", "miss"],
+      "detail": {"critical": "$critical", "damage": "$damage"}
+    }
+  }
+}

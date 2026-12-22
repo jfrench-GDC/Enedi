@@ -85,6 +85,50 @@ pub(crate) fn pay(balances: &mut Value, costs: &Value, sparse: bool) -> Result<V
     Ok(missing)
 }
 
+/// A named option must be affordable. Without a recognised preference use
+/// the first affordable option in the authored order, as on historical pins.
+pub(crate) fn select_payment(spec: &Value, pool: &Value, preference: &Value) -> Result<Value> {
+    let binding = &spec["payment"];
+    let rules = &spec["rules"];
+    let options = rules[key(&binding["options"])?]
+        .as_array()
+        .filter(|values| !values.is_empty())
+        .ok_or("Missing payment options")?;
+    let price = amount(&rules[key(&binding["amount"])?])?;
+    if price < 0 || !pool.is_object() {
+        return Err("Invalid payment".into());
+    }
+    let mut labels = std::collections::BTreeSet::new();
+    let mut choices = Vec::new();
+    for option in options {
+        let name = key(option)?;
+        if name.trim() != name || !labels.insert(name.to_lowercase()) {
+            return Err("Invalid payment option".into());
+        }
+        choices.push(name);
+    }
+    let requested = preference
+        .as_str()
+        .ok_or("Expected a payment option")?
+        .trim()
+        .to_lowercase();
+    let selected = choices.iter().find(|name| name.to_lowercase() == requested);
+    for name in &choices {
+        if selected.is_some_and(|s| s != name) {
+            continue;
+        }
+        let mut after = pool.clone();
+        if pay(&mut after, &json!({(*name):price}), true)?.is_empty() {
+            return Ok(json!({"resource":name, "amount":price, "pool":after}));
+        }
+    }
+    let missing = choices
+        .into_iter()
+        .map(|name| format!("{name} x{price}"))
+        .collect::<Vec<_>>();
+    Ok(json!({"missing":missing}))
+}
+
 pub(crate) fn apply(request: &Value) -> Result<Value> {
     let spec = &request["spec"];
     let name = key(&request["action"])?;

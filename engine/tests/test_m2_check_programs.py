@@ -268,3 +268,42 @@ def test_pool_interrupt_retry_and_replay(seed, hit):
                 execute_action(dict(request, command_id="missing"), restored)
         assert store.load_campaign(name).entities == restored.campaign.entities
         assert len(store.load_campaign(name).roll_log) == 1
+
+
+def test_paid_check_uses_pinned_alternatives_and_refuses_before_drawing():
+    spec = systems.check_snapshot("dicebound")["spec"]["strike"]
+    spec["rules"].update(fist_attributes=["Sounding", "Wind"], fist_cost=2,
+                         fist_damage=3, fist_crit=True, crit_multiplier=3)
+    pool = {"Sounding": 1, "Wind": 3, "Brawn": 9}
+    context = dict(defence=22, penalty=0, aimed=False, shift=0, keep_low=False)
+    session = {"action_binding": dict(kind="check", actor="ada", target="buoy",
+                                      spec=spec, state=deepcopy(pool), context=context)}
+    command = dict(type="play", actor="ada", target="buoy", id="request",
+                   inputs={"preference": "Sounding"})
+    roller = FakeRoller(faces=[20, 1])
+    with core_bridge.python_gameplay_disabled():
+        for invalid in (dict(command, target="other"), dict(command, actor="bo"),
+                        dict(command, inputs={"preference": "", "defence": 1})):
+            with pytest.raises(ValueError):
+                core_bridge.apply_command("rust", session, invalid, roller=roller)
+        refused = core_bridge.apply_command("rust", session, command, roller=roller)
+        assert refused["status"] == "refused"
+        assert not refused["ok"]
+        assert refused["session"]["action_binding"]["state"] == pool
+        retry = core_bridge.apply_command("rust", dict(session, command_log=refused["command_log"]),
+                                          command, roller=roller)
+        assert retry["duplicate"] and retry["receipt"] == refused["receipt"]
+        assert not retry["ok"]
+        assert roller.queue == [20, 1]
+        command.update(id="other", inputs={"preference": ""})
+        result = core_bridge.apply_command("rust", session, command, roller=roller)
+        paid = result["receipt"]["result"]
+        assert paid["detail"] == {"critical": True, "damage": 9}
+        assert paid["payment"] == {"resource": "Wind", "amount": 2,
+                                   "pool": dict(pool, Wind=1)}
+        assert core_bridge.replay_logged(session, result["command_log"])["ok"]
+        assert roller.queue == [1]
+        assert session["action_binding"]["state"] == pool
+        spec["rules"]["fist_cost"] = 4
+        assert core_bridge.apply_command("rust", session, command, roller=roller)["status"] == "refused"
+        assert roller.queue == [1]

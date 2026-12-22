@@ -1054,7 +1054,8 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         return {"ok": True, **r}
     if t == "strike":  # dicebound: a bare-fisted attack, 1 Brawn or 1 Finesse
         r = engine.strike(spec.get("actor", "pc"), spec["target"],
-                          attribute=spec.get("attribute"), purpose=spec.get("purpose"))
+                          attribute=spec.get("attribute"), purpose=spec.get("purpose"),
+                          command_id=spec.get("command_id"))
         return {"ok": True, **r}
     if t == "improvise":  # dicebound: grab a room object and use it this round
         r = engine.improvise(spec.get("actor", "pc"), spec["item"],
