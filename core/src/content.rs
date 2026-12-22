@@ -2805,7 +2805,7 @@ mod tests {
         json!({
             "id": "bell",
             "title": "Bell",
-            "ruleset": "ember-lite",
+            "ruleset": "hearth-kit",
             "designer": "Mira Holt",
             "author": "Mira Holt",
             "developer": "Enedi",
@@ -2839,7 +2839,7 @@ mod tests {
         let document = &imported["document"];
         assert_eq!(document["id"], "bell");
         assert_eq!(document["title"], "Bell");
-        assert_eq!(document["ruleset"], "ember-lite");
+        assert_eq!(document["ruleset"], "hearth-kit");
         assert_eq!(document["designer"], "Mira Holt");
         assert_eq!(document["author"], "Mira Holt");
         assert_eq!(document["developer"], "Enedi");
@@ -2896,7 +2896,7 @@ mod tests {
         assert!(!refused_ruleset["diagnostics"][0]["message"]
             .as_str()
             .unwrap()
-            .contains("ember-lite"));
+            .contains("hearth-kit"));
 
         let mut missing_start = corridor();
         missing_start
@@ -3547,7 +3547,7 @@ mod tests {
             "id": "hearth",
             "name": "The Cold Hearth",
             "text": "The stones are cold to the touch.",
-            "check": {"ability": "Brawn", "dc": 12, "partial": 3, "tag": "force"},
+            "check": {"ability": "Might", "dc": 12, "partial": 3, "tag": "force"},
             "sounds": {"fail": "sfx-hearth-fail.mp3", "open": "sfx-hearth-open.mp3"}
         }]);
         source["locations"][1]["features"] = json!([{
@@ -3564,7 +3564,7 @@ mod tests {
         assert_eq!(imported["ok"], true, "{imported}");
         let document = &imported["document"];
         let hearth = &document["locations"][0]["features"][0];
-        assert_eq!(hearth["check"]["ability"], "Brawn");
+        assert_eq!(hearth["check"]["ability"], "Might");
         assert_eq!(hearth["check"]["dc"], 12);
         assert_eq!(hearth["check"]["partial"], 3);
         assert_eq!(hearth["check"]["tag"], "force");
@@ -3580,13 +3580,13 @@ mod tests {
         ability_only["locations"][0]["features"] = json!([{
             "id": "hearth",
             "name": "The Cold Hearth",
-            "check": {"ability": "Brawn"},
+            "check": {"ability": "Might"},
             "sounds": {"fail": " "}
         }]);
         let kept = parsed(&import_scenario(&ability_only.to_string()));
         assert_eq!(kept["ok"], true, "{kept}");
         let check = &kept["document"]["locations"][0]["features"][0];
-        assert_eq!(check["check"]["ability"], "Brawn");
+        assert_eq!(check["check"]["ability"], "Might");
         assert!(check["check"].get("dc").is_none());
         assert!(check["check"].get("partial").is_none());
         assert!(check["check"].get("tag").is_none());

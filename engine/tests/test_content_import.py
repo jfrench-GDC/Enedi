@@ -253,7 +253,7 @@ def corridor():
     return {
         "id": "bell",
         "title": "Bell",
-        "ruleset": "ember-lite",
+        "ruleset": "hearth-kit",
         "designer": "Mira Holt",
         "author": "Mira Holt",
         "developer": "Enedi",
@@ -289,7 +289,7 @@ def test_scenario_places_round_trip_credits_and_the_named_start():
     document = imported["document"]
     assert document["id"] == "bell"
     assert document["title"] == "Bell"
-    assert document["ruleset"] == "ember-lite"
+    assert document["ruleset"] == "hearth-kit"
     assert document["designer"] == "Mira Holt"
     assert document["author"] == "Mira Holt"
     assert document["developer"] == "Enedi"
@@ -335,7 +335,7 @@ def test_a_missing_start_or_unreachable_place_is_not_imported():
     refused_ruleset = scenario_report(json.dumps(missing_ruleset))
     assert refused_ruleset["ok"] is False
     assert "document" not in refused_ruleset
-    assert "ember-lite" not in refused_ruleset["diagnostics"][0]["message"]
+    assert "hearth-kit" not in refused_ruleset["diagnostics"][0]["message"]
 
     missing_start = corridor()
     del missing_start["starting_location"]
@@ -869,7 +869,7 @@ def with_hearth_check(source):
             "id": "hearth",
             "name": "The Cold Hearth",
             "text": "The stones are cold to the touch.",
-            "check": {"ability": "Brawn", "dc": 12, "partial": 3, "tag": "force"},
+            "check": {"ability": "Might", "dc": 12, "partial": 3, "tag": "force"},
             "sounds": {"fail": "sfx-hearth-fail.mp3", "open": "sfx-hearth-open.mp3"},
         }
     ]
@@ -884,7 +884,7 @@ def test_feature_checks_and_sound_names_round_trip_without_inventing_either():
     assert imported["ok"] is True, imported
     document = imported["document"]
     hearth = document["locations"][0]["features"][0]
-    assert hearth["check"]["ability"] == "Brawn"
+    assert hearth["check"]["ability"] == "Might"
     assert hearth["check"]["dc"] == 12
     assert hearth["check"]["partial"] == 3
     assert hearth["check"]["tag"] == "force"
@@ -901,14 +901,14 @@ def test_feature_checks_and_sound_names_round_trip_without_inventing_either():
         {
             "id": "hearth",
             "name": "The Cold Hearth",
-            "check": {"ability": "Brawn"},
+            "check": {"ability": "Might"},
             "sounds": {"fail": " "},
         }
     ]
     kept = scenario_report(json.dumps(ability_only))
     assert kept["ok"] is True, kept
     check = kept["document"]["locations"][0]["features"][0]
-    assert check["check"]["ability"] == "Brawn"
+    assert check["check"]["ability"] == "Might"
     assert "dc" not in check["check"]
     assert "partial" not in check["check"]
     assert "tag" not in check["check"]
