@@ -705,7 +705,7 @@ class Engine:
 
     def _ensure_fight(self, actor_ent: Entity) -> None:
         """A blow that lands here wakes the scene's threat clock."""
-        self._raise_threat(self._scene(actor_ent, create=True))
+        self._raise_threat(self._scene(actor_ent, create=True), actor_ent)
 
     def _reveal_weak_points(
         self, pc: Entity, foe: Entity, *, limit: int | None = None,
@@ -1908,7 +1908,9 @@ class Engine:
                 cost = {str(k): int(v) for k, v in (r.get("cost") or {}).items()}
                 options.append({
                     "id": rid, "name": str(r.get("name") or rid),
-                    "affordable": not affordability_gaps(pool, cost),
+                    "affordable": (not self._bound_payment(ent, cost)["missing"]
+                                   if "pool_costs" in (self._check_spec or {})
+                                   else not affordability_gaps(pool, cost)),
                 })
         return {
             "allowed": code is None,
@@ -1952,15 +1954,18 @@ class Engine:
         if reaction_id in used:
             raise ReactionError(f"reaction {reaction_id!r} already used this attack")
         cost = {str(k): int(v) for k, v in (reaction.get("cost") or {}).items()}
-        pool = dict(ent.data.get("pool") or {})
-        missing = affordability_gaps(pool, cost)
-        if missing:
-            raise UnaffordableError(actor, "reaction", reaction_id, missing)
-        for attr, n in cost.items():
-            pool[attr] = pool.get(attr, 0) - n
-            if pool[attr] <= 0:
-                del pool[attr]
-        ent.data["pool"] = pool
+        if "pool_costs" in (self._check_spec or {}):
+            self._pay_bound_pool(ent, "reaction", reaction_id, cost)
+        else:
+            pool = dict(ent.data.get("pool") or {})
+            missing = affordability_gaps(pool, cost)
+            if missing:
+                raise UnaffordableError(actor, "reaction", reaction_id, missing)
+            for attr, n in cost.items():
+                pool[attr] = pool.get(attr, 0) - n
+                if pool[attr] <= 0:
+                    del pool[attr]
+            ent.data["pool"] = pool
         used.append(reaction_id)
         pending["used"] = used
         # One more try is spent this round, whatever the die says (D-038).
@@ -2425,7 +2430,7 @@ class Engine:
             return 0
         return max(1, int(scene.get("combat_round") or 1))
 
-    def _raise_threat(self, scene: dict) -> None:
+    def _raise_threat(self, scene: dict, actor: Entity | None = None) -> None:
         """Mark the scene as a fight and start (or keep) the combat round clock.
 
         The first notice holds the enemy swing until the next counted round, so
@@ -2434,8 +2439,12 @@ class Engine:
         if not scene.get("threat"):
             scene["threat"] = True
             scene["combat_round"] = 1
-            pc = next((e for e in self.campaign.entities.values() if e.kind == "pc"), None)
-            token = int((pc.data.get("round_token", 0) if pc is not None else 0) or 0)
+            # SQLite may reload entities in a different order. The scene owner
+            # supplies the token even when another seat sorts first.
+            if actor is None:
+                actor = next((e for e in self.campaign.entities.values()
+                              if e.kind == "pc" and self._scene(e) is scene), None)
+            token = int(actor.data.get("round_token") or 0) if actor is not None else 0
             scene["attack_from_round"] = token + 1
         else:
             scene["threat"] = True
@@ -3725,7 +3734,7 @@ class Engine:
             src.data["hp"] = int(src.data.get("max_hp") or src.hp or 1)
             conds = [c for c in (src.data.get("conditions") or []) if c != "down"]
             src.data["conditions"] = conds
-            self._raise_threat(self._scene(ent, create=True))
+            self._raise_threat(self._scene(ent, create=True), ent)
             if ent.kind == "pc":
                 self._journal_see_enemies_here(ent)
             return f"{src.name} is here, in the fog."
@@ -3748,7 +3757,7 @@ class Engine:
                 **({field: src.data.get(field) for field in ("tier", "art") if src.data.get(field)}),
             },
         )
-        self._raise_threat(self._scene(ent, create=True))
+        self._raise_threat(self._scene(ent, create=True), ent)
         if ent.kind == "pc":
             self._journal_see_enemies_here(ent)
         return f"Another {src.name} steps out of the fog."
@@ -4045,15 +4054,15 @@ class Engine:
                                          "clock": True})
             return said
         if verb == "close_in" and self.captain_state(ent.id) != "escaped":
-            self._raise_threat(scene)
-            self._draw_threat()
+            self._raise_threat(scene, ent)
+            self._draw_threat(actor=ent)
             said = self._appearance_line() or authored or (
                 "Something in the fog comes up the slipway.")
             self.record_event("remain", {"actor": ent.id, "threat": True, "clock": True})
             return said
         if verb == "draw":
-            self._raise_threat(scene)
-            self._draw_threat(encounter=str(beat.get("encounter") or "") or None)
+            self._raise_threat(scene, ent)
+            self._draw_threat(encounter=str(beat.get("encounter") or "") or None, actor=ent)
             said = self._appearance_line() or authored or (
                 "Something steps into the place with you.")
             self.record_event("remain", {"actor": ent.id, "threat": True, "clock": True,
@@ -4162,7 +4171,7 @@ class Engine:
             return authored
         return authored
 
-    def _draw_threat(self, encounter: str | None = None) -> None:
+    def _draw_threat(self, encounter: str | None = None, *, actor: Entity | None = None) -> None:
         """Move a waiting encounter onto the spot the player stands.
 
         Uses the beat's ``encounter`` id when given, otherwise the place's
@@ -4177,7 +4186,7 @@ class Engine:
         for e in self.campaign.entities.values():
             if e.kind == "enemy" and e.data.get("encounter") == enc_id:
                 e.data["location"] = self.campaign.current_location
-        pc = next((x for x in self.campaign.entities.values() if x.kind == "pc"), None)
+        pc = actor or next((x for x in self.campaign.entities.values() if x.kind == "pc"), None)
         if pc is not None:
             # Scenario journal unlock + Enemies tab (seen_enemies / intel).
             self._journal_see_enemies_here(pc)
@@ -4604,14 +4613,18 @@ class Engine:
         self._apply_sanity(ent, heal, "lit room")
         return heal
 
-    def _pay_bound_pool(self, ent, item, action, cost):
+    def _bound_payment(self, ent, cost):
         from .core_bridge import resolve_payment
         from .procedures import ProcedureError
 
         try:
-            result = resolve_payment(ent.id, ent.data.get("pool") or {}, cost)
+            return resolve_payment(ent.id, ent.data.get("pool") or {}, cost)
         except ProcedureError as exc:
             raise EngineError(str(exc)) from exc
+
+
+    def _pay_bound_pool(self, ent, item, action, cost):
+        result = self._bound_payment(ent, cost)
         if result["missing"]:
             missing = result["missing"]
             if action in ("recall", "look"):
@@ -5344,7 +5357,7 @@ class Engine:
                         if (foe.kind == "enemy" and foe.alive()
                                 and foe.data.get("encounter") == enc_id):
                             foe.data["location"] = here
-                    self._raise_threat(scene)
+                    self._raise_threat(scene, ent)
                     woke = self.wake_encounter_here(ent.id) or (
                         f"Something from the {match.get('name') or 'place'} is here.")
                     if woke and woke not in note:
@@ -5425,8 +5438,8 @@ class Engine:
                 "You tell him to go. He does not argue. The boat pulls away, "
                 "and the dock is quiet until it is not.")
             self._captain_leaves(scene, "left")
-            self._raise_threat(scene)
-            self._draw_threat()
+            self._raise_threat(scene, ent)
+            self._draw_threat(actor=ent)
             sfx = self._line_sound(captain_sounds, "stay")
         elif topic == "wait":
             text, gate = self._ask_him_to_wait(ent, scene, lines)
@@ -5460,8 +5473,8 @@ class Engine:
                     "He shakes his head and pushes off without you. The fog closes "
                     "over the gap, and something in it moves.")
                 self._captain_leaves(scene, "left")
-                self._raise_threat(scene)
-                self._draw_threat()
+                self._raise_threat(scene, ent)
+                self._draw_threat(actor=ent)
                 sfx = self._line_sound(captain_sounds, "plea_fail")
             gate = self._decorate_gate(
                 gate,
@@ -5947,8 +5960,8 @@ class Engine:
         if self.captain_state(actor) == "escaped":
             raise EngineError("the boat has already left")
         self._captain_leaves(scene, "left")
-        self._raise_threat(scene)
-        self._draw_threat()
+        self._raise_threat(scene, ent)
+        self._draw_threat(actor=ent)
         self.record_event("remain", {"actor": ent.id})
         out = {"kind": "remain", "actor": ent.id, "captain": "left", "threat": True}
         self._results.append(out)
@@ -7146,7 +7159,7 @@ class Engine:
         scene = self._scene(ent, create=True)
         if scene.get("threat"):
             return ""
-        self._raise_threat(scene)
+        self._raise_threat(scene, ent)
         if ent.kind == "pc":
             self._journal_see_enemies_here(ent)
         self._save()

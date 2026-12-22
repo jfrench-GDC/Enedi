@@ -6,6 +6,7 @@ themselves stay. Opening an enemy blow stays on the catalog engine.
 """
 
 import copy
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -330,13 +331,21 @@ class CatalogueRound(unittest.TestCase):
             dict(type="study", feature="barrel"), dict(type="recall", feature="barrel"),
             dict(type="take", item="lantern"), dict(type="unequip", item="lantern"),
             dict(type="equip", item="lantern"),
+            # The fifth round brings the encounter to the dock.
+            *[dict(type="roll_round") for _ in range(4)],
+            dict(type="strike", target="enemy-Red Townsman", attribute="Brawn"),
+            dict(type="roll_round"),
+            dict(type="react", reaction="block"),
         ]
         legacy = Engine(scene.build_campaign("old", seed=19, pinned_runtime={"kind": "legacy"}),
                         roller=Roller(seed=19))
-        expected = [execute_action(dict(step, actor="pc"), legacy) for step in steps]
+        expected = [copy.deepcopy(execute_action(dict(step, actor="pc"), legacy)) for step in steps]
         self.assertEqual(expected[1]["pool"]["Vision"], 1)
         self.assertTrue(expected[3]["revealed"])
         self.assertEqual(expected[4]["unlocked"], ["dock-barrel"])
+        self.assertTrue(expected[-3]["hit"])
+        self.assertEqual(expected[-2]["pending_attack"]["attacker"], "enemy-Red Townsman")
+        self.assertEqual(expected[-1]["reaction"], "block")
         with tempfile.TemporaryDirectory() as folder, core_bridge.python_gameplay_disabled(), patch.object(
             Engine, "_legacy_face_edit", side_effect=AssertionError,
         ), patch.object(Engine, "_legacy_round_pool", side_effect=AssertionError), patch.object(
@@ -356,6 +365,17 @@ class CatalogueRound(unittest.TestCase):
                         with self.assertRaises(EngineError):
                             execute_action(dict(request, actor="bo", command_id="blocked"), host)
                     actual = execute_action(request, host)
+                    if i == len(steps) - 2:
+                        # Map generated ids once, then require the response and
+                        # all nested references to retain the original attack.
+                        pending = actual["pending_attack"]
+                        original = expected[i]["pending_attack"]
+                        self.assertTrue(pending["id"])
+                        pick = original["attack_choice"]["roll_id"]
+                        index = [r.id for r in legacy.campaign.roll_log].index(pick)
+                        expected = json.loads(json.dumps(expected).replace(
+                            original["id"], pending["id"],
+                        ).replace(pick, host.campaign.roll_log[index].id))
                     self.assertEqual(actual, expected[i])
                 with StateStore(path, enable_mirror=False) as store:
                     host = Engine(store.load_campaign("two"), store=store)
@@ -366,9 +386,13 @@ class CatalogueRound(unittest.TestCase):
                     self.assertNotIn("dock-barrel", host._journal_unlocked_ids(other))
                     if i >= 4:
                         self.assertIn("dock-barrel", host._journal_unlocked_ids(pc))
+                    if i == 4:
                         self.assertNotIn("Insight", pc.data["pool"])
                         self.assertNotIn("Vision", pc.data["pool"])
                     if i == len(steps) - 1:
+                        self.assertEqual(pc.data["reactions_used"], 1)
+                        self.assertEqual(host._resolve("enemy-Red Townsman").hp,
+                                         legacy._resolve("enemy-Red Townsman").hp)
                         self.assertEqual(host.roller.capture(), legacy.roller.capture())
                         replay = replay_playthrough(store, "two")
                         self.assertTrue(replay["ok"], replay)

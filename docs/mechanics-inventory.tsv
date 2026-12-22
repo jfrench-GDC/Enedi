@@ -1,5 +1,4 @@
 scope	file	names	dispatch	bindings	policy	first_lines
-data	engine/dmcore/checks/graded.json	0	0	4	7	6,7,11,15,16,18
 data	.cursor/mcp.json	0	0	0	0	-
 tool	.github/actions/setup-acceptance/action.yml	0	0	0	0	-
 tool	.github/scripts/rules_core_artifact.py	0	0	0	0	-
@@ -117,6 +116,7 @@ data	engine/dmcore/checks/degrees.json	0	0	3	6	5,6,7,9,10,26
 data	engine/dmcore/checks/digits.json	0	0	8	8	3,6,7,8,10,11
 data	engine/dmcore/checks/effort.json	0	0	5	5	5,6,7,9,10,15
 data	engine/dmcore/checks/fixed.json	0	0	3	8	5,6,7,9,10,12
+data	engine/dmcore/checks/graded.json	0	0	4	7	6,7,11,15,16,18
 data	engine/dmcore/checks/keep.json	0	0	8	7	5,6,7,9,10,11
 data	engine/dmcore/checks/opposed.json	0	0	11	10	5,6,7,9,10,12
 data	engine/dmcore/checks/position.json	1	0	9	7	5,6,7,9,10,11
@@ -418,8 +418,8 @@ test	engine/tests/test_m2_gurps_success.py	14	0	26	7	7,56,72,73,74,82
 test	engine/tests/test_m2_icrpg_attempt.py	29	0	25	22	1,4,6,17,30,41
 test	engine/tests/test_m2_lantern_card.py	3	0	18	1	5,33,37,38,50,55
 test	engine/tests/test_m2_lantern_icons.py	2	0	17	0	35,39,40,56,61,81
-test	engine/tests/test_m2_neutrality.py	10	3	19	9	22,23,24,25,26,27
-test	engine/tests/test_m2_open_pool.py	12	0	17	1	27,33,34,43,44,47
+test	engine/tests/test_m2_neutrality.py	10	3	20	9	22,23,24,25,26,27
+test	engine/tests/test_m2_open_pool.py	14	0	17	1	28,34,35,44,45,48
 test	engine/tests/test_m2_opposed.py	8	0	21	2	40,78,79,80,82,93
 test	engine/tests/test_m2_ore_resolve.py	4	0	19	22	1,5,31,34,36,46
 test	engine/tests/test_m2_osr_save.py	27	0	20	15	1,5,17,30,41,46

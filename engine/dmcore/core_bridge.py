@@ -288,7 +288,7 @@ def apply_command(executor: str, session: dict, command: dict, *, roller=None, d
     else:
         result = _call(_core().apply_command, json.dumps(data), json.dumps(command))
         if roller is not None and not result.get("duplicate"):
-            result = _supply_faces(result, roller, command, list(drawn or []))
+            result = _supply_faces(result, roller, command, list(drawn or []), data.get("command_log"))
     result["command"] = kind
     result["ok"] = True
     receipt = result.get("receipt") if isinstance(result.get("receipt"), dict) else {}
@@ -344,13 +344,19 @@ def offers(view: dict) -> dict:
     return _call(_core().seat_offers, json.dumps(view, allow_nan=False))
 
 
-def _supply_faces(result: dict, roller, command: dict, draws: list) -> dict:
+def _supply_faces(result: dict, roller, command: dict, draws: list, prior_log=None) -> dict:
     """Draw the faces a paused command requested, then stamp the finished receipt."""
     for _ in range(101):
         if result.get("status") != "waiting_roll":
             payload = dict(command)
             payload["rolls"] = [{"sides": sides, "faces": list(faces)} for sides, faces in draws]
-            return _call(_core().complete_command, json.dumps(result), json.dumps(payload))
+            # A resumed runner only serialises gameplay. Give complete_command
+            # the original history so it appends this receipt at the next sequence.
+            if prior_log:
+                result["session"]["command_log"] = prior_log
+            finished = _call(_core().complete_command, json.dumps(result), json.dumps(payload))
+            finished["session"].pop("command_log", None)
+            return finished
         pause = result.get("waiting") or {}
         if "draws" in pause:
             batch = []

@@ -287,6 +287,41 @@ class MechanicalNeutrality(unittest.TestCase):
             self.assertEqual(status(), (set(), {"stores": 1, "charts": 1}))
             self.assertEqual(host.campaign.procedure_state["zones"]["aboard"], ["sounder"])
 
+    def test_replay_consumes_only_new_draws_after_a_saved_player_choice(self):
+        row = _check("cast", "Cast")
+        row["steps"][1:1] = [
+            {"op": "choice", "as": "stay", "type": "boolean",
+             "options": [{"id": "yes", "label": "Yes", "value": True}]},
+            {"op": "roll", "as": "second", "count": {"lit": 1}, "sides": 8},
+        ]
+        with core_bridge.python_gameplay_disabled():
+            host = _seat(document([row], revision="cast"), "cast-pause")
+            self.addCleanup(host._overlay.cleanup)
+            host.roller.roll.return_value = Mock(total=5)
+            request = dict(type="kernel_action", actor="pc", action="cast", command_id="start")
+            with patch.object(core_bridge, "apply_command", wraps=core_bridge.apply_command) as apply:
+                execute_action(request, host)
+            opening = apply.call_args.args[1]
+            self.assertEqual(host.roller.roll.call_count, 1)
+            restored = Engine(host.store.load_campaign(host.campaign.id), store=host.store)
+            restored.roller = Mock()
+            restored.roller.roll.return_value = Mock(total=7)
+            self.assertTrue(execute_action(request, restored)["duplicate"])
+            actions = panel(restored, restored.campaign.entities["pc"])["actions"]
+            answer = next(a["id"] for a in actions if a["id"].startswith("answer-"))
+            reply = dict(request, action=answer, command_id="finish")
+            execute_action(reply, restored)
+            self.assertTrue(execute_action(reply, restored)["duplicate"])
+            self.assertEqual(restored.roller.roll.call_count, 1)
+            saved = host.store.load_campaign(host.campaign.id)
+            log = saved.procedure_state["command_log"]
+            self.assertEqual(log["finish"]["request"]["rolls"],
+                             [{"sides": 6, "faces": [5]}, {"sides": 8, "faces": [7]}])
+            replay = core_bridge.replay_logged(opening, log)
+            self.assertTrue(replay["ok"], replay)
+            log["finish"]["request"]["rolls"][0]["faces"] = [4]
+            self.assertFalse(core_bridge.replay_logged(opening, log)["ok"])
+
     def test_weighted_expansion_uses_rust_faces_and_persists_the_original_draws(self):
         row = _check("chart", "Chart")
         row["steps"][0].update(instrument="shoal", explode=True, against={"lit": 19})
@@ -393,11 +428,11 @@ class MechanicalNeutrality(unittest.TestCase):
                     supply = core_bridge._supply_faces
                     pauses = []
 
-                    def reopen_draw(result, roller, command, draws):
+                    def reopen_draw(result, roller, command, draws, prior_log):
                         if result.get("status") == "waiting_roll":
                             pauses.append(result["waiting"]["sides"])
                             result = json.loads(json.dumps(result))
-                        return supply(result, roller, command, draws)
+                        return supply(result, roller, command, draws, prior_log)
 
                     with patch.object(core_bridge, "_supply_faces", side_effect=reopen_draw):
                         result = execute_action(spec, engine)
