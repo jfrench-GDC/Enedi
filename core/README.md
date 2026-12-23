@@ -4,7 +4,7 @@ This branch starts the compiler-first rollout from 18a8d47. It can compile a doc
 
 ## Run the checks
 
-The agent gate is `python tools/agent_ci.py` from the repository root. It runs the cargo commands below, builds a wheel with `maturin build --locked --manifest-path core/Cargo.toml --features python`, and force-reinstalls that wheel before pytest. `maturin develop` is not the gate. Pytest for the Studio suite uses working directory `engine/`.
+The agent gate is `python tools/agent_ci.py` from the repository root. It runs the cargo commands below, builds a wheel with `maturin build --locked --manifest-path core/Cargo.toml --features python`, and force-reinstalls that wheel before pytest. On Linux the gate adds `--compatibility linux --auditwheel skip` so the extension loads the same SQLite as CPython. A repaired wheel that vendors a second SQLite does not share the campaign write lock. `maturin develop` is not the gate. Pytest for the Studio suite uses working directory `engine/`.
 
 From the repository root with a virtual environment active, the Rust checks are:
 

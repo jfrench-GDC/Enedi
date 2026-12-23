@@ -2,7 +2,7 @@
 
 Playwright checks the marketing site, which is the light-mode brand reference (`body.press`).
 
-This suite is not on the GitHub workflows yet. Install once, then run from `e2e/`:
+The Quality workflow runs this suite. Install once, then run from `e2e/`:
 
 ```sh
 npm install

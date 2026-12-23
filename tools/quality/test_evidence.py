@@ -53,6 +53,8 @@ class EvidenceJudgement(unittest.TestCase):
         output = "1 skipped\n1 passed (1.2s)\n"
         self.assertEqual(judge_output("playwright", 0, output).detail, "skipped")
         self.assertTrue(judge_output("playwright", 0, "1 passed (0.4s)\n").ok)
+        # A macOS Studio run of requirement 22 finished in 1.2 minutes.
+        self.assertTrue(judge_output("playwright", 0, "1 passed (1.2m)\n").ok)
         missing = judge_output("playwright", 1, "Error: No tests found")
         self.assertEqual(missing.detail, "collected no tests")
 
@@ -244,6 +246,19 @@ class EvidenceJudgement(unittest.TestCase):
                 "playwright",
                 0,
                 line,
+                expected="the browser reuses a player id, a GM id, and every outstanding id",
+            ).ok
+        )
+        minute = (
+            "[1/1] [desks] › tests/desks.spec.ts:16:1 › "
+            "the browser reuses a player id, a GM id, and every outstanding id\n"
+            "  1 passed (1.2m)\n"
+        )
+        self.assertTrue(
+            judge_output(
+                "playwright",
+                0,
+                minute,
                 expected="the browser reuses a player id, a GM id, and every outstanding id",
             ).ok
         )

@@ -4,12 +4,14 @@
 
 | Tool | Where |
 | --- | --- |
-| rustfmt | `python tools/agent_ci.py --core` (`cargo fmt --check` on `core/`) |
+| rustfmt | `python tools/agent_ci.py --core` (`cargo fmt --check` on `core/`); `cargo fmt --check` on `studio/` in the Studio workflow |
 | Clippy, warnings denied | same script, `--all-targets --features python -- -D warnings` |
 | `cargo test` | `core/` on macOS and Windows; `studio/` on the Studio workflow, both via `tools/agent_ci.py` |
 | pytest | Engine suite from `engine/` on the Studio workflow (`--engine`); Rules core file list including `core/tests` (`--rules`) |
 | Golden procedure tapes | `python tools/agent_ci.py --tapes` (`--check` and `--executor rust` from `engine/`) |
 | Acceptance, contrast, screenshot diff, Playwright, axe fixture | `.github/workflows/quality.yml` |
+| Shop and social-sync function tests | Quality workflow `platform-functions` (`npm test` in each function folder) |
+| Design-system token check and lab fixtures | Quality workflow `design-system` (`design/system/build.py --check`, `node --test design/system/lab.test.js`) |
 
 ## Use locally, not a required check yet
 
@@ -43,7 +45,7 @@ Semgrep and markdownlint are optional later. They are not a reason to block a fe
 
 `verify-studio`, `verify-visual`, `verify-accessibility`, `verify-architecture`, `capture-studio`, and `compare-reference` exit 1. The Studio inspection CLI, approved application screenshots, axe scans of the player and GM desks, and an architecture gate are not built. Their JSON status is `unbuilt`, not `passed`.
 
-`just verify` is `python -m tools.quality.commands verify`. `just check` is the fast `enedi-check` pass. The Quality workflow runs `verify-acceptance`, `verify-browser`, and a Linux `enedi-check` job. That job checks a pull request from its base to its head, and a direct push from the previous tip to the pushed commit. A separate `dependency-audit` job runs `cargo audit` on the Rust lockfiles. The Rules core workflow runs the Rust tests on macOS and Windows. Milestone verification is `just verify-milestone` (`python tools/agent_ci.py`). `just verify-release` runs `python -m tools.quality.commands verify-release` and fails while any of those six stages is still unbuilt. It does not by itself install on macOS and Windows.
+`just verify` is `python -m tools.quality.commands verify`. `just check` is the fast `enedi-check` pass. The Quality workflow runs `verify-acceptance`, `verify-browser`, a Linux `enedi-check` job, the shop and social-sync function tests, and the design-system token and lab checks. The `enedi-check` job checks a pull request from its base to its head, and a direct push from the previous tip to the pushed commit. A separate `dependency-audit` job runs `cargo audit` on the Rust lockfiles. The Rules core workflow runs the Rust tests on macOS and Windows. The Studio workflow checks `cargo fmt` on `studio/` before the Studio tests, then builds the wasm32 browser target. Campaign SQLite stays native. Studio Clippy is not a required check: `cargo clippy --locked --all-targets -- -D warnings` currently reports existing Studio warnings. Milestone verification is `just verify-milestone` (`python tools/agent_ci.py`). `just verify-release` runs `python -m tools.quality.commands verify-release` and fails while any of those six stages is still unbuilt. It does not by itself install on macOS and Windows.
 
 `just setup` points a normal clone at `.githooks` and checks that the hook scripts are executable. Run it after a fresh clone. A Cursor linked worktree shares local git config with the main checkout, so setup there does not write `core.hooksPath`. Run setup once in the main checkout; the worktree then uses those hooks.
 
@@ -56,7 +58,7 @@ The acceptance checker reads `origin/main` (the pull-request base on GitHub). A 
 `.github/CODEOWNERS` names `@jfrench-GDC` for `docs/acceptance/`, `tools/quality/`, the Quality workflow, `justfile`, and the acceptance rule. **Branch protection on `main` is not enabled, and the repository has no rulesets.** A direct push can still change those files. A ruleset for `main` should:
 
 - Require a pull request before merging.
-- Require the Quality `standards` job, the Rules core tests, and the Studio build to pass.
+- Require the Quality `standards`, `enedi-check`, `platform-functions`, and `design-system` jobs, the Rules core tests, and the Studio build to pass.
 - Dismiss stale approvals when new commits are pushed.
 - Block force pushes and branch deletion, including for administrators.
 
