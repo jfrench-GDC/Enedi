@@ -374,6 +374,20 @@ fn bound_play(mut session: Value, command: &Value) -> Result<Value, String> {
         return Err("Actor is not available".into());
     }
     let request = match binding["kind"].as_str() {
+        Some("move_payment") => {
+            if !command["target"].is_null() || !command["inputs"].is_null() {
+                return Err("Move payment takes only an action".into());
+            }
+            let result = crate::kernel::move_payment(
+                &binding["spec"],
+                &binding["sheet"],
+                &command["action"],
+            )?;
+            for (field, value) in result["changes"].as_object().ok_or("Missing changes")? {
+                session["action_binding"]["sheet"][field] = value.clone();
+            }
+            return Ok(json!({"status":"completed","session":session,"bound_result":result}));
+        }
         Some("payment") => {
             if !command["target"].is_null() {
                 return Err("Expected a personal payment".into());

@@ -1,5 +1,14 @@
 {
   "defaults": {"bonuses": {"scout": 2}, "default_opacity": 4},
+  "ordered_moves": true,
+  "move_payment": {
+    "currency": "Attention",
+    "field": "attention",
+    "role_field": "role",
+    "roles": ["composer", "critic", "scout"],
+    "default_role": "composer",
+    "used_fields": {"challenge": "quorum_free_challenge", "propose": "quorum_free_propose_used"}
+  },
   "program": {
     "version": 1,
     "specialties": ["skills", "abilities"],

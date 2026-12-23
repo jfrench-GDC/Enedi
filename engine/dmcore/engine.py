@@ -7715,6 +7715,12 @@ class Engine:
         """Sort authored protocol moves within a batch, preserving other action slots."""
         if self.runtime_host != kernels.PROTOCOL_HOST:
             return actions
+        if (self._check_spec or {}).get("ordered_moves"):
+            from . import core_bridge
+            try:
+                return core_bridge.move_order(self._runtime_spec["protocol"]["moves"], actions)
+            except ValueError as exc:
+                raise EngineError(str(exc)) from exc
         from .engines import quorum
         is_move = [spec.get("type") in quorum.MOVES for spec in actions]
         ordered = iter(quorum.sort_moves([spec for spec, move in zip(actions, is_move) if move],
@@ -7778,18 +7784,30 @@ class Engine:
         if ent.id in acted:
             raise EngineError(f"{ent.name} already acted this Pulse")
 
-        role = _eng.quorum.normalize_role(ent.data.get("role"))
-        free_chal = bool(ent.data.get("quorum_free_challenge"))
-        free_prop = bool(ent.data.get("quorum_free_propose_used"))
-        cost = _eng.quorum.attention_cost(
-            role, move,
-            used_free_challenge=free_chal,
-            used_free_propose=free_prop,
-            protocol=protocol,
-        )
-        attention = int(ent.data.get("attention") or 0)
-        if cost > attention:
-            raise EngineError(f"{ent.name} needs {cost} Attention (has {attention})")
+        payment = None
+        if "move_payment" in (self._check_spec or {}):
+            from . import core_bridge
+            try:
+                terms = self._check_spec["move_payment"]
+                if self._runtime_spec is not None:
+                    terms = dict(terms, moves=self._runtime_spec["protocol"]["moves"])
+                payment = core_bridge.move_payment(terms, ent, move)
+            except ValueError as exc:
+                raise EngineError(f"{ent.name} {exc}") from exc
+            role, cost = payment["role"], payment["cost"]
+        else:
+            role = _eng.quorum.normalize_role(ent.data.get("role"))
+            free_chal = bool(ent.data.get("quorum_free_challenge"))
+            free_prop = bool(ent.data.get("quorum_free_propose_used"))
+            cost = _eng.quorum.attention_cost(
+                role, move,
+                used_free_challenge=free_chal,
+                used_free_propose=free_prop,
+                protocol=protocol,
+            )
+            attention = int(ent.data.get("attention") or 0)
+            if cost > attention:
+                raise EngineError(f"{ent.name} needs {cost} Attention (has {attention})")
 
         act_pulse = int(state.get("pulse") or 1)
         payload: dict = {
@@ -7803,11 +7821,11 @@ class Engine:
             payload["note"] = "pass"
         elif move == "propose":
             payload.update(self._quorum_propose(ent, state, **kwargs))
-            if _eng.quorum.attention_discount(role, move, protocol=protocol):
+            if payment is None and _eng.quorum.attention_discount(role, move, protocol=protocol):
                 ent.data["quorum_free_propose_used"] = True
         elif move == "challenge":
             payload.update(self._quorum_challenge(ent, state, **kwargs))
-            if _eng.quorum.attention_discount(role, move, protocol=protocol):
+            if payment is None and _eng.quorum.attention_discount(role, move, protocol=protocol):
                 ent.data["quorum_free_challenge"] = True
         elif move == "cite":
             payload.update(self._quorum_cite(ent, state, **kwargs))
@@ -7818,8 +7836,11 @@ class Engine:
         elif move == "seal":
             payload.update(self._quorum_seal(ent, state))
 
-        if cost:
+        if payment is not None:
+            ent.data.update(payment["changes"])
+        elif cost:
             ent.data["attention"] = attention - cost
+        if cost:
             payload["attention_spent"] = cost
             payload["attention"] = ent.data["attention"]
 
@@ -7833,7 +7854,7 @@ class Engine:
         pulse_closed = bool(party) and all(pid in acted for pid in party)
         if pulse_closed:
             payload["pulse_closed"] = True
-            payload.update(self._quorum_close_pulse(state, party))
+            payload.update(self._quorum_close_pulse(state, party, payment))
 
         self.record_event("quorum_move", payload)
         self._results.append(payload)
@@ -8038,7 +8059,7 @@ class Engine:
         state["seals"] = seals
         return {"digest": digest, "seals": dict(seals)}
 
-    def _quorum_close_pulse(self, state: dict, party: list[str]) -> dict:
+    def _quorum_close_pulse(self, state: dict, party: list[str], payment=None) -> dict:
         from . import engines as _eng
         out: dict = {}
         # Strike warrants whose challenge was not answered this Pulse.
@@ -8069,8 +8090,11 @@ class Engine:
         for pid in party:
             pc = self.campaign.entities.get(pid)
             if pc is not None:
-                pc.data["quorum_free_challenge"] = False
-                pc.data["quorum_free_propose_used"] = False
+                if payment is not None:
+                    pc.data.update(payment["reset"])
+                else:
+                    pc.data["quorum_free_challenge"] = False
+                    pc.data["quorum_free_propose_used"] = False
 
         out["drift"] = state["drift"]
 

@@ -1309,6 +1309,13 @@ def check_snapshot(ruleset: str) -> dict | None:
     spec = {"ruleset": ruleset, "family": base["family"], "program": definition["program"],
             "receipt": definition.get("receipt", "outcome"),
             "rules": {k: settings.get(k, v) for k, v in definition["defaults"].items()}}
+    if definition.get("ordered_moves") and (base.get("kernels") or {}).get("protocol"):
+        spec["ordered_moves"] = True
+    if "move_payment" in definition:
+        # Declarative campaigns already pin their move list in the host spec.
+        spec["move_payment"] = definition["move_payment"]
+        if not base.get("kernels"):
+            spec["move_payment"]["moves"] = kernels.quorum.default_protocol()["moves"]
     if "seated_cost" in definition:
         spec["seated_cost"] = definition["seated_cost"]
     if "pool_costs" in base:

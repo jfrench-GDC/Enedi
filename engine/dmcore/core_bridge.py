@@ -146,6 +146,20 @@ class SheetBindingError(ProcedureError):
     """One seat cannot initialise an authored resource from its sheet."""
 
 
+def move_order(moves, actions):
+    order = getattr(_core(), "move_order", None)
+    if not callable(order):
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core for move priority")
+    batch = {"moves": moves, "actions": [row.get("type") for row in actions]}
+    return [actions[index] for index in _call(order, json.dumps(batch))]
+
+
+def move_payment(spec, actor, action):
+    binding = {"kind": "move_payment", "actor": actor.id, "sheet": actor.data, "spec": spec}
+    command = {"type": "play", "actor": actor.id, "action": action}
+    return apply_command(RUST, {"action_binding": binding}, command)["receipt"]["result"]
+
+
 def resolve_payment(actor, pool, cost):
     binding = {"kind": "payment", "actor": actor, "spec": {"cost": cost}, "state": pool}
     command = {"type": "play", "actor": actor}

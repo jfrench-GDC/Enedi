@@ -575,3 +575,134 @@ def test_card_offers_and_commitments_are_private_after_restart(action, outcome, 
             assert saved.entities["ada"].data["kernel_resources"]["effort"] == 1
             assert saved.entities["bo"].data["kernel_resources"]["effort"] == 2
             assert saved.entities["bo"].data["kernel_tracks"][track] == current
+
+
+@pytest.mark.parametrize("name,role,price", [
+    ("quorum", "composer", 0), ("quorum", "scout", 1),
+    ("relay-compact", "composer", 3), ("relay-compact", "scout", 1),
+])
+def test_pinned_move_price_and_discount_survive_refusal_and_restart(name, role, price, tmp_path):
+    source = scene(name)
+    for seat in source["party"]:
+        seat.update(role=role, attention=4, refresh_attention=4)
+    request = dict(type="propose", actor="ada", id="mark", text="Read the tide.",
+                   gap=True, command_id="once")
+    path = str(tmp_path / "terms.db")
+    with (core_bridge.python_gameplay_disabled(),
+          patch("dmcore.engines.quorum.attention_cost", side_effect=AssertionError),
+          patch("dmcore.engines.quorum.attention_discount", side_effect=AssertionError)):
+        with StateStore(path, enable_mirror=False) as store:
+            campaign = Scenario.from_dict(source).build_campaign(name, seed=7)
+            store.create_campaign(campaign)
+            host = Engine(campaign, store=store)
+            stored = store.load_campaign(name).entities["ada"].data
+            before = deepcopy(campaign.entities["ada"].data)
+            with pytest.raises(EngineError, match="warrant text"):
+                execute_action(dict(request, text="", command_id="invalid"), host)
+            assert campaign.entities["ada"].data == before
+            with patch.object(store, "commit_play_step", side_effect=OSError("save failed")):
+                with pytest.raises(OSError):
+                    execute_action(request, host)
+            assert campaign.entities["ada"].data == before
+            assert store.load_campaign(name).entities["ada"].data == stored
+            accepted = execute_action(request, host)
+            assert accepted.get("attention_spent", 0) == price
+        with StateStore(path, enable_mirror=False) as store:
+            restored = Engine(store.load_campaign(name), store=store)
+            assert execute_action(request, restored) == dict(accepted, duplicate=True)
+            data = restored.campaign.entities["ada"].data
+            assert data["attention"] == 4 - price
+            assert bool(data.get("quorum_free_propose_used")) == (role == (
+                "composer" if name == "quorum" else "scout"))
+            assert restored.campaign.entities["bo"].data["attention"] == 4
+            execute_action(dict(type="pass", actor="bo", command_id="close"), restored)
+            seat = store.load_campaign(name).entities["ada"].data
+            assert not seat.get("quorum_free_propose_used")
+            # Closing a pulse resets the role discount, leaving the paid balance alone.
+            assert seat["attention"] == 4 - price
+            retry = dict(request, command_id="next-pulse", id="second")
+            if 4 - price < price:
+                with pytest.raises(EngineError, match="needs 3 Attention"):
+                    execute_action(retry, restored)
+                assert store.load_campaign(name).entities["ada"].data == seat
+            else:
+                assert execute_action(retry, restored).get("attention_spent", 0) == price
+                assert store.load_campaign(name).entities["ada"].data["attention"] == 4 - 2 * price
+
+
+@pytest.mark.parametrize("field,action", [("tide", "wait"), ("reaction", "search")])
+def test_move_terms_use_only_bound_fields_and_never_accept_client_prices(field, action):
+    spec = {"field": field, "currency": "Depth", "role_field": "post", "roles": ["pilot", "crew"],
+            "default_role": "crew", "used_fields": {action: "spent"},
+            "moves": [{"id": action, "cost": {"Depth": 3}, "discounts": {"pilot": 2}}]}
+    snapshot = {"action_binding": {"kind": "move_payment", "actor": "ada", "spec": spec,
+                                   "sheet": {"post": "pilot", field: 4, "untouched": 8}}}
+    command = {"type": "play", "actor": "ada", "action": action, "id": "pay"}
+    with core_bridge.python_gameplay_disabled():
+        for changes in ({"actor": "bo"}, {"action": "unknown"}, {"inputs": {"cost": 0}}):
+            with pytest.raises(ValueError):
+                core_bridge.apply_command("rust", snapshot, dict(command, **changes))
+        for collision in (field, "post", "untouched"):
+            invalid = deepcopy(snapshot)
+            invalid["action_binding"]["spec"]["used_fields"][action] = collision
+            with pytest.raises(ValueError, match="Invalid discount marker"):
+                core_bridge.apply_command("rust", invalid, command)
+        first = core_bridge.apply_command("rust", snapshot, command)
+        assert first["receipt"]["result"]["reset"] == {"spent": False}
+        assert first["receipt"]["result"]["changes"] == {field: 3, "spent": True}
+        assert core_bridge.replay_logged(snapshot, first["command_log"])["ok"]
+        second = core_bridge.apply_command("rust", first["session"], dict(command, id="next"))
+        assert second["receipt"]["result"]["changes"] == {field: 0}
+        assert second["session"]["action_binding"]["sheet"]["untouched"] == 8
+        with pytest.raises(ValueError, match="needs 3 Depth"):
+            core_bridge.apply_command("rust", second["session"], dict(command, id="empty"))
+
+
+def test_pinned_move_priority_is_stable_and_preserves_unrelated_slots(tmp_path):
+    path = str(tmp_path / "priority.db")
+    book = Scenario.from_dict(scene("relay-compact"))
+    with StateStore(path, enable_mirror=False) as store:
+        store.create_campaign(book.build_campaign("batch", seed=7))
+    with (StateStore(path, enable_mirror=False) as store,
+          core_bridge.python_gameplay_disabled(),
+          patch("dmcore.engines.quorum.sort_moves", side_effect=AssertionError)):
+        host = Engine(store.load_campaign("batch"), store=store)
+        batch = [{"type": key, "private": i} for i, key in enumerate(
+            ("challenge", "look", "propose", "move", "challenge", "propose"))]
+        ordered = host.order_quorum_actions(batch)
+        assert [row["private"] for row in ordered] == [2, 1, 5, 3, 0, 4]
+        assert ordered[1] is batch[1] and ordered[3] is batch[3]
+        assert core_bridge.move_order([{"id": "challenge"}, {"id": "propose"}], batch) == [
+            batch[i] for i in (0, 1, 4, 3, 2, 5)]
+        with pytest.raises(ValueError, match="Duplicate move"):
+            core_bridge.move_order([{"id": "look"}, {"id": "look"}], batch)
+
+
+@pytest.mark.parametrize("name", ["quorum", "relay-compact"])
+def test_pre_payment_protocol_snapshot_keeps_its_move_evaluator(name):
+    from dmcore.engines import quorum
+    from dmcore.state import _spec_digest
+
+    source = scene(name)
+    source["party"][0].update(role="scout", attention=4)
+    book = Scenario.from_dict(source)
+    pin = book.build_campaign("template").runtime
+    checks = pin.get("check", pin)
+    del checks["spec"]["move_payment"]
+    checks["spec"].pop("ordered_moves", None)
+    checks["digest"] = _spec_digest(checks["spec"])
+    if "check" in pin:
+        pin = pin_declarative_runtime(pin["spec"], pin["revision"], check=checks)
+    with (StateStore(enable_mirror=False) as store,
+          patch.object(core_bridge, "move_payment", side_effect=AssertionError),
+          patch.object(core_bridge, "move_order", side_effect=AssertionError),
+          patch.object(quorum, "attention_cost", wraps=quorum.attention_cost) as cost):
+        campaign = book.build_campaign("older", pinned_runtime=pin)
+        store.create_campaign(campaign)
+        host = Engine(store.load_campaign("older"), store=store)
+        host.order_quorum_actions([{"type": "challenge"}, {"type": "propose"}])
+        accepted = execute_action(dict(type="propose", actor="ada", text="Read the tide.",
+                                       gap=True, command_id="legacy"), host)
+        cost.assert_called_once()
+        assert accepted["attention_spent"] == 1
+        assert store.load_campaign("older").runtime == pin

@@ -189,6 +189,108 @@ pub fn offers(request: &str) -> Result<String> {
     Ok(Value::Object(reasons).to_string())
 }
 
+/// Return a stable permutation of configured moves. Unrelated actions keep
+/// their original positions and the host retains the private payloads.
+pub fn move_order(request: &str) -> Result<String> {
+    let input: Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
+    let mut ranks = std::collections::BTreeMap::new();
+    for (rank, row) in input["moves"]
+        .as_array()
+        .ok_or("Missing move order")?
+        .iter()
+        .enumerate()
+    {
+        if ranks.insert(key(&row["id"])?, rank).is_some() {
+            return Err("Duplicate move".into());
+        }
+    }
+    let batch = input["actions"].as_array().ok_or("Missing action batch")?;
+    let mut indices: Vec<_> = (0..batch.len()).collect();
+    let mut selected: Vec<_> = batch
+        .iter()
+        .enumerate()
+        .filter_map(|(index, action)| ranks.get(action.as_str()?).map(|&rank| (rank, index)))
+        .collect();
+    let slots: Vec<_> = selected.iter().map(|&(_, index)| index).collect();
+    selected.sort_unstable();
+    for (slot, (_, index)) in slots.into_iter().zip(selected) {
+        indices[slot] = index;
+    }
+    Ok(json!(indices).to_string())
+}
+
+/// Price a configured action from the acting sheet. The caller only installs
+/// the returned changes after the rest of the move has succeeded.
+pub(crate) fn move_payment(spec: &Value, sheet: &Value, action: &Value) -> Result<Value> {
+    let id = key(action)?;
+    let field = key(&spec["field"])?;
+    let currency = key(&spec["currency"])?;
+    let role_field = key(&spec["role_field"])?;
+    let fallback = key(&spec["default_role"])?;
+    let roles = spec["roles"].as_array().ok_or("Missing roles")?;
+    if !roles.contains(&spec["default_role"]) || field == role_field {
+        return Err("Invalid payment binding".into());
+    }
+    let supplied = sheet[role_field]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let role = if roles.iter().any(|r| r == &supplied) {
+        supplied.as_str()
+    } else {
+        fallback
+    };
+    let mut reset = json!({});
+    for (action, binding) in spec["used_fields"]
+        .as_object()
+        .ok_or("Missing discount markers")?
+    {
+        let marker = key(binding)?;
+        if marker == field
+            || marker == role_field
+            || reset.get(marker).is_some()
+            || !rows(&spec["moves"]).any(|row| row["id"] == *action)
+            || sheet.get(marker).is_some_and(|value| !value.is_boolean())
+        {
+            return Err("Invalid discount marker".into());
+        }
+        reset[marker] = json!(false);
+    }
+    let mut matches = rows(&spec["moves"]).filter(|row| row["id"] == id);
+    let row = matches.next().ok_or("Unknown move")?;
+    if matches.next().is_some() || row["cost"].as_object().is_none_or(|c| c.len() != 1) {
+        return Err("Invalid move definition".into());
+    }
+    let price = amount(&row["cost"][currency])?;
+    let discount = row["discounts"]
+        .get(role)
+        .map(amount)
+        .transpose()?
+        .unwrap_or(0);
+    if !(0..=price).contains(&discount) {
+        return Err("Invalid discount".into());
+    }
+    let mut changes = json!({});
+    let mut cost = price;
+    if discount > 0 {
+        let marker = key(&spec["used_fields"][id])?;
+        if sheet[marker] != true {
+            cost -= discount;
+            changes[marker] = json!(true);
+        }
+    }
+    let balance = sheet.get(field).map(amount).transpose()?.unwrap_or(0);
+    let mut pool = json!({(field):balance});
+    if !pay(&mut pool, &json!({(field):cost}), false)?.is_empty() {
+        return Err(format!("needs {cost} {currency} (has {balance})"));
+    }
+    if cost > 0 {
+        changes[field] = pool[field].clone();
+    }
+    Ok(json!({"cost":cost, "balance":pool[field], "role":role, "changes":changes, "reset":reset}))
+}
+
 pub(crate) fn apply(request: &Value) -> Result<Value> {
     let spec = &request["spec"];
     let name = key(&request["action"])?;
