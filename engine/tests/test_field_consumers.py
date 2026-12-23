@@ -288,10 +288,20 @@ class FieldConsumerTests(unittest.TestCase):
                     "is not the repository checker"
                 )
         sys.path.insert(0, str(root))
-        from tools.quality.acceptance import check, load
+        from tools.quality.acceptance import load, load_base, validate
 
-        self.assertEqual(check(root), [])
-        requirements, _, _ = load(root)
+        requirements, locks, approvals = load(root)
+        self.assertEqual(
+            validate(
+                requirements,
+                locks,
+                approvals,
+                root,
+                run_test=None,
+                base=load_base(root),
+            ),
+            [],
+        )
         item = next(row for row in requirements["requirements"] if row["id"] == "P1A-12")
         evidence = " ".join(str(value) for value in (item.get("evidence") or {}).values())
         self.assertNotIn("test_field_consumers.py", evidence)

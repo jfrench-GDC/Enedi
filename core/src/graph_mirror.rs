@@ -56,6 +56,37 @@ impl SqliteGraphMirror {
         &self.path
     }
 
+    /// Release the SQLite handle. An open transaction is rolled back first so a
+    /// close cannot commit a half-written sidecar. A failed close returns the
+    /// mirror still open.
+    pub fn close(self) -> Result<(), Box<(Self, String)>> {
+        if !self.conn.is_autocommit() {
+            if let Err(err) = self.conn.execute_batch("ROLLBACK") {
+                return Err(Box::new((self, err.to_string())));
+            }
+        }
+        let SqliteGraphMirror {
+            conn,
+            path,
+            last_sync_mode,
+            replace_count,
+            incremental_count,
+        } = self;
+        match conn.close() {
+            Ok(()) => Ok(()),
+            Err((conn, err)) => Err(Box::new((
+                SqliteGraphMirror {
+                    conn,
+                    path,
+                    last_sync_mode,
+                    replace_count,
+                    incremental_count,
+                },
+                err.to_string(),
+            ))),
+        }
+    }
+
     fn ensure_schema(&self) -> Result<(), String> {
         self.conn
             .execute_batch(
@@ -1281,5 +1312,26 @@ mod tests {
         let without_ally = evidence_of_campaign(&campaign(false), "pc");
         assert!(!without_ally.contains(&"ally".into()));
         assert!(without_ally.contains(&"secret".into()));
+    }
+
+    #[test]
+    fn close_releases_the_sidecar_and_keeps_the_committed_sync() {
+        let mut path = std::env::temp_dir();
+        path.push(format!("enedi-mirror-close-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut mirror = SqliteGraphMirror::open(path.to_str().unwrap()).unwrap();
+        mirror.replace_campaign_json(&campaign(true)).unwrap();
+        if let Err(failed) = mirror.close() {
+            panic!("close releases the sidecar: {}", failed.1);
+        }
+        let reopened = SqliteGraphMirror::open(path.to_str().unwrap()).unwrap();
+        assert!(reopened
+            .entity_ids_by_kind("played", "npc")
+            .unwrap()
+            .contains(&"ally".into()));
+        if let Err(failed) = reopened.close() {
+            panic!("close releases the reopened sidecar: {}", failed.1);
+        }
+        let _ = std::fs::remove_file(&path);
     }
 }

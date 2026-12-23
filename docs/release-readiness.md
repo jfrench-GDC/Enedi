@@ -76,8 +76,6 @@ The table serves `studio/target/web` (or `engine/studio-web` inside the packaged
 ./web/build.sh --dev      # faster local iteration
 ```
 
-The browser build compiles SQLite C for `wasm32-unknown-unknown`. That needs a clang with a wasm32 target. Linux clang usually has it. Apple clang does not, so on macOS install LLVM (`brew install llvm`). `web/build.sh` selects that compiler when the default `clang` cannot emit wasm32.
-
 Measured on 2026-12-10 with `wasm-opt` 134: **`app_bg.wasm` 15,676,330 bytes raw, 6,040,941 bytes gzip** (~6 MB over the wire with server gzip). Without `wasm-opt`, raw wasm was ~17.2 MB. Phones use one pane at a time below 720px width (**Details** / **Story** in the desk toolbar). A real-device pass on cellular/Wi‑Fi is still open.
 
 ## Platform News (Neon)

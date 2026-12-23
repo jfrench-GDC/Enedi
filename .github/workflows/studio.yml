@@ -19,7 +19,7 @@ concurrency:
 jobs:
   test-and-package:
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
@@ -40,7 +40,7 @@ jobs:
 
       - name: Python dependencies
         run: |
-          brew install ffmpeg
+          brew install ffmpeg librsvg
           python -m pip install --upgrade pip
           python -m pip install -r engine/requirements.txt pytest jsonschema "maturin>=1.7,<2"
 
@@ -82,8 +82,8 @@ jobs:
       - name: Studio for browsers
         working-directory: studio
         run: |
-          # sqlite-wasm-rs compiles SQLite C for wasm32. Apple clang has no wasm32 target.
-          source web/wasm-cc.sh
+          # Apple clang cannot compile sqlite-wasm-rs for wasm32-unknown-unknown.
+          source ./web/ensure-wasm-clang.sh
           rustup target add wasm32-unknown-unknown
           version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock","rb"))["package"] if p["name"]=="wasm-bindgen"))')
           cargo install wasm-bindgen-cli --version "$version" --locked
