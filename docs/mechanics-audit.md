@@ -1,6 +1,6 @@
 # M2.0 mechanics audit
 
-M2 command migration against main f592a1e. [Design contract](tdd-v1.3-m2-neutrality.md) · [Migration gates](plan.md) · [Ownership and rollback](ownership.md) · [File inventory](mechanics-inventory.tsv)
+M2 command migration against main 897ad3c. [Design contract](tdd-v1.3-m2-neutrality.md) · [Migration gates](plan.md) · [Ownership and rollback](ownership.md) · [File inventory](mechanics-inventory.tsv)
 
 ## Scope and method
 
@@ -14,15 +14,15 @@ diff -u docs/mechanics-inventory.tsv /tmp/mechanics-inventory.tsv
 
 | Scope | Scanned | With candidates |
 |---|---:|---:|
-| Rust core | 26 | 20 |
-| Engine and host | 105 | 95 |
-| Native Studio | 80 | 62 |
+| Rust core | 28 | 22 |
+| Engine and host | 107 | 96 |
+| Native Studio | 81 | 62 |
 | Browser | 36 | 28 |
 | Site, design, platform and other files | 42 | 27 |
 | Data and configuration | 118 | 68 |
-| Tools and workflows | 33 | 11 |
-| Tests and fixtures | 220 | 195 |
-| Total | 660 | 506 |
+| Tools and workflows | 34 | 11 |
+| Tests and fixtures | 224 | 198 |
+| Total | 670 | 512 |
 
 Columns count lines containing game vocabulary, possible dispatch, state lookups and policy terms. A line can belong to several columns. The final column samples the first six matching lines. The scan includes comments and embedded tests. A hit is a prompt for review. It cannot detect every numeric constant, indirect lookup, generated branch or implicit default. The findings below come from tracing selected high-risk consumers. The inventory does not certify every line reviewed.
 
