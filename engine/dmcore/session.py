@@ -757,7 +757,7 @@ def atomic_play(engine: Engine):
     A nested call joins the transaction already opened for this action.
     """
     store = getattr(engine, "store", None)
-    with getattr(store, "play_lock", nullcontext()):
+    with getattr(store, "_writer", nullcontext()):
         campaign = getattr(engine, "campaign", None)
         if store is None or campaign is None or getattr(store, "_tx_depth", 0):
             yield
@@ -795,7 +795,7 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
     """
     # Retry lookup and settlement must share the connection lock across engines.
     store = getattr(engine, "store", None)
-    with getattr(store, "play_lock", nullcontext()):
+    with getattr(store, "_writer", nullcontext()):
         command_id, digest = _command_identity(spec)
         prior = replay_seated(engine, spec)
         if prior is not None:

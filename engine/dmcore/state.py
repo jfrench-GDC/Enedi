@@ -27,11 +27,11 @@ import os
 import shutil
 import sqlite3
 import time
-from functools import wraps
-from threading import RLock
 import uuid
 from contextlib import contextmanager
 from copy import deepcopy
+from functools import wraps
+from threading import RLock
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
@@ -819,12 +819,12 @@ def _campaign_from_snapshot(snapshot: dict) -> Campaign:
 
 
 def _serialized(method):
-    """Keep reads and writes on this connection out of another thread's play step."""
+    """Keep standalone host calls from observing another turn's nesting depth."""
     @wraps(method)
-    def call(self, *args, **kwargs):
-        with self.play_lock:
+    def locked(self, *args, **kwargs):
+        with self._writer:
             return method(self, *args, **kwargs)
-    return call
+    return locked
 
 
 class StateStore:
@@ -843,7 +843,7 @@ class StateStore:
                  mirror_path: "str | None" = None, enable_mirror: bool = True) -> None:
         self.path = path
         self._native = None
-        self.play_lock = RLock()
+        self._writer = RLock()
         self._tx_depth = 0
         self._pending_mirrors = []
         if _native_store_available():
@@ -1008,38 +1008,42 @@ class StateStore:
         The outer scope takes the write lock immediately so a second connection
         cannot start another writer for this store while the transaction is open.
         """
-        with self.play_lock:
-            outer = self._tx_depth == 0
+        with self._writer, self._transaction():
+            yield
+
+    @contextmanager
+    def _transaction(self):
+        outer = self._tx_depth == 0
+        if outer:
+            if self._native is not None:
+                self._native.begin_immediate()
+            else:
+                self.conn.execute("BEGIN IMMEDIATE")
+        self._tx_depth += 1
+        try:
+            yield
             if outer:
                 if self._native is not None:
-                    self._native.begin_immediate()
+                    self._native.commit()
                 else:
-                    self.conn.execute("BEGIN IMMEDIATE")
-            self._tx_depth += 1
-            try:
-                yield
-                if outer:
+                    self.conn.commit()
+                mirrors = self._pending_mirrors
+                self._pending_mirrors = []
+                for campaign in mirrors:
+                    self._mirror(campaign)
+        except Exception:
+            if outer:
+                try:
                     if self._native is not None:
-                        self._native.commit()
+                        self._native.rollback()
                     else:
-                        self.conn.commit()
-                    mirrors = self._pending_mirrors
-                    self._pending_mirrors = []
-                    for campaign in mirrors:
-                        self._mirror(campaign)
-            except Exception:
-                if outer:
-                    try:
-                        if self._native is not None:
-                            self._native.rollback()
-                        else:
-                            self.conn.rollback()
-                    except sqlite3.Error:
-                        pass
-                    self._pending_mirrors = []
-                raise
-            finally:
-                self._tx_depth -= 1
+                        self.conn.rollback()
+                except sqlite3.Error:
+                    pass
+                self._pending_mirrors = []
+            raise
+        finally:
+            self._tx_depth -= 1
 
     def _migrate_to_v2(self) -> None:
         """Playtest Stats: campaign provenance, scenario_versions, action_log."""

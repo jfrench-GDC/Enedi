@@ -496,6 +496,118 @@ class M3RemainingGaps(unittest.TestCase):
                     backup_dir, os.path.join(folder, "copy.sqlite"), enable_mirror=False,
                 )
 
+    def test_archive_refuses_a_future_schema_without_changing_the_file(self):
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "future.sqlite"
+            db = sqlite3.connect(path)
+            try:
+                db.executescript(
+                    f"PRAGMA user_version={SCHEMA_VERSION + 1};"
+                    "CREATE TABLE campaigns(id TEXT PRIMARY KEY);"
+                    "INSERT INTO campaigns VALUES ('untouched');"
+                )
+            finally:
+                db.close()
+            before = path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "newer than supported"):
+                Archive(str(path)).close()
+            self.assertEqual(path.read_bytes(), before)
+
+            db = sqlite3.connect(path)
+            try:
+                db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            finally:
+                db.close()
+            Archive(str(path)).close()
+            db = sqlite3.connect(path)
+            try:
+                self.assertEqual(db.execute("SELECT id FROM campaigns").fetchall(), [("untouched",)])
+                self.assertEqual(db.execute("SELECT * FROM procedure_commands").fetchall(), [])
+            finally:
+                db.close()
+
+    def test_a_concurrent_success_survives_another_requests_rollback(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event, RLock
+
+        from dmcore.dice import Roller
+        from dmcore.engine import Engine
+        from dmcore.session import execute_action
+
+        # Release the failing writer only once its peer has either encountered
+        # the lock or finished (the old bug). No sleep or scheduling assumption.
+        attempted = Event()
+        lock = RLock()
+
+        class ObservedLock:
+            def __enter__(self):
+                if not lock.acquire(blocking=False):
+                    attempted.set()
+                    lock.acquire()
+
+            def __exit__(self, *exc):
+                lock.release()
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "live.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            store.save(_played(hp=4))
+            store.save(_played("other", hp=8))
+            engine = Engine(store.load_campaign("played"), store=store, roller=Roller(seed=3))
+            spec = {"type": "heal", "target": "pc", "amount": 1, "command_id": "second"}
+            store._writer = ObservedLock()
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                with self.assertRaisesRegex(OSError, "first failed"):
+                    with store.transaction():
+                        store.save(_played(hp=2))
+                        store.save(_played("other", hp=2))
+                        second = pool.submit(execute_action, spec, engine)
+                        second.add_done_callback(lambda _: attempted.set())
+                        self.assertTrue(attempted.wait(5))
+                        raise OSError("first failed")
+                self.assertEqual(second.result(timeout=5)["new_hp"], 5)
+            store.close()
+
+            reopened = StateStore(path, enable_mirror=False)
+            self.addCleanup(reopened.close)
+            self.assertEqual(reopened.load_campaign("other").entities["pc"].hp, 8)
+            played = reopened.load_campaign("played")
+            self.assertEqual(played.entities["pc"].hp, 5)
+            self.assertEqual(reopened.seated_command("played", "second")["result"]["new_hp"], 5)
+            retry = execute_action(spec, Engine(played, store=reopened))
+            self.assertTrue(retry["duplicate"])
+            self.assertEqual(played.entities["pc"].hp, 5)
+            self.assertEqual([row["receipt"]["id"] for row in reopened.load_action_log("played")],
+                             ["second"])
+
+    def test_a_native_transaction_rejects_another_threads_access(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "live.sqlite")
+            with StateStore(path, enable_mirror=False) as store, ThreadPoolExecutor(1) as pool:
+                store.create_campaign(_played(), transcript="Committed")
+                native = store._native
+                with store.transaction():
+                    store.save_transcript("played", "Pending")
+                    for call, args in (
+                        (native.read_transcript, ("played",)),
+                        (native.save_transcript, ("played", "Foreign")),
+                        (native.begin_immediate, ()),
+                        (native.commit, ()),
+                        (native.rollback, ()),
+                        (native.close, ()),
+                    ):
+                        with self.subTest(call=call.__name__):
+                            with self.assertRaisesRegex(ValueError, "another thread"):
+                                pool.submit(call, *args).result(timeout=5)
+                    self.assertEqual(store.read_transcript("played"), "Pending")
+                self.assertEqual(pool.submit(native.read_transcript, "played").result(timeout=5),
+                                 "Pending")
+
     def test_native_refusal_command_identity_stale_pin_and_race(self):
         """Native refusals, command identity, stale sequences, changed pins, and raced retries."""
         from dmcore.contract import publish

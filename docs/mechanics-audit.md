@@ -1,6 +1,6 @@
 # M2.0 mechanics audit
 
-M2 command migration against main 897ad3c. [Design contract](tdd-v1.3-m2-neutrality.md) · [Migration gates](plan.md) · [Ownership and rollback](ownership.md) · [File inventory](mechanics-inventory.tsv)
+M2 command migration against main 26b91b5. [Design contract](tdd-v1.3-m2-neutrality.md) · [Migration gates](plan.md) · [Ownership and rollback](ownership.md) · [File inventory](mechanics-inventory.tsv)
 
 ## Scope and method
 

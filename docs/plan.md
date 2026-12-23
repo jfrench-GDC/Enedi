@@ -95,7 +95,7 @@ Required before M2 sign-off. Follow the [TDD amendment](tdd-v1.3-m2-neutrality.m
 
 ## M2 — Port real systems through the seated route
 
-**Open.** Started at `d648347` and integrated main through `897ad3c`. Requirement 25 retains its acceptance evidence. Requirements 24 and 50 remain open. The [ownership ledger](ownership.md) distinguishes live decisions from compatibility paths. No family wave has completed every stage.
+**Open.** Started at `d648347` and integrated main through `26b91b5`. Requirement 25 retains its acceptance evidence. Requirements 24 and 50 remain open. The [ownership ledger](ownership.md) distinguishes live decisions from compatibility paths. No family wave has completed every stage.
 
 | Installed-runtime evidence | Still required |
 |---|---|

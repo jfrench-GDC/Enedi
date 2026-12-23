@@ -639,14 +639,21 @@ impl NativeStore {
     }
 
     fn close(&self) -> PyResult<()> {
-        let Some(store) = take_open(&self.inner, "store lock poisoned")? else {
+        let mut slot = self
+            .inner
+            .lock()
+            .map_err(|_| PyValueError::new_err("store lock poisoned"))?;
+        if let Some(store) = slot.as_ref() {
+            Self::check_writer(store)?;
+        }
+        let Some(store) = slot.take() else {
             return Ok(());
         };
         match store.close() {
             Ok(()) => Ok(()),
             Err(failed) => {
                 let (store, err) = *failed;
-                restore_open(&self.inner, store, "store lock poisoned")?;
+                *slot = Some(store);
                 Err(fail(err))
             }
         }
@@ -654,8 +661,24 @@ impl NativeStore {
 }
 
 impl NativeStore {
+    // The mutex protects one call. A held transaction spans multiple calls,
+    // including reads that must never expose an uncommitted receipt to a peer.
+    fn check_writer(store: &Store) -> PyResult<()> {
+        if store
+            .writer
+            .is_some_and(|id| id != std::thread::current().id())
+        {
+            return Err(PyValueError::new_err(
+                "store transaction belongs to another thread",
+            ));
+        }
+        Ok(())
+    }
+
     fn lock(&self) -> PyResult<Live<'_, Store>> {
-        live(&self.inner, "store lock poisoned", "store is closed")
+        let store = live(&self.inner, "store lock poisoned", "store is closed")?;
+        Self::check_writer(&store)?;
+        Ok(store)
     }
 
     fn lock_mut(&self) -> PyResult<Live<'_, Store>> {

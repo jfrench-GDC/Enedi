@@ -21,6 +21,7 @@ pub struct Store {
     pub(crate) path: String,
     pub(crate) mirror: Option<Box<dyn GraphMirror>>,
     pub(crate) tx_hold: u32,
+    pub(crate) writer: Option<std::thread::ThreadId>,
 }
 
 impl std::fmt::Debug for Store {
@@ -53,6 +54,18 @@ pub struct EntityRecord {
     pub data: Value,
 }
 
+pub(crate) fn supported_schema(conn: &Connection, path: &str) -> Result<i32, String> {
+    let ver: i32 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|err| err.to_string())?;
+    if ver > SCHEMA_VERSION {
+        return Err(format!(
+            "Campaign DB schema version {ver} is newer than supported {SCHEMA_VERSION} ({path})"
+        ));
+    }
+    Ok(ver)
+}
+
 impl Store {
     /// Open an existing campaign file. A schema newer than this build is refused
     /// and the file is left alone. Older schemas migrate up to [`SCHEMA_VERSION`].
@@ -69,22 +82,12 @@ impl Store {
             path: path.to_string(),
             mirror: None,
             tx_hold: 0,
+            writer: None,
         };
-        store.refuse_future_schema()?;
+        supported_schema(&store.conn, path)?;
         store.configure()?;
         store.migrate_if_needed()?;
         Ok(store)
-    }
-
-    fn refuse_future_schema(&self) -> Result<(), String> {
-        let ver = self.schema_version()?;
-        if ver > SCHEMA_VERSION {
-            return Err(format!(
-                "Campaign DB schema version {ver} is newer than supported {SCHEMA_VERSION} ({})",
-                self.path
-            ));
-        }
-        Ok(())
     }
 
     fn configure(&self) -> Result<(), String> {
@@ -115,17 +118,11 @@ impl Store {
     }
 
     fn migrate_if_needed(&mut self) -> Result<(), String> {
-        let ver = self.schema_version()?;
-        if ver > SCHEMA_VERSION {
-            return Err(format!(
-                "Campaign DB schema version {ver} is newer than supported {SCHEMA_VERSION} ({})",
-                self.path
-            ));
-        }
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| err.to_string())?;
+        let ver = supported_schema(&tx, &self.path)?;
         crate::host_store::create_base_schema(&tx)?;
         if ver == 0 {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)
@@ -470,6 +467,7 @@ impl Store {
             path,
             mirror,
             tx_hold,
+            writer,
         } = self;
         match conn.close() {
             Ok(()) => Ok(()),
@@ -479,6 +477,7 @@ impl Store {
                     path,
                     mirror,
                     tx_hold,
+                    writer,
                 },
                 err.to_string(),
             ))),
