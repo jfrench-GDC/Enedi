@@ -56,6 +56,27 @@ class EvidenceJudgement(unittest.TestCase):
         missing = judge_output("playwright", 1, "Error: No tests found")
         self.assertEqual(missing.detail, "collected no tests")
 
+    def test_a_playwright_minute_duration_still_counts_a_pass(self):
+        """Requirement 22: a passed desk run whose summary is in minutes is evidence."""
+        title = "the browser reuses a player id, a GM id, and every outstanding id"
+        summary = "  1 passed (1.2m)\n"
+        self.assertTrue(judge_output("playwright", 0, summary).ok)
+        line = (
+            "[1/1] [desks] › tests/desks.spec.ts:16:1 › "
+            f"{title} (1.2m)\n"
+            f"{summary}"
+            "[WebServer] campaign server stopped\n"
+        )
+        self.assertTrue(judge_output("playwright", 0, line, expected=title).ok)
+        failed = judge_output("playwright", 1, "  1 failed (1.2m)\n")
+        self.assertEqual(failed.detail, "failed")
+        other = (
+            "[1/1] [desks] › tests/desks.spec.ts:16:1 › a different desk check\n"
+            "  1 passed (1.2m)\n"
+        )
+        missed = judge_output("playwright", 0, other, expected=title)
+        self.assertEqual(missed.detail, "was not collected")
+
     def test_cargo_and_playwright_commands_name_the_exact_test(self):
         root = Path("/tmp/enedi")
         cargo, cwd = command_for(root, "cargo:core/tests/saves.rs::saves")

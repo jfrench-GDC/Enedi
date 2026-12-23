@@ -62,6 +62,33 @@ impl Archive {
         &self.conn
     }
 
+    /// Release the SQLite handle. An open transaction is rolled back first so a
+    /// close cannot commit a half-written archive. A failed close returns the
+    /// archive still open.
+    pub fn close(self) -> Result<(), Box<(Self, String)>> {
+        if !self.conn.is_autocommit() {
+            if let Err(err) = self.conn.execute_batch("ROLLBACK") {
+                return Err(Box::new((self, err.to_string())));
+            }
+        }
+        let Archive {
+            conn,
+            path,
+            isolated,
+        } = self;
+        match conn.close() {
+            Ok(()) => Ok(()),
+            Err((conn, err)) => Err(Box::new((
+                Archive {
+                    conn,
+                    path,
+                    isolated,
+                },
+                err.to_string(),
+            ))),
+        }
+    }
+
     fn migrate(&mut self) -> Result<(), String> {
         let tx = self
             .conn
@@ -859,6 +886,49 @@ mod tests {
             archive.command("camp", "cmd-1").unwrap().unwrap()["receipt"],
             json!("rcpt-1")
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn close_rolls_back_an_open_write_and_releases_the_file() {
+        let path = temp_db("close-hold");
+        let mut archive = Archive::open(path.to_str().unwrap()).unwrap();
+        archive
+            .put_plan(&json!({
+                "digest": "plan-kept",
+                "plan": {
+                    "compiler": 1,
+                    "catalogue_digest": "cat",
+                    "document": {"procedures": []},
+                    "source": {},
+                    "operations": [],
+                },
+            }))
+            .unwrap();
+        archive
+            .connection()
+            .execute_batch("BEGIN IMMEDIATE")
+            .unwrap();
+        archive
+            .put_plan(&json!({
+                "digest": "plan-open",
+                "plan": {
+                    "compiler": 1,
+                    "catalogue_digest": "cat",
+                    "document": {"procedures": ["open"]},
+                    "source": {},
+                    "operations": [],
+                },
+            }))
+            .unwrap();
+        archive.close().unwrap();
+        let reopened = Archive::open(path.to_str().unwrap()).unwrap();
+        assert_eq!(
+            reopened.plan_document("plan-kept").unwrap().unwrap()["procedures"],
+            json!([])
+        );
+        assert!(reopened.plan_document("plan-open").unwrap().is_none());
+        reopened.close().unwrap();
         let _ = std::fs::remove_file(&path);
     }
 }
