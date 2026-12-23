@@ -4,7 +4,11 @@ The PC is the host: it runs the scenario, the authoritative engine, the SQLite
 state, and the AI GM (local Ollama). The phone is a thin browser client on the
 same Wi-Fi. **The engine boundary is unchanged** — the phone sends *proposed*
 actions, the server routes them through the same ``Session``/``execute_action``
-interpreter the CLI uses, and only the engine commits state.
+interpreter the CLI uses, and only the engine commits state. Before that
+write, the server asks the Rust session host whether this connection is
+attached to the saved campaign. A command with no session is refused and the
+save is not written. A second connection reads that same save. The gate does
+not apply the command.
 
     python3 -m dmcore.serve --scenario scenarios/nightmare_dicebound.yaml
 
@@ -73,7 +77,9 @@ from .engine import (Engine, EngineError, affordability_gaps, player_rejection,
 from .provider import Provider, build_provider
 from .scenario import CREATION_KEYS, load_scenario
 from .seats import CLAIM_COOKIE, SEAT_COOKIE, SeatRegistry, campaign_sidecar
+from .procedures import ProcedureError
 from .session import Session, execute_action, replay_seated
+from .session_host import SessionHost
 from .state import StateStore
 from .portraits import (
     content_type as portrait_content_type,
@@ -98,8 +104,34 @@ FONT_DIR = Path(__file__).resolve().parents[2] / "studio" / "assets" / "fonts"
 FONT_FILES = {"Fraunces.ttf": "font/ttf", "Outfit.ttf": "font/ttf"}
 COOKIE = "dm_token"
 GM_COOKIE = "dm_gm"
+# The live table's own connection on the one saved campaign. A claimed seat is
+# another connection on that same save. Neither id is taken from the command.
+TABLE_CONNECTION = "table"
 ATTRS = ("Brawn", "Finesse", "Vision", "Insight")
 _request_ctx = threading.local()
+
+
+class NoSession(Exception):
+    """The session host refused this command. The campaign save was not written."""
+
+    def __init__(self, body: dict):
+        self.body = {
+            "ok": False,
+            "applied": False,
+            "code": str(body.get("code") or "NO_SESSION"),
+            "message": str(body.get("message") or ""),
+        }
+        super().__init__(self.body["code"])
+
+
+def _client_refusal(body: dict) -> dict:
+    """What a session-less caller may see. The saved campaign stays on the host."""
+    return {
+        "ok": False,
+        "applied": False,
+        "code": body.get("code") or "NO_SESSION",
+        "error": body.get("message") or "no session is attached to this connection",
+    }
 
 
 def _session_identity() -> tuple[str, str]:
@@ -553,6 +585,7 @@ class App:
         self.deterministic = bool(deterministic)
         self.public_url = (public_url or "").rstrip("/") or None
         self.session = Session(scenario, engine, provider=provider, manual=manual)
+        self.presence = SessionHost()
         self.transcript: list[dict] = []
         self.last_gate: dict | None = None
         self.last_theater: dict | None = None
@@ -586,6 +619,54 @@ class App:
         })
         self._transcript_written: tuple[str, str] | None = None
         self._resume_transcript()
+        self._publish_campaign()
+
+    def _campaign_snapshot(self) -> dict:
+        """The saved campaign both connections read. Timestamps are not part of it."""
+        return json.loads(json.dumps(self.engine.campaign.state_signature(), default=str))
+
+    def _publish_campaign(self) -> None:
+        """Store the live campaign once and keep this table attached to it.
+
+        A connection that was reading an older campaign is detached. A connection
+        already on this save stays, so a second reader keeps the same campaign.
+        """
+        campaign_id = str(self.engine.campaign.id)
+        saved = self.presence.save(campaign_id, self._campaign_snapshot())
+        if not saved.get("ok"):
+            raise ProcedureError(str(saved.get("message") or "could not save the campaign"))
+        for connection_id, attached_to in list(self.presence.state["connections"].items()):
+            if attached_to != campaign_id:
+                self.presence.detach(connection_id)
+        if self.presence.state["connections"].get(TABLE_CONNECTION) != campaign_id:
+            attached = self.presence.attach(TABLE_CONNECTION, campaign_id)
+            if not attached.get("ok"):
+                raise ProcedureError(str(attached.get("message") or "could not attach the table"))
+
+    def attach_connection(self, connection_id: str) -> dict:
+        """A second connection reads the campaign this table already saved."""
+        return self.presence.attach(str(connection_id), str(self.engine.campaign.id))
+
+    def detach_connection(self, connection_id: str) -> dict:
+        """Leave the session. The saved campaign remains for the other connections."""
+        return self.presence.detach(str(connection_id))
+
+    def _refusal_for_command(self) -> dict | None:
+        """Ask the gate. ``None`` means this connection has a session.
+
+        The gate does not apply the command. A refusal leaves its state, and
+        the caller must not write the campaign.
+        """
+        connection_id = getattr(_request_ctx, "connection_id", None)
+        if not isinstance(connection_id, str) or not connection_id.strip():
+            connection_id = TABLE_CONNECTION
+        command = getattr(_request_ctx, "command", None)
+        if not isinstance(command, dict):
+            command = {}
+        result = self.presence.submit(connection_id, command)
+        if result.get("ok"):
+            return None
+        return result
 
     def _transcript_path(self) -> Path | None:
         return campaign_sidecar(self.store.path, self.engine.campaign.id, "live-transcript.json")
@@ -828,13 +909,19 @@ class App:
             return False, "no such seat", None
         except PermissionError:
             return False, "seat taken", None
+        attached = self.attach_connection(claim.seat_id)
+        if not attached.get("ok"):
+            self.seats.release(claim.seat_id)
+            return False, str(attached.get("message") or "no session"), None
         if not was_reclaim:
             self.bump_state_revision()
         return True, None, {"seat": claim.seat_id, "claim_id": claim.claim_id, "name": claim.label}
 
     def release_seat(self, seat_id: str) -> tuple[bool, str | None]:
-        if not self.seats.release(str(seat_id or "").strip()):
+        seat = str(seat_id or "").strip()
+        if not self.seats.release(seat):
             return False, "seat was already open"
+        self.detach_connection(seat)
         self.bump_state_revision()
         return True, None
 
@@ -3043,7 +3130,15 @@ class App:
                 pass
 
     def commit_action(self, action, *args, **kwargs):
-        """Under the table lock, publish gameplay only after SQLite commits it."""
+        """Under the table lock, publish gameplay only after SQLite commits it.
+
+        A connection with no session is refused by the Rust gate first. That
+        refusal does not write the campaign. An attached command is not applied
+        by the gate; this method still runs it and then stores the new save.
+        """
+        refusal = self._refusal_for_command()
+        if refusal is not None:
+            raise NoSession(refusal)
         view = copy(self)
         view.lock = threading.RLock()
         view._write_enabled = False
@@ -3093,6 +3188,7 @@ class App:
                 setattr(self, field, getattr(draft, field))
             self._transcript_written = (draft.engine.campaign.id, contents)
             self.bump_state_revision()
+            self._publish_campaign()
             return result
         finally:
             self.turn_pending.clear()
@@ -3283,6 +3379,7 @@ class App:
         self.last_callout = None
         self.seats = SeatRegistry.for_store(self.store.path, cid)
         self._persist_transcript()
+        self._publish_campaign()
         self.bump_state_revision()
         return self.state_payload()
 
@@ -3410,6 +3507,7 @@ class App:
         self._transcript_written = None
         self._resume_transcript()
         self._persist_transcript()
+        self._publish_campaign()
         return True, None
 
 
@@ -3853,9 +3951,10 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     with app.lock:
                         solo = app.seats.auto_solo(app.engine.campaign)
                         if solo is not None and not self._seat_claim()[0]:
-                            cookies.extend(self._set_auth_cookies(
-                                seat=solo.seat_id, claim_id=solo.claim_id,
-                                include_token=False))
+                            if app.attach_connection(solo.seat_id).get("ok"):
+                                cookies.extend(self._set_auth_cookies(
+                                    seat=solo.seat_id, claim_id=solo.claim_id,
+                                    include_token=False))
                 # Role cookie: /gm and /edit mark the host; player faces clear it
                 # so a prior master-screen visit cannot leak GM APIs to a phone.
                 if not is_asset and role:
@@ -3954,7 +4053,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     screen = self._gm_screen(view)
                     if not seat_id and view is app and (host or not app.guest_token):
                         solo = app.seats.auto_solo(app.engine.campaign)
-                        if solo is not None:
+                        if solo is not None and app.attach_connection(solo.seat_id).get("ok"):
                             cookies = self._set_auth_cookies(
                                 seat=solo.seat_id, claim_id=solo.claim_id,
                                 include_token=False)
@@ -4130,6 +4229,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 self._json(200 if result.get("ok") else 400, result)
                 return
             body = self._body()
+            seat_id, _claim = self._seat_claim()
+            _request_ctx.connection_id = seat_id or TABLE_CONNECTION
+            _request_ctx.command = body
             with app.lock:
                 try:
                     if path == "/api/seats/claim":
@@ -4686,6 +4788,8 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         self._json(200, result)
                         return
                     self._json(404, {"error": "not found"})
+                except NoSession as refused:
+                    self._json(400, _client_refusal(refused.body))
                 except Exception as e:  # a bug, not a rejected action
                     traceback.print_exc()
                     self._json(500, {"error": "server error"})
