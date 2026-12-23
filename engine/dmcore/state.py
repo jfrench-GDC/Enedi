@@ -30,6 +30,8 @@ import time
 import uuid
 from contextlib import contextmanager
 from copy import deepcopy
+from functools import wraps
+from threading import RLock
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
@@ -816,6 +818,15 @@ def _campaign_from_snapshot(snapshot: dict) -> Campaign:
     return campaign
 
 
+def _serialized(method):
+    """Keep standalone host calls from observing another turn's nesting depth."""
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self._writer:
+            return method(self, *args, **kwargs)
+    return locked
+
+
 class StateStore:
     """A SQLite-backed persistent store. The source of truth for a campaign.
 
@@ -832,6 +843,7 @@ class StateStore:
                  mirror_path: "str | None" = None, enable_mirror: bool = True) -> None:
         self.path = path
         self._native = None
+        self._writer = RLock()
         self._tx_depth = 0
         self._pending_mirrors = []
         if _native_store_available():
@@ -996,6 +1008,11 @@ class StateStore:
         The outer scope takes the write lock immediately so a second connection
         cannot start another writer for this store while the transaction is open.
         """
+        with self._writer, self._transaction():
+            yield
+
+    @contextmanager
+    def _transaction(self):
         outer = self._tx_depth == 0
         if outer:
             if self._native is not None:
@@ -1252,6 +1269,7 @@ class StateStore:
             (campaign_id, contents),
         )
 
+    @_serialized
     def save_transcript(self, campaign_id: str, contents: str) -> None:
         if self._native is not None:
             if self._tx_depth:
@@ -1268,6 +1286,7 @@ class StateStore:
         with self.conn:
             self._write_transcript(campaign_id, contents)
 
+    @_serialized
     def create_campaign(
         self, c: Campaign, *, transcript: str | None = None, head_slot: str | None = None,
     ) -> str:
@@ -1516,6 +1535,7 @@ class StateStore:
             roller_state=json.loads(row["roller_state"]) if "roller_state" in keys and row["roller_state"] else None,
         )
 
+    @_serialized
     def load_campaign(self, campaign_id: str) -> Campaign:
         """Reconstruct a campaign from its rows. This is 'resume'."""
         if self._native is not None:
@@ -1636,6 +1656,7 @@ class StateStore:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    @_serialized
     def seated_command(self, campaign_id: str, command_id: str) -> dict | None:
         """The stored result of a seated command, if this id was already applied."""
         if self._native is not None:

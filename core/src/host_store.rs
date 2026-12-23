@@ -302,6 +302,7 @@ impl Store {
                 .execute_batch("BEGIN IMMEDIATE")
                 .map_err(|err| err.to_string())?;
         }
+        self.writer = Some(std::thread::current().id());
         self.tx_hold += 1;
         Ok(())
     }
@@ -315,6 +316,9 @@ impl Store {
                 .execute_batch("COMMIT")
                 .map_err(|err| err.to_string())?;
         }
+        if self.tx_hold == 0 {
+            self.writer = None;
+        }
         Ok(())
     }
 
@@ -325,6 +329,7 @@ impl Store {
                 .execute_batch("ROLLBACK")
                 .map_err(|err| err.to_string())?;
         }
+        self.writer = None;
         Ok(())
     }
 
