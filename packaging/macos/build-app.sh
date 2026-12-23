@@ -51,7 +51,9 @@ set_key LSApplicationCategoryType string public.app-category.role-playing-games
 echo "==> Icon"
 ICONSET="$WORK/Enedi.iconset"
 rm -rf "$ICONSET" && mkdir -p "$ICONSET"
-SOURCE_ICON="$ROOT/brand/enedi/icon.svg.png"
+SOURCE_SVG="$ROOT/brand/enedi/app-icon.svg"
+SOURCE_ICON="$WORK/app-icon.png"
+"$ROOT/packaging/macos/rasterize-app-icon.sh" "$SOURCE_SVG" "$SOURCE_ICON" 1024
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" "$SOURCE_ICON" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
     double=$((size * 2))
