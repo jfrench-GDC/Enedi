@@ -65,22 +65,4 @@ def import_path(path: str) -> dict:
     is read as a scenario. The Python scenario loader is not called.
     """
     text = Path(path).read_text(encoding="utf-8")
-    if _names_format(text, path):
-        return import_saved(text)
-    return import_scenario(text)
-
-
-def _names_format(text: str, path: str) -> bool:
-    stripped = text.lstrip()
-    if path.endswith(".json") or stripped.startswith("{"):
-        try:
-            data = json.loads(text)
-        except ValueError:
-            return False
-    else:
-        try:
-            import yaml
-        except ImportError:
-            return "format:" in text
-        data = yaml.safe_load(text)
-    return isinstance(data, dict) and "format" in data
+    return _report("import_content", text)

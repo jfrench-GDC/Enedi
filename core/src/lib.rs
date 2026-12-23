@@ -108,6 +108,10 @@ mod python {
         schema().to_string()
     }
     #[pyfunction]
+    fn import_content(source: &str) -> String {
+        content::import_content(source)
+    }
+    #[pyfunction]
     fn import_saved(source: &str) -> String {
         content::import_saved(source)
     }
@@ -492,6 +496,7 @@ mod python {
         m.add_function(wrap_pyfunction!(import_checks, m)?)?;
         m.add_function(wrap_pyfunction!(compile_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(authoring_schema, m)?)?;
+        m.add_function(wrap_pyfunction!(import_content, m)?)?;
         m.add_function(wrap_pyfunction!(import_saved, m)?)?;
         m.add_function(wrap_pyfunction!(export_saved, m)?)?;
         m.add_function(wrap_pyfunction!(import_scenario, m)?)?;

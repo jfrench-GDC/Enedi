@@ -1150,3 +1150,14 @@ def test_the_python_loader_still_opens_a_catalog_file_the_rust_reader_refuses():
     assert report["ok"] is False
     assert "document" not in report
     assert report["diagnostics"]
+
+
+def test_malformed_yaml_returns_a_rust_diagnostic(tmp_path):
+    from dmcore.content_import import import_path
+
+    path = tmp_path / "invalid.yaml"
+    path.write_text("format: [", encoding="utf-8")
+    report = import_path(str(path))
+    assert not report["ok"]
+    assert report["diagnostics"][0]["code"] == "UNREADABLE"
+    assert not report.get("document")

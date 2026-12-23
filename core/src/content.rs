@@ -113,7 +113,20 @@ const AUDIO_EXT: &[&str] = &["ogg", "mp3", "wav", "m4a", "aac", "flac", "webm"];
 
 /// Read a YAML or JSON saved document. Unknown formats come back as diagnostics.
 pub fn import_saved(text: &str) -> String {
-    match load(text) {
+    saved_report(parse_text(text))
+}
+
+/// Select the reader from the parsed mapping without a second YAML parser.
+pub fn import_content(text: &str) -> String {
+    match parse_text(text) {
+        Ok(value) if value.get("format").is_some() => saved_report(Ok(value)),
+        Ok(value) => scenario_report(Ok(value)),
+        Err(errors) => refused(errors),
+    }
+}
+
+fn saved_report(value: Result<Value, Vec<Diagnostic>>) -> String {
+    match value.and_then(load) {
         Ok(document) => serde_json::to_string(&json!({
             "ok": true,
             "document": document,
@@ -143,7 +156,7 @@ pub fn export_saved(document: &str, encoding: &str) -> String {
         }
     };
     let text = serde_json::to_string(&value).expect("document json");
-    let saved = match load(&text) {
+    let saved = match parse_text(&text).and_then(load) {
         Ok(saved) => saved,
         Err(diagnostics) => return refused(diagnostics),
     };
@@ -172,8 +185,8 @@ pub fn export_saved(document: &str, encoding: &str) -> String {
     }
 }
 
-fn load(text: &str) -> Result<SavedContent, Vec<Diagnostic>> {
-    let value = prepare(parse_text(text)?)?;
+fn load(value: Value) -> Result<SavedContent, Vec<Diagnostic>> {
+    let value = prepare(value)?;
     let document: SavedContent =
         serde_json::from_value(value).map_err(|err| vec![invalid_document(&err)])?;
     let problems = unknown_references(&document);
@@ -980,7 +993,11 @@ struct ScenarioFact {
 
 /// Read a YAML or JSON scenario and keep the places it already names.
 pub fn import_scenario(text: &str) -> String {
-    match load_scenario(text) {
+    scenario_report(parse_text(text))
+}
+
+fn scenario_report(value: Result<Value, Vec<Diagnostic>>) -> String {
+    match value.and_then(load_scenario) {
         Ok(document) => serde_json::to_string(&json!({
             "ok": true,
             "document": document,
@@ -1010,7 +1027,7 @@ pub fn export_scenario(document: &str, encoding: &str) -> String {
         }
     };
     let text = serde_json::to_string(&value).expect("scenario json");
-    let saved = match load_scenario(&text) {
+    let saved = match parse_text(&text).and_then(load_scenario) {
         Ok(saved) => saved,
         Err(diagnostics) => return refused(diagnostics),
     };
@@ -1036,8 +1053,8 @@ pub fn export_scenario(document: &str, encoding: &str) -> String {
     }
 }
 
-fn load_scenario(text: &str) -> Result<SavedScenario, Vec<Diagnostic>> {
-    let mut value = parse_text(text)?;
+fn load_scenario(value: Value) -> Result<SavedScenario, Vec<Diagnostic>> {
+    let mut value = value;
     if let Some(problem) = scenario_shape(&mut value) {
         return Err(vec![problem]);
     }
