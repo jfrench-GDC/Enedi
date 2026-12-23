@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _COUNT = re.compile(r"(\d+) (passed|failed|skipped|errors?|xfailed|xpassed)")
-_TIME = re.compile(r" in \d+(?:\.\d+)?(?:ms|s|m)|\(\d+(?:\.\d+)?(?:ms|s|m)\)")
+_TIME = re.compile(r" in \d+(?:\.\d+)?(?:ms|s|m|h)|\(\d+(?:\.\d+)?(?:ms|s|m|h)\)")
 _CARGO = re.compile(
     r"test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored; "
     r"(\d+) measured; (\d+) filtered out"
@@ -337,7 +337,7 @@ def _playwright_cases(output: str) -> list[tuple[str, str]]:
         if status is None:
             continue
         title = stripped.split("›")[-1].strip()
-        title = re.sub(r"\s*\([\d.]+(?:ms|s|m)\)\s*$", "", title)
+        title = re.sub(r"\s*\([\d.]+(?:ms|s|m|h)\)\s*$", "", title)
         if title:
             cases.append((title, status))
     return cases

@@ -24,6 +24,7 @@ mod python_persist;
 pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
+pub mod session_host;
 pub mod sheet;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stats;
@@ -482,6 +483,10 @@ mod python {
             .map(|v| v.to_string())
             .map_err(PyValueError::new_err)
     }
+    #[pyfunction(name = "session_host")]
+    fn host_session(request: &str) -> PyResult<String> {
+        crate::session_host::session_host(request).map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
@@ -537,6 +542,7 @@ mod python {
         m.add_class::<crate::python_persist::NativeStore>()?;
         m.add_class::<crate::python_persist::NativeArchive>()?;
         m.add_class::<crate::python_persist::NativeGraphMirror>()?;
+        m.add_function(wrap_pyfunction!(host_session, m)?)?;
         Ok(())
     }
 }

@@ -1386,13 +1386,16 @@ def _normalize_command(name: str, spec: dict) -> dict:
 # --------------------------------------------------------------------------- #
 class Session:
     def __init__(self, scenario: Scenario, engine: Engine, *, provider: Provider | None = None,
-                 manual: bool = False, out=None, gm: "GM | None" = None) -> None:
+                 manual: bool = False, out=None, gm: "GM | None" = None,
+                 presence=None, connection_id: str = "cli") -> None:
         self.scenario = scenario
         self.engine = engine
         self.manual = manual
         self.out = out or (lambda *a, **k: None)
         self.provider = provider
         self.gm = gm
+        self.presence = presence
+        self.connection_id = connection_id
         self.turns: list[TurnResult] = []
         if not manual and provider is not None and gm is None:
             self.gm = GM(scenario, engine, provider)
@@ -1484,6 +1487,23 @@ class Session:
         who = _party_actor(self.engine, actor) or "pc"
         actions: list[dict] = []
         narration = ""
+
+        if self.presence is not None:
+            held = self.presence.submit(self.connection_id, {"type": "turn"})
+            if not held.get("ok"):
+                tr = TurnResult(
+                    player_text=player_text,
+                    narration="",
+                    actions=[],
+                    results=[],
+                    rejections=[{
+                        "action": {"type": "turn"},
+                        "reason": str(held.get("message") or held.get("code") or "NO_SESSION"),
+                        "code": str(held.get("code") or "NO_SESSION"),
+                    }],
+                )
+                self.turns.append(tr)
+                return tr
 
         if self.manual:
             narration, actions = parse_human_commands(player_text)
@@ -1719,6 +1739,9 @@ class Session:
         tr = TurnResult(player_text=player_text, narration=narration, actions=actions,
                         results=results, rejections=rejections)
         self.turns.append(tr)
+        if self.presence is not None:
+            from .session_host import publish_cli_campaign
+            publish_cli_campaign(self.presence, self.engine)
         return tr
 
     def interactive(self, *, max_turns: int | None = None) -> None:
