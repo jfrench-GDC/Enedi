@@ -644,6 +644,13 @@ class _RustCursor:
         return iter(self.fetchall())
 
 
+def _closed_programming_error(exc: BaseException) -> sqlite3.ProgrammingError | None:
+    """Match sqlite3: a closed connection raises ProgrammingError, not a second write."""
+    if "is closed" in str(exc):
+        return sqlite3.ProgrammingError("Cannot operate on a closed database.")
+    return None
+
+
 class _RustConn:
     """Inspection and remaining SQL callers share the Rust-owned connection."""
 
@@ -664,9 +671,15 @@ class _RustConn:
             or (head == "PRAGMA" and "=" in str(sql))
         ):
             raise sqlite3.OperationalError("Python SQL cannot write a live campaign")
-        payload = json.loads(
-            self._native.execute(sql, json.dumps(list(params), default=str))
-        )
+        try:
+            payload = json.loads(
+                self._native.execute(sql, json.dumps(list(params), default=str))
+            )
+        except Exception as exc:
+            closed = _closed_programming_error(exc)
+            if closed is not None:
+                raise closed from exc
+            raise
         return _RustCursor(payload)
 
     def executescript(self, sql):
@@ -677,6 +690,9 @@ class _RustConn:
             try:
                 self._native.commit()
             except Exception as exc:
+                closed = _closed_programming_error(exc)
+                if closed is not None:
+                    raise closed from exc
                 if "no transaction is active" not in str(exc):
                     raise
 
@@ -685,6 +701,9 @@ class _RustConn:
             try:
                 self._native.rollback()
             except Exception as exc:
+                closed = _closed_programming_error(exc)
+                if closed is not None:
+                    raise closed from exc
                 if "no transaction is active" not in str(exc):
                     raise
 
@@ -694,7 +713,13 @@ class _RustConn:
             closer()
 
     def backup_to(self, dest_sqlite: str) -> int:
-        return int(self._native.backup_to(dest_sqlite))
+        try:
+            return int(self._native.backup_to(dest_sqlite))
+        except Exception as exc:
+            closed = _closed_programming_error(exc)
+            if closed is not None:
+                raise closed from exc
+            raise
 
     def backup(self, dest) -> None:
         row = dest.execute("PRAGMA database_list").fetchone()
