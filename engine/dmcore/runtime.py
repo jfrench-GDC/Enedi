@@ -500,6 +500,14 @@ class Archive:
         self.conn.execute("PRAGMA foreign_keys=ON")
         self._migrate()
 
+    def close(self) -> None:
+        """Release an isolated archive file. A shared campaign connection stays open."""
+        if not self.isolated:
+            return
+        closer = getattr(self.conn, "close", None)
+        if callable(closer):
+            closer()
+
     @classmethod
     def on(cls, connection) -> "Archive":
         """Use the caller's connection. Do not open a second database."""

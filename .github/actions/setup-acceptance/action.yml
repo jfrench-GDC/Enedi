@@ -14,7 +14,13 @@ runs:
       run: |
         python -m pip install pytest PyYAML jsonschema "maturin>=1.7,<2"
         wheels=$(mktemp -d)
-        maturin build --locked --manifest-path core/Cargo.toml --features python -o "$wheels"
+        # Keep the host wheel on the same SQLite as CPython. A repaired Linux
+        # wheel vendors a second copy, and the two libraries do not share locks.
+        if [ "$(uname -s)" = Linux ]; then
+          maturin build --locked --manifest-path core/Cargo.toml --features python -o "$wheels" --compatibility linux --auditwheel skip
+        else
+          maturin build --locked --manifest-path core/Cargo.toml --features python -o "$wheels"
+        fi
         python -m pip install --no-index --force-reinstall "$wheels"/*.whl
     - uses: actions/setup-node@v4
       with:

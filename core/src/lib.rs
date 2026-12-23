@@ -1,15 +1,21 @@
 //! In-process authoring compiler. Rehearsal walks an authoring case and the
 //! executor walks a campaign procedure. A check's margin is [`resolution`].
+#[cfg(not(target_arch = "wasm32"))]
 pub mod archive;
 mod catalogues;
 pub mod checks;
 mod compiler;
+#[cfg(any(test, feature = "python"))]
+mod content;
 pub mod document;
 pub mod executor;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod graph_mirror;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod host_store;
 pub mod kernel;
 pub mod migration;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod mirror;
 pub mod model;
 pub mod offers;
@@ -18,8 +24,11 @@ mod python_persist;
 pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
+pub mod session_host;
 pub mod sheet;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod stats;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod store;
 pub use compiler::{compile, Report};
 use model::Ruleset;
@@ -98,6 +107,26 @@ mod python {
     #[pyfunction]
     fn authoring_schema() -> String {
         schema().to_string()
+    }
+    #[pyfunction]
+    fn import_content(source: &str) -> String {
+        content::import_content(source)
+    }
+    #[pyfunction]
+    fn import_saved(source: &str) -> String {
+        content::import_saved(source)
+    }
+    #[pyfunction]
+    fn export_saved(document: &str, encoding: &str) -> String {
+        content::export_saved(document, encoding)
+    }
+    #[pyfunction]
+    fn import_scenario(source: &str) -> String {
+        content::import_scenario(source)
+    }
+    #[pyfunction]
+    fn export_scenario(document: &str, encoding: &str) -> String {
+        content::export_scenario(document, encoding)
     }
     #[pyfunction]
     fn round_trip(source: &str) -> PyResult<String> {
@@ -462,6 +491,10 @@ mod python {
             .map(|v| v.to_string())
             .map_err(PyValueError::new_err)
     }
+    #[pyfunction(name = "session_host")]
+    fn host_session(request: &str) -> PyResult<String> {
+        crate::session_host::session_host(request).map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
@@ -476,6 +509,11 @@ mod python {
         m.add_function(wrap_pyfunction!(import_checks, m)?)?;
         m.add_function(wrap_pyfunction!(compile_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(authoring_schema, m)?)?;
+        m.add_function(wrap_pyfunction!(import_content, m)?)?;
+        m.add_function(wrap_pyfunction!(import_saved, m)?)?;
+        m.add_function(wrap_pyfunction!(export_saved, m)?)?;
+        m.add_function(wrap_pyfunction!(import_scenario, m)?)?;
+        m.add_function(wrap_pyfunction!(export_scenario, m)?)?;
         m.add_function(wrap_pyfunction!(round_trip, m)?)?;
         m.add_function(wrap_pyfunction!(start, m)?)?;
         m.add_function(wrap_pyfunction!(resume, m)?)?;
@@ -514,6 +552,7 @@ mod python {
         m.add_class::<crate::python_persist::NativeStore>()?;
         m.add_class::<crate::python_persist::NativeArchive>()?;
         m.add_class::<crate::python_persist::NativeGraphMirror>()?;
+        m.add_function(wrap_pyfunction!(host_session, m)?)?;
         Ok(())
     }
 }

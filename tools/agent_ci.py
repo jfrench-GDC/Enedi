@@ -11,7 +11,10 @@ and force-reinstalls that file.
 Default (no flags, or ``--all``), in order:
 
 1. ``maturin build --locked`` for ``core/`` with the python feature, then
-   ``pip install --force-reinstall`` of that wheel.
+   ``pip install --force-reinstall`` of that wheel. On Linux the wheel keeps
+   the system SQLite that CPython already loads. A repaired wheel that vendors
+   a second SQLite lets another connection write while the store holds the
+   campaign lock.
 2. ``python -m pytest -q -p no:cacheprovider`` with working directory
    ``engine/`` (Studio). That collection includes
    ``engine/tests/test_field_consumers.py``.
@@ -116,19 +119,24 @@ def _python(*args: str) -> list[str]:
 
 
 def maturin_step() -> Step:
+    argv = [
+        "maturin",
+        "build",
+        "--locked",
+        "--manifest-path",
+        "core/Cargo.toml",
+        "--features",
+        "python",
+        "-o",
+        "wheels",
+    ]
+    # POSIX locks are per process. A vendored SQLite is a second library, so
+    # CPython's sqlite3 can BEGIN IMMEDIATE while NativeStore holds the writer.
+    if sys.platform.startswith("linux"):
+        argv.extend(["--compatibility", "linux", "--auditwheel", "skip"])
     return Step(
         kind="build",
-        argv=[
-            "maturin",
-            "build",
-            "--locked",
-            "--manifest-path",
-            "core/Cargo.toml",
-            "--features",
-            "python",
-            "-o",
-            "wheels",
-        ],
+        argv=argv,
         cwd=ROOT,
         env=_env({}),
     )

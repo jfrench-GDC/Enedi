@@ -7,7 +7,8 @@ use crate::host_store::{HostAction, SeatedIdentity};
 use crate::store::Store;
 use pyo3::{exceptions::PyValueError, prelude::*};
 use serde_json::Value;
-use std::sync::Mutex;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Mutex, MutexGuard};
 
 use crate::stats::RunFilter;
 
@@ -23,9 +24,55 @@ fn fail(err: String) -> PyErr {
     PyValueError::new_err(err)
 }
 
+/// Holds the mutex while a native handle is open. `close` takes the handle out.
+struct Live<'a, T> {
+    guard: MutexGuard<'a, Option<T>>,
+}
+
+impl<T> Deref for Live<'_, T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        self.guard
+            .as_ref()
+            .expect("native handle was open when the lock was taken")
+    }
+}
+
+impl<T> DerefMut for Live<'_, T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.guard
+            .as_mut()
+            .expect("native handle was open when the lock was taken")
+    }
+}
+
+fn live<'a, T>(
+    slot: &'a Mutex<Option<T>>,
+    poisoned: &'static str,
+    closed: &'static str,
+) -> PyResult<Live<'a, T>> {
+    let guard = slot.lock().map_err(|_| PyValueError::new_err(poisoned))?;
+    if guard.is_none() {
+        return Err(PyValueError::new_err(closed));
+    }
+    Ok(Live { guard })
+}
+
+fn take_open<T>(slot: &Mutex<Option<T>>, poisoned: &'static str) -> PyResult<Option<T>> {
+    let mut guard = slot.lock().map_err(|_| PyValueError::new_err(poisoned))?;
+    Ok(guard.take())
+}
+
+fn restore_open<T>(slot: &Mutex<Option<T>>, value: T, poisoned: &'static str) -> PyResult<()> {
+    let mut guard = slot.lock().map_err(|_| PyValueError::new_err(poisoned))?;
+    *guard = Some(value);
+    Ok(())
+}
+
 #[pyclass]
 pub struct NativeStore {
-    inner: Mutex<Store>,
+    inner: Mutex<Option<Store>>,
     trace: Mutex<Option<Py<PyAny>>>,
 }
 
@@ -34,7 +81,7 @@ impl NativeStore {
     #[new]
     fn new(path: &str) -> PyResult<Self> {
         Ok(Self {
-            inner: Mutex::new(Store::open(path).map_err(fail)?),
+            inner: Mutex::new(Some(Store::open(path).map_err(fail)?)),
             trace: Mutex::new(None),
         })
     }
@@ -592,18 +639,26 @@ impl NativeStore {
     }
 
     fn close(&self) -> PyResult<()> {
-        Ok(())
+        let Some(store) = take_open(&self.inner, "store lock poisoned")? else {
+            return Ok(());
+        };
+        match store.close() {
+            Ok(()) => Ok(()),
+            Err(failed) => {
+                let (store, err) = *failed;
+                restore_open(&self.inner, store, "store lock poisoned")?;
+                Err(fail(err))
+            }
+        }
     }
 }
 
 impl NativeStore {
-    fn lock(&self) -> PyResult<std::sync::MutexGuard<'_, Store>> {
-        self.inner
-            .lock()
-            .map_err(|_| PyValueError::new_err("store lock poisoned"))
+    fn lock(&self) -> PyResult<Live<'_, Store>> {
+        live(&self.inner, "store lock poisoned", "store is closed")
     }
 
-    fn lock_mut(&self) -> PyResult<std::sync::MutexGuard<'_, Store>> {
+    fn lock_mut(&self) -> PyResult<Live<'_, Store>> {
         self.lock()
     }
 
@@ -623,7 +678,7 @@ impl NativeStore {
 
 #[pyclass]
 pub struct NativeArchive {
-    inner: Mutex<Archive>,
+    inner: Mutex<Option<Archive>>,
 }
 
 #[pymethods]
@@ -631,7 +686,7 @@ impl NativeArchive {
     #[new]
     fn new(path: &str) -> PyResult<Self> {
         Ok(Self {
-            inner: Mutex::new(Archive::open(path).map_err(fail)?),
+            inner: Mutex::new(Some(Archive::open(path).map_err(fail)?)),
         })
     }
 
@@ -781,18 +836,26 @@ impl NativeArchive {
     }
 
     fn close(&self) -> PyResult<()> {
-        Ok(())
+        let Some(archive) = take_open(&self.inner, "archive lock poisoned")? else {
+            return Ok(());
+        };
+        match archive.close() {
+            Ok(()) => Ok(()),
+            Err(failed) => {
+                let (archive, err) = *failed;
+                restore_open(&self.inner, archive, "archive lock poisoned")?;
+                Err(fail(err))
+            }
+        }
     }
 }
 
 impl NativeArchive {
-    fn lock(&self) -> PyResult<std::sync::MutexGuard<'_, Archive>> {
-        self.inner
-            .lock()
-            .map_err(|_| PyValueError::new_err("archive lock poisoned"))
+    fn lock(&self) -> PyResult<Live<'_, Archive>> {
+        live(&self.inner, "archive lock poisoned", "archive is closed")
     }
 
-    fn lock_mut(&self) -> PyResult<std::sync::MutexGuard<'_, Archive>> {
+    fn lock_mut(&self) -> PyResult<Live<'_, Archive>> {
         self.lock()
     }
 }
@@ -803,7 +866,7 @@ fn archive_connection(archive: &Archive) -> &rusqlite::Connection {
 
 #[pyclass]
 pub struct NativeGraphMirror {
-    inner: Mutex<crate::graph_mirror::SqliteGraphMirror>,
+    inner: Mutex<Option<crate::graph_mirror::SqliteGraphMirror>>,
 }
 
 #[pymethods]
@@ -811,7 +874,9 @@ impl NativeGraphMirror {
     #[new]
     fn new(path: &str) -> PyResult<Self> {
         Ok(Self {
-            inner: Mutex::new(crate::graph_mirror::SqliteGraphMirror::open(path).map_err(fail)?),
+            inner: Mutex::new(Some(
+                crate::graph_mirror::SqliteGraphMirror::open(path).map_err(fail)?,
+            )),
         })
     }
 
@@ -911,20 +976,30 @@ impl NativeGraphMirror {
     }
 
     fn close(&self) -> PyResult<()> {
-        Ok(())
+        let Some(mirror) = take_open(&self.inner, "graph mirror lock poisoned")? else {
+            return Ok(());
+        };
+        match mirror.close() {
+            Ok(()) => Ok(()),
+            Err(failed) => {
+                let (mirror, err) = *failed;
+                restore_open(&self.inner, mirror, "graph mirror lock poisoned")?;
+                Err(fail(err))
+            }
+        }
     }
 }
 
 impl NativeGraphMirror {
-    fn lock(&self) -> PyResult<std::sync::MutexGuard<'_, crate::graph_mirror::SqliteGraphMirror>> {
-        self.inner
-            .lock()
-            .map_err(|_| PyValueError::new_err("graph mirror lock poisoned"))
+    fn lock(&self) -> PyResult<Live<'_, crate::graph_mirror::SqliteGraphMirror>> {
+        live(
+            &self.inner,
+            "graph mirror lock poisoned",
+            "graph mirror is closed",
+        )
     }
 
-    fn lock_mut(
-        &self,
-    ) -> PyResult<std::sync::MutexGuard<'_, crate::graph_mirror::SqliteGraphMirror>> {
+    fn lock_mut(&self) -> PyResult<Live<'_, crate::graph_mirror::SqliteGraphMirror>> {
         self.lock()
     }
 }

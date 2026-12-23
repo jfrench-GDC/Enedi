@@ -4,3 +4,6 @@ build-backend = "maturin"
 
 [tool.maturin]
 features = ["python"]
+# Linux wheels must load the system SQLite. CPython already uses that library,
+# and a vendored copy does not share the campaign write lock.
+
