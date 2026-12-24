@@ -371,6 +371,9 @@ fn stage_drive_pack(body: &mut serde_json::Value) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
+        if path.is_file() {
+            continue;
+        }
         if download_drive_file(file["id"].as_str().unwrap_or(""), &path, token.trim()).is_err() {
             discard_incomplete_download(&path);
             continue;
@@ -486,20 +489,19 @@ fn partial_download_path(dest: &std::path::Path) -> std::path::PathBuf {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn discard_incomplete_download(dest: &std::path::Path) {
-    let _ = fs::remove_file(dest);
     let _ = fs::remove_file(partial_download_path(dest));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn write_complete_download(dest: &std::path::Path, reader: &mut impl Read) -> Result<(), String> {
+    if dest.is_file() {
+        return Ok(());
+    }
     let partial = partial_download_path(dest);
     let written = (|| {
         let mut file = fs::File::create(&partial).map_err(|err| err.to_string())?;
         std::io::copy(reader, &mut file).map_err(|err| err.to_string())?;
         file.flush().map_err(|err| err.to_string())?;
-        if dest.exists() {
-            fs::remove_file(dest).map_err(|err| err.to_string())?;
-        }
         fs::rename(&partial, dest).map_err(|err| err.to_string())?;
         Ok(())
     })();
@@ -1821,5 +1823,45 @@ fn failed_drive_copy_does_not_leave_pack_content() {
         !partial_download_path(&dest).exists(),
         "a failed copy must not leave a partial download"
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn failed_drive_download_keeps_a_completed_file() {
+    struct FailAfter {
+        left: usize,
+    }
+    impl Read for FailAfter {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.left == 0 {
+                return Err(std::io::Error::other("copy failed"));
+            }
+            let n = buf.len().min(self.left);
+            buf[..n].fill(b'x');
+            self.left -= n;
+            Ok(n)
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("enedi-drive-keep-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let dest = root.join("brief.txt");
+    fs::write(&dest, "Lantern Ferry").unwrap();
+    fs::write(partial_download_path(&dest), "trunc").unwrap();
+    discard_incomplete_download(&dest);
+    assert_eq!(
+        fs::read_to_string(&dest).unwrap(),
+        "Lantern Ferry",
+        "a failed later download must not delete a completed file"
+    );
+    assert!(
+        !partial_download_path(&dest).exists(),
+        "cleanup must still remove that attempt's partial file"
+    );
+    let mut reader = FailAfter { left: 8 };
+    assert!(write_complete_download(&dest, &mut reader).is_ok());
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "Lantern Ferry");
     let _ = fs::remove_dir_all(&root);
 }
