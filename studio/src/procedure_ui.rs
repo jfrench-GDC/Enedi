@@ -30,29 +30,6 @@ const BRANCH: &str = "@engine.branch";
 
 static TRANSCRIPT: Mutex<String> = Mutex::new(String::new());
 
-pub(crate) fn family_setting(key: &str) -> bool {
-    matches!(
-        key,
-        "reactions_per_round"
-            | "failed_counter_resolves"
-            | "die_count"
-            | "die_sides"
-            | "face_cap"
-            | "point_budget"
-            | "prof_divisor"
-            | "prof_cap"
-            | "crit_face"
-            | "fumble_face"
-            | "crit_multiplier"
-            | "verb_phase"
-            | "again"
-            | "botch"
-            | "marginal_at"
-            | "complete_at"
-            | "exceptional_at"
-    )
-}
-
 const OPS: &[&str] = &[
     "roll",
     "read",
@@ -1091,13 +1068,9 @@ pub fn read_by(s: &Studio, k: &Kit, key: &str) -> Option<El> {
         let id = pid(&row);
         let key_id = id.clone();
         let label = label_of(&row);
-        let step_index = row["steps"].as_array().and_then(|items| {
-            items.iter().position(|step| {
-                value_ref(step, key)
-                    || mentions(step, key)
-                    || (key == "reactions_per_round" && mentions(step, "reaction"))
-            })
-        });
+        let step_index = row["steps"]
+            .as_array()
+            .and_then(|items| items.iter().position(|step| value_ref(step, key)));
         line = line.child(
             Button::new(label)
                 .variant(ButtonVariant::Outline)
@@ -1161,7 +1134,7 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
                 },
             ));
     }
-    if reads_sheet(proc) {
+    if reads_sheet(s, proc) {
         page = page.child(press(
             k,
             "Character sheet",
@@ -1737,25 +1710,40 @@ fn cost_editor(s: &Studio, k: &Kit, proc: &Value) -> El {
                 set_cost(studio, None, 1)
             }));
     }
-    let reaction = proc
-        .get("cost")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| {
-            rows.iter()
-                .any(|row| row.get("resource").and_then(Value::as_str) == Some("reaction"))
-        });
-    if reaction {
-        block = block.child(press(
-            k,
-            "Reaction allowance",
-            "engine-cost-reaction",
-            false,
-            |studio| {
-                crate::find::remember(studio);
-                studio.show_engine_values();
-                studio.draft_mut("@engine.value").text = "reactions_per_round".into();
-            },
-        ));
+    for cost in proc["cost"].as_array().into_iter().flatten() {
+        let Some(resource) = cost["resource"].as_str() else {
+            continue;
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for rule in procedures(s) {
+            for step in rule["steps"].as_array().into_iter().flatten() {
+                if step["op"] != "adjust" || step["resource"] != resource {
+                    continue;
+                }
+                let Some(key) = step["set"]["ref"]
+                    .as_str()
+                    .and_then(|r| r.strip_prefix("value."))
+                else {
+                    continue;
+                };
+                if !seen.insert(key.to_owned()) {
+                    continue;
+                }
+                let picked = key.to_owned();
+                block = block.child(press(
+                    k,
+                    &format!("Reset from {}", pretty(key)),
+                    format!("engine-cost-{resource}-{key}"),
+                    false,
+                    move |studio| {
+                        crate::find::remember(studio);
+                        studio.show_engine_values();
+                        remember(studio, "@engine.value_section", "");
+                        remember(studio, "@engine.value", &picked);
+                    },
+                ));
+            }
+        }
     }
     block
 }
@@ -1966,35 +1954,6 @@ fn map_open(s: &mut Studio, edit: impl FnOnce(&mut serde_json::Map<String, Value
         }
     }
     save_document(s, doc);
-}
-
-fn cost_block(k: &Kit, proc: &Value) -> El {
-    let mut block = col()
-        .w_full()
-        .gap(6.0)
-        .child(shell::prose(k, &cost_line(proc)));
-    let reaction = proc
-        .get("cost")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| {
-            rows.iter()
-                .any(|row| row.get("resource").and_then(Value::as_str) == Some("reaction"))
-        });
-    if reaction {
-        block = block.child(press(
-            k,
-            "Reaction allowance",
-            "engine-cost-reaction",
-            false,
-            |studio| {
-                crate::find::remember(studio);
-                studio.show_engine_values();
-                remember(studio, "@engine.value_section", "");
-                studio.draft_mut("@engine.value").text = "reactions_per_round".into();
-            },
-        ));
-    }
-    block
 }
 
 fn branch_open(s: &Studio, index: usize) -> bool {
@@ -2722,7 +2681,7 @@ fn read_source(s: &mut Studio) {
         "command": "source",
         "procedure": procedure,
         "document": s.mechanic("procedures").unwrap_or(json!({})),
-        "mechanics": {"reactions_per_round": s.mechanic("reactions_per_round").unwrap_or(json!(null))},
+        "mechanics": s.open_book_doc().map(|book|book.mechanics.iter().filter(|(k,_)|k.as_str()!="procedures").collect::<std::collections::BTreeMap<_,_>>()),
     });
     if let Some(hit) = &held {
         if !hit.identity.is_empty() {
@@ -2757,10 +2716,7 @@ fn read_source(s: &mut Studio) {
         if let Some(row) = body
             .get("steps")
             .and_then(Value::as_array)
-            .and_then(|rows| {
-                rows.iter()
-                    .find(|row| row.get("resource").and_then(Value::as_str) == Some("reaction"))
-            })
+            .and_then(|rows| rows.iter().find(|row| row.get("setting").is_some()))
         {
             identity = row
                 .get("identity")
@@ -3351,46 +3307,23 @@ fn push_unique(names: &mut Vec<String>, name: &str) {
     }
 }
 
-fn reads_sheet(proc: &Value) -> bool {
-    fn step(value: &Value) -> bool {
-        let resource = value.get("resource").and_then(Value::as_str).unwrap_or("");
-        if matches!(resource, "brawn" | "finesse" | "vision" | "insight") {
-            return true;
-        }
-        ["steps", "then", "else"].iter().any(|key| {
-            value
-                .get(*key)
-                .and_then(Value::as_array)
-                .is_some_and(|rows| rows.iter().any(step))
+fn reads_sheet(s: &Studio, proc: &Value) -> bool {
+    let doc = Value::Object(document_map(s));
+    let inputs = &doc["presents"]["sheet_inputs"][pid(proc).as_str()];
+    inputs.as_array().is_some_and(|keys| {
+        keys.iter().any(|key| {
+            proc["inputs"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|slot| slot["name"] == *key))
         })
-    }
-    proc.get("steps")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| rows.iter().any(step))
-}
-
-fn value_ref_input(row: &Value, key: &str) -> bool {
-    row["inputs"].as_array().is_some_and(|inputs| {
-        inputs
-            .iter()
-            .any(|slot| slot["type"] == "number" && slot["name"] == key)
+    }) || doc["resources"].as_array().is_some_and(|rows| {
+        rows.iter()
+            .any(|r| r["sheet"].is_object() && author::uses(proc, &pid(r), "resources"))
     })
 }
 
 fn reads_setting(row: &Value, key: &str) -> bool {
     value_ref(row, key)
-        || value_ref_input(row, key)
-        || (key == "reactions_per_round" && uses_reaction(row))
-}
-
-/// Any string in the step that is exactly this id, including a resource or a track.
-fn mentions(value: &Value, key: &str) -> bool {
-    match value {
-        Value::String(text) => text == key,
-        Value::Array(rows) => rows.iter().any(|row| mentions(row, key)),
-        Value::Object(map) => map.values().any(|row| mentions(row, key)),
-        _ => false,
-    }
 }
 
 /// A typed `value.<id>` reference. A label that happens to contain the name is not a read.
@@ -3399,22 +3332,11 @@ fn value_ref(value: &Value, key: &str) -> bool {
     match value {
         Value::Object(map) => {
             map.get("ref").and_then(Value::as_str) == Some(wanted.as_str())
-                || map.values().any(|child| value_ref(child, key))
+                || map
+                    .iter()
+                    .any(|(field, child)| field != "lit" && value_ref(child, key))
         }
         Value::Array(rows) => rows.iter().any(|child| value_ref(child, key)),
-        _ => false,
-    }
-}
-
-/// The built-in reaction allowance is stored as the reaction resource.
-fn uses_reaction(value: &Value) -> bool {
-    match value {
-        Value::Object(map) => {
-            map.get("resource").and_then(Value::as_str) == Some("reaction")
-                || map.get("track").and_then(Value::as_str) == Some("reaction")
-                || map.values().any(uses_reaction)
-        }
-        Value::Array(rows) => rows.iter().any(uses_reaction),
         _ => false,
     }
 }
@@ -3432,7 +3354,7 @@ fn document_map(s: &Studio) -> serde_json::Map<String, Value> {
     s.mechanic("procedures")
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_else(|| {
-            json!({"version": 1, "revision": "1", "procedures": []})
+            json!({"version": 1, "binding_version":2, "revision": "1", "procedures": []})
                 .as_object()
                 .cloned()
                 .unwrap_or_default()
@@ -4267,7 +4189,7 @@ pub fn sample_procedure(s: &Studio, ruleset: &str, procedure: &str) -> Result<Va
 
 /// A number from Engine values, stored where a procedure's `value.` reference can read it.
 pub fn bind_number_value(s: &mut Studio, id: &str, amount: i64) {
-    if id.is_empty() || id == "procedures" || family_setting(id) {
+    if id.is_empty() || id == "procedures" {
         return;
     }
     let mut doc = document_map(s);

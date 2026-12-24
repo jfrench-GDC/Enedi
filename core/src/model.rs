@@ -81,11 +81,26 @@ record!(BookLink {
     chapter: String,
     entry: String
 });
-// A numeric seed from a single, explicitly selected field on this owner.
-record!(SheetBinding {
-    source: String,
-    field: String
-});
+// A one-time seed or live number from one source on this owner.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SheetBinding {
+    pub source: String,
+    pub field: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<bool>,
+}
+
+impl SheetBinding {
+    pub fn is_live(&self) -> bool {
+        self.live.unwrap_or(false)
+    }
+    pub fn is_required(&self) -> bool {
+        self.required.unwrap_or(false)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]

@@ -832,6 +832,41 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
         .filter(|name| !name.is_empty())
         .unwrap_or("table");
     let mut session_owned: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+    let doc = &session_owned["document"];
+    if let Some(row) = doc["procedures"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["id"] == procedure))
+    {
+        for meta in doc["resources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["sheet"]["required"] == true)
+        {
+            let id = meta["id"].as_str().ok_or("Invalid resource")?;
+            for other in [false, true] {
+                if !crate::sheet::uses(doc, row, id, other) {
+                    continue;
+                }
+                let who = if other {
+                    &command["target"]
+                } else {
+                    &json!(actor)
+                };
+                if session_owned["values"]
+                    .get(py_key(&[who.clone(), json!(id)]))
+                    .is_none()
+                {
+                    return Err(if other {
+                        "No available target"
+                    } else {
+                        "Supply the required sheet value"
+                    }
+                    .into());
+                }
+            }
+        }
+    }
     let other = session_owned
         .pointer("/document/procedures")
         .and_then(Value::as_array)
@@ -4666,6 +4701,9 @@ impl Runner {
         self.seed_blows(actor);
         let resources = self.resources.clone();
         for (rid, meta) in resources {
+            if meta["sheet"]["required"] == true {
+                continue;
+            }
             if meta
                 .get("owner")
                 .and_then(Value::as_str)
@@ -4769,6 +4807,9 @@ impl Runner {
     ) -> Result<(), String> {
         if !self.resources.contains_key(resource) {
             return Err(format!("missing reference {resource}"));
+        }
+        if self.resources[resource]["sheet"]["live"] == true {
+            return Err("Live sheet values are read-only".into());
         }
         self.ensure_actor(actor);
         if !self.in_listen {

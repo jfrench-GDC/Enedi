@@ -102,6 +102,17 @@ def host_plan(document: dict) -> dict:
     return {"ok": True, "diagnostics": [], "ruleset": ruleset, "plan": plan}
 
 
+def lower_inputs(document: dict, character: dict | None = None) -> dict:
+    """Compile explicit slots for new publications. Leave old pins unchanged."""
+    if "binding_version" not in document:
+        return document
+    try:
+        from enedi_core import lower_inputs as lower
+    except ImportError as exc:
+        raise ProcedureError("Install the Rust binding compiler") from exc
+    return _call(lower, json.dumps(document, allow_nan=False), json.dumps(character, allow_nan=False))
+
+
 def import_checks(profile: dict) -> dict:
     """Return a reversible, procedure-only draft without changing the saved profile."""
     try:
@@ -219,6 +230,17 @@ def resolve_check(spec, actor, inputs, roller, command_id=None, *, target=None, 
     if command_id:
         command["id"] = command_id
     return apply_command(RUST, {"action_binding": binding}, command, roller=roller)["receipt"]["result"]
+
+
+def sheet_projection(resources: dict, data: dict, saved: dict) -> dict:
+    """Project one seat using the pinned bindings and the previously settled values."""
+    project = getattr(_core(), "sheet_projection", None)
+    if not callable(project):
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core for sheet bindings")
+    try:
+        return _call(project, *(json.dumps(part, allow_nan=False) for part in (resources, data, saved)))
+    except (ProcedureError, ValueError) as exc:
+        raise SheetBindingError(str(exc)) from exc
 
 
 def sheet_seeds(resources: dict, data: dict) -> dict:

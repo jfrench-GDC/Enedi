@@ -499,7 +499,7 @@ fn rules_value_side(s: &Studio, k: &Kit) -> El {
         .mechanics
         .iter()
         .filter_map(|(key, value)| {
-            if key == "procedures" || crate::procedure_ui::family_setting(key) {
+            if key == "procedures" {
                 return None;
             }
             value.as_i64().map(|amount| (key.clone(), amount))
@@ -2401,7 +2401,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_ruleset_reads_a_typed_value_and_disables_a_family_setting() {
+    fn a_new_ruleset_reads_a_typed_value_and_can_reuse_a_catalogue_key() {
         let mut studio = Studio::sample();
         studio.show_my_rules();
         studio.draft_name = TextEdit::new("Value Book");
@@ -2441,10 +2441,10 @@ mod tests {
             rt.find("engine-read-target-decoy").is_none(),
             "a label is not a reader"
         );
-        assert!(rt.find("value-family-reactions_per_round").is_some());
+        assert!(rt.find("value-reactions-current-1").is_none());
         assert!(
-            rt.find("ev:reactions_per_round").is_none(),
-            "the family setting cannot be edited"
+            rt.find("ev:reactions_per_round").is_some(),
+            "an unrelated authored number is editable without catalogue behaviour"
         );
         let click = |rt: &mut Runtime<Studio>, key: &str| {
             let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));

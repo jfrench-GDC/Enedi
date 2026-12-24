@@ -74,6 +74,33 @@ def profile(nerve=2, gear=None):
 
 
 class TestCharacterDefinitions(unittest.TestCase):
+    def test_explicit_book_keeps_unrelated_matching_ids_independent(self):
+        book = profile(nerve=4)
+        book["procedures"] = {**PROCEDURES, "binding_version": 2}
+        compiled = compile_profile(book)
+        self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
+        doc = compiled["plan"]["document"]
+        nerve = next(r for r in doc["resources"] if r["id"] == "nerve")
+        self.assertEqual(nerve["initial"], 0)
+        harm = next(r for r in doc["tracks"] if r["id"] == "harm")
+        self.assertFalse(harm.get("thresholds"))
+        self.assertFalse(doc.get("events"))
+        self.assertEqual([r["id"] for r in doc["resources"]], ["nerve"])
+        self.assertEqual(run(doc, "search")["outputs"]["total"], 1)
+
+    def test_removing_a_selected_track_refuses_save_without_changing_the_book(self):
+        book = profile()
+        resource = {**PROCEDURES["resources"][0], "sheet": {"track": "harm"}}
+        book["procedures"] = {**PROCEDURES, "binding_version": 2, "resources": [resource]}
+        with TemporaryDirectory() as root, patch.object(systems, "OVERLAY_DIR", Path(root)):
+            saved = systems.save_profile(book)
+            original = (Path(root) / "field-book.json").read_bytes()
+            for broken in ([], [{"id": "harm", "owner": "shared"}], [{"id": "harm", "type": "text"}]):
+                with self.assertRaisesRegex(ValueError, "harm in tracks"):
+                    systems.save_profile({**book, "character": {**SHEET, "tracks": broken}})
+                self.assertEqual((Path(root) / "field-book.json").read_bytes(), original)
+            self.assertEqual(saved["procedures"]["resources"][0]["sheet"], {"track": "harm"})
+
     def test_a_sheet_compiles_and_a_procedure_changes_the_owner(self):
         compiled = compile_profile(profile(nerve=1))
         self.assertTrue(compiled["ok"], compiled.get("diagnostics"))

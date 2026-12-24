@@ -1649,6 +1649,8 @@ fn ruling_runs_default() -> bool {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct RulingField {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<[i64; 2]>,
     pub key: String,
     pub label: String,
     #[serde(default)]
@@ -8573,6 +8575,7 @@ impl Studio {
                 None => key.to_string(),
             };
             RulingField {
+                bounds: None,
                 key: key.to_string(),
                 label,
                 kind: inferred.to_string(),

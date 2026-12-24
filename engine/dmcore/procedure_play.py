@@ -12,7 +12,7 @@ def _numeric_total(faces) -> int:
 
 
 def pin(document, revision):
-    doc = procedures.normalize(document)
+    doc = procedures.normalize(core_bridge.lower_inputs(document))
     if not revision:
         raise ValueError("Missing procedure revision")
     return {"kind": "procedures", "revision": revision, "document": doc,
@@ -38,21 +38,25 @@ class TableRunner(procedures.Runner):
 
     def ensure_actor(self, actor: str) -> None:
         """Seed each personal balance once, preserving stored values on reload."""
-        missing = {
-            rid: meta for rid, meta in self.resources.items()
-            if (actor, rid) not in self.values and meta.get("sheet") is not None
-        }
-        if missing:
+        bound = {rid: meta for rid, meta in self.resources.items() if meta.get("sheet") is not None}
+        unavailable = []
+        if bound:
             entity = self.engine.campaign.entities.get(actor)
             if _campaign_executor(self.engine) == core_bridge.RUST:
-                seeds = core_bridge.sheet_seeds(missing, getattr(entity, "data", None) or {})
-                self.values.update({(actor, rid): value for rid, value in seeds.items()})
+                saved = {rid: self.values[(actor, rid)] for rid in bound if (actor, rid) in self.values}
+                projection = core_bridge.sheet_projection(bound, getattr(entity, "data", None) or {}, saved)
+                self.values.update({(actor, rid): value for rid, value in projection["values"].items()})
+                unavailable = projection["missing"]
             else:
-                for rid, meta in missing.items():
+                for rid, meta in bound.items():
+                    if (actor, rid) in self.values:
+                        continue
                     value = _resolve_sheet(entity, meta["sheet"])
                     if value is not None:
                         self.values[(actor, rid)] = int(value)
         super().ensure_actor(actor)
+        for rid in unavailable:
+            self.values.pop((actor, rid), None)
 
     def _faces_for(self, name, count, sides, die=None):
         if die is not None:

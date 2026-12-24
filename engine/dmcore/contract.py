@@ -1036,6 +1036,14 @@ def compile_profile(profile: dict) -> dict:
     if _builtin_profile(profile):
         return {"ok": True, "builtin": True, "plan": None, "document": None, "diagnostics": [], "sources": {}}
     body = profile.get("procedures") if isinstance(profile.get("procedures"), dict) else {"version": 1, "procedures": []}
+    if "binding_version" in body:
+        from . import core_bridge
+        from .procedures import ProcedureError
+        try:
+            body = core_bridge.lower_inputs(body, profile.get("character"))
+        except ProcedureError as exc:
+            return {"ok": False, "builtin": False, "plan": None, "document": None,
+                    "diagnostics": [_diag("procedures", str(exc), "INVALID")], "sources": {}}
     procedures = [copy.deepcopy(row) for row in body.get("procedures") or [] if isinstance(row, dict)]
     resources = [copy.deepcopy(row) for row in body.get("resources") or [] if isinstance(row, dict)]
     sources: dict[str, str] = {}
@@ -1049,9 +1057,13 @@ def compile_profile(profile: dict) -> dict:
             amount = int(initial)
         except (TypeError, ValueError):
             amount = 0
-        sources[resource_id] = source
+        # Legacy v1 profiles projected a sheet field onto its namesake.
+        # Explicit bindings own their fallback and bounds, even on an old draft.
         for row in resources:
             if row.get("id") == resource_id:
+                if body.get("binding_version") == 2 or row.get("sheet") is not None:
+                    return
+                sources[resource_id] = source
                 row["initial"] = amount
                 if low is not None:
                     row["min"] = low
@@ -1060,6 +1072,7 @@ def compile_profile(profile: dict) -> dict:
                 if owner:
                     row["owner"] = owner
                 return
+        sources[resource_id] = source
         resources.append({
             "id": resource_id, "label": resource_id,
             "min": 0 if low is None else low,
@@ -1068,7 +1081,8 @@ def compile_profile(profile: dict) -> dict:
         })
 
     def own(owner, field, initial, source, *, low=None, high=None) -> None:
-        _own_number(resources, sources, owner, field, initial, source, low=low, high=high)
+        if body.get("binding_version") != 2:
+            _own_number(resources, sources, owner, field, initial, source, low=low, high=high)
 
     fields = []
     # Executable sections stored on the procedure document stay on the plan.
@@ -1107,9 +1121,14 @@ def compile_profile(profile: dict) -> dict:
             if isinstance(value, bool) or not isinstance(value, int):
                 continue
             own(who, key, value, f"characters.{who}.{key}")
-    limits = _apply_sheet(
-        profile.get("character"), profile.get("characters"), add, own, tracks, events,
-    )
+    # New documents already contain authored balances and track events.
+    # The sheet is a per-seat input, never a second set of executable tracks.
+    if body.get("binding_version") == 2:
+        limits = {"events": events} if events else {}
+    else:
+        limits = _apply_sheet(
+            profile.get("character"), profile.get("characters"), add, own, tracks, events,
+        )
     templates = []
     kit = profile.get("kit") if isinstance(profile.get("kit"), dict) else {}
     for item_id, item in (kit.get("items") or {}).items():

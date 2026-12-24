@@ -74,8 +74,14 @@ class ExecutorChoiceTests(unittest.TestCase):
 
     @unittest.skipIf(core_bridge.rust_available(), "the Rust core is installed")
     def test_a_missing_core_is_an_error_not_a_fallback(self):
-        host = _host("rust", "missing")
-        self.addCleanup(_close_host, host)
+        # A file-backed archive needs the native store before a command can run.
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(RuntimeError, "needs the native store"):
+                Archive(str(Path(directory) / "procedures.sqlite"))
+        archive = Archive(":memory:")
+        self.addCleanup(archive.close)
+        published = publish_rule(search_document(), mode="adjudicated", ruleset_id="missing")
+        host = Host(archive, published, campaign_id="missing", executor="rust")
         with self.assertRaises(ProcedureError):
             _play(host, 4)
 

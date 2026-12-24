@@ -49,21 +49,34 @@ def resolve_source(document: dict, procedure_id: str, *, mechanics: dict | None 
         listed.append(row)
         if step and row["identity"] == step:
             chosen = row
-    baked = _baked_reaction(proc)
-    current = _current_reaction(mechanics or {})
-    recorded = digest_of({"reactions_per_round": baked}) if baked is not None else None
-    live = digest_of({"reactions_per_round": current}) if current is not None else None
-    file_digest = _file_digest() if procedure_id in NATIVE else ""
+    native = document.get("revision") == "dicebound-full-1" and procedure_id in NATIVE
+    values = {row["id"]: row.get("initial") for row in document.get("values") or []
+              if isinstance(row, dict) and row.get("id")}
+    recorded_values = {}
+    for index, item in enumerate(proc.get("steps") or []):
+        if not isinstance(item, dict) or not isinstance(item.get("set"), dict):
+            continue
+        ref = item["set"].get("ref")
+        if isinstance(ref, str) and ref.startswith("value.") and ref[6:] in values:
+            recorded_values[ref[6:]] = values[ref[6:]]
+            listed[index]["setting"] = ref[6:]
+    if native and not recorded_values:
+        baked = _baked_reaction(proc)
+        if baked is not None:
+            recorded_values["reactions_per_round"] = baked
+    recorded = digest_of(recorded_values) if recorded_values else None
+    live = digest_of({key: mechanics.get(key) for key in recorded_values}) if recorded_values and mechanics else None
+    file_digest = _file_digest() if native else ""
     stale = bool(recorded and live and recorded != live)
     if recorded_file is not None and recorded_file != file_digest:
         stale = True
-    if procedure_id in NATIVE:
+    if native:
         path, symbol = RELATIVE_PATH, SYMBOL
     else:
         path, symbol = f"procedures.{procedure_id}", procedure_id
     return {
         "id": procedure_id,
-        "package": PACKAGE if procedure_id in NATIVE else "",
+        "package": PACKAGE if native else "",
         "path": path,
         "symbol": symbol,
         "steps": listed,
@@ -96,13 +109,6 @@ def _baked_reaction(proc: dict) -> int | None:
             if isinstance(lit, int) and not isinstance(lit, bool):
                 return lit
     return None
-
-
-def _current_reaction(mechanics: dict) -> int | None:
-    value = mechanics.get("reactions_per_round")
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value
 
 
 def _file_digest() -> str:

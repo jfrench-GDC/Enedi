@@ -432,6 +432,20 @@
         "field": {
           "type": "string",
           "x-enedi-role": "executable"
+        },
+        "required": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-enedi-role": "executable"
+        },
+        "live": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-enedi-role": "executable"
         }
       },
       "additionalProperties": false,

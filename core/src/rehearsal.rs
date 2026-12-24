@@ -275,6 +275,9 @@ impl<'a> Trial<'a> {
                 }
             }
         }
+        if k.contains(".resource.") {
+            return Err(format!("Supply the required sheet value for {k}"));
+        }
         Err(format!("Not numeric: {k}"))
     }
     fn amount(&self, a: &Amount) -> Result<i64> {
@@ -293,7 +296,11 @@ impl<'a> Trial<'a> {
         Ok(n)
     }
     fn adjust(&mut self, key: &str, delta: i64) -> Result<()> {
-        let before = self.state.balances[key];
+        let before = *self
+            .state
+            .balances
+            .get(key)
+            .ok_or_else(|| format!("Supply the required sheet value for {key}"))?;
         let after = crate::resolution::checked_add(before, delta).ok_or("Balance overflow")?;
         let b = if key.split('.').nth(1) == Some("track") {
             find!(self.r.tracks, "track", key)
@@ -362,7 +369,14 @@ impl<'a> Trial<'a> {
                             .get(&binding.field)
                             .copied()
                     })
-                    .unwrap_or(resource.initial);
+                    .or_else(|| {
+                        (!resource
+                            .sheet
+                            .as_ref()
+                            .is_some_and(|binding| binding.is_required()))
+                        .then_some(resource.initial)
+                    })
+                    .ok_or("No available target")?;
                 if !(resource.min..=resource.max).contains(&before) {
                     return Err("No available target".into());
                 }
@@ -1281,8 +1295,15 @@ pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Va
                         .get(&binding.source)?
                         .get(&binding.field)
                 })
-                .copied()
-                .unwrap_or(b.initial);
+                .copied();
+            if initial.is_none()
+                && b.sheet
+                    .as_ref()
+                    .is_some_and(|binding| binding.is_required())
+            {
+                continue;
+            }
+            let initial = initial.unwrap_or(b.initial);
             if !(b.min..=b.max).contains(&initial) {
                 return Err(format!(
                     "{}.{kind}.{}: sheet value outside bounds",

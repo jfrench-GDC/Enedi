@@ -27,6 +27,7 @@ pub struct Report {
 #[derive(Default)]
 struct Checks {
     other_writes: BTreeSet<String>,
+    read_only: BTreeSet<String>,
     report: Report,
     kinds: BTreeMap<String, &'static str>,
     numeric: BTreeSet<String>,
@@ -114,7 +115,17 @@ impl Checks {
             }
         }
     }
+    fn writable(&mut self, path: &str, key: &str) {
+        if self.read_only.contains(key) {
+            self.error(
+                path,
+                "READ_ONLY",
+                "A live sheet value cannot be spent or changed. Seed a personal balance instead.",
+            );
+        }
+    }
     fn cost(&mut self, src: &str, path: &str, c: &Cost) {
+        self.writable(path, &c.account);
         self.link(
             src,
             &format!("{path}/account"),
@@ -127,6 +138,13 @@ impl Checks {
         }
     }
     fn effect(&mut self, src: &str, path: &str, e: &Effect) {
+        if let Effect::Assign { account, .. }
+        | Effect::AdjustOther { account, .. }
+        | Effect::Adjust { account, .. }
+        | Effect::Face { account, .. } = e
+        {
+            self.writable(path, account);
+        }
         match e {
             Effect::Assign { account, value } => {
                 self.link(src, &format!("{path}/account"), account, &["resource"]);
@@ -334,6 +352,37 @@ pub fn compile(doc: &Ruleset) -> Report {
                     );
                 } else if allowed {
                     c.other_writes.insert(key.clone());
+                }
+            }
+            if let Some(binding) = &x.sheet {
+                if !r
+                    .owners
+                    .iter()
+                    .any(|o| o.id == x.owner && o.scope == Scope::Character)
+                    || !(matches!(
+                        binding.source.as_str(),
+                        "field"
+                            | "track"
+                            | "skill"
+                            | "action"
+                            | "investigative"
+                            | "modifier"
+                            | "stat"
+                            | "attribute"
+                    ) || (binding.source == "scalar"
+                        && crate::catalogues::legacy_sheet_scalar(
+                            &serde_json::Value::Null,
+                            &binding.field,
+                        )
+                        .is_ok()))
+                    || ((binding.is_required() || binding.is_live())
+                        && !matches!(binding.source.as_str(), "field" | "track"))
+                    || (binding.is_live() && x.other_write == Some(true))
+                {
+                    c.error(&format!("{}/sheet",c.report.index[&key]),"INVALID_BINDING","Select a supported personal source. Live reads cannot allow other-seat writes.");
+                }
+                if binding.is_live() {
+                    c.read_only.insert(key.clone());
                 }
             }
             if x.sheet.as_ref().is_some_and(|binding| {

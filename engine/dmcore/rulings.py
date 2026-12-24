@@ -359,11 +359,11 @@ CATALOG = [
         "sheets": ["dice"],
         "sentence": "A character carries {die_count} dice with {die_sides} faces. A face holds at most {face_cap} points. The dice total {point_budget} points. Proficiency is the count of unlocked faces that show that attribute. One face counts once.",
         "fields": [
-            {"key": "die_count", "label": "Dice", "kind": "int"},
-            {"key": "die_sides", "label": "Faces", "kind": "int"},
-            {"key": "face_cap", "label": "Points on a face", "kind": "int"},
-            {"key": "point_budget", "label": "Point budget", "kind": "int"},
-            {"key": "prof_divisor", "label": "Proficiency divisor", "kind": "int"},
+            {"key": "die_count", "label": "Dice", "kind": "int", "bounds": [1, 1000]},
+            {"key": "die_sides", "label": "Faces", "kind": "int", "bounds": [1, 1000]},
+            {"key": "face_cap", "label": "Points on a face", "kind": "int", "bounds": [1, 1000]},
+            {"key": "point_budget", "label": "Point budget", "kind": "int", "bounds": [1, 1000]},
+            {"key": "prof_divisor", "label": "Proficiency divisor", "kind": "int", "bounds": [1, 1000]},
             {"key": "prof_cap", "label": "Proficiency cap", "kind": "int"},
             {"key": "attributes", "label": "Attributes", "kind": "lines"},
         ],
@@ -383,7 +383,7 @@ CATALOG = [
         "sheets": ["dice"],
         "sentence": "Counter actions the player may try each round, across every blow that round: {reactions_per_round}. A counter that fails does not retry: the hit lands. Once the round's tries are spent, block, dodge and cover are refused until the next round. A failed counter lands its blow automatically: {failed_counter_resolves}.",
         "fields": [
-            {"key": "reactions_per_round", "label": "Counter actions per round", "kind": "int"},
+            {"key": "reactions_per_round", "label": "Counter actions per round", "kind": "int", "bounds": [1, 9]},
             {"key": "failed_counter_resolves", "label": "A failed counter lands the blow at once", "kind": "bool"},
         ],
     },
@@ -417,7 +417,7 @@ CATALOG = [
         "fields": [
             {"key": "fist_cost", "label": "Cost", "kind": "int"},
             {"key": "fist_attributes", "label": "Attributes", "kind": "lines"},
-            {"key": "fist_to_hit", "label": "To hit", "kind": "int"},
+            {"key": "fist_to_hit", "label": "To hit", "kind": "int", "bounds": [-100, 100]},
             {"key": "fist_damage", "label": "Damage", "kind": "int"},
             {"key": "fist_crit", "label": "Critical", "kind": "bool"},
         ],
@@ -430,7 +430,7 @@ CATALOG = [
         "fields": [
             {"key": "fumble_natural", "label": "Fumble", "kind": "int"},
             {"key": "crit_natural", "label": "Critical", "kind": "int"},
-            {"key": "crit_multiplier", "label": "Critical multiplier", "kind": "int"},
+            {"key": "crit_multiplier", "label": "Critical multiplier", "kind": "int", "bounds": [1, 1000]},
         ],
     },
     {
@@ -476,8 +476,8 @@ CATALOG = [
         "sentence": "Roll 1–100. {critical_roll} is a critical. At or under the rating is a success, at or under the rating divided by {hard_divisor} is hard, and divided by {extreme_divisor} is extreme. {fumble_roll} is a fumble. A rating under {fumble_below} also fumbles from {fumble_from}. A bonus die keeps the lower tens digit. A penalty die keeps the higher one.",
         "fields": [
             {"key": "critical_roll", "label": "Critical", "kind": "int"},
-            {"key": "hard_divisor", "label": "Hard divisor", "kind": "int"},
-            {"key": "extreme_divisor", "label": "Extreme divisor", "kind": "int"},
+            {"key": "hard_divisor", "label": "Hard divisor", "kind": "int", "bounds": [1, 1000]},
+            {"key": "extreme_divisor", "label": "Extreme divisor", "kind": "int", "bounds": [1, 1000]},
             {"key": "fumble_roll", "label": "Fumble", "kind": "int"},
             {"key": "fumble_from", "label": "Fumble from", "kind": "int"},
             {"key": "fumble_below", "label": "When the rating is under", "kind": "int"},
@@ -546,8 +546,8 @@ CATALOG = [
         "fields": [
             {"key": "die", "label": "Die", "kind": "text"},
             {"key": "target_default", "label": "Default target", "kind": "int"},
-            {"key": "easy_mod", "label": "Easy modifier", "kind": "int"},
-            {"key": "hard_mod", "label": "Hard modifier", "kind": "int"},
+            {"key": "easy_mod", "label": "Easy modifier", "kind": "int", "bounds": [-100, 100]},
+            {"key": "hard_mod", "label": "Hard modifier", "kind": "int", "bounds": [-100, 100]},
             {"key": "abilities", "label": "Abilities", "kind": "lines"},
             {"key": "sanity", "label": "Sanity", "kind": "bool"},
             {"key": "conditions", "label": "Conditions", "kind": "bool"},
@@ -560,7 +560,7 @@ CATALOG = [
         "sentence": "Roll {die} ({dice} dice) under the attribute.",
         "fields": [
             {"key": "die", "label": "Dice expression", "kind": "text"},
-            {"key": "dice", "label": "Dice count", "kind": "int"},
+            {"key": "dice", "label": "Dice count", "kind": "int", "bounds": [1, 1000]},
             {"key": "attributes", "label": "Attributes", "kind": "lines"},
             {"key": "sanity", "label": "Sanity", "kind": "bool"},
             {"key": "conditions", "label": "Conditions", "kind": "bool"},
@@ -573,7 +573,7 @@ CATALOG = [
         "sentence": "Build a pool up to {pool_cap} dice. Default difficulty is {difficulty_default}. Matching sets read width and height.",
         "fields": [
             {"key": "pool_cap", "label": "Pool cap", "kind": "int"},
-            {"key": "difficulty_default", "label": "Default difficulty", "kind": "int"},
+            {"key": "difficulty_default", "label": "Default difficulty", "kind": "int", "bounds": [-100, 100]},
             {"key": "attributes", "label": "Attributes", "kind": "lines"},
             {"key": "sanity", "label": "Sanity", "kind": "bool"},
             {"key": "conditions", "label": "Conditions", "kind": "bool"},
@@ -612,7 +612,7 @@ CATALOG = [
         "sheets": ["hits"],
         "sentence": "Roll {dice} dice. A face of {success_on}+ succeeds; {focus_on}+ can focus.",
         "fields": [
-            {"key": "dice", "label": "Dice", "kind": "int"},
+            {"key": "dice", "label": "Dice", "kind": "int", "bounds": [1, 1000]},
             {"key": "success_on", "label": "Success on", "kind": "int"},
             {"key": "focus_on", "label": "Focus on", "kind": "int"},
             {"key": "sanity", "label": "Sanity", "kind": "bool"},
@@ -625,7 +625,7 @@ CATALOG = [
         "sheets": ["fudge"],
         "sentence": "Roll {dice} Fate dice. Fate points refresh to {refresh}. The table keeps {hand_slots} point track.",
         "fields": [
-            {"key": "dice", "label": "Fate dice", "kind": "int"},
+            {"key": "dice", "label": "Fate dice", "kind": "int", "bounds": [1, 1000]},
             {"key": "refresh", "label": "Refresh", "kind": "int"},
             {"key": "hand_slots", "label": "Point tracks", "kind": "int"},
             {"key": "sanity", "label": "Sanity", "kind": "bool"},
@@ -638,13 +638,13 @@ CATALOG = [
         "sheets": ["storyteller"],
         "sentence": "Roll Attribute + Ability in d10s. A face of {difficulty}+ is a success. Again {again} (0 is off) explodes. Ones cancel when that switch is on, and a cancelled roll with a 1 is a botch. {marginal_at} is marginal, {complete_at} is complete, {exceptional_at} is exceptional.",
         "fields": [
-            {"key": "difficulty", "label": "Difficulty", "kind": "int"},
-            {"key": "again", "label": "Again (0 off)", "kind": "int"},
+            {"key": "difficulty", "label": "Difficulty", "kind": "int", "bounds": [2, 10]},
+            {"key": "again", "label": "Again (0 off)", "kind": "int", "bounds": [0, 10]},
             {"key": "ones_cancel", "label": "Ones cancel a success", "kind": "bool"},
             {"key": "botch", "label": "Botch when none remain", "kind": "bool"},
-            {"key": "marginal_at", "label": "Marginal at", "kind": "int"},
-            {"key": "complete_at", "label": "Complete at", "kind": "int"},
-            {"key": "exceptional_at", "label": "Exceptional at", "kind": "int"},
+            {"key": "marginal_at", "label": "Marginal at", "kind": "int", "bounds": [0, 10]},
+            {"key": "complete_at", "label": "Complete at", "kind": "int", "bounds": [0, 10]},
+            {"key": "exceptional_at", "label": "Exceptional at", "kind": "int", "bounds": [0, 10]},
             {"key": "attributes", "label": "Attributes", "kind": "lines"},
             {"key": "abilities", "label": "Abilities", "kind": "lines"},
             {"key": "sanity", "label": "Sanity", "kind": "bool"},
@@ -679,7 +679,7 @@ CATALOG = [
         "sheets": ["storyteller"],
         "sentence": "Spending a point adds {willpower_gain} automatic success to the roll that is already in front of you.",
         "fields": [
-            {"key": "willpower_gain", "label": "Successes per point", "kind": "int"},
+            {"key": "willpower_gain", "label": "Successes per point", "kind": "int", "bounds": [0, 10]},
         ],
     },
     {
@@ -708,7 +708,7 @@ CATALOG = [
         "sheets": ["pool"],
         "sentence": "Roll attribute + skill in d{die_sides}. Faces of {success_on}+ count. Need {need} hit(s). Read as {read}.",
         "fields": [
-            {"key": "die_sides", "label": "Die sides", "kind": "int"},
+            {"key": "die_sides", "label": "Die sides", "kind": "int", "bounds": [1, 1000]},
             {"key": "success_on", "label": "Hit on", "kind": "int"},
             {"key": "need", "label": "Hits needed", "kind": "int"},
             {"key": "read", "label": "Read (count / any / highest)", "kind": "text"},
@@ -884,7 +884,10 @@ def normalize_ruling_sections(posted, sheet: str) -> list[dict]:
                 kind = "text"
             label = str(field.get("label") or (sample or {}).get("label") or key).strip()[:80]
             seen.add(key)
-            fields.append({"key": key, "label": label or key, "kind": kind})
+            spec = {"key": key, "label": label or key, "kind": kind}
+            if sample and "bounds" in sample:
+                spec["bounds"] = sample["bounds"]
+            fields.append(spec)
         out.append({
             "id": sid,
             "title": title,

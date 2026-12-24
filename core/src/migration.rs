@@ -115,10 +115,30 @@ pub(crate) fn sheet_binding(sheet: &Value, path: &str) -> Result<SheetBinding, S
     let map = sheet
         .as_object()
         .ok_or_else(|| format!("{path}: sheet needs one binding"))?;
-    if map.len() != 1 {
+    let flag = |key: &str| {
+        map.get(key)
+            .map(|v| {
+                v.as_bool()
+                    .ok_or_else(|| format!("{path}/{key}: expected true or false"))
+            })
+            .transpose()
+    };
+    let required = flag("required")?;
+    let live = flag("live")?;
+    let mut selectors = map
+        .iter()
+        .filter(|(key, _)| !matches!(key.as_str(), "required" | "live"));
+    let (kind, value) = selectors
+        .next()
+        .ok_or_else(|| format!("{path}: sheet needs one binding"))?;
+    if selectors.next().is_some() {
         return Err(format!("{path}: sheet needs one binding"));
     }
-    let (kind, value) = map.iter().next().unwrap();
+    if (required.unwrap_or(false) || live.unwrap_or(false))
+        && !matches!(kind.as_str(), "field" | "track")
+    {
+        return Err(format!("{path}: select a field or track for this policy"));
+    }
     match kind.as_str() {
         "field" | "track" | "skill" | "action" | "investigative" | "modifier" | "stat"
         | "attribute" => {
@@ -128,6 +148,8 @@ pub(crate) fn sheet_binding(sheet: &Value, path: &str) -> Result<SheetBinding, S
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| format!("{path}: sheet needs a named field"))?;
             Ok(SheetBinding {
+                required,
+                live,
                 source: kind.clone(),
                 field: name.into(),
             })
@@ -137,6 +159,8 @@ pub(crate) fn sheet_binding(sheet: &Value, path: &str) -> Result<SheetBinding, S
                 return Err(format!("{path}: sheet flag must be true"));
             }
             Ok(SheetBinding {
+                required,
+                live,
                 source: "scalar".into(),
                 field: kind.clone(),
             })
@@ -1835,11 +1859,14 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
     {
         return Err("Only written blank profiles are eligible. Keep the existing runtime.".into());
     }
-    let body = &source["procedures"];
+    validate_sheet_sources(&source["procedures"], &source["character"])?;
+    let lowered = lower_inputs(source["procedures"].clone())?;
+    let body = &lowered;
     keys(
         body,
         &[
             "version",
+            "binding_version",
             "revision",
             "procedures",
             "values",
@@ -2074,4 +2101,138 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
     Ok(
         json!({"scope":"procedures_only","original":source,"draft":draft,"source_paths":sources,"outside_scope":outside}),
     )
+}
+
+/// Bind player slots once, before either typed import or campaign pinning.
+/// Helpers retain their call arguments. Literal payloads are never expressions.
+pub fn lower_inputs(mut body: Value) -> Result<Value, String> {
+    if body.get("binding_version").is_none() {
+        return Ok(body);
+    }
+    if body["binding_version"] != 2 {
+        return Err("/procedures/binding_version: unsupported binding version".into());
+    }
+    let mut sources = std::collections::BTreeSet::new();
+    for (section, prefix) in [("resources", "resource"), ("values", "value")] {
+        for row in body[section].as_array().into_iter().flatten() {
+            if section == "values" && row["type"] != "number" {
+                continue;
+            }
+            if let Some(id) = row["id"].as_str() {
+                sources.insert(format!("{prefix}.{id}"));
+            }
+        }
+    }
+    for (i, row) in body
+        .get_mut("procedures")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let player = row["player_action"] == true;
+        let Some(inputs) = row.get_mut("inputs").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let mut bindings = BTreeMap::new();
+        for (j, slot) in inputs.iter().enumerate() {
+            let path = format!("/procedures/{i}/inputs/{j}/source");
+            let name = slot["name"].as_str().unwrap_or_default();
+            if !player || name == "actor" || slot["type"] != "number" {
+                if slot.get("source").is_some() {
+                    return Err(format!("{path}: only player numbers can have a source"));
+                }
+                continue;
+            }
+            let source = &slot["source"];
+            let reference = source["ref"].as_str().unwrap_or_default();
+            if name.is_empty()
+                || name.contains('.')
+                || !sources.contains(reference)
+                || source.as_object().is_none_or(|v| v.len() != 1)
+            {
+                return Err(format!(
+                    "{path}: bind {name} to a declared numeric value or resource"
+                ));
+            }
+            if bindings
+                .insert(name.to_owned(), reference.to_owned())
+                .is_some()
+            {
+                return Err(format!("{path}: duplicate input {name}"));
+            }
+        }
+        if bindings.is_empty() {
+            continue;
+        }
+        inputs.retain(|slot| slot.get("source").is_none());
+        for key in ["steps", "available"] {
+            if let Some(node) = row.get_mut(key) {
+                bind_references(node, &bindings);
+            }
+        }
+    }
+    Ok(body)
+}
+
+fn bind_references(node: &mut Value, bindings: &BTreeMap<String, String>) {
+    match node {
+        Value::Array(items) => {
+            for item in items {
+                bind_references(item, bindings)
+            }
+        }
+        Value::Object(map) if !map.contains_key("lit") => {
+            if let Some(name) = map.get("ref").and_then(Value::as_str) {
+                if let Some(bound) = bindings.get(name.strip_prefix("input.").unwrap_or(name)) {
+                    map.insert("ref".into(), json!(bound));
+                }
+            }
+            for value in map.values_mut() {
+                bind_references(value, bindings);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A book with a local sheet schema must resolve every custom selector there.
+/// Imported procedure-only plans can instead receive an external seat schema.
+pub fn validate_sheet_sources(body: &Value, character: &Value) -> Result<(), String> {
+    if body["binding_version"] != 2 || !character.is_object() {
+        return Ok(());
+    }
+    for (index, row) in body["resources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let Some(binding) = row.get("sheet").filter(|v| !v.is_null()) else {
+            continue;
+        };
+        let path = format!("/procedures/resources/{index}/sheet");
+        let selector = sheet_binding(binding, &path)?;
+        let section = match selector.source.as_str() {
+            "field" => "fields",
+            "track" => "tracks",
+            _ => continue,
+        };
+        let mut candidates = character[section]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| r["id"] == selector.field);
+        let valid = candidates.next().is_some_and(|r| {
+            r.get("type").is_none_or(|v| v == "number")
+                && r.get("owner").is_none_or(|v| v == "personal")
+        });
+        if !valid || candidates.next().is_some() {
+            return Err(format!(
+                "{path}: select one personal numeric {} in {section} or detach the source",
+                selector.field
+            ));
+        }
+    }
+    Ok(())
 }

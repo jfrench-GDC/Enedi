@@ -28,6 +28,10 @@ def _allowance(profile):
             continue
         for step in proc.get("steps") or []:
             if step.get("op") == "adjust" and step.get("resource") == "reaction":
+                if "ref" in step["set"]:
+                    assert step["set"] == {"ref": "value.reactions_per_round"}
+                    return next(row["initial"] for row in profile["procedures"]["values"]
+                                if row["id"] == "reactions_per_round")
                 return step["set"]["lit"]
     raise AssertionError("open_pool has no reaction allowance")
 

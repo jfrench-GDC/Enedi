@@ -190,25 +190,26 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
                         "toolbar-back"
                     }),
             );
-            leading = leading
-                .child(
-                    text(ruleset)
-                        .font(serif(k, 21.0))
-                        .color(bone())
-                        .min_w(0.0)
-                        .truncate_fade()
-                        .selection_enabled(false)
-                        .role("button")
-                        .label("Change ruleset")
-                        .key("design-change")
-                        .on_press(|s: &mut Studio| s.change_design_ruleset()),
-                )
-                .child(
+            leading = leading.child(
+                text(ruleset)
+                    .font(serif(k, 21.0))
+                    .color(bone())
+                    .min_w(0.0)
+                    .truncate_fade()
+                    .selection_enabled(false)
+                    .role("button")
+                    .label("Change ruleset")
+                    .key("design-change")
+                    .on_press(|s: &mut Studio| s.change_design_ruleset()),
+            );
+            if cx.window_size().0 >= 1020.0 {
+                leading = leading.child(
                     text(format!("/ {page}"))
                         .font(serif(k, 18.0))
                         .color(muted())
                         .selection_enabled(false),
                 );
+            }
             leading
         }
         None => text(s.toolbar_title())

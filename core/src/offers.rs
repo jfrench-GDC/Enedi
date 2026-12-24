@@ -74,6 +74,12 @@ fn resource_rows(view: &Value) -> Vec<Value> {
         .and_then(Value::as_object)
         .map(|rows| {
             rows.iter()
+                .filter(|(rid, meta)| {
+                    meta["sheet"]["required"] != true
+                        || view["values"]
+                            .get(py_key(&[json!(actor), json!(rid)]))
+                            .is_some()
+                })
                 .map(|(rid, meta)| {
                     json!({
                         "id": rid,
@@ -331,6 +337,21 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     }
     if target_use(view, row).another && other_seats(view).is_empty() {
         return Ok("No available target".into());
+    }
+    if let Some(resources) = view["resources"].as_object() {
+        for (id, meta) in resources {
+            if meta["sheet"]["required"] == true
+                && view["values"]
+                    .get(py_key(&[json!(actor), json!(id)]))
+                    .is_none()
+                && crate::sheet::uses(view, row, id, false)
+            {
+                return Ok(format!(
+                    "Supply the required sheet value for {}",
+                    meta["label"].as_str().unwrap_or(id)
+                ));
+            }
+        }
     }
     if let Some(available) = row.get("available").filter(|node| !node.is_null()) {
         match truth(view, actor, row, available) {

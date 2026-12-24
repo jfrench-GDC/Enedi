@@ -91,7 +91,9 @@ Required before M2 sign-off. Follow the [TDD amendment](tdd-v1.3-m2-neutrality.m
 - [ ] Expose the bindings and consumers in Book, Overview, Engine and Engine values. Prove editing and round-trip publication from a blank project.
 - [ ] Prove rename invariance, identifier collisions, parameter sensitivity and an original unseen system on the installed runtime. Compare private and public projections through retry and reload.
 
-**Partial.** The inventory, Rust catalogue literal test, explicit sheet seeds, other-seat permission, typed import, weighted dice and blank-project examples cover individual parts of the amendment. The literal test checks a finite list. It cannot establish neutrality for every identifier. Review remaining implicit bindings in the [audit](mechanics-audit.md), including Studio defaults, catalogue consequences and host decisions. No end-to-end proof covers all four authoring surfaces.
+**Partial.** Soundings now exercises a blank native Book through a required track binding, paid action, Try It, two saves, installed play, retry and reload. The authored starting balance differs from the selected character’s value. The [audit](mechanics-audit.md) records numeric input selection, read-only live values, missing-source refusal and the legacy publication boundary.
+
+The inventory, Rust catalogue literal test, explicit sheet seeds, other-seat permission, typed import, weighted dice and blank-project examples cover individual parts of the amendment. The literal test checks a finite list. It cannot establish neutrality for every identifier. Review remaining implicit bindings in the [audit](mechanics-audit.md), including Studio defaults, catalogue consequences and host decisions. No end-to-end proof covers all four authoring surfaces.
 
 ## M2 — Port real systems through the seated route
 

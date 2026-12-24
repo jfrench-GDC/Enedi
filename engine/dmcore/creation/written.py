@@ -31,6 +31,21 @@ def check(profile: dict, draft: dict, roll: str | None, rng: random.Random) -> R
     if not sheet["traits"]:
         result.issue("Give them at least one trait.")
     _sheet_limits(profile, sheet, result)
+    # Native Studio stores these numbers as flat draft fields. Transport only
+    # declared numeric fields into the two separate, stable sheet namespaces.
+    declarations = profile.get("character") or {}
+    for section in ("fields", "tracks"):
+        values = {}
+        for row in declarations.get(section) or []:
+            if not isinstance(row, dict) or row.get("type") not in (None, "number"):
+                continue
+            key = row.get("id")
+            if isinstance(key, str) and type(sheet.get(key)) is int:
+                values[key] = sheet[key]
+        if values:
+            sheet[section] = values
+        else:
+            sheet.pop(section, None)
     return result
 
 

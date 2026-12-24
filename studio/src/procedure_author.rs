@@ -78,6 +78,9 @@ fn sheet_rows(s: &Studio) -> Vec<Value> {
             continue;
         };
         for row in list {
+            if key == "fields" && row["type"].as_str().is_some_and(|kind| kind != "number") {
+                continue;
+            }
             let id = row
                 .get("id")
                 .and_then(Value::as_str)
@@ -121,7 +124,7 @@ fn number_values(s: &Studio) -> Vec<(String, String)> {
     if s.compiles_from_rules() {
         if let Some(book) = s.open_book_doc() {
             for (key, value) in &book.mechanics {
-                if key == "procedures" || family_setting(key) || value.as_i64().is_none() {
+                if key == "procedures" || value.as_i64().is_none() {
                     continue;
                 }
                 if out.iter().any(|(id, _)| id == key) {
@@ -134,24 +137,106 @@ fn number_values(s: &Studio) -> Vec<(String, String)> {
     out
 }
 
-fn character_amount_in(s: &Studio, characters: &[Value], id: &str) -> Option<i64> {
-    let prefer = s
-        .drafts
-        .get("@try.actor")
-        .map(|edit| edit.text.clone())
-        .unwrap_or_default();
-    if !prefer.is_empty() {
-        let chosen = characters.iter().find(|person| {
-            person.get("id").and_then(Value::as_str) == Some(prefer.as_str())
-                || person.get("name").and_then(Value::as_str) == Some(prefer.as_str())
-        });
-        // A missing value belongs to this actor. Never borrow another sheet.
-        return chosen.and_then(|person| person.get(id).and_then(Value::as_i64));
+fn chosen_character(s: &Studio) -> Option<&Value> {
+    let characters = &s.open_book_doc()?.characters;
+    let prefer = focus(s, "@try.actor");
+    if prefer.is_empty() {
+        return (characters.len() == 1).then(|| &characters[0]);
     }
-    match characters {
-        [only] => only.get(id).and_then(Value::as_i64),
-        _ => None,
+    characters
+        .iter()
+        .find(|person| person["id"] == prefer)
+        .or_else(|| {
+            let mut named = characters.iter().filter(|person| person["name"] == prefer);
+            let first = named.next()?;
+            named.next().is_none().then_some(first)
+        })
+}
+
+fn binding(row: &Value) -> Value {
+    match row["sheet"].as_str() {
+        Some("tracks") => json!({"track":row["id"]}),
+        Some("fields") => json!({"field":row["id"]}),
+        _ => row["sheet"].clone(),
     }
+}
+
+fn same_source(a: &Value, b: &Value) -> bool {
+    ["field", "track"]
+        .iter()
+        .any(|&kind| a[kind].is_string() && a[kind] == b[kind])
+}
+
+fn source_name(s: &Studio, row: &Value) -> Option<String> {
+    let source = binding(row);
+    if !source.is_object() {
+        return None;
+    }
+    sheet_rows(s)
+        .iter()
+        .find(|r| same_source(&binding(r), &source))
+        .map(|r| {
+            format!(
+                "{} · {}",
+                if r["sheet"] == "tracks" {
+                    "Track"
+                } else {
+                    "Field"
+                },
+                label_of(r)
+            )
+        })
+        .or_else(|| Some("Source unavailable · choose a replacement".into()))
+}
+
+fn character_source<'a>(person: &'a Value, table: &str, key: &str) -> Option<&'a Value> {
+    match person.get(table) {
+        Some(source) if source.is_object() => source.get(key),
+        _ => person.get(key),
+    }
+}
+
+pub(super) fn rehearsal_sheet(s: &Studio, doc: &Value) -> Result<Value, String> {
+    let mut projected = json!({});
+    let Some(person) = chosen_character(s) else {
+        return Ok(projected);
+    };
+    for row in doc["resources"].as_array().into_iter().flatten() {
+        for (kind, table) in [("field", "fields"), ("track", "tracks")] {
+            if let Some(key) = row["sheet"][kind].as_str() {
+                if let Some(v) =
+                    character_source(person, table, key).filter(|v| !v.is_null() && *v != "")
+                {
+                    projected["actor"][kind][key] = json!(
+                        v.as_i64()
+                            .ok_or_else(|| format!("{} needs a whole number.", label_of(row)))?
+                    );
+                }
+            }
+        }
+    }
+    Ok(projected)
+}
+
+fn opening_amount(row: &Value, person: &Value) -> Result<i64, String> {
+    let initial = row["initial"].as_i64().unwrap_or(0);
+    let selector = binding(row);
+    if selector.is_null() {
+        return Ok(initial);
+    }
+    let mut sheet = json!({});
+    for (kind, table) in [("field", "fields"), ("track", "tracks")] {
+        if let Some(key) = selector[kind].as_str() {
+            let value = character_source(person, table, key);
+            if let Some(v) = value {
+                sheet[table][key] = v.clone();
+            }
+        }
+    }
+    let mut resource = row.clone();
+    resource["sheet"] = selector;
+    let values = enedi_core::sheet::seed(&json!({"preview":resource}), &sheet)?;
+    Ok(values["preview"].as_i64().unwrap_or(initial))
 }
 
 /// A sheet field or track becomes a resource the runner can read. Tracks can also advance.
@@ -185,26 +270,14 @@ fn ensure_sheet_row(s: &mut Studio, id: &str) {
 
 /// Project a chosen character into the transient Try It document only.
 pub(super) fn preview_sheet(s: &Studio, doc: &mut serde_json::Map<String, Value>) {
-    let Some(book) = s.open_book_doc() else {
+    let Some(person) = chosen_character(s) else {
         return;
     };
-    let sheet = sheet_rows(s);
     if let Some(resources) = doc.get_mut("resources").and_then(Value::as_array_mut) {
-        for resource in resources {
-            let (kind, key) = if let Some(key) = resource["sheet"]["field"].as_str() {
-                ("fields", key)
-            } else if let Some(key) = resource["sheet"]["track"].as_str() {
-                ("tracks", key)
-            } else {
-                continue;
-            };
-            if let Some(source) = sheet
-                .iter()
-                .find(|source| source["sheet"] == kind && source["id"] == key)
-            {
-                resource["initial"] = character_amount_in(s, &book.characters, key)
-                    .map(Value::from)
-                    .unwrap_or_else(|| source["initial"].clone());
+        for resource in resources.iter_mut().filter(|r| r["sheet"].is_object()) {
+            match opening_amount(resource, person) {
+                Ok(amount) => resource["initial"] = json!(amount),
+                Err(_) => resource["initial"] = Value::Null,
             }
         }
     }
@@ -244,7 +317,7 @@ pub(crate) fn apply_sheet(s: &Studio, doc: &mut serde_json::Map<String, Value>) 
         let Some(amount) = value.as_i64() else {
             continue;
         };
-        if key == "procedures" || family_setting(key) {
+        if key == "procedures" {
             continue;
         }
         ensure_row(
@@ -294,7 +367,10 @@ fn create_value(s: &mut Studio, kind: &str) {
         return;
     };
     let track = kind == "tracks";
-    let id = unique(rows, if track { "track" } else { "resource" });
+    let id = unique(
+        &definitions(s, kind),
+        if track { "track" } else { "resource" },
+    );
     let initial = if track { 0 } else { 1 };
     let mut v = json!({"id":id,"label":pretty(&id),"initial":initial,"min":0,"max":6});
     if !track {
@@ -306,13 +382,42 @@ fn create_value(s: &mut Studio, kind: &str) {
 }
 
 fn patch_value(s: &mut Studio, kind: &str, id: &str, field: &str, value: Value) {
+    if !s.book_editable() {
+        return;
+    }
     let mut doc = document_map(s);
+    if field == "sheet" {
+        doc.insert("binding_version".into(), json!(2));
+    }
+    if !doc
+        .get(kind)
+        .and_then(Value::as_array)
+        .is_some_and(|rows| rows.iter().any(|r| pid(r) == id))
+    {
+        if let Some(mut row) = definitions(s, kind).into_iter().find(|r| pid(r) == id) {
+            if kind == "resources" {
+                row["sheet"] = binding(&row);
+            } else {
+                row.as_object_mut().unwrap().remove("sheet");
+                row.as_object_mut().unwrap().remove("owner");
+            }
+            ensure_row(&mut doc, kind, row);
+        }
+    }
     if let Some(item) = doc
         .get_mut(kind)
         .and_then(Value::as_array_mut)
         .and_then(|a| a.iter_mut().find(|v| pid(v) == id))
     {
-        item[field] = value;
+        if field == "owner" && value == "shared" {
+            item.as_object_mut().unwrap().remove("sheet");
+            item.as_object_mut().unwrap().remove("other_write");
+        }
+        if value.is_null() {
+            item.as_object_mut().unwrap().remove(field);
+        } else {
+            item[field] = value;
+        }
         save_document(s, doc);
     }
 }
@@ -345,7 +450,14 @@ pub(crate) fn overview(s: &Studio, k: &Kit) -> El {
             for kind in ["resources", "tracks"] {
                 for item in definitions(s, kind) {
                     if uses(p, &pid(&item), kind) {
-                        impact.push(label_of(&item));
+                        impact.push(
+                            source_name(s, &item)
+                                .filter(|_| kind == "resources")
+                                .map_or_else(
+                                    || label_of(&item),
+                                    |source| format!("{} ← {source}", label_of(&item)),
+                                ),
+                        );
                     }
                 }
             }
@@ -492,26 +604,22 @@ pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
             let picked = listed.to_string();
             body = body.child(paper::entry(
                 k,
-                format!("definition-{id}"),
+                format!("definition-{listed}-{id}"),
                 &index.to_string(),
                 &label_of(&item),
                 &desc,
-                if selected == id { "Editing" } else { "" },
-                selected == id,
+                if selected == id && listed == kind {
+                    "Editing"
+                } else {
+                    ""
+                },
+                selected == id && listed == kind,
                 move |s| select_value(s, &picked, &id),
             ));
         }
     }
     if !selected.is_empty() {
-        let form_kind = if definitions(s, "tracks")
-            .iter()
-            .any(|row| pid(row) == selected)
-        {
-            "tracks"
-        } else {
-            "resources"
-        };
-        body = body.child(definition_form(s, k, form_kind, &selected));
+        body = body.child(definition_form(s, k, kind, &selected));
     }
     Some(paper::page(
         k,
@@ -530,9 +638,85 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
     let mut form = col()
         .w_full()
         .gap(8.0)
-        .child(paper::label(k, "Edit track"))
+        .child(paper::label(
+            k,
+            if kind == "tracks" {
+                "Edit track"
+            } else {
+                "Edit resource"
+            },
+        ))
         .child(paper::lead(k, &label_of(&v)));
     if s.book_editable() {
+        if kind == "resources" && v["owner"] != "shared" {
+            let selected = binding(&v);
+            let picked = id.to_owned();
+            let mut options = row().w_full().flex_wrap().gap(8.0).child(press(
+                k,
+                "Starting value",
+                format!("{prefix}-unbound"),
+                selected.is_null(),
+                move |studio| patch_value(studio, "resources", &picked, "sheet", Value::Null),
+            ));
+            for source in sheet_rows(s) {
+                let mut choice = binding(&source);
+                for flag in ["required", "live"] {
+                    if selected[flag] == true {
+                        choice[flag] = json!(true);
+                    }
+                }
+                let picked = id.to_owned();
+                options = options.child(press(
+                    k,
+                    &source_name(s, &source).unwrap(),
+                    format!(
+                        "{prefix}-{}-{}",
+                        source["sheet"].as_str().unwrap(),
+                        pid(&source)
+                    ),
+                    same_source(&selected, &choice),
+                    move |studio| {
+                        patch_value(studio, "resources", &picked, "sheet", choice.clone())
+                    },
+                ));
+            }
+            form = form.child(paper::label(k, "Source")).child(options);
+            if selected["field"].is_string() || selected["track"].is_string() {
+                for (flag, title) in [
+                    ("required", "Require a value on the sheet"),
+                    ("live", "Read the sheet before each action"),
+                ] {
+                    let picked = id.to_string();
+                    let mut next = selected.clone();
+                    let on = next[flag] == true;
+                    if on {
+                        next.as_object_mut().unwrap().remove(flag);
+                    } else {
+                        next[flag] = json!(true);
+                    }
+                    form = form.child(press(
+                        k,
+                        &format!("{title} · {}", if on { "Yes" } else { "No" }),
+                        format!("{prefix}-{flag}"),
+                        on,
+                        move |studio| {
+                            patch_value(studio, "resources", &picked, "sheet", next.clone())
+                        },
+                    ));
+                }
+                let timing = if selected["live"] == true {
+                    "Read-only. Costs and changes need a starting balance."
+                } else {
+                    "Seed once. Saved balances stay unchanged."
+                };
+                let missing = if selected["required"] == true {
+                    "A missing value blocks dependent actions."
+                } else {
+                    "Missing values use the starting value."
+                };
+                form = form.child(paper::support(k, &format!("{timing} {missing}")));
+            }
+        }
         let name_id = id.to_string();
         let name_kind = kind.to_string();
         form = form.child(pickers::text_line(
@@ -658,7 +842,7 @@ fn jump(s: &mut Studio, procedure: &str, index: Option<usize>) {
     }
 }
 
-fn uses(value: &Value, id: &str, kind: &str) -> bool {
+pub(super) fn uses(value: &Value, id: &str, kind: &str) -> bool {
     let key = if kind == "tracks" {
         "track"
     } else {
@@ -671,7 +855,9 @@ fn uses(value: &Value, id: &str, kind: &str) -> bool {
                     .get("ref")
                     .and_then(Value::as_str)
                     .is_some_and(|r| r == format!("{key}.{id}"))
-                || obj.values().any(|v| uses(v, id, kind))
+                || obj
+                    .iter()
+                    .any(|(field, v)| field != "lit" && uses(v, id, kind))
         }
         Value::Array(items) => items.iter().any(|v| uses(v, id, kind)),
         _ => false,
@@ -698,7 +884,7 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
             .min_w(0.0)
             .padding(16.0)
             .gap(10.0)
-            .child(shell::kicker(k, "Engine value"))
+            .child(shell::kicker(k, "Engine value").color(shell::muted()))
             .child(shell::stack_title(k, &title));
         if !id.is_empty() {
             let open_chapter = chapter.clone();
@@ -731,35 +917,30 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
         .min_w(0.0)
         .padding(16.0)
         .gap(10.0)
-        .child(shell::kicker(k, "Live preview"))
+        .child(shell::kicker(k, "Live preview").color(shell::muted()))
         .child(paper::side_title(k, "Opening balances"));
     let people: Vec<serde_json::Value> = s
         .open_book_doc()
         .map(|book| book.characters.clone())
         .unwrap_or_default();
-    let rows = definitions(s, "resources")
-        .into_iter()
-        .chain(definitions(s, "tracks"))
-        .collect::<Vec<_>>();
-    if people.is_empty() {
-        for row in &rows {
+    for row in definitions(s, kind)
+        .iter()
+        .filter(|row| id.is_empty() || pid(row) == id)
+    {
+        if let Some(source) = source_name(s, row).filter(|_| kind == "resources") {
+            panel = panel.child(shell::prose(k, &source));
+        }
+        if people.is_empty() || kind == "tracks" || row["owner"] == "shared" {
             panel = panel.child(shell::prose(
                 k,
-                &format!("{} {}", label_of(row), row["initial"].as_i64().unwrap_or(0)),
+                &format!("{} {}", label_of(row), row["initial"]),
             ));
-        }
-    } else {
-        for person in &people {
-            let name = person
-                .get("name")
-                .and_then(|value| value.as_str())
-                .unwrap_or("Character");
-            for row in &rows {
-                let key = pid(row);
-                let start = person
-                    .get(&key)
-                    .and_then(|value| value.as_i64())
-                    .unwrap_or_else(|| row["initial"].as_i64().unwrap_or(0));
+        } else {
+            for person in &people {
+                let name = person["name"].as_str().unwrap_or("Character");
+                let start = opening_amount(row, person)
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|_| "Check the source and bounds".into());
                 panel = panel.child(shell::prose(
                     k,
                     &format!("{name} · {} {start}", label_of(row)),
@@ -780,7 +961,7 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
     if id.is_empty() {
         return Some(shell::scrolling(panel));
     }
-    panel = panel.child(shell::kicker(k, "Referenced by"));
+    panel = panel.child(shell::kicker(k, "Referenced by").color(shell::muted()));
     let mut linked = false;
     for p in procedures(s) {
         let name = pid(&p);
@@ -839,13 +1020,67 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
                 "Make a working copy to change this procedure.",
             ));
     }
-    for input in p["inputs"].as_array().into_iter().flatten() {
+    let document = document_map(s);
+    for (index, input) in p["inputs"].as_array().into_iter().flatten().enumerate() {
         if input["type"] != "number" {
             continue;
         }
         let Some(key) = input["name"].as_str() else {
             continue;
         };
+        if document.get("binding_version") == Some(&json!(2)) {
+            if p["player_action"] != true {
+                body = body.child(paper::support(
+                    k,
+                    &format!("{} comes from the calling procedure.", pretty(key)),
+                ));
+                continue;
+            }
+            let mut choices = row().w_full().gap(6.0).flex_wrap().child(press(
+                k,
+                "Unbound",
+                format!("unbind-input-{key}"),
+                input.get("source").is_none(),
+                move |s| {
+                    change(s, |p| {
+                        if let Some(slot) = p["inputs"][index].as_object_mut() {
+                            slot.remove("source");
+                        }
+                    })
+                },
+            ));
+            for (section, kind, title) in [
+                ("resources", "resource", "Balance"),
+                ("values", "value", "Setting"),
+            ] {
+                for value in document
+                    .get(section)
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if section == "values" && value["type"] != "number" {
+                        continue;
+                    }
+                    let reference = format!("{kind}.{}", pid(value));
+                    choices = choices.child(press(
+                        k,
+                        &format!("{title} · {}", label_of(value)),
+                        format!("bind-input-{key}-{reference}"),
+                        input["source"]["ref"] == reference,
+                        move |s| {
+                            change(s, |p| {
+                                p["inputs"][index]["source"] = json!({"ref":reference})
+                            })
+                        },
+                    ));
+                }
+            }
+            body = body
+                .child(paper::label(k, &format!("Source for {}", pretty(key))))
+                .child(choices);
+            continue;
+        }
         if let Some(resource) = definitions(s, "resources").iter().find(|v| pid(v) == key) {
             body = body.child(paper::support(
                 k,
@@ -905,7 +1140,23 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
             title,
             format!("role-{flag}"),
             p["player_action"] == flag,
-            move |s| change(s, |p| p["player_action"] = json!(flag)),
+            move |s| {
+                change(s, |p| {
+                    p["player_action"] = json!(flag);
+                    if !flag {
+                        for slot in p
+                            .get_mut("inputs")
+                            .and_then(Value::as_array_mut)
+                            .into_iter()
+                            .flatten()
+                        {
+                            if let Some(slot) = slot.as_object_mut() {
+                                slot.remove("source");
+                            }
+                        }
+                    }
+                })
+            },
         ));
     }
     body = body.child(roles).child(paper::support(k,
@@ -2190,6 +2441,20 @@ pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El 
                         calls_of(&proc).len()
                     ),
                 ));
+            for row in definitions(s, "resources")
+                .iter()
+                .filter(|r| uses(&proc, &pid(r), "resources"))
+            {
+                if let Some(name) = source_name(s, row) {
+                    let key = pid(row);
+                    body = body.child(follow(
+                        k,
+                        format!("book-source-{name}-{key}-{}", pid(&proc)),
+                        &format!("{} ← {name}", label_of(row)),
+                        move |s| open_definitions(s, "resources", &key),
+                    ));
+                }
+            }
             if link.is_null() {
                 body = body.child(follow(
                     k,
@@ -2347,7 +2612,13 @@ pub(super) fn dependencies(s: &Studio, k: &Kit, p: &Value) -> El {
             }
             links = links.child(press(
                 k,
-                &format!("{} · {}", label_of(&v), impact.join(", ")),
+                &format!(
+                    "{} · {}",
+                    source_name(s, &v)
+                        .filter(|_| kind == "resources")
+                        .map_or_else(|| label_of(&v), |name| format!("{} ← {name}", label_of(&v))),
+                    impact.join(", ")
+                ),
                 format!("dependency-{kind}-{id}"),
                 false,
                 move |s| open_definitions(s, kind, &id),
@@ -2423,7 +2694,10 @@ mod tests {
         let rows = &doc["resources"];
         assert_eq!(rows[0]["initial"], 1);
         assert_eq!(rows[1]["initial"], 1);
-        assert_eq!(rows[2]["initial"], 2);
+        assert_eq!(
+            rows[2]["initial"], 1,
+            "missing optional source preserves the authored fallback"
+        );
         assert_eq!(rows[3]["initial"], 0);
         studio.set_draft("@try.actor", "ada");
         assert_eq!(prepared_document(&studio)["resources"][2]["initial"], 6);
@@ -2438,6 +2712,20 @@ mod tests {
             .unwrap();
         assert_eq!(depth["initial"], 2);
         assert_eq!(depth["sheet"]["field"], "depth");
+    }
+
+    #[test]
+    fn reader_identity_uses_only_typed_references() {
+        let row = json!({"inputs":[{"name":"again","type":"number"}],"steps":[
+            {"op":"adjust","resource":"reaction","set":{"lit":1}},
+            {"op":"set","value":{"lit":{"ref":"value.again"}}}
+        ]});
+        assert!(!reads_setting(&row, "again"));
+        assert!(!reads_setting(&row, "reactions_per_round"));
+        assert!(reads_setting(
+            &json!({"available":{"ref":"value.again"}}),
+            "again"
+        ));
     }
 
     #[test]

@@ -68,7 +68,10 @@ fn inputs(s: &Studio, id: &str) -> Result<Value, String> {
         .get(&preview_key(s, id, "choice"))
         .map(|edit| edit.text.clone())
         .filter(|text| !text.is_empty());
-    Ok(json!({"document":doc,"procedure":id,"face":face,"option":option}))
+    let sheet_values = author::rehearsal_sheet(s, &doc)?;
+    Ok(
+        json!({"document":doc,"procedure":id,"face":face,"option":option,"sheet_values":sheet_values}),
+    )
 }
 
 fn face_text(value: &Value) -> String {
@@ -159,7 +162,7 @@ fn resolve(input: &Value) -> Result<String, String> {
         commands
             .push(json!({"kind":"answer","seat":"actor.seat.player","ticket":1,"option":option}));
     }
-    let case = json!({"seed":seed,"commands":commands});
+    let case = json!({"seed":seed,"commands":commands,"sheet_values":input.get("sheet_values").cloned().unwrap_or_else(||json!({}))});
     let result = rehearsal::rehearse(
         &doc,
         serde_json::from_value(case).map_err(|e| e.to_string())?,

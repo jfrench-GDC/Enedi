@@ -1042,7 +1042,7 @@ def _with_catalog_kit(key: str, kit: dict) -> dict:
 
 def _studio_document(document: dict) -> dict:
     """Allow a definition-only draft. It cannot become a campaign plan."""
-    from . import procedures
+    from . import core_bridge, procedures
     if document.get("procedures") == [] and (document.get("resources") or document.get("tracks")):
         # Use the same definition checks as a full document without installing a dummy action.
         errors = [d for d in procedures.diagnose(document)
@@ -1050,7 +1050,10 @@ def _studio_document(document: dict) -> dict:
         if errors:
             raise procedures.ProcedureError(errors[0]["message"], errors)
         return copy.deepcopy(document)
-    return procedures.normalize(document)
+    editable = procedures.normalize(document)
+    if "binding_version" in editable:
+        procedures.normalize(core_bridge.lower_inputs(editable))
+    return editable
 
 
 def _attach_procedures(merged: dict, overlay: dict | None) -> None:
@@ -1278,16 +1281,8 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
                 value = merged["rules"].get(slot["id"])
                 if slot.get("type", "number") == "number" and type(value) is int:
                     slot["initial"] = value
-            character = merged.get("character") or {}
-            for resource in doc.get("resources") or []:
-                key = resource["id"]
-                source = resource.get("sheet_source") or {"light": "tracks", "insight": "fields"}.get(key)
-                if source not in ("fields", "tracks"):
-                    continue
-                initial = next((v.get("initial") for v in character.get(source) or []
-                                if isinstance(v, dict) and v.get("id") == key), None)
-                if type(initial) is int:
-                    resource["initial"] = initial
+            # Keep the authored fallback. Rust seeds explicit sheet bindings
+            # from the selected seat when its personal balance first opens.
             merged["procedures"] = _studio_document(doc)
         merged["revision"] = profile_revision(merged)
     return merged
@@ -1714,6 +1709,9 @@ def _save_profile(posted: dict) -> dict:
         out["character"] = posted["character"]
     elif isinstance(current.get("character"), dict):
         out["character"] = current["character"]
+    if "character" in out and (out.get("procedures") or {}).get("binding_version") == 2:
+        from . import core_bridge
+        core_bridge.lower_inputs(out["procedures"], out["character"])
     characters = posted["characters"] if "characters" in posted else current.get("characters")
     if characters:
         from .creation import own_characters

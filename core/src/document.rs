@@ -1590,6 +1590,12 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
                     )
                 {
                     row["sheet"] = json!({ (binding.source.clone()):binding.field });
+                    if let Some(flag) = binding.required {
+                        row["sheet"]["required"] = json!(flag);
+                    }
+                    if let Some(flag) = binding.live {
+                        row["sheet"]["live"] = json!(flag);
+                    }
                 } else {
                     faults.push(fault(
                         &format!("/rules/resources/{}.{}/sheet", balance.owner, balance.id),
@@ -1673,6 +1679,7 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
     let mut plan = json!({
         "version": 1,
         "revision": "authoring",
+        "binding_version":2,
         "resources": resources,
         "tracks": tracks,
         "values": values,

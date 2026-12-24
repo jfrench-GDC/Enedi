@@ -556,7 +556,7 @@ def dicebound_set(profile: dict) -> dict:
             {"op": "adjust", "resource": "finesse", "set": {"ref": "input.finesse"}},
             {"op": "adjust", "resource": "vision", "set": {"ref": "input.vision"}},
             {"op": "adjust", "resource": "insight", "set": {"ref": "input.insight"}},
-            {"op": "adjust", "resource": "reaction", "set": {"lit": reactions}},
+            {"op": "adjust", "resource": "reaction", "set": {"ref": "value.reactions_per_round"}},
         ],
         inputs=_n("brawn", "finesse", "vision", "insight"),
     )
@@ -609,6 +609,8 @@ def dicebound_set(profile: dict) -> dict:
         [opening, check, gate, attack, boss, toll, counter],
         revision="dicebound-full-1",
         resources=resources,
+        values=[{"id": "reactions_per_round", "type": "number", "initial": reactions}],
+        presents={"sheet_inputs": {"open_pool": ["brawn", "finesse", "vision", "insight"]}},
     )
 
 

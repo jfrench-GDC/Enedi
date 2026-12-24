@@ -28,6 +28,18 @@ fn number(value: &Value) -> Option<i64> {
 
 /// A missing field leaves the authored initial value intact. Zero is present.
 pub fn seed(resources: &Value, sheet: &Value) -> Result<Value, String> {
+    let report = project(resources, sheet, &Value::Null)?;
+    if let Some(id) = report["missing"].as_array().and_then(|rows| rows.first()) {
+        return Err(format!(
+            "resources/{id}/sheet: supply the required sheet value"
+        ));
+    }
+    Ok(report["values"].clone())
+}
+
+/// Project live inputs every turn. Existing seeded balances always win, including zero.
+pub fn project(resources: &Value, sheet: &Value, saved: &Value) -> Result<Value, String> {
+    let mut missing = Vec::new();
     let mut out = Map::new();
     for (id, resource) in resources
         .as_object()
@@ -46,6 +58,9 @@ pub fn seed(resources: &Value, sheet: &Value) -> Result<Value, String> {
             ));
         }
         let selector = crate::migration::sheet_binding(binding, &path)?;
+        if !selector.is_live() && saved.get(id).is_some() {
+            continue;
+        }
         let field = &selector.field;
         let field_at = |name: &str| lookup(sheet.get(name), field);
         let value = match selector.source.as_str() {
@@ -86,15 +101,95 @@ pub fn seed(resources: &Value, sheet: &Value) -> Result<Value, String> {
                 return Err(format!("{path}: sheet value outside bounds"));
             }
             out.insert(id.clone(), Value::from(n));
+        } else if selector.is_required() {
+            missing.push(id);
+        } else if selector.is_live() {
+            out.insert(
+                id.clone(),
+                resource.get("initial").cloned().unwrap_or(Value::from(0)),
+            );
         }
     }
-    Ok(Value::Object(out))
+    Ok(serde_json::json!({"values":out,"missing":missing}))
+}
+
+/// Follow declared reads, costs, writes and helper calls, excluding literal data.
+pub(crate) fn uses(doc: &Value, row: &Value, resource: &str, other: bool) -> bool {
+    let reference = format!("{}resource.{resource}", if other { "aim." } else { "" });
+    let mut seen = std::collections::BTreeSet::new();
+    let mut todo = vec![row];
+    while let Some(node) = todo.pop() {
+        match node {
+            Value::Object(map) if !map.contains_key("lit") => {
+                if node["ref"] == reference
+                    || (node["resource"] == resource && (node["target"] == "other") == other)
+                {
+                    return true;
+                }
+                if node["op"] == "call" {
+                    if let Some(id) = node["procedure"].as_str().filter(|id| seen.insert(*id)) {
+                        if let Some(helper) = doc["procedures"]
+                            .as_array()
+                            .and_then(|rows| rows.iter().find(|p| p["id"] == id))
+                        {
+                            todo.push(helper);
+                        }
+                    }
+                }
+                todo.extend(map.values());
+            }
+            Value::Array(items) => todo.extend(items),
+            _ => {}
+        }
+    }
+    false
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn live_fallback_refreshes_without_refilling_the_seed() {
+        let rules = json!({
+            "once":{"initial":5,"sheet":{"field":"tide"}},
+            "current":{"initial":3,"sheet":{"field":"tide","live":true}},
+            "required":{"sheet":{"track":"tide","live":true,"required":true}}
+        });
+        let saved = json!({"once":0,"current":6,"required":1});
+        let absent = project(&rules, &json!({}), &saved).unwrap();
+        assert_eq!(
+            absent,
+            json!({"values":{"current":3},"missing":["required"]})
+        );
+        let found = project(
+            &rules,
+            &json!({"fields":{"tide":0},"tracks":{"tide":4}}),
+            &saved,
+        )
+        .unwrap();
+        assert_eq!(
+            found,
+            json!({"values":{"current":0,"required":4},"missing":[]})
+        );
+    }
+
+    #[test]
+    fn helper_reads_respect_literals_and_the_target_seat() {
+        let doc = json!({"procedures":[
+            {"id":"root","steps":[{"op":"call","procedure":"transfer"}]},
+            {"id":"transfer","steps":[
+                {"op":"adjust","target":"other","resource":"pool","amount":{"ref":"resource.units"}},
+                {"op":"set","value":{"lit":{"ref":"resource.decoy"}}}
+            ]}
+        ]});
+        let action = &doc["procedures"][0];
+        assert!(uses(&doc, action, "pool", true));
+        assert!(!uses(&doc, action, "pool", false));
+        assert!(uses(&doc, action, "units", false));
+        assert!(!uses(&doc, action, "decoy", false));
+    }
+
     #[test]
     fn missing_zero_invalid_and_cross_scope_are_distinct() {
         let mut rules = json!({

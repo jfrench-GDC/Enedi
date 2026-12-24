@@ -165,6 +165,15 @@ mod python {
         resolution::checked_add(left, right)
     }
     #[pyfunction]
+    fn lower_inputs(source: &str, character: &str) -> PyResult<String> {
+        let body = decode(source)?;
+        migration::validate_sheet_sources(&body, &decode(character)?)
+            .map_err(PyValueError::new_err)?;
+        migration::lower_inputs(body)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
     fn import_checks(source: &str) -> PyResult<String> {
         migration::import_checks(&decode(source)?)
             .map(|v| v.to_string())
@@ -480,6 +489,12 @@ mod python {
         Ok(graph_mirror::evidence_of_campaign(&campaign, knower))
     }
     #[pyfunction]
+    fn sheet_projection(resources: &str, data: &str, saved: &str) -> PyResult<String> {
+        sheet::project(&decode(resources)?, &decode(data)?, &decode(saved)?)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
     fn sheet_seeds(resources: &str, data: &str) -> PyResult<String> {
         sheet::seed(&decode(resources)?, &decode(data)?)
             .map(|v| v.to_string())
@@ -499,6 +514,7 @@ mod python {
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
         m.add_function(wrap_pyfunction!(sheet_seeds, m)?)?;
+        m.add_function(wrap_pyfunction!(sheet_projection, m)?)?;
         m.add_function(wrap_pyfunction!(weighted_faces, m)?)?;
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(compile_bundle, m)?)?;
@@ -506,6 +522,7 @@ mod python {
         m.add_function(wrap_pyfunction!(succeeds, m)?)?;
         m.add_function(wrap_pyfunction!(can_afford, m)?)?;
         m.add_function(wrap_pyfunction!(checked_add, m)?)?;
+        m.add_function(wrap_pyfunction!(lower_inputs, m)?)?;
         m.add_function(wrap_pyfunction!(import_checks, m)?)?;
         m.add_function(wrap_pyfunction!(compile_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(authoring_schema, m)?)?;

@@ -447,9 +447,18 @@ pub fn library_screen(s: &Studio, _k: &Kit, layer: &mut Vec<El>, book: &Book) ->
     if !schema.is_object() {
         let mut page = page_frame(k).padding(24.0).gap(16.0);
         if s.compiles_from_rules() && s.book_editable() {
-            page = page
-                .child(sheet_definition(s, k, book))
-                .child(people_author(s, k, book));
+            page = page.child(
+                col()
+                    .w_full()
+                    .min_h(0.0)
+                    .grow(1.0)
+                    .gap(16.0)
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(sheet_definition(s, k, book))
+                    .child(people_author(s, k, book)),
+            );
         } else {
             page = page.child(shell::prose(
                 k,
@@ -554,6 +563,14 @@ pub fn library_screen(s: &Studio, _k: &Kit, layer: &mut Vec<El>, book: &Book) ->
     };
     let mut page = page_frame(k).child(library_header(k, book, &schema, "CHARACTERS"));
     if s.compiles_from_rules() && s.book_editable() {
+        if let Some(person) = picked
+            .and_then(|i| entries[i].own)
+            .and_then(|i| book.characters.get(i))
+        {
+            list = list.child(person_numbers(s, k, book, person));
+        }
+    }
+    if s.compiles_from_rules() && s.book_editable() {
         page = page.child(
             sheet_definition(s, k, book)
                 .padding(14.0)
@@ -586,8 +603,8 @@ fn sheet_definition(s: &Studio, k: &Kit, book: &Book) -> El {
         row()
             .w_full()
             .gap(12.0)
-            .child(limit_field(k, book, "budget", "Creation budget"))
-            .child(limit_field(k, book, "loadout", "Loadout")),
+            .child(limit_field(s, k, book, "budget", "Creation budget"))
+            .child(limit_field(s, k, book, "loadout", "Loadout")),
     );
     panel = panel
         .child(crate::pickers::text_line(
@@ -658,25 +675,20 @@ fn sheet_definition(s: &Studio, k: &Kit, book: &Book) -> El {
     panel
 }
 
-fn limit_field(k: &Kit, book: &Book, key: &str, label: &str) -> El {
+fn limit_field(s: &Studio, k: &Kit, book: &Book, key: &str, label: &str) -> El {
     let current = book.character.get(key).and_then(Value::as_i64).unwrap_or(0);
     let id = book.id.clone();
     let write = key.to_string();
-    let state = NumberFieldState::new(Some(current as f64));
-    NumberField::new(&state)
-        .label(label)
-        .integer()
-        .stepper(true)
-        .step(1.0)
-        .range(0.0..=40.0)
-        .allow_empty(false)
-        .width(Some(140.0))
-        .on_change(move |s: &mut Studio, next: Option<f64>| {
-            let Some(next) = next else { return };
-            set_character_number(s, &id, &write, next.round() as i64);
-        })
-        .build(k)
-        .key(format!("character-{key}"))
+    crate::pickers::number(
+        k,
+        s,
+        &format!("character-{}-{key}", book.id),
+        label,
+        current,
+        0..=40,
+        move |s, next| set_character_number(s, &id, &write, next),
+    )
+    .key(format!("character-{key}"))
 }
 
 fn character_object(book: &mut Book) -> &mut Map<String, Value> {
@@ -712,6 +724,23 @@ fn people_author(s: &Studio, k: &Kit, book: &Book) -> El {
             "No characters yet. A person starts with the fields and tracks above.",
         ));
     }
+    let book_id = book.id.clone();
+    panel = panel
+        .child(crate::pickers::text_line(
+            k,
+            s,
+            "@character.person",
+            "Character name",
+            |_, _| {},
+        ))
+        .child(
+            Button::new("Add a character")
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut Studio| add_person(s, &book_id))
+                .build(k)
+                .h(36.0)
+                .key("character-add-person"),
+        );
     panel = panel.child(crate::pickers::text_line(
         k,
         s,
@@ -729,35 +758,20 @@ fn people_author(s: &Studio, k: &Kit, book: &Book) -> El {
         if let Some(words) = trait_words(person) {
             panel = panel.child(faint(k, &words.join(", ")).key(format!("character-traits-{id}")));
         }
-        panel = panel.child(person_numbers(k, book, person));
         let book_id = book.id.clone();
         let who = id.clone();
-        panel = panel.child(
-            Button::new("Add this trait")
-                .variant(ButtonVariant::Outline)
-                .on_press(move |s: &mut Studio| add_trait(s, &book_id, &who))
-                .build(k)
-                .h(36.0)
-                .key(format!("character-trait-{id}")),
-        );
+        panel = panel
+            .child(
+                Button::new("Add this trait")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut Studio| add_trait(s, &book_id, &who))
+                    .build(k)
+                    .h(36.0)
+                    .key(format!("character-trait-{id}")),
+            )
+            .child(person_numbers(s, k, book, person));
     }
-    let book_id = book.id.clone();
     panel
-        .child(crate::pickers::text_line(
-            k,
-            s,
-            "@character.person",
-            "Character name",
-            |_, _| {},
-        ))
-        .child(
-            Button::new("Add a character")
-                .variant(ButtonVariant::Outline)
-                .on_press(move |s: &mut Studio| add_person(s, &book_id))
-                .build(k)
-                .h(36.0)
-                .key("character-add-person"),
-        )
 }
 
 fn trait_words(person: &Value) -> Option<Vec<String>> {
@@ -804,7 +818,7 @@ fn add_trait(s: &mut Studio, book_id: &str, person_id: &str) {
     s.dirty = true;
 }
 
-fn person_numbers(k: &Kit, book: &Book, person: &Value) -> El {
+fn person_numbers(s: &Studio, k: &Kit, book: &Book, person: &Value) -> El {
     let person_id = str_of(person, "id");
     let mut line = row().w_full().gap(8.0).flex_wrap();
     for key in ["fields", "tracks"] {
@@ -823,22 +837,19 @@ fn person_numbers(k: &Kit, book: &Book, person: &Value) -> El {
             let book_id = book.id.clone();
             let who = person_id.clone();
             let stat = field_id.to_string();
-            let state = NumberFieldState::new(Some(current as f64));
+            let low = field["min"].as_i64().unwrap_or(0);
+            let high = field["max"].as_i64().unwrap_or(99).max(low);
             line = line.child(
-                NumberField::new(&state)
-                    .label(field_id)
-                    .integer()
-                    .stepper(true)
-                    .step(1.0)
-                    .range(0.0..=99.0)
-                    .allow_empty(false)
-                    .width(Some(120.0))
-                    .on_change(move |s: &mut Studio, next: Option<f64>| {
-                        let Some(next) = next else { return };
-                        set_person_number(s, &book_id, &who, &stat, next.round() as i64);
-                    })
-                    .build(k)
-                    .key(format!("character-{person_id}-{field_id}")),
+                crate::pickers::number(
+                    k,
+                    s,
+                    &format!("character-{}-{person_id}-{field_id}", book.id),
+                    field["label"].as_str().unwrap_or(field_id),
+                    current,
+                    low..=high,
+                    move |s, next| set_person_number(s, &book_id, &who, &stat, next),
+                )
+                .key(format!("character-{person_id}-{field_id}")),
             );
         }
     }

@@ -46,20 +46,6 @@ fn cap(text: &str) -> String {
     }
 }
 
-/// The smallest and largest a number value may be, by what it is.
-fn int_range(key: &str) -> std::ops::RangeInclusive<i64> {
-    match key {
-        "fist_to_hit" | "easy_mod" | "hard_mod" | "difficulty_default" => -100..=100,
-        "difficulty" => 2..=10,
-        "again" => 0..=10,
-        "marginal_at" | "complete_at" | "exceptional_at" | "willpower_gain" => 0..=10,
-        "reactions_per_round" => 1..=9,
-        "die_count" | "die_sides" | "face_cap" | "point_budget" | "prof_divisor"
-        | "hard_divisor" | "extreme_divisor" | "crit_multiplier" | "dice" => 1..=1000,
-        _ => 0..=1000,
-    }
-}
-
 impl Studio {
     /// Replace one engine value. The value keeps the type it had, flags that mirror it
     /// follow, and the text draft the book is saved from is brought along.
@@ -68,6 +54,7 @@ impl Studio {
             self.status = "Catalog ruleset — make a copy to edit.".into();
             return;
         }
+        let catalogue = !self.compiles_from_rules();
         let Some(book) = self
             .books
             .iter_mut()
@@ -81,12 +68,12 @@ impl Studio {
                 return;
             }
         }
-        if matches!(key, "reactions" | "improvised" | "sanity" | "conditions") {
+        if catalogue && matches!(key, "reactions" | "improvised" | "sanity" | "conditions") {
             if let Some(flag) = next.as_bool() {
                 book.flags.insert(key.to_string(), flag);
             }
         }
-        if key == "hand_slots" {
+        if catalogue && key == "hand_slots" {
             if let Some(slots) = next.as_i64() {
                 book.flags.insert("hands".into(), slots > 0);
             }
@@ -245,7 +232,7 @@ pub fn field(s: &Studio, k: &Kit, book: &Book, spec: &RulingField) -> El {
     let Some(value) = book.mechanics.get(&spec.key) else {
         return col();
     };
-    draw(s, k, &spec.key, &spec.label, &spec.kind, value)
+    draw(s, k, &spec.key, &spec.label, &spec.kind, value, spec.bounds)
 }
 
 /// A value the section lists no kind for: choose the control from the value itself.
@@ -258,10 +245,18 @@ pub fn loose_field(s: &Studio, k: &Kit, key: &str, value: &Value) -> El {
         Value::Object(map) if !map.is_empty() && map.values().all(Value::is_number) => "map",
         _ => "",
     };
-    draw(s, k, key, &cap(&key.replace('_', " ")), kind, value)
+    draw(s, k, key, &cap(&key.replace('_', " ")), kind, value, None)
 }
 
-fn draw(s: &Studio, k: &Kit, key: &str, label: &str, kind: &str, value: &Value) -> El {
+fn draw(
+    s: &Studio,
+    k: &Kit,
+    key: &str,
+    label: &str,
+    kind: &str,
+    value: &Value,
+    bounds: Option<[i64; 2]>,
+) -> El {
     match (kind, value) {
         ("int", Value::Number(n)) => {
             let key_owned = key.to_string();
@@ -274,7 +269,9 @@ fn draw(s: &Studio, k: &Kit, key: &str, label: &str, kind: &str, value: &Value) 
                 if s.compiles_from_rules() {
                     -9999..=9999
                 } else {
-                    int_range(key)
+                    bounds
+                        .filter(|[low, high]| low <= high)
+                        .map_or(0..=1000, |[low, high]| low..=high)
                 },
                 false,
                 move |s, picked| {

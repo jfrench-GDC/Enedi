@@ -502,6 +502,34 @@ class RustStrike(unittest.TestCase):
                     rows = panel(engine, engine.campaign.entities[actor])["resources"]
                     self.assertEqual(next(r["current"] for r in rows if r["id"] == "actor.grain"), expected)
 
+    def test_a_missing_target_binding_does_not_disclose_the_other_sheet(self):
+        row = procedures.construct("share", "Share", [
+            {"op": "adjust", "resource": "stores", "target": "other", "amount": {"lit": 1}},
+        ])
+        row["player_action"] = True
+        doc = procedures.document([row], revision="shoals", resources=[
+            {"id": "stores", "label": "Stores", "owner": "personal", "min": 0,
+             "max": 5, "initial": 3, "other_write": True,
+             "sheet": {"field": "private-depth", "required": True}},
+        ])
+        with core_bridge.python_gameplay_disabled():
+            engine = self._open("private-share", doc)
+            offer = _offer(engine, "ada", "share")
+            self.assertFalse(offer["blocked"])
+            self.assertNotIn("private-depth", str(offer))
+            request = {"type": "kernel_action", "actor": "ada", "action": "share",
+                       "target": "bo", "command_id": "missing"}
+            with self.assertRaisesRegex(EngineError, "^No available target$"):
+                execute_action(request, engine)
+            self.assertEqual(_offer(engine, "ada", "share"), offer)
+            engine.campaign.entities["bo"].data["fields"] = {"private-depth": 0}
+            self.assertEqual(_offer(engine, "ada", "share"), offer)
+            execute_action(dict(request, command_id="present"), engine)
+            restored = Engine(self.store.load_campaign(engine.campaign.id), store=self.store)
+            balances = panel(restored, restored.campaign.entities["bo"])["resources"]
+            self.assertEqual(next(r["current"] for r in balances if r["id"] == "stores"), 1)
+            self.assertFalse(panel(restored, restored.campaign.entities["ada"])["resources"])
+
     def test_other_seat_adjustment_needs_permission_and_a_current_target(self):
         for paused in (False, True):
             with self.subTest(paused=paused), core_bridge.python_gameplay_disabled():

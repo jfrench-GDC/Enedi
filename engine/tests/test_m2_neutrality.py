@@ -550,3 +550,127 @@ class MechanicalNeutrality(unittest.TestCase):
                         execute_action({"type": "kernel_action", "actor": "pc", "action": "sail",
                                         "command_id": "depart"}, host)
                         self.assertEqual(panel(host, pc)["resources"][0]["current"], expected - 1)
+
+    def test_live_required_field_blocks_only_its_readers_and_refreshes_after_reload(self):
+        from dmcore.engine import EngineError
+        from dmcore.procedures import construct, diagnose
+        import copy
+
+        for key in ("light", "insight", "swell"):
+            with self.subTest(key=key), core_bridge.python_gameplay_disabled():
+                action = construct("launch", "Launch", [
+                    {"op": "adjust", "resource": "stores", "amount": {"lit": -1}},
+                ], available={"calc": "gte", "of": [{"ref": f"resource.{key}"}, {"lit": 1}]})
+                action["player_action"] = True
+                rest = construct("rest", "Rest", [
+                    {"op": "adjust", "resource": "stores", "amount": {"lit": 1}},
+                ])
+                rest["player_action"] = True
+                selector = {"field": "depth", "live": True, "required": True}
+                doc = document([action, rest], revision="shoals-1", resources=[
+                    {"id": key, "label": "Channel", "owner": "personal", "initial": 3,
+                     "min": 0, "max": 6, "sheet": selector},
+                    {"id": "stores", "owner": "personal", "label": "Stores", "initial": 1,
+                     "min": 0, "max": 6},
+                ])
+                if key != "light":
+                    # Even a slot named for the unrelated, spendable balance
+                    # must use its selected source through both import and pin.
+                    doc["binding_version"] = 2
+                    slot = {"name": "stores", "type": "number"}
+                    doc["procedures"][0]["inputs"] = [slot]
+                    doc["procedures"][0]["available"]["of"][0] = {"ref": "input.stores"}
+                    from dmcore.procedures import ProcedureError
+                    for missing in (None, {"ref": "resource.deleted"}, {"ref": "value.stores"}):
+                        if missing:
+                            slot["source"] = missing
+                        with self.assertRaisesRegex(ProcedureError, "inputs/0/source"):
+                            core_bridge.lower_inputs(doc)
+                    slot["source"] = {"ref": f"resource.{key}"}
+                    self.assertEqual(core_bridge.lower_inputs(doc)["procedures"][0]["inputs"], [])
+                    self.assertIn("source", doc["procedures"][0]["inputs"][0])
+                profile = {"id": "shoals", "name": "Shoals", "family": "blank",
+                           "sheet": "written", "procedures": doc}
+                draft = core_bridge.import_checks(profile)["draft"]
+                plan = core_bridge.host_plan(json.loads(json.dumps(draft)))
+                self.assertTrue(plan["ok"], plan["diagnostics"])
+                self.assertEqual(next(x for x in plan["plan"]["resources"] if x["id"] == f"actor.{key}")["sheet"], selector)
+                case = {"seed": 8, "commands": [{"kind": "play", "seat": "actor.seat.player",
+                                                 "action": "actor.action.launch"}]}
+                self.assertFalse(core_bridge.rehearse_authoring(draft, case)["receipts"][0]["accepted"])
+                case["sheet_values"] = {"actor": {"field": {"depth": 2}}}
+                self.assertTrue(core_bridge.rehearse_authoring(draft, case)["receipts"][0]["accepted"])
+                host = _seat(doc if key == "swell" else plan["plan"], f"shoals-{key}")
+                self.addCleanup(host._overlay.cleanup)
+
+                def view():
+                    p = panel(host, host.campaign.entities["pc"])
+                    return ({a["id"]: a["blocked"] for a in p["actions"]},
+                            {r["id"].removeprefix("actor."): r["current"] for r in p["resources"]})
+
+                host.campaign.entities["pc"].data.update(fields={key: 5}, tracks={"depth": 4})
+                blocked, balances = view()
+                self.assertIn("required", blocked["launch"])
+                self.assertFalse(blocked["rest"])
+                self.assertNotIn(key, balances)
+                request = {"type": "kernel_action", "actor": "pc", "action": "launch", "command_id": "one"}
+                with self.assertRaisesRegex(EngineError, "required"):
+                    execute_action(request, host)
+                self.assertEqual(view(), (blocked, balances))
+                execute_action(dict(request, action="rest", command_id="rest"), host)
+                host = Engine(host.store.load_campaign(host.campaign.id), store=host.store)
+                self.assertIn("required", view()[0]["launch"])
+                host.campaign.entities["pc"].data["fields"]["depth"] = 2
+                self.assertFalse(view()[0]["launch"])
+                with self.assertRaisesRegex(EngineError, "required"):
+                    execute_action(request, host)
+                execute_action(dict(request, command_id="two"), host)
+                host = Engine(host.store.load_campaign(host.campaign.id), store=host.store)
+                host.campaign.entities["pc"].data["fields"]["depth"] = 0
+                self.assertTrue(view()[0]["launch"])
+                self.assertEqual(view()[1], {key: 0, "stores": 1})
+                execute_action(dict(request, command_id="two"), host)
+                self.assertEqual(view()[1]["stores"], 1)
+                for invalid in ({"cost": [{"resource": key, "amount": 1}]},
+                                {"steps": [{"op": "adjust", "resource": key, "amount": {"lit": 1}}]}):
+                    broken = copy.deepcopy(doc)
+                    broken["procedures"][0].update(invalid)
+                    self.assertTrue(any("live sheet" in d["message"] for d in diagnose(broken)))
+
+
+def play_bound_book(book, balance="fuel", action="launch"):
+    """Round-trip the native editor's actual Book, including its premades."""
+    from tempfile import TemporaryDirectory
+    from build_catalog import save_studio_book
+    from dmcore.creation import premades
+
+    with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+        saved = save_studio_book(save_studio_book(book, {}), {})
+        ruleset = saved["id"]
+        profile = systems.profile_for(ruleset, book=True)
+        assert profile["procedures"]["binding_version"] == 2
+        party = []
+        for member in premades(ruleset, profile):
+            assert not member["issues"], member["issues"]
+            party.append(dict(member["sheet"], id=member["id"]))
+        scene = {"id": "shoals-room", "title": "Room", "ruleset": ruleset,
+                 "starting_location": "hall", "locations": [{"id": "hall", "name": "Hall"}],
+                 "party": party, "facts": []}
+        store = StateStore(enable_mirror=False)
+        campaign = Scenario.from_dict(scene).build_campaign("shoals-table", seed=3)
+        campaign.scenario_revision = store.upsert_scenario_version(scene["id"], scene, source="play")
+        store.create_campaign(campaign)
+        host = Engine(campaign, store=store)
+
+        def balances():
+            return [next(r["current"] for r in panel(host, host.campaign.entities[actor])["resources"]
+                         if r["id"] == balance) for actor in ("ada", "bo")]
+
+        with core_bridge.python_gameplay_disabled():
+            results = [balances()]
+            command = {"type": "kernel_action", "actor": "ada", "action": action, "command_id": "cast"}
+            execute_action(command, host)
+            results.append(balances())
+            host = Engine(store.load_campaign(campaign.id), store=store)
+            execute_action(command, host)
+            return results + [balances()]

@@ -2687,43 +2687,6 @@ fn section_option(book: &crate::model::Book, section: &crate::model::RulingSecti
     }
 }
 
-fn family_engine_key(key: &str) -> bool {
-    matches!(
-        key,
-        "reactions_per_round"
-            | "failed_counter_resolves"
-            | "die_count"
-            | "die_sides"
-            | "face_cap"
-            | "point_budget"
-            | "prof_divisor"
-            | "prof_cap"
-            | "crit_face"
-            | "fumble_face"
-            | "crit_multiplier"
-            | "verb_phase"
-            | "again"
-            | "botch"
-            | "marginal_at"
-            | "complete_at"
-            | "exceptional_at"
-    )
-}
-
-fn value_control(s: &Studio, k: &Kit, book: &crate::model::Book, key: &str, control: El) -> El {
-    if s.compiles_from_rules() && family_engine_key(key) {
-        return col()
-            .w_full()
-            .min_w(0.0)
-            .gap(4.0)
-            .key(format!("value-family-{key}"))
-            .child(shell::kicker(k, "Built-in family engine"))
-            .child(shell::prose(k, "A new ruleset does not run this setting."));
-    }
-    let _ = book;
-    control
-}
-
 fn add_value_buttons(k: &Kit) -> El {
     row()
         .w_full()
@@ -2761,7 +2724,7 @@ fn with_readers(s: &Studio, k: &Kit, key: &str, control: El) -> El {
         .gap(4.0)
         .key(format!("value-{key}"))
         .child(control);
-    if key == "reactions_per_round" {
+    if !s.compiles_from_rules() && key == "reactions_per_round" {
         block = block.child(reaction_limit_value(s, k));
     }
     if let Some(readers) = crate::procedure_ui::read_by(s, k, key) {
@@ -2892,13 +2855,7 @@ fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
         let mut numbers = row().w_full().gap(12.0).flex_wrap();
         let mut pending = 0;
         for field in present {
-            let control = value_control(
-                s,
-                k,
-                book,
-                &field.key,
-                crate::engine_values::field(s, k, book, field),
-            );
+            let control = crate::engine_values::field(s, k, book, field);
             let control = with_readers(s, k, &field.key, control);
             let control =
                 ruling_field_group(s, k, book, &field.key, &section.id, control, &mut layer);
@@ -2952,13 +2909,7 @@ fn engine_values_panel(s: &Studio, k: &Kit, book: &crate::model::Book) -> El {
             ));
         for key in leftovers {
             if let Some(value) = book.mechanics.get(&key) {
-                let control = value_control(
-                    s,
-                    k,
-                    book,
-                    &key,
-                    crate::engine_values::loose_field(s, k, &key, value),
-                );
+                let control = crate::engine_values::loose_field(s, k, &key, value);
                 let control = with_readers(s, k, &key, control);
                 panel = panel.child(ruling_field_group(
                     s, k, book, &key, "", control, &mut layer,

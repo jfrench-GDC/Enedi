@@ -50,6 +50,7 @@ READINGS = (
 )
 
 _DOC_KEYS = {
+    "binding_version",
     "version", "revision", "resources", "tracks", "conditions", "zones", "dice", "pools", "pool", "blows", "cards",
     "tokens", "procedures", "time", "ends", "events", "sheet",     "presents", "facts", "values",
     # Named dice. A seated roll draws these faces instead of a plain dN.
@@ -204,6 +205,12 @@ def _sheet_binding(sheet, path: str, diags: list) -> None:
     """Reject unknown or empty resource.sheet shapes."""
     if sheet is None:
         return
+    if isinstance(sheet, dict) and ("required" in sheet or "live" in sheet):
+        if not ("field" in sheet or "track" in sheet) or any(
+                type(sheet.get(k, False)) is not bool for k in ("required", "live")):
+            diags.append(_diag(path, "choose a field or track and boolean sheet policies"))
+            return
+        sheet = {k: v for k, v in sheet.items() if k not in ("required", "live")}
     if not isinstance(sheet, dict) or len(sheet) != 1:
         diags.append(_diag(path, "sheet needs one binding"))
         return
@@ -319,12 +326,20 @@ def _contradicts(node: Any) -> bool:
     return bool(yes & no)
 
 
+def _live_source(row):
+    source = row.get("sheet")
+    return isinstance(source, dict) and source.get("live") is True
+
+
 def diagnose(document: dict) -> list:
     """Every static problem, each one pointing at the control that owns it."""
     diags: list = []
     if not isinstance(document, dict):
         return [_diag("procedures", "a ruleset is a procedure document")]
     _unknown(document, "procedures", _DOC_KEYS, diags)
+    if "binding_version" in document and (type(document["binding_version"]) is not int
+                                           or document["binding_version"] != 2):
+        diags.append(_diag("procedures.binding_version", "unsupported binding version"))
     if document.get("version") != VERSION:
         diags.append(_diag("procedures.version", f"version {VERSION} is required"))
     if not str(document.get("revision") or "").strip():
@@ -353,6 +368,8 @@ def diagnose(document: dict) -> list:
         if "other_write" in row and (type(row["other_write"]) is not bool or owner != "personal"):
             diags.append(_diag(path + ".other_write", "choose a personal resource and a boolean permission"))
         _sheet_binding(row.get("sheet"), path + ".sheet", diags)
+        if _live_source(row) and row.get("other_write"):
+            diags.append(_diag(path + ".sheet", "live sheet values cannot allow other-seat writes"))
         if row.get("sheet") is not None and owner != "personal":
             diags.append(_diag(path + ".sheet", "a sheet binding requires a personal resource"))
 
@@ -454,6 +471,8 @@ def diagnose(document: dict) -> list:
             if not isinstance(cost, dict) or cost.get("resource") not in resources:
                 diags.append(_diag(cpath, "the cost names a resource that does not exist"))
                 continue
+            if _live_source(resources[cost["resource"]]):
+                diags.append(_diag(cpath, "use a seeded balance for costs instead of a live sheet value"))
             amount = cost.get("amount", 1)
             if not _is_int(amount) or amount < 1:
                 diags.append(_diag(cpath + ".amount", "a cost is a positive amount"))
@@ -643,6 +662,8 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                 diags.append(_diag(at + ".track", "choose a track"))
             if step.get("track") and "track." + str(step["track"]) not in env:
                 diags.append(_diag(at + ".track", "missing reference " + str(step["track"])))
+            if _live_source(resources.get(step.get("resource"), {})):
+                diags.append(_diag(at + ".resource", "use a seeded balance for changes instead of a live sheet value"))
             if step.get("resource") and step["resource"] not in resources:
                 diags.append(_diag(at + ".resource", "missing reference " + str(step.get("resource"))))
             if "amount" in step and not (op == "advance" and _is_int(step["amount"])):

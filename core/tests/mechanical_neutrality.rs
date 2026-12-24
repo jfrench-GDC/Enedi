@@ -6,12 +6,20 @@ use std::path::Path;
 fn catalogue_literals_stay_out_of_general_mechanics() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut violations = vec![];
-    for file in std::fs::read_dir(root).unwrap() {
-        let path = file.unwrap().path();
+    let mut pending = vec![root.clone()];
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            pending.extend(
+                std::fs::read_dir(&path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+            continue;
+        }
         if path.extension().is_none_or(|ext| ext != "rs") {
             continue;
         }
-        let file = path.file_name().unwrap().to_str().unwrap();
+        let file = path.strip_prefix(&root).unwrap().to_str().unwrap();
         // Versioned catalogue compatibility is tracked in docs/mechanics-audit.md.
         if file == "catalogues.rs" {
             continue;

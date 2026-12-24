@@ -3757,6 +3757,10 @@ mod tests {
     }
 
     fn play_editor_book(book: &model::Book) -> serde_json::Value {
+        run_editor_book(book, PLAY_EDITOR_BOOK)
+    }
+
+    fn run_editor_book(book: &model::Book, script: &str) -> serde_json::Value {
         use std::io::Write;
         use std::process::Stdio;
         let engine = crate::hold::engine_root();
@@ -3764,7 +3768,7 @@ mod tests {
         let mut command = crate::hold::python_command();
         command
             .arg("-c")
-            .arg(PLAY_EDITOR_BOOK)
+            .arg(script)
             .current_dir(&engine)
             .env(
                 "PYTHONPATH",
@@ -3945,7 +3949,7 @@ with tempfile.TemporaryDirectory() as directory:
         settle(&mut rt);
         click(&mut rt, "engine-tab-authority");
         settle(&mut rt);
-        click(&mut rt, "engine-cost-reaction");
+        click(&mut rt, "engine-cost-reaction-reactions_per_round");
         settle(&mut rt);
         assert!(
             rt.find("ev:reactions_per_round").is_some(),
@@ -4654,6 +4658,203 @@ with tempfile.TemporaryDirectory() as directory:
                 rt.invalidate();
                 shoot(&mut rt, "procedure");
             }
+        }
+    }
+
+    fn binding_book() -> Studio {
+        let mut s = Studio::sample();
+        s.show_my_rules();
+        s.draft_family = "blank".into();
+        s.draft_name = rune::TextEdit::new("Shoals");
+        s.write_ruleset();
+        let book = s
+            .books
+            .iter_mut()
+            .find(|b| Some(&b.id) == s.book.as_ref())
+            .unwrap();
+        book.character = serde_json::json!({"fields":[{"id":"depth","label":"Depth","initial":3,"type":"number","min":0,"max":6,"owner":"personal"}],"tracks":[{"id":"marks","label":"Marks","initial":2,"min":0,"max":6,"owner":"personal"}]});
+        book.characters = vec![
+            serde_json::json!({"id":"ada","name":"Ada","traits":["keen"],"depth":0,"marks":4,"fuel":9}),
+            serde_json::json!({"id":"bo","name":"Bo","traits":["quiet"],"depth":1,"marks":2}),
+        ];
+        s.set_mechanic("procedures",serde_json::json!({"version":1,"revision":"1","resources":[
+            {"id":"fuel","owner":"personal","label":"Fuel","initial":1,"min":0,"max":6,"sheet":{"field":"depth"}}],
+            "procedures":[{"id":"launch","label":"Launch","player_action":true,"cost":[{"resource":"fuel","amount":1}],"steps":[{"op":"commit"}]}]}));
+        s.show_engine_values();
+        s.set_draft("@engine.value_section", "resources");
+        s.set_draft("@engine.definition", "fuel");
+        s.set_draft("@try.actor", "ada");
+        s.inspector.set_open(true);
+        s
+    }
+
+    #[test]
+    fn blank_book_spends_a_selected_track_once_after_installation() {
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Soundings");
+        rt.state.write_ruleset();
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@character.track", "Beacons");
+        click(&mut rt, "character-add-track");
+        for (name, trait_name) in [("Ada", "Curious"), ("Bo", "Steady")] {
+            rt.state.set_draft("@character.person", name);
+            click(&mut rt, "character-add-person");
+            rt.state.set_draft("@character.trait", trait_name);
+            click(&mut rt, &format!("character-trait-{}", name.to_lowercase()));
+        }
+        settle(&mut rt);
+        click(&mut rt, "character-ada-beacons/stepper/increment");
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.open_book_doc().unwrap().characters[0]["beacons"],
+            2
+        );
+        rt.state.show_design(model::DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        for key in [
+            "procedure-new",
+            "engine-tab-authority",
+            "go-resources",
+            "value-create",
+            "definition-soundings-resources-resource-2-tracks-beacons",
+            "definition-soundings-resources-resource-2-required",
+            "binding-return",
+            "spend-resource-2",
+        ] {
+            click(&mut rt, key);
+            settle(&mut rt);
+        }
+        rt.state.show_try_it();
+        rt.state.set_draft("@try.actor", "ada");
+        rt.state.set_draft("@try.soundings.check-1.face-roll", "14");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        let report = &rt.state.drafts["@try.soundings.check-1.native"].text;
+        assert!(report.contains("2 → 1"), "{report}");
+        let result = run_editor_book(
+            rt.state.open_book_doc().unwrap(),
+            r#"
+import json, sys
+from tests.test_m2_neutrality import play_bound_book
+json.dump(play_bound_book(json.load(sys.stdin), "resource-2", "check-1"), sys.stdout)
+"#,
+        );
+        assert_eq!(result, serde_json::json!([[2, 1], [1, 1], [1, 1]]));
+    }
+
+    #[test]
+    fn choose_and_clear_a_numeric_input_source() {
+        let mut s = binding_book();
+        let mut doc = s.mechanic("procedures").unwrap().clone();
+        doc["binding_version"] = serde_json::json!(2);
+        doc["values"] = serde_json::json!([{"id":"limit","type":"number","initial":2}]);
+        doc["procedures"][0]["inputs"] = serde_json::json!([{"name":"fuel","type":"number"}]);
+        doc["procedures"][0]["available"] =
+            serde_json::json!({"calc":"gte","of":[{"ref":"input.fuel"},{"lit":1}]});
+        s.set_mechanic("procedures", doc);
+        s.open_named_procedure("launch");
+        let mut rt = Runtime::new(
+            s,
+            view,
+            (1360.0, 920.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-authority");
+        let selected = |rt: &Runtime<Studio>| {
+            rt.state.mechanic("procedures").unwrap()["procedures"][0]["inputs"][0]["source"].clone()
+        };
+        assert!(selected(&rt).is_null());
+        click(&mut rt, "bind-input-fuel-value.limit");
+        assert_eq!(selected(&rt)["ref"], "value.limit");
+        click(&mut rt, "bind-input-fuel-resource.fuel");
+        assert_eq!(selected(&rt)["ref"], "resource.fuel");
+        click(&mut rt, "unbind-input-fuel");
+        assert!(selected(&rt).is_null());
+    }
+
+    #[test]
+    fn a_personal_balance_can_change_source_and_detach() {
+        let mut rt = Runtime::new(
+            binding_book(),
+            view,
+            (1200.0, 760.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        settle(&mut rt);
+        let resource =
+            |rt: &Runtime<Studio>| rt.state.mechanic("procedures").unwrap()["resources"][0].clone();
+        assert_eq!(resource(&rt)["sheet"]["field"], "depth");
+        click(&mut rt, "definition-shoals-resources-fuel-tracks-marks");
+        assert_eq!(resource(&rt)["sheet"], serde_json::json!({"track":"marks"}));
+        click(&mut rt, "definition-shoals-resources-fuel-required");
+        let result = run_editor_book(
+            rt.state.open_book_doc().unwrap(),
+            r#"
+import json, sys
+from tests.test_m2_neutrality import play_bound_book
+json.dump(play_bound_book(json.load(sys.stdin)), sys.stdout)
+"#,
+        );
+        assert_eq!(result, serde_json::json!([[4, 2], [3, 2], [3, 2]]));
+        click(&mut rt, "definition-shoals-resources-fuel-live");
+        assert_eq!(
+            resource(&rt)["sheet"],
+            serde_json::json!({"track":"marks","required":true,"live":true})
+        );
+        click(&mut rt, "definition-shoals-resources-fuel-unbound");
+        assert!(resource(&rt).get("sheet").is_none());
+        click(&mut rt, "definition-shoals-resources-fuel-fields-depth");
+        assert_eq!(resource(&rt)["sheet"]["field"], "depth");
+        click(&mut rt, "definition-shoals-resources-fuel-shared");
+        assert_eq!(resource(&rt)["owner"], "shared");
+        assert!(resource(&rt).get("sheet").is_none());
+        assert_eq!(resource(&rt)["initial"], 1);
+    }
+
+    #[test]
+    #[ignore]
+    fn shoot_resource_binding() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let gpu = Gpu::headless();
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        for (screen, w) in [("binding", 1360u32), ("binding", 960), ("characters", 1360)] {
+            let h = 1050;
+            let mut state = binding_book();
+            if screen == "characters" {
+                state.show_characters();
+            }
+            let mut rt = Runtime::new(
+                state,
+                view,
+                (w as f32, h as f32),
+                Env {
+                    system_dark: true,
+                    scale: 1.0,
+                },
+            );
+            settle(&mut rt);
+            let target = Offscreen::new(&gpu.device, w, h);
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+            rune::render::write_png(
+                std::path::Path::new(&format!("/tmp/enedi-{screen}-{w}.png")),
+                w,
+                h,
+                &target.read(&gpu.device),
+            )
+            .unwrap();
         }
     }
 
