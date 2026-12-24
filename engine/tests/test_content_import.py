@@ -671,6 +671,57 @@ def test_scenario_objectives_round_trip_the_name_the_file_gave():
     assert compiled["plan"] is None
 
 
+def test_an_objective_keeps_the_when_the_file_already_wrote(tmp_path):
+    from dmcore.scenario import load_scenario
+
+    source = with_aims(with_cold(with_maren(corridor())))
+    source["objectives"][0]["when"] = "noticed"
+    source["objectives"][1]["when"] = "start"
+    imported = scenario_report(json.dumps(source))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    assert document["objectives"][0]["when"] == "noticed"
+    assert document["objectives"][1]["when"] == "start"
+
+    exported = json.loads(enedi_core.export_scenario(json.dumps(document), "json"))
+    assert exported["ok"] is True, exported
+    reloaded = scenario_report(exported["body"])
+    assert reloaded["ok"] is True, reloaded
+    assert reloaded["document"]["objectives"][0]["when"] == "noticed"
+    assert reloaded["document"]["objectives"][1]["when"] == "start"
+    assert reloaded["document"] == document
+
+    path = tmp_path / "when-aim.yaml"
+    path.write_text(
+        "id: bell\n"
+        "title: Bell\n"
+        "ruleset: hearth-kit\n"
+        "starting_location: square\n"
+        "locations:\n"
+        "  - id: square\n"
+        "    name: The Square\n"
+        "    exits: []\n"
+        "objectives:\n"
+        "  - name: Learn why the fires died\n"
+        "    when: noticed\n",
+        encoding="utf-8",
+    )
+    loaded = load_scenario(str(path))
+    assert loaded.objectives[0]["when"] == "noticed"
+
+    missing = with_aims(with_cold(with_maren(corridor())))
+    without = scenario_report(json.dumps(missing))
+    assert without["ok"] is True, without
+    assert "when" not in without["document"]["objectives"][0]
+
+    missing["objectives"][0]["when"] = 1
+    refused = scenario_report(json.dumps(missing))
+    assert refused["ok"] is False
+    assert "document" not in refused
+    assert refused["diagnostics"][0]["code"] == "INVALID_DOCUMENT"
+    assert refused["diagnostics"][0]["path"] == "/objectives/0/when"
+
+
 def test_an_objective_without_a_name_or_an_unknown_fact_is_not_imported():
     missing_name = with_aims(with_cold(with_maren(corridor())))
     del missing_name["objectives"][0]["name"]

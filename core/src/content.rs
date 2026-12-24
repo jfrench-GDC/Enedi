@@ -28,8 +28,8 @@
 //! file did not is refused. A `journal_file` name is kept. Opening that
 //! sibling file happens only when the caller names the scenario path. A fact
 //! keeps the text and the people the file already names.
-//! An objective keeps the name the file already gives. An item keeps the
-//! template id and does not gain an effect the file left out.
+//! An objective keeps the name and the timing the file already gives. An item
+//! keeps the template id and does not gain an effect the file left out.
 //! PDF extraction and pack conversion write a scenario, then this reader
 //! decides whether that scenario can be imported.
 
@@ -808,6 +808,7 @@ const OBJECTIVE_FIELDS: &[&str] = &[
     "id",
     "text",
     "updates",
+    "when",
 ];
 const FACT_FIELDS: &[&str] = &[
     "id",
@@ -2128,7 +2129,7 @@ fn objective_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
         if let Some(problem) = unsupported_key(aim, OBJECTIVE_FIELDS, &path) {
             return Some(problem);
         }
-        for key in ["name", "description", "requires_fact"] {
+        for key in ["name", "description", "requires_fact", "when"] {
             trim_string(aim, key);
             drop_if_null(aim, key);
         }
@@ -2139,7 +2140,7 @@ fn objective_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
         ) {
             return Some(at_path(&path, problem));
         }
-        for key in ["description", "requires_fact"] {
+        for key in ["description", "requires_fact", "when"] {
             if let Some(problem) = optional_text(aim, key, &path) {
                 return Some(problem);
             }
@@ -3751,6 +3752,39 @@ mod tests {
             refused_duplicate["diagnostics"][0]["path"],
             "/objectives/1/name"
         );
+    }
+
+    #[test]
+    fn an_objective_keeps_the_when_the_file_already_wrote() {
+        let mut source = with_aims(with_cold(with_maren(corridor())));
+        source["objectives"][0]["when"] = json!("noticed");
+        source["objectives"][1]["when"] = json!("start");
+        let imported = parsed(&import_scenario(&source.to_string()));
+        assert_eq!(imported["ok"], true, "{imported}");
+        let document = &imported["document"];
+        assert_eq!(document["objectives"][0]["when"], "noticed");
+        assert_eq!(document["objectives"][1]["when"], "start");
+        assert!(document["objectives"][0].get("when").is_some());
+
+        let exported = parsed(&export_scenario(&document.to_string(), "json"));
+        assert_eq!(exported["ok"], true, "{exported}");
+        let reloaded = parsed(&import_scenario(exported["body"].as_str().unwrap()));
+        assert_eq!(reloaded["ok"], true, "{reloaded}");
+        assert_eq!(reloaded["document"]["objectives"][0]["when"], "noticed");
+        assert_eq!(reloaded["document"]["objectives"][1]["when"], "start");
+        assert_eq!(reloaded["document"], *document);
+
+        let mut missing = with_aims(with_cold(with_maren(corridor())));
+        let without = parsed(&import_scenario(&missing.to_string()));
+        assert_eq!(without["ok"], true, "{without}");
+        assert!(without["document"]["objectives"][0].get("when").is_none());
+
+        missing["objectives"][0]["when"] = json!(1);
+        let refused = parsed(&import_scenario(&missing.to_string()));
+        assert_eq!(refused["ok"], json!(false));
+        assert!(refused.get("document").is_none());
+        assert_eq!(refused["diagnostics"][0]["code"], "INVALID_DOCUMENT");
+        assert_eq!(refused["diagnostics"][0]["path"], "/objectives/0/when");
     }
 
     fn with_ring(mut source: Value) -> Value {
