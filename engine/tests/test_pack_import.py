@@ -247,6 +247,104 @@ class TestCreateScenarioFile(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_packaged_ruleset_layout_keeps_the_authored_starter_party(self):
+        from fnmatch import fnmatch
+
+        from dmcore.content_import import _core, import_scenario
+
+        repo = Path(__file__).resolve().parents[2]
+        engine = repo / "engine"
+        allowlist = repo / "packaging" / "content-allowlist.txt"
+        patterns = [
+            line.strip()
+            for line in allowlist.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        tmp = Path(tempfile.mkdtemp())
+        packaged = tmp / "engine"
+        rulesets = packaged / "rulesets"
+        scenarios = packaged / "scenarios"
+        rulesets.mkdir(parents=True)
+        scenarios.mkdir()
+        try:
+            for path in sorted((engine / "rulesets").rglob("*")):
+                if not path.is_file() or path.name.startswith("."):
+                    continue
+                rel = path.relative_to(engine).as_posix()
+                if any(
+                    fnmatch(rel, pattern) or fnmatch(rel, pattern.replace("/**", "/*"))
+                    for pattern in patterns
+                ):
+                    target = packaged / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(path, target)
+            self.assertFalse(
+                (rulesets / "dicebound.json").is_file(),
+                "packaged layout has no top-level dicebound ruleset file",
+            )
+            self.assertTrue(
+                (rulesets / "starters" / "dicebound.json").is_file(),
+                "packaged Studio must ship the authored starter party",
+            )
+            path = pi.create_scenario_file(
+                scenario_id="packaged-blank",
+                title="Packaged Blank",
+                ruleset="dicebound",
+                scenarios_dir=scenarios,
+                rulesets_dir=rulesets,
+            )
+            imported = import_scenario(path.read_text(encoding="utf-8"))
+            self.assertTrue(imported["ok"], imported)
+            sheet = imported["document"]["party"][0]
+            self.assertEqual(sheet["hp"], 12)
+            self.assertEqual(sheet["sanity"], 13)
+            self.assertEqual(len(sheet["dice"]), 4)
+            self.assertEqual(sheet["dice"][0]["id"], "iron")
+
+            pack = tmp / "pack"
+            pack.mkdir()
+            (pack / "brief.txt").write_text("Lantern Ferry\nA cold wind.", encoding="utf-8")
+            staging = tmp / "pack-import"
+            staging.mkdir()
+            scanned = json.loads(
+                _core("scan_pack")(
+                    json.dumps(
+                        {
+                            "staging_root": str(staging),
+                            "local_path": str(pack),
+                            "ruleset": "dicebound",
+                            "provider": "scripted",
+                            "rulesets_dir": str(rulesets),
+                        }
+                    )
+                )
+            )
+            self.assertTrue(scanned["ok"], scanned)
+            committed = json.loads(
+                _core("commit_pack")(
+                    json.dumps(
+                        {
+                            "staging_root": str(staging),
+                            "scenarios_dir": str(scenarios),
+                            "rulesets_dir": str(rulesets),
+                            "session": scanned["session"],
+                            "queue": scanned["queue"],
+                        }
+                    )
+                )
+            )
+            self.assertTrue(committed["ok"], committed)
+            committed_doc = import_scenario(
+                Path(committed["path"]).read_text(encoding="utf-8")
+            )
+            self.assertTrue(committed_doc["ok"], committed_doc)
+            committed_sheet = committed_doc["document"]["party"][0]
+            self.assertEqual(committed_sheet["hp"], 12)
+            self.assertEqual(committed_sheet["sanity"], 13)
+            self.assertEqual(len(committed_sheet["dice"]), 4)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 class TestRemapAndHeuristics(unittest.TestCase):
     def test_remap_and_cycle(self):
