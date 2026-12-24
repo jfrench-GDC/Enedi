@@ -15,7 +15,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const DEFAULT_RULESET: &str = "ember-lite";
 const STUB_START: &str = "start";
 const STUB_HUB: &str = "hub";
 const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
@@ -30,16 +29,7 @@ pub fn create_scenario(
     title: &str,
     ruleset: &str,
 ) -> String {
-    match create_scenario_inner(
-        Path::new(scenarios_dir),
-        scenario_id,
-        title,
-        if ruleset.trim().is_empty() {
-            DEFAULT_RULESET
-        } else {
-            ruleset
-        },
-    ) {
+    match create_scenario_inner(Path::new(scenarios_dir), scenario_id, title, ruleset) {
         Ok(path) => json!({
             "ok": true,
             "path": path,
@@ -78,6 +68,9 @@ fn create_scenario_inner(
     title: &str,
     ruleset: &str,
 ) -> Result<String, String> {
+    if ruleset.trim().is_empty() {
+        return Err("Choose a ruleset first.".into());
+    }
     fs::create_dir_all(scenarios_dir).map_err(|err| err.to_string())?;
     let mut sid = slug(scenario_id);
     if sid.is_empty() {
@@ -116,13 +109,13 @@ fn scan_pack_inner(request: &str) -> Result<Value, String> {
     let ruleset = body["ruleset"]
         .as_str()
         .filter(|value| !value.is_empty())
-        .unwrap_or(DEFAULT_RULESET)
+        .ok_or_else(|| "Choose a ruleset first.".to_string())?
         .to_string();
     let local_path = body["local_path"].as_str().unwrap_or("").trim().to_string();
     if local_path.is_empty() {
         return Err("Paste a folder or PDF path first.".into());
     }
-    let files = list_local_folder(Path::new(&local_path))?;
+    let files = list_local_folder(&expand_home(&local_path))?;
     let mut staged = Vec::new();
     for mut file in files {
         let src = PathBuf::from(file["local"].as_str().unwrap_or(""));
@@ -205,7 +198,7 @@ fn commit_pack_inner(request: &str) -> Result<Value, String> {
     let ruleset = queue["ruleset"]
         .as_str()
         .filter(|value| !value.is_empty())
-        .unwrap_or(DEFAULT_RULESET)
+        .ok_or_else(|| "Choose a ruleset first.".to_string())?
         .to_string();
     let title = queue["title"]
         .as_str()
@@ -309,10 +302,7 @@ fn commit_pack_inner(request: &str) -> Result<Value, String> {
 }
 
 fn enrich_queue(queue: &mut Value, stage: &Path, provider: &str) {
-    let ruleset = queue["ruleset"]
-        .as_str()
-        .unwrap_or(DEFAULT_RULESET)
-        .to_string();
+    let ruleset = queue["ruleset"].as_str().unwrap_or("").to_string();
     let mut pdf_texts = Vec::new();
     let mut title_hint = queue["title"].as_str().unwrap_or("").to_string();
     if let Some(rows) = queue["rows"].as_array_mut() {
@@ -483,20 +473,7 @@ fn enrich_queue(queue: &mut Value, stage: &Path, provider: &str) {
         ),
         queue["ops"].as_array().unwrap_or(&Vec::new()),
     );
-    match preview.and_then(|doc| {
-        accept_document(&doc)
-            .map(|_| ())
-            .map_err(|issues| issues.join("; "))
-    }) {
-        Ok(()) => {
-            queue["validation_ok"] = json!(true);
-            queue["validation_issues"] = json!([]);
-        }
-        Err(issues) => {
-            queue["validation_ok"] = json!(false);
-            queue["validation_issues"] = json!(issues);
-        }
-    }
+    store_preview(queue, preview);
 }
 
 fn rebuild_ops(queue: &mut Value) {
@@ -514,9 +491,44 @@ fn rebuild_ops(queue: &mut Value) {
     } else {
         String::new()
     };
-    let (ops, kit) = heuristic_ops_from_queue(queue, &title, &setup);
+    let (mut ops, kit) = heuristic_ops_from_queue(queue, &title, &setup);
+    let existing: Vec<Value> = queue["ops"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|op| {
+            op["op"] == "set"
+                && matches!(
+                    op["path"].as_str(),
+                    Some("title" | "setup" | "voice" | "description" | "ruleset")
+                )
+        })
+        .cloned()
+        .collect();
+    if !existing.is_empty() {
+        ops = merge_ops(ops, existing);
+    }
     queue["ops"] = json!(ops);
     queue["kit"] = kit;
+    let ruleset = queue["ruleset"].as_str().unwrap_or("").to_string();
+    let preview = apply_ops(
+        &minimal_document(
+            &ruleset,
+            queue["scenario_id"].as_str().unwrap_or("imported-pack"),
+            queue["title"].as_str().unwrap_or("Imported Pack"),
+        ),
+        queue["ops"].as_array().unwrap_or(&Vec::new()),
+    );
+    store_preview(queue, preview);
+}
+
+fn store_preview(queue: &mut Value, preview: Result<Value, String>) {
+    let issues = match preview {
+        Ok(doc) => accept_document(&doc).err().unwrap_or_default(),
+        Err(err) => vec![err],
+    };
+    queue["validation_ok"] = json!(issues.is_empty());
+    queue["validation_issues"] = json!(issues);
 }
 
 fn heuristic_ops_from_queue(
@@ -524,7 +536,7 @@ fn heuristic_ops_from_queue(
     title_hint: &str,
     setup_hint: &str,
 ) -> (Vec<Value>, Value) {
-    let ruleset = queue["ruleset"].as_str().unwrap_or(DEFAULT_RULESET);
+    let ruleset = queue["ruleset"].as_str().unwrap_or("");
     let title = if title_hint.is_empty() {
         "Imported Pack"
     } else {
@@ -986,7 +998,8 @@ fn upsert_kit(queue: &Value, ruleset: &str, rulesets_dir: &Path) -> Value {
     let Ok(mut profile) = serde_json::from_str::<Value>(&text) else {
         return json!({"ok": false, "error": format!("ruleset {ruleset} is not JSON")});
     };
-    let mut kit = profile.get("kit").cloned().unwrap_or(json!({}));
+    let original_kit = profile.get("kit").cloned().unwrap_or(json!({}));
+    let mut kit = original_kit.clone();
     let draft = queue.get("kit").cloned().unwrap_or(json!({}));
     if let Some(tables) = draft["tables"].as_object() {
         for (kind, table) in tables {
@@ -1015,12 +1028,21 @@ fn upsert_kit(queue: &Value, ruleset: &str, rulesets_dir: &Path) -> Value {
         }
         let kind = row["kind"].as_str().unwrap_or("items");
         let id = row["slug"].as_str().unwrap_or("entry");
+        if kit["tables"][kind].get(id).is_some() {
+            continue;
+        }
         let entry = json!({
             "id": id,
             "name": row["label"].as_str().unwrap_or(id),
             "notes": format!("Imported from {}", row["source"].as_str().unwrap_or("")),
             "summary": format!("Imported from {}", row["source"].as_str().unwrap_or("")),
         });
+        if kit.get("tables").is_none() {
+            kit["tables"] = json!({});
+        }
+        if kit["tables"].get(kind).is_none() {
+            kit["tables"][kind] = json!({});
+        }
         kit["tables"][kind][id] = entry.clone();
         if BUILTIN_KINDS.contains(&kind) {
             kit[kind][id] = entry;
@@ -1030,6 +1052,9 @@ fn upsert_kit(queue: &Value, ruleset: &str, rulesets_dir: &Path) -> Value {
         .as_object()
         .map(|m| m.keys().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
+    if kit == original_kit {
+        return json!({"ok": true, "skipped": true, "kinds": kinds});
+    }
     profile["kit"] = kit;
     if fs::write(
         &path,
@@ -1042,8 +1067,26 @@ fn upsert_kit(queue: &Value, ruleset: &str, rulesets_dir: &Path) -> Value {
     json!({"ok": true, "kinds": kinds})
 }
 
+fn expand_home(path: &str) -> PathBuf {
+    if path == "~" {
+        return home_dir();
+    }
+    if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+        return home_dir().join(rest);
+    }
+    PathBuf::from(path)
+}
+
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 fn list_local_folder(root: &Path) -> Result<Vec<Value>, String> {
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let root = expand_home(&root.to_string_lossy());
+    let root = root.canonicalize().unwrap_or(root);
     if root.is_file() {
         return Ok(vec![json!({
             "id": root.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
@@ -1295,23 +1338,7 @@ fn merge_kit_from_queue(kit: &Value, queue: &Value) -> Value {
 }
 
 fn minimal_document(ruleset: &str, scenario_id: &str, title: &str) -> Value {
-    let party = if ruleset == "dicebound" {
-        json!([{
-            "id": "pc",
-            "name": "Investigator",
-            "kind": "pc",
-            "hp": 12,
-            "sanity": 13,
-            "dice": [
-                {"id": "iron", "faces": [{"Brawn": 1}, {"Brawn": 1}, {"Finesse": 1}, {}]},
-                {"id": "glass", "faces": [{"Finesse": 1}, {"Vision": 1}, {}, {}]},
-                {"id": "bone", "faces": [{"Vision": 1}, {"Insight": 1}, {}, {}]},
-                {"id": "ash", "faces": [{"Insight": 1}, {"Brawn": 1}, {}, {}]},
-            ],
-        }])
-    } else {
-        json!([{"id": "pc", "name": "Adventurer", "kind": "pc"}])
-    };
+    let party = json!([{"id": "pc", "name": "Adventurer", "kind": "pc"}]);
     json!({
         "id": scenario_id,
         "title": if title.is_empty() { scenario_id } else { title },
@@ -1342,10 +1369,18 @@ fn prune_staging(root: &Path) {
             continue;
         }
         let committed = path.join("committed").exists();
-        let stale = path
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
+        let mut newest = path.metadata().and_then(|meta| meta.modified()).ok();
+        if let Ok(files) = fs::read_dir(&path) {
+            for file in files.flatten() {
+                if file.path().extension().and_then(|ext| ext.to_str()) != Some("json") {
+                    continue;
+                }
+                if let Ok(modified) = file.metadata().and_then(|meta| meta.modified()) {
+                    newest = Some(newest.map_or(modified, |current| current.max(modified)));
+                }
+            }
+        }
+        let stale = newest
             .and_then(|modified| now.duration_since(modified).ok())
             .is_some_and(|age| age.as_secs() > 2 * 24 * 3600);
         if committed || stale {
@@ -1445,7 +1480,7 @@ mod tests {
             dir.to_str().unwrap(),
             "pack-smoke",
             "Pack Smoke",
-            "ember-lite",
+            "pack-rules",
         ))
         .unwrap();
         assert_eq!(report["ok"], true, "{report}");
@@ -1459,7 +1494,7 @@ mod tests {
             dir.to_str().unwrap(),
             "pack-smoke",
             "Pack Smoke",
-            "ember-lite",
+            "pack-rules",
         ))
         .unwrap();
         assert_ne!(again["file"], report["file"]);
@@ -1487,7 +1522,7 @@ mod tests {
             &json!({
                 "staging_root": staging,
                 "local_path": pack,
-                "ruleset": "ember-lite",
+                "ruleset": "pack-rules",
                 "provider": "scripted",
             })
             .to_string(),
@@ -1538,7 +1573,7 @@ mod tests {
         fs::write(stage.join("keep.png"), b"\x89PNG\r\n\x1a\n").unwrap();
         let queue = json!({
             "session": session,
-            "ruleset": "ember-lite",
+            "ruleset": "pack-rules",
             "title": "Broken Pack",
             "scenario_id": "broken-pack",
             "ops": [
@@ -1598,7 +1633,7 @@ mod tests {
         fs::write(scenarios.join("broken-pack.locations"), b"not a shelf").unwrap();
         let queue = json!({
             "session": session,
-            "ruleset": "ember-lite",
+            "ruleset": "pack-rules",
             "title": "Broken Pack",
             "scenario_id": "broken-pack",
             "ops": [
@@ -1634,5 +1669,192 @@ mod tests {
         assert!(!scenarios.join("broken-pack.art").exists());
         assert!(!scenarios.join("broken-pack.locations").is_dir());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rebuild_keeps_the_harvested_setup() {
+        let root = scratch("rebuild-setup");
+        let staging = root.join("pack-import");
+        let session = "rebuild1";
+        fs::create_dir_all(staging.join(session)).unwrap();
+        let saved: Value = serde_json::from_str(&save_queue(
+            &json!({
+                "staging_root": staging,
+                "session": session,
+                "rebuild_ops": true,
+                "queue": {
+                    "session": session,
+                    "ruleset": "pack-rules",
+                    "title": "Lantern Ferry",
+                    "scenario_id": "lantern-ferry",
+                    "ops": [
+                        {"op": "set", "path": "setup", "value": "A cold wind over the ferry."},
+                        {"op": "set", "path": "title", "value": "Lantern Ferry"}
+                    ],
+                    "rows": [{"id": "pdf-1", "action": "pdf", "selected": true, "payload": {"chars": 12}}]
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(saved["ok"], true, "{saved}");
+        let setup = saved["queue"]["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|op| op["op"] == "set" && op["path"] == "setup")
+            .unwrap();
+        assert_eq!(setup["value"], "A cold wind over the ferry.");
+        assert!(saved["queue"]["validation_issues"].is_array());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn commit_keeps_harvested_kit_stats_and_skips_an_empty_rewrite() {
+        let root = scratch("kit-keep");
+        let scenarios = root.join("scenarios");
+        let rulesets = root.join("rulesets");
+        fs::create_dir_all(&scenarios).unwrap();
+        fs::create_dir_all(&rulesets).unwrap();
+        let ruleset_path = rulesets.join("pack-rules.json");
+        fs::write(
+            &ruleset_path,
+            r#"{"id":"pack-rules","kit":{"tables":{"enemies":{}}}}"#,
+        )
+        .unwrap();
+        let before = fs::read_to_string(&ruleset_path).unwrap();
+        let staging = root.join("pack-import");
+        let session = "kitkeep";
+        let stage = staging.join(session);
+        fs::create_dir_all(&stage).unwrap();
+        let queue = json!({
+            "session": session,
+            "ruleset": "pack-rules",
+            "title": "Keep Stats",
+            "scenario_id": "keep-stats",
+            "ops": [
+                {"op": "set", "path": "starting_location", "value": "start"},
+                {"op": "upsert", "collection": "locations", "id": "start", "value": {
+                    "id": "start", "name": "Start", "exits": [], "features": []
+                }}
+            ],
+            "kit": {"tables": {"enemies": {"goblin": {"id": "goblin", "name": "Goblin", "hp": 7, "ac": 15}}}},
+            "rows": [{
+                "id": "kit-goblin",
+                "source": "bestiary",
+                "action": "kit",
+                "kind": "enemies",
+                "slug": "goblin",
+                "label": "Goblin",
+                "selected": true
+            }]
+        });
+        let committed: Value = serde_json::from_str(&commit_pack(
+            &json!({
+                "staging_root": staging,
+                "scenarios_dir": scenarios,
+                "rulesets_dir": rulesets,
+                "session": session,
+                "queue": queue,
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(committed["ok"], true, "{committed}");
+        let written: Value =
+            serde_json::from_str(&fs::read_to_string(&ruleset_path).unwrap()).unwrap();
+        assert_eq!(written["kit"]["tables"]["enemies"]["goblin"]["hp"], 7);
+        assert_eq!(written["kit"]["tables"]["enemies"]["goblin"]["ac"], 15);
+
+        let empty_session = "kitnone";
+        fs::create_dir_all(staging.join(empty_session)).unwrap();
+        fs::write(&ruleset_path, &before).unwrap();
+        let map_only: Value = serde_json::from_str(&commit_pack(
+            &json!({
+                "staging_root": staging,
+                "scenarios_dir": scenarios,
+                "rulesets_dir": rulesets,
+                "session": empty_session,
+                "queue": {
+                    "session": empty_session,
+                    "ruleset": "pack-rules",
+                    "title": "Map Only",
+                    "scenario_id": "map-only",
+                    "ops": [
+                        {"op": "set", "path": "starting_location", "value": "start"},
+                        {"op": "upsert", "collection": "locations", "id": "start", "value": {
+                            "id": "start", "name": "Start", "exits": [], "features": []
+                        }}
+                    ],
+                    "kit": {"tables": {}},
+                    "rows": []
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(map_only["ok"], true, "{map_only}");
+        assert_eq!(fs::read_to_string(&ruleset_path).unwrap(), before);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prune_keeps_a_session_whose_queue_was_saved_recently() {
+        let root = scratch("prune-queue");
+        let staging = root.join("pack-import");
+        let session = staging.join("live-session");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("queue.json"), "{}").unwrap();
+        let old = SystemTime::now() - std::time::Duration::from_secs(3 * 24 * 3600);
+        filetime_set(&session, old);
+        prune_staging(&staging);
+        assert!(session.join("queue.json").is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_expands_a_home_relative_pack_path() {
+        let home = home_dir();
+        let pack = home.join(format!("enedi-pack-home-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&pack);
+        fs::create_dir_all(&pack).unwrap();
+        fs::write(pack.join("brief.txt"), "Lantern Ferry").unwrap();
+        let root = scratch("home-scan");
+        let staging = root.join("pack-import");
+        fs::create_dir_all(&staging).unwrap();
+        let scanned: Value = serde_json::from_str(&scan_pack(
+            &json!({
+                "staging_root": staging,
+                "local_path": format!("~/{}", pack.file_name().unwrap().to_string_lossy()),
+                "ruleset": "pack-rules",
+                "provider": "scripted",
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(scanned["ok"], true, "{scanned}");
+        assert!(scanned["queue"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["source"] == "brief.txt"));
+        let _ = fs::remove_dir_all(&pack);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn failed_preview_keeps_validation_issues_as_a_list() {
+        let mut queue = json!({});
+        store_preview(&mut queue, Err("starting_location is missing".into()));
+        assert_eq!(queue["validation_ok"], false);
+        assert_eq!(
+            queue["validation_issues"],
+            json!(["starting_location is missing"])
+        );
+    }
+
+    fn filetime_set(path: &Path, when: SystemTime) {
+        let file = fs::File::open(path).unwrap();
+        file.set_modified(when).unwrap();
     }
 }

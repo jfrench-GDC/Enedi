@@ -972,11 +972,12 @@ fn parse_magic_items(text: &str) -> Map<String, Value> {
 fn harvest_location_features(block: &str) -> Vec<Value> {
     let mut features = Vec::new();
     let mut seen = BTreeSet::new();
-    let lower = block.to_lowercase();
     let mut search_from = 0;
-    while let Some(rel) = lower[search_from..].find("dc ") {
-        let at = search_from + rel;
-        let rest = &block[at + 3..];
+    while let Some(at) = find_ascii_ci(block, "dc ", search_from) {
+        let rest = match block.get(at + 3..) {
+            Some(rest) => rest,
+            None => break,
+        };
         let dc: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
         if dc.is_empty() {
             search_from = at + 3;
@@ -1008,8 +1009,8 @@ fn harvest_location_features(block: &str) -> Vec<Value> {
             if skill.is_empty() { &ability } else { &skill }
         ));
         if seen.insert(fid.clone()) {
-            let start = at.saturating_sub(80);
-            let end = (at + 120).min(block.len());
+            let start = floor_char_boundary(block, at.saturating_sub(80));
+            let end = ceil_char_boundary(block, (at + 120).min(block.len()));
             features.push(json!({
                 "id": fid,
                 "name": label.chars().take(80).collect::<String>(),
@@ -1058,9 +1059,8 @@ fn harvest_treasure_and_objectives(text: &str) -> (Map<String, Value>, Vec<Value
     let mut items = Map::new();
     let mut objectives = Vec::new();
     let mut facts = Vec::new();
-    let lower = text.to_lowercase();
-    if let Some(at) = lower.find("treasure awards") {
-        let rest = &text[at + "treasure awards".len()..];
+    if let Some(at) = find_ascii_ci(text, "treasure awards", 0) {
+        let rest = text.get(at + "treasure awards".len()..).unwrap_or("");
         for line in rest.lines() {
             let s = line.trim();
             if s.is_empty() || s.to_lowercase().starts_with("item name") {
@@ -1187,32 +1187,28 @@ fn clean_pdf_lines(text: &str) -> Vec<String> {
 }
 
 fn appendix_slice(text: &str) -> String {
-    let low = text.to_lowercase();
-    if let Some(at) = low.find("monster/npc statistics") {
-        return text[at + "monster/npc statistics".len()..].to_string();
+    if let Some(at) = find_ascii_ci(text, "monster/npc statistics", 0) {
+        return text
+            .get(at + "monster/npc statistics".len()..)
+            .unwrap_or("")
+            .to_string();
     }
     text.to_string()
 }
 
 fn body_text_before_appendix(text: &str) -> String {
-    let low = text.to_lowercase();
-    if let Some(at) = low.find("appendix") {
-        return text[..at].to_string();
+    if let Some(at) = find_ascii_ci(text, "appendix", 0) {
+        return text.get(..at).unwrap_or(text).to_string();
     }
-    if let Some(at) = low.find("player handout") {
-        return text[..at].to_string();
+    if let Some(at) = find_ascii_ci(text, "player handout", 0) {
+        return text.get(..at).unwrap_or(text).to_string();
     }
     text.to_string()
 }
 
 fn parse_part(line: &str) -> Option<(String, String)> {
-    let low = line.to_lowercase();
-    let rest = if let Some(rest) = low.strip_prefix("part ") {
-        &line[line.len() - rest.len()..]
-    } else {
-        let rest = low.strip_prefix("episode ")?;
-        &line[line.len() - rest.len()..]
-    };
+    let rest = strip_prefix_ignore_ascii_case(line, "part ")
+        .or_else(|| strip_prefix_ignore_ascii_case(line, "episode "))?;
     let (num, title) = rest.split_once(':')?;
     let key = num.trim();
     if key.is_empty() || !key.chars().all(|ch| ch.is_ascii_digit()) {
@@ -1246,9 +1242,7 @@ fn parse_area(line: &str) -> Option<(String, String)> {
 }
 
 fn parse_encounter(line: &str) -> Option<(String, String)> {
-    let low = line.to_lowercase();
-    let rest = low.strip_prefix("encounter ")?;
-    let original = &line[line.len() - rest.len()..];
+    let original = strip_prefix_ignore_ascii_case(line, "encounter ")?;
     let (num, title) = original.split_once('.')?;
     let key = num.trim();
     if key.is_empty() || !key.chars().all(|ch| ch.is_ascii_digit()) {
@@ -1459,6 +1453,43 @@ fn contains_any(hay: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| hay.contains(needle))
 }
 
+fn find_ascii_ci(hay: &str, needle: &str, from: usize) -> Option<usize> {
+    let from = ceil_char_boundary(hay, from.min(hay.len()));
+    hay.get(from..)?
+        .to_ascii_lowercase()
+        .find(&needle.to_ascii_lowercase())
+        .map(|rel| from + rel)
+}
+
+fn strip_prefix_ignore_ascii_case<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = line.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        line.get(prefix.len()..)
+    } else {
+        None
+    }
+}
+
+fn floor_char_boundary(text: &str, mut index: usize) -> usize {
+    if index >= text.len() {
+        return text.len();
+    }
+    while index > 0 && !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+fn ceil_char_boundary(text: &str, mut index: usize) -> usize {
+    if index >= text.len() {
+        return text.len();
+    }
+    while index < text.len() && !text.is_char_boundary(index) {
+        index += 1;
+    }
+    index
+}
+
 fn unique_values(values: Vec<Value>) -> Vec<Value> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
@@ -1469,4 +1500,27 @@ fn unique_values(values: Vec<Value>) -> Vec<Value> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn harvest_keeps_utf8_around_a_dc_check() {
+        let block = "The café door needs a DC 15 Strength (Athletics) check — quietly.";
+        let features = harvest_location_features(block);
+        assert!(!features.is_empty(), "{features:?}");
+        assert!(features[0]["text"].as_str().unwrap().contains("DC 15"));
+    }
+
+    #[test]
+    fn appendix_split_uses_the_original_bytes() {
+        let text = "İstanbul road.\nAppendix\nMonster/NPC Statistics\nGoblin";
+        let body = body_text_before_appendix(text);
+        assert!(body.contains("İstanbul"), "{body}");
+        assert!(!body.to_ascii_lowercase().contains("appendix"), "{body}");
+        let appendix = appendix_slice(text);
+        assert!(appendix.contains("Goblin"), "{appendix}");
+    }
 }

@@ -364,14 +364,35 @@ fn stage_drive_pack(body: &mut serde_json::Value) -> Result<(), String> {
     let files = list_drive_folder(&folder_id, token.trim())?;
     for file in files {
         let rel = file["path"].as_str().unwrap_or("file");
-        let path = dest.join(rel);
+        let Ok(path) = contained_pack_path(&dest, rel) else {
+            continue;
+        };
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
-        download_drive_file(file["id"].as_str().unwrap_or(""), &path, token.trim())?;
+        if download_drive_file(file["id"].as_str().unwrap_or(""), &path, token.trim()).is_err() {
+            continue;
+        }
     }
     body["local_path"] = serde_json::json!(dest);
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn contained_pack_path(root: &std::path::Path, rel: &str) -> Result<std::path::PathBuf, String> {
+    let rel = rel.replace('\\', "/");
+    if rel.starts_with('/')
+        || rel
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err(format!("The pack has an unsafe path ({rel})."));
+    }
+    let path = root.join(&rel);
+    if !path.starts_with(root) {
+        return Err(format!("The pack has an unsafe path ({rel})."));
+    }
+    Ok(path)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -402,6 +423,14 @@ fn walk_drive_folder(
         let body = drive_json(&url, token)?;
         for row in body["files"].as_array().into_iter().flatten() {
             let name = row["name"].as_str().unwrap_or("file");
+            if name.is_empty()
+                || name == "."
+                || name == ".."
+                || name.contains('/')
+                || name.contains('\\')
+            {
+                continue;
+            }
             let mime = row["mimeType"].as_str().unwrap_or("");
             let rel = if prefix.is_empty() {
                 name.to_string()
@@ -1717,4 +1746,14 @@ fn slipway_barrel_carries_its_unblocked_text() {
         "{}",
         barrel.text_unblocked
     );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn drive_pack_paths_stay_inside_the_staging_folder() {
+    let root = std::path::Path::new("/tmp/enedi-drive-stage");
+    assert!(contained_pack_path(root, "Maps/keep.png").is_ok());
+    assert!(contained_pack_path(root, "../escape.png").is_err());
+    assert!(contained_pack_path(root, "Maps/../../escape.png").is_err());
+    assert!(contained_pack_path(root, "/tmp/escape.png").is_err());
 }
