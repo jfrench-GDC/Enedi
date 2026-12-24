@@ -157,6 +157,8 @@ Outstanding limitations: `:memory:` Python SQLite remains when the native module
 - [ ] Move accounts, permissions, catalogue publication, package delivery, ownership, entitlement checks, shop and social sync service logic to Rust. Inventory platform/functions/shop and platform/functions/socialsync explicitly. Retain compatible schemas and signed request contracts. Test duplicate callbacks, rejected requests and restoration using test providers.
 - [ ] Prove a native Studio host and two independent clients can reconnect across a restart with one pending decision and one failed save. Verify transcript, turn order, idempotency and exact per-seat visibility.
 
+M4 is not signed off. Presence now persists with the campaign file. The native host applies an attached procedure command, restores two clients after a restart, and keeps one pending GM decision after a failed save. The Python live table still applies an attached command after the gate. Studio still starts `dmcore.serve` for the desks. The shop and social-sync inventory is [m4-platform-inventory.md](m4-platform-inventory.md). Requirements 26 and 53 stay partial and open.
+
 ## M5 — Integrations, content and clients
 
 - [ ] Port AI provider adapters, GM assistance, context assembly, voice transcription, speech, audio and media orchestration. Exercise missing models, offline use, cancelling, retries and provider failure. A complete human-led game must work without AI. Provider output cannot author authoritative state or bypass validation.

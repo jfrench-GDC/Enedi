@@ -1,0 +1,46 @@
+//! Native table host process. Studio can start this instead of the Python server
+//! when the campaign is a saved procedure table.
+
+use std::env;
+use std::sync::Arc;
+
+use enedi_core::native_host::{serve, serve_forever, NativeHost};
+use serde_json::json;
+
+fn main() {
+    let mut path = String::from("enedi-host.sqlite");
+    let mut campaign_id = String::from("table");
+    let mut bind = String::from("127.0.0.1:0");
+    let mut args = env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--db" => path = args.next().unwrap_or(path),
+            "--campaign" => campaign_id = args.next().unwrap_or(campaign_id),
+            "--bind" => bind = args.next().unwrap_or(bind),
+            other => {
+                eprintln!("unknown argument {other}");
+                std::process::exit(2);
+            }
+        }
+    }
+    let host = NativeHost::open(
+        &path,
+        &campaign_id,
+        json!({
+            "document": {"procedures": []},
+            "id": campaign_id,
+        }),
+    )
+    .unwrap_or_else(|err| {
+        eprintln!("{err}");
+        std::process::exit(1);
+    });
+    let host = Arc::new(host);
+    let listener = serve(Arc::clone(&host), &bind).unwrap_or_else(|err| {
+        eprintln!("{err}");
+        std::process::exit(1);
+    });
+    let addr = listener.local_addr().expect("bound address");
+    println!("enedi-host {addr}");
+    serve_forever(host, listener);
+}
