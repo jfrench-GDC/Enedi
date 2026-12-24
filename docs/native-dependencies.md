@@ -32,7 +32,7 @@ Those generated rolls set `instrument: family` (`procedure_sets._proc`). A seat 
 
 ## Host libraries play still calls
 
-These are separate from the family kernels. Pack import (`pypdf`, PyMuPDF `fitz` in `pack_import.py`) is authoring. Scenario YAML uses `yaml.safe_load` in `scenario.py`.
+These are separate from the family kernels. Native Studio pack scan, commit, and blank create run in `pack_launch` and extract PDF text with `pdf-extract`. The pack CLI and the wasm Studio host still call `pack_import.py` (`pypdf`, PyMuPDF `fitz`). Scenario YAML uses `yaml.safe_load` in `scenario.py`.
 
 | Library | Play call | What it decides |
 |---|---|---|

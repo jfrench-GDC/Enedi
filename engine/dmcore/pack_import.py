@@ -3187,22 +3187,24 @@ def create_scenario_file(
     scenarios_dir: Path | None = None,
 ) -> Path:
     """Write a minimal valid scenario YAML and return its path."""
+    from .content_import import _core
+
     scenarios_dir = scenarios_dir or paths.scenarios_dir()
     scenarios_dir.mkdir(parents=True, exist_ok=True)
-    sid = kits.slug(scenario_id) or "imported-pack"
-    path = scenarios_dir / f"{sid}.yaml"
-    if path.exists():
-        n = 2
-        while True:
-            candidate = scenarios_dir / f"{sid}-{n}.yaml"
-            if not candidate.exists():
-                path = candidate
-                sid = f"{sid}-{n}"
-                break
-            n += 1
-    doc = _minimal_document(ruleset, sid, title or sid)
-    path.write_text(_dump_yaml(doc), encoding="utf-8")
-    _require_rust_scenario(path)
+    report = json.loads(
+        _core("create_scenario_file")(
+            str(scenarios_dir),
+            scenario_id,
+            title or scenario_id,
+            ruleset,
+        )
+    )
+    if not report.get("ok"):
+        issues = report.get("issues") or ["the Rust writer refused this scenario"]
+        raise ValueError("; ".join(str(item) for item in issues))
+    path = Path(str(report.get("path") or ""))
+    if not path.is_file():
+        raise ValueError("the Rust writer returned no scenario file")
     return path
 
 

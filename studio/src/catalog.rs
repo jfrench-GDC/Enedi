@@ -5,7 +5,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 #[cfg(not(target_arch = "wasm32"))]
-use std::io::Write;
+use std::io::{Read, Write};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::process::Command;
@@ -224,7 +224,7 @@ fn studio_catalog_with<T: serde::de::DeserializeOwned, P: serde::Serialize>(
     run_author(&mut command, payload.as_deref())
 }
 
-/// Create a minimal scenario YAML via pack_import and return the reloaded shelf entry.
+/// Create a minimal scenario YAML through the Rust writer and return the reloaded shelf entry.
 pub fn create_scenario(id: &str, title: &str, ruleset: &str) -> Result<Scenario, String> {
     let payload = serde_json::json!({
         "scenario_id": id,
@@ -246,25 +246,16 @@ pub fn create_scenario(id: &str, title: &str, ruleset: &str) -> Result<Scenario,
 
 #[cfg(not(target_arch = "wasm32"))]
 fn create_scenario_file(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let mut command = crate::hold::python_command();
-    command.args([
-        "-c",
-        r#"
-import json, sys
-from pathlib import Path
-from dmcore import pack_import
-body = json.load(sys.stdin)
-path = pack_import.create_scenario_file(
-    scenario_id=str(body.get("scenario_id") or "imported-pack"),
-    title=str(body.get("title") or "Imported Pack"),
-    ruleset=str(body.get("ruleset") or "ember-lite"),
-    scenarios_dir=Path(sys.argv[1]),
-)
-print(json.dumps({"ok": True, "path": str(path), "file": path.name, "id": path.stem}))
-"#,
-    ]);
-    command.arg(crate::hold::scenarios_dir());
-    run_author(&mut command, Some(payload.to_string().as_bytes()))
+    let report = pack_launch_json(enedi_core::pack_launch::create_scenario(
+        &crate::hold::scenarios_dir().to_string_lossy(),
+        payload["scenario_id"].as_str().unwrap_or("imported-pack"),
+        payload["title"].as_str().unwrap_or("Imported Pack"),
+        payload["ruleset"].as_str().unwrap_or("ember-lite"),
+    ))?;
+    if report.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        return Err(pack_issues(&report, "Could not create the scenario."));
+    }
+    Ok(report)
 }
 
 pub fn pack_scan(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -292,9 +283,195 @@ fn pack_import_cmd(flag: &str, payload: &serde_json::Value) -> Result<serde_json
 
 #[cfg(not(target_arch = "wasm32"))]
 fn pack_import_cmd(flag: &str, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let mut command = crate::hold::python_command();
-    command.args(["-m", "dmcore.pack_import", flag]);
-    run_author(&mut command, Some(payload.to_string().as_bytes()))
+    let mut body = payload.clone();
+    body["staging_root"] = serde_json::json!(pack_staging_root());
+    body["scenarios_dir"] = serde_json::json!(crate::hold::scenarios_dir());
+    body["rulesets_dir"] = serde_json::json!(crate::hold::rulesets_dir());
+    if flag == "--scan" {
+        stage_drive_pack(&mut body)?;
+        let report = pack_launch_json(enedi_core::pack_launch::scan_pack(&body.to_string()))?;
+        if report.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+            return Err(pack_issues(&report, "Pack scan failed."));
+        }
+        return Ok(report);
+    }
+    if flag == "--save-queue" {
+        let report = pack_launch_json(enedi_core::pack_launch::save_queue(&body.to_string()))?;
+        if report.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+            return Err(pack_issues(&report, "Could not save the pack queue."));
+        }
+        return Ok(report);
+    }
+    pack_launch_json(enedi_core::pack_launch::commit_pack(&body.to_string()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pack_staging_root() -> PathBuf {
+    let root = crate::hold::data_root().join("pack-import");
+    let _ = fs::create_dir_all(&root);
+    root
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pack_launch_json(raw: String) -> Result<serde_json::Value, String> {
+    serde_json::from_str(&raw).map_err(|err| err.to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pack_issues(report: &serde_json::Value, fallback: &str) -> String {
+    report
+        .get("issues")
+        .and_then(|v| v.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn stage_drive_pack(body: &mut serde_json::Value) -> Result<(), String> {
+    let local = body["local_path"].as_str().unwrap_or("").trim();
+    if !local.is_empty() {
+        return Ok(());
+    }
+    let folder = body["folder"].as_str().unwrap_or("").trim().to_string();
+    if folder.is_empty() {
+        return Err("Paste a folder or PDF path first.".into());
+    }
+    let folder_id = crate::pack_import::parse_folder_id(&folder)?;
+    let mut token = body["token"].as_str().unwrap_or("").trim().to_string();
+    if token.is_empty() {
+        token = std::env::var("GOOGLE_DRIVE_TOKEN").unwrap_or_default();
+    }
+    if token.trim().is_empty() {
+        return Err(
+            "Connect Google Drive in Account (paste an OAuth access token), or set GOOGLE_DRIVE_TOKEN."
+                .into(),
+        );
+    }
+    let dest = pack_staging_root().join(format!(
+        "drive-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    fs::create_dir_all(&dest).map_err(|err| err.to_string())?;
+    let files = list_drive_folder(&folder_id, token.trim())?;
+    for file in files {
+        let rel = file["path"].as_str().unwrap_or("file");
+        let path = dest.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        download_drive_file(file["id"].as_str().unwrap_or(""), &path, token.trim())?;
+    }
+    body["local_path"] = serde_json::json!(dest);
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn list_drive_folder(folder_id: &str, token: &str) -> Result<Vec<serde_json::Value>, String> {
+    let mut out = Vec::new();
+    walk_drive_folder(folder_id, "", token, &mut out)?;
+    Ok(out)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn walk_drive_folder(
+    parent: &str,
+    prefix: &str,
+    token: &str,
+    out: &mut Vec<serde_json::Value>,
+) -> Result<(), String> {
+    let mut page = String::new();
+    loop {
+        let query = format!("'{parent}' in parents and trashed=false");
+        let mut url = format!(
+            "https://www.googleapis.com/drive/v3/files?q={}&fields=nextPageToken,files(id,name,mimeType,size)&pageSize=100&supportsAllDrives=true&includeItemsFromAllDrives=true",
+            quote_query(&query)
+        );
+        if !page.is_empty() {
+            url.push_str("&pageToken=");
+            url.push_str(&quote_query(&page));
+        }
+        let body = drive_json(&url, token)?;
+        for row in body["files"].as_array().into_iter().flatten() {
+            let name = row["name"].as_str().unwrap_or("file");
+            let mime = row["mimeType"].as_str().unwrap_or("");
+            let rel = if prefix.is_empty() {
+                name.to_string()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            if mime == "application/vnd.google-apps.folder" {
+                walk_drive_folder(row["id"].as_str().unwrap_or(""), &rel, token, out)?;
+            } else {
+                out.push(serde_json::json!({
+                    "id": row["id"],
+                    "name": name,
+                    "path": rel.replace('\\', "/"),
+                    "mime": mime,
+                    "size": row["size"].as_i64().unwrap_or(0),
+                }));
+            }
+        }
+        page = body["nextPageToken"].as_str().unwrap_or("").to_string();
+        if page.is_empty() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn download_drive_file(file_id: &str, dest: &std::path::Path, token: &str) -> Result<(), String> {
+    if file_id.is_empty() {
+        return Err("Drive file id missing.".into());
+    }
+    let url = format!(
+        "https://www.googleapis.com/drive/v3/files/{file_id}?alt=media&supportsAllDrives=true"
+    );
+    let response = ureq::get(&url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|err| format!("Drive download failed: {err}"))?;
+    let mut reader = response.into_reader();
+    let mut file = fs::File::create(dest).map_err(|err| err.to_string())?;
+    std::io::copy(&mut reader, &mut file).map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn drive_json(url: &str, token: &str) -> Result<serde_json::Value, String> {
+    let response = ureq::get(url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|err| format!("Drive request failed: {err}"))?;
+    let mut body = String::new();
+    response
+        .into_reader()
+        .read_to_string(&mut body)
+        .map_err(|err| format!("Drive listing could not be read: {err}"))?;
+    serde_json::from_str(&body).map_err(|err| format!("Drive listing was not JSON: {err}"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn quote_query(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 pub fn apply_board(
