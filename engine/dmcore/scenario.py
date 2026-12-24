@@ -12,9 +12,7 @@ NPCs, items, or locations.
 """
 from __future__ import annotations
 
-import json
 from copy import deepcopy
-import os
 import re
 from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
@@ -25,12 +23,6 @@ from .verbs import CLOCK_VERBS as PUBLISHED_CLOCK_VERBS
 
 if TYPE_CHECKING:
     from .state import Campaign
-
-try:
-    import yaml  # type: ignore
-    _HAVE_YAML = True
-except Exception:  # pragma: no cover - depends on environment
-    _HAVE_YAML = False
 
 # Rulesets the engine understands. Extend as new systems are added; each needs
 # its own rules implementation + content + a rights assessment (see decision D-006).
@@ -1324,42 +1316,19 @@ class Scenario:
         )
 
 
-def _merge_journal_file(data: dict, path: str) -> None:
-    """Pull a sibling journal YAML into ``data['journal']`` when authored."""
-    rel = str(data.get("journal_file") or "").strip()
-    if not rel:
-        return
-    base = os.path.dirname(os.path.abspath(path))
-    jpath = rel if os.path.isabs(rel) else os.path.join(base, rel)
-    if not os.path.isfile(jpath):
-        raise ValueError(f"journal_file {rel!r} not found next to {path!r}")
-    with open(jpath, "r", encoding="utf-8") as fh:
-        blob = fh.read()
-    if jpath.endswith(".json") or not _HAVE_YAML:
-        extra = json.loads(blob)
-    else:
-        extra = yaml.safe_load(blob)
-    if isinstance(extra, dict):
-        entries = extra.get("journal") or []
-    elif isinstance(extra, list):
-        entries = extra
-    else:
-        entries = []
-    if not isinstance(entries, list):
-        entries = []
-    existing = data.get("journal") if isinstance(data.get("journal"), list) else []
-    data["journal"] = list(existing) + list(entries)
-
-
 def load_scenario(path: str) -> Scenario:
-    """Load a scenario from a YAML or JSON file."""
-    with open(path, "r", encoding="utf-8") as fh:
-        text = fh.read()
-    if path.endswith(".json") or not _HAVE_YAML:
-        data = json.loads(text)
-    else:
-        data = yaml.safe_load(text)
+    """Load a scenario from a YAML or JSON file through the Rust reader."""
+    from .content_import import import_path
+
+    report = import_path(path)
+    if not report.get("ok"):
+        diagnostics = report.get("diagnostics") or []
+        detail = "; ".join(
+            f"{row.get('path') or '/'}: {row.get('message') or row.get('code') or 'refused'}"
+            for row in diagnostics
+        ) or "the Rust reader refused this file"
+        raise ValueError(f"Scenario file {path!r} was not imported. {detail}")
+    data = report.get("document")
     if not isinstance(data, dict):
         raise ValueError(f"Scenario file {path!r} did not parse to a mapping")
-    _merge_journal_file(data, path)
     return Scenario.from_dict(data)

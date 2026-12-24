@@ -399,7 +399,24 @@ pub fn read_scenario(path: &std::path::Path) -> Option<Scenario> {
 }
 
 fn parse_scenario(path: &std::path::Path, text: &str) -> Option<Scenario> {
-    let value: Value = serde_yaml::from_str(text).ok()?;
+    let report_text = {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path_text = path.to_str()?;
+            enedi_core::content::import_scenario_file(path_text)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = path;
+            enedi_core::content::import_scenario(text)
+        }
+    };
+    let report: serde_json::Value = serde_json::from_str(&report_text).ok()?;
+    if report.get("ok") != Some(&serde_json::Value::Bool(true)) {
+        return None;
+    }
+    let document = report.get("document")?;
+    let value: Value = serde_yaml::to_value(document).ok()?;
     let map = value.as_mapping()?;
     let id = field(map, "id");
     let starting = field(map, "starting_location");

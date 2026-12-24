@@ -814,11 +814,12 @@ def test_dialogue_lines_round_trip_without_authoring_a_missing_line():
     assert lines["ask"] == "Orders forbid passage past the bridge."
     assert lines["stay"] == "You tell him to go."
     assert "plea_fail" not in lines
-    assert "knife_dc" not in lines
+    assert lines["knife_dc"] == 12
     assert "knife_force" not in lines
-    assert len(lines) == 2
+    assert len(lines) == 3
     assert "hp" not in document["npcs"][0]
-    assert "party" not in document
+    assert document["party"][0]["id"] == "pc"
+    assert "hp" not in document["party"][0]
 
     only_blank = corridor()
     only_blank["npcs"] = [
@@ -978,7 +979,8 @@ def test_scenario_encounters_round_trip_without_filling_hit_points():
     imported = scenario_report(json.dumps(with_guard(corridor())))
     assert imported["ok"] is True, imported
     document = imported["document"]
-    assert "party" not in document
+    assert document["party"][0]["id"] == "pc"
+    assert document["party"][0]["hp"] == 12
     encounter = document["encounters"][0]
     assert encounter["id"] == "bridge-guard"
     assert encounter["name"] == "The Bridge Guard"
@@ -1028,11 +1030,17 @@ def test_an_encounter_without_a_name_or_an_unknown_place_is_not_imported():
     attacks["encounters"][0]["enemies"][0]["attacks"] = [
         {"id": "strike", "name": "Strike"}
     ]
-    refused_attacks = scenario_report(json.dumps(attacks))
-    assert refused_attacks["ok"] is False
-    assert "document" not in refused_attacks
-    assert refused_attacks["diagnostics"][0]["code"] == "UNSUPPORTED_FIELD"
-    assert refused_attacks["diagnostics"][0]["path"] == "/encounters/0/enemies/0/attacks"
+    kept_attacks = scenario_report(json.dumps(attacks))
+    assert kept_attacks["ok"] is True, kept_attacks
+    assert kept_attacks["document"]["encounters"][0]["enemies"][0]["attacks"][0]["id"] == "strike"
+
+    loot = with_guard(corridor())
+    loot["encounters"][0]["enemies"][0]["loot"] = "a ring"
+    refused_loot = scenario_report(json.dumps(loot))
+    assert refused_loot["ok"] is False
+    assert "document" not in refused_loot
+    assert refused_loot["diagnostics"][0]["code"] == "UNSUPPORTED_FIELD"
+    assert refused_loot["diagnostics"][0]["path"] == "/encounters/0/enemies/0/loot"
 
 
 def with_journal(source):
@@ -1068,7 +1076,7 @@ def test_journal_entries_round_trip_without_authoring_a_missing_line():
     imported = scenario_report(json.dumps(with_journal(with_guard(corridor()))))
     assert imported["ok"] is True, imported
     document = imported["document"]
-    assert "party" not in document
+    assert document["party"][0]["id"] == "pc"
     assert len(document["journal"]) == 3
     assert document["journal"][0]["id"] == "cold-night"
     assert document["journal"][0]["title"] == "The Cold Night"
@@ -1107,11 +1115,18 @@ def test_a_journal_entry_without_an_id_or_an_unknown_feature_is_not_imported():
     assert refused_feature["diagnostics"][0]["path"] == "/journal/1/unlock/feature"
 
     sibling = corridor()
-    sibling["journal_file"] = "minster_journal.yaml"
-    refused_file = scenario_report(json.dumps(sibling))
+    sibling["journal_file"] = "hearth_journal.yaml"
+    kept_file = scenario_report(json.dumps(sibling))
+    assert kept_file["ok"] is True, kept_file
+    assert kept_file["document"]["journal_file"] == "hearth_journal.yaml"
+    assert "journal" not in kept_file["document"]
+
+    escaped = corridor()
+    escaped["journal_file"] = "../secret.yaml"
+    refused_file = scenario_report(json.dumps(escaped))
     assert refused_file["ok"] is False
     assert "document" not in refused_file
-    assert refused_file["diagnostics"][0]["code"] == "UNSUPPORTED_FIELD"
+    assert refused_file["diagnostics"][0]["code"] == "UNSUPPORTED_ASSET"
     assert refused_file["diagnostics"][0]["path"] == "/journal_file"
 
 
@@ -1139,17 +1154,46 @@ def test_the_host_refuses_an_unknown_saved_format_and_imports_nothing(tmp_path):
     assert report["diagnostics"][0]["code"] == "UNKNOWN_FORMAT"
 
 
-def test_the_python_loader_still_opens_a_catalog_file_the_rust_reader_refuses():
+def test_the_supported_loader_opens_every_catalog_scenario_through_rust():
+    from dmcore.content_import import import_path
+    from dmcore.scenario import load_scenario
+
+    folder = os.path.join(os.path.dirname(__file__), "..", "scenarios")
+    opened = []
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".yaml") or name.endswith("_journal.yaml"):
+            continue
+        path = os.path.join(folder, name)
+        report = import_path(path)
+        assert report["ok"] is True, (name, report)
+        loaded = load_scenario(path)
+        assert loaded.id == report["document"]["id"]
+        opened.append(name)
+    assert "nightmare_dicebound.yaml" in opened
+    assert "signal_accord.yaml" in opened
+    assert "army-of-the-damned.yaml" in opened
+
+
+def test_the_supported_loader_opens_the_catalog_scenario_through_rust():
     from dmcore.content_import import import_path
     from dmcore.scenario import load_scenario
 
     path = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml")
+    report = import_path(path)
+    assert report["ok"] is True, report
+    document = report["document"]
+    assert document["id"] == "minster-requiem"
+    assert document["art"] == "nightmare_dicebound.yaml|cover.png"
+    assert document["journal_file"] == "minster_journal.yaml"
+    assert document["party"][0]["id"] == "pc"
+    assert document["party"][0]["hp"] == 15
+    assert document["npcs"][0]["lines"]["knife_dc"] == 12
+    assert len(document["journal"]) > 1
     loaded = load_scenario(path)
     assert loaded.id == "minster-requiem"
-    report = import_path(path)
-    assert report["ok"] is False
-    assert "document" not in report
-    assert report["diagnostics"]
+    assert loaded.raw["art"] == document["art"]
+    assert loaded.party[0]["hp"] == 15
+    assert any(entry.get("id") == document["journal"][0]["id"] for entry in loaded.journal)
 
 
 def test_malformed_yaml_returns_a_rust_diagnostic(tmp_path):
