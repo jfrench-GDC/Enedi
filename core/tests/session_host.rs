@@ -461,6 +461,11 @@ fn the_http_host_reads_the_body_hides_secrets_and_refuses_a_player_shutdown() {
     );
     assert_eq!(gm_view["code"], "RECONNECTED", "{gm_view}");
     assert!(gm_view.get("receipts").is_some(), "{gm_view}");
+    let seized = post(
+        addr,
+        r#"{"op":"join","connection_id":"gm","token":"guest-token"}"#,
+    );
+    assert_eq!(seized["code"], "CONNECTION_TAKEN", "{seized}");
     let pending = host
         .request(json!({"op": "view", "connection_id": "ada"}))
         .unwrap();

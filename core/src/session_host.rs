@@ -91,7 +91,6 @@ struct Request {
 pub fn session_host(request: &str) -> Result<String, String> {
     let request: Request = serde_json::from_str(request).map_err(|err| err.to_string())?;
     let state = parse_state(&request.state)?;
-    let _ = &request.connection_token;
     let body = match request.op.as_str() {
         "save" => save(&state, &request.campaign_id, &request.campaign),
         "attach" => attach(&state, &request.connection_id, &request.campaign_id),
@@ -119,9 +118,15 @@ pub fn session_host(request: &str) -> Result<String, String> {
             &request.token,
             &request.seat,
             &request.claim_id,
+            &request.connection_token,
         ),
         "lobby" => lobby(&state, &request.connection_id),
-        "authenticate" => authenticate(&state, &request.connection_id, &request.token),
+        "authenticate" => authenticate(
+            &state,
+            &request.connection_id,
+            &request.token,
+            &request.connection_token,
+        ),
         "reconnect" => reconnect(
             &state,
             &request.connection_id,
@@ -653,6 +658,7 @@ fn join(
     token: &Value,
     seat: &Value,
     claim_id: &Value,
+    connection_token: &Value,
 ) -> Value {
     if let Some(guest) = state.tokens.get("guest").and_then(Value::as_str) {
         if token.as_str() != Some(guest) {
@@ -663,6 +669,9 @@ fn join(
                 None,
             );
         }
+    }
+    if let Some(denied) = refuse_bound_connection(state, connection_id, connection_token) {
+        return denied;
     }
     let attached = attach(state, connection_id, campaign_id);
     if attached.get("ok") != Some(&json!(true)) {
@@ -724,11 +733,19 @@ fn lobby(state: &HostState, connection_id: &Value) -> Value {
     }
 }
 
-fn authenticate(state: &HostState, connection_id: &Value, token: &Value) -> Value {
+fn authenticate(
+    state: &HostState,
+    connection_id: &Value,
+    token: &Value,
+    connection_token: &Value,
+) -> Value {
     let connection_id = match id_text(connection_id, "connection_id", state) {
         Ok(id) => id,
         Err(body) => return body,
     };
+    if let Some(denied) = refuse_bound_connection(state, &json!(connection_id), connection_token) {
+        return denied;
+    }
     let token = token.as_str().unwrap_or("");
     let host = state.tokens.get("host").and_then(Value::as_str);
     let guest = state.tokens.get("guest").and_then(Value::as_str);
@@ -809,22 +826,12 @@ fn reconnect(
         Ok(state) => state,
         Err(err) => return refusal(state, "INVALID_STATE", err, None),
     };
-    let restored_role = seat.as_str().and_then(|seat_name| {
-        state
-            .seats
-            .get(seat_name)
-            .and_then(|held| held.get("connection_id"))
-            .and_then(Value::as_str)
-            .and_then(|old| state.roles.get(old).cloned())
-    });
     if let Some(seat_name) = seat.as_str() {
         rebind_seat(&mut next, connection_id_text, seat_name, claim_id);
     }
     if !next.roles.contains_key(connection_id_text) {
-        next.roles.insert(
-            connection_id_text.to_string(),
-            restored_role.unwrap_or_else(|| "player".into()),
-        );
+        next.roles
+            .insert(connection_id_text.to_string(), "player".into());
     }
     issue_connection_token(&mut next, connection_id_text);
     let role = role_for(&next, connection_id_text, &Value::Null);
@@ -1448,7 +1455,7 @@ fn bind_command(
     command: &Value,
 ) -> Result<Value, Value> {
     let role = role_for(state, connection_id, &Value::Null);
-    let seat = claimed_seat(state, connection_id).unwrap_or(connection_id);
+    let seat = acting_seat(state, connection_id)?;
     let mut bound = command.clone();
     let kind = bound
         .get("type")
@@ -1521,11 +1528,16 @@ fn pending_pause(campaign: &Value) -> Option<&Value> {
 }
 
 fn pending_actor(campaign: &Value) -> Option<&str> {
-    campaign
-        .get("pending")
+    pending_record(campaign)
         .and_then(|pending| pending.get("actor"))
         .and_then(Value::as_str)
         .filter(|actor| !actor.is_empty())
+        .or_else(|| {
+            pending_pause(campaign)
+                .and_then(|pause| pause.get("actor"))
+                .and_then(Value::as_str)
+                .filter(|actor| !actor.is_empty())
+        })
         .or_else(|| {
             campaign
                 .get("session")
@@ -1533,6 +1545,74 @@ fn pending_actor(campaign: &Value) -> Option<&str> {
                 .and_then(Value::as_str)
                 .filter(|actor| !actor.is_empty())
         })
+        .or_else(|| {
+            campaign
+                .get("procedure_state")
+                .and_then(|state| state.get("session"))
+                .and_then(|session| session.get("actor"))
+                .and_then(Value::as_str)
+                .filter(|actor| !actor.is_empty())
+        })
+}
+
+fn pending_record(campaign: &Value) -> Option<&Value> {
+    campaign.get("pending").or_else(|| {
+        campaign
+            .get("procedure_state")
+            .and_then(|state| state.get("pending"))
+    })
+}
+
+fn acting_seat<'a>(state: &'a HostState, connection_id: &'a str) -> Result<&'a str, Value> {
+    if let Some(claimed) = claimed_seat(state, connection_id) {
+        return Ok(claimed);
+    }
+    if let Some(held) = state.seats.get(connection_id) {
+        let holder = held
+            .get("connection_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !holder.is_empty() && holder != connection_id {
+            return Err(refusal(
+                state,
+                "ACTOR_MISMATCH",
+                "this connection may only act as the seat it claimed".into(),
+                Some("actor"),
+            ));
+        }
+    }
+    Ok(connection_id)
+}
+
+fn refuse_bound_connection(
+    state: &HostState,
+    connection_id: &Value,
+    connection_token: &Value,
+) -> Option<Value> {
+    let connection_id = connection_id.as_str().unwrap_or("");
+    if connection_id.is_empty() {
+        return None;
+    }
+    let bound = state.roles.contains_key(connection_id)
+        || state.connection_tokens.contains_key(connection_id);
+    if !bound {
+        return None;
+    }
+    let expected = state
+        .connection_tokens
+        .get(connection_id)
+        .map(String::as_str)
+        .unwrap_or("");
+    if !expected.is_empty() && connection_token.as_str() == Some(expected) {
+        None
+    } else {
+        Some(refusal(
+            state,
+            "CONNECTION_TAKEN",
+            "that connection is already bound; reconnect with its claim or token".into(),
+            Some("connection_id"),
+        ))
+    }
 }
 
 fn visible_result(applied: &Value, role: &str) -> Value {
@@ -1619,15 +1699,18 @@ fn rebind_seat(state: &mut HostState, connection_id: &str, seat: &str, claim_id:
         object.insert("connection_id".into(), json!(connection_id));
     }
     if previous != connection_id {
-        if let Some(role) = state.roles.get(&previous).cloned() {
-            state.roles.entry(connection_id.to_string()).or_insert(role);
+        let previous_role = state.roles.get(&previous).cloned();
+        if previous_role.as_deref() != Some("gm") {
+            if let Some(role) = previous_role {
+                state.roles.entry(connection_id.to_string()).or_insert(role);
+            }
+            state.connections.remove(&previous);
+            state.roles.remove(&previous);
+            state.connection_tokens.remove(&previous);
+            state
+                .lobby
+                .retain(|row| row.as_str() != Some(previous.as_str()));
         }
-        state.connections.remove(&previous);
-        state.roles.remove(&previous);
-        state.connection_tokens.remove(&previous);
-        state
-            .lobby
-            .retain(|row| row.as_str() != Some(previous.as_str()));
     }
 }
 
@@ -2634,5 +2717,206 @@ mod tests {
             "command": {"type": "play", "schema": 1, "id": "cmd-ask", "procedure": "ask", "actor": "bram", "inputs": {}},
         }));
         assert_eq!(continued["code"], "APPLIED", "{continued}");
+    }
+
+    #[test]
+    fn join_or_authenticate_cannot_seize_a_bound_connection() {
+        let tokens = call(json!({
+            "op": "tokens",
+            "host_token": "host-token",
+            "guest_token": "guest-token",
+        }));
+        let saved = call(json!({
+            "op": "save",
+            "state": state_of(&tokens),
+            "campaign_id": "dock-campaign",
+            "campaign": procedure_campaign(),
+        }));
+        let gm = call(json!({
+            "op": "authenticate",
+            "state": state_of(&saved),
+            "connection_id": "gm",
+            "token": "host-token",
+        }));
+        let seized = call(json!({
+            "op": "join",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+        }));
+        assert_eq!(seized["code"], "CONNECTION_TAKEN", "{seized}");
+        assert_eq!(seized["state"]["roles"]["gm"], "gm");
+        assert_eq!(
+            seized["state"]["connection_tokens"]["gm"],
+            gm["connection_token"]
+        );
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&saved),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let stolen = call(json!({
+            "op": "authenticate",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "token": "guest-token",
+        }));
+        assert_eq!(stolen["code"], "CONNECTION_TAKEN", "{stolen}");
+        assert_eq!(
+            stolen["state"]["connection_tokens"]["phone"],
+            ada["connection_token"]
+        );
+        let again = call(json!({
+            "op": "authenticate",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "token": "host-token",
+            "connection_token": gm["connection_token"],
+        }));
+        assert_eq!(again["code"], "AUTHENTICATED", "{again}");
+        assert_eq!(again["state"]["roles"]["gm"], "gm");
+    }
+
+    #[test]
+    fn a_seat_reconnect_does_not_inherit_the_gm_role() {
+        let gm = call(json!({
+            "op": "authenticate",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "state": state_of(&call(json!({
+                    "op": "tokens",
+                    "host_token": "host-token",
+                    "guest_token": "guest-token",
+                }))),
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "desk",
+            "token": "host-token",
+        }));
+        let attached = call(json!({
+            "op": "attach",
+            "state": state_of(&gm),
+            "connection_id": "desk",
+            "campaign_id": "dock-campaign",
+        }));
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&attached),
+            "connection_id": "desk",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(claimed["state"]["roles"]["desk"], "gm");
+        let reconnected = call(json!({
+            "op": "reconnect",
+            "state": state_of(&claimed),
+            "connection_id": "handset",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(reconnected["code"], "RECONNECTED", "{reconnected}");
+        assert_eq!(reconnected["state"]["roles"]["handset"], "player");
+        assert_eq!(reconnected["state"]["roles"]["desk"], "gm");
+        assert_eq!(reconnected["state"]["connections"]["desk"], "dock-campaign");
+        assert_eq!(
+            reconnected["state"]["seats"]["ada"]["connection_id"],
+            "handset"
+        );
+    }
+
+    #[test]
+    fn a_player_cannot_answer_another_seats_saved_pending_pause() {
+        let waiting = json!({
+            "document": procedure_campaign()["document"].clone(),
+            "seats": ["ada", "bram"],
+            "procedure_state": {
+                "pending": {
+                    "actor": "ada",
+                    "status": "waiting_choice",
+                    "session": {
+                        "document": procedure_campaign()["document"].clone(),
+                        "actor": "ada",
+                        "pause": {
+                            "kind": "choice",
+                            "participant": "player",
+                            "prompt": "Choose a number.",
+                            "actor": "ada"
+                        }
+                    }
+                }
+            }
+        });
+        let bram = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": waiting,
+            }))),
+            "connection_id": "bram",
+            "campaign_id": "dock-campaign",
+            "seat": "bram",
+            "claim_id": "claim-bram",
+        }));
+        let answered = call(json!({
+            "op": "submit",
+            "state": state_of(&bram),
+            "connection_id": "bram",
+            "command": {"type": "answer", "schema": 1, "id": "cmd-ans", "choice": {"value": 1}},
+        }));
+        assert_eq!(answered["code"], "ACTOR_MISMATCH", "{answered}");
+        assert!(!answered["applied"].as_bool().unwrap());
+        assert_eq!(
+            answered["state"]["campaigns"]["dock-campaign"]["procedure_state"]["pending"]["actor"],
+            "ada"
+        );
+        let cancelled = call(json!({
+            "op": "cancel",
+            "state": state_of(&bram),
+            "connection_id": "bram",
+            "command": {"type": "cancel", "schema": 1, "id": "cmd-can"},
+        }));
+        assert_eq!(cancelled["code"], "ACTOR_MISMATCH", "{cancelled}");
+    }
+
+    #[test]
+    fn an_unclaimed_connection_cannot_impersonate_a_held_seat() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let impostor = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+        }));
+        assert_eq!(impostor["code"], "JOINED", "{impostor}");
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&impostor),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-imp", "procedure": "mark", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "ACTOR_MISMATCH", "{played}");
+        assert!(!played["applied"].as_bool().unwrap());
+        assert!(played["state"]["campaigns"]["dock-campaign"]
+            .get("session")
+            .is_none());
     }
 }
