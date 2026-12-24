@@ -1,10 +1,11 @@
-"""Presence and prompt delivery for one saved campaign.
+"""Presence, command application, and prompt delivery for one saved campaign.
 
 The Rust host stores the campaign once. Each connection reads that save.
 A command with no attached session is refused and the save stays as it was.
-The live table, the CLI, and the GM desk ask this gate before they write a
-command. An attached live command is still applied by the Python host.
-Presence is written beside the campaign so a restart keeps the same seats.
+The live table, the CLI, and the GM desk ask this host to apply an attached
+procedure command. A catalog command that is not a procedure command stays
+on the Python host after the presence check. Presence is written beside the
+campaign so a restart keeps the same seats.
 """
 
 from __future__ import annotations
@@ -60,10 +61,11 @@ class SessionHost:
         self.path = path if path is not None else getattr(store, "path", None)
         self.campaign_id = campaign_id
 
-    def save(self, campaign_id: str, campaign: dict) -> dict:
+    def save(self, campaign_id: str, campaign: dict, *, write: bool = True) -> dict:
         self.campaign_id = campaign_id
         body = self._op("save", campaign_id=campaign_id, campaign=campaign)
-        self.persist()
+        if write:
+            self.persist()
         return body
 
     def attach(self, connection_id: str, campaign_id: str) -> dict:
@@ -79,9 +81,101 @@ class SessionHost:
     def view(self, connection_id: str) -> dict:
         return self._op("view", connection_id=connection_id)
 
+    def gate(self, connection_id: str) -> dict:
+        """Ask whether this connection is attached. The gate does not apply."""
+        return self._op("gate", connection_id=connection_id)
+
+    def mark_role(self, connection_id: str, role: str) -> None:
+        """Record the role this live connection already authenticated."""
+        roles = self.state.setdefault("roles", {})
+        if not isinstance(roles, dict):
+            roles = {}
+            self.state["roles"] = roles
+        roles[str(connection_id)] = "gm" if role == "gm" else "player"
+
     def submit(self, connection_id: str, command: dict) -> dict:
         """Ask the presence gate. The live host still applies an attached command."""
         return self._op("gate", connection_id=connection_id, command=command)
+
+    def apply(self, connection_id: str, command: dict, *, write: bool = True) -> dict:
+        """Apply an attached procedure command on the native host."""
+        body = self._op("submit", connection_id=connection_id, command=command)
+        if write and body.get("applied"):
+            self.persist()
+        return body
+
+    def apply_procedure(self, connection_id: str, command: dict, session: dict, *,
+                        roller=None, drawn=None, role: str = "player") -> dict:
+        """Publish the command session, apply it on the native host, then finish rolls.
+
+        The host adapter reads the unredacted session from the saved campaign.
+        A player result is projected separately. A refusal leaves the save as it was.
+        A host receipt is not persisted here. The live campaign commit publishes it.
+        A retry before that commit applies again. A retry after that commit returns
+        the stored outcome, not the session written for this attempt.
+        """
+        from . import core_bridge
+
+        campaign_id = self.state.get("connections", {}).get(connection_id)
+        if not campaign_id:
+            return self.submit(connection_id, command)
+        self.mark_role(connection_id, role)
+        held = json.loads(json.dumps(self.state))
+        if self._receipt_for(command) is not None:
+            applied = self.apply(connection_id, command, write=False)
+            if applied.get("duplicate"):
+                stored = self._receipt_for(command)
+                result = _unredacted_result(stored or applied, str(campaign_id))
+                result["duplicate"] = True
+                result["ok"] = True
+                return result
+            self.state = held
+            return applied
+        campaign = dict(self.state.get("campaigns", {}).get(campaign_id) or {})
+        campaign["session"] = session
+        saved = self.save(str(campaign_id), campaign, write=False)
+        if not saved.get("ok"):
+            self.state = held
+            raise ProcedureError(str(saved.get("message") or "could not save the campaign"))
+        applied = self.apply(connection_id, command, write=False)
+        if applied.get("duplicate"):
+            stored = self._receipt_for(command)
+            self.state = held
+            result = _unredacted_result(stored or applied, str(campaign_id))
+            result["duplicate"] = True
+            result["ok"] = True
+            return result
+        if not applied.get("ok") or not applied.get("applied"):
+            self.state = held
+            return applied
+        result = _unredacted_result(applied, str(campaign_id))
+        if roller is not None and not result.get("duplicate"):
+            try:
+                result = core_bridge._supply_faces(
+                    result, roller, command, list(drawn or []),
+                )
+            except ProcedureError:
+                self.state = held
+                raise
+            campaign = dict(self.state.get("campaigns", {}).get(campaign_id) or {})
+            if isinstance(result.get("session"), dict):
+                campaign["session"] = result["session"]
+            if result.get("status"):
+                campaign["status"] = result["status"]
+            saved = self.save(str(campaign_id), campaign, write=False)
+            if not saved.get("ok"):
+                self.state = held
+                raise ProcedureError(str(saved.get("message") or "could not save the campaign"))
+        result["command"] = str(command.get("type") or "")
+        result["ok"] = True
+        receipt = result.get("receipt") if isinstance(result.get("receipt"), dict) else {}
+        receipt.setdefault("schema", core_bridge.RECEIPT_SCHEMA)
+        receipt.setdefault("command", result["command"])
+        receipt.setdefault("status", result.get("status"))
+        if command.get("id") and "id" not in receipt:
+            receipt["id"] = command["id"]
+        result["receipt"] = receipt
+        return result
 
     def prompt(self, connection_id: str, *, seat: str | None = None, role: str = "gm") -> dict:
         return self._op(
@@ -147,6 +241,55 @@ class SessionHost:
             raise ProcedureError("session host state must be an object")
         return cls(state)
 
+    def _receipt_for(self, command: dict) -> dict | None:
+        command_id = command.get("id") if isinstance(command, dict) else None
+        receipts = self.state.get("receipts") if isinstance(self.state, dict) else None
+        if not isinstance(command_id, str) or not command_id or not isinstance(receipts, dict):
+            return None
+        stored = receipts.get(command_id)
+        return stored if isinstance(stored, dict) else None
+
+    def remember_settled(self, command_id: str, spec: dict, result: dict) -> None:
+        """Keep the desk outcome with the host receipt until the campaign commit."""
+        if not isinstance(command_id, str) or not command_id or not isinstance(result, dict):
+            return
+        receipts = self.state.get("receipts") if isinstance(self.state, dict) else None
+        if not isinstance(receipts, dict):
+            return
+        stored = receipts.get(command_id)
+        if not isinstance(stored, dict):
+            return
+        stored = dict(stored)
+        stored["settled"] = json.loads(json.dumps(result))
+        stored["settled_spec"] = json.loads(json.dumps(spec))
+        receipts[command_id] = stored
+
+    def replay_settled(self, command_id: str, spec: dict) -> dict | None:
+        """The stored outcome for this command id, or None.
+
+        Identity is the player request digest, not a raw dict compare. A desk
+        answer and an execute_action retry can name the same command with
+        different surrounding fields. A different player payload conflicts.
+        """
+        stored = self._receipt_for({"id": command_id})
+        if stored is None:
+            return None
+        settled = stored.get("settled")
+        if not isinstance(settled, dict):
+            return None
+        prior = stored.get("settled_spec")
+        if isinstance(prior, dict):
+            from .engine import EngineError
+            from .session import _command_identity
+
+            _, digest = _command_identity(spec if isinstance(spec, dict) else {})
+            _, prior_digest = _command_identity(prior)
+            if prior_digest and digest and prior_digest != digest:
+                raise EngineError("command payload conflict")
+        delivered = dict(settled)
+        delivered["duplicate"] = True
+        return delivered
+
     def _op(self, op: str, **fields) -> dict:
         body = _call({"op": op, "state": self.state, **fields})
         self.state = body["state"]
@@ -156,6 +299,28 @@ class SessionHost:
 def campaign_snapshot(engine) -> dict:
     """The saved campaign a connection reads. Timestamps are not part of it."""
     return json.loads(json.dumps(engine.campaign.state_signature(), default=str))
+
+
+def _unredacted_result(applied: dict, campaign_id: str) -> dict:
+    """The command outcome the host stored. A player projection is not this record."""
+    result = dict(applied.get("result") or {})
+    state = applied.get("state") if isinstance(applied.get("state"), dict) else {}
+    campaign = (state.get("campaigns") or {}).get(campaign_id)
+    if isinstance(campaign, dict) and isinstance(campaign.get("session"), dict):
+        result["session"] = campaign["session"]
+        if campaign.get("status") and "status" not in result:
+            result["status"] = campaign["status"]
+    if isinstance(applied.get("receipt"), dict):
+        result["receipt"] = applied["receipt"]
+    return result
+
+
+def bind_engine_session(engine, host: SessionHost, connection_id: str, *, role: str = "gm") -> None:
+    """Point this engine at the session host that applies its procedure commands."""
+    engine.session_host = host
+    engine.session_connection_id = connection_id
+    engine.session_role = "gm" if role == "gm" else "player"
+    host.mark_role(connection_id, engine.session_role)
 
 
 def open_cli_presence(engine) -> SessionHost:
@@ -171,6 +336,7 @@ def open_cli_presence(engine) -> SessionHost:
     attached = host.attach(CLI_CONNECTION, campaign_id)
     if not attached.get("ok"):
         raise ProcedureError(str(attached.get("message") or "could not attach the CLI"))
+    bind_engine_session(engine, host, CLI_CONNECTION, role="gm")
     return host
 
 

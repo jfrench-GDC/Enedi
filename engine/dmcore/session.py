@@ -801,9 +801,13 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
         prior = replay_seated(engine, spec)
         if prior is not None:
             return prior
+        prior = _replay_host_settled(engine, spec)
+        if prior is not None:
+            return prior
         try:
             with atomic_play(engine):
                 result = _execute_action_body(spec, engine)
+                _remember_host_settled(engine, command_id, spec, result)
                 _commit_play_step(
                     engine, spec, ok=True, chooser=chooser,
                     receipt=_stored_receipt(engine, result, command_id),
@@ -814,6 +818,24 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
             if str(exc) != "command payload conflict":
                 _commit_refusal(engine, spec, command_id, digest, str(exc), chooser)
             raise
+
+
+def _remember_host_settled(engine: Engine, command_id: str | None, spec: dict, result: dict) -> None:
+    """Keep the wrapped action result with the host receipt until the campaign commit."""
+    host = getattr(engine, "session_host", None)
+    remember = getattr(host, "remember_settled", None)
+    if command_id and callable(remember) and isinstance(result, dict):
+        remember(command_id, spec, result)
+
+
+def _replay_host_settled(engine: Engine, spec: dict) -> dict | None:
+    """A live table draft has no store. The committed host receipt still replays."""
+    command_id, _digest = _command_identity(spec)
+    host = getattr(engine, "session_host", None)
+    replay = getattr(host, "replay_settled", None)
+    if not command_id or not callable(replay):
+        return None
+    return replay(command_id, spec)
 
 
 def replay_seated(engine: Engine, spec: dict) -> dict | None:
@@ -1402,6 +1424,9 @@ class Session:
         self.presence = presence
         self.connection_id = connection_id
         self.turns: list[TurnResult] = []
+        if presence is not None:
+            from .session_host import bind_engine_session
+            bind_engine_session(engine, presence, connection_id, role="gm")
         if not manual and provider is not None and gm is None:
             self.gm = GM(scenario, engine, provider)
 
@@ -1494,7 +1519,7 @@ class Session:
         narration = ""
 
         if self.presence is not None:
-            held = self.presence.submit(self.connection_id, {"type": "turn"})
+            held = self.presence.gate(self.connection_id)
             if not held.get("ok"):
                 tr = TurnResult(
                     player_text=player_text,

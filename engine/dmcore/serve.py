@@ -7,8 +7,8 @@ actions, the server routes them through the same ``Session``/``execute_action``
 interpreter the CLI uses, and only the engine commits state. Before that
 write, the server asks the Rust session host whether this connection is
 attached to the saved campaign. A command with no session is refused and the
-save is not written. A second connection reads that same save. The gate does
-not apply the command.
+save is not written. A second connection reads that same save. An attached
+procedure command is applied by that host.
 
     python3 -m dmcore.serve --scenario scenarios/nightmare_dicebound.yaml
 
@@ -79,7 +79,7 @@ from .scenario import CREATION_KEYS, load_scenario
 from .seats import CLAIM_COOKIE, SEAT_COOKIE, SeatRegistry, campaign_sidecar
 from .procedures import ProcedureError
 from .session import Session, execute_action, replay_seated
-from .session_host import SessionHost
+from .session_host import SessionHost, bind_engine_session
 from .state import StateStore
 from .portraits import (
     content_type as portrait_content_type,
@@ -625,6 +625,8 @@ class App:
         self._transcript_written: tuple[str, str] | None = None
         self._resume_transcript()
         self._publish_campaign()
+        bind_engine_session(self.engine, self.presence, TABLE_CONNECTION, role="gm")
+        bind_engine_session(self.session.engine, self.presence, TABLE_CONNECTION, role="gm")
 
     def _campaign_snapshot(self) -> dict:
         """The saved campaign both connections read. Timestamps are not part of it."""
@@ -656,6 +658,16 @@ class App:
         """Leave the session. The saved campaign remains for the other connections."""
         return self.presence.detach(str(connection_id))
 
+    def _bind_request_session(self, engine) -> None:
+        """The applying connection is the seat or table this request already proved."""
+        connection_id = getattr(_request_ctx, "connection_id", None)
+        if not isinstance(connection_id, str) or not connection_id.strip():
+            connection_id = TABLE_CONNECTION
+        role = "gm" if getattr(_request_ctx, "gm", False) or connection_id == TABLE_CONNECTION else "player"
+        if connection_id != TABLE_CONNECTION:
+            self.attach_connection(connection_id)
+        bind_engine_session(engine, self.presence, connection_id, role=role)
+
     def _refusal_for_command(self) -> dict | None:
         """Ask the gate. ``None`` means this connection has a session.
 
@@ -665,10 +677,7 @@ class App:
         connection_id = getattr(_request_ctx, "connection_id", None)
         if not isinstance(connection_id, str) or not connection_id.strip():
             connection_id = TABLE_CONNECTION
-        command = getattr(_request_ctx, "command", None)
-        if not isinstance(command, dict):
-            command = {}
-        result = self.presence.submit(connection_id, command)
+        result = self.presence.gate(connection_id)
         if result.get("ok"):
             return None
         return result
@@ -2381,6 +2390,9 @@ class App:
         """A command id this table already settled, or None if it still has to run."""
         try:
             prior = replay_seated(self.engine, spec)
+            if prior is None:
+                from .session import _replay_host_settled
+                prior = _replay_host_settled(self.engine, spec)
         except EngineError as exc:
             return False, str(exc)
         if prior is None:
@@ -3138,12 +3150,13 @@ class App:
         """Under the table lock, publish gameplay only after SQLite commits it.
 
         A connection with no session is refused by the Rust gate first. That
-        refusal does not write the campaign. An attached command is not applied
-        by the gate; this method still runs it and then stores the new save.
+        refusal does not write the campaign. An attached procedure command is
+        applied by the native host, then this method stores the new save.
         """
         refusal = self._refusal_for_command()
         if refusal is not None:
             raise NoSession(refusal)
+        held_presence = json.loads(json.dumps(self.presence.state))
         view = copy(self)
         view.lock = threading.RLock()
         view._write_enabled = False
@@ -3163,6 +3176,8 @@ class App:
         draft.session = copy(self.session)
         draft.session.engine = draft.engine
         draft.session.turns = list(self.session.turns)
+        self._bind_request_session(draft.engine)
+        draft.session.engine = draft.engine
         if self.session.gm is not None:
             draft.session.gm = copy(self.session.gm)
             draft.session.gm.engine = draft.engine
@@ -3184,17 +3199,29 @@ class App:
                 and draft.engine.campaign.roller_state == self.engine.campaign.roller_state
             )
             if unchanged:
+                self.presence.state = held_presence
+                self.presence.persist()
                 return result
             self.store.create_campaign(draft.engine.campaign, transcript=contents)
             draft.engine.store = self.store
             self.engine = draft.engine
             self.session = draft.session
+            bind_engine_session(
+                self.engine, self.presence, TABLE_CONNECTION, role="gm",
+            )
+            bind_engine_session(
+                self.session.engine, self.presence, TABLE_CONNECTION, role="gm",
+            )
             for field in fields:
                 setattr(self, field, getattr(draft, field))
             self._transcript_written = (draft.engine.campaign.id, contents)
             self.bump_state_revision()
             self._publish_campaign()
             return result
+        except Exception:
+            self.presence.state = held_presence
+            self.presence.persist()
+            raise
         finally:
             self.turn_pending.clear()
             self.turn_view = None
