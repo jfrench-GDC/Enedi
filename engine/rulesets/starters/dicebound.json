@@ -1,0 +1,18 @@
+{
+  "id": "dicebound",
+  "starter_party": [
+    {
+      "id": "pc",
+      "name": "Investigator",
+      "kind": "pc",
+      "hp": 12,
+      "sanity": 13,
+      "dice": [
+        {"id": "iron", "faces": [{"Brawn": 1}, {"Brawn": 1}, {"Finesse": 1}, {}]},
+        {"id": "glass", "faces": [{"Finesse": 1}, {"Vision": 1}, {}, {}]},
+        {"id": "bone", "faces": [{"Vision": 1}, {"Insight": 1}, {}, {}]},
+        {"id": "ash", "faces": [{"Insight": 1}, {"Brawn": 1}, {}, {}]}
+      ]
+    }
+  ]
+}

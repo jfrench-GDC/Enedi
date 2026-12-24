@@ -28,8 +28,15 @@ pub fn create_scenario(
     scenario_id: &str,
     title: &str,
     ruleset: &str,
+    rulesets_dir: &str,
 ) -> String {
-    match create_scenario_inner(Path::new(scenarios_dir), scenario_id, title, ruleset) {
+    match create_scenario_inner(
+        Path::new(scenarios_dir),
+        scenario_id,
+        title,
+        ruleset,
+        Path::new(rulesets_dir),
+    ) {
         Ok(path) => json!({
             "ok": true,
             "path": path,
@@ -67,6 +74,7 @@ fn create_scenario_inner(
     scenario_id: &str,
     title: &str,
     ruleset: &str,
+    rulesets_dir: &Path,
 ) -> Result<String, String> {
     if ruleset.trim().is_empty() {
         return Err("Choose a ruleset first.".into());
@@ -94,7 +102,7 @@ fn create_scenario_inner(
     } else {
         title.to_string()
     };
-    let doc = minimal_document(ruleset, &sid, &title);
+    let doc = minimal_document(ruleset, &sid, &title, rulesets_dir);
     write_accepted_scenario(&path, &doc)?;
     Ok(path.to_string_lossy().into_owned())
 }
@@ -111,6 +119,7 @@ fn scan_pack_inner(request: &str) -> Result<Value, String> {
         .filter(|value| !value.is_empty())
         .ok_or_else(|| "Choose a ruleset first.".to_string())?
         .to_string();
+    let rulesets_dir = body["rulesets_dir"].as_str().unwrap_or("").to_string();
     let local_path = body["local_path"].as_str().unwrap_or("").trim().to_string();
     if local_path.is_empty() {
         return Err("Paste a folder or PDF path first.".into());
@@ -135,6 +144,7 @@ fn scan_pack_inner(request: &str) -> Result<Value, String> {
         &mut queue,
         &stage,
         body["provider"].as_str().unwrap_or("scripted"),
+        Path::new(&rulesets_dir),
     );
     fs::write(
         stage.join("queue.json"),
@@ -173,7 +183,8 @@ fn save_queue_inner(request: &str) -> Result<Value, String> {
     let stage = staging.join(&session);
     fs::create_dir_all(&stage).map_err(|err| err.to_string())?;
     if body["rebuild_ops"].as_bool() == Some(true) {
-        rebuild_ops(&mut queue);
+        let rulesets_dir = body["rulesets_dir"].as_str().unwrap_or("");
+        rebuild_ops(&mut queue, Path::new(rulesets_dir));
     }
     fs::write(
         stage.join("queue.json"),
@@ -234,7 +245,10 @@ fn commit_pack_inner(request: &str) -> Result<Value, String> {
                 .is_some_and(|id| deselected.iter().any(|skip| skip == id)))
     });
 
-    let preview_doc = apply_ops(&minimal_document(&ruleset, &scenario_id, &title), &ops)?;
+    let preview_doc = apply_ops(
+        &minimal_document(&ruleset, &scenario_id, &title, Path::new(&rulesets_dir)),
+        &ops,
+    )?;
     if let Err(issues) = accept_document(&preview_doc) {
         return Ok(json!({
             "ok": false,
@@ -243,7 +257,13 @@ fn commit_pack_inner(request: &str) -> Result<Value, String> {
         }));
     }
 
-    let created = create_scenario_inner(&scenarios_dir, &scenario_id, &title, &ruleset)?;
+    let created = create_scenario_inner(
+        &scenarios_dir,
+        &scenario_id,
+        &title,
+        &ruleset,
+        Path::new(&rulesets_dir),
+    )?;
     let path = PathBuf::from(&created);
     scenario_id = path
         .file_stem()
@@ -301,7 +321,7 @@ fn commit_pack_inner(request: &str) -> Result<Value, String> {
     }
 }
 
-fn enrich_queue(queue: &mut Value, stage: &Path, provider: &str) {
+fn enrich_queue(queue: &mut Value, stage: &Path, provider: &str, rulesets_dir: &Path) {
     let ruleset = queue["ruleset"].as_str().unwrap_or("").to_string();
     let mut pdf_texts = Vec::new();
     let mut title_hint = queue["title"].as_str().unwrap_or("").to_string();
@@ -470,13 +490,14 @@ fn enrich_queue(queue: &mut Value, stage: &Path, provider: &str) {
             &ruleset,
             queue["scenario_id"].as_str().unwrap_or("imported-pack"),
             queue["title"].as_str().unwrap_or("Imported Pack"),
+            rulesets_dir,
         ),
         queue["ops"].as_array().unwrap_or(&Vec::new()),
     );
     store_preview(queue, preview);
 }
 
-fn rebuild_ops(queue: &mut Value) {
+fn rebuild_ops(queue: &mut Value, rulesets_dir: &Path) {
     let title = queue["title"]
         .as_str()
         .unwrap_or("Imported Pack")
@@ -516,6 +537,7 @@ fn rebuild_ops(queue: &mut Value) {
             &ruleset,
             queue["scenario_id"].as_str().unwrap_or("imported-pack"),
             queue["title"].as_str().unwrap_or("Imported Pack"),
+            rulesets_dir,
         ),
         queue["ops"].as_array().unwrap_or(&Vec::new()),
     );
@@ -1344,8 +1366,46 @@ fn merge_kit_from_queue(kit: &Value, queue: &Value) -> Value {
     merged
 }
 
-fn minimal_document(ruleset: &str, scenario_id: &str, title: &str) -> Value {
-    let party = json!([{"id": "pc", "name": "Adventurer", "kind": "pc"}]);
+fn authored_starter_party(ruleset: &str, rulesets_dir: &Path) -> Value {
+    let plain = json!([{"id": "pc", "name": "Adventurer", "kind": "pc"}]);
+    if ruleset.trim().is_empty() || rulesets_dir.as_os_str().is_empty() {
+        return plain;
+    }
+    for path in [
+        rulesets_dir.join(format!("{ruleset}.json")),
+        rulesets_dir
+            .join("starters")
+            .join(format!("{ruleset}.json")),
+    ] {
+        if let Some(party) = read_starter_party(&path) {
+            return party;
+        }
+    }
+    plain
+}
+
+fn read_starter_party(path: &Path) -> Option<Value> {
+    let text = fs::read_to_string(path).ok()?;
+    let profile: Value = serde_json::from_str(&text).ok()?;
+    let rows = profile.get("starter_party")?.as_array()?;
+    let party: Vec<Value> = rows
+        .iter()
+        .filter(|row| {
+            row.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| !id.is_empty())
+        })
+        .cloned()
+        .collect();
+    if party.is_empty() {
+        None
+    } else {
+        Some(Value::Array(party))
+    }
+}
+
+fn minimal_document(ruleset: &str, scenario_id: &str, title: &str, rulesets_dir: &Path) -> Value {
+    let party = authored_starter_party(ruleset, rulesets_dir);
     json!({
         "id": scenario_id,
         "title": if title.is_empty() { scenario_id } else { title },
@@ -1488,6 +1548,7 @@ mod tests {
             "pack-smoke",
             "Pack Smoke",
             "pack-rules",
+            "",
         ))
         .unwrap();
         assert_eq!(report["ok"], true, "{report}");
@@ -1497,15 +1558,51 @@ mod tests {
             serde_json::from_str(&crate::content::import_scenario(&text)).unwrap();
         assert_eq!(imported["ok"], true, "{imported}");
         assert_eq!(imported["document"]["title"], "Pack Smoke");
+        assert_eq!(
+            imported["document"]["party"],
+            json!([{"id": "pc", "name": "Adventurer", "kind": "pc"}])
+        );
         let again: Value = serde_json::from_str(&create_scenario(
             dir.to_str().unwrap(),
             "pack-smoke",
             "Pack Smoke",
             "pack-rules",
+            "",
         ))
         .unwrap();
         assert_ne!(again["file"], report["file"]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renamed_ruleset_reads_the_authored_starter_party() {
+        let root = scratch("starter-party");
+        let scenarios = root.join("scenarios");
+        let rulesets = root.join("rulesets");
+        fs::create_dir_all(&scenarios).unwrap();
+        fs::create_dir_all(&rulesets).unwrap();
+        fs::write(
+            rulesets.join("veil-copy.json"),
+            r#"{"id":"veil-copy","starter_party":[{"id":"pc","name":"Scout","kind":"pc","hp":9,"sanity":8,"dice":[{"id":"lead","faces":[{},{}]}]}]}"#,
+        )
+        .unwrap();
+        let report: Value = serde_json::from_str(&create_scenario(
+            scenarios.to_str().unwrap(),
+            "renamed-blank",
+            "Renamed Blank",
+            "veil-copy",
+            rulesets.to_str().unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(report["ok"], true, "{report}");
+        let text = fs::read_to_string(scenarios.join("renamed-blank.yaml")).unwrap();
+        let imported: Value =
+            serde_json::from_str(&crate::content::import_scenario(&text)).unwrap();
+        assert_eq!(imported["ok"], true, "{imported}");
+        assert_eq!(imported["document"]["party"][0]["hp"], 9);
+        assert_eq!(imported["document"]["party"][0]["sanity"], 8);
+        assert_eq!(imported["document"]["party"][0]["dice"][0]["id"], "lead");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

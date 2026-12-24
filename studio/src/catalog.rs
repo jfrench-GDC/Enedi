@@ -251,6 +251,7 @@ fn create_scenario_file(payload: &serde_json::Value) -> Result<serde_json::Value
         payload["scenario_id"].as_str().unwrap_or("imported-pack"),
         payload["title"].as_str().unwrap_or("Imported Pack"),
         payload["ruleset"].as_str().unwrap_or("ember-lite"),
+        &crate::hold::rulesets_dir().to_string_lossy(),
     ))?;
     if report.get("ok").and_then(|v| v.as_bool()) != Some(true) {
         return Err(pack_issues(&report, "Could not create the scenario."));

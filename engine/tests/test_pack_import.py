@@ -193,6 +193,57 @@ class TestCreateScenarioFile(unittest.TestCase):
             doc = read_document(str(a))
             self.assertEqual(doc["id"], a.stem)
             self.assertEqual(doc["starting_location"], "start")
+            self.assertEqual(doc["party"], [{"id": "pc", "name": "Adventurer", "kind": "pc"}])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_dicebound_blank_create_reloads_with_hp_sanity_and_dice(self):
+        from dmcore.content_import import import_scenario
+
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            path = pi.create_scenario_file(
+                scenario_id="blank-investigator",
+                title="Blank Investigator",
+                ruleset="dicebound",
+                scenarios_dir=tmp,
+            )
+            imported = import_scenario(path.read_text(encoding="utf-8"))
+            self.assertTrue(imported["ok"], imported)
+            sheet = imported["document"]["party"][0]
+            self.assertEqual(sheet["hp"], 12)
+            self.assertEqual(sheet["sanity"], 13)
+            self.assertEqual(len(sheet["dice"]), 4)
+            self.assertEqual(sheet["dice"][0]["id"], "iron")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_renamed_ruleset_keeps_the_same_authored_starter_party(self):
+        from dmcore.content_import import import_scenario
+
+        tmp = Path(tempfile.mkdtemp())
+        rulesets = tmp / "rulesets"
+        scenarios = tmp / "scenarios"
+        rulesets.mkdir()
+        starter = systems.profile_for("dicebound")["starter_party"]
+        (rulesets / "veil-copy.json").write_text(
+            json.dumps({"id": "veil-copy", "starter_party": starter}),
+            encoding="utf-8",
+        )
+        try:
+            path = pi.create_scenario_file(
+                scenario_id="renamed-blank",
+                title="Renamed Blank",
+                ruleset="veil-copy",
+                scenarios_dir=scenarios,
+                rulesets_dir=rulesets,
+            )
+            imported = import_scenario(path.read_text(encoding="utf-8"))
+            self.assertTrue(imported["ok"], imported)
+            sheet = imported["document"]["party"][0]
+            self.assertEqual(sheet["hp"], 12)
+            self.assertEqual(sheet["sanity"], 13)
+            self.assertEqual(sheet["dice"], starter[0]["dice"])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

@@ -149,8 +149,15 @@ mod python {
         scenario_id: &str,
         title: &str,
         ruleset: &str,
+        rulesets_dir: &str,
     ) -> String {
-        crate::pack_launch::create_scenario(scenarios_dir, scenario_id, title, ruleset)
+        crate::pack_launch::create_scenario(
+            scenarios_dir,
+            scenario_id,
+            title,
+            ruleset,
+            rulesets_dir,
+        )
     }
     #[pyfunction]
     fn scan_pack(request: &str) -> String {

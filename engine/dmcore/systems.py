@@ -223,6 +223,21 @@ PROFILES = {
         "name": "Dicebound",
         "family": "dicebound",
         "sheet": "dice",
+        "starter_party": [
+            {
+                "id": "pc",
+                "name": "Investigator",
+                "kind": "pc",
+                "hp": 12,
+                "sanity": 13,
+                "dice": [
+                    {"id": "iron", "faces": [{"Brawn": 1}, {"Brawn": 1}, {"Finesse": 1}, {}]},
+                    {"id": "glass", "faces": [{"Finesse": 1}, {"Vision": 1}, {}, {}]},
+                    {"id": "bone", "faces": [{"Vision": 1}, {"Insight": 1}, {}, {}]},
+                    {"id": "ash", "faces": [{"Insight": 1}, {"Brawn": 1}, {}, {}]},
+                ],
+            }
+        ],
         "credit": _credit(
             designer="Justin French & James Buckle",
             author="Justin French & James Buckle",
@@ -1137,6 +1152,10 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
             base["art"] = _cover_art(overlay["art"])
         if isinstance(overlay.get("forked_from"), str) and overlay["forked_from"]:
             base["forked_from"] = overlay["forked_from"][:80]
+        if isinstance(overlay.get("starter_party"), list):
+            base["starter_party"] = [
+                dict(row) for row in overlay["starter_party"] if isinstance(row, dict)
+            ]
         if isinstance(overlay.get("characters"), list):
             base["characters"] = [dict(row) for row in overlay["characters"] if isinstance(row, dict)]
         if isinstance(overlay.get("character"), dict):
@@ -1676,6 +1695,9 @@ def _save_profile(posted: dict) -> dict:
             out["ruling_sections"] = sections
     elif isinstance(saved.get("ruling_sections"), list) and saved["ruling_sections"]:
         out["ruling_sections"] = saved["ruling_sections"]
+    starter = posted["starter_party"] if "starter_party" in posted else current.get("starter_party")
+    if isinstance(starter, list):
+        out["starter_party"] = [dict(row) for row in starter if isinstance(row, dict)]
     if isinstance(posted.get("character"), dict):
         out["character"] = posted["character"]
     elif isinstance(current.get("character"), dict):

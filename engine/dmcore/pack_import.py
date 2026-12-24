@@ -1867,20 +1867,18 @@ def _settings_narrator() -> str:
     return ""
 
 
-def _default_dicebound_pc() -> dict:
-    return {
-        "id": "pc",
-        "name": "Investigator",
-        "kind": "pc",
-        "hp": 12,
-        "sanity": 13,
-        "dice": [
-            {"id": "iron", "faces": [{"Brawn": 1}, {"Brawn": 1}, {"Finesse": 1}, {}]},
-            {"id": "glass", "faces": [{"Finesse": 1}, {"Vision": 1}, {}, {}]},
-            {"id": "bone", "faces": [{"Vision": 1}, {"Insight": 1}, {}, {}]},
-            {"id": "ash", "faces": [{"Insight": 1}, {"Brawn": 1}, {}, {}]},
-        ],
-    }
+def _plain_pc() -> dict:
+    return {"id": "pc", "name": "Adventurer", "kind": "pc"}
+
+
+def _starter_party(ruleset: str) -> list[dict]:
+    """Use the starter party the authored ruleset already declares."""
+    declared = profile_for(ruleset).get("starter_party")
+    if isinstance(declared, list):
+        party = [dict(row) for row in declared if isinstance(row, dict) and row.get("id")]
+        if party:
+            return party
+    return [_plain_pc()]
 
 
 def llm_ops_from_text(
@@ -3059,11 +3057,7 @@ def _minimal_document(ruleset: str, scenario_id: str, title: str) -> dict:
         "locations": [
             {"id": start, "name": "Starting Place", "exits": [], "features": []},
         ],
-        "party": (
-            [_default_dicebound_pc()]
-            if ruleset == "dicebound"
-            else [{"id": "pc", "name": "Adventurer", "kind": "pc"}]
-        ),
+        "party": _starter_party(ruleset),
         "npcs": [],
         "items": [],
         "facts": [],
@@ -3185,11 +3179,13 @@ def create_scenario_file(
     title: str,
     ruleset: str,
     scenarios_dir: Path | None = None,
+    rulesets_dir: Path | None = None,
 ) -> Path:
     """Write a minimal valid scenario YAML and return its path."""
     from .content_import import _core
 
     scenarios_dir = scenarios_dir or paths.scenarios_dir()
+    rulesets_dir = rulesets_dir or paths.rulesets_dir()
     scenarios_dir.mkdir(parents=True, exist_ok=True)
     report = json.loads(
         _core("create_scenario_file")(
@@ -3197,6 +3193,7 @@ def create_scenario_file(
             scenario_id,
             title or scenario_id,
             ruleset,
+            str(rulesets_dir),
         )
     )
     if not report.get("ok"):
