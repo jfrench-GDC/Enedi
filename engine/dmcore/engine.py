@@ -41,6 +41,10 @@ from .state import (
 # --------------------------------------------------------------------------- #
 # Errors — each is a *rejected* action, surfaced to the GM so they can narrate it
 # --------------------------------------------------------------------------- #
+class RollParked(Exception):
+    """The seated command stopped at a persisted waiting_roll."""
+
+
 def _storyteller_spec(tuned: dict) -> dict:
     """The authored Storyteller knobs, with classic defaults when a key is absent."""
     again = tuned.get("again")
@@ -478,6 +482,8 @@ class Engine:
         self.store = store
         self.roller = roller if roller is not None else roller_from_campaign(campaign)
         self.persist = persist and store is not None
+        self.hold_roll_pause = False
+        self.stop_at_roll_pause = False
         self._results: list[dict] = []  # most recent action results, for the GM
         # One-off migration: older saves kept a single flat scene on the character.
         # It belongs to wherever they are standing at load time.
@@ -513,6 +519,169 @@ class Engine:
                     self._note_discovered_item(ent, hid)
 
     # -- helpers --
+    def _park_roll(self, pending: dict) -> None:
+        """Keep a waiting_roll on the campaign before any face is drawn."""
+        from .state import new_id
+
+        state = dict(self.campaign.procedure_state or {})
+        parked = dict(pending)
+        parked.setdefault("decision", new_id("decision"))
+        parked.setdefault("draws", [])
+        state["pending"] = parked
+        self.campaign.procedure_state = state
+        self._save()
+
+    def finish_parked_roll(self) -> dict:
+        """Draw the faces a saved waiting_roll asked for and record the outcome."""
+        pending = (self.campaign.procedure_state or {}).get("pending")
+        if not isinstance(pending, dict) or pending.get("kind") != "waiting_roll":
+            raise EngineError("That roll is no longer waiting")
+        route = pending.get("route")
+        resume = pending.get("resume") if isinstance(pending.get("resume"), dict) else {}
+        held = self.hold_roll_pause
+        self.hold_roll_pause = False
+        try:
+            if route == "check":
+                return self._finish_parked_check(pending, resume)
+            if route == "kernel":
+                return self._finish_parked_kernel(pending, resume)
+            if route == "quorum_retrieve":
+                return self._finish_parked_retrieve(pending, resume)
+            if route == "procedure":
+                return self._finish_parked_procedure(pending)
+            raise EngineError("That roll is no longer waiting")
+        finally:
+            self.hold_roll_pause = held
+
+    def _clear_parked_roll(self) -> None:
+        state = dict(self.campaign.procedure_state or {})
+        state.pop("pending", None)
+        self.campaign.procedure_state = state
+
+    def _finish_parked_check(self, pending, resume) -> dict:
+        from . import core_bridge
+        from .engines.common import Outcome
+        from .procedures import ProcedureError
+
+        ent = self._resolve(resume.get("actor") or pending.get("actor"))
+        try:
+            report = core_bridge.resolve_check(
+                self._check_spec, ent, resume.get("inputs") or {}, self.roller,
+                faces=list(resume.get("faces") or []),
+                request=resume.get("request"),
+            )
+        except ProcedureError as exc:
+            raise EngineError(str(exc)) from exc
+        ability = resume.get("ability") or pending.get("name")
+        actor = resume.get("actor") or pending.get("actor")
+        purpose = resume.get("purpose")
+        if self._check_spec["receipt"] == "percentile":
+            outcome = self._record_percentile(ent, ability, actor, purpose, report)
+        elif self._check_spec["receipt"] == "check":
+            outcome = self._record_ability(ability, actor, purpose, report)
+        else:
+            faces = report.pop("dice")
+            outcome = self._record_check(
+                ent, ability, self._check_spec["family"], purpose, faces, Outcome(**report),
+            )
+        self._clear_parked_roll()
+        self._save()
+        out = outcome.to_dict()
+        out["ability"] = ability
+        return {"ok": True, "kind": "check", "result": out}
+
+    def _finish_parked_kernel(self, pending, resume) -> dict:
+        from .core_bridge import resolve_kernel
+
+        spec = self._kernel_spec
+        action_id = resume.get("action")
+        action = next((row for row in kernels.actions(spec) if row["id"] == action_id), None)
+        if action is None:
+            raise EngineError("Unknown action")
+        ent = self._kernel_actor(resume.get("actor") or pending.get("actor"))
+        target = resume.get("target")
+        tgt = ent if action["target"] == "self" else self._kernel_targets(ent).get(target)
+        if tgt is None:
+            raise EngineError("Target is not available")
+        before = resume.get("before") or {}
+        sides = int(resume.get("sides") or (action.get("roll") or {}).get("sides") or 0)
+        face = self.roller.roll(f"1d{sides}").total
+        try:
+            resolved = resolve_kernel(
+                spec, action_id, ent.id, tgt.id, before, self.roller, face=face,
+            )
+        except ValueError as exc:
+            raise EngineError(str(exc)) from exc
+        participants = {ent.id: ent, tgt.id: tgt}
+        fields = {"balances": kernels.STATE_FIELDS["balances"]}
+        if "tracks" in spec:
+            fields["tracks"] = kernels.STATE_FIELDS["tracks"]
+        if "card_struggle" in spec:
+            fields["hands"] = kernels.STATE_FIELDS["hands"]
+        result = {"kind": "kernel_action", "actor": ent.id, "label": action["label"],
+                  **{key: value for key, value in resolved.items() if key != "hands"}}
+        roll = None
+        if resolved["roll"] is not None:
+            drawn = resolved["roll"]
+            outcome = (resolved["outcome"]["id"] if "outcome" in resolved
+                       else "hit" if resolved["hit"] else "miss")
+            roll = RollRecord(new_id("r"), self.campaign.id, now(), ent.id,
+                              f"1d{action['roll']['sides']}", drawn, [drawn],
+                              purpose=action["label"], outcome=outcome)
+        event = EventRecord(new_id("ev"), self.campaign.id, now(),
+                            "kernel_action", deepcopy(result))
+        for key, field in fields.items():
+            for pid, member in participants.items():
+                member.data[field] = deepcopy(resolved[key][pid])
+        if roll is not None:
+            self.campaign.roll_log.append(roll)
+        self.campaign.event_log.append(event)
+        self._clear_parked_roll()
+        self._save()
+        self._results.append(deepcopy(result))
+        return {"ok": True, **result}
+
+    def _finish_parked_retrieve(self, pending, resume) -> dict:
+        actor = resume.get("actor") or pending.get("actor")
+        result = self.quorum_move(actor, "retrieve")
+        self._clear_parked_roll()
+        self._save()
+        return {"ok": True, **result}
+
+    def _finish_parked_procedure(self, pending) -> dict:
+        from . import core_bridge
+        from .procedure_play import TableRunner, _settle
+        from .procedures import ProcedureError
+
+        resume = pending.get("resume") if isinstance(pending.get("resume"), dict) else {}
+        held_result = resume.get("result") if isinstance(resume.get("result"), dict) else None
+        if not isinstance(held_result, dict):
+            raise EngineError("That roll is no longer waiting")
+        runner = TableRunner(self)
+        runner.draws = list(pending.get("draws") or [])
+        session = held_result.get("session") if isinstance(held_result.get("session"), dict) else {}
+        session = dict(session)
+        session["document"] = self.procedure_doc
+        held_result = dict(held_result)
+        held_result["session"] = session
+        command = {
+            "schema": core_bridge.COMMAND_SCHEMA,
+            "type": "play",
+            "procedure": pending.get("name") or "",
+            "actor": pending.get("actor"),
+        }
+        try:
+            result = core_bridge._supply_faces(
+                held_result, self.roller, command, list(runner.draws),
+            )
+        except ProcedureError as exc:
+            raise EngineError(str(exc)) from exc
+        row = runner.procedures.get(pending.get("name")) or {
+            "id": pending.get("name"), "label": pending.get("name"),
+        }
+        public = _settle(self, runner, row, pending.get("actor"), result, core_bridge.RUST)
+        return {"ok": True, **public}
+
     def _save(self) -> None:
         # A successful change records what the actor can now reach, as edges.
         # A rejected action never gets here, so a refusal cannot grow the graph.
@@ -925,7 +1094,24 @@ class Engine:
         try:
             if self._kernel_executor == "rust":
                 from .core_bridge import resolve_kernel
-                resolved = resolve_kernel(spec, action_id, ent.id, tgt.id, before, self.roller)
+                resolved = resolve_kernel(
+                    spec, action_id, ent.id, tgt.id, before, self.roller,
+                    hold=bool(self.hold_roll_pause),
+                )
+                if resolved.get("status") == "waiting_roll":
+                    self._park_roll({
+                        "kind": "waiting_roll", "route": "kernel", "actor": ent.id,
+                        "name": action_id, "target": tgt.id,
+                        "session": {"pause": {"kind": "waiting_roll",
+                                              "prompt": "Waiting for the roll",
+                                              "participant": ent.id}},
+                        "resume": {
+                            "action": action_id, "actor": ent.id, "target": tgt.id,
+                            "before": before, "sides": resolved.get("sides"),
+                            "request": resolved.get("request"),
+                        },
+                    })
+                    raise RollParked()
             else:
                 from .core_bridge import require_python_gameplay
                 require_python_gameplay("kernel_action")
@@ -1089,16 +1275,34 @@ class Engine:
             from .engines.common import Outcome
             ent = self._resolve(actor)
             try:
-                report = core_bridge.resolve_check(self._check_spec, ent, {
+                inputs = {
                     "standalone": True,
                     "opacity": self._quorum_state().get("opacity") if self.supports_quorum else None,
                     "ability": ability, "difficulty": difficulty, "dc": dc, "bonus": bonus,
                     "penalty": penalty, "spend": spend, "invokes": invokes, "pool": pool,
                     "position": position, "effect": effect, "focus": focus, "purpose": purpose,
                     "footing_changed": footing_changed, "target_rank": target_rank,
-                }, self.roller)
+                }
+                report = core_bridge.resolve_check(
+                    self._check_spec, ent, inputs, self.roller,
+                    hold=bool(self.hold_roll_pause),
+                )
             except ProcedureError as exc:
                 raise EngineError(str(exc)) from exc
+            if report.get("status") == "waiting_roll":
+                self._park_roll({
+                    "kind": "waiting_roll", "route": "check", "actor": ent.id,
+                    "name": ability,
+                    "session": {"pause": {"kind": "waiting_roll",
+                                          "prompt": "Waiting for the roll",
+                                          "participant": ent.id}},
+                    "resume": {
+                        "actor": actor, "ability": ability, "purpose": purpose,
+                        "inputs": inputs, "request": report.get("request"),
+                        "faces": list(report.get("faces") or []),
+                    },
+                })
+                raise RollParked()
             if self._check_spec["receipt"] == "percentile":
                 return self._record_percentile(ent, ability, actor, purpose, report)
             if self._check_spec["receipt"] == "check":
@@ -7858,11 +8062,29 @@ class Engine:
             from . import core_bridge
             from .engines.common import Outcome
             try:
-                report = core_bridge.resolve_check(self._check_spec, ent, {
+                inputs = {
                     "standalone": False, "opacity": state.get("opacity"), "dc": None, "spend": 0,
-                }, self.roller)
+                }
+                report = core_bridge.resolve_check(
+                    self._check_spec, ent, inputs, self.roller,
+                    hold=bool(self.hold_roll_pause),
+                )
             except ValueError as exc:
                 raise EngineError(str(exc)) from exc
+            if report.get("status") == "waiting_roll":
+                self._park_roll({
+                    "kind": "waiting_roll", "route": "quorum_retrieve", "actor": ent.id,
+                    "name": "retrieve",
+                    "session": {"pause": {"kind": "waiting_roll",
+                                          "prompt": "Waiting for the roll",
+                                          "participant": ent.id}},
+                    "resume": {
+                        "actor": ent.id, "inputs": inputs,
+                        "request": report.get("request"),
+                        "faces": list(report.get("faces") or []),
+                    },
+                })
+                raise RollParked()
             report.pop("dice")
             outcome = Outcome(**report)
             opacity = outcome.difficulty

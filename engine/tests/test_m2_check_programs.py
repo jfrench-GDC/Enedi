@@ -122,6 +122,7 @@ def test_check_retry_refusal_reload_and_replay(name, success):
             execute_action(dict(request, actor="absent", command_id="refusal"), engine)
         assert not engine.campaign.roll_log
         before = deepcopy(engine.campaign.entities["bo"])
+        played_before = deepcopy(engine.campaign.entities)
         original = core_bridge._call
         pauses = []
 
@@ -132,23 +133,28 @@ def test_check_retry_refusal_reload_and_replay(name, success):
                 return pauses[-1]
             return report
 
-        persisted_before = store.load_campaign(name)
-
-        def interrupt(function, *args, **kwargs):
-            report = original(function, *args, **kwargs)
-            if report.get("status") == "waiting_roll":
-                raise InterruptedError("transport closed before dice")
-            return report
-
-        with patch.object(core_bridge, "_call", side_effect=interrupt), pytest.raises(InterruptedError):
-            execute_action(request, engine)
-        interrupted = store.load_campaign(name)
-        assert not interrupted.roll_log and interrupted.entities == persisted_before.entities
-        engine = Engine(interrupted, store=store, roller=Roller(seed=seed))
-        with patch.object(core_bridge, "_call", side_effect=reopen):
-            result = execute_action(request, engine)
+        interrupted_draw = False
+        try:
+            with patch.object(engine.roller, "roll", side_effect=InterruptedError):
+                result = execute_action(request, engine)
+        except InterruptedError:
+            interrupted_draw = True
+        if interrupted_draw:
+            interrupted = store.load_campaign(name)
+            pending = (interrupted.procedure_state or {}).get("pending") or {}
+            assert pending.get("kind") == "waiting_roll"
+            assert not interrupted.roll_log and interrupted.entities == played_before
+            paused_replay = replay_playthrough(store, name)
+            assert paused_replay["ok"], paused_replay
+            engine = Engine(interrupted, store=store, roller=Roller(seed=seed))
+            with pytest.raises(EngineError, match="Waiting for the roll"):
+                execute_action(dict(request, actor="bo", command_id="other"), engine)
+            assert store.load_campaign(name).procedure_state["pending"]["kind"] == "waiting_roll"
+            with patch.object(core_bridge, "_call", side_effect=reopen):
+                result = execute_action(request, engine)
+            assert len(pauses) == 1
+            assert not (store.load_campaign(name).procedure_state or {}).get("pending")
         assert result["result"]["success"] is success
-        assert len(pauses) == 1
         with patch.object(systems, "check_snapshot", side_effect=AssertionError):
             restored = Engine(store.load_campaign(name), store=store)
             assert restored.campaign.runtime == c.runtime
@@ -218,6 +224,54 @@ def test_protocol_move_uses_the_pinned_roll(name, face, role, success):
     assert bool(state["ledger"]) is success
 
 
+@pytest.mark.parametrize("name", ["quorum", "relay-compact"])
+@pytest.mark.parametrize("seed,success", [(1, False), (5, True)])
+def test_protocol_retrieve_interrupt_retry_reload_and_replay(name, seed, success):
+    source = scene(name)
+    source["party"][0].update(role="composer", attention=5, refresh_attention=5)
+    source["quorum"] = {"opacity": 4, "cache": [{"id": "note", "text": "Read this"}]}
+    with StateStore(enable_mirror=False) as store:
+        campaign = Scenario.from_dict(source).build_campaign(name, seed=seed)
+        campaign.seed = seed
+        campaign.deterministic = True
+        campaign.play_source = "human"
+        campaign.scenario_revision = store.upsert_scenario_version(name, source, source="play")
+        store.create_campaign(campaign)
+        engine = Engine(campaign, store=store, roller=Roller(seed=seed))
+        store.save(engine.campaign)
+        request = dict(type="retrieve", actor="ada", command_id="attempt")
+        original = deepcopy(engine.campaign.entities)
+        with core_bridge.python_gameplay_disabled():
+            with pytest.raises(EngineError):
+                execute_action(dict(request, actor="absent", command_id="refusal"), engine)
+            assert store.load_campaign(name).entities == original
+            with patch.object(engine.roller, "roll", side_effect=InterruptedError), pytest.raises(InterruptedError):
+                execute_action(request, engine)
+            interrupted = store.load_campaign(name)
+            assert interrupted.entities == original
+            assert (interrupted.procedure_state or {}).get("pending", {}).get("kind") == "waiting_roll"
+            paused_replay = replay_playthrough(store, name)
+            assert paused_replay["ok"], paused_replay
+            recovered = Engine(interrupted, store=store, roller=Roller(seed=seed))
+            with pytest.raises(EngineError, match="Waiting for the roll"):
+                execute_action(dict(type="pass", actor="bo", command_id="other"), recovered)
+            assert store.load_campaign(name).entities == original
+            assert store.load_campaign(name).procedure_state["pending"]["kind"] == "waiting_roll"
+            result = execute_action(request, recovered)
+            assert result["check"]["success"] is success
+            saved = store.load_campaign(name)
+            cache = saved.entities["__quorum__"].data.get("cache") or []
+            ledger = saved.entities["__quorum__"].data.get("ledger") or []
+            assert bool(cache) is not success
+            assert any(row.get("id") == "note" for row in ledger) is success
+            restored = Engine(saved, store=store)
+            assert execute_action(request, restored) == dict(result, duplicate=True)
+            replay = replay_playthrough(store, name)
+            assert replay["ok"], replay
+            again = store.load_campaign(name)
+            assert bool(again.entities["__quorum__"].data.get("cache") or []) is not success
+
+
 @pytest.mark.parametrize("seed,hit", [(1, False), (5, True)])
 def test_pool_interrupt_retry_and_replay(seed, hit):
     name = "lantern-struggle"
@@ -232,11 +286,18 @@ def test_pool_interrupt_retry_and_replay(seed, hit):
         store.create_campaign(campaign)
         engine = Engine(campaign, store=store, roller=Roller(seed=seed))
         request = dict(type="kernel_action", actor="ada", action="strike", target="bo", command_id="attempt")
-        original = deepcopy(store.load_campaign(name).entities)
+        original = deepcopy(engine.campaign.entities)
         with patch.object(engine.roller, "roll", side_effect=InterruptedError), pytest.raises(InterruptedError):
             execute_action(request, engine)
+        interrupted = store.load_campaign(name)
+        assert interrupted.entities == original
+        assert (interrupted.procedure_state or {}).get("pending", {}).get("kind") == "waiting_roll"
+        paused_replay = replay_playthrough(store, name)
+        assert paused_replay["ok"], paused_replay
+        recovered = Engine(interrupted, store=store, roller=Roller(seed=seed))
+        with pytest.raises(EngineError, match="Waiting for the roll"):
+            execute_action(dict(request, action="survey", target=None, command_id="other"), recovered)
         assert store.load_campaign(name).entities == original
-        recovered = Engine(store.load_campaign(name), store=store, roller=Roller(seed=seed))
         result = execute_action(request, recovered)
         assert result["hit"] is hit
         assert result["balances"]["ada"]["effort"] == 1

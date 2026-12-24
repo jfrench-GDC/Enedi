@@ -263,7 +263,11 @@ def _blocked(engine, runner, actor, row):
 def _waiting(pending, actor):
     if not pending:
         return ""
-    pause = pending["session"]["pause"]
+    if pending.get("kind") == "waiting_roll" or pending.get("route"):
+        if pending.get("actor") == actor:
+            return "Waiting for the roll"
+        return "Waiting for the acting player"
+    pause = ((pending.get("session") or {}).get("pause") or {})
     if pause.get("participant") == "gm":
         return "Waiting for the GM"
     if pending["actor"] == actor:
@@ -727,6 +731,8 @@ def perform(engine, actor, name, command_id=None, target=None):
     if name == END_TURN_ACTION:
         return _apply_turn(engine, command_id=command_id)
     pending = engine.campaign.procedure_state.get("pending")
+    if isinstance(pending, dict) and pending.get("kind") == "waiting_roll":
+        raise EngineError(_waiting(pending, actor))
     if executor == core_bridge.RUST and pending and isinstance(name, str):
         pause = (pending.get("session") or {}).get("pause") or {}
         # Rust accepts or refuses the answer. This path does not recompute
@@ -813,6 +819,7 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
     try:
         result = core_bridge.apply_command(
             core_bridge.RUST, session, command, roller=engine.roller,
+            hold=bool(getattr(engine, "hold_roll_pause", False)),
         )
     except ProcedureError as exc:
         raise EngineError(str(exc)) from exc
@@ -998,6 +1005,7 @@ def _resume(engine, pending, choice, command_id=None):
         try:
             result = core_bridge.apply_command(
                 executor, session, command, roller=engine.roller, drawn=runner.draws,
+                hold=bool(getattr(engine, "hold_roll_pause", False)),
             )
         except ProcedureError as exc:
             from .engine import EngineError
@@ -1025,10 +1033,24 @@ def _settle(engine, runner, row, actor, result, executor):
              if isinstance(receipt.get("rolls"), list) else list(runner.draws))
     state = _state_patch(session, receipt, executor)
     _keep_command_log(state, session, result)
-    if result["status"] in ("waiting_choice", "waiting_participant", "waiting_reaction"):
+    if result["status"] in ("waiting_choice", "waiting_participant", "waiting_reaction", "waiting_roll"):
         state["pending"] = {"decision": new_id("decision"), "actor": actor, "name": name,
                             "draws": drawn,
                             "session": {k: v for k, v in session.items() if k != "document"}}
+        if result["status"] == "waiting_roll":
+            state["pending"]["kind"] = "waiting_roll"
+            state["pending"]["route"] = "procedure"
+            pause = state["pending"]["session"].get("pause")
+            if not isinstance(pause, dict):
+                state["pending"]["session"]["pause"] = {
+                    "kind": "waiting_roll", "prompt": "Waiting for the roll",
+                    "participant": actor,
+                }
+            else:
+                pause.setdefault("kind", "waiting_roll")
+            held = {key: value for key, value in result.items() if key != "command"}
+            held["session"] = state["pending"]["session"]
+            state["pending"]["resume"] = {"result": held}
         previous = campaign.procedure_state
         campaign.procedure_state = state
         try:
