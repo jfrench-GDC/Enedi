@@ -4,7 +4,7 @@
 //! during transition: callers serialise Archive and Store commits on the same
 //! path.
 
-use crate::store::Store;
+use crate::store::{supported_schema, Store};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 
@@ -28,6 +28,7 @@ impl Archive {
     /// Open or create an isolated archive database at `path`.
     pub fn open(path: &str) -> Result<Self, String> {
         let conn = Connection::open(path).map_err(|err| err.to_string())?;
+        supported_schema(&conn, path)?;
         let mut archive = Self {
             conn,
             path: path.to_string(),
@@ -94,6 +95,7 @@ impl Archive {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| err.to_string())?;
+        supported_schema(&tx, &self.path)?;
         migrate_tables(&tx)?;
         tx.commit().map_err(|err| err.to_string())?;
         Ok(())

@@ -45,7 +45,10 @@ jobs:
           python -m pip install -r engine/requirements.txt pytest jsonschema "maturin>=1.7,<2"
 
       - name: Rust toolchain
-        run: rustup show
+        run: |
+          channel=$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
+          cargo --version
 
       - uses: actions/cache@v4
         with:
