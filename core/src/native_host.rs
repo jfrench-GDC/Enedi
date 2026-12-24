@@ -216,6 +216,21 @@ fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
     if !claim_id.is_empty() && stored_claim == claim_id && claim_id != connection_id {
         return None;
     }
+    let holds_private_seat_claim =
+        state
+            .get("seats")
+            .and_then(Value::as_object)
+            .is_some_and(|seats| {
+                seats.values().any(|held| {
+                    held.get("connection_id").and_then(Value::as_str) == Some(connection_id)
+                        && held.get("claim_id").and_then(Value::as_str) == Some(claim_id)
+                        && !claim_id.is_empty()
+                        && claim_id != connection_id
+                })
+            });
+    if holds_private_seat_claim {
+        return None;
+    }
     let role = state
         .get("roles")
         .and_then(|roles| roles.get(connection_id))

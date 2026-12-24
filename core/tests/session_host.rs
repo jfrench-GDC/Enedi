@@ -338,7 +338,9 @@ fn the_http_host_reads_the_body_hides_secrets_and_refuses_a_player_shutdown() {
     use std::time::Duration;
 
     let (dir, path) = temp_db("enedi-host-http");
-    let host = Arc::new(NativeHost::open(&path, "dock-campaign", procedure_campaign()).unwrap());
+    let mut campaign = procedure_campaign();
+    campaign["seats"] = json!(["ada", "bram", "cyd"]);
+    let host = Arc::new(NativeHost::open(&path, "dock-campaign", campaign).unwrap());
     host.request(json!({"op": "tokens", "host_token": "host-token", "guest_token": "guest-token"}))
         .unwrap();
     let listener = enedi_core::native_host::serve(Arc::clone(&host), "127.0.0.1:0").unwrap();
@@ -495,7 +497,7 @@ fn the_http_host_reads_the_body_hides_secrets_and_refuses_a_player_shutdown() {
         .is_empty());
     let public = post(
         addr,
-        r#"{"op":"join","connection_id":"lobby-phone","token":"guest-token","seat":"bram"}"#,
+        r#"{"op":"join","connection_id":"lobby-phone","token":"guest-token","seat":"cyd"}"#,
     );
     assert_eq!(public["code"], "CLAIMED", "{public}");
     let public_recover = post(
@@ -506,6 +508,29 @@ fn the_http_host_reads_the_body_hides_secrets_and_refuses_a_player_shutdown() {
         public_recover["code"], "CONNECTION_TAKEN",
         "{public_recover}"
     );
+    let late = post(
+        addr,
+        r#"{"op":"join","connection_id":"late-phone","token":"guest-token"}"#,
+    );
+    assert_eq!(late["code"], "JOINED", "{late}");
+    let late_token = late["connection_token"].as_str().unwrap();
+    let late_claim = post(
+        addr,
+        &format!(
+            r#"{{"op":"claim","connection_id":"late-phone","connection_token":"{late_token}","seat":"bram","claim_id":"claim-bram"}}"#
+        ),
+    );
+    assert_eq!(late_claim["code"], "CLAIMED", "{late_claim}");
+    let late_reconnect = post(
+        addr,
+        r#"{"op":"reconnect","connection_id":"late-phone","claim_id":"claim-bram"}"#,
+    );
+    assert_eq!(late_reconnect["code"], "RECONNECTED", "{late_reconnect}");
+    let stolen_seat_claim = post(
+        addr,
+        r#"{"op":"reconnect","connection_id":"late-phone","claim_id":"claim-ada"}"#,
+    );
+    assert_eq!(stolen_seat_claim["code"], "DENIED", "{stolen_seat_claim}");
     let gm_again = post(
         addr,
         r#"{"op":"authenticate","connection_id":"gm","token":"host-token"}"#,
