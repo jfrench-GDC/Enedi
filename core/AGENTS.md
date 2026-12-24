@@ -13,7 +13,7 @@
 - The host may draw the faces Rust requests. Rust names count and sides and refuses an illegal die. The host draw is not a second rules engine.
 - Rehearsal (`rehearse`) and the live executor must agree on mechanical outcomes for mechanics this crate claims.
 - `session_host` (`core/src/session_host.rs`) stores one saved campaign and attaches connections to it. A second connection reads that same save. A command with no attached session is refused and the save is unchanged. An attached command is not applied. This gate does not read a command id, a digest, a seat, or an offer.
-- `content` (`core/src/content.rs`) reads YAML and JSON. `authoring_v2` is the only rules format it accepts. A scenario import keeps the places, people, facts, party, journal, and other sections the file already wrote. An unknown format, a missing name, or an unreachable place is refused, and nothing is imported. `pack` (`core/src/pack.rs`) extracts PDF text and classifies a pack path. A scenario written from a pack is accepted only when the content reader accepts it.
+- `content` (`core/src/content.rs`) reads YAML and JSON. `authoring_v2` is the only rules format it accepts. A scenario import keeps the places, people, facts, party, journal, and other sections the file already wrote. A missing title or display name stays missing. An unknown format, a missing start, or an unreachable place is refused, and nothing is imported. `pack` (`core/src/pack.rs`) extracts PDF text and classifies a pack path. A scenario written from a pack is accepted only when the content reader accepts it.
 
 ## When you add a mechanic
 

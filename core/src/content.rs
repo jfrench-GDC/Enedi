@@ -10,19 +10,20 @@
 //!
 //! A scenario file is a separate document. This reader keeps the id, title,
 //! ruleset, credits, places, people, facts, objectives, items, encounters,
-//! journal, party, reactions, art, and the other fields that file already
-//! wrote. A template id stays a reference. A missing start, an exit or a
-//! person at a place the file does not name, a place nothing can reach, or a
-//! feature or person without the name the file already gives is refused, and
-//! nothing is imported. It does not fill a title, a ruleset, a kit row, or a
-//! character. Dialogue keeps the spoken lines and the numbers the file already
-//! wrote. A blank line is not authored. A feature check keeps the ability,
-//! target, and tag the file already wrote, and a sound keeps its file name.
-//! Neither is invented, and the sound bytes are not copied. A party sheet
-//! keeps the rows the file already wrote, and a missing hit-point total is
-//! not filled. An encounter keeps the name, place, note, reward, and the
-//! enemy fields the file already wrote. A missing hit-point total on an enemy
-//! stays missing. A journal entry keeps the text the file already wrote. An
+//! journal, party, reactions, art, doors, pools, and the other fields that
+//! file already wrote. A template id stays a reference. A missing start, an
+//! exit or a person at a place the file does not name, or a place nothing
+//! can reach is refused, and nothing is imported. A missing title, ruleset,
+//! or display name stays missing. It does not fill a title, a ruleset, a
+//! kit row, or a character. Dialogue keeps the spoken lines and the numbers
+//! the file already wrote. A blank line is not authored. A feature check
+//! keeps the ability, target, and tag the file already wrote, and a sound
+//! keeps its file name and any gain the file already wrote. Neither is
+//! invented, and the sound bytes are not copied. A party sheet keeps the
+//! rows the file already wrote, and a missing hit-point total is not filled.
+//! An encounter keeps the name, place, note, reward, and the enemy fields
+//! the file already wrote. A missing hit-point total on an enemy stays
+//! missing. A journal entry keeps the text the file already wrote. An
 //! entry with no text is left out, and a trigger that names something this
 //! file did not is refused. A `journal_file` name is kept. Opening that
 //! sibling file happens only when the caller names the scenario path. A fact
@@ -794,6 +795,7 @@ const ITEM_FIELDS: &[&str] = &[
     "improvised",
     "journal",
     "kindles",
+    "location",
     "sounds",
     "uses",
     "variant",
@@ -840,6 +842,8 @@ const PERSON_FIELDS: &[&str] = &[
     "reacts_to",
     "sounds",
     "text",
+    "hp",
+    "hidden",
 ];
 const PLACE_FIELDS: &[&str] = &[
     "id",
@@ -863,6 +867,7 @@ const PLACE_FIELDS: &[&str] = &[
     "kind",
     "part_id",
     "area_key",
+    "doors",
 ];
 const FEATURE_FIELDS: &[&str] = &[
     "id",
@@ -880,6 +885,7 @@ const FEATURE_FIELDS: &[&str] = &[
     "requires_item",
     "text_unblocked",
     "on_examine",
+    "pool",
 ];
 const CHECK_FIELDS: &[&str] = &["ability", "dc", "partial", "tag"];
 const SCENARIO_PROSE: &[&str] = &[
@@ -917,7 +923,7 @@ struct PlaceFeature {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     check: Option<FeatureCheck>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    sounds: BTreeMap<String, String>,
+    sounds: BTreeMap<String, Value>,
     #[serde(flatten)]
     kept: BTreeMap<String, Value>,
 }
@@ -925,6 +931,7 @@ struct PlaceFeature {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 struct ScenarioPlace {
     id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     description: String,
@@ -939,6 +946,7 @@ struct ScenarioPlace {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 struct ScenarioPerson {
     id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     template_id: String,
@@ -963,7 +971,9 @@ struct ScenarioPerson {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 struct SavedScenario {
     id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     ruleset: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     designer: String,
@@ -1062,6 +1072,7 @@ struct ScenarioEnemy {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 struct ScenarioEncounter {
     id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     trigger: String,
@@ -1080,6 +1091,7 @@ struct ScenarioEncounter {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 struct ScenarioItem {
     id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     template_id: String,
@@ -1168,7 +1180,7 @@ fn merge_journal_file(document: &mut Value, path: &str) -> Result<(), Vec<Diagno
     else {
         return Ok(());
     };
-    if name.contains('/') || name.contains('\\') || name.contains("..") {
+    if !sibling_file_name(name) {
         return Err(vec![diagnostic(
             "/journal_file",
             "UNSUPPORTED_ASSET",
@@ -1301,19 +1313,11 @@ fn scenario_shape(value: &mut Value) -> Option<Diagnostic> {
     ) {
         return Some(problem);
     }
-    if let Some(problem) = required_text(
-        object,
-        "title",
-        "missing title. Keep the title this file already uses. This file was not imported.",
-    ) {
-        return Some(problem);
-    }
-    if let Some(problem) = required_text(
-        object,
-        "ruleset",
-        "missing ruleset. Name the ruleset this file already uses. This file was not imported.",
-    ) {
-        return Some(problem);
+    for key in ["title", "ruleset"] {
+        if let Some(problem) = optional_text(object, key, "") {
+            return Some(problem);
+        }
+        drop_if_blank(object, key);
     }
     if let Some(problem) = required_text(
         object,
@@ -1341,7 +1345,7 @@ fn scenario_shape(value: &mut Value) -> Option<Diagnostic> {
         drop_if_blank(object, key);
     }
     if let Some(name) = object.get("journal_file").and_then(Value::as_str) {
-        if name.contains('/') || name.contains('\\') || name.contains("..") {
+        if !sibling_file_name(name) {
             return Some(diagnostic(
                 "/journal_file",
                 "UNSUPPORTED_ASSET",
@@ -1486,7 +1490,7 @@ fn place_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
             return Some(diagnostic(
                 &path,
                 "INVALID_PLACE",
-                "each place needs an id and a name. This file was not imported.",
+                "each place needs an id. This file was not imported.",
             ));
         };
         if let Some(problem) = unsupported_key(place, PLACE_FIELDS, &path) {
@@ -1503,13 +1507,10 @@ fn place_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
         ) {
             return Some(at_path(&path, problem));
         }
-        if let Some(problem) = required_text(
-            place,
-            "name",
-            "each place needs the name this file already gives. This file was not imported.",
-        ) {
-            return Some(at_path(&path, problem));
+        if let Some(problem) = optional_text(place, "name", &path) {
+            return Some(problem);
         }
+        drop_if_blank(place, "name");
         if let Some(problem) = optional_text(place, "description", &path) {
             return Some(problem);
         }
@@ -1706,21 +1707,13 @@ fn feature_sounds(feature: &mut Map<String, Value>, path: &str) -> Option<Diagno
                     ),
                 ));
             }
-            let Some(Value::String(file)) = map.get(&key) else {
-                return Some(diagnostic(
-                    &format!("{path}/sounds/{name}"),
-                    "INVALID_FEATURE",
-                    "each sound must name a file this document already has. This file was not imported.",
-                ));
-            };
-            let file = file.trim();
-            if file.is_empty() {
-                continue;
+            match kept_sound(map.get(&key), &format!("{path}/sounds/{name}")) {
+                Ok(None) => continue,
+                Ok(Some(sound)) => {
+                    kept.insert(name.to_string(), sound);
+                }
+                Err(problem) => return Some(problem),
             }
-            if let Some(problem) = asset_ref("audio", file, &format!("{path}/sounds/{name}")) {
-                return Some(problem);
-            }
-            kept.insert(name.to_string(), json!(file));
         }
         if kept.is_empty() {
             true
@@ -1733,6 +1726,52 @@ fn feature_sounds(feature: &mut Map<String, Value>, path: &str) -> Option<Diagno
         feature.remove("sounds");
     }
     None
+}
+
+fn sibling_file_name(name: &str) -> bool {
+    let path = std::path::Path::new(name);
+    path.file_name().and_then(|file| file.to_str()) == Some(name)
+        && !name.contains(':')
+        && name != "."
+        && name != ".."
+}
+
+fn kept_sound(value: Option<&Value>, path: &str) -> Result<Option<Value>, Diagnostic> {
+    let invalid = || {
+        diagnostic(
+            path,
+            "INVALID_FEATURE",
+            "each sound must name a file this document already has. This file was not imported.",
+        )
+    };
+    match value {
+        Some(Value::String(file)) => {
+            let file = file.trim();
+            if file.is_empty() {
+                return Ok(None);
+            }
+            if let Some(problem) = asset_ref("audio", file, path) {
+                return Err(problem);
+            }
+            Ok(Some(json!(file)))
+        }
+        Some(Value::Object(object)) => {
+            let Some(Value::String(file)) = object.get("file") else {
+                return Err(invalid());
+            };
+            let file = file.trim();
+            if file.is_empty() {
+                return Ok(None);
+            }
+            if let Some(problem) = asset_ref("audio", file, path) {
+                return Err(problem);
+            }
+            let mut kept = object.clone();
+            kept.insert("file".to_string(), json!(file));
+            Ok(Some(Value::Object(kept)))
+        }
+        _ => Err(invalid()),
+    }
 }
 
 fn optional_whole(
@@ -1828,13 +1867,10 @@ fn person_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
         ) {
             return Some(at_path(&path, problem));
         }
-        if let Some(problem) = required_text(
-            person,
-            "name",
-            "each person needs the name this file already gives. This file was not imported.",
-        ) {
-            return Some(at_path(&path, problem));
+        if let Some(problem) = optional_text(person, "name", &path) {
+            return Some(problem);
         }
+        drop_if_blank(person, "name");
         for key in [
             "template_id",
             "personality",
@@ -2140,13 +2176,13 @@ fn item_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
             return Some(diagnostic(
                 &path,
                 "INVALID_ITEM",
-                "each item needs an id and a name. This file was not imported.",
+                "each item needs an id. This file was not imported.",
             ));
         };
         if let Some(problem) = unsupported_key(item, ITEM_FIELDS, &path) {
             return Some(problem);
         }
-        for key in ["id", "name", "template_id", "kind", "at"] {
+        for key in ["id", "name", "template_id", "kind", "at", "location"] {
             trim_string(item, key);
             drop_if_null(item, key);
         }
@@ -2157,14 +2193,7 @@ fn item_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
         ) {
             return Some(at_path(&path, problem));
         }
-        if let Some(problem) = required_text(
-            item,
-            "name",
-            "each item needs the name this file already gives. This file was not imported.",
-        ) {
-            return Some(at_path(&path, problem));
-        }
-        for key in ["template_id", "kind", "at"] {
+        for key in ["name", "template_id", "kind", "at", "location"] {
             if let Some(problem) = optional_text(item, key, &path) {
                 return Some(problem);
             }
@@ -2202,7 +2231,7 @@ fn encounter_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
             return Some(diagnostic(
                 &path,
                 "INVALID_ENCOUNTER",
-                "each encounter needs an id and a name. This file was not imported.",
+                "each encounter needs an id. This file was not imported.",
             ));
         };
         if let Some(problem) = unsupported_key(encounter, ENCOUNTER_FIELDS, &path) {
@@ -2219,13 +2248,10 @@ fn encounter_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
         ) {
             return Some(at_path(&path, problem));
         }
-        if let Some(problem) = required_text(
-            encounter,
-            "name",
-            "each encounter needs the name this file already gives. This file was not imported.",
-        ) {
-            return Some(at_path(&path, problem));
+        if let Some(problem) = optional_text(encounter, "name", &path) {
+            return Some(problem);
         }
+        drop_if_blank(encounter, "name");
         for key in ["trigger", "location", "note"] {
             if let Some(problem) = optional_text(encounter, key, &path) {
                 return Some(problem);
@@ -2700,6 +2726,17 @@ fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
                     item.at
                 ),
             ));
+        }
+        if let Some(location) = item.kept.get("location").and_then(Value::as_str) {
+            if !location.is_empty() && !ids.contains(location) {
+                problems.push(diagnostic(
+                    &format!("/items/{index}/location"),
+                    "UNKNOWN_REFERENCE",
+                    format!(
+                        "location \"{location}\" is not a place in this file. Point it at one this document already names. This file was not imported."
+                    ),
+                ));
+            }
         }
     }
     for (index, encounter) in document.encounters.iter().enumerate() {
@@ -3243,24 +3280,17 @@ mod tests {
     fn a_missing_start_or_unreachable_place_is_not_imported() {
         let mut missing_title = corridor();
         missing_title.as_object_mut().unwrap().remove("title");
-        let refused_title = parsed(&import_scenario(&missing_title.to_string()));
-        assert_eq!(refused_title["ok"], json!(false));
-        assert!(refused_title.get("document").is_none());
-        assert_eq!(refused_title["diagnostics"][0]["path"], "/title");
-        assert_eq!(refused_title["diagnostics"][0]["code"], "MISSING_FIELD");
-        let title_message = refused_title["diagnostics"][0]["message"].as_str().unwrap();
-        assert!(title_message.contains("not imported"), "{title_message}");
-        assert!(!title_message.contains("Untitled"), "{title_message}");
+        let kept_title = parsed(&import_scenario(&missing_title.to_string()));
+        assert_eq!(kept_title["ok"], json!(true), "{kept_title}");
+        assert!(kept_title["document"].get("title").is_none());
+        assert_ne!(kept_title["document"]["title"], json!("Untitled"));
 
         let mut missing_ruleset = corridor();
         missing_ruleset.as_object_mut().unwrap().remove("ruleset");
-        let refused_ruleset = parsed(&import_scenario(&missing_ruleset.to_string()));
-        assert_eq!(refused_ruleset["ok"], json!(false));
-        assert!(refused_ruleset.get("document").is_none());
-        assert!(!refused_ruleset["diagnostics"][0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("hearth-kit"));
+        let kept_ruleset = parsed(&import_scenario(&missing_ruleset.to_string()));
+        assert_eq!(kept_ruleset["ok"], json!(true), "{kept_ruleset}");
+        assert!(kept_ruleset["document"].get("ruleset").is_none());
+        assert_ne!(kept_ruleset["document"]["ruleset"], json!("hearth-kit"));
 
         let mut missing_start = corridor();
         missing_start
@@ -3494,11 +3524,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("name");
-        let refused_name = parsed(&import_scenario(&missing_name.to_string()));
-        assert_eq!(refused_name["ok"], json!(false));
-        assert!(refused_name.get("document").is_none());
-        assert_eq!(refused_name["diagnostics"][0]["path"], "/npcs/0/name");
-        assert_eq!(refused_name["diagnostics"][0]["code"], "MISSING_FIELD");
+        let kept_name = parsed(&import_scenario(&missing_name.to_string()));
+        assert_eq!(kept_name["ok"], json!(true), "{kept_name}");
+        assert_eq!(kept_name["document"]["npcs"][0]["id"], "maren");
+        assert!(kept_name["document"]["npcs"][0].get("name").is_none());
 
         let mut unknown_place = with_maren(corridor());
         unknown_place["npcs"][0]["location"] = json!("hollow");
@@ -3792,11 +3821,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("name");
-        let refused_name = parsed(&import_scenario(&missing_name.to_string()));
-        assert_eq!(refused_name["ok"], json!(false));
-        assert!(refused_name.get("document").is_none());
-        assert_eq!(refused_name["diagnostics"][0]["path"], "/items/0/name");
-        assert_eq!(refused_name["diagnostics"][0]["code"], "MISSING_FIELD");
+        let kept_name = parsed(&import_scenario(&missing_name.to_string()));
+        assert_eq!(kept_name["ok"], json!(true), "{kept_name}");
+        assert_eq!(kept_name["document"]["items"][0]["id"], "ring");
+        assert!(kept_name["document"]["items"][0].get("name").is_none());
 
         let mut unknown_place = with_ring(corridor());
         unknown_place["items"][0]["at"] = json!("hollow");
@@ -4079,11 +4107,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("name");
-        let refused_name = parsed(&import_scenario(&missing_name.to_string()));
-        assert_eq!(refused_name["ok"], json!(false));
-        assert!(refused_name.get("document").is_none());
-        assert_eq!(refused_name["diagnostics"][0]["path"], "/encounters/0/name");
-        assert_eq!(refused_name["diagnostics"][0]["code"], "MISSING_FIELD");
+        let kept_name = parsed(&import_scenario(&missing_name.to_string()));
+        assert_eq!(kept_name["ok"], json!(true), "{kept_name}");
+        assert_eq!(kept_name["document"]["encounters"][0]["id"], "bridge-guard");
+        assert!(kept_name["document"]["encounters"][0].get("name").is_none());
 
         let mut unknown_place = with_guard(corridor());
         unknown_place["encounters"][0]["location"] = json!("hollow");
@@ -4237,6 +4264,14 @@ mod tests {
         assert!(refused_file.get("document").is_none());
         assert_eq!(refused_file["diagnostics"][0]["code"], "UNSUPPORTED_ASSET");
         assert_eq!(refused_file["diagnostics"][0]["path"], "/journal_file");
+
+        let mut drive = corridor();
+        drive["journal_file"] = json!("C:notes.yaml");
+        let refused_drive = parsed(&import_scenario(&drive.to_string()));
+        assert_eq!(refused_drive["ok"], json!(false));
+        assert!(refused_drive.get("document").is_none());
+        assert_eq!(refused_drive["diagnostics"][0]["code"], "UNSUPPORTED_ASSET");
+        assert_eq!(refused_drive["diagnostics"][0]["path"], "/journal_file");
     }
 
     #[test]
@@ -4291,5 +4326,77 @@ mod tests {
         assert_eq!(again["document"]["art"], document["art"]);
         assert_eq!(again["document"]["party"][0]["hp"], json!(7));
         assert_eq!(again["document"]["npcs"][0]["lines"]["knife_dc"], json!(12));
+    }
+
+    #[test]
+    fn play_keeps_doors_pools_and_a_sound_gain_the_file_already_wrote() {
+        let mut source = corridor();
+        source.as_object_mut().unwrap().remove("title");
+        source["locations"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("name");
+        source["locations"][0]["doors"] = json!([{
+            "to": "bridge",
+            "locked": true,
+            "opens_with": "ring"
+        }]);
+        source["locations"][0]["features"] = json!([{
+            "id": "hearth",
+            "name": "The Cold Hearth",
+            "pool": ["ring"],
+            "sounds": {
+                "fail": "sfx-hearth-fail.mp3",
+                "open": {"file": "sfx-hearth-open.mp3", "gain": 0.8}
+            }
+        }]);
+        source["npcs"] = json!([{
+            "id": "guide",
+            "location": "square",
+            "hp": 0,
+            "hidden": true
+        }]);
+        source["items"] = json!([{"id": "ring", "location": "square"}]);
+        source["encounters"] = json!([{
+            "id": "trial",
+            "location": "square",
+            "enemies": [{"id": "foe", "name": "Foe", "hp": 3}]
+        }]);
+        let imported = parsed(&import_scenario(&source.to_string()));
+        assert_eq!(imported["ok"], json!(true), "{imported}");
+        let document = &imported["document"];
+        assert!(document.get("title").is_none());
+        assert_ne!(document["title"], json!("Untitled"));
+        assert!(document["locations"][0].get("name").is_none());
+        assert_eq!(document["locations"][0]["doors"][0]["opens_with"], "ring");
+        assert_eq!(
+            document["locations"][0]["features"][0]["pool"],
+            json!(["ring"])
+        );
+        assert_eq!(
+            document["locations"][0]["features"][0]["sounds"]["open"]["file"],
+            "sfx-hearth-open.mp3"
+        );
+        assert_eq!(
+            document["locations"][0]["features"][0]["sounds"]["open"]["gain"],
+            json!(0.8)
+        );
+        assert!(document["npcs"][0].get("name").is_none());
+        assert_eq!(document["npcs"][0]["hp"], json!(0));
+        assert_eq!(document["npcs"][0]["hidden"], json!(true));
+        assert!(document["items"][0].get("name").is_none());
+        assert_eq!(document["items"][0]["location"], "square");
+        assert!(document["encounters"][0].get("name").is_none());
+        let exported = parsed(&export_scenario(&document.to_string(), "yaml"));
+        assert_eq!(exported["ok"], json!(true), "{exported}");
+        let again = parsed(&import_scenario(exported["body"].as_str().unwrap()));
+        assert_eq!(
+            again["document"]["locations"][0]["doors"][0]["to"],
+            "bridge"
+        );
+        assert_eq!(
+            again["document"]["locations"][0]["features"][0]["sounds"]["open"]["gain"],
+            json!(0.8)
+        );
     }
 }

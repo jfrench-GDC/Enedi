@@ -3206,6 +3206,18 @@ def create_scenario_file(
     return path
 
 
+def _discard_written_scenario(path: Path) -> None:
+    """Remove a scenario this commit wrote, including the shelves beside it."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    for kind in ("art", "locations", "portraits", "audio", "docs"):
+        shelf = _scenario_shelf(path, kind)
+        if shelf.is_dir():
+            shutil.rmtree(shelf, ignore_errors=True)
+
+
 def _require_rust_scenario(path: Path) -> None:
     """Keep a written scenario only when the Rust reader accepts it."""
     from .content_import import import_path
@@ -3213,10 +3225,7 @@ def _require_rust_scenario(path: Path) -> None:
     report = import_path(str(path))
     if report.get("ok"):
         return
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        pass
+    _discard_written_scenario(path)
     diagnostics = report.get("diagnostics") or []
     detail = "; ".join(
         f"{row.get('path') or '/'}: {row.get('message') or row.get('code') or 'refused'}"
@@ -3312,8 +3321,6 @@ def commit_pack(
         assets_copied = _copy_accepted_assets(queue, stage, path)
         _bind_assets_into_scenario(path, queue)
 
-    kit_summary = _upsert_kit_from_queue(queue, ruleset)
-
     try:
         _require_rust_scenario(path)
     except ValueError as exc:
@@ -3323,6 +3330,8 @@ def commit_pack(
             "path": str(path),
             "scenario_id": scenario_id,
         }
+
+    kit_summary = _upsert_kit_from_queue(queue, ruleset)
 
     save_queue(session, queue)
     (stage / "committed").touch()

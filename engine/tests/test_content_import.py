@@ -322,20 +322,18 @@ def test_scenario_places_round_trip_credits_and_the_named_start():
 def test_a_missing_start_or_unreachable_place_is_not_imported():
     missing_title = corridor()
     del missing_title["title"]
-    refused_title = scenario_report(json.dumps(missing_title))
-    assert refused_title["ok"] is False
-    assert "document" not in refused_title
-    assert refused_title["diagnostics"][0]["path"] == "/title"
-    assert refused_title["diagnostics"][0]["code"] == "MISSING_FIELD"
-    assert "not imported" in refused_title["diagnostics"][0]["message"]
-    assert "Untitled" not in refused_title["diagnostics"][0]["message"]
+    kept_title = scenario_report(json.dumps(missing_title))
+    assert kept_title["ok"] is True, kept_title
+    assert "title" not in kept_title["document"]
+    assert kept_title["document"].get("title") != "Untitled"
 
     missing_ruleset = corridor()
     del missing_ruleset["ruleset"]
-    refused_ruleset = scenario_report(json.dumps(missing_ruleset))
-    assert refused_ruleset["ok"] is False
-    assert "document" not in refused_ruleset
-    assert "hearth-kit" not in refused_ruleset["diagnostics"][0]["message"]
+    kept_ruleset = scenario_report(json.dumps(missing_ruleset))
+    assert kept_ruleset["ok"] is True, kept_ruleset
+    assert "ruleset" not in kept_ruleset["document"]
+    assert kept_ruleset["document"].get("ruleset") != "hearth-kit"
+    assert kept_ruleset["document"].get("ruleset") != "ember-lite"
 
     missing_start = corridor()
     del missing_start["starting_location"]
@@ -520,11 +518,10 @@ def test_scenario_people_round_trip_without_filling_a_kit_row():
 def test_a_person_without_a_name_or_an_unknown_place_is_not_imported():
     missing_name = with_maren(corridor())
     del missing_name["npcs"][0]["name"]
-    refused_name = scenario_report(json.dumps(missing_name))
-    assert refused_name["ok"] is False
-    assert "document" not in refused_name
-    assert refused_name["diagnostics"][0]["path"] == "/npcs/0/name"
-    assert refused_name["diagnostics"][0]["code"] == "MISSING_FIELD"
+    kept_name = scenario_report(json.dumps(missing_name))
+    assert kept_name["ok"] is True, kept_name
+    assert kept_name["document"]["npcs"][0]["id"] == "maren"
+    assert "name" not in kept_name["document"]["npcs"][0]
 
     unknown_place = with_maren(corridor())
     unknown_place["npcs"][0]["location"] = "hollow"
@@ -764,11 +761,10 @@ def test_scenario_items_round_trip_without_filling_an_effect():
 def test_an_item_without_a_name_or_an_unknown_place_is_not_imported():
     missing_name = with_ring(corridor())
     del missing_name["items"][0]["name"]
-    refused_name = scenario_report(json.dumps(missing_name))
-    assert refused_name["ok"] is False
-    assert "document" not in refused_name
-    assert refused_name["diagnostics"][0]["path"] == "/items/0/name"
-    assert refused_name["diagnostics"][0]["code"] == "MISSING_FIELD"
+    kept_name = scenario_report(json.dumps(missing_name))
+    assert kept_name["ok"] is True, kept_name
+    assert kept_name["document"]["items"][0]["id"] == "ring"
+    assert "name" not in kept_name["document"]["items"][0]
 
     unknown_place = with_ring(corridor())
     unknown_place["items"][0]["at"] = "hollow"
@@ -1012,11 +1008,10 @@ def test_scenario_encounters_round_trip_without_filling_hit_points():
 def test_an_encounter_without_a_name_or_an_unknown_place_is_not_imported():
     missing_name = with_guard(corridor())
     del missing_name["encounters"][0]["name"]
-    refused_name = scenario_report(json.dumps(missing_name))
-    assert refused_name["ok"] is False
-    assert "document" not in refused_name
-    assert refused_name["diagnostics"][0]["path"] == "/encounters/0/name"
-    assert refused_name["diagnostics"][0]["code"] == "MISSING_FIELD"
+    kept_name = scenario_report(json.dumps(missing_name))
+    assert kept_name["ok"] is True, kept_name
+    assert kept_name["document"]["encounters"][0]["id"] == missing_name["encounters"][0]["id"]
+    assert "name" not in kept_name["document"]["encounters"][0]
 
     unknown_place = with_guard(corridor())
     unknown_place["encounters"][0]["location"] = "hollow"
@@ -1129,6 +1124,14 @@ def test_a_journal_entry_without_an_id_or_an_unknown_feature_is_not_imported():
     assert refused_file["diagnostics"][0]["code"] == "UNSUPPORTED_ASSET"
     assert refused_file["diagnostics"][0]["path"] == "/journal_file"
 
+    drive = corridor()
+    drive["journal_file"] = "C:notes.yaml"
+    refused_drive = scenario_report(json.dumps(drive))
+    assert refused_drive["ok"] is False
+    assert "document" not in refused_drive
+    assert refused_drive["diagnostics"][0]["code"] == "UNSUPPORTED_ASSET"
+    assert refused_drive["diagnostics"][0]["path"] == "/journal_file"
+
 
 def test_the_host_imports_a_scenario_the_rust_reader_accepts(tmp_path):
     from dmcore.content_import import export_scenario, import_path, import_scenario
@@ -1194,6 +1197,51 @@ def test_the_supported_loader_opens_the_catalog_scenario_through_rust():
     assert loaded.raw["art"] == document["art"]
     assert loaded.party[0]["hp"] == 15
     assert any(entry.get("id") == document["journal"][0]["id"] for entry in loaded.journal)
+
+
+def test_play_keeps_doors_pools_and_a_sound_gain_the_file_already_wrote():
+    source = corridor()
+    del source["title"]
+    del source["locations"][0]["name"]
+    source["locations"][0]["doors"] = [
+        {"to": "bridge", "locked": True, "opens_with": "ring"}
+    ]
+    source["locations"][0]["features"] = [
+        {
+            "id": "hearth",
+            "name": "The Cold Hearth",
+            "pool": ["ring"],
+            "sounds": {
+                "fail": "sfx-hearth-fail.mp3",
+                "open": {"file": "sfx-hearth-open.mp3", "gain": 0.8},
+            },
+        }
+    ]
+    source["npcs"] = [{"id": "guide", "location": "square", "hp": 0, "hidden": True}]
+    source["items"] = [{"id": "ring", "location": "square"}]
+    source["encounters"] = [
+        {
+            "id": "trial",
+            "location": "square",
+            "enemies": [{"id": "foe", "name": "Foe", "hp": 3}],
+        }
+    ]
+    imported = scenario_report(json.dumps(source))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    assert "title" not in document
+    assert document.get("title") != "Untitled"
+    assert "name" not in document["locations"][0]
+    assert document["locations"][0]["doors"][0]["opens_with"] == "ring"
+    assert document["locations"][0]["features"][0]["pool"] == ["ring"]
+    assert document["locations"][0]["features"][0]["sounds"]["open"]["file"] == "sfx-hearth-open.mp3"
+    assert document["locations"][0]["features"][0]["sounds"]["open"]["gain"] == 0.8
+    assert "name" not in document["npcs"][0]
+    assert document["npcs"][0]["hp"] == 0
+    assert document["npcs"][0]["hidden"] is True
+    assert "name" not in document["items"][0]
+    assert document["items"][0]["location"] == "square"
+    assert "name" not in document["encounters"][0]
 
 
 def test_malformed_yaml_returns_a_rust_diagnostic(tmp_path):
