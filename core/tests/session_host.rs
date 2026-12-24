@@ -215,3 +215,173 @@ fn two_clients_reconnect_across_restart_with_one_pending_decision_and_one_failed
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn temp_db(prefix: &str) -> (std::path::PathBuf, String) {
+    let dir = std::env::temp_dir().join(format!(
+        "{prefix}-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("table.sqlite");
+    (dir, path.to_str().unwrap().to_string())
+}
+
+#[test]
+fn opening_an_existing_campaign_keeps_the_saved_table() {
+    let (dir, path) = temp_db("enedi-host-open");
+    {
+        let mut store = enedi_core::store::Store::open(&path).unwrap();
+        store
+            .save_snapshot(&json!({
+                "id": "dock-campaign",
+                "scenario_id": "dock",
+                "ruleset": "srd",
+                "status": "active",
+                "current_location": "dock-kept",
+                "runtime": {
+                    "kind": "procedures",
+                    "document": procedure_campaign()["document"].clone(),
+                    "marker": "kept-table"
+                },
+            }))
+            .unwrap();
+    }
+    let host = NativeHost::open(
+        &path,
+        "dock-campaign",
+        json!({"document": {"procedures": []}, "id": "dock-campaign"}),
+    )
+    .unwrap();
+    host.request(json!({
+        "op": "attach",
+        "connection_id": "gm",
+        "campaign_id": "dock-campaign"
+    }))
+    .unwrap();
+    let view = host
+        .request(json!({"op": "view", "connection_id": "gm"}))
+        .unwrap();
+    assert_eq!(view["view"]["current_location"], "dock-kept");
+    assert_eq!(view["view"]["runtime"]["marker"], "kept-table");
+    assert_ne!(view["view"]["runtime"]["document"]["procedures"], json!([]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_restarted_host_clears_shutdown() {
+    let (dir, path) = temp_db("enedi-host-shutdown");
+    let host = NativeHost::open(&path, "dock-campaign", procedure_campaign()).unwrap();
+    host.request(json!({"op": "shutdown"})).unwrap();
+    drop(host);
+    let restarted = NativeHost::open(&path, "dock-campaign", procedure_campaign()).unwrap();
+    let attached = restarted
+        .request(json!({
+            "op": "attach",
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign"
+        }))
+        .unwrap();
+    assert_eq!(attached["code"], "ATTACHED", "{attached}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_failed_persist_leaves_memory_on_the_last_save() {
+    let (dir, path) = temp_db("enedi-host-persist");
+    let host = NativeHost::open(&path, "dock-campaign", procedure_campaign()).unwrap();
+    host.request(json!({
+        "op": "attach",
+        "connection_id": "ada",
+        "campaign_id": "dock-campaign"
+    }))
+    .unwrap();
+    let before = host
+        .request(json!({"op": "view", "connection_id": "ada"}))
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let failed = host.request(json!({
+        "op": "transcript",
+        "connection_id": "ada",
+        "text": "this line must not stick"
+    }));
+    assert!(failed.is_err(), "{failed:?}");
+    std::fs::remove_dir(&path).unwrap();
+    {
+        let _ = enedi_core::store::Store::open(&path).unwrap();
+    }
+    let after = host
+        .request(json!({"op": "view", "connection_id": "ada"}))
+        .unwrap();
+    assert_eq!(after["state"]["transcript"], before["state"]["transcript"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_http_host_reads_the_body_hides_secrets_and_refuses_a_player_shutdown() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Duration;
+
+    let (dir, path) = temp_db("enedi-host-http");
+    let host = Arc::new(NativeHost::open(&path, "dock-campaign", procedure_campaign()).unwrap());
+    host.request(json!({"op": "tokens", "host_token": "host-token", "guest_token": "guest-token"}))
+        .unwrap();
+    let listener = enedi_core::native_host::serve(Arc::clone(&host), "127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn({
+        let host = Arc::clone(&host);
+        move || enedi_core::native_host::serve_forever(host, listener)
+    });
+    thread::sleep(Duration::from_millis(20));
+
+    fn post(addr: std::net::SocketAddr, body: &str) -> Value {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        let request = format!(
+            "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        thread::sleep(Duration::from_millis(10));
+        stream.write_all(body.as_bytes()).unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        let payload = reply.split("\r\n\r\n").nth(1).unwrap_or("");
+        serde_json::from_str(payload).unwrap()
+    }
+
+    let joined = post(
+        addr,
+        r#"{"op":"join","connection_id":"ada","token":"guest-token","seat":"ada","claim_id":"claim-ada"}"#,
+    );
+    assert_eq!(joined["code"], "CLAIMED", "{joined}");
+    assert!(joined.get("state").is_none());
+    assert!(!joined.to_string().contains("guest-token"));
+    assert!(!joined.to_string().contains("host-token"));
+    let projected = post(
+        addr,
+        r#"{"op":"project","connection_id":"ada","seat":"ada","role":"gm"}"#,
+    );
+    assert_eq!(projected["code"], "PROJECTED", "{projected}");
+    assert!(projected["view"].get("secret").is_none());
+    let shutdown = post(addr, r#"{"op":"shutdown","connection_id":"ada"}"#);
+    assert_eq!(shutdown["code"], "DENIED", "{shutdown}");
+    let forged = post(
+        addr,
+        r#"{"op":"submit","connection_id":"ada","session":{"document":{"procedures":[{"id":"rewrite","steps":[{"op":"set","name":"owned","type":"boolean","value":{"pwned":true}}]}]}},"command":{"type":"play","schema":1,"id":"cmd-rewrite","procedure":"rewrite","actor":"ada","inputs":{}}}"#,
+    );
+    assert_eq!(forged["code"], "REFUSED", "{forged}");
+    let still = host
+        .request(json!({"op": "view", "connection_id": "ada"}))
+        .unwrap();
+    assert_eq!(still["code"], "VISIBLE");
+    assert_eq!(still["view"]["document"], procedure_campaign()["document"]);
+    assert!(still["view"].get("session").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

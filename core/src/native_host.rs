@@ -11,6 +11,7 @@ use std::thread;
 use serde_json::{json, Value};
 
 use crate::session_host::session_host;
+use crate::store::Store;
 
 pub struct NativeHost {
     pub path: String,
@@ -26,11 +27,17 @@ impl NativeHost {
             "campaign_id": campaign_id,
         }))?;
         let mut state = restored.get("state").cloned().unwrap_or(json!({}));
+        if state.get("shutdown") == Some(&json!(true)) {
+            if let Some(object) = state.as_object_mut() {
+                object.insert("shutdown".into(), json!(false));
+            }
+        }
         let already = state
             .get("campaigns")
             .and_then(|campaigns| campaigns.get(campaign_id))
             .is_some();
         if !already {
+            let campaign = saved_campaign(path, campaign_id).unwrap_or(campaign);
             let saved = call(json!({
                 "op": "save",
                 "state": state,
@@ -48,8 +55,22 @@ impl NativeHost {
     }
 
     pub fn request(&self, body: Value) -> Result<Value, String> {
+        self.apply(body, false)
+    }
+
+    pub fn client_request(&self, body: Value) -> Result<Value, String> {
+        self.apply(body, true)
+    }
+
+    fn apply(&self, body: Value, client: bool) -> Result<Value, String> {
         let mut request = body;
         let mut state = self.state.lock().map_err(|err| err.to_string())?;
+        if client {
+            if let Some(denied) = authorize(&state, &request) {
+                return Ok(client_payload(denied));
+            }
+            strip_client_fields(&mut request);
+        }
         request["state"] = state.clone();
         if request.get("campaign_id").is_none() {
             request["campaign_id"] = json!(self.campaign_id);
@@ -59,11 +80,20 @@ impl NativeHost {
         }
         let response = call(request)?;
         if let Some(next) = response.get("state") {
-            *state = next.clone();
             persist(&self.path, &self.campaign_id, next)?;
+            *state = next.clone();
         }
-        Ok(response)
+        if client {
+            Ok(client_payload(response))
+        } else {
+            Ok(response)
+        }
     }
+}
+
+fn saved_campaign(path: &str, campaign_id: &str) -> Option<Value> {
+    let store = Store::open(path).ok()?;
+    store.load_snapshot(campaign_id).ok()
 }
 
 fn persist(path: &str, campaign_id: &str, state: &Value) -> Result<(), String> {
@@ -89,6 +119,101 @@ fn call(request: Value) -> Result<Value, String> {
     serde_json::from_str(&body).map_err(|err| err.to_string())
 }
 
+fn strip_client_fields(request: &mut Value) {
+    if let Some(object) = request.as_object_mut() {
+        object.remove("state");
+        object.remove("path");
+        object.remove("role");
+        object.remove("session");
+    }
+}
+
+fn authorize(state: &Value, request: &Value) -> Option<Value> {
+    let op = request.get("op").and_then(Value::as_str).unwrap_or("");
+    match op {
+        "authenticate" | "join" => None,
+        "tokens" | "save" | "fail_save" | "shutdown" | "persist" | "restore" => {
+            require_role(state, request, "gm")
+        }
+        _ => require_any_role(state, request),
+    }
+}
+
+fn require_any_role(state: &Value, request: &Value) -> Option<Value> {
+    let connection_id = request
+        .get("connection_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let role = state
+        .get("roles")
+        .and_then(|roles| roles.get(connection_id))
+        .and_then(Value::as_str);
+    if role == Some("gm") || role == Some("player") {
+        None
+    } else {
+        Some(denied(state, "this connection is not authenticated"))
+    }
+}
+
+fn require_role(state: &Value, request: &Value, needed: &str) -> Option<Value> {
+    let connection_id = request
+        .get("connection_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let role = state
+        .get("roles")
+        .and_then(|roles| roles.get(connection_id))
+        .and_then(Value::as_str);
+    if role == Some(needed) {
+        None
+    } else {
+        Some(denied(
+            state,
+            "this connection cannot run that host operation",
+        ))
+    }
+}
+
+fn denied(state: &Value, message: &str) -> Value {
+    json!({
+        "ok": false,
+        "applied": false,
+        "code": "DENIED",
+        "message": message,
+        "state": state,
+    })
+}
+
+fn client_payload(mut response: Value) -> Value {
+    redact_client(&mut response);
+    response
+}
+
+fn redact_client(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.remove("state");
+            map.remove("tokens");
+            map.remove("receipts");
+            map.remove("previous");
+            map.remove("host_token");
+            map.remove("guest_token");
+            let keys: Vec<String> = map.keys().cloned().collect();
+            for key in keys {
+                if let Some(child) = map.get_mut(&key) {
+                    redact_client(child);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                redact_client(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn serve(_host: Arc<NativeHost>, addr: &str) -> Result<TcpListener, String> {
     let listener = TcpListener::bind(addr).map_err(|err| err.to_string())?;
     listener
@@ -108,29 +233,8 @@ pub fn serve_forever(host: Arc<NativeHost>, listener: TcpListener) {
 }
 
 fn handle(host: Arc<NativeHost>, mut stream: TcpStream) -> Result<(), String> {
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 1024];
-    loop {
-        let n = stream.read(&mut chunk).map_err(|err| err.to_string())?;
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        if buf.windows(4).any(|window| window == b"\r\n\r\n") {
-            break;
-        }
-        if buf.len() > 1_000_000 {
-            break;
-        }
-    }
-    let text = String::from_utf8_lossy(&buf);
-    let body = text.split("\r\n\r\n").nth(1).unwrap_or("").trim();
-    let request: Value = if body.is_empty() {
-        json!({"op": "lobby", "connection_id": "table"})
-    } else {
-        serde_json::from_str(body).map_err(|err| err.to_string())?
-    };
-    let response = host.request(request)?;
+    let request = read_http_request(&mut stream)?;
+    let response = host.client_request(request)?;
     let payload = response.to_string();
     let reply = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -141,4 +245,68 @@ fn handle(host: Arc<NativeHost>, mut stream: TcpStream) -> Result<(), String> {
         .write_all(reply.as_bytes())
         .map_err(|err| err.to_string())?;
     Ok(())
+}
+
+fn read_http_request(stream: &mut TcpStream) -> Result<Value, String> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let header_end = loop {
+        let n = stream.read(&mut chunk).map_err(|err| err.to_string())?;
+        if n == 0 {
+            break buf
+                .windows(4)
+                .position(|window| window == b"\r\n\r\n")
+                .map(|index| index + 4);
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(index) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
+            break Some(index + 4);
+        }
+        if buf.len() > 1_000_000 {
+            return Err("the request is too large".into());
+        }
+    };
+    let Some(header_end) = header_end else {
+        return Ok(json!({"op": "lobby", "connection_id": "table"}));
+    };
+    let headers = String::from_utf8_lossy(&buf[..header_end]);
+    let length = content_length(&headers).unwrap_or(0);
+    if length > 1_000_000 {
+        return Err("the request is too large".into());
+    }
+    while buf.len() < header_end + length {
+        let n = stream.read(&mut chunk).map_err(|err| err.to_string())?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if buf.len() > 1_000_000 {
+            return Err("the request is too large".into());
+        }
+    }
+    let body = if length == 0 {
+        String::from_utf8_lossy(&buf[header_end..])
+            .trim()
+            .to_string()
+    } else {
+        let end = (header_end + length).min(buf.len());
+        String::from_utf8_lossy(&buf[header_end..end]).to_string()
+    };
+    if body.trim().is_empty() {
+        Ok(json!({"op": "lobby", "connection_id": "table"}))
+    } else {
+        serde_json::from_str(body.trim()).map_err(|err| err.to_string())
+    }
+}
+
+fn content_length(headers: &str) -> Option<usize> {
+    for line in headers.lines() {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("content-length") {
+            return value.trim().parse().ok();
+        }
+    }
+    None
 }
