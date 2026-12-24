@@ -961,13 +961,23 @@ fn claim_seat(
             .get("connection_id")
             .and_then(Value::as_str)
             .unwrap_or("");
-        if held_connection != connection_id && claim_id.as_str() != Some(held_claim) {
-            return refusal(
-                state,
-                "SEAT_TAKEN",
-                "that seat is already claimed".into(),
-                None,
-            );
+        if held_connection != connection_id {
+            if claim_id.as_str() != Some(held_claim) {
+                return refusal(
+                    state,
+                    "SEAT_TAKEN",
+                    "that seat is already claimed".into(),
+                    None,
+                );
+            }
+            if !held_claim.is_empty() && held_claim == held_connection {
+                return refusal(
+                    state,
+                    "SEAT_TAKEN",
+                    "that seat claim is not a private recovery secret".into(),
+                    None,
+                );
+            }
         }
     }
     let claim = claim_id
@@ -3287,5 +3297,116 @@ mod tests {
         }));
         assert_eq!(recovered["code"], "JOINED", "{recovered}");
         assert_eq!(recovered["connection_token"], ada["connection_token"]);
+    }
+
+    #[test]
+    fn a_public_default_claim_cannot_take_an_occupied_seat() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "state": state_of(&call(json!({
+                    "op": "tokens",
+                    "host_token": "host-token",
+                    "guest_token": "guest-token",
+                }))),
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        assert_eq!(ada["state"]["seats"]["ada"]["claim_id"], "phone");
+        let stolen_join = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "tablet",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "ada",
+            "claim_id": "phone",
+        }));
+        assert_eq!(stolen_join["code"], "SEAT_TAKEN", "{stolen_join}");
+        assert_eq!(
+            stolen_join["state"]["seats"]["ada"]["connection_id"],
+            "phone"
+        );
+        let guest = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "tablet",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+        }));
+        assert_eq!(guest["code"], "JOINED", "{guest}");
+        let stolen_claim = call(json!({
+            "op": "claim",
+            "state": state_of(&guest),
+            "connection_id": "tablet",
+            "seat": "ada",
+            "claim_id": "phone",
+        }));
+        assert_eq!(stolen_claim["code"], "SEAT_TAKEN", "{stolen_claim}");
+        assert_eq!(
+            stolen_claim["state"]["seats"]["ada"]["connection_id"],
+            "phone"
+        );
+        let stolen_project = call(json!({
+            "op": "project",
+            "state": state_of(&stolen_claim),
+            "connection_id": "tablet",
+        }));
+        assert_eq!(stolen_project["code"], "PROJECTED", "{stolen_project}");
+        assert!(
+            stolen_project["view"]["facts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|fact| fact["id"] != "open-fact"),
+            "{stolen_project}"
+        );
+        let recovered = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "connection_token": ada["connection_token"],
+        }));
+        assert_eq!(recovered["code"], "JOINED", "{recovered}");
+        assert_eq!(recovered["connection_token"], ada["connection_token"]);
+        assert_eq!(recovered["state"]["seats"]["ada"]["connection_id"], "phone");
+        let private = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "handset",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "bram",
+            "claim_id": "claim-bram",
+        }));
+        assert_eq!(private["code"], "CLAIMED", "{private}");
+        let moved = call(json!({
+            "op": "join",
+            "state": state_of(&private),
+            "connection_id": "slate",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "bram",
+            "claim_id": "claim-bram",
+        }));
+        assert_eq!(moved["code"], "CLAIMED", "{moved}");
+        assert_eq!(moved["state"]["seats"]["bram"]["connection_id"], "slate");
+        let ada_view = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+        }));
+        assert_eq!(ada_view["code"], "PROJECTED", "{ada_view}");
+        assert_eq!(ada_view["view"]["facts"].as_array().unwrap().len(), 1);
+        assert_eq!(ada_view["view"]["facts"][0]["id"], "open-fact");
     }
 }

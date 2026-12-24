@@ -508,6 +508,32 @@ fn the_http_host_reads_the_body_hides_secrets_and_refuses_a_player_shutdown() {
         public_recover["code"], "CONNECTION_TAKEN",
         "{public_recover}"
     );
+    let tablet = post(
+        addr,
+        r#"{"op":"join","connection_id":"tablet","token":"guest-token"}"#,
+    );
+    assert_eq!(tablet["code"], "JOINED", "{tablet}");
+    let tablet_token = tablet["connection_token"].as_str().unwrap();
+    let stolen_seat = post(
+        addr,
+        &format!(
+            r#"{{"op":"claim","connection_id":"tablet","connection_token":"{tablet_token}","seat":"cyd","claim_id":"lobby-phone"}}"#
+        ),
+    );
+    assert_eq!(stolen_seat["code"], "SEAT_TAKEN", "{stolen_seat}");
+    let stolen_join = post(
+        addr,
+        r#"{"op":"join","connection_id":"slate","token":"guest-token","seat":"cyd","claim_id":"lobby-phone"}"#,
+    );
+    assert_eq!(stolen_join["code"], "SEAT_TAKEN", "{stolen_join}");
+    let public_rejoin = post(
+        addr,
+        &format!(
+            r#"{{"op":"join","connection_id":"lobby-phone","token":"guest-token","connection_token":"{}"}}"#,
+            public["connection_token"].as_str().unwrap()
+        ),
+    );
+    assert_eq!(public_rejoin["code"], "JOINED", "{public_rejoin}");
     let late = post(
         addr,
         r#"{"op":"join","connection_id":"late-phone","token":"guest-token"}"#,
