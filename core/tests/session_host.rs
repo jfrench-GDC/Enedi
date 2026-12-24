@@ -446,6 +446,14 @@ fn the_http_host_reads_the_body_hides_secrets_and_refuses_a_player_shutdown() {
     );
     assert_eq!(asked["code"], "APPLIED", "{asked}");
     assert!(asked["result"].get("pause").is_none(), "{asked}");
+    assert!(asked["result"].get("waiting").is_none(), "{asked}");
+    assert!(asked["result"]["session"].get("pause").is_none(), "{asked}");
+    assert!(
+        !asked["result"]["session"]
+            .to_string()
+            .contains("hidden-fact"),
+        "{asked}"
+    );
     let player_approve = post(
         addr,
         &format!(

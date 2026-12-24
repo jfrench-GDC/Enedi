@@ -297,13 +297,15 @@ fn client_payload(mut response: Value, state: &Value, request: &Value) -> Value 
 fn hide_gm_pause(value: &mut Value) {
     match value {
         Value::Object(map) => {
-            let gm_pause = map
-                .get("pause")
-                .and_then(|pause| pause.get("participant"))
-                .and_then(Value::as_str)
-                == Some("gm");
-            if gm_pause {
-                map.remove("pause");
+            for key in ["pause", "waiting"] {
+                let gm_pause = map
+                    .get(key)
+                    .and_then(|pause| pause.get("participant"))
+                    .and_then(Value::as_str)
+                    == Some("gm");
+                if gm_pause {
+                    map.remove(key);
+                }
             }
             let keys: Vec<String> = map.keys().cloned().collect();
             for key in keys {

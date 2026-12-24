@@ -568,7 +568,7 @@ fn apply_attached(
     };
     let view = project_campaign(&saved, &seat, &role);
     let prompt = prompt_for(&saved, &seat, &role);
-    let result = visible_result(&applied, &role);
+    let result = visible_result(&applied, &seat, &role);
     let mut body = ok(
         "APPLIED",
         "this connection applied the command".into(),
@@ -1615,11 +1615,11 @@ fn refuse_bound_connection(
     }
 }
 
-fn visible_result(applied: &Value, role: &str) -> Value {
+fn visible_result(applied: &Value, seat: &str, role: &str) -> Value {
     if role == "gm" {
         return applied.clone();
     }
-    let mut result = applied.clone();
+    let mut result = redact_value(applied, seat);
     hide_gm_pause(&mut result);
     result
 }
@@ -1627,13 +1627,15 @@ fn visible_result(applied: &Value, role: &str) -> Value {
 fn hide_gm_pause(value: &mut Value) {
     match value {
         Value::Object(map) => {
-            let gm_pause = map
-                .get("pause")
-                .and_then(|pause| pause.get("participant"))
-                .and_then(Value::as_str)
-                == Some("gm");
-            if gm_pause {
-                map.remove("pause");
+            for key in ["pause", "waiting"] {
+                let gm_pause = map
+                    .get(key)
+                    .and_then(|pause| pause.get("participant"))
+                    .and_then(Value::as_str)
+                    == Some("gm");
+                if gm_pause {
+                    map.remove(key);
+                }
             }
             let keys: Vec<String> = map.keys().cloned().collect();
             for key in keys {
@@ -2918,5 +2920,52 @@ mod tests {
         assert!(played["state"]["campaigns"]["dock-campaign"]
             .get("session")
             .is_none());
+    }
+
+    #[test]
+    fn a_player_apply_result_hides_gm_facts_and_the_gm_pause() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-mark", "procedure": "mark", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        let facts = played["result"]["session"]["facts"].as_array().unwrap();
+        assert_eq!(facts.len(), 1, "{played}");
+        assert_eq!(facts[0]["id"], "open-fact");
+        let asked = call(json!({
+            "op": "submit",
+            "state": state_of(&played),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-ask", "procedure": "ask", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(asked["code"], "APPLIED", "{asked}");
+        assert_eq!(asked["result"]["status"], "waiting_participant");
+        assert!(asked["result"].get("pause").is_none(), "{asked}");
+        assert!(asked["result"].get("waiting").is_none(), "{asked}");
+        assert!(asked["result"]["session"].get("pause").is_none(), "{asked}");
+        assert!(
+            !asked["result"]["session"]
+                .to_string()
+                .contains("hidden-fact"),
+            "{asked}"
+        );
+        assert_eq!(
+            asked["state"]["campaigns"]["dock-campaign"]["session"]["pause"]["participant"],
+            "gm"
+        );
     }
 }
