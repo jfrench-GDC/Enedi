@@ -2257,6 +2257,11 @@ impl Runner {
     }
 
     fn op_condition(&mut self, step: &Value) -> Result<&'static str, String> {
+        match step.get("target") {
+            None | Some(Value::Null) => {}
+            Some(target) if target.as_str() == Some("self") => {}
+            _ => return Err("Choose a self action".into()),
+        }
         let actor = self.target_actor(step.get("target"))?;
         let cid = step
             .get("id")
