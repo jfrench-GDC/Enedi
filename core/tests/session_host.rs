@@ -267,6 +267,15 @@ fn opening_an_existing_campaign_keeps_the_saved_table() {
     assert_eq!(view["view"]["current_location"], "dock-kept");
     assert_eq!(view["view"]["runtime"]["marker"], "kept-table");
     assert_ne!(view["view"]["runtime"]["document"]["procedures"], json!([]));
+    assert_eq!(view["view"]["document"], procedure_campaign()["document"]);
+    let played = host
+        .request(json!({
+            "op": "submit",
+            "connection_id": "gm",
+            "command": {"type": "play", "schema": 1, "id": "cmd-mark", "procedure": "mark", "actor": "gm", "inputs": {}}
+        }))
+        .unwrap();
+    assert_eq!(played["code"], "APPLIED", "{played}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -364,24 +373,100 @@ fn the_http_host_reads_the_body_hides_secrets_and_refuses_a_player_shutdown() {
     assert!(joined.get("state").is_none());
     assert!(!joined.to_string().contains("guest-token"));
     assert!(!joined.to_string().contains("host-token"));
+    let connection_token = joined["connection_token"].as_str().unwrap().to_string();
+    assert!(!connection_token.is_empty());
+    let unbound = post(addr, r#"{"op":"view","connection_id":"ada"}"#);
+    assert_eq!(unbound["code"], "DENIED", "{unbound}");
+    let stolen = post(
+        addr,
+        r#"{"op":"view","connection_id":"ada","connection_token":"forged-token"}"#,
+    );
+    assert_eq!(stolen["code"], "DENIED", "{stolen}");
+    let seen = post(
+        addr,
+        &format!(
+            r#"{{"op":"view","connection_id":"ada","connection_token":"{connection_token}"}}"#
+        ),
+    );
+    assert_eq!(seen["code"], "VISIBLE", "{seen}");
+    assert!(seen["view"].get("secret").is_none(), "{seen}");
     let projected = post(
         addr,
-        r#"{"op":"project","connection_id":"ada","seat":"ada","role":"gm"}"#,
+        &format!(
+            r#"{{"op":"project","connection_id":"ada","connection_token":"{connection_token}","seat":"ada","role":"gm"}}"#
+        ),
     );
     assert_eq!(projected["code"], "PROJECTED", "{projected}");
     assert!(projected["view"].get("secret").is_none());
-    let shutdown = post(addr, r#"{"op":"shutdown","connection_id":"ada"}"#);
+    let shutdown = post(
+        addr,
+        &format!(
+            r#"{{"op":"shutdown","connection_id":"ada","connection_token":"{connection_token}"}}"#
+        ),
+    );
     assert_eq!(shutdown["code"], "DENIED", "{shutdown}");
     let forged = post(
         addr,
-        r#"{"op":"submit","connection_id":"ada","session":{"document":{"procedures":[{"id":"rewrite","steps":[{"op":"set","name":"owned","type":"boolean","value":{"pwned":true}}]}]}},"command":{"type":"play","schema":1,"id":"cmd-rewrite","procedure":"rewrite","actor":"ada","inputs":{}}}"#,
+        &format!(
+            r#"{{"op":"submit","connection_id":"ada","connection_token":"{connection_token}","session":{{"document":{{"procedures":[{{"id":"rewrite","steps":[{{"op":"set","name":"owned","type":"boolean","value":{{"pwned":true}}}}]}}]}}}},"command":{{"type":"play","schema":1,"id":"cmd-rewrite","procedure":"rewrite","actor":"ada","inputs":{{}}}}}}"#
+        ),
     );
     assert_eq!(forged["code"], "REFUSED", "{forged}");
+    let other_seat = post(
+        addr,
+        &format!(
+            r#"{{"op":"submit","connection_id":"ada","connection_token":"{connection_token}","command":{{"type":"play","schema":1,"id":"cmd-bram","procedure":"mark","actor":"bram","inputs":{{}}}}}}"#
+        ),
+    );
+    assert_eq!(other_seat["code"], "ACTOR_MISMATCH", "{other_seat}");
     let still = host
         .request(json!({"op": "view", "connection_id": "ada"}))
         .unwrap();
     assert_eq!(still["code"], "VISIBLE");
     assert_eq!(still["view"]["document"], procedure_campaign()["document"]);
     assert!(still["view"].get("session").is_none());
+    let gm = post(
+        addr,
+        r#"{"op":"authenticate","connection_id":"gm","token":"host-token"}"#,
+    );
+    assert_eq!(gm["code"], "AUTHENTICATED", "{gm}");
+    let gm_token = gm["connection_token"].as_str().unwrap().to_string();
+    let attached = post(
+        addr,
+        &format!(
+            r#"{{"op":"attach","connection_id":"gm","connection_token":"{gm_token}","campaign_id":"dock-campaign"}}"#
+        ),
+    );
+    assert_eq!(attached["code"], "ATTACHED", "{attached}");
+    let asked = post(
+        addr,
+        &format!(
+            r#"{{"op":"submit","connection_id":"ada","connection_token":"{connection_token}","command":{{"type":"play","schema":1,"id":"cmd-ask","procedure":"ask","actor":"ada","inputs":{{}}}}}}"#
+        ),
+    );
+    assert_eq!(asked["code"], "APPLIED", "{asked}");
+    assert!(asked["result"].get("pause").is_none(), "{asked}");
+    let player_approve = post(
+        addr,
+        &format!(
+            r#"{{"op":"submit","connection_id":"ada","connection_token":"{connection_token}","command":{{"type":"answer","schema":1,"id":"cmd-approve","choice":{{"value":"Approve"}}}}}}"#
+        ),
+    );
+    assert_eq!(player_approve["code"], "GM_PAUSE", "{player_approve}");
+    let gm_view = post(
+        addr,
+        &format!(
+            r#"{{"op":"reconnect","connection_id":"gm","connection_token":"{gm_token}","campaign_id":"dock-campaign"}}"#
+        ),
+    );
+    assert_eq!(gm_view["code"], "RECONNECTED", "{gm_view}");
+    assert!(gm_view.get("receipts").is_some(), "{gm_view}");
+    let pending = host
+        .request(json!({"op": "view", "connection_id": "ada"}))
+        .unwrap();
+    assert_eq!(
+        pending["view"]["session"]["pause"]["participant"], "gm",
+        "{pending}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

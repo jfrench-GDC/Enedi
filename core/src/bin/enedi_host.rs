@@ -35,17 +35,19 @@ fn main() {
         eprintln!("{err}");
         std::process::exit(1);
     });
-    let host_token = env::var("ENEDI_HOST_TOKEN").unwrap_or_else(|_| "host-token".into());
-    let guest_token = env::var("ENEDI_GUEST_TOKEN").unwrap_or_else(|_| "guest-token".into());
-    host.request(json!({
-        "op": "tokens",
-        "host_token": host_token,
-        "guest_token": guest_token,
-    }))
-    .unwrap_or_else(|err| {
-        eprintln!("{err}");
-        std::process::exit(1);
-    });
+    if !host.has_table_tokens() {
+        let host_token = required_token("ENEDI_HOST_TOKEN");
+        let guest_token = required_token("ENEDI_GUEST_TOKEN");
+        host.request(json!({
+            "op": "tokens",
+            "host_token": host_token,
+            "guest_token": guest_token,
+        }))
+        .unwrap_or_else(|err| {
+            eprintln!("{err}");
+            std::process::exit(1);
+        });
+    }
     let host = Arc::new(host);
     let listener = serve(Arc::clone(&host), &bind).unwrap_or_else(|err| {
         eprintln!("{err}");
@@ -54,4 +56,14 @@ fn main() {
     let addr = listener.local_addr().expect("bound address");
     println!("enedi-host {addr}");
     serve_forever(host, listener);
+}
+
+fn required_token(name: &str) -> String {
+    match env::var(name) {
+        Ok(token) if !token.is_empty() => token,
+        _ => {
+            eprintln!("set {name} before starting a new table");
+            std::process::exit(1);
+        }
+    }
 }

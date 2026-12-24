@@ -37,7 +37,7 @@ impl NativeHost {
             .and_then(|campaigns| campaigns.get(campaign_id))
             .is_some();
         if !already {
-            let campaign = saved_campaign(path, campaign_id).unwrap_or(campaign);
+            let campaign = lift_campaign(saved_campaign(path, campaign_id).unwrap_or(campaign));
             let saved = call(json!({
                 "op": "save",
                 "state": state,
@@ -45,6 +45,21 @@ impl NativeHost {
                 "campaign": campaign,
             }))?;
             state = saved.get("state").cloned().unwrap_or(state);
+        } else if let Some(campaign) = state
+            .get("campaigns")
+            .and_then(|campaigns| campaigns.get(campaign_id))
+            .cloned()
+        {
+            let lifted = lift_campaign(campaign.clone());
+            if lifted != campaign {
+                let saved = call(json!({
+                    "op": "save",
+                    "state": state,
+                    "campaign_id": campaign_id,
+                    "campaign": lifted,
+                }))?;
+                state = saved.get("state").cloned().unwrap_or(state);
+            }
         }
         persist(path, campaign_id, &state)?;
         Ok(Self {
@@ -52,6 +67,17 @@ impl NativeHost {
             campaign_id: campaign_id.to_string(),
             state: Mutex::new(state),
         })
+    }
+
+    pub fn has_table_tokens(&self) -> bool {
+        let Ok(state) = self.state.lock() else {
+            return false;
+        };
+        state
+            .get("tokens")
+            .and_then(|tokens| tokens.get("host"))
+            .and_then(Value::as_str)
+            .is_some_and(|token| !token.is_empty())
     }
 
     pub fn request(&self, body: Value) -> Result<Value, String> {
@@ -67,7 +93,7 @@ impl NativeHost {
         let mut state = self.state.lock().map_err(|err| err.to_string())?;
         if client {
             if let Some(denied) = authorize(&state, &request) {
-                return Ok(client_payload(denied));
+                return Ok(client_payload(denied, &state, &request));
             }
             strip_client_fields(&mut request);
         }
@@ -78,13 +104,13 @@ impl NativeHost {
         if request.get("path").is_none() {
             request["path"] = json!(self.path);
         }
-        let response = call(request)?;
+        let response = call(request.clone())?;
         if let Some(next) = response.get("state") {
             persist(&self.path, &self.campaign_id, next)?;
             *state = next.clone();
         }
         if client {
-            Ok(client_payload(response))
+            Ok(client_payload(response, &state, &request))
         } else {
             Ok(response)
         }
@@ -94,6 +120,21 @@ impl NativeHost {
 fn saved_campaign(path: &str, campaign_id: &str) -> Option<Value> {
     let store = Store::open(path).ok()?;
     store.load_snapshot(campaign_id).ok()
+}
+
+fn lift_campaign(mut campaign: Value) -> Value {
+    if campaign.get("document").is_none() {
+        if let Some(document) = campaign
+            .pointer("/runtime/document")
+            .cloned()
+            .filter(|document| document.is_object())
+        {
+            if let Some(object) = campaign.as_object_mut() {
+                object.insert("document".into(), document);
+            }
+        }
+    }
+    campaign
 }
 
 fn persist(path: &str, campaign_id: &str, state: &Value) -> Result<(), String> {
@@ -132,10 +173,30 @@ fn authorize(state: &Value, request: &Value) -> Option<Value> {
     let op = request.get("op").and_then(Value::as_str).unwrap_or("");
     match op {
         "authenticate" | "join" => None,
+        "reconnect" => authorize_reconnect(state, request),
         "tokens" | "save" | "fail_save" | "shutdown" | "persist" | "restore" => {
             require_role(state, request, "gm")
         }
         _ => require_any_role(state, request),
+    }
+}
+
+fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
+    require_any_role(state, request)?;
+    let seat = request.get("seat").and_then(Value::as_str).unwrap_or("");
+    let claim_id = request
+        .get("claim_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let held = state.get("seats").and_then(|seats| seats.get(seat));
+    let held_claim = held
+        .and_then(|held| held.get("claim_id"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !seat.is_empty() && !claim_id.is_empty() && held_claim == claim_id {
+        None
+    } else {
+        Some(denied(state, "this connection is not authenticated"))
     }
 }
 
@@ -148,11 +209,10 @@ fn require_any_role(state: &Value, request: &Value) -> Option<Value> {
         .get("roles")
         .and_then(|roles| roles.get(connection_id))
         .and_then(Value::as_str);
-    if role == Some("gm") || role == Some("player") {
-        None
-    } else {
-        Some(denied(state, "this connection is not authenticated"))
+    if role != Some("gm") && role != Some("player") {
+        return Some(denied(state, "this connection is not authenticated"));
     }
+    require_connection_token(state, request, connection_id)
 }
 
 fn require_role(state: &Value, request: &Value, needed: &str) -> Option<Value> {
@@ -164,12 +224,31 @@ fn require_role(state: &Value, request: &Value, needed: &str) -> Option<Value> {
         .get("roles")
         .and_then(|roles| roles.get(connection_id))
         .and_then(Value::as_str);
-    if role == Some(needed) {
+    if role != Some(needed) {
+        return Some(denied(
+            state,
+            "this connection cannot run that host operation",
+        ));
+    }
+    require_connection_token(state, request, connection_id)
+}
+
+fn require_connection_token(state: &Value, request: &Value, connection_id: &str) -> Option<Value> {
+    let expected = state
+        .get("connection_tokens")
+        .and_then(|tokens| tokens.get(connection_id))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let given = request
+        .get("connection_token")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !expected.is_empty() && given == expected {
         None
     } else {
         Some(denied(
             state,
-            "this connection cannot run that host operation",
+            "this request is not bound to the authenticated connection",
         ))
     }
 }
@@ -184,30 +263,86 @@ fn denied(state: &Value, message: &str) -> Value {
     })
 }
 
-fn client_payload(mut response: Value) -> Value {
-    redact_client(&mut response);
+fn client_payload(mut response: Value, state: &Value, request: &Value) -> Value {
+    let connection_id = request
+        .get("connection_id")
+        .and_then(Value::as_str)
+        .or_else(|| response.get("connection_id").and_then(Value::as_str))
+        .unwrap_or("");
+    let role = state
+        .get("roles")
+        .and_then(|roles| roles.get(connection_id))
+        .and_then(Value::as_str)
+        .unwrap_or("player");
+    if role != "gm" {
+        if response.get("view").is_some() && !connection_id.is_empty() {
+            if let Ok(projected) = call(json!({
+                "op": "project",
+                "state": state,
+                "connection_id": connection_id,
+            })) {
+                if projected.get("ok") == Some(&json!(true)) {
+                    if let Some(view) = projected.get("view") {
+                        response["view"] = view.clone();
+                    }
+                }
+            }
+        }
+        hide_gm_pause(&mut response);
+    }
+    redact_client(&mut response, role == "gm");
     response
 }
 
-fn redact_client(value: &mut Value) {
+fn hide_gm_pause(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            let gm_pause = map
+                .get("pause")
+                .and_then(|pause| pause.get("participant"))
+                .and_then(Value::as_str)
+                == Some("gm");
+            if gm_pause {
+                map.remove("pause");
+            }
+            let keys: Vec<String> = map.keys().cloned().collect();
+            for key in keys {
+                if let Some(child) = map.get_mut(&key) {
+                    hide_gm_pause(child);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                hide_gm_pause(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn redact_client(value: &mut Value, gm: bool) {
     match value {
         Value::Object(map) => {
             map.remove("state");
             map.remove("tokens");
-            map.remove("receipts");
+            map.remove("connection_tokens");
+            if !gm {
+                map.remove("receipts");
+            }
             map.remove("previous");
             map.remove("host_token");
             map.remove("guest_token");
             let keys: Vec<String> = map.keys().cloned().collect();
             for key in keys {
                 if let Some(child) = map.get_mut(&key) {
-                    redact_client(child);
+                    redact_client(child, gm);
                 }
             }
         }
         Value::Array(items) => {
             for item in items {
-                redact_client(item);
+                redact_client(item, gm);
             }
         }
         _ => {}
