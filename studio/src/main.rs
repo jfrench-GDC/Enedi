@@ -3000,6 +3000,348 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_project_authors_sheet_bindings_and_publishes_them() {
+        use model::DesignTool;
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = TextEdit::new("Tide House");
+        rt.state.write_ruleset();
+        assert_eq!(rt.state.book.as_deref(), Some("tide-house"));
+
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@character.field", "Tide");
+        rt.state.set_draft("@character.track", "Marks");
+        click(&mut rt, "character-add-field");
+        click(&mut rt, "character-add-track");
+        rt.state.set_draft("@character.person", "Mara");
+        click(&mut rt, "character-add-person");
+        rt.state.set_draft("@character.trait", "Curious");
+        click(&mut rt, "character-trait-mara");
+        rt.state.set_draft("@character.person", "Bo");
+        click(&mut rt, "character-add-person");
+        rt.state.set_draft("@character.trait", "Steady");
+        click(&mut rt, "character-trait-bo");
+        assert!(rt.find("character-mara-tide").is_some());
+        assert!(rt.find("character-bo-tide").is_some());
+
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-tracks");
+        settle(&mut rt);
+        click(&mut rt, "definition-resources-tide");
+        settle(&mut rt);
+        assert!(
+            rt.find("definition-tide-house-resources-tide-bind-field-tide")
+                .is_some(),
+            "the sheet field is offered by name"
+        );
+        click(
+            &mut rt,
+            "definition-tide-house-resources-tide-bind-field-tide",
+        );
+        settle(&mut rt);
+        click(&mut rt, "definition-tide-house-resources-tide-name");
+        settle(&mut rt);
+        type_into(&mut rt, "Sounding");
+        settle(&mut rt);
+        click(&mut rt, "definition-tide-house-resources-tide-other-write");
+        settle(&mut rt);
+        click(&mut rt, "value-create");
+        settle(&mut rt);
+        let created = rt
+            .state
+            .drafts
+            .get("@engine.definition")
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        assert!(
+            created.starts_with("resource-"),
+            "creating a resource selects it: {created}"
+        );
+        click(
+            &mut rt,
+            &format!("definition-tide-house-resources-{created}-bind-field-tide"),
+        );
+        settle(&mut rt);
+
+        let authored = rt.state.mechanic("procedures").expect("procedures");
+        let sounding = authored["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "tide")
+            .expect("tide resource");
+        assert_eq!(sounding["label"], "Sounding");
+        assert_eq!(sounding["sheet"]["field"], "tide");
+        assert_eq!(sounding["other_write"], true);
+        assert_eq!(sounding["owner"], "personal");
+        let pool = authored["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == created)
+            .expect("created resource");
+        assert_eq!(pool["sheet"]["field"], "tide");
+
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "add-entry-Rule");
+        settle(&mut rt);
+        rt.state.inspector.set_open(true);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "entry-create-action");
+        settle(&mut rt);
+        let linked = rt
+            .state
+            .drafts
+            .get("@engine.proc")
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        assert!(!linked.is_empty(), "the Book created a linked check");
+        click(&mut rt, "engine-tab-authority");
+        settle(&mut rt);
+        click(&mut rt, "engine-cost-resource-tide");
+        settle(&mut rt);
+        click(&mut rt, "engine-cost-charge");
+        settle(&mut rt);
+        let charged = rt.state.mechanic("procedures").unwrap();
+        let procedure = charged["procedures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == linked)
+            .expect("linked procedure");
+        assert_eq!(procedure["cost"][0]["resource"], "tide");
+        assert_eq!(procedure["id"], linked);
+
+        click(&mut rt, "engine-tab-connections");
+        settle(&mut rt);
+        assert!(
+            rt.find("engine-bindings").is_some(),
+            "Engine names the consumers"
+        );
+        assert!(rt.find("engine-consumer-resources-tide").is_some());
+
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("overview-bindings").is_some());
+        assert!(rt.find("overview-consumer-resources-tide").is_some());
+        assert!(rt.find("overview-seat-mara-resources-tide").is_some());
+        assert!(rt.find("overview-seat-bo-resources-tide").is_some());
+        assert!(
+            rt.find("overview-compiler-ready").is_some(),
+            "the blank project publishes"
+        );
+
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "book-tab-connections");
+        settle(&mut rt);
+        assert!(rt.find("book-bindings").is_some());
+        assert!(rt.find(&format!("book-connection-{linked}")).is_some());
+        assert!(rt.find("book-consumer-resources-tide").is_some());
+
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-tracks");
+        settle(&mut rt);
+        click(&mut rt, "definition-resources-tide");
+        settle(&mut rt);
+        click(&mut rt, "definition-tide-house-resources-tide-remove");
+        settle(&mut rt);
+        assert!(
+            rt.state.status.contains("still reads"),
+            "a referenced value stays until the reader is repaired: {}",
+            rt.state.status
+        );
+        let kept = rt.state.mechanic("procedures").unwrap();
+        assert!(
+            kept["resources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == "tide" && row["label"] == "Sounding")
+        );
+
+        match crate::compiler_status::view(&rt.state) {
+            crate::compiler_status::CompilerView::Ready { procedures, .. } => {
+                assert!(procedures >= 1);
+            }
+            crate::compiler_status::CompilerView::Faults(faults) => {
+                panic!("blank publication failed: {faults:?}");
+            }
+            crate::compiler_status::CompilerView::Unavailable => {
+                panic!("blank publication was unavailable");
+            }
+        }
+        let played = procedure_ui::sample_procedure(&mut rt.state, "tide-house", &linked);
+        assert!(played.is_ok(), "{played:?}");
+
+        let reopened = save_book(&rt.state.open_book_doc().unwrap().clone());
+        let saved = reopened["book"]["mechanics"]["procedures"]["resources"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let saved_tide = saved
+            .iter()
+            .find(|row| row["id"] == "tide")
+            .expect("saved sounding");
+        assert_eq!(saved_tide["label"], "Sounding");
+        assert_eq!(saved_tide["sheet"]["field"], "tide");
+        assert_eq!(saved_tide["other_write"], true);
+        assert_eq!(
+            reopened["book"]["mechanics"]["procedures"]["presents"]["studio_book"][&linked]
+                ["entry"]
+                .as_str()
+                .is_some(),
+            true
+        );
+        assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
+    }
+
+    fn authored_tide_house() -> Runtime<Studio> {
+        use model::DesignTool;
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = TextEdit::new("Tide House");
+        rt.state.write_ruleset();
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@character.field", "Tide");
+        click(&mut rt, "character-add-field");
+        rt.state.set_draft("@character.person", "Mara");
+        click(&mut rt, "character-add-person");
+        rt.state.set_draft("@character.trait", "Curious");
+        click(&mut rt, "character-trait-mara");
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-tracks");
+        settle(&mut rt);
+        click(&mut rt, "definition-resources-tide");
+        settle(&mut rt);
+        click(
+            &mut rt,
+            "definition-tide-house-resources-tide-bind-field-tide",
+        );
+        settle(&mut rt);
+        click(&mut rt, "definition-tide-house-resources-tide-name");
+        settle(&mut rt);
+        type_into(&mut rt, "Sounding");
+        settle(&mut rt);
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "add-entry-Rule");
+        settle(&mut rt);
+        rt.state.inspector.set_open(true);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "entry-create-action");
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-authority");
+        settle(&mut rt);
+        click(&mut rt, "engine-cost-resource-tide");
+        settle(&mut rt);
+        click(&mut rt, "engine-cost-charge");
+        settle(&mut rt);
+        rt
+    }
+
+    fn paint_studio(rt: &mut Runtime<Studio>, w: u32, h: u32, path: &str) {
+        use rune::render::cpu_boot::{Scene, Target, attach_text, fill_masks, paint};
+        attach_text(&mut rt.text.atlas);
+        rt.invalidate();
+        settle(rt);
+        fill_masks(&mut rt.text.atlas, 1);
+        let scene =
+            Scene::new(&rt.instances, &rt.text.atlas, &rt.images, (w, h), [0.0; 4]).lcd(false);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        paint(&scene, &mut Target::new(&mut pixels, w, h), 1).unwrap();
+        for px in pixels.chunks_exact_mut(4) {
+            px.swap(0, 2);
+        }
+        rune::render::write_png(std::path::Path::new(path), w, h, &pixels).unwrap();
+    }
+
+    /// Engine values, Overview, Book, and Engine after a blank sheet binding.
+    /// `cargo test shoot_m2_bindings -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_m2_bindings() {
+        use model::DesignTool;
+        for (w, h, name, tool) in [
+            (1280u32, 900u32, "values", DesignTool::Values),
+            (1280, 900, "overview", DesignTool::Overview),
+            (1280, 900, "book", DesignTool::Book),
+            (1280, 900, "engine", DesignTool::Engine),
+            (1024, 800, "values-narrow", DesignTool::Values),
+        ] {
+            let mut authored = authored_tide_house();
+            authored.state.show_design(tool);
+            if tool == DesignTool::Values {
+                authored
+                    .state
+                    .drafts
+                    .entry("@engine.value_section".into())
+                    .or_insert_with(|| rune::TextEdit::new(""))
+                    .text = "resources".into();
+                authored
+                    .state
+                    .drafts
+                    .entry("@engine.definition".into())
+                    .or_insert_with(|| rune::TextEdit::new(""))
+                    .text = "tide".into();
+            }
+            if tool == DesignTool::Book {
+                authored.state.set_book_page("connections");
+            }
+            if tool == DesignTool::Engine {
+                let procedure = authored
+                    .state
+                    .mechanic("procedures")
+                    .and_then(|doc| {
+                        doc["procedures"]
+                            .as_array()
+                            .and_then(|rows| rows.first())
+                            .and_then(|row| row["id"].as_str().map(str::to_string))
+                    })
+                    .unwrap_or_default();
+                authored.state.open_named_procedure(&procedure);
+                authored
+                    .state
+                    .drafts
+                    .entry("@engine.tab".into())
+                    .or_insert_with(|| rune::TextEdit::new(""))
+                    .text = "connections".into();
+            }
+            let mut rt = Runtime::new(
+                authored.state,
+                view,
+                (w as f32, h as f32),
+                Env {
+                    system_dark: true,
+                    scale: 1.0,
+                },
+            );
+            paint_studio(&mut rt, w, h, &format!("/tmp/enedi-m2-{name}.png"));
+        }
+    }
+
+    #[test]
     fn native_automation_level_is_saved_on_the_procedure() {
         let mut rt = studio();
         rt.state.show_my_rules();
@@ -3893,6 +4235,53 @@ with tempfile.TemporaryDirectory() as directory:
         missed = run(document, "search", seed=1)
         second["play"] = {"tied": tied["outputs"]["success"], "missed": missed["outputs"]["success"]}
         json.dump(second, sys.stdout)
+"#;
+
+    fn save_book(book: &model::Book) -> serde_json::Value {
+        use std::io::Write;
+        use std::process::Stdio;
+        let engine = crate::hold::engine_root();
+        let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let mut command = crate::hold::python_command();
+        command
+            .arg("-c")
+            .arg(SAVE_BOOK)
+            .current_dir(&engine)
+            .env(
+                "PYTHONPATH",
+                format!("{}:{}", engine.display(), studio.display()),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().expect("python");
+        let body = serde_json::to_vec(book).expect("book");
+        child.stdin.take().unwrap().write_all(&body).unwrap();
+        let output = child.wait_with_output().expect("save");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).expect("reopened")
+    }
+
+    const SAVE_BOOK: &str = r#"
+import json, sys, tempfile
+from pathlib import Path
+from unittest.mock import patch
+from dmcore import systems
+from dmcore.contract import compile_profile
+from build_catalog import save_studio_book
+
+draft = json.load(sys.stdin)
+with tempfile.TemporaryDirectory() as directory:
+    with patch.object(systems, "OVERLAY_DIR", Path(directory)):
+        first = save_studio_book(draft, {})
+        second = save_studio_book(first, {})
+        live = systems.profile_for(second["id"], book=True)
+        compiled = compile_profile(live)
+        json.dump({"book": second, "compiled": compiled}, sys.stdout)
 "#;
 
     #[test]

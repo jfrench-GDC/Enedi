@@ -92,8 +92,8 @@ fn sheet_rows(s: &Studio) -> Vec<Value> {
                 .get("label")
                 .and_then(Value::as_str)
                 .filter(|text| !text.is_empty())
-                .unwrap_or(id.as_str())
-                .to_string();
+                .map(str::to_string)
+                .unwrap_or_else(|| pretty(&id));
             rows.push(json!({
                 "id": id,
                 "label": label,
@@ -279,7 +279,356 @@ pub(crate) fn count(s: &Studio) -> usize {
     definitions(s, "resources").len() + definitions(s, "tracks").len()
 }
 
+fn stored_row(s: &Studio, kind: &str, id: &str) -> Option<Value> {
+    document_map(s)
+        .get(kind)
+        .and_then(Value::as_array)
+        .and_then(|rows| rows.iter().find(|row| pid(row) == id).cloned())
+}
+
+/// Sheet fields appear in the list before they are stored. Editing one writes it.
+fn ensure_stored(s: &mut Studio, kind: &str, id: &str) {
+    if stored_row(s, kind, id).is_some() {
+        return;
+    }
+    if kind == "resources" || kind == "tracks" {
+        ensure_sheet_row(s, id);
+    }
+}
+
+fn sheet_caption(binding: &Value) -> Option<String> {
+    if let Some(field) = binding.get("field").and_then(Value::as_str) {
+        return Some(format!("Sheet field · {}", pretty(field)));
+    }
+    if let Some(track) = binding.get("track").and_then(Value::as_str) {
+        return Some(format!("Sheet track · {}", pretty(track)));
+    }
+    None
+}
+
+/// Stored rows use `{field}` or `{track}`. A sheet row that is not stored yet
+/// still carries `fields` or `tracks` until the author edits it.
+fn sheet_caption_of(row: &Value) -> Option<String> {
+    if let Some(caption) = sheet_caption(&row["sheet"]) {
+        return Some(caption);
+    }
+    match row["sheet"].as_str() {
+        Some("fields") => Some(format!("Sheet field · {}", label_of(row))),
+        Some("tracks") => Some(format!("Sheet track · {}", label_of(row))),
+        _ => None,
+    }
+}
+
+fn bound_to_sheet(row: &Value, field: &str, track: bool) -> bool {
+    if track {
+        row["sheet"]["track"] == field || (row["sheet"] == "tracks" && pid(row) == field)
+    } else {
+        row["sheet"]["field"] == field || (row["sheet"] == "fields" && pid(row) == field)
+    }
+}
+
+fn sheet_missing(s: &Studio, binding: &Value) -> Option<String> {
+    let book = s.open_book_doc()?;
+    if let Some(field) = binding.get("field").and_then(Value::as_str) {
+        let found = book
+            .character
+            .get("fields")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|row| row.get("id").and_then(Value::as_str) == Some(field));
+        if !found {
+            return Some(format!(
+                "The sheet has no field named {}. Choose a field that exists, or keep the starting value.",
+                pretty(field)
+            ));
+        }
+    }
+    if let Some(track) = binding.get("track").and_then(Value::as_str) {
+        let found = book
+            .character
+            .get("tracks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|row| row.get("id").and_then(Value::as_str) == Some(track));
+        if !found {
+            return Some(format!(
+                "The sheet has no track named {}. Choose a track that exists, or keep the starting value.",
+                pretty(track)
+            ));
+        }
+    }
+    None
+}
+
+fn readers_of(s: &Studio, kind: &str, id: &str) -> Vec<(String, String)> {
+    procedures(s)
+        .into_iter()
+        .filter(|proc| uses(proc, id, kind))
+        .map(|proc| (pid(&proc), label_of(&proc)))
+        .collect()
+}
+
+fn opening_for(person: &Value, resource: &Value) -> i64 {
+    let fallback = resource["initial"].as_i64().unwrap_or(0);
+    let id = pid(resource);
+    if let Some(field) = resource["sheet"]["field"].as_str() {
+        return person
+            .get(field)
+            .and_then(Value::as_i64)
+            .unwrap_or(fallback);
+    }
+    if let Some(track) = resource["sheet"]["track"].as_str() {
+        return person
+            .get(track)
+            .and_then(Value::as_i64)
+            .unwrap_or(fallback);
+    }
+    if resource["sheet"] == "fields" || resource["sheet"] == "tracks" {
+        return person.get(&id).and_then(Value::as_i64).unwrap_or(fallback);
+    }
+    fallback
+}
+
+/// Broken references the author can repair from Overview, Book, or Engine values.
+pub(crate) fn dangling(s: &Studio) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let resources = definitions(s, "resources");
+    let tracks = definitions(s, "tracks");
+    let values = number_values(s);
+    for proc in procedures(s) {
+        let name = label_of(&proc);
+        for cost in proc["cost"].as_array().into_iter().flatten() {
+            if let Some(id) = cost["resource"].as_str() {
+                if !resources.iter().any(|row| pid(row) == id) {
+                    out.push((
+                        format!("cost-{}-{id}", pid(&proc)),
+                        format!("{name} spends a resource that is no longer defined. Add it in Engine values or remove the cost."),
+                    ));
+                }
+            }
+        }
+        collect_missing_refs(&proc, &resources, &tracks, &values, &name, &mut out);
+    }
+    for resource in definitions(s, "resources") {
+        if let Some(message) = sheet_missing(s, &resource["sheet"]) {
+            out.push((format!("sheet-{}", pid(&resource)), message));
+        }
+        if resource["owner"] == "shared" {
+            out.push((
+                format!("owner-{}", pid(&resource)),
+                format!(
+                    "{} is marked shared. Procedure resources belong to each character. Choose Each character to publish.",
+                    label_of(&resource)
+                ),
+            ));
+        }
+    }
+    let doc = Value::Object(document_map(s));
+    if let Some(links) = doc["presents"]["studio_book"].as_object() {
+        for (procedure, _) in links {
+            if !procedures(s).iter().any(|row| pid(row) == *procedure) {
+                out.push((
+                    format!("book-{procedure}"),
+                    "A Book passage points at a procedure that is gone. Link the passage again or restore the procedure.".into(),
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn collect_missing_refs(
+    value: &Value,
+    resources: &[Value],
+    tracks: &[Value],
+    values: &[(String, String)],
+    name: &str,
+    out: &mut Vec<(String, String)>,
+) {
+    match value {
+        Value::Object(map) => {
+            if let Some(id) = map.get("resource").and_then(Value::as_str) {
+                if !resources.iter().any(|row| pid(row) == id)
+                    && !out.iter().any(|(key, _)| key.ends_with(id))
+                {
+                    out.push((
+                        format!("resource-{id}"),
+                        format!("{name} reads a resource that is no longer defined. Restore it in Engine values."),
+                    ));
+                }
+            }
+            if let Some(id) = map.get("track").and_then(Value::as_str) {
+                if !tracks.iter().any(|row| pid(row) == id) {
+                    out.push((
+                        format!("track-{id}"),
+                        format!("{name} reads a track that is no longer defined. Restore it in Engine values."),
+                    ));
+                }
+            }
+            if let Some(reference) = map.get("ref").and_then(Value::as_str) {
+                if let Some(id) = reference.strip_prefix("value.") {
+                    if !values.iter().any(|(have, _)| have == id) {
+                        out.push((
+                            format!("value-{id}"),
+                            format!("{name} reads a number that is no longer defined. Add it in Engine values."),
+                        ));
+                    }
+                }
+            }
+            for child in map.values() {
+                collect_missing_refs(child, resources, tracks, values, name, out);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                collect_missing_refs(child, resources, tracks, values, name, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn remove_value(s: &mut Studio, kind: &str, id: &str) {
+    let readers = readers_of(s, kind, id);
+    if !readers.is_empty() {
+        let names = readers
+            .iter()
+            .map(|(_, label)| label.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        s.status = format!("Keep this value. {names} still reads it. Remove those steps first.");
+        return;
+    }
+    patch_doc(s, |doc| {
+        if let Some(rows) = doc.get_mut(kind).and_then(Value::as_array_mut) {
+            rows.retain(|row| pid(row) != id);
+        }
+    });
+    remember(s, VALUE, "");
+}
+
+/// Overview, Book, and Engine share this consumer and dangling-link block.
+pub(crate) fn binding_report(s: &Studio, k: &Kit, page: &str) -> El {
+    let mut body = col().w_full().gap(8.0).key(format!("{page}-bindings"));
+    let broken = dangling(s);
+    if broken.is_empty() {
+        body = body.child(shell::prose(
+            k,
+            "Every binding names a value that still exists.",
+        ));
+    } else {
+        body = body.child(paper::label(k, "Dangling links"));
+        for (key, message) in broken {
+            body = body.child(shell::prose(k, &message).key(format!("{page}-dangling-{key}")));
+        }
+    }
+    body = body.child(paper::label(k, "Consumers"));
+    let mut any = false;
+    for kind in ["resources", "tracks"] {
+        for item in definitions(s, kind) {
+            let id = pid(&item);
+            let readers = readers_of(s, kind, &id);
+            if readers.is_empty() {
+                continue;
+            }
+            any = true;
+            let names = readers
+                .iter()
+                .map(|(_, label)| label.clone())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let open_kind = kind.to_string();
+            let open_id = id.clone();
+            body = body.child(paper::entry(
+                k,
+                format!("{page}-consumer-{kind}-{id}"),
+                "C",
+                &label_of(&item),
+                &names,
+                "Engine values",
+                false,
+                move |studio| open_definitions(studio, &open_kind, &open_id),
+            ));
+        }
+    }
+    if let Some(book) = s.open_book_doc() {
+        for key in book.mechanics.keys() {
+            if key == "procedures" {
+                continue;
+            }
+            let readers: Vec<String> = procedures(s)
+                .into_iter()
+                .filter(|proc| reads_setting(proc, key))
+                .map(|proc| label_of(&proc))
+                .collect();
+            if readers.is_empty() {
+                continue;
+            }
+            any = true;
+            let open = key.clone();
+            body = body.child(paper::entry(
+                k,
+                format!("{page}-consumer-{key}"),
+                "C",
+                &pretty(key),
+                &readers.join(" · "),
+                "Engine values",
+                false,
+                move |studio| open_definitions(studio, "index", &open),
+            ));
+        }
+    }
+    if !any {
+        body = body.child(shell::prose(
+            k,
+            "No procedure reads a resource, track, or number yet.",
+        ));
+    }
+    let people = s
+        .open_book_doc()
+        .map(|book| book.characters.clone())
+        .unwrap_or_default();
+    if !people.is_empty() {
+        body = body.child(paper::label(k, "Opening balances by seat"));
+        for person in &people {
+            let who = person
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .or_else(|| person.get("id").and_then(Value::as_str))
+                .unwrap_or("Character");
+            let seat = person
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or(who)
+                .to_string();
+            for (kind, item) in definitions(s, "resources")
+                .into_iter()
+                .map(|item| ("resources", item))
+                .chain(
+                    definitions(s, "tracks")
+                        .into_iter()
+                        .map(|item| ("tracks", item)),
+                )
+            {
+                let id = pid(&item);
+                let start = opening_for(person, &item);
+                body = body.child(
+                    shell::prose(k, &format!("{who} · {} {start}", label_of(&item)))
+                        .key(format!("{page}-seat-{seat}-{kind}-{id}")),
+                );
+            }
+        }
+    }
+    body
+}
+
 fn select_value(s: &mut Studio, kind: &str, id: &str) {
+    if kind == "resources" || kind == "tracks" {
+        ensure_stored(s, kind, id);
+    }
     remember(s, SECTION, kind);
     remember(s, VALUE, id);
     s.inspector.set_open(true);
@@ -289,12 +638,13 @@ fn create_value(s: &mut Studio, kind: &str) {
     if !s.book_editable() {
         return;
     }
+    let taken = definitions(s, kind);
     let mut doc = document_map(s);
     let Some(rows) = doc.entry(kind).or_insert_with(|| json!([])).as_array_mut() else {
         return;
     };
     let track = kind == "tracks";
-    let id = unique(rows, if track { "track" } else { "resource" });
+    let id = unique(&taken, if track { "track" } else { "resource" });
     let initial = if track { 0 } else { 1 };
     let mut v = json!({"id":id,"label":pretty(&id),"initial":initial,"min":0,"max":6});
     if !track {
@@ -306,6 +656,7 @@ fn create_value(s: &mut Studio, kind: &str) {
 }
 
 fn patch_value(s: &mut Studio, kind: &str, id: &str, field: &str, value: Value) {
+    ensure_stored(s, kind, id);
     let mut doc = document_map(s);
     if let Some(item) = doc
         .get_mut(kind)
@@ -313,6 +664,27 @@ fn patch_value(s: &mut Studio, kind: &str, id: &str, field: &str, value: Value) 
         .and_then(|a| a.iter_mut().find(|v| pid(v) == id))
     {
         item[field] = value;
+        save_document(s, doc);
+    }
+}
+
+fn patch_sheet(s: &mut Studio, id: &str, binding: Option<Value>) {
+    ensure_stored(s, "resources", id);
+    let mut doc = document_map(s);
+    if let Some(item) = doc
+        .get_mut("resources")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| rows.iter_mut().find(|row| pid(row) == id))
+    {
+        item["owner"] = json!("personal");
+        match binding {
+            Some(sheet) => item["sheet"] = sheet,
+            None => {
+                if let Some(map) = item.as_object_mut() {
+                    map.remove("sheet");
+                }
+            }
+        }
         save_document(s, doc);
     }
 }
@@ -484,15 +856,22 @@ pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
         for item in definitions(s, listed) {
             index += 1;
             let id = pid(&item);
-            let desc = format!(
+            let mut desc = format!(
                 "Starting value {} of {}",
                 item["initial"].as_i64().unwrap_or(0),
                 item["max"].as_i64().unwrap_or(0)
             );
+            if let Some(caption) = sheet_caption_of(&item) {
+                desc = format!("{desc} · {caption}");
+            }
+            let readers = readers_of(s, listed, &id).len();
+            if readers > 0 {
+                desc = format!("{desc} · {readers} readers");
+            }
             let picked = listed.to_string();
             body = body.child(paper::entry(
                 k,
-                format!("definition-{id}"),
+                format!("definition-{listed}-{id}"),
                 &index.to_string(),
                 &label_of(&item),
                 &desc,
@@ -513,6 +892,7 @@ pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
         };
         body = body.child(definition_form(s, k, form_kind, &selected));
     }
+    body = body.child(binding_report(s, k, "values"));
     Some(paper::page(
         k,
         "engine-definitions",
@@ -527,11 +907,25 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
         return col();
     };
     let prefix = format!("definition-{}-{kind}-{id}", s.book.as_deref().unwrap_or(""));
+    let heading = if kind == "tracks" {
+        "Edit track"
+    } else {
+        "Edit resource"
+    };
     let mut form = col()
         .w_full()
         .gap(8.0)
-        .child(paper::label(k, "Edit track"))
-        .child(paper::lead(k, &label_of(&v)));
+        .child(paper::label(k, heading))
+        .child(paper::lead(k, &label_of(&v)))
+        .child(shell::prose(k, "Type · Number"))
+        .child(shell::prose(
+            k,
+            if kind == "tracks" {
+                "Scope · The table"
+            } else {
+                "Scope · Each character"
+            },
+        ));
     if s.book_editable() {
         let name_id = id.to_string();
         let name_kind = kind.to_string();
@@ -564,22 +958,121 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
             ));
         }
         if kind == "resources" {
-            for owner in ["personal", "shared"] {
-                let picked = id.to_string();
-                let owner_kind = kind.to_string();
+            if v["owner"] == "shared" {
+                form = form.child(shell::prose(
+                    k,
+                    "This resource is marked shared. Procedure resources belong to each character.",
+                ));
+            }
+            let picked = id.to_string();
+            form = form.child(press(
+                k,
+                "Each character",
+                format!("{prefix}-personal"),
+                v["owner"].as_str() != Some("shared"),
+                move |studio| {
+                    patch_value(studio, "resources", &picked, "owner", json!("personal"));
+                },
+            ));
+            form = form.child(paper::label(k, "Sheet source"));
+            form = form.child(shell::prose(
+                k,
+                "If the sheet has no number, the starting value stays. Zero is a value. The sheet is read once, when the character has no saved balance.",
+            ));
+            let bound_none = sheet_caption_of(&v).is_none();
+            let clear_id = id.to_string();
+            form = form.child(press(
+                k,
+                "Keep the starting value",
+                format!("{prefix}-bind-none"),
+                bound_none,
+                move |studio| patch_sheet(studio, &clear_id, None),
+            ));
+            for row in sheet_rows(s) {
+                let field = pid(&row);
+                let track = row["sheet"] == "tracks";
+                let caption = if track {
+                    format!("Sheet track · {}", label_of(&row))
+                } else {
+                    format!("Sheet field · {}", label_of(&row))
+                };
+                let on = bound_to_sheet(&v, &field, track);
+                let bind_id = id.to_string();
+                let source = field.clone();
                 form = form.child(press(
                     k,
-                    &pretty(owner),
-                    format!("{prefix}-{owner}"),
-                    v["owner"].as_str() == Some(owner),
+                    &caption,
+                    format!(
+                        "{prefix}-bind-{}-{field}",
+                        if track { "track" } else { "field" }
+                    ),
+                    on,
                     move |studio| {
-                        patch_value(studio, &owner_kind, &picked, "owner", json!(owner));
+                        let sheet = if track {
+                            json!({"track": source})
+                        } else {
+                            json!({"field": source})
+                        };
+                        patch_sheet(studio, &bind_id, Some(sheet));
                     },
                 ));
             }
+            if let Some(message) = sheet_missing(s, &v["sheet"]) {
+                form = form.child(shell::prose(k, &message).key(format!("{prefix}-sheet-missing")));
+            }
+            let permitted = v["other_write"] == true;
+            let permit_id = id.to_string();
+            form = form.child(press(
+                k,
+                if permitted {
+                    "Block changes by other characters"
+                } else {
+                    "Allow changes by other characters"
+                },
+                format!("{prefix}-other-write"),
+                permitted,
+                move |studio| {
+                    patch_value(
+                        studio,
+                        "resources",
+                        &permit_id,
+                        "other_write",
+                        json!(!permitted),
+                    );
+                },
+            ));
         }
+        let readers = readers_of(s, kind, id);
+        form = form.child(paper::label(k, "Readers"));
+        if readers.is_empty() {
+            form = form.child(shell::prose(k, "No procedure uses this value yet."));
+        } else {
+            for (proc_id, label) in &readers {
+                let jump = proc_id.clone();
+                form = form.child(press(
+                    k,
+                    label,
+                    format!("{prefix}-reader-{proc_id}"),
+                    false,
+                    move |studio| jump_to(studio, &jump),
+                ));
+            }
+        }
+        let remove_id = id.to_string();
+        let remove_kind = kind.to_string();
+        form = form.child(press(
+            k,
+            "Remove this value",
+            format!("{prefix}-remove"),
+            false,
+            move |studio| remove_value(studio, &remove_kind, &remove_id),
+        ));
     }
     form
+}
+
+fn jump_to(s: &mut Studio, procedure: &str) {
+    jump(s, procedure, None);
 }
 
 fn book_values(s: &Studio, k: &Kit) -> El {
@@ -719,13 +1212,22 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
             "Open the Book entry to edit the wording. The steps that read it stay on Engine.",
         ))));
     }
-    let kind = match section.as_str() {
-        "index" => return setting_editor(s, k),
-        "resources" => "resources",
-        "tracks" => "tracks",
-        _ => return None,
-    };
+    if section == "index" {
+        return setting_editor(s, k);
+    }
+    if section != "resources" && section != "tracks" {
+        return None;
+    }
     let id = focus(s, VALUE);
+    let kind = if definitions(s, "resources").iter().any(|row| pid(row) == id) {
+        "resources"
+    } else if definitions(s, "tracks").iter().any(|row| pid(row) == id) {
+        "tracks"
+    } else if section == "tracks" {
+        "tracks"
+    } else {
+        "resources"
+    };
     let mut panel = col()
         .w_full()
         .min_w(0.0)
@@ -755,11 +1257,7 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
                 .and_then(|value| value.as_str())
                 .unwrap_or("Character");
             for row in &rows {
-                let key = pid(row);
-                let start = person
-                    .get(&key)
-                    .and_then(|value| value.as_i64())
-                    .unwrap_or_else(|| row["initial"].as_i64().unwrap_or(0));
+                let start = opening_for(person, row);
                 panel = panel.child(shell::prose(
                     k,
                     &format!("{name} · {} {start}", label_of(row)),
@@ -994,25 +1492,52 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
             })
         }));
     }
-    let fact_key = format!("guard-fact-{}-{}", s.book.as_deref().unwrap_or(""), pid(p));
-    let caption = p["available"]["fact"]
-        .as_str()
-        .map(|id| format!("Requires knowledge of {id}"))
-        .unwrap_or_else(|| "Required scenario fact ID".into());
-    body = body
-        .child(pickers::text_line(k, s, &fact_key, &caption, |_, _| {}))
-        .child(press(
+    body = body.child(paper::label(k, "Required knowledge"));
+    let facts = fact_rows(s);
+    if facts.is_empty() {
+        body = body.child(shell::prose(
             k,
-            "Require this knowledge",
-            "guard-fact",
-            false,
-            move |s| {
-                let fact = focus(s, &fact_key);
-                if !fact.trim().is_empty() {
-                    change(s, |p| p["available"] = json!({"fact":fact.trim()}));
-                }
-            },
+            "Name a fact this action requires. The table learns it during play.",
         ));
+    }
+    for fact in &facts {
+        let id = pid(fact);
+        let on = p["available"]["fact"] == id.as_str();
+        let pick = id.clone();
+        body = body.child(press(
+            k,
+            &label_of(fact),
+            format!("guard-fact-{id}"),
+            on,
+            move |s| change(s, |p| p["available"] = json!({"fact": pick})),
+        ));
+    }
+    let fact_key = format!("guard-fact-{}-{}", s.book.as_deref().unwrap_or(""), pid(p));
+    body = body
+        .child(pickers::text_line(
+            k,
+            s,
+            &fact_key,
+            "New fact name",
+            |_, _| {},
+        ))
+        .child(press(k, "Add this fact", "guard-fact", false, move |s| {
+            let name = focus(s, &fact_key);
+            let id = crate::model::slug(name.trim());
+            if id.is_empty() {
+                s.status = "Name the fact before this action can require it.".into();
+                return;
+            }
+            patch_doc(s, |doc| {
+                let rows = doc.entry("facts").or_insert_with(|| json!([]));
+                if let Some(list) = rows.as_array_mut() {
+                    if !list.iter().any(|row| pid(row) == id) {
+                        list.push(json!({"id": id, "label": name.trim()}));
+                    }
+                }
+            });
+            change(s, |p| p["available"] = json!({"fact": id}));
+        }));
     for other in procedures(s) {
         let id = pid(&other);
         if id == pid(p) {
@@ -1307,6 +1832,24 @@ fn patch_doc(s: &mut Studio, f: impl FnOnce(&mut serde_json::Map<String, Value>)
     let mut doc = document_map(s);
     f(&mut doc);
     save_document(s, doc);
+}
+
+fn fact_rows(s: &Studio) -> Vec<Value> {
+    document_map(s)
+        .get("facts")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| {
+            if row.is_string() {
+                let id = row.as_str().unwrap_or("").to_string();
+                json!({"id": id, "label": pretty(&id)})
+            } else {
+                row
+            }
+        })
+        .collect()
 }
 
 fn document_conditions(s: &Studio) -> Vec<Value> {
@@ -2152,6 +2695,19 @@ pub(crate) fn linked(s: &Studio, id: &str) -> bool {
     procedures(s).iter().any(|p| entry_linked(s, id, &pid(p)))
 }
 
+pub(crate) fn procedure_on_chapter(s: &Studio, procedure: &str) -> bool {
+    let doc = Value::Object(document_map(s));
+    let link = &doc["presents"]["studio_book"][procedure];
+    if link.is_null() {
+        return s.open_book_doc().is_some_and(|book| {
+            book.chapters.iter().any(|chapter| {
+                chapter.id == s.chapter && chapter.entries.iter().any(|entry| entry.id == procedure)
+            })
+        });
+    }
+    link["chapter"] == s.chapter.as_str()
+}
+
 pub(crate) fn entry_linked(s: &Studio, entry: &str, procedure: &str) -> bool {
     let doc = Value::Object(document_map(s));
     matches_entry(
@@ -2204,6 +2760,34 @@ pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El 
                     &format!("Open in Engine · {}", label_of(&proc)),
                     move |s| s.open_named_procedure(&name),
                 ));
+            }
+            for kind in ["resources", "tracks"] {
+                for item in definitions(s, kind) {
+                    let id = pid(&item);
+                    if !uses(&proc, &id, kind) {
+                        continue;
+                    }
+                    let mut line = format!("Reads {}", label_of(&item));
+                    if let Some(caption) = sheet_caption_of(&item) {
+                        line = format!("{line} · {caption}");
+                    }
+                    body = body.child(shell::prose(k, &line).key(format!("book-reads-{id}")));
+                }
+            }
+        }
+    }
+    if let Some(links) = doc["presents"]["studio_book"].as_object() {
+        for (procedure, link) in links {
+            if matches_entry(link, &chapter, &id, procedure)
+                && !procedures(s).iter().any(|row| pid(row) == *procedure)
+            {
+                body = body.child(
+                    shell::prose(
+                        k,
+                        "This passage points at a procedure that is gone. Create the linked check again.",
+                    )
+                    .key(format!("book-dangling-{procedure}")),
+                );
             }
         }
     }
@@ -2345,9 +2929,13 @@ pub(super) fn dependencies(s: &Studio, k: &Kit, p: &Value) -> El {
                     impact.push(format!("step {}", i + 1));
                 }
             }
+            let mut line = format!("{} · {}", label_of(&v), impact.join(", "));
+            if let Some(caption) = sheet_caption_of(&v) {
+                line = format!("{line} · {caption}");
+            }
             links = links.child(press(
                 k,
-                &format!("{} · {}", label_of(&v), impact.join(", ")),
+                &line,
                 format!("dependency-{kind}-{id}"),
                 false,
                 move |s| open_definitions(s, kind, &id),
