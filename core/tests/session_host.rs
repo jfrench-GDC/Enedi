@@ -493,6 +493,19 @@ fn the_http_host_reads_the_body_hides_secrets_and_refuses_a_player_shutdown() {
         .as_str()
         .unwrap_or("")
         .is_empty());
+    let public = post(
+        addr,
+        r#"{"op":"join","connection_id":"lobby-phone","token":"guest-token","seat":"bram"}"#,
+    );
+    assert_eq!(public["code"], "CLAIMED", "{public}");
+    let public_recover = post(
+        addr,
+        r#"{"op":"join","connection_id":"lobby-phone","token":"guest-token","claim_id":"lobby-phone"}"#,
+    );
+    assert_eq!(
+        public_recover["code"], "CONNECTION_TAKEN",
+        "{public_recover}"
+    );
     let gm_again = post(
         addr,
         r#"{"op":"authenticate","connection_id":"gm","token":"host-token"}"#,

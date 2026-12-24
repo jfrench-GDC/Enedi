@@ -193,7 +193,15 @@ fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
         .and_then(|held| held.get("claim_id"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    if !seat.is_empty() && !claim_id.is_empty() && held_claim == claim_id {
+    let held_connection = held
+        .and_then(|held| held.get("connection_id"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !seat.is_empty()
+        && !claim_id.is_empty()
+        && held_claim == claim_id
+        && claim_id != held_connection
+    {
         return None;
     }
     let connection_id = request
@@ -205,7 +213,7 @@ fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
         .and_then(|claims| claims.get(connection_id))
         .and_then(Value::as_str)
         .unwrap_or("");
-    if !claim_id.is_empty() && stored_claim == claim_id {
+    if !claim_id.is_empty() && stored_claim == claim_id && claim_id != connection_id {
         return None;
     }
     let role = state

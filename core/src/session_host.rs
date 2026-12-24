@@ -846,11 +846,27 @@ fn reconnect(
     if let Some(seat) = seat.as_str() {
         if let Some(held) = state.seats.get(seat) {
             let held_claim = held.get("claim_id").and_then(Value::as_str).unwrap_or("");
+            let holder = held
+                .get("connection_id")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             if !held_claim.is_empty() && claim_id.as_str() != Some(held_claim) {
                 return refusal(
                     state,
                     "SEAT_TAKEN",
                     "that seat is held by another claim".into(),
+                    None,
+                );
+            }
+            if !holder.is_empty()
+                && holder != connection_id_text
+                && held_claim == holder
+                && claim_id.as_str() == Some(held_claim)
+            {
+                return refusal(
+                    state,
+                    "SEAT_TAKEN",
+                    "that seat claim is not a private recovery secret".into(),
                     None,
                 );
             }
@@ -985,7 +1001,6 @@ fn claim_seat(
         .cloned()
         .unwrap_or_else(|| "player".into());
     next.roles.insert(connection_id.to_string(), held_role);
-    remember_connection_claim(&mut next, connection_id, &json!(claim));
     ok(
         "CLAIMED",
         "claimed the seat".into(),
@@ -1646,10 +1661,17 @@ fn connection_is_bound(state: &HostState, connection_id: &str) -> bool {
     state.roles.contains_key(connection_id) || state.connection_tokens.contains_key(connection_id)
 }
 
+fn private_claim(claim: &str, connection_id: &str) -> bool {
+    !claim.is_empty() && claim != connection_id
+}
+
 fn claim_matches_connection(state: &HostState, connection_id: &str, claim_id: &Value) -> bool {
     let Some(claim) = claim_id.as_str().filter(|value| !value.is_empty()) else {
         return false;
     };
+    if !private_claim(claim, connection_id) {
+        return false;
+    }
     if state
         .connection_claims
         .get(connection_id)
@@ -1659,13 +1681,21 @@ fn claim_matches_connection(state: &HostState, connection_id: &str, claim_id: &V
         return true;
     }
     state.seats.values().any(|held| {
-        held.get("connection_id").and_then(Value::as_str) == Some(connection_id)
+        let holder = held
+            .get("connection_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        holder == connection_id
             && held.get("claim_id").and_then(Value::as_str) == Some(claim)
+            && private_claim(claim, holder)
     })
 }
 
 fn remember_connection_claim(state: &mut HostState, connection_id: &str, claim_id: &Value) {
-    if let Some(claim) = claim_id.as_str().filter(|value| valid_id(value)) {
+    if let Some(claim) = claim_id
+        .as_str()
+        .filter(|value| valid_id(value) && private_claim(value, connection_id))
+    {
         state
             .connection_claims
             .insert(connection_id.to_string(), claim.to_string());
@@ -1784,6 +1814,9 @@ fn rebind_seat(state: &mut HostState, connection_id: &str, seat: &str, claim_id:
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    if previous != connection_id && held_claim == previous {
+        return;
+    }
     if let Some(object) = state.seats.get_mut(seat).and_then(Value::as_object_mut) {
         object.insert("connection_id".into(), json!(connection_id));
     }
@@ -1800,6 +1833,8 @@ fn rebind_seat(state: &mut HostState, connection_id: &str, seat: &str, claim_id:
             state
                 .lobby
                 .retain(|row| row.as_str() != Some(previous.as_str()));
+        } else if state.connection_claims.get(&previous).map(String::as_str) == Some(held_claim) {
+            state.connection_claims.remove(&previous);
         }
     }
 }
@@ -3130,5 +3165,127 @@ mod tests {
         assert_eq!(gm_again["role"], "gm");
         assert_eq!(gm_again["connection_token"], gm["connection_token"]);
         assert_eq!(gm_again["state"]["roles"]["gm"], "gm");
+    }
+
+    #[test]
+    fn a_moved_seat_claim_cannot_recover_the_gm_connection() {
+        let gm = call(json!({
+            "op": "authenticate",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "state": state_of(&call(json!({
+                    "op": "tokens",
+                    "host_token": "host-token",
+                    "guest_token": "guest-token",
+                }))),
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "desk",
+            "token": "host-token",
+        }));
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&call(json!({
+                "op": "attach",
+                "state": state_of(&gm),
+                "connection_id": "desk",
+                "campaign_id": "dock-campaign",
+            }))),
+            "connection_id": "desk",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let moved = call(json!({
+            "op": "reconnect",
+            "state": state_of(&claimed),
+            "connection_id": "handset",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(moved["code"], "RECONNECTED", "{moved}");
+        assert_eq!(moved["state"]["roles"]["desk"], "gm");
+        assert_eq!(moved["state"]["seats"]["ada"]["connection_id"], "handset");
+        let stolen = call(json!({
+            "op": "join",
+            "state": state_of(&moved),
+            "connection_id": "desk",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(stolen["code"], "CONNECTION_TAKEN", "{stolen}");
+        assert_eq!(stolen["state"]["roles"]["desk"], "gm");
+        assert_eq!(
+            stolen["state"]["connection_tokens"]["desk"],
+            gm["connection_token"]
+        );
+        let recovered = call(json!({
+            "op": "reconnect",
+            "state": state_of(&moved),
+            "connection_id": "handset",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(recovered["code"], "RECONNECTED", "{recovered}");
+        assert_eq!(recovered["state"]["roles"]["handset"], "player");
+    }
+
+    #[test]
+    fn a_public_connection_id_cannot_recover_a_bound_connection() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "state": state_of(&call(json!({
+                    "op": "tokens",
+                    "host_token": "host-token",
+                    "guest_token": "guest-token",
+                }))),
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        assert_eq!(ada["state"]["seats"]["ada"]["claim_id"], "phone");
+        let stolen = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "claim_id": "phone",
+        }));
+        assert_eq!(stolen["code"], "CONNECTION_TAKEN", "{stolen}");
+        assert_eq!(
+            stolen["state"]["connection_tokens"]["phone"],
+            ada["connection_token"]
+        );
+        let moved = call(json!({
+            "op": "reconnect",
+            "state": state_of(&ada),
+            "connection_id": "tablet",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "phone",
+        }));
+        assert_eq!(moved["code"], "SEAT_TAKEN", "{moved}");
+        assert_eq!(moved["state"]["seats"]["ada"]["connection_id"], "phone");
+        let recovered = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "connection_token": ada["connection_token"],
+        }));
+        assert_eq!(recovered["code"], "JOINED", "{recovered}");
+        assert_eq!(recovered["connection_token"], ada["connection_token"]);
     }
 }
