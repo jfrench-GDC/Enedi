@@ -5,8 +5,7 @@ pub mod archive;
 mod catalogues;
 pub mod checks;
 mod compiler;
-#[cfg(any(test, feature = "python"))]
-mod content;
+pub mod content;
 pub mod document;
 pub mod executor;
 #[cfg(not(target_arch = "wasm32"))]
@@ -21,6 +20,7 @@ pub mod model;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_host;
 pub mod offers;
+pub mod pack;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod platform;
 #[cfg(feature = "python")]
@@ -129,8 +129,20 @@ mod python {
         content::import_scenario(source)
     }
     #[pyfunction]
+    fn import_scenario_file(path: &str) -> String {
+        content::import_scenario_file(path)
+    }
+    #[pyfunction]
     fn export_scenario(document: &str, encoding: &str) -> String {
         content::export_scenario(document, encoding)
+    }
+    #[pyfunction]
+    fn extract_pdf_text(path: &str, max_chars: usize) -> String {
+        pack::extract_pdf_text(path, max_chars)
+    }
+    #[pyfunction]
+    fn classify_pack_path(rel: &str) -> String {
+        pack::classify_path(rel)
     }
     #[pyfunction]
     fn round_trip(source: &str) -> PyResult<String> {
@@ -513,7 +525,10 @@ mod python {
         m.add_function(wrap_pyfunction!(import_saved, m)?)?;
         m.add_function(wrap_pyfunction!(export_saved, m)?)?;
         m.add_function(wrap_pyfunction!(import_scenario, m)?)?;
+        m.add_function(wrap_pyfunction!(import_scenario_file, m)?)?;
         m.add_function(wrap_pyfunction!(export_scenario, m)?)?;
+        m.add_function(wrap_pyfunction!(extract_pdf_text, m)?)?;
+        m.add_function(wrap_pyfunction!(classify_pack_path, m)?)?;
         m.add_function(wrap_pyfunction!(round_trip, m)?)?;
         m.add_function(wrap_pyfunction!(start, m)?)?;
         m.add_function(wrap_pyfunction!(resume, m)?)?;

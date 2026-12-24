@@ -261,89 +261,19 @@ def cycle_remap(row: dict[str, Any]) -> dict[str, Any]:
 
 def classify_path(rel: str) -> dict[str, Any]:
     """Heuristic mapping from relative path → review action."""
-    parts = [p for p in rel.replace("\\", "/").split("/") if p]
-    name = parts[-1] if parts else rel
+    from .content_import import classify_pack_path
+
+    report = classify_pack_path(rel)
+    if not report.get("ok"):
+        raise ValueError("the Rust pack classifier refused this path")
+    name = Path(str(report.get("path") or rel).replace("\\", "/")).name
     stem = Path(name).stem
-    ext = Path(name).suffix.lower()
-    folder = parts[0].lower() if len(parts) > 1 else ""
-    joined = "/".join(p.lower() for p in parts)
-
-    action = "doc"
-    kind = "facts"
-    confidence = 0.55
-    label = stem.replace("-", " ").replace("_", " ").strip() or name
-
-    if ext in IMAGE_EXT:
-        action = "asset"
-        kind = "art"
-        confidence = 0.85
-        if "portrait" in joined or "npc" in joined:
-            kind = "portraits"
-        if folder in ("maps", "map") or "map" in joined:
-            action = "location"
-            kind = "locations"
-            confidence = 0.8
-        elif folder in ("magic items", "magic-items", "items") or "magic item" in joined:
-            action = "kit"
-            kind = "items"
-            confidence = 0.8
-        elif "monster" in joined or "enemy" in joined:
-            action = "kit"
-            kind = "enemies"
-            confidence = 0.75
-    elif ext in AUDIO_EXT:
-        action = "asset"
-        kind = "audio"
-        confidence = 0.85
-        if "puzzle" in joined or "music" in folder:
-            action = "puzzle"
-            kind = "puzzles"
-            confidence = 0.7
-    elif ext in DOC_EXT or not ext:
-        if folder in ("magic items", "magic-items", "items") or "magic item" in joined:
-            action = "kit"
-            kind = "items"
-            confidence = 0.75
-        elif "variant" in joined or "species" in joined or "race" in joined:
-            action = "kit"
-            kind = "species"
-            confidence = 0.7
-        elif "spell" in joined:
-            action = "kit"
-            kind = "spells"
-            confidence = 0.7
-        elif folder in ("maps", "map"):
-            action = "location"
-            kind = "locations"
-            confidence = 0.65
-        elif "letter" in joined or "handout" in joined:
-            action = "fact"
-            kind = "facts"
-            confidence = 0.7
-        elif "puzzle" in joined:
-            action = "puzzle"
-            kind = "puzzles"
-            confidence = 0.7
-        elif ext == ".pdf":
-            action = "pdf"
-            kind = "scenario"
-            confidence = 0.9
-        else:
-            action = "doc"
-            kind = "docs"
-            confidence = 0.5
-
-    if folder in ("artwork", "art", "images", "portraits"):
-        if ext in IMAGE_EXT:
-            action = "asset"
-            kind = "portraits" if "portrait" in folder else "art"
-            confidence = max(confidence, 0.9)
-
+    label = str(report.get("label") or stem)
     return {
-        "action": action,
-        "kind": kind,
+        "action": report.get("action") or "doc",
+        "kind": report.get("kind") or "facts",
         "label": label.title() if label == label.lower() else label,
-        "confidence": confidence,
+        "confidence": report.get("confidence") or 0.55,
         "slug": kits.slug(stem) or kits.slug(label) or "entry",
     }
 
@@ -386,32 +316,13 @@ def build_queue_from_listing(
 
 
 def extract_pdf_text(path: Path, *, max_chars: int = 120_000) -> str:
-    """Best-effort PDF text. Uses pypdf when installed; else empty with note."""
-    try:
-        from pypdf import PdfReader  # type: ignore
-    except ImportError:
-        try:
-            from PyPDF2 import PdfReader  # type: ignore
-        except ImportError:
-            return ""
-    try:
-        reader = PdfReader(str(path))
-    except Exception:
+    """Extract the text a PDF already contains. Rust owns the extraction."""
+    from .content_import import extract_pdf_text as rust_extract_pdf_text
+
+    report = rust_extract_pdf_text(str(path), max_chars)
+    if not report.get("ok"):
         return ""
-    chunks: list[str] = []
-    total = 0
-    for page in reader.pages:
-        try:
-            text = page.extract_text() or ""
-        except Exception:
-            text = ""
-        if not text.strip():
-            continue
-        chunks.append(text)
-        total += len(text)
-        if total >= max_chars:
-            break
-    return "\n\n".join(chunks)[:max_chars]
+    return str(report.get("text") or "")[:max_chars]
 
 
 _SIZE_LINE_RE = re.compile(
@@ -3291,7 +3202,36 @@ def create_scenario_file(
             n += 1
     doc = _minimal_document(ruleset, sid, title or sid)
     path.write_text(_dump_yaml(doc), encoding="utf-8")
+    _require_rust_scenario(path)
     return path
+
+
+def _discard_written_scenario(path: Path) -> None:
+    """Remove a scenario this commit wrote, including the shelves beside it."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    for kind in ("art", "locations", "portraits", "audio", "docs"):
+        shelf = _scenario_shelf(path, kind)
+        if shelf.is_dir():
+            shutil.rmtree(shelf, ignore_errors=True)
+
+
+def _require_rust_scenario(path: Path) -> None:
+    """Keep a written scenario only when the Rust reader accepts it."""
+    from .content_import import import_path
+
+    report = import_path(str(path))
+    if report.get("ok"):
+        return
+    _discard_written_scenario(path)
+    diagnostics = report.get("diagnostics") or []
+    detail = "; ".join(
+        f"{row.get('path') or '/'}: {row.get('message') or row.get('code') or 'refused'}"
+        for row in diagnostics
+    ) or "the Rust reader refused this scenario"
+    raise ValueError(f"Scenario file {path} was not imported. {detail}")
 
 
 def _dump_yaml(doc: dict) -> str:
@@ -3380,6 +3320,16 @@ def commit_pack(
     if copy_assets:
         assets_copied = _copy_accepted_assets(queue, stage, path)
         _bind_assets_into_scenario(path, queue)
+
+    try:
+        _require_rust_scenario(path)
+    except ValueError as exc:
+        return {
+            "ok": False,
+            "issues": [str(exc)],
+            "path": str(path),
+            "scenario_id": scenario_id,
+        }
 
     kit_summary = _upsert_kit_from_queue(queue, ruleset)
 

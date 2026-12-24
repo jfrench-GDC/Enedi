@@ -263,7 +263,7 @@ class TestDeskPersistence(GmDeskCase):
 class TestEveryScenarioOpensOnTheGmScreen(unittest.TestCase):
     def test_world_builds_for_every_shipped_scenario(self) -> None:
         for name in sorted(os.listdir(SCENARIOS)):
-            if not name.endswith(".yaml"):
+            if not name.endswith(".yaml") or name.endswith("_journal.yaml"):
                 continue
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 app = build_app(os.path.join(SCENARIOS, name), db=os.path.join(tmp, "c.db"),

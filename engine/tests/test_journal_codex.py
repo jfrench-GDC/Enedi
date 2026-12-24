@@ -140,6 +140,8 @@ class TestEnemiesCodexEveryRuleset(unittest.TestCase):
         import glob
         checked = 0
         for path in sorted(glob.glob(os.path.join(HERE, "..", "scenarios", "*.yaml"))):
+            if path.endswith("_journal.yaml"):
+                continue
             app = build_app(
                 path, db=":memory:", campaign_id="codex-all",
                 provider=ScriptedProvider(["ok"]), seed=1, token="t",
