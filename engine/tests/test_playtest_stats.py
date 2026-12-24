@@ -318,18 +318,27 @@ class PlaytestStatsTests(unittest.TestCase):
             root = Path(tmp)
             path = root / "scenario.json"
             journal = root / "journal.json"
-            source = {"id": "test", "title": "Original", "journal_file": journal.name}
+            source = {
+                "id": "test",
+                "title": "Original",
+                "ruleset": "ember-lite",
+                "starting_location": "room",
+                "locations": [{"id": "room", "name": "Room"}],
+                "journal_file": journal.name,
+            }
             path.write_text(json.dumps(source), encoding="utf-8")
-            journal.write_text('["first"]', encoding="utf-8")
+            journal.write_text('[{"id": "first", "text": "first"}]', encoding="utf-8")
             load = _WorkerScenarioLoader()
             with patch("dmcore.playtest_stats._load_scenario_arg", wraps=_load_scenario_arg) as parse:
                 first = load(str(path), None, root)
                 self.assertIs(load(str(path), None, root), first)
                 self.assertEqual(parse.call_count, 1)
 
-                journal.write_text('["revised journal"]', encoding="utf-8")
+                journal.write_text(
+                    '[{"id": "revised", "text": "revised journal"}]', encoding="utf-8"
+                )
                 second = load(str(path), None, root)
-                self.assertEqual(second.raw["journal"], ["revised journal"])
+                self.assertEqual(second.raw["journal"][0]["text"], "revised journal")
                 self.assertEqual(parse.call_count, 2)
 
                 path.write_text(json.dumps({**source, "title": "Edited"}), encoding="utf-8")

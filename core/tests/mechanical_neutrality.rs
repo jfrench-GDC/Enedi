@@ -24,7 +24,8 @@ fn catalogue_literals_stay_out_of_general_mechanics() {
             for literal in line.split('"').skip(1).step_by(2) {
                 match (file, literal) {
                     ("executor.rs" | "offers.rs", "storyteller")
-                    | ("migration.rs", "stress" | "retrieve_bonus" | "fate_points") => continue,
+                    | ("migration.rs", "stress" | "retrieve_bonus" | "fate_points")
+                    | ("content.rs", "quorum") => continue,
                     (
                         _,
                         "Brawn" | "Finesse" | "Insight" | "Vision" | "dicebound" | "quorum"
