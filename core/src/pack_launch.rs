@@ -1113,6 +1113,13 @@ fn list_local_folder(root: &Path) -> Result<Vec<Value>, String> {
             if !path.is_file() {
                 continue;
             }
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(".enedi-part"))
+            {
+                continue;
+            }
             let rel = path
                 .strip_prefix(&root)
                 .unwrap_or(&path)
@@ -1843,6 +1850,40 @@ mod tests {
     }
 
     #[test]
+    fn scan_skips_an_incomplete_drive_download() {
+        let root = scratch("partial-scan");
+        let pack = root.join("pack");
+        fs::create_dir_all(&pack).unwrap();
+        fs::write(pack.join("brief.txt"), "Lantern Ferry").unwrap();
+        fs::write(pack.join("brief.txt.enedi-part"), "trunc").unwrap();
+        let staging = root.join("pack-import");
+        fs::create_dir_all(&staging).unwrap();
+        let scanned: Value = serde_json::from_str(&scan_pack(
+            &json!({
+                "staging_root": staging,
+                "local_path": pack,
+                "ruleset": "pack-rules",
+                "provider": "scripted",
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(scanned["ok"], true, "{scanned}");
+        let sources: Vec<&str> = scanned["queue"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row["source"].as_str())
+            .collect();
+        assert!(sources.contains(&"brief.txt"), "{sources:?}");
+        assert!(
+            !sources.iter().any(|source| source.ends_with(".enedi-part")),
+            "{sources:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn failed_preview_keeps_validation_issues_as_a_list() {
         let mut queue = json!({});
         store_preview(&mut queue, Err("starting_location is missing".into()));
@@ -1854,7 +1895,23 @@ mod tests {
     }
 
     fn filetime_set(path: &Path, when: SystemTime) {
-        let file = fs::File::open(path).unwrap();
+        let file = open_timestamp_target(path).unwrap();
         file.set_modified(when).unwrap();
+    }
+
+    fn open_timestamp_target(path: &Path) -> std::io::Result<fs::File> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Windows refuses File::open on a directory with Access is denied.
+            fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(0x0200_0000)
+                .open(path)
+        }
+        #[cfg(not(windows))]
+        {
+            fs::File::open(path)
+        }
     }
 }

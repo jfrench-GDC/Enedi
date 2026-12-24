@@ -371,6 +371,7 @@ fn stage_drive_pack(body: &mut serde_json::Value) -> Result<(), String> {
             fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
         if download_drive_file(file["id"].as_str().unwrap_or(""), &path, token.trim()).is_err() {
+            discard_incomplete_download(&path);
             continue;
         }
     }
@@ -470,9 +471,41 @@ fn download_drive_file(file_id: &str, dest: &std::path::Path, token: &str) -> Re
         .call()
         .map_err(|err| format!("Drive download failed: {err}"))?;
     let mut reader = response.into_reader();
-    let mut file = fs::File::create(dest).map_err(|err| err.to_string())?;
-    std::io::copy(&mut reader, &mut file).map_err(|err| err.to_string())?;
-    Ok(())
+    write_complete_download(dest, &mut reader)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn partial_download_path(dest: &std::path::Path) -> std::path::PathBuf {
+    let name = dest
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    dest.with_file_name(format!("{name}.enedi-part"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn discard_incomplete_download(dest: &std::path::Path) {
+    let _ = fs::remove_file(dest);
+    let _ = fs::remove_file(partial_download_path(dest));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_complete_download(dest: &std::path::Path, reader: &mut impl Read) -> Result<(), String> {
+    let partial = partial_download_path(dest);
+    let written = (|| {
+        let mut file = fs::File::create(&partial).map_err(|err| err.to_string())?;
+        std::io::copy(reader, &mut file).map_err(|err| err.to_string())?;
+        file.flush().map_err(|err| err.to_string())?;
+        if dest.exists() {
+            fs::remove_file(dest).map_err(|err| err.to_string())?;
+        }
+        fs::rename(&partial, dest).map_err(|err| err.to_string())?;
+        Ok(())
+    })();
+    if written.is_err() {
+        discard_incomplete_download(dest);
+    }
+    written
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1756,4 +1789,36 @@ fn drive_pack_paths_stay_inside_the_staging_folder() {
     assert!(contained_pack_path(root, "../escape.png").is_err());
     assert!(contained_pack_path(root, "Maps/../../escape.png").is_err());
     assert!(contained_pack_path(root, "/tmp/escape.png").is_err());
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn failed_drive_copy_does_not_leave_pack_content() {
+    struct FailAfter {
+        left: usize,
+    }
+    impl Read for FailAfter {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.left == 0 {
+                return Err(std::io::Error::other("copy failed"));
+            }
+            let n = buf.len().min(self.left);
+            buf[..n].fill(b'x');
+            self.left -= n;
+            Ok(n)
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("enedi-drive-partial-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let dest = root.join("brief.txt");
+    let mut reader = FailAfter { left: 8 };
+    assert!(write_complete_download(&dest, &mut reader).is_err());
+    assert!(!dest.exists(), "a failed copy must not leave pack content");
+    assert!(
+        !partial_download_path(&dest).exists(),
+        "a failed copy must not leave a partial download"
+    );
+    let _ = fs::remove_dir_all(&root);
 }
