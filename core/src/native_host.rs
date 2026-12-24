@@ -194,6 +194,31 @@ fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
         .and_then(Value::as_str)
         .unwrap_or("");
     if !seat.is_empty() && !claim_id.is_empty() && held_claim == claim_id {
+        return None;
+    }
+    let connection_id = request
+        .get("connection_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let stored_claim = state
+        .get("connection_claims")
+        .and_then(|claims| claims.get(connection_id))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !claim_id.is_empty() && stored_claim == claim_id {
+        return None;
+    }
+    let role = state
+        .get("roles")
+        .and_then(|roles| roles.get(connection_id))
+        .and_then(Value::as_str);
+    let host = state
+        .get("tokens")
+        .and_then(|tokens| tokens.get("host"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let given = request.get("token").and_then(Value::as_str).unwrap_or("");
+    if role == Some("gm") && !host.is_empty() && given == host {
         None
     } else {
         Some(denied(state, "this connection is not authenticated"))
@@ -329,6 +354,7 @@ fn redact_client(value: &mut Value, gm: bool) {
             map.remove("state");
             map.remove("tokens");
             map.remove("connection_tokens");
+            map.remove("connection_claims");
             if !gm {
                 map.remove("receipts");
             }

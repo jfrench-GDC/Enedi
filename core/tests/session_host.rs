@@ -474,6 +474,36 @@ fn the_http_host_reads_the_body_hides_secrets_and_refuses_a_player_shutdown() {
         r#"{"op":"join","connection_id":"gm","token":"guest-token"}"#,
     );
     assert_eq!(seized["code"], "CONNECTION_TAKEN", "{seized}");
+    let phone = post(
+        addr,
+        r#"{"op":"join","connection_id":"phone","token":"guest-token","claim_id":"claim-phone"}"#,
+    );
+    assert_eq!(phone["code"], "JOINED", "{phone}");
+    let lost = post(
+        addr,
+        r#"{"op":"join","connection_id":"phone","token":"guest-token"}"#,
+    );
+    assert_eq!(lost["code"], "CONNECTION_TAKEN", "{lost}");
+    let recovered = post(
+        addr,
+        r#"{"op":"reconnect","connection_id":"phone","claim_id":"claim-phone"}"#,
+    );
+    assert_eq!(recovered["code"], "RECONNECTED", "{recovered}");
+    assert!(!recovered["connection_token"]
+        .as_str()
+        .unwrap_or("")
+        .is_empty());
+    let gm_again = post(
+        addr,
+        r#"{"op":"authenticate","connection_id":"gm","token":"host-token"}"#,
+    );
+    assert_eq!(gm_again["code"], "AUTHENTICATED", "{gm_again}");
+    assert_eq!(gm_again["role"], "gm");
+    let gm_reconnect = post(
+        addr,
+        r#"{"op":"reconnect","connection_id":"gm","token":"host-token","campaign_id":"dock-campaign"}"#,
+    );
+    assert_eq!(gm_reconnect["code"], "RECONNECTED", "{gm_reconnect}");
     let pending = host
         .request(json!({"op": "view", "connection_id": "ada"}))
         .unwrap();

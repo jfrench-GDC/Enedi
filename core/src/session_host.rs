@@ -26,6 +26,7 @@ struct HostState {
     receipts: Map<String, Value>,
     roles: BTreeMap<String, String>,
     connection_tokens: BTreeMap<String, String>,
+    connection_claims: BTreeMap<String, String>,
     token_seq: u64,
     shutdown: bool,
     fail_next_save: bool,
@@ -45,6 +46,7 @@ impl HostState {
             receipts: Map::new(),
             roles: BTreeMap::new(),
             connection_tokens: BTreeMap::new(),
+            connection_claims: BTreeMap::new(),
             token_seq: 0,
             shutdown: false,
             fail_next_save: false,
@@ -126,6 +128,7 @@ pub fn session_host(request: &str) -> Result<String, String> {
             &request.connection_id,
             &request.token,
             &request.connection_token,
+            &request.claim_id,
         ),
         "reconnect" => reconnect(
             &state,
@@ -252,6 +255,19 @@ fn parse_state(value: &Value) -> Result<HostState, String> {
             state
                 .connection_tokens
                 .insert(id.clone(), token.to_string());
+        }
+    }
+    if let Some(claims) = root.get("connection_claims") {
+        let Some(claims) = claims.as_object() else {
+            return Err("session host connection claims must be an object".into());
+        };
+        for (id, claim) in claims {
+            let Some(claim) = claim.as_str() else {
+                return Err(format!("connection {id} must name a claim"));
+            };
+            state
+                .connection_claims
+                .insert(id.clone(), claim.to_string());
         }
     }
     state.token_seq = root.get("token_seq").and_then(Value::as_u64).unwrap_or(0);
@@ -390,6 +406,7 @@ fn detach(state: &HostState, connection_id: &Value) -> Value {
     detached.connections.remove(connection_id);
     detached.roles.remove(connection_id);
     detached.connection_tokens.remove(connection_id);
+    detached.connection_claims.remove(connection_id);
     detached
         .lobby
         .retain(|row| row.as_str() != Some(connection_id));
@@ -670,7 +687,12 @@ fn join(
             );
         }
     }
-    if let Some(denied) = refuse_bound_connection(state, connection_id, connection_token) {
+    let already_bound = connection_id
+        .as_str()
+        .is_some_and(|id| connection_is_bound(state, id));
+    if let Some(denied) =
+        refuse_bound_connection(state, connection_id, connection_token, claim_id, false)
+    {
         return denied;
     }
     let attached = attach(state, connection_id, campaign_id);
@@ -682,9 +704,14 @@ fn join(
         Err(err) => return refusal(state, "INVALID_STATE", err, None),
     };
     if let Some(connection_id) = connection_id.as_str() {
-        next.roles
-            .insert(connection_id.to_string(), "player".into());
-        issue_connection_token(&mut next, connection_id);
+        if !already_bound {
+            next.roles
+                .insert(connection_id.to_string(), "player".into());
+        }
+        if !next.connection_tokens.contains_key(connection_id) {
+            issue_connection_token(&mut next, connection_id);
+        }
+        remember_connection_claim(&mut next, connection_id, claim_id);
     }
     if seat.as_str().is_some() {
         let mut claimed = claim_seat(&next, connection_id, seat, claim_id, &json!("player"));
@@ -693,10 +720,15 @@ fn join(
     }
     let connection = connection_id.as_str().unwrap_or("");
     let campaign = campaign_id.as_str().unwrap_or("");
+    let role = next
+        .roles
+        .get(connection)
+        .map(String::as_str)
+        .unwrap_or("player");
     let view = next
         .campaigns
         .get(campaign)
-        .map(|campaign| project_campaign(campaign, connection, "player"));
+        .map(|campaign| project_campaign(campaign, connection, role));
     let mut body = ok(
         "JOINED",
         "joined the table".into(),
@@ -738,14 +770,12 @@ fn authenticate(
     connection_id: &Value,
     token: &Value,
     connection_token: &Value,
+    claim_id: &Value,
 ) -> Value {
     let connection_id = match id_text(connection_id, "connection_id", state) {
         Ok(id) => id,
         Err(body) => return body,
     };
-    if let Some(denied) = refuse_bound_connection(state, &json!(connection_id), connection_token) {
-        return denied;
-    }
     let token = token.as_str().unwrap_or("");
     let host = state.tokens.get("host").and_then(Value::as_str);
     let guest = state.tokens.get("guest").and_then(Value::as_str);
@@ -761,9 +791,31 @@ fn authenticate(
             None,
         );
     };
+    let already_bound = connection_is_bound(state, connection_id);
+    let gm_recover =
+        role == "gm" && state.roles.get(connection_id).map(String::as_str) == Some("gm");
+    if let Some(denied) = refuse_bound_connection(
+        state,
+        &json!(connection_id),
+        connection_token,
+        claim_id,
+        gm_recover,
+    ) {
+        return denied;
+    }
     let mut next = state.clone();
-    next.roles.insert(connection_id.to_string(), role.into());
-    issue_connection_token(&mut next, connection_id);
+    if !already_bound {
+        next.roles.insert(connection_id.to_string(), role.into());
+    }
+    if !next.connection_tokens.contains_key(connection_id) {
+        issue_connection_token(&mut next, connection_id);
+    }
+    remember_connection_claim(&mut next, connection_id, claim_id);
+    let stored_role = next
+        .roles
+        .get(connection_id)
+        .cloned()
+        .unwrap_or_else(|| role.to_string());
     let mut body = ok(
         "AUTHENTICATED",
         "this connection is authenticated".into(),
@@ -774,7 +826,7 @@ fn authenticate(
         false,
     );
     if let Some(object) = body.as_object_mut() {
-        object.insert("role".into(), json!(role));
+        object.insert("role".into(), json!(stored_role));
     }
     attach_connection_token(&mut body, connection_id);
     body
@@ -933,6 +985,7 @@ fn claim_seat(
         .cloned()
         .unwrap_or_else(|| "player".into());
     next.roles.insert(connection_id.to_string(), held_role);
+    remember_connection_claim(&mut next, connection_id, &json!(claim));
     ok(
         "CLAIMED",
         "claimed the seat".into(),
@@ -1250,6 +1303,10 @@ fn state_value(state: &HostState) -> Value {
     for (id, token) in &state.connection_tokens {
         connection_tokens.insert(id.clone(), json!(token));
     }
+    let mut connection_claims = Map::new();
+    for (id, claim) in &state.connection_claims {
+        connection_claims.insert(id.clone(), json!(claim));
+    }
     json!({
         "campaigns": campaigns,
         "connections": connections,
@@ -1261,6 +1318,7 @@ fn state_value(state: &HostState) -> Value {
         "receipts": state.receipts,
         "roles": roles,
         "connection_tokens": connection_tokens,
+        "connection_claims": connection_claims,
         "token_seq": state.token_seq,
         "shutdown": state.shutdown,
         "fail_next_save": state.fail_next_save,
@@ -1584,18 +1642,45 @@ fn acting_seat<'a>(state: &'a HostState, connection_id: &'a str) -> Result<&'a s
     Ok(connection_id)
 }
 
+fn connection_is_bound(state: &HostState, connection_id: &str) -> bool {
+    state.roles.contains_key(connection_id) || state.connection_tokens.contains_key(connection_id)
+}
+
+fn claim_matches_connection(state: &HostState, connection_id: &str, claim_id: &Value) -> bool {
+    let Some(claim) = claim_id.as_str().filter(|value| !value.is_empty()) else {
+        return false;
+    };
+    if state
+        .connection_claims
+        .get(connection_id)
+        .map(String::as_str)
+        == Some(claim)
+    {
+        return true;
+    }
+    state.seats.values().any(|held| {
+        held.get("connection_id").and_then(Value::as_str) == Some(connection_id)
+            && held.get("claim_id").and_then(Value::as_str) == Some(claim)
+    })
+}
+
+fn remember_connection_claim(state: &mut HostState, connection_id: &str, claim_id: &Value) {
+    if let Some(claim) = claim_id.as_str().filter(|value| valid_id(value)) {
+        state
+            .connection_claims
+            .insert(connection_id.to_string(), claim.to_string());
+    }
+}
+
 fn refuse_bound_connection(
     state: &HostState,
     connection_id: &Value,
     connection_token: &Value,
+    claim_id: &Value,
+    gm_host_recover: bool,
 ) -> Option<Value> {
     let connection_id = connection_id.as_str().unwrap_or("");
-    if connection_id.is_empty() {
-        return None;
-    }
-    let bound = state.roles.contains_key(connection_id)
-        || state.connection_tokens.contains_key(connection_id);
-    if !bound {
+    if connection_id.is_empty() || !connection_is_bound(state, connection_id) {
         return None;
     }
     let expected = state
@@ -1603,7 +1688,9 @@ fn refuse_bound_connection(
         .get(connection_id)
         .map(String::as_str)
         .unwrap_or("");
-    if !expected.is_empty() && connection_token.as_str() == Some(expected) {
+    let token_matches = !expected.is_empty() && connection_token.as_str() == Some(expected);
+    if token_matches || claim_matches_connection(state, connection_id, claim_id) || gm_host_recover
+    {
         None
     } else {
         Some(refusal(
@@ -1709,6 +1796,7 @@ fn rebind_seat(state: &mut HostState, connection_id: &str, seat: &str, claim_id:
             state.connections.remove(&previous);
             state.roles.remove(&previous);
             state.connection_tokens.remove(&previous);
+            state.connection_claims.remove(&previous);
             state
                 .lobby
                 .retain(|row| row.as_str() != Some(previous.as_str()));
@@ -2967,5 +3055,80 @@ mod tests {
             asked["state"]["campaigns"]["dock-campaign"]["session"]["pause"]["participant"],
             "gm"
         );
+    }
+
+    #[test]
+    fn a_bound_connection_can_recover_with_its_claim_or_host_token() {
+        let tokens = call(json!({
+            "op": "tokens",
+            "host_token": "host-token",
+            "guest_token": "guest-token",
+        }));
+        let saved = call(json!({
+            "op": "save",
+            "state": state_of(&tokens),
+            "campaign_id": "dock-campaign",
+            "campaign": procedure_campaign(),
+        }));
+        let joined = call(json!({
+            "op": "join",
+            "state": state_of(&saved),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "claim_id": "claim-phone",
+        }));
+        assert_eq!(joined["code"], "JOINED", "{joined}");
+        let lost = call(json!({
+            "op": "join",
+            "state": state_of(&joined),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+        }));
+        assert_eq!(lost["code"], "CONNECTION_TAKEN", "{lost}");
+        let wrong = call(json!({
+            "op": "join",
+            "state": state_of(&joined),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "claim_id": "claim-other",
+        }));
+        assert_eq!(wrong["code"], "CONNECTION_TAKEN", "{wrong}");
+        let recovered = call(json!({
+            "op": "join",
+            "state": state_of(&joined),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "claim_id": "claim-phone",
+        }));
+        assert_eq!(recovered["code"], "JOINED", "{recovered}");
+        assert_eq!(recovered["connection_token"], joined["connection_token"]);
+        assert_eq!(recovered["state"]["roles"]["phone"], "player");
+        let gm = call(json!({
+            "op": "authenticate",
+            "state": state_of(&saved),
+            "connection_id": "gm",
+            "token": "host-token",
+        }));
+        let guest = call(json!({
+            "op": "authenticate",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "token": "guest-token",
+        }));
+        assert_eq!(guest["code"], "CONNECTION_TAKEN", "{guest}");
+        let gm_again = call(json!({
+            "op": "authenticate",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "token": "host-token",
+        }));
+        assert_eq!(gm_again["code"], "AUTHENTICATED", "{gm_again}");
+        assert_eq!(gm_again["role"], "gm");
+        assert_eq!(gm_again["connection_token"], gm["connection_token"]);
+        assert_eq!(gm_again["state"]["roles"]["gm"], "gm");
     }
 }
