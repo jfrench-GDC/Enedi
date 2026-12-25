@@ -1828,6 +1828,28 @@ mod tests {
         buf
     }
 
+    fn peer_released(stream: &mut TcpStream) -> bool {
+        // macOS returns EINVAL from set_read_timeout after the peer has
+        // fully closed, even when a reply is still buffered.
+        if let Err(err) = stream.set_read_timeout(Some(Duration::from_secs(2))) {
+            if err.kind() != std::io::ErrorKind::InvalidInput {
+                panic!("read timeout: {err}");
+            }
+            let _ = stream.set_nonblocking(true);
+        }
+        let mut buf = [0u8; 64];
+        match stream.read(&mut buf) {
+            Ok(_) => true,
+            Err(err)
+                if err.kind() == std::io::ErrorKind::TimedOut
+                    || err.kind() == std::io::ErrorKind::WouldBlock =>
+            {
+                false
+            }
+            Err(_) => true,
+        }
+    }
+
     #[test]
     fn join_sets_the_table_cookie_and_stream_reports_the_revision() {
         let (port, _) = start(HostConfig {
@@ -2495,6 +2517,7 @@ mod tests {
         let mut drip = TcpStream::connect(("127.0.0.1", port)).unwrap();
         drip.set_write_timeout(Some(Duration::from_secs(2)))
             .unwrap();
+        drip.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         drip.write_all(
             b"POST /submit/start HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 3145728\r\n\r\n",
         )
@@ -2510,19 +2533,7 @@ mod tests {
             }
         }
         if !closed {
-            drip.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-            let mut buf = [0u8; 64];
-            closed = match drip.read(&mut buf) {
-                Ok(0) => true,
-                Ok(_) => true,
-                Err(err)
-                    if err.kind() == std::io::ErrorKind::TimedOut
-                        || err.kind() == std::io::ErrorKind::WouldBlock =>
-                {
-                    false
-                }
-                Err(_) => true,
-            };
+            closed = peer_released(&mut drip);
         }
         assert!(
             closed,
