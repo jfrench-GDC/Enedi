@@ -582,6 +582,11 @@ fn apply_attached(
     let role = role_for(&next, connection_id, &Value::Null);
     let seat = match seat_for(&next, connection_id, &Value::Null, &saved, &role) {
         Ok(seat) => seat,
+        Err(body) if role != "gm" && bound_player_seat(&next, connection_id, &saved).is_none() => {
+            let _ = body;
+            // The command already applied. An unseated player still sees only the public table.
+            String::new()
+        }
         Err(body) => return body,
     };
     let view = project_campaign(&saved, &seat, &role);
@@ -990,7 +995,7 @@ fn claim_seat(
         .and_then(|campaign_id| state.campaigns.get(campaign_id))
     {
         let party = party_seats(campaign);
-        if !party.is_empty() && !party.iter().any(|name| name == seat) {
+        if !party.iter().any(|name| name == seat) {
             return refusal(
                 state,
                 "SEAT_MISMATCH",
@@ -1579,7 +1584,54 @@ fn party_seats(campaign: &Value) -> Vec<String> {
             }
         }
     }
-    Vec::new()
+    party_pcs(campaign)
+}
+
+/// Live `campaign_snapshot()` dumps keep party PCs under `entities` and omit
+/// `/seats`, `/session/seats`, and `turn_order`. Those PC ids are the seats.
+fn party_pcs(campaign: &Value) -> Vec<String> {
+    let mut names = Vec::new();
+    collect_party_pcs(campaign.get("entities"), &mut names);
+    if names.is_empty() {
+        collect_party_pcs(
+            campaign
+                .pointer("/session/entities")
+                .or_else(|| campaign.pointer("/runtime/entities")),
+            &mut names,
+        );
+    }
+    names
+}
+
+fn collect_party_pcs(entities: Option<&Value>, names: &mut Vec<String>) {
+    match entities {
+        Some(Value::Object(map)) => {
+            for (key, row) in map {
+                push_party_pc(row, Some(key.as_str()), names);
+            }
+        }
+        Some(Value::Array(rows)) => {
+            for row in rows {
+                push_party_pc(row, None, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn push_party_pc(row: &Value, fallback_id: Option<&str>, names: &mut Vec<String>) {
+    if row.get("kind").and_then(Value::as_str) != Some("pc") {
+        return;
+    }
+    let id = row
+        .get("id")
+        .and_then(Value::as_str)
+        .or(fallback_id)
+        .unwrap_or("");
+    if id.is_empty() || names.iter().any(|name| name == id) {
+        return;
+    }
+    names.push(id.to_string());
 }
 
 fn held_by_other(state: &HostState, seat: &str, connection_id: &str) -> bool {
@@ -1591,15 +1643,14 @@ fn held_by_other(state: &HostState, seat: &str, connection_id: &str) -> bool {
 }
 
 fn bound_player_seat(state: &HostState, connection_id: &str, campaign: &Value) -> Option<String> {
+    let party = party_seats(campaign);
     if let Some(claimed) = claimed_seat(state, connection_id) {
-        let party = party_seats(campaign);
-        if party.is_empty() || party.iter().any(|name| name == claimed) {
+        if party.iter().any(|name| name == claimed) {
             return Some(claimed.to_string());
         }
         return None;
     }
-    let party = party_seats(campaign);
-    if !party.is_empty() && !party.iter().any(|name| name == connection_id) {
+    if !party.iter().any(|name| name == connection_id) {
         return None;
     }
     if held_by_other(state, connection_id, connection_id) {
@@ -4317,6 +4368,233 @@ mod tests {
             gm_project["view"]["session"]["zones"]["opposition"],
             json!(["tangled_mark"]),
             "{gm_project}"
+        );
+    }
+
+    fn live_lantern_snapshot() -> Value {
+        json!({
+            "id": "live-lantern",
+            "scenario_id": "live-lantern",
+            "ruleset": "lantern-card",
+            "entities": {
+                "hall": {"id": "hall", "kind": "location", "name": "Hall"},
+                "ada": {"id": "ada", "kind": "pc", "name": "Ada"},
+                "bo": {"id": "bo", "kind": "pc", "name": "Bo"}
+            },
+            "runtime": {
+                "kind": "procedures",
+                "document": {
+                    "zones": [
+                        {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner"},
+                        {"id": "spent", "initial": [], "owner": "personal", "visibility": "owner"},
+                        {"id": "opposition", "initial": ["tangled_mark"], "owner": "opposition", "visibility": "owner"}
+                    ],
+                    "cards": [
+                        {"id": "lantern_notes", "label": "Lantern Notes"},
+                        {"id": "tangled_mark", "label": "Tangled Mark"}
+                    ]
+                }
+            },
+            "procedure_state": {
+                "zones": {
+                    "opposition": ["tangled_mark"],
+                    "ada/hand": ["lantern_notes"],
+                    "ada/spent": [],
+                    "bo/hand": ["lantern_notes"],
+                    "bo/spent": []
+                }
+            }
+        })
+    }
+
+    fn assert_public_live_piles(view: &Value, label: &str) {
+        let zones = &view["procedure_state"]["zones"];
+        assert!(
+            zones.get("opposition").is_none(),
+            "{label} leaked opposition: {view}"
+        );
+        assert_ne!(
+            zones.get("hand"),
+            Some(&json!(["lantern_notes"])),
+            "{label} leaked a personal hand: {view}"
+        );
+        assert!(
+            zones.get("ada/hand").is_none(),
+            "{label} leaked ada/hand: {view}"
+        );
+        assert!(
+            zones.get("bo/hand").is_none(),
+            "{label} leaked bo/hand: {view}"
+        );
+    }
+
+    #[test]
+    fn a_live_snapshot_without_seats_keeps_hidden_piles_off_unclaimed_guests() {
+        let snapshot = live_lantern_snapshot();
+        assert!(snapshot.get("seats").is_none(), "{snapshot}");
+        assert!(snapshot.get("turn_order").is_none(), "{snapshot}");
+        assert!(snapshot.get("session").is_none(), "{snapshot}");
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "live-lantern",
+                "campaign": snapshot,
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "live-lantern",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+        }));
+        assert_eq!(ada_project["code"], "PROJECTED", "{ada_project}");
+        assert_player_piles(
+            &ada_project["view"]["procedure_state"]["zones"],
+            json!(["lantern_notes"]),
+            "ada live project",
+        );
+        let opposition = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "opposition",
+            "campaign_id": "live-lantern",
+        }));
+        assert_eq!(opposition["code"], "JOINED", "{opposition}");
+        assert_public_live_piles(&opposition["view"], "opposition join");
+        let opposition_project = call(json!({
+            "op": "project",
+            "state": state_of(&opposition),
+            "connection_id": "opposition",
+        }));
+        assert_eq!(
+            opposition_project["code"], "PROJECTED",
+            "{opposition_project}"
+        );
+        assert_public_live_piles(&opposition_project["view"], "opposition project");
+        let guest = call(json!({
+            "op": "join",
+            "state": state_of(&opposition),
+            "connection_id": "tablet",
+            "campaign_id": "live-lantern",
+        }));
+        assert_eq!(guest["code"], "JOINED", "{guest}");
+        assert!(guest.get("view").is_some(), "{guest}");
+        assert_public_live_piles(&guest["view"], "lobby guest join");
+        let guest_project = call(json!({
+            "op": "project",
+            "state": state_of(&guest),
+            "connection_id": "tablet",
+        }));
+        assert_eq!(guest_project["code"], "PROJECTED", "{guest_project}");
+        assert_public_live_piles(&guest_project["view"], "lobby guest project");
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&guest),
+            "connection_id": "tablet",
+            "seat": "opposition",
+            "claim_id": "claim-opp",
+        }));
+        assert_eq!(claimed["code"], "SEAT_MISMATCH", "{claimed}");
+        assert!(
+            claimed["state"]["seats"].get("opposition").is_none(),
+            "{claimed}"
+        );
+        let opposition_play = call(json!({
+            "op": "submit",
+            "state": state_of(&opposition),
+            "connection_id": "opposition",
+            "command": {"type": "play", "schema": 1, "id": "cmd-opp", "procedure": "interpret", "actor": "opposition", "inputs": {}},
+        }));
+        assert_eq!(
+            opposition_play["code"], "ACTOR_MISMATCH",
+            "{opposition_play}"
+        );
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&guest),
+            "connection_id": "bo",
+            "campaign_id": "live-lantern",
+        }));
+        assert_eq!(bo["code"], "JOINED", "{bo}");
+        assert_player_piles(
+            &bo["view"]["procedure_state"]["zones"],
+            json!(["lantern_notes"]),
+            "unclaimed party pc",
+        );
+        let mut gm_state = state_of(&ada);
+        gm_state["roles"]["gm"] = json!("gm");
+        let gm = call(json!({
+            "op": "attach",
+            "state": gm_state,
+            "connection_id": "gm",
+            "campaign_id": "live-lantern",
+        }));
+        let gm_project = call(json!({
+            "op": "project",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "role": "gm",
+        }));
+        assert_eq!(
+            gm_project["view"]["procedure_state"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
+            "{gm_project}"
+        );
+    }
+
+    #[test]
+    fn a_campaign_with_no_party_list_refuses_owner_projection_and_claim() {
+        let bare = json!({
+            "runtime": {
+                "document": {
+                    "zones": [
+                        {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner"},
+                        {"id": "opposition", "initial": ["tangled_mark"], "owner": "opposition", "visibility": "owner"}
+                    ]
+                }
+            },
+            "procedure_state": {
+                "zones": {
+                    "opposition": ["tangled_mark"],
+                    "ada/hand": ["lantern_notes"]
+                }
+            }
+        });
+        let guest = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "bare-piles",
+                "campaign": bare,
+            }))),
+            "connection_id": "opposition",
+            "campaign_id": "bare-piles",
+        }));
+        assert_eq!(guest["code"], "JOINED", "{guest}");
+        assert_public_live_piles(&guest["view"], "bare opposition join");
+        let projected = call(json!({
+            "op": "project",
+            "state": state_of(&guest),
+            "connection_id": "opposition",
+        }));
+        assert_eq!(projected["code"], "PROJECTED", "{projected}");
+        assert_public_live_piles(&projected["view"], "bare opposition project");
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&guest),
+            "connection_id": "opposition",
+            "seat": "opposition",
+            "claim_id": "claim-opp",
+        }));
+        assert_eq!(claimed["code"], "SEAT_MISMATCH", "{claimed}");
+        assert!(
+            claimed["state"]["seats"].get("opposition").is_none(),
+            "{claimed}"
         );
     }
 }

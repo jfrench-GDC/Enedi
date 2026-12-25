@@ -461,6 +461,10 @@ class SessionHostTests(unittest.TestCase):
         from dmcore.session_host import deliver_prompt
 
         waiting = {
+            "entities": {
+                "ada": {"id": "ada", "kind": "pc", "name": "Ada"},
+                "bram": {"id": "bram", "kind": "pc", "name": "Bram"},
+            },
             "procedure_state": {
                 "pending": {
                     "decision": "decision-1",
