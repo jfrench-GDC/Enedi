@@ -35,6 +35,8 @@ mod kit_controls;
 mod library;
 mod login;
 mod model;
+#[cfg(feature = "native")]
+mod native_platform;
 mod net;
 mod news;
 mod odds;

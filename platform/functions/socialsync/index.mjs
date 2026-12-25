@@ -87,14 +87,10 @@ export async function syncAll({ fetchImpl = fetch, env = process.env, only = nul
 }
 
 export default {
-  async fetch(request) {
-    if (request.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 });
-    const { caller, reason } = await authorize(request);
-    if (!caller) return Response.json({ error: 'unauthorized', reason }, { status: 401 });
-    const body = await request.json().catch(() => ({}));
-    const only = typeof body.platform === 'string' ? body.platform : null;
-    const report = await syncAll({ only });
-    console.log(`socialsync by ${caller} at ${body.data?.scheduled_at ?? new Date().toISOString()}:`, JSON.stringify(report));
-    return Response.json({ ok: true, report });
+  async fetch() {
+    return Response.json(
+      { error: 'The social-sync HTTP host is the Rust platform service.' },
+      { status: 410 },
+    );
   },
 };

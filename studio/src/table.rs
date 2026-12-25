@@ -193,6 +193,17 @@ pub struct Launch {
     pub lan: bool,
 }
 
+fn table_bind_host(lan: bool) -> &'static str {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        enedi_core::table_host::bind_host(lan)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        if lan { "0.0.0.0" } else { "127.0.0.1" }
+    }
+}
+
 /// Arguments for the native table host. Studio still starts the Python desks
 /// until those desks speak this host. The token is not an argument.
 pub fn native_host_args(database: &str, campaign_id: &str, bind: &str) -> Vec<String> {
@@ -217,7 +228,7 @@ pub fn serve_args(file: &str, port: u16, launch: &Launch) -> Vec<String> {
             .to_string_lossy()
             .into_owned(),
         "--host".to_string(),
-        if launch.lan { "0.0.0.0" } else { "127.0.0.1" }.to_string(),
+        table_bind_host(launch.lan).to_string(),
         "--port".to_string(),
         port.to_string(),
         "--force".to_string(),
