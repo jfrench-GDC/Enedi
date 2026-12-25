@@ -70,6 +70,10 @@ class CatalogWave3(unittest.TestCase):
         self.assertTrue(engines.d20sys.take20(0, 20).success)
         self.assertEqual(engines.d20sys.initiative(11, 4).total, 15)
         self.assertEqual(engines.d20sys.hit_points(-1).level, "dying")
+        self.assertTrue(engines.d20sys.confirm(11, 4, 15).success)
+        self.assertEqual(engines.d20sys.damage(4, modifier=2, multiply=2).total, 10)
+        self.assertTrue(engines.d20sys.opportunity(leaving_threatened=True).success)
+        self.assertEqual(engines.d20sys.hit_points(0).level, "disabled")
 
         self.assertTrue(engines.fifth.attack(11, 4, 15).success)
         self.assertTrue(engines.fifth.death_save(11).success)
@@ -81,12 +85,20 @@ class CatalogWave3(unittest.TestCase):
         self.assertEqual(engines.fourth.spend_surge(4, 10, 1).detail["healed"], 2)
         self.assertTrue(engines.fourth.bloodied(5, 10))
         self.assertEqual(engines.fourth.skill_challenge(2, 0, need=2).level, "complete")
+        self.assertEqual(engines.fourth.degree(10), "critical")
+        self.assertEqual(engines.fourth.draw_steel(17).level, "high")
+        self.assertEqual(engines.fourth.trespasser(10).detail["sparks"], 2)
+        self.assertEqual(engines.fourth.spend_surge(9, 10, 1).detail["hp"], 10)
 
         self.assertTrue(engines.osr.attack(11, 4, 15).success)
         self.assertTrue(engines.osr.torch_clock(0).success)
         self.assertTrue(engines.osr.wandering(1).success)
         self.assertTrue(engines.osr.thief(20, 35).success)
         self.assertTrue(engines.osr.morale(7, 7).success)
+        self.assertTrue(engines.osr.attack(20, -5, 25).success)
+        self.assertTrue(engines.osr.chance(1).success)
+        self.assertEqual(engines.osr.reaction(12).level, "friendly")
+        self.assertTrue(engines.osr.initiative(4, 3).success)
 
         self.assertTrue(engines.tiny.advantage([1, 2, 5]).success)
         self.assertFalse(engines.tiny.disadvantage([4]).success)
@@ -97,22 +109,30 @@ class CatalogWave3(unittest.TestCase):
         self.assertEqual(engines.icrpg.effort(3).total, 3)
         self.assertEqual(engines.icrpg.wear(10, 3).total, 7)
         self.assertEqual(engines.icrpg.dying(4).detail["rounds"], 4)
+        self.assertEqual(engines.icrpg.effort(3, ultimate=True, ultimate_die=4).total, 7)
+        self.assertEqual(engines.icrpg.timer(3).detail["remaining"], 3)
+        self.assertTrue(engines.icrpg.tick(1).detail["happens"])
 
         self.assertTrue(engines.gurps.defense([3, 2, 4], 9).success)
         self.assertEqual(engines.gurps.damage_after_dr(6, 2).total, 4)
         self.assertEqual(engines.gurps.spend_fp(1, 1)["fp"], 0)
         contest = engines.gurps.contest([3, 2, 4], 9, [6, 1, 1], 7)
         self.assertEqual(contest.level, "a")
+        self.assertEqual(engines.gurps.grade(4, 9), "critical")
+        self.assertEqual(engines.gurps.grade(18, 18), "critical-fail")
 
         struck = engines.ore.strike([6, 6, 3, 1], difficulty=5)
         self.assertTrue(struck.success)
         self.assertEqual(struck.detail["width"], 2)
+        self.assertEqual(struck.detail["location"], "Right arm")
+        self.assertEqual(engines.ore.apply_penalty(4, 1), 3)
         boxes = engines.ore.apply_shock(engines.ore.empty_locations(), "Torso", 1)
         self.assertEqual(boxes["Torso"]["shock"], 1)
         boxes = engines.ore.apply_killing(boxes, "Torso", 1)
         self.assertEqual(boxes["Torso"]["killing"], 1)
 
 
+@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class DocumentsWave3(unittest.TestCase):
     def test_each_document_compiles_and_keeps_costs_in_authored_data(self):
         docs = {
@@ -136,6 +156,23 @@ class DocumentsWave3(unittest.TestCase):
                 self.assertTrue(host["ok"], host.get("diagnostics"))
                 ids = {row["id"] for row in doc["procedures"]}
                 self.assertTrue(ids)
+        leftovers = {
+            "d20": {"confirm", "damage", "opportunity", "hit_points"},
+            "fifth": {"damage"},
+            "fourth": {"degrees", "draw_steel", "trespasser"},
+            "osr": {"chance", "reaction", "initiative"},
+            "icrpg": {"effort_d4", "effort_d6", "effort_d8", "effort_d10",
+                      "effort_d12", "timer", "tick", "milestone"},
+            "gurps": {"success"},
+            "ore": {"strike"},
+        }
+        for name, needed in leftovers.items():
+            ids = {row["id"] for row in docs[name]["procedures"]}
+            self.assertTrue(needed <= ids, (name, needed - ids))
+        d20 = next(row for row in docs["d20"]["procedures"] if row["id"] == "initiative")
+        self.assertIn("resource.dex", str(d20))
+        fifth = next(row for row in docs["fifth"]["procedures"] if row["id"] == "concentration")
+        self.assertIn("resource.constitution", str(fifth))
 
     def test_renamed_supply_key_still_refuses_at_zero(self):
         doc = d20_wave3_document()
@@ -258,9 +295,9 @@ class RustWave3(unittest.TestCase):
     def test_d20_save_attack_slot_and_reload(self):
         party = [
             {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10,
-             "abilities": {"STR": 4, "WIS": 4}},
+             "abilities": {"STR": 4, "WIS": 4, "DEX": 2}},
             {"id": "bo", "name": "Bo", "hp": 10, "max_hp": 10,
-             "abilities": {"STR": 1, "WIS": 1}},
+             "abilities": {"STR": 1, "WIS": 1, "DEX": 1}},
         ]
         engine = self._open("d20-wave3", "d20-wave3", d20_wave3_document(), party)
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
@@ -304,9 +341,10 @@ class RustWave3(unittest.TestCase):
 
                 taken = _play(engine, "ada", "take20", "d20-take20")
                 self.assertTrue(taken["hit"])
-                # Next d20 is 3. Ada initiative 3+4=7. Hit points stay.
+                # Next d20 is 3. Ada initiative 3+DEX 2=5. Wisdom 4 is not added.
                 _play(engine, "ada", "initiative", "d20-init")
-                self.assertEqual(_current(engine, "ada", "order"), 7)
+                self.assertEqual(_current(engine, "ada", "order"), 5)
+                self.assertEqual(_current(engine, "ada", "dex"), 2)
                 self.assertEqual(_current(engine, "ada", "hp"), 10)
                 replayed = replay_playthrough(self.store, engine.campaign.id)
                 self.assertTrue(replayed["ok"], replayed.get("divergences"))
@@ -315,15 +353,15 @@ class RustWave3(unittest.TestCase):
         self.assertEqual(_current(restored, "ada", "mark"), 4)
         self.assertEqual(_current(restored, "bo", "hp"), 9)
         self.assertEqual(_current(restored, "ada", "slots"), 0)
-        self.assertEqual(_current(restored, "ada", "order"), 7)
+        self.assertEqual(_current(restored, "ada", "order"), 5)
         self.assertEqual(systems.resolve_runtime("d20"), {"kind": "builtin"})
 
     def test_fifth_death_save_hit_die_and_rest(self):
         party = [
             {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10,
-             "abilities": {"STR": 4, "WIS": 4}},
+             "abilities": {"STR": 4, "WIS": 4, "CON": 1}},
             {"id": "bo", "name": "Bo", "hp": 10, "max_hp": 10,
-             "abilities": {"STR": 1, "WIS": 1}},
+             "abilities": {"STR": 1, "WIS": 1, "CON": 0}},
         ]
         engine = self._open("fifth-wave3", "fifth-wave3", fifth_wave3_document(), party)
         with core_bridge.python_gameplay_disabled():
@@ -335,8 +373,10 @@ class RustWave3(unittest.TestCase):
             self.assertEqual(_current(engine, "bo", "mark"), 0)
 
             # Concentration DC is max(10, 12//2)=10. Next faces 13 and 2.
+            # Ada adds Constitution 1, not Wisdom 4. Bo adds Constitution 0.
             self.assertTrue(_play(engine, "ada", "concentration", "fifth-conc-ada")["hit"])
             self.assertFalse(_play(engine, "bo", "concentration", "fifth-conc-bo")["hit"])
+            self.assertEqual(_current(engine, "ada", "constitution"), 1)
 
             _play(engine, "ada", "spend_hit_die", "fifth-hd")
             self.assertEqual(_current(engine, "ada", "hit_dice"), 0)
@@ -481,8 +521,8 @@ class RustWave3(unittest.TestCase):
             # Easy target 9. Next 13+4 meets. 2+1 misses.
             self.assertTrue(_play(engine, "ada", "easy", "icrpg-easy-ada")["hit"])
             self.assertFalse(_play(engine, "bo", "easy", "icrpg-easy-bo")["hit"])
-            # After four d20s, seed 7's next d6 is 1.
-            _play(engine, "ada", "effort", "icrpg-effort")
+            # After four d20s, seed 7's next d6 is 1. Default effort die is 6.
+            _play(engine, "ada", "effort_d6", "icrpg-effort")
             self.assertEqual(_current(engine, "ada", "effort"), 1)
             _play(engine, "ada", "wear", "icrpg-wear", target="bo")
             self.assertEqual(_current(engine, "bo", "hp"), 0)
@@ -606,3 +646,261 @@ class RustWave3(unittest.TestCase):
                 _play(engine, "ada", "attack", "d20-hidden", target="bo")
             self.assertEqual(engine.campaign.state_signature(), before)
             self.assertEqual(_current(engine, "bo", "hp"), 10)
+
+    def test_fifth_concentration_adds_constitution_not_wisdom(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 8, "CON": 0}},
+            {"id": "bo", "name": "Bo", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 0, "CON": 4}},
+        ]
+        engine = self._open(
+            "fifth-con", "fifth-wave3", fifth_wave3_document(), party,
+        )
+        with core_bridge.python_gameplay_disabled():
+            self.assertEqual(_current(engine, "ada", "constitution"), 0)
+            self.assertEqual(_current(engine, "ada", "modifier"), 8)
+            engine.roller = FakeRoller(faces=[9, 6])
+            # DC 10. Ada 9+CON 0 misses. Wisdom 8 would have held.
+            missed = _play(engine, "ada", "concentration", "fifth-con-ada")
+            self.assertFalse(missed["hit"])
+            self.assertEqual(_current(engine, "ada", "mark"), 0)
+            # Bo 6+CON 4 meets. Wisdom 0 would have missed.
+            held = _play(engine, "bo", "concentration", "fifth-con-bo")
+            self.assertTrue(held["hit"])
+            self.assertEqual(_current(engine, "bo", "mark"), 1)
+            self.assertEqual(_current(engine, "ada", "hp"), 10)
+
+    def test_d20_initiative_adds_dexterity_not_wisdom(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 8, "DEX": 1}},
+            {"id": "bo", "name": "Bo", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 1, "DEX": 0}},
+        ]
+        engine = self._open("d20-dex", "d20-wave3", d20_wave3_document(), party)
+        with core_bridge.python_gameplay_disabled():
+            self.assertEqual(_current(engine, "ada", "dex"), 1)
+            self.assertEqual(_current(engine, "ada", "modifier"), 8)
+            engine.roller = FakeRoller(faces=[10])
+            _play(engine, "ada", "initiative", "d20-dex-init")
+            # 10+DEX 1=11. Wisdom 8 would have written 18.
+            self.assertEqual(_current(engine, "ada", "order"), 11)
+            self.assertEqual(_current(engine, "ada", "hp"), 10)
+            self.assertEqual(_current(engine, "bo", "order"), 0)
+
+    def test_osr_natural_twenty_hits_under_the_target(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "abilities": {"STR": 1}},
+            {"id": "bo", "name": "Bo", "hp": 10, "abilities": {"STR": 1}},
+        ]
+        engine = self._open(
+            "osr-nat20", "osr-wave3", osr_wave3_document(attack_target=25), party,
+        )
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[20, 1])
+            hit = _play(engine, "ada", "attack", "osr-nat20", target="bo")
+            self.assertTrue(hit["hit"])
+            self.assertEqual(_current(engine, "bo", "hp"), 9)
+            miss = _play(engine, "bo", "attack", "osr-nat1", target="ada")
+            self.assertFalse(miss["hit"])
+            self.assertEqual(_current(engine, "ada", "hp"), 10)
+
+    def test_fourth_surge_stops_at_maximum_hit_points(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 9, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 1}},
+            {"id": "bo", "name": "Bo", "hp": 4, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 1}},
+        ]
+        doc = fourth_wave3_document()
+        for row in doc["resources"]:
+            if row["id"] == "hp":
+                row["initial"] = 9
+        engine = self._open("fourth-surge-cap", "fourth-wave3", doc, party)
+        with core_bridge.python_gameplay_disabled():
+            self.assertEqual(_current(engine, "ada", "hp"), 9)
+            _play(engine, "ada", "spend_surge", "fourth-surge-cap")
+            # Quarter of 10 is 2, but catalog healing stops at maximum 10.
+            self.assertEqual(_current(engine, "ada", "hp"), 10)
+            self.assertEqual(_current(engine, "ada", "surges"), 0)
+            self.assertEqual(_current(engine, "bo", "hp"), 9)
+
+    def test_d20_confirm_damage_opportunity_and_bands(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 4, "WIS": 4, "DEX": 2}},
+            {"id": "bo", "name": "Bo", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 1, "DEX": 1}},
+        ]
+        engine = self._open("d20-left", "d20-wave3", d20_wave3_document(), party)
+        with core_bridge.python_gameplay_disabled():
+            before = engine.campaign.state_signature()
+            with self.assertRaises(EngineError):
+                _play(engine, "ada", "confirm", "d20-confirm-early")
+            self.assertEqual(engine.campaign.state_signature(), before)
+            engine.roller = FakeRoller(faces=[20, 15, 6])
+            threat = _play(engine, "ada", "attack", "d20-threat", target="bo")
+            self.assertTrue(threat["hit"])
+            self.assertEqual(_current(engine, "ada", "threat"), 1)
+            confirmed = _play(engine, "ada", "confirm", "d20-confirm")
+            self.assertTrue(confirmed["hit"])
+            _play(engine, "ada", "damage", "d20-damage", target="bo")
+            # d8 6 + Strength 4 = 10. Bo was already at 9.
+            self.assertEqual(_current(engine, "bo", "hp"), -1)
+            drawn = _play(engine, "ada", "opportunity", "d20-aoo")
+            self.assertTrue(drawn["hit"])
+            _play(engine, "bo", "hit_points", "d20-band")
+            self.assertEqual(_current(engine, "bo", "band"), 1)
+        restored = self._reload(engine)
+        self.assertEqual(_current(restored, "bo", "hp"), -1)
+        self.assertEqual(_current(restored, "bo", "band"), 1)
+
+    def test_fifth_damage_doubles_dice_on_a_critical(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 4, "WIS": 1, "CON": 1}},
+            {"id": "bo", "name": "Bo", "hp": 20, "max_hp": 20,
+             "abilities": {"STR": 1, "WIS": 1, "CON": 1}},
+        ]
+        engine = self._open("fifth-dmg", "fifth-wave3", fifth_wave3_document(), party)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[20, 1])
+            self.assertTrue(_play(engine, "ada", "attack", "fifth-crit", target="bo")["hit"])
+            self.assertEqual(_current(engine, "ada", "critical"), 1)
+            self.assertEqual(_current(engine, "bo", "hp"), 9)
+            _play(engine, "ada", "damage", "fifth-dmg", target="bo")
+            # Crit doubles the d8 only: 1*2 + Strength 4 = 6.
+            self.assertEqual(_current(engine, "bo", "hp"), 3)
+            self.assertEqual(_current(engine, "ada", "hp"), 10)
+
+    def test_fourth_degrees_draw_steel_and_trespasser(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 4, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 4}},
+            {"id": "bo", "name": "Bo", "hp": 4, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 1}},
+        ]
+        engine = self._open(
+            "fourth-left", "fourth-wave3", fourth_wave3_document(), party,
+        )
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[16, 8, 8, 12])
+            # 16+4=20 vs defence 15, margin 5, degree 1.
+            self.assertTrue(_play(engine, "ada", "degrees", "fourth-deg")["hit"])
+            self.assertEqual(_current(engine, "ada", "degree"), 1)
+            # 2d10 8+8=16 +4 = 20, high tier.
+            self.assertTrue(_play(engine, "ada", "draw_steel", "fourth-steel")["hit"])
+            self.assertEqual(_current(engine, "ada", "tier"), 2)
+            # 12+4=16 vs 15, margin 1, no spark yet.
+            _play(engine, "ada", "trespasser", "fourth-tres")
+            self.assertEqual(_current(engine, "ada", "sparks"), 0)
+            self.assertEqual(_current(engine, "bo", "degree"), 0)
+
+    def test_osr_chance_reaction_and_initiative(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "abilities": {"STR": 4}},
+            {"id": "bo", "name": "Bo", "hp": 10, "abilities": {"STR": 1}},
+        ]
+        engine = self._open("osr-left", "osr-wave3", osr_wave3_document(), party)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[1, 6, 6, 4, 2])
+            self.assertTrue(_play(engine, "ada", "chance", "osr-chance")["hit"])
+            reacted = _play(engine, "ada", "reaction", "osr-react")
+            self.assertTrue(reacted["hit"])
+            self.assertEqual(_current(engine, "ada", "reaction"), 4)
+            order = _play(engine, "ada", "initiative", "osr-init")
+            self.assertTrue(order["hit"])
+            self.assertEqual(_current(engine, "ada", "order"), 4)
+            self.assertEqual(_current(engine, "bo", "order"), 0)
+
+    def test_icrpg_sheet_effort_ultimate_timer_and_milestone(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "stats": {"DEX": 4},
+             "fields": {"effort_die": 8}},
+            {"id": "bo", "name": "Bo", "hp": 10, "stats": {"DEX": 1},
+             "fields": {"effort_die": 6}},
+        ]
+        engine = self._open(
+            "icrpg-left", "icrpg-wave3", icrpg_wave3_document(), party,
+        )
+        engine.campaign.entities["ada"].data["fields"] = {"effort_die": 8}
+        engine.campaign.entities["bo"].data["fields"] = {"effort_die": 6}
+        with core_bridge.python_gameplay_disabled():
+            self.assertEqual(_current(engine, "ada", "effort_die"), 8)
+            self.assertTrue(_offer(engine, "ada", "effort_d6")["blocked"])
+            self.assertFalse(_offer(engine, "ada", "effort_d8")["blocked"])
+            engine.roller = FakeRoller(faces=[20, 5, 7, 3, 2])
+            hard = _play(engine, "ada", "hard", "icrpg-ult-hard")
+            self.assertTrue(hard["hit"])
+            self.assertEqual(_current(engine, "ada", "ultimate"), 1)
+            _play(engine, "ada", "effort_d8", "icrpg-ult-effort")
+            # d8 5 plus ultimate d12 7.
+            self.assertEqual(_current(engine, "ada", "effort"), 12)
+            self.assertEqual(_current(engine, "ada", "ultimate"), 0)
+            _play(engine, "ada", "timer", "icrpg-timer")
+            self.assertEqual(_current(engine, "ada", "timer"), 3)
+            _play(engine, "ada", "tick", "icrpg-tick")
+            self.assertEqual(_current(engine, "ada", "timer"), 2)
+            _play(engine, "ada", "milestone", "icrpg-mile")
+            self.assertEqual(_current(engine, "ada", "milestones"), 1)
+            self.assertEqual(_current(engine, "bo", "milestones"), 0)
+            self.assertEqual(_current(engine, "bo", "effort_die"), 6)
+
+    def test_gurps_catalog_criticals(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "fp": 1,
+             "skills": {"Guns": 9}, "stats": {"Dodge": 9}},
+            {"id": "bo", "name": "Bo", "hp": 10, "fp": 1,
+             "skills": {"Guns": 18}, "stats": {"Dodge": 7}},
+        ]
+        engine = self._open("gurps-crit", "gurps-wave3", gurps_wave3_document(), party)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[1, 1, 2, 6, 6, 6])
+            crit = _play(engine, "ada", "success", "gurps-crit")
+            self.assertTrue(crit["hit"])
+            self.assertEqual(_current(engine, "ada", "grade"), 2)
+            failed = _play(engine, "bo", "success", "gurps-crit-fail")
+            self.assertFalse(failed["hit"])
+            self.assertEqual(_current(engine, "bo", "grade"), -1)
+            self.assertEqual(_current(engine, "ada", "hp"), 10)
+
+    def test_ore_penalty_and_hit_location(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10},
+            {"id": "bo", "name": "Bo", "hp": 10},
+        ]
+        doc = ore_wave3_document(difficulty=2)
+        for row in doc["values"]:
+            if row["id"] == "penalty":
+                row["initial"] = 1
+        engine = self._open("ore-left", "ore-wave3", doc, party)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[6, 6, 3])
+            hit = _play(engine, "ada", "strike", "ore-pen-hit", target="bo")
+            self.assertTrue(hit["hit"])
+            self.assertEqual(_current(engine, "ada", "location"), 6)
+            self.assertEqual(_current(engine, "bo", "hp"), 8)
+        refused = ore_wave3_document(difficulty=2)
+        for row in refused["values"]:
+            if row["id"] == "penalty":
+                row["initial"] = 4
+        engine = self._open("ore-empty", "ore-empty", refused, party)
+        with core_bridge.python_gameplay_disabled():
+            before = engine.campaign.state_signature()
+            with self.assertRaises(EngineError):
+                _play(engine, "ada", "strike", "ore-empty", target="bo")
+            self.assertEqual(engine.campaign.state_signature(), before)
+            self.assertEqual(_current(engine, "bo", "hp"), 10)
+
+    def test_wave3_python_module_only_loads_rust_overlays(self):
+        from pathlib import Path
+        source = Path(__file__).resolve().parents[1] / "dmcore" / "wave3_play.py"
+        text = source.read_text(encoding="utf-8")
+        self.assertNotIn('"op": "roll"', text)
+        self.assertIn("core_bridge.wave3_document", text)
+        loaded = d20_wave3_document()
+        self.assertEqual(loaded["revision"], "m2-d20-wave3")
+        self.assertEqual(
+            core_bridge.wave3_document("d20")["revision"], loaded["revision"],
+        )
