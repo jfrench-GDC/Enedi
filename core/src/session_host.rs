@@ -521,12 +521,7 @@ fn apply_attached(
             let same = stored.get("command") == Some(&command)
                 || stored.get("payload") == Some(&command_payload(&command));
             if same {
-                let mut body = stored.clone();
-                if let Some(object) = body.as_object_mut() {
-                    object.insert("state".into(), state_value(state));
-                    object.insert("duplicate".into(), json!(true));
-                }
-                return body;
+                return duplicate_receipt(state, connection_id, campaign, stored);
             }
             return refusal(
                 state,
@@ -617,6 +612,9 @@ fn apply_attached(
         if let Some(stored_object) = stored.as_object_mut() {
             stored_object.insert("command".into(), command.clone());
             stored_object.insert("payload".into(), command_payload(&command));
+        }
+        if let Some(stored_object) = stored.as_object_mut() {
+            stored_object.insert("applied".into(), applied.clone());
         }
         next.receipts.insert(id.to_string(), stored);
         if let Some(object) = body.as_object_mut() {
@@ -1808,6 +1806,7 @@ fn bind_command(
                     ));
                 }
             }
+            bound["actor"] = json!(seat);
         }
     }
     Ok(bound)
@@ -2134,6 +2133,147 @@ fn pile_document(campaign: &Value, extra: &Value) -> Value {
 fn hide_piles(value: &mut Value, campaign: &Value, seat: &str) {
     let doc = pile_document(campaign, value);
     hide_pile_maps(value, &doc, seat);
+    let visible = visible_card_ids(value);
+    hide_hidden_traffic(value, &visible, seat);
+}
+
+fn visible_card_ids(value: &Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    collect_visible_card_ids(value, &mut ids);
+    ids
+}
+
+fn collect_visible_card_ids(value: &Value, ids: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(zones) = map.get("zones").and_then(Value::as_object) {
+                for cards in zones.values() {
+                    for card in cards.as_array().into_iter().flatten() {
+                        let id = crate::piles::card_id(card);
+                        if !id.is_empty() && !ids.iter().any(|seen| seen == &id) {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+            for (key, child) in map {
+                if key != "zones" {
+                    collect_visible_card_ids(child, ids);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_visible_card_ids(item, ids);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn hide_hidden_traffic(value: &mut Value, visible: &[String], seat: &str) {
+    match value {
+        Value::Object(map) => {
+            for key in ["mutations", "events", "trace"] {
+                if let Some(Value::Array(rows)) = map.get_mut(key) {
+                    rows.retain(|row| traffic_visible(row, visible, seat));
+                }
+            }
+            let keys: Vec<String> = map.keys().cloned().collect();
+            for key in keys {
+                if let Some(child) = map.get_mut(&key) {
+                    hide_hidden_traffic(child, visible, seat);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                hide_hidden_traffic(item, visible, seat);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn traffic_visible(row: &Value, visible: &[String], seat: &str) -> bool {
+    let mut names = Vec::new();
+    collect_traffic_names(row, &mut names);
+    names.iter().all(|name| {
+        if name.contains('/') {
+            let owner = name.split('/').next().unwrap_or("");
+            return owner.is_empty() || owner == seat;
+        }
+        if visible.iter().any(|card| card == name) {
+            return true;
+        }
+        // A mutation `before` or `card` names a hidden card. Other words stay.
+        !looks_like_hidden_card(row, name)
+    })
+}
+
+fn looks_like_hidden_card(row: &Value, name: &str) -> bool {
+    row.get("card").and_then(Value::as_str) == Some(name)
+        || row.get("before").and_then(Value::as_str) == Some(name)
+}
+
+fn collect_traffic_names(value: &Value, names: &mut Vec<String>) {
+    match value {
+        Value::String(text) if !text.is_empty() => names.push(text.clone()),
+        Value::Array(items) => {
+            for item in items {
+                collect_traffic_names(item, names);
+            }
+        }
+        Value::Object(map) => {
+            for child in map.values() {
+                collect_traffic_names(child, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn duplicate_receipt(
+    state: &HostState,
+    connection_id: &str,
+    campaign: &Value,
+    stored: &Value,
+) -> Value {
+    let role = role_for(state, connection_id, &Value::Null);
+    let seat = match seat_for(state, connection_id, &Value::Null, campaign, &role) {
+        Ok(seat) => seat,
+        Err(_) if role != "gm" && bound_player_seat(state, connection_id, campaign).is_none() => {
+            String::new()
+        }
+        Err(body) => return body,
+    };
+    let mut body = stored.clone();
+    if let Some(object) = body.as_object_mut() {
+        object.remove("applied");
+        object.insert("view".into(), project_campaign(campaign, &seat, &role));
+        if let Some(applied) = stored.get("applied") {
+            object.insert(
+                "result".into(),
+                visible_result(applied, campaign, &seat, &role),
+            );
+        } else if stored.get("connection_id").and_then(Value::as_str) != Some(connection_id) {
+            return refusal(
+                state,
+                "COMMAND_CONFLICT",
+                "this command id already stored a different payload".into(),
+                None,
+            );
+        }
+        if let Some(prompt) = prompt_for(campaign, &seat, &role) {
+            object.insert("prompt".into(), prompt);
+        } else {
+            object.remove("prompt");
+        }
+        object.insert("state".into(), state_value(state));
+        object.insert("duplicate".into(), json!(true));
+        object.insert("connection_id".into(), json!(connection_id));
+    }
+    body
 }
 
 fn declared_zone_ids(doc: &Value) -> Vec<String> {
@@ -4921,5 +5061,261 @@ mod tests {
         assert_eq!(after["ada/spent"], json!(["lantern_notes"]), "{after}");
         assert_eq!(after["bo/hand"], json!(["lantern_notes"]), "{after}");
         assert_eq!(after["bo/spent"], json!([]), "{after}");
+    }
+
+    fn distinct_hand_campaign() -> Value {
+        let mut campaign = lantern_campaign();
+        campaign["document"]["cards"] = json!([
+            {"id": "ada_notes", "label": "Ada Notes"},
+            {"id": "bo_notes", "label": "Bo Notes"},
+            {"id": "tangled_mark", "label": "Tangled Mark"}
+        ]);
+        campaign["document"]["zones"][0]["initial"] = json!(["ada_notes"]);
+        campaign["document"]["procedures"][0]["steps"][0]["card"] = json!("ada_notes");
+        campaign["session"]["document"] = campaign["document"].clone();
+        campaign["session"]["zones"] = json!({
+            "opposition": ["tangled_mark"],
+            "ada/hand": ["ada_notes"],
+            "ada/spent": [],
+            "bo/hand": ["bo_notes"],
+            "bo/spent": []
+        });
+        campaign
+    }
+
+    fn traffic_names_card(value: &Value, card: &str) -> bool {
+        match value {
+            Value::String(text) => text == card,
+            Value::Array(items) => items.iter().any(|item| traffic_names_card(item, card)),
+            Value::Object(map) => map.values().any(|child| traffic_names_card(child, card)),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn a_player_view_hides_another_seats_card_moves_in_mutations() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": distinct_hand_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&bo),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-ada-notes", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert!(
+            traffic_names_card(&played["result"]["session"]["mutations"], "ada_notes"),
+            "ada still sees her own move: {played}"
+        );
+        let saved = &played["state"]["campaigns"]["lantern-campaign"]["session"];
+        assert_eq!(saved["zones"]["ada/spent"], json!(["ada_notes"]), "{saved}");
+        assert!(
+            traffic_names_card(&saved["mutations"], "ada_notes"),
+            "saved campaign keeps the mutation: {saved}"
+        );
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&played),
+            "connection_id": "bo",
+        }));
+        assert_eq!(bo_project["code"], "PROJECTED", "{bo_project}");
+        assert!(
+            !traffic_names_card(&bo_project["view"]["session"]["mutations"], "ada_notes"),
+            "bo view leaked ada_notes in mutations: {bo_project}"
+        );
+        assert!(
+            !traffic_names_card(&bo_project["view"]["session"]["events"], "ada_notes"),
+            "bo view leaked ada_notes in events: {bo_project}"
+        );
+        assert!(
+            !traffic_names_card(&bo_project["view"]["session"]["trace"], "ada_notes"),
+            "bo view leaked ada_notes in trace: {bo_project}"
+        );
+        assert_eq!(
+            bo_project["view"]["session"]["zones"]["hand"],
+            json!(["bo_notes"]),
+            "{bo_project}"
+        );
+        let mut gm_state = state_of(&played);
+        gm_state["roles"]["gm"] = json!("gm");
+        let gm = call(json!({
+            "op": "attach",
+            "state": gm_state,
+            "connection_id": "gm",
+            "campaign_id": "lantern-campaign",
+        }));
+        let gm_project = call(json!({
+            "op": "project",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+        }));
+        assert!(
+            traffic_names_card(&gm_project["view"]["session"]["mutations"], "ada_notes"),
+            "gm projection stays unredacted: {gm_project}"
+        );
+    }
+
+    #[test]
+    fn a_duplicate_receipt_does_not_give_another_seat_the_original_piles() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": distinct_hand_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&bo),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-shared-id", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        let replay = call(json!({
+            "op": "submit",
+            "state": state_of(&played),
+            "connection_id": "bo",
+            "command": {"type": "play", "schema": 1, "id": "cmd-shared-id", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_ne!(replay["code"], "APPLIED", "{replay}");
+        assert!(!replay["applied"].as_bool().unwrap_or(true), "{replay}");
+        if let Some(zones) = replay.pointer("/view/session/zones") {
+            assert_ne!(
+                zones["hand"],
+                json!([]),
+                "bo replay must not see ada's spent hand: {replay}"
+            );
+            assert_ne!(
+                zones.get("spent"),
+                Some(&json!(["ada_notes"])),
+                "bo replay leaked ada spent: {replay}"
+            );
+        }
+        if let Some(zones) = replay.pointer("/result/zones") {
+            assert_ne!(
+                zones.get("spent"),
+                Some(&json!(["ada_notes"])),
+                "bo replay result leaked ada spent: {replay}"
+            );
+        }
+        let own_retry = call(json!({
+            "op": "submit",
+            "state": state_of(&played),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-shared-id", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(own_retry["duplicate"], true, "{own_retry}");
+        assert_eq!(
+            own_retry["view"]["session"]["zones"]["spent"],
+            json!(["ada_notes"]),
+            "{own_retry}"
+        );
+        let waiting = {
+            let mut campaign = distinct_hand_campaign();
+            campaign["document"]["procedures"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "id": "choose",
+                    "actor": "self",
+                    "player_action": true,
+                    "inputs": [],
+                    "steps": [{
+                        "op": "choice",
+                        "as": "n",
+                        "type": "number",
+                        "participant": "player",
+                        "prompt": "Choose a number."
+                    }]
+                }));
+            campaign["session"]["document"] = campaign["document"].clone();
+            campaign
+        };
+        let ada_wait = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "choice-campaign",
+                "campaign": waiting,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "choice-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo_wait = call(json!({
+            "op": "join",
+            "state": state_of(&ada_wait),
+            "connection_id": "bo",
+            "campaign_id": "choice-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let asked = call(json!({
+            "op": "submit",
+            "state": state_of(&bo_wait),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-choose", "procedure": "choose", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(asked["code"], "APPLIED", "{asked}");
+        let answered = call(json!({
+            "op": "submit",
+            "state": state_of(&asked),
+            "connection_id": "ada",
+            "command": {"type": "answer", "schema": 1, "id": "cmd-answer-shared", "choice": {"value": 1}},
+        }));
+        assert_eq!(answered["code"], "APPLIED", "{answered}");
+        let stolen = call(json!({
+            "op": "submit",
+            "state": state_of(&answered),
+            "connection_id": "bo",
+            "command": {"type": "answer", "schema": 1, "id": "cmd-answer-shared", "choice": {"value": 1}},
+        }));
+        assert_ne!(stolen["duplicate"], true, "{stolen}");
+        if let Some(zones) = stolen.pointer("/view/session/zones") {
+            assert_ne!(
+                zones.get("hand"),
+                Some(&json!(["ada_notes"])),
+                "bo answer replay leaked ada hand: {stolen}"
+            );
+        }
+        if let Some(zones) = stolen.pointer("/result/session/zones") {
+            assert_ne!(
+                zones.get("hand"),
+                Some(&json!(["ada_notes"])),
+                "bo answer replay result leaked ada hand: {stolen}"
+            );
+        }
     }
 }
