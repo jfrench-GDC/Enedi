@@ -299,14 +299,15 @@ def _extract_actions(text: str) -> tuple[list, int | None]:
         m = _FENCE_RE.search(text, i)
         if not m:
             break
-        brace = text.find("{", m.end())
-        end = _brace_end(text, brace) if brace >= 0 else -1
-        close = text.find("```", end if end > 0 else m.end())
-        if end > 0 and close >= end:
-            take(text[brace:end], m.start(), close + 3)
-            i = close + 3
-        else:
+        close = text.find("```", m.end())
+        if close < 0:
             i = m.end()
+            continue
+        brace = text.find("{", m.end(), close)
+        end = _brace_end(text, brace) if brace >= 0 else -1
+        if end > 0 and end <= close:
+            take(text[brace:end], m.start(), close + 3)
+        i = close + 3
 
     i = 0
     while True:
@@ -362,14 +363,12 @@ def _remove_action_blobs(text: str) -> str:
         m = _FENCE_RE.search(text, i)
         if not m:
             break
-        brace = text.find("{", m.end())
-        end = _brace_end(text, brace) if brace >= 0 else -1
-        close = text.find("```", end if end > 0 else m.end())
-        if end > 0 and close >= end:
-            actions_spans.append((m.start(), close + 3))
-            i = close + 3
-        else:
+        close = text.find("```", m.end())
+        if close < 0:
             i = m.end()
+            continue
+        actions_spans.append((m.start(), close + 3))
+        i = close + 3
     i = 0
     while True:
         k = text.find('"actions"', i)
@@ -491,6 +490,8 @@ class _HttpProvider(Provider):
         fmt = kwargs.get("format")
         if fmt is not None:
             payload["format"] = fmt
+        if provider_cancelled():
+            return ProviderResponse(narration="", actions=[], raw="", error="cancelled")
         _dbg = bool(os.environ.get("DM_PROVIDER_DEBUG"))
         _t0 = time.perf_counter()
         err: str | None = None
@@ -524,6 +525,8 @@ class _HttpProvider(Provider):
                 traceback.print_exc(file=sys.stderr)
             else:
                 print(f"[provider] {err}", file=sys.stderr, flush=True)
+        if provider_cancelled():
+            return ProviderResponse(narration="", actions=[], raw="", error="cancelled")
         narration, actions = self.parse_actions(content)
         return ProviderResponse(narration=narration, actions=actions, raw=content, error=err)
 

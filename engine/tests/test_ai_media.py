@@ -22,6 +22,10 @@ from dmcore.provider import (
     cancel_provider,
     clear_provider_cancel,
     gate_actions,
+    player_wants_to_glance,
+    player_wants_to_move,
+    player_wants_to_search,
+    player_wants_to_take,
 )
 from dmcore.session import Session, execute_action
 from dmcore.voice import ParakeetTranscriber
@@ -116,6 +120,34 @@ class TestProviderBoundary(unittest.TestCase):
         )
         self.assertIn("contest starts", narration)
 
+    def test_a_prose_fence_keeps_later_narration(self):
+        raw = (
+            "The lamp holds.\n"
+            "```\n"
+            "just prose\n"
+            "```\n"
+            "The door stays shut.\n"
+            "```json\n"
+            '{"actions": [{"type": "look", "actor": "pc"}]}\n'
+            "```\n"
+            "The fog does not part."
+        )
+        narration, actions = Provider.parse_actions(raw)
+        self.assertEqual([a.get("type") for a in actions], ["look"])
+        self.assertIn("lamp holds", narration)
+        self.assertIn("door stays shut", narration)
+        self.assertNotIn("does not part", narration)
+
+    def test_intent_phrases_need_word_boundaries(self):
+        self.assertTrue(player_wants_to_glance("see what"))
+        self.assertFalse(player_wants_to_glance("see whatever"))
+        self.assertTrue(player_wants_to_search("into the fog"))
+        self.assertFalse(player_wants_to_search("into the fogbank"))
+        self.assertTrue(player_wants_to_take("pick up the lamp"))
+        self.assertFalse(player_wants_to_take("unpick up the lamp"))
+        self.assertTrue(player_wants_to_move("return today"))
+        self.assertFalse(player_wants_to_move("ago backward"))
+
     def test_provider_failure_leaves_the_campaign_unchanged(self):
         sc, eng, _ = make_campaign()
         before = signature(eng.campaign)
@@ -167,6 +199,55 @@ class TestProviderBoundary(unittest.TestCase):
             self.assertEqual(reply.actions, [])
             self.assertGreaterEqual(hits["n"], 2)
         finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_http_cancel_during_a_successful_call_leaves_the_campaign_unchanged(self):
+        started = threading.Event()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                if length:
+                    self.rfile.read(length)
+                started.set()
+                threading.Event().wait(0.25)
+                body = b'{"message":{"content":"You take the ring."}}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        sc, eng, _ = make_campaign()
+        before = signature(eng.campaign)
+        try:
+            from dmcore.provider import OllamaProvider
+            provider = OllamaProvider(
+                base_url=f"http://127.0.0.1:{server.server_address[1]}",
+                timeout=2,
+            )
+            sess = Session(sc, eng, provider=provider, manual=False)
+
+            def cancel_when_started():
+                started.wait(2)
+                cancel_provider()
+
+            canceller = threading.Thread(target=cancel_when_started)
+            canceller.start()
+            tr = sess.turn("I wait.")
+            canceller.join()
+            self.assertTrue(tr.rejections)
+            self.assertIn("cancelled", tr.rejections[0]["reason"])
+            self.assertEqual(before, signature(eng.campaign))
+        finally:
+            clear_provider_cancel()
             server.shutdown()
             server.server_close()
 

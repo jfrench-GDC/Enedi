@@ -164,11 +164,8 @@ pub fn player_wants_to_look(text: &str) -> bool {
 }
 
 pub fn player_wants_to_glance(text: &str) -> bool {
-    let low = text.to_ascii_lowercase();
-    low.contains("look around")
-        || low.contains("look about")
+    has_intent(text, &["look around", "look about", "see what"])
         || has_intent(text, &["glance", "glanced", "glances", "glancing"])
-        || low.contains("see what")
 }
 
 pub fn player_wants_to_search(text: &str) -> bool {
@@ -188,8 +185,7 @@ pub fn player_wants_to_search(text: &str) -> bool {
             "squinting",
             "squinted",
         ],
-    ) || text.to_ascii_lowercase().contains("into the fog")
-        || text.to_ascii_lowercase().contains("make out")
+    ) || has_intent(text, &["into the fog", "make out"])
 }
 
 pub fn player_wants_to_take(text: &str) -> bool {
@@ -199,7 +195,7 @@ pub fn player_wants_to_take(text: &str) -> bool {
             "take", "takes", "taking", "took", "grab", "grabs", "grabbing", "grabbed", "pick",
             "pocket", "snatch", "seize",
         ],
-    ) || text.to_ascii_lowercase().contains("pick up")
+    ) || has_intent(text, &["pick up"])
 }
 
 pub fn player_wants_to_move(text: &str) -> bool {
@@ -283,15 +279,17 @@ pub fn player_wants_to_move(text: &str) -> bool {
             "toward",
             "towards",
         ],
-    ) || {
-        let low = text.to_ascii_lowercase();
-        low.contains("make my way")
-            || low.contains("make for")
-            || low.contains("go back")
-            || low.contains("return to")
-            || low.contains("back to")
-            || low.contains("over to")
-    }
+    ) || has_intent(
+        text,
+        &[
+            "make my way",
+            "make for",
+            "go back",
+            "return to",
+            "back to",
+            "over to",
+        ],
+    )
 }
 
 pub fn text_names_item(text: &str, item_id: &str, item_name: &str) -> bool {
@@ -531,6 +529,9 @@ pub fn http_chat(request: &Value) -> Value {
         }
         match http_once(kind, request) {
             Ok(content) => {
+                if is_cancelled() {
+                    return response("", &[], "", Some("cancelled"));
+                }
                 let (narration, actions) = parse_actions(&content);
                 return json!({
                     "narration": narration,
@@ -897,16 +898,16 @@ fn extract_actions(text: &str) -> (Vec<Value>, Option<usize>) {
     while let Some(rel) = find_fence(text, i) {
         let fence_at = rel;
         let after = fence_at + fence_len(text, fence_at);
-        if let Some(brace) = text[after..].find('{').map(|n| after + n) {
-            if let Some(end) = brace_end(text, brace) {
-                if let Some(close) = text[end..].find("```").map(|n| end + n) {
-                    if take_actions(&text[brace..end], &mut actions) {
+        if let Some(close) = text[after..].find("```").map(|n| after + n) {
+            if let Some(brace) = text[after..close].find('{').map(|n| after + n) {
+                if let Some(end) = brace_end(text, brace) {
+                    if end <= close && take_actions(&text[brace..end], &mut actions) {
                         spans.push((fence_at, close + 3));
                     }
-                    i = close + 3;
-                    continue;
                 }
             }
+            i = close + 3;
+            continue;
         }
         i = after;
     }
@@ -983,14 +984,10 @@ fn remove_action_blobs(text: &str) -> String {
     let mut i = 0;
     while let Some(fence_at) = find_fence(text, i) {
         let after = fence_at + fence_len(text, fence_at);
-        if let Some(brace) = text[after..].find('{').map(|n| after + n) {
-            if let Some(end) = brace_end(text, brace) {
-                if let Some(close) = text[end..].find("```").map(|n| end + n) {
-                    spans.push((fence_at, close + 3));
-                    i = close + 3;
-                    continue;
-                }
-            }
+        if let Some(close) = text[after..].find("```").map(|n| after + n) {
+            spans.push((fence_at, close + 3));
+            i = close + 3;
+            continue;
         }
         i = after;
     }
@@ -1151,6 +1148,14 @@ mod tests {
         assert!(between.contains("door stays shut"));
         assert!(!between.contains("does not part"));
         assert!(!between.contains("```"));
+        let (prose, later_look) = parse_actions(
+            "The lamp holds.\n```\njust prose\n```\nThe door stays shut.\n```json\n{\"actions\": [{\"type\": \"look\", \"actor\": \"pc\"}]}\n```\nThe fog does not part.",
+        );
+        assert_eq!(later_look[0]["type"], "look");
+        assert!(prose.contains("lamp holds"));
+        assert!(prose.contains("door stays shut"));
+        assert!(!prose.contains("does not part"));
+        assert!(!prose.contains("```"));
     }
 
     #[test]
@@ -1164,6 +1169,22 @@ mod tests {
         assert_eq!(gated.len(), 1);
         assert_eq!(gated[0]["type"], "look");
         assert!(gated[0].get("campaign").is_none());
+    }
+
+    #[test]
+    fn intent_phrases_need_word_boundaries() {
+        assert!(player_wants_to_glance("see what"));
+        assert!(player_wants_to_glance("I look around."));
+        assert!(!player_wants_to_glance("see whatever"));
+        assert!(player_wants_to_search("into the fog"));
+        assert!(player_wants_to_search("I look into the fog."));
+        assert!(!player_wants_to_search("into the fogbank"));
+        assert!(!player_wants_to_search("make outstanding progress"));
+        assert!(player_wants_to_take("pick up the lamp"));
+        assert!(!player_wants_to_take("unpick up the lamp"));
+        assert!(player_wants_to_move("go back"));
+        assert!(player_wants_to_move("return today"));
+        assert!(!player_wants_to_move("ago backward"));
     }
 
     #[test]
@@ -1233,5 +1254,57 @@ mod tests {
         assert!(!reply["error"].as_str().unwrap().is_empty());
         assert_eq!(reply["actions"].as_array().unwrap().len(), 0);
         assert_eq!(reply["attempts"], 2);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn http_chat_honours_cancel_during_a_successful_request() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::thread;
+        use std::time::Duration;
+
+        clear_cancel();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let started = Arc::new(AtomicBool::new(false));
+        let started_server = started.clone();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            started_server.store(true, Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(250));
+            let body = r#"{"message":{"content":"You take the ring."}}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        let started_cancel = started.clone();
+        let canceller = thread::spawn(move || {
+            while !started_cancel.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            request_cancel();
+        });
+        let reply = http_chat(&json!({
+            "kind": "ollama",
+            "base_url": format!("http://{addr}"),
+            "model": "none",
+            "messages": [{"role": "user", "content": "hello"}],
+            "retries": 0,
+            "timeout": 2.0,
+        }));
+        canceller.join().unwrap();
+        server.join().unwrap();
+        clear_cancel();
+        assert_eq!(reply["error"], "cancelled", "{reply}");
+        assert_eq!(reply["actions"].as_array().unwrap().len(), 0);
+        assert_eq!(reply["narration"], "");
     }
 }
