@@ -197,11 +197,16 @@ fn safe_name(name: &str, allowed: &[(&str, &str)]) -> Option<String> {
     }
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let mut cleaned = String::new();
+    let mut gap = false;
     for ch in stem.chars() {
         if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+            if gap && !cleaned.is_empty() {
+                cleaned.push('-');
+            }
+            gap = false;
             cleaned.push(ch);
         } else {
-            cleaned.push('-');
+            gap = true;
         }
     }
     let cleaned = cleaned.trim_matches(|c| c == '.' || c == '-');
@@ -339,6 +344,14 @@ mod tests {
         assert!(audio_safe_name("../secrets.txt").is_none());
         assert!(audio_safe_name("notes.pdf").is_none());
         assert!(audio_safe_name(".wav").is_none());
+        assert_eq!(
+            audio_safe_name("Bell (loop).ogg").as_deref(),
+            Some("Bell-loop.ogg")
+        );
+        assert_eq!(
+            portrait_safe_name("Mara (dock).png").as_deref(),
+            Some("Mara-dock.png")
+        );
     }
 
     #[test]

@@ -367,11 +367,14 @@ def apply_scenario_ops(
     """
     gated = _assist_gate("scenario", ops)
     if gated is not None and not gated.get("ok"):
+        current = document
+        if current is None and path:
+            current = read_document(path)
         return {
             "ok": False,
             "issues": list(gated.get("issues") or []),
             "warnings": [],
-            "document": dict(document or {}),
+            "document": dict(current or {}),
         }
     if document is None:
         if not path:

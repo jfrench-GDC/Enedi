@@ -39,6 +39,24 @@ class TestNarrationCleaning(unittest.TestCase):
         self.assertEqual([a.get("type") for a in actions], ["talk"])
         self.assertIn("waits", narration)
 
+    def test_a_non_action_fence_keeps_later_narration(self):
+        narration, actions = Provider.parse_actions(
+            "The lamp holds.\n```json\n{\"note\": \"not an action list\"}\n```\n"
+            "The door stays shut."
+        )
+        self.assertEqual(actions, [])
+        self.assertIn("lamp holds", narration)
+        self.assertIn("door stays shut", narration)
+        broken, none = Provider.parse_actions(
+            "The lamp holds.\n```json\n{not json}\n```\nThe door stays shut."
+        )
+        self.assertEqual(none, [])
+        self.assertIn("door stays shut", broken)
+        listed, _ = Provider.parse_actions(
+            'The lamp holds.\n{"actions": "look"}\nThe door stays shut.'
+        )
+        self.assertIn("door stays shut", listed)
+
     def test_unfenced_actions_and_emphasis_do_not_survive(self):
         narration, actions = Provider.parse_actions(
             'He is *very* friendly.\n{"actions": [{"type": "remain"}]}'

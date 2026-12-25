@@ -1954,11 +1954,16 @@ def apply_ruleset_ops(
     """
     gated = _assist_gate("ruleset", ops)
     if gated is not None and not gated.get("ok"):
+        current = profile
+        if current is None:
+            key = str(ruleset_id or "").strip().lower()
+            if key and (_exists(key) or key in PROFILES):
+                current = profile_for(key, book=True)
         return {
             "ok": False,
             "issues": list(gated.get("issues") or []),
             "warnings": [],
-            "profile": dict(profile or {}),
+            "profile": dict(current or {}),
         }
     if profile is not None:
         if not isinstance(profile, dict):

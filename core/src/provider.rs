@@ -888,10 +888,11 @@ fn extract_actions(text: &str) -> (Vec<Value>, Option<usize>) {
         if let Some(brace) = text[after..].find('{').map(|n| after + n) {
             if let Some(end) = brace_end(text, brace) {
                 if let Some(close) = text[end..].find("```").map(|n| end + n) {
-                    take_actions(&text[brace..end], &mut actions);
-                    spans.push((fence_at, close + 3));
-                    i = close + 3;
-                    continue;
+                    if take_actions(&text[brace..end], &mut actions) {
+                        spans.push((fence_at, close + 3));
+                        i = close + 3;
+                        continue;
+                    }
                 }
             }
         }
@@ -907,8 +908,10 @@ fn extract_actions(text: &str) -> (Vec<Value>, Option<usize>) {
         }
         if let Some(start) = text[..k].rfind('{') {
             if let Some(end) = brace_end(text, start) {
-                if end > k && !spans.iter().any(|(s, e)| *s <= start && start < *e) {
-                    take_actions(&text[start..end], &mut actions);
+                if end > k
+                    && !spans.iter().any(|(s, e)| *s <= start && start < *e)
+                    && take_actions(&text[start..end], &mut actions)
+                {
                     spans.push((start, end));
                     i = end;
                     continue;
@@ -945,12 +948,12 @@ fn extract_actions(text: &str) -> (Vec<Value>, Option<usize>) {
     (actions, cut)
 }
 
-fn take_actions(blob: &str, actions: &mut Vec<Value>) {
+fn take_actions(blob: &str, actions: &mut Vec<Value>) -> bool {
     let Ok(Value::Object(block)) = serde_json::from_str::<Value>(blob) else {
-        return;
+        return false;
     };
     let Some(Value::Array(raw)) = block.get("actions") else {
-        return;
+        return false;
     };
     for action in raw {
         if let Some(kind) = action.get("type").and_then(Value::as_str) {
@@ -959,6 +962,7 @@ fn take_actions(blob: &str, actions: &mut Vec<Value>) {
             }
         }
     }
+    true
 }
 
 fn remove_action_blobs(text: &str) -> String {
@@ -1085,6 +1089,23 @@ mod tests {
         assert_eq!(actions.len(), 1);
         assert_eq!(actions[0]["type"], "talk");
         assert!(narration.contains("waits"));
+    }
+
+    #[test]
+    fn a_non_action_fence_does_not_cut_later_narration() {
+        let (narration, actions) = parse_actions(
+            "The lamp holds.\n```json\n{\"note\": \"not an action list\"}\n```\nThe door stays shut.",
+        );
+        assert!(actions.is_empty());
+        assert!(narration.contains("lamp holds"));
+        assert!(narration.contains("door stays shut"));
+        let (broken, none) =
+            parse_actions("The lamp holds.\n```json\n{not json}\n```\nThe door stays shut.");
+        assert!(none.is_empty());
+        assert!(broken.contains("door stays shut"));
+        let (listed, _) =
+            parse_actions("The lamp holds.\n{\"actions\": \"look\"}\nThe door stays shut.");
+        assert!(listed.contains("door stays shut"));
     }
 
     #[test]

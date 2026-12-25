@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from dmcore.audio import resolve_loop, safe_name, store_loop
 from dmcore.author import apply_scenario_ops, read_document
+from dmcore.portraits import safe_name as portrait_safe_name
 from dmcore.provider import (
     Provider,
     ScriptedProvider,
@@ -170,6 +171,7 @@ class TestAssistAndMedia(unittest.TestCase):
         if core:
             self.assertFalse(result["ok"])
             self.assertEqual(read_document(path)["locations"], before["locations"])
+            self.assertEqual(result["document"]["locations"], before["locations"])
 
     def test_missing_voice_model_is_a_clear_failure(self):
         voice = ParakeetTranscriber(model_dir="/no/such/parakeet", fetch=False)
@@ -179,6 +181,8 @@ class TestAssistAndMedia(unittest.TestCase):
 
     def test_audio_path_cannot_leave_the_scenario_folder(self):
         self.assertIsNone(safe_name("../secrets.txt"))
+        self.assertEqual(safe_name("Bell (loop).ogg"), "Bell-loop.ogg")
+        self.assertEqual(portrait_safe_name("Mara (dock).png"), "Mara-dock.png")
         folder = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(folder))
         path = os.path.join(folder, "scene.yaml")
