@@ -70,10 +70,14 @@ fn layout_hides_actions(view: &Value) -> bool {
 
 fn resource_rows(view: &Value) -> Vec<Value> {
     let actor = text(view.get("actor"));
+    let gm = view.get("kind").and_then(Value::as_str) == Some("gm");
     view.get("resources")
         .and_then(Value::as_object)
         .map(|rows| {
             rows.iter()
+                .filter(|(_, meta)| {
+                    gm || meta.get("visibility").and_then(Value::as_str) != Some("gm")
+                })
                 .map(|(rid, meta)| {
                     json!({
                         "id": rid,
@@ -91,7 +95,9 @@ fn track_rows(view: &Value) -> Vec<Value> {
     let Some(rows) = view.get("tracks").and_then(Value::as_object) else {
         return Vec::new();
     };
+    let gm = view.get("kind").and_then(Value::as_str) == Some("gm");
     rows.iter()
+        .filter(|(_, meta)| gm || meta.get("visibility").and_then(Value::as_str) != Some("gm"))
         .map(|(tid, meta)| {
             let current = track_value(view, tid);
             let maximum = meta.get("max").and_then(i64_of).unwrap_or(0);

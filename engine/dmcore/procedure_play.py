@@ -38,20 +38,28 @@ class TableRunner(procedures.Runner):
 
     def ensure_actor(self, actor: str) -> None:
         """Seed each personal balance once, preserving stored values on reload."""
-        missing = {
+        pending = {
             rid: meta for rid, meta in self.resources.items()
-            if (actor, rid) not in self.values and meta.get("sheet") is not None
+            if meta.get("sheet") is not None
+            and (
+                (actor, rid) not in self.values
+                or meta.get("read") == "execution"
+            )
         }
-        if missing:
+        if pending:
             entity = self.engine.campaign.entities.get(actor)
             if _campaign_executor(self.engine) == core_bridge.RUST:
-                seeds = core_bridge.sheet_seeds(missing, getattr(entity, "data", None) or {})
+                seeds = core_bridge.sheet_seeds(pending, getattr(entity, "data", None) or {})
                 self.values.update({(actor, rid): value for rid, value in seeds.items()})
             else:
-                for rid, meta in missing.items():
+                for rid, meta in pending.items():
                     value = _resolve_sheet(entity, meta["sheet"])
                     if value is not None:
                         self.values[(actor, rid)] = int(value)
+                    elif meta.get("missing") == "required":
+                        raise procedures.ProcedureError(
+                            "The sheet has no required number for " + meta.get("label", rid)
+                        )
         super().ensure_actor(actor)
 
     def _faces_for(self, name, count, sides, die=None):
@@ -416,12 +424,14 @@ def _seat_projection(engine, runner, pc, pending, cancel, executor=None) -> dict
         "resources": [
             {"id": rid, "label": meta.get("label", rid), "maximum": meta.get("max", 0),
              "current": runner.amount(rid, pc.id)} for rid, meta in runner.resources.items()
+            if meta.get("visibility") != "gm" or getattr(pc, "kind", None) == "gm"
         ],
         "tracks": [
             {"id": tid, "label": meta.get("label", tid), "kind": "clock",
              "current": runner.values["track", tid], "maximum": meta.get("max", 0),
              "filled": runner.values["track", tid] == meta.get("max")}
             for tid, meta in runner.tracks_meta.items()
+            if meta.get("visibility") != "gm" or getattr(pc, "kind", None) == "gm"
         ],
     }
 
