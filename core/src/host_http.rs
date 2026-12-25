@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -62,6 +62,9 @@ impl Default for HostConfig {
 pub struct Host {
     pub config: HostConfig,
     pub platform_state: Value,
+    writes: Arc<Mutex<()>>,
+    owns_store: bool,
+    store_readable: bool,
 }
 
 impl Host {
@@ -69,18 +72,34 @@ impl Host {
         let mut host = Self {
             config,
             platform_state: json!({}),
+            writes: Arc::new(Mutex::new(())),
+            owns_store: true,
+            store_readable: true,
         };
         host.load_persisted();
         host
     }
 
+    fn detached(&self) -> Self {
+        Self {
+            config: self.config.clone(),
+            platform_state: self.platform_state.clone(),
+            writes: Arc::clone(&self.writes),
+            owns_store: false,
+            store_readable: self.store_readable,
+        }
+    }
+
     fn load_persisted(&mut self) {
         let mut file_state = json!({});
         if !self.config.state_path.is_empty() {
-            if let Ok(text) = std::fs::read_to_string(&self.config.state_path) {
-                if let Ok(state) = serde_json::from_str(&text) {
-                    file_state = state;
-                }
+            match std::fs::read_to_string(&self.config.state_path) {
+                Ok(text) => match serde_json::from_str(&text) {
+                    Ok(state) => file_state = state,
+                    Err(_) => self.store_readable = false,
+                },
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => self.store_readable = false,
             }
         }
         if !self.config.database_url.is_empty() {
@@ -96,18 +115,28 @@ impl Host {
     }
 
     fn persist(&self) {
+        if !self.owns_store {
+            return;
+        }
         if !self.config.database_url.is_empty() {
             if let Ok(mut client) = crate::platform::neon::connect(&self.config.database_url) {
                 let _ = crate::platform::neon::save_state(&mut client, &self.platform_state);
             }
         }
-        if self.config.state_path.is_empty() {
+        if self.config.state_path.is_empty() || !self.store_readable {
             return;
         }
         if let Some(parent) = std::path::Path::new(&self.config.state_path).parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let _ = std::fs::write(&self.config.state_path, self.platform_state.to_string());
+        let tmp = format!("{}.tmp", self.config.state_path);
+        if std::fs::write(&tmp, self.platform_state.to_string()).is_err() {
+            return;
+        }
+        if std::fs::rename(&tmp, &self.config.state_path).is_err() {
+            let _ = std::fs::remove_file(&self.config.state_path);
+            let _ = std::fs::rename(&tmp, &self.config.state_path);
+        }
     }
 }
 
@@ -169,14 +198,17 @@ pub fn handle_client(mut stream: TcpStream, host: Arc<Mutex<Host>>) -> std::io::
         let host = host.lock().unwrap_or_else(|err| err.into_inner());
         host.config.table_upstream.clone()
     };
-    if !upstream.is_empty() && is_table_route(&request.path) {
+    if !upstream.is_empty() && is_table_route(&request.method, &request.path) {
         return proxy_table(&mut stream, &upstream, &request);
     }
     let response = dispatch_shared(&host, &request);
     write_response(&mut stream, &response)
 }
 
-fn is_table_route(path: &str) -> bool {
+fn is_table_route(method: &str, path: &str) -> bool {
+    if path == "/" && method.eq_ignore_ascii_case("POST") {
+        return false;
+    }
     !(path.starts_with("/object/")
         || path == "/socialsync"
         || path == "/api/join"
@@ -205,7 +237,12 @@ fn proxy_table(
         }
         out.push_str(&format!("{name}: {value}\r\n"));
     }
-    out.push_str(&format!("Host: {target}\r\n"));
+    let host_header = request
+        .headers
+        .get("host")
+        .cloned()
+        .unwrap_or_else(|| target.to_string());
+    out.push_str(&format!("Host: {host_header}\r\n"));
     out.push_str(&format!("Content-Length: {}\r\n\r\n", request.body.len()));
     remote.write_all(out.as_bytes())?;
     remote.write_all(&request.body)?;
@@ -220,6 +257,10 @@ fn dispatch_shared(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> HttpRespon
     }
     if is_shop_route(&request.path) {
         return shop_unlocked(host, request);
+    }
+    if request.path.starts_with("/object/") && (request.method == "PUT" || request.method == "POST")
+    {
+        return object_unlocked(host, request);
     }
     let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
     dispatch(&mut host, request)
@@ -699,31 +740,31 @@ fn schedule_header_ok(host: &Host, request: &HttpRequest) -> bool {
 }
 
 fn shop_unlocked(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> HttpResponse {
-    let mut local = {
-        let host = host.lock().unwrap_or_else(|err| err.into_inner());
-        Host {
-            config: host.config.clone(),
-            platform_state: host.platform_state.clone(),
-        }
-    };
-    let response = shop(&mut local, request);
-    if response.status < 400 {
-        let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
-        host.platform_state = local.platform_state;
-        host.persist();
-    }
-    response
+    mutate_unlocked(host, |local| shop(local, request))
 }
 
 fn social_unlocked(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> HttpResponse {
+    mutate_unlocked(host, |local| social(local, request))
+}
+
+fn object_unlocked(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> HttpResponse {
+    mutate_unlocked(host, |local| object(local, request))
+}
+
+fn mutate_unlocked(
+    host: &Arc<Mutex<Host>>,
+    run: impl FnOnce(&mut Host) -> HttpResponse,
+) -> HttpResponse {
+    let writes = {
+        let host = host.lock().unwrap_or_else(|err| err.into_inner());
+        Arc::clone(&host.writes)
+    };
+    let _guard: MutexGuard<'_, ()> = writes.lock().unwrap_or_else(|err| err.into_inner());
     let mut local = {
         let host = host.lock().unwrap_or_else(|err| err.into_inner());
-        Host {
-            config: host.config.clone(),
-            platform_state: host.platform_state.clone(),
-        }
+        host.detached()
     };
-    let response = social(&mut local, request);
+    let response = run(&mut local);
     if response.status < 400 {
         let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
         host.platform_state = local.platform_state;
@@ -1258,5 +1299,191 @@ mod tests {
     fn s3_presign_uses_remaining_seconds_not_the_absolute_expiry() {
         assert_eq!(s3_expires_seconds(1_767_000_600, 1_767_000_000), 600);
         assert_eq!(s3_expires_seconds(900, 1_767_000_000), 900);
+    }
+
+    fn start_body(item_id: &str, title: &str) -> String {
+        json!({
+            "kind": "scenario",
+            "item_id": item_id,
+            "title": title,
+            "package": {"bytes": 12, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+            "declarations": {"owns_rights": true, "ai_use": "none", "credits_sources": true, "accepts_terms": true}
+        })
+        .to_string()
+    }
+
+    fn seller_token(sub: &str) -> String {
+        sign_token(
+            b"enedi-local-signing-secret",
+            sub,
+            "https://auth.test",
+            now_secs() + 600,
+        )
+    }
+
+    fn start_upstream() -> (u16, Arc<Mutex<Vec<String>>>) {
+        let listener = listen("127.0.0.1", 0).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+        thread::spawn(move || {
+            for incoming in listener.incoming() {
+                let Ok(mut stream) = incoming else {
+                    continue;
+                };
+                let mut buf = vec![0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                recorded
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nUPSTREAM",
+                );
+            }
+        });
+        thread::sleep(Duration::from_millis(20));
+        (port, seen)
+    }
+
+    #[test]
+    fn concurrent_shop_starts_keep_both_submissions() {
+        let dir = std::env::temp_dir().join(format!("enedi-host-{}", random_secret()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state_path = dir.join("platform-host.json");
+        let (port, host) = start(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        {
+            let mut host = host.lock().unwrap();
+            host.platform_state = json!({
+                "accounts": {
+                    "seller-1": {
+                        "name": "Ada",
+                        "email_verified": true,
+                        "banned": false,
+                        "admin": false
+                    },
+                    "seller-2": {
+                        "name": "Bea",
+                        "email_verified": true,
+                        "banned": false,
+                        "admin": false
+                    }
+                }
+            });
+        }
+        let first = start_body("fog-chapel", "Fog chapel");
+        let second = start_body("ash-keep", "Ash keep");
+        let token_a = seller_token("seller-1");
+        let token_b = seller_token("seller-2");
+        let req_a = format!(
+            "POST /submit/start HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token_a}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{first}",
+            first.len()
+        );
+        let req_b = format!(
+            "POST /submit/start HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token_b}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{second}",
+            second.len()
+        );
+        let mut lost = false;
+        for _ in 0..12 {
+            {
+                let mut host = host.lock().unwrap();
+                host.platform_state["submissions"] = json!({});
+            }
+            let port_a = port;
+            let port_b = port;
+            let left = req_a.clone();
+            let right = req_b.clone();
+            let a = thread::spawn(move || call(port_a, &left));
+            let b = thread::spawn(move || call(port_b, &right));
+            let started_a = a.join().unwrap();
+            let started_b = b.join().unwrap();
+            assert!(started_a.contains("upload_url"), "{started_a}");
+            assert!(started_b.contains("upload_url"), "{started_b}");
+            let state = host.lock().unwrap().platform_state.clone();
+            let submissions = state
+                .get("submissions")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            if submissions.len() < 2 {
+                lost = true;
+                break;
+            }
+            let saved = std::fs::read_to_string(&state_path).unwrap_or_default();
+            assert!(
+                serde_json::from_str::<Value>(&saved).is_ok(),
+                "concurrent persist left unreadable JSON: {saved}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!lost, "a later shop commit dropped the earlier submission");
+    }
+
+    #[test]
+    fn proxied_table_requests_keep_the_client_host() {
+        let (upstream, seen) = start_upstream();
+        let (port, _) = start(HostConfig {
+            table_upstream: format!("127.0.0.1:{upstream}"),
+            ..HostConfig::default()
+        });
+        let reply = call(
+            port,
+            "GET /library HTTP/1.1\r\nHost: table.example:9000\r\n\r\n",
+        );
+        assert!(reply.contains("UPSTREAM"), "{reply}");
+        let recorded = seen.lock().unwrap().join("\n");
+        assert!(
+            recorded.contains("Host: table.example:9000"),
+            "proxy must keep the client Host, got {recorded}"
+        );
+        assert!(
+            !recorded.contains(&format!("Host: 127.0.0.1:{upstream}")),
+            "{recorded}"
+        );
+    }
+
+    #[test]
+    fn root_social_sync_is_not_proxied_to_the_table() {
+        let (upstream, seen) = start_upstream();
+        let (port, host) = start(HostConfig {
+            table_upstream: format!("127.0.0.1:{upstream}"),
+            schedule_secret: "schedule-secret".into(),
+            ..HostConfig::default()
+        });
+        {
+            let mut host = host.lock().unwrap();
+            host.platform_state = json!({
+                "social_accounts": {
+                    "bluesky": {"platform": "bluesky", "handle": "enedi.bsky.social", "enabled": true}
+                },
+                "posts": {}
+            });
+        }
+        let proxied = call(port, "GET /library HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(proxied.contains("UPSTREAM"), "{proxied}");
+        let synced = call(
+            port,
+            "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nx-neon-trigger-invocation-id: tick-ok\r\nx-enedi-schedule-secret: schedule-secret\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+        );
+        assert!(
+            !synced.contains("UPSTREAM"),
+            "POST / must stay on the social handler: {synced}"
+        );
+        assert!(
+            synced.contains("200") || synced.contains("report"),
+            "{synced}"
+        );
+        let recorded = seen.lock().unwrap().clone();
+        assert!(
+            recorded.iter().any(|row| row.starts_with("GET /library")),
+            "{recorded:?}"
+        );
+        assert!(
+            recorded.iter().all(|row| !row.starts_with("POST / ")),
+            "POST / was forwarded to the table: {recorded:?}"
+        );
     }
 }
