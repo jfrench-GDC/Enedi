@@ -2885,6 +2885,7 @@ fn press(
         .on_press(on_press)
         .build(k)
         .key(key.into())
+        .press_on_return()
 }
 
 /// The procedures of the open ruleset, in document order.

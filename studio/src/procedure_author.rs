@@ -4,6 +4,7 @@ use super::*;
 use crate::{paper, pickers};
 
 const VALUE: &str = "@engine.definition";
+const KIND: &str = "@engine.definition_kind";
 const SECTION: &str = "@engine.value_section";
 
 fn focus(s: &Studio, key: &str) -> String {
@@ -60,11 +61,43 @@ fn definitions(s: &Studio, kind: &str) -> Vec<Value> {
         _ => Vec::new(),
     };
     for row in extra {
-        if !rows.iter().any(|have| pid(have) == pid(&row)) {
+        let id = pid(&row);
+        if omitted(s, kind, &id) {
+            continue;
+        }
+        if !rows.iter().any(|have| pid(have) == id) {
             rows.push(row);
         }
     }
     rows
+}
+
+fn omitted_in(doc: &serde_json::Map<String, Value>, kind: &str, id: &str) -> bool {
+    doc.get("presents")
+        .and_then(|presents| presents.get("studio_omitted"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|row| row.as_str() == Some(&format!("{kind}:{id}")))
+}
+
+fn omitted(s: &Studio, kind: &str, id: &str) -> bool {
+    omitted_in(&document_map(s), kind, id)
+}
+
+fn omit_sheet_value(doc: &mut serde_json::Map<String, Value>, kind: &str, id: &str) {
+    let presents = doc.entry("presents").or_insert_with(|| json!({}));
+    let Some(map) = presents.as_object_mut() else {
+        return;
+    };
+    let rows = map.entry("studio_omitted").or_insert_with(|| json!([]));
+    let Some(list) = rows.as_array_mut() else {
+        return;
+    };
+    let key = format!("{kind}:{id}");
+    if !list.iter().any(|row| row.as_str() == Some(&key)) {
+        list.push(json!(key));
+    }
 }
 
 /// Character fields and tracks, in the shape a procedure resource uses.
@@ -97,6 +130,7 @@ fn sheet_rows(s: &Studio) -> Vec<Value> {
             rows.push(json!({
                 "id": id,
                 "label": label,
+                "type": "number",
                 "initial": initial,
                 "min": row.get("min").and_then(Value::as_i64).unwrap_or(0),
                 "max": row.get("max").and_then(Value::as_i64).unwrap_or(6),
@@ -167,13 +201,17 @@ fn ensure_sheet_row(s: &mut Studio, id: &str) {
         json!({"field":id})
     };
     let mut doc = document_map(s);
-    ensure_row(&mut doc, "resources", stored);
-    if track {
+    if !omitted(s, "resources", id) {
+        ensure_row(&mut doc, "resources", stored);
+    }
+    if track && !omitted(s, "tracks", id) {
         ensure_row(
             &mut doc,
             "tracks",
             json!({
                 "id": id,
+                "label": row["label"],
+                "type": "number",
                 "min": row["min"],
                 "max": row["max"],
                 "initial": row["initial"],
@@ -214,19 +252,26 @@ pub(super) fn preview_sheet(s: &Studio, doc: &mut serde_json::Map<String, Value>
 pub(crate) fn apply_sheet(s: &Studio, doc: &mut serde_json::Map<String, Value>) {
     for row in sheet_rows(s) {
         let track = row["sheet"] == "tracks";
-        let mut stored = row.clone();
-        stored["sheet"] = if track {
-            json!({"track":row["id"]})
-        } else {
-            json!({"field":row["id"]})
-        };
-        ensure_row(doc, "resources", stored);
-        if track {
+        let id = pid(&row);
+        let omitted_resource = omitted_in(doc, "resources", &id);
+        let omitted_track = omitted_in(doc, "tracks", &id);
+        if !omitted_resource {
+            let mut stored = row.clone();
+            stored["sheet"] = if track {
+                json!({"track":row["id"]})
+            } else {
+                json!({"field":row["id"]})
+            };
+            ensure_row(doc, "resources", stored);
+        }
+        if track && !omitted_track {
             ensure_row(
                 doc,
                 "tracks",
                 json!({
                     "id": row["id"],
+                    "label": row["label"],
+                    "type": "number",
                     "min": row["min"],
                     "max": row["max"],
                     "initial": row["initial"],
@@ -291,8 +336,19 @@ fn ensure_stored(s: &mut Studio, kind: &str, id: &str) {
     if stored_row(s, kind, id).is_some() {
         return;
     }
+    if omitted(s, kind, id) {
+        return;
+    }
     if kind == "resources" || kind == "tracks" {
         ensure_sheet_row(s, id);
+    }
+}
+
+fn visibility_caption(value: &str) -> &'static str {
+    match value {
+        "public" => "Everyone sees this",
+        "gm" => "Only the GM sees this",
+        _ => "This character sees this",
     }
 }
 
@@ -415,11 +471,11 @@ pub(crate) fn dangling(s: &Studio) -> Vec<(String, String)> {
         if let Some(message) = sheet_missing(s, &resource["sheet"]) {
             out.push((format!("sheet-{}", pid(&resource)), message));
         }
-        if resource["owner"] == "shared" {
+        if resource["owner"] == "shared" && sheet_caption_of(&resource).is_some() {
             out.push((
                 format!("owner-{}", pid(&resource)),
                 format!(
-                    "{} is marked shared. Procedure resources belong to each character. Choose Each character to publish.",
+                    "{} is shared by the table and also bound to a sheet. Keep the table owner and clear the sheet, or choose Each character and keep the sheet.",
                     label_of(&resource)
                 ),
             ));
@@ -451,7 +507,7 @@ fn collect_missing_refs(
         Value::Object(map) => {
             if let Some(id) = map.get("resource").and_then(Value::as_str) {
                 if !resources.iter().any(|row| pid(row) == id)
-                    && !out.iter().any(|(key, _)| key.ends_with(id))
+                    && !out.iter().any(|(key, _)| key == &format!("resource-{id}"))
                 {
                     out.push((
                         format!("resource-{id}"),
@@ -501,9 +557,15 @@ fn remove_value(s: &mut Studio, kind: &str, id: &str) {
         s.status = format!("Keep this value. {names} still reads it. Remove those steps first.");
         return;
     }
+    let sheet_backed = sheet_rows(s).iter().any(|row| {
+        pid(row) == id && (kind == "resources" || (kind == "tracks" && row["sheet"] == "tracks"))
+    });
     patch_doc(s, |doc| {
         if let Some(rows) = doc.get_mut(kind).and_then(Value::as_array_mut) {
             rows.retain(|row| pid(row) != id);
+        }
+        if sheet_backed {
+            omit_sheet_value(doc, kind, id);
         }
     });
     remember(s, VALUE, "");
@@ -629,9 +691,87 @@ fn select_value(s: &mut Studio, kind: &str, id: &str) {
     if kind == "resources" || kind == "tracks" {
         ensure_stored(s, kind, id);
     }
-    remember(s, SECTION, kind);
+    remember(s, SECTION, if kind == "facts" { "tracks" } else { kind });
+    remember(s, KIND, kind);
     remember(s, VALUE, id);
     s.inspector.set_open(true);
+}
+
+fn create_fact(s: &mut Studio) {
+    if !s.book_editable() {
+        return;
+    }
+    let taken = fact_rows(s);
+    let id = unique(&taken, "fact");
+    patch_doc(s, |doc| {
+        let rows = doc.entry("facts").or_insert_with(|| json!([]));
+        if let Some(list) = rows.as_array_mut() {
+            list.push(json!({"id": id, "label": pretty(&id), "type": "fact"}));
+        }
+    });
+    select_value(s, "facts", &id);
+}
+
+fn fact_form(s: &Studio, k: &Kit, id: &str) -> El {
+    let Some(fact) = fact_rows(s).into_iter().find(|row| pid(row) == id) else {
+        return col();
+    };
+    let prefix = format!("definition-{}-facts-{id}", s.book.as_deref().unwrap_or(""));
+    let mut form = col()
+        .w_full()
+        .gap(8.0)
+        .child(paper::label(k, "Edit fact"))
+        .child(paper::lead(k, &label_of(&fact)))
+        .child(paper::label(k, "Type"))
+        .child(press(
+            k,
+            "Fact",
+            format!("{prefix}-type-fact"),
+            true,
+            |_| {},
+        ));
+    if s.book_editable() {
+        let name_id = id.to_string();
+        form = form.child(pickers::text_line(
+            k,
+            s,
+            &format!("{prefix}-name"),
+            "Rename",
+            move |studio, name| {
+                if name.trim().is_empty() {
+                    return;
+                }
+                let next = name.trim().to_string();
+                patch_doc(studio, |doc| {
+                    if let Some(rows) = doc.get_mut("facts").and_then(Value::as_array_mut) {
+                        if let Some(row) = rows.iter_mut().find(|row| pid(row) == name_id) {
+                            row["label"] = json!(next);
+                        }
+                    }
+                });
+            },
+        ));
+        let readers: Vec<(String, String)> = procedures(s)
+            .into_iter()
+            .filter(|proc| proc["available"]["fact"] == id)
+            .map(|proc| (pid(&proc), label_of(&proc)))
+            .collect();
+        form = form.child(paper::label(k, "Readers"));
+        if readers.is_empty() {
+            form = form.child(shell::prose(k, "No procedure requires this fact yet."));
+        } else {
+            for (proc_id, label) in readers {
+                form = form.child(press(
+                    k,
+                    &label,
+                    format!("{prefix}-reader-{proc_id}"),
+                    false,
+                    move |studio| jump_to(studio, &proc_id),
+                ));
+            }
+        }
+    }
+    form
 }
 
 fn create_value(s: &mut Studio, kind: &str) {
@@ -646,9 +786,11 @@ fn create_value(s: &mut Studio, kind: &str) {
     let track = kind == "tracks";
     let id = unique(&taken, if track { "track" } else { "resource" });
     let initial = if track { 0 } else { 1 };
-    let mut v = json!({"id":id,"label":pretty(&id),"initial":initial,"min":0,"max":6});
+    let mut v = json!({"id":id,"label":pretty(&id),"type":"number","initial":initial,"min":0,"max":6,"visibility":"owner"});
     if !track {
         v["owner"] = json!("personal");
+    } else {
+        v["visibility"] = json!("public");
     }
     rows.push(v);
     save_document(s, doc);
@@ -676,12 +818,17 @@ fn patch_sheet(s: &mut Studio, id: &str, binding: Option<Value>) {
         .and_then(Value::as_array_mut)
         .and_then(|rows| rows.iter_mut().find(|row| pid(row) == id))
     {
-        item["owner"] = json!("personal");
+        if binding.is_some() && item["owner"] == "shared" {
+            s.status = "A sheet binding belongs to each character. Choose Each character to bind the sheet, or keep The table and leave the starting value.".into();
+            return;
+        }
         match binding {
             Some(sheet) => item["sheet"] = sheet,
             None => {
                 if let Some(map) = item.as_object_mut() {
                     map.remove("sheet");
+                    map.remove("missing");
+                    map.remove("read");
                 }
             }
         }
@@ -821,13 +968,31 @@ pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
             "Tracks are shared by the table. Advance one on an outcome and use its level to open another action."
         }));
     if s.book_editable() {
-        body = body.child(press(
-            k,
-            &format!("+ {title}"),
-            "value-create",
-            true,
-            move |s| create_value(s, kind),
-        ));
+        if kind == "tracks" || kind == "resources" {
+            body = body.child(press(
+                k,
+                "+ Resource",
+                "value-create-resource",
+                kind == "resources",
+                |s| create_value(s, "resources"),
+            ));
+            body = body.child(press(
+                k,
+                "+ Track",
+                "value-create-track",
+                kind == "tracks",
+                |s| create_value(s, "tracks"),
+            ));
+        } else {
+            body = body.child(press(
+                k,
+                &format!("+ {title}"),
+                "value-create",
+                true,
+                move |s| create_value(s, kind),
+            ));
+        }
+        body = body.child(press(k, "+ Fact", "value-create-fact", false, create_fact));
     }
     let from = focus(s, "@binding.from");
     if !from.is_empty() {
@@ -846,7 +1011,7 @@ pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
         ));
     }
     let selected = focus(s, VALUE);
-    let kinds: Vec<&str> = if kind == "tracks" {
+    let kinds: Vec<&str> = if kind == "tracks" || kind == "resources" {
         vec!["resources", "tracks"]
     } else {
         vec![kind]
@@ -857,12 +1022,15 @@ pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
             index += 1;
             let id = pid(&item);
             let mut desc = format!(
-                "Starting value {} of {}",
+                "Number · Starting value {} of {}",
                 item["initial"].as_i64().unwrap_or(0),
                 item["max"].as_i64().unwrap_or(0)
             );
             if let Some(caption) = sheet_caption_of(&item) {
                 desc = format!("{desc} · {caption}");
+            }
+            if let Some(visibility) = item["visibility"].as_str() {
+                desc = format!("{desc} · {}", visibility_caption(visibility));
             }
             let readers = readers_of(s, listed, &id).len();
             if readers > 0 {
@@ -881,16 +1049,38 @@ pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
             ));
         }
     }
+    for fact in fact_rows(s) {
+        index += 1;
+        let id = pid(&fact);
+        let picked = id.clone();
+        body = body.child(paper::entry(
+            k,
+            format!("definition-facts-{id}"),
+            &index.to_string(),
+            &label_of(&fact),
+            "Fact · Required knowledge",
+            if selected == id { "Editing" } else { "" },
+            selected == id,
+            move |s| select_value(s, "facts", &picked),
+        ));
+    }
     if !selected.is_empty() {
-        let form_kind = if definitions(s, "tracks")
-            .iter()
-            .any(|row| pid(row) == selected)
-        {
-            "tracks"
+        if fact_rows(s).iter().any(|row| pid(row) == selected) {
+            body = body.child(fact_form(s, k, &selected));
         } else {
-            "resources"
-        };
-        body = body.child(definition_form(s, k, form_kind, &selected));
+            let remembered = focus(s, KIND);
+            let form_kind = if remembered == "tracks" || remembered == "resources" {
+                remembered.as_str()
+            } else if definitions(s, "resources")
+                .iter()
+                .any(|row| pid(row) == selected)
+            {
+                "resources"
+            } else {
+                "tracks"
+            };
+            body = body.child(definition_form(s, k, form_kind, &selected));
+        }
     }
     body = body.child(binding_report(s, k, "values"));
     Some(paper::page(
@@ -916,16 +1106,7 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
         .w_full()
         .gap(8.0)
         .child(paper::label(k, heading))
-        .child(paper::lead(k, &label_of(&v)))
-        .child(shell::prose(k, "Type · Number"))
-        .child(shell::prose(
-            k,
-            if kind == "tracks" {
-                "Scope · The table"
-            } else {
-                "Scope · Each character"
-            },
-        ));
+        .child(paper::lead(k, &label_of(&v)));
     if s.book_editable() {
         let name_id = id.to_string();
         let name_kind = kind.to_string();
@@ -940,44 +1121,68 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                 }
             },
         ));
-        for (key, title) in [
-            ("initial", "Starting value"),
-            ("min", "Minimum"),
-            ("max", "Maximum"),
-        ] {
-            let value_id = id.to_string();
-            let value_kind = kind.to_string();
-            form = form.child(pickers::number(
-                k,
-                s,
-                &format!("{prefix}-{key}"),
-                title,
-                v[key].as_i64().unwrap_or(0),
-                0..=9999,
-                move |studio, next| patch_value(studio, &value_kind, &value_id, key, json!(next)),
-            ));
-        }
+        form = form.child(paper::label(k, "Type"));
+        form = form.child(press(
+            k,
+            "Number",
+            format!("{prefix}-type-number"),
+            v.get("type").and_then(Value::as_str).unwrap_or("number") == "number",
+            {
+                let type_id = id.to_string();
+                let type_kind = kind.to_string();
+                move |studio| patch_value(studio, &type_kind, &type_id, "type", json!("number"))
+            },
+        ));
+        form = form.child(paper::label(k, "Scope"));
         if kind == "resources" {
-            if v["owner"] == "shared" {
-                form = form.child(shell::prose(
-                    k,
-                    "This resource is marked shared. Procedure resources belong to each character.",
-                ));
-            }
-            let picked = id.to_string();
+            let personal = id.to_string();
+            let shared = id.to_string();
             form = form.child(press(
                 k,
                 "Each character",
                 format!("{prefix}-personal"),
                 v["owner"].as_str() != Some("shared"),
                 move |studio| {
-                    patch_value(studio, "resources", &picked, "owner", json!("personal"));
+                    patch_value(studio, "resources", &personal, "owner", json!("personal"));
                 },
             ));
+            form = form.child(press(
+                k,
+                "The table",
+                format!("{prefix}-shared"),
+                v["owner"] == "shared",
+                move |studio| {
+                    if sheet_caption_of(
+                        &definitions(studio, "resources")
+                            .into_iter()
+                            .find(|row| pid(row) == shared)
+                            .unwrap_or(json!({})),
+                    )
+                    .is_some()
+                    {
+                        studio.status =
+                            "Clear the sheet source before sharing this value with the table."
+                                .into();
+                        return;
+                    }
+                    patch_value(studio, "resources", &shared, "owner", json!("shared"));
+                    patch_value(studio, "resources", &shared, "other_write", json!(false));
+                },
+            ));
+            if v["owner"] == "shared" {
+                form = form.child(shell::prose(
+                    k,
+                    "The table keeps one balance. A sheet binding needs Each character.",
+                ));
+            }
+        } else {
+            form = form.child(shell::prose(k, "The table"));
+        }
+        if kind == "resources" {
             form = form.child(paper::label(k, "Sheet source"));
             form = form.child(shell::prose(
                 k,
-                "If the sheet has no number, the starting value stays. Zero is a value. The sheet is read once, when the character has no saved balance.",
+                "Choose a named field or track. Zero is a value.",
             ));
             let bound_none = sheet_caption_of(&v).is_none();
             let clear_id = id.to_string();
@@ -1020,6 +1225,82 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
             if let Some(message) = sheet_missing(s, &v["sheet"]) {
                 form = form.child(shell::prose(k, &message).key(format!("{prefix}-sheet-missing")));
             }
+            if sheet_caption_of(&v).is_some() {
+                form = form.child(paper::label(k, "If the sheet has no number"));
+                for (value, caption) in [
+                    ("optional", "Keep the starting value"),
+                    ("required", "Require the sheet"),
+                ] {
+                    let miss_id = id.to_string();
+                    form = form.child(press(
+                        k,
+                        caption,
+                        format!("{prefix}-missing-{value}"),
+                        v["missing"].as_str().unwrap_or("optional") == value,
+                        move |studio| {
+                            patch_value(studio, "resources", &miss_id, "missing", json!(value))
+                        },
+                    ));
+                }
+                form = form.child(paper::label(k, "When the sheet is read"));
+                for (value, caption) in [("seed", "Seed once"), ("execution", "Read at execution")]
+                {
+                    let read_id = id.to_string();
+                    form = form.child(press(
+                        k,
+                        caption,
+                        format!("{prefix}-read-{value}"),
+                        v["read"].as_str().unwrap_or("seed") == value,
+                        move |studio| {
+                            patch_value(studio, "resources", &read_id, "read", json!(value))
+                        },
+                    ));
+                }
+                form = form.child(shell::prose(
+                    k,
+                    "Seed once fills the balance the first time. Read at execution uses the current sheet on each action.",
+                ));
+            }
+        }
+        form = form.child(paper::label(k, "Visibility"));
+        for (value, caption) in [
+            ("public", "Everyone sees this"),
+            ("owner", "This character sees this"),
+            ("gm", "Only the GM sees this"),
+        ] {
+            let vis_id = id.to_string();
+            let vis_kind = kind.to_string();
+            let chosen = value;
+            form = form.child(press(
+                k,
+                caption,
+                format!("{prefix}-visibility-{value}"),
+                v["visibility"].as_str().unwrap_or(if kind == "tracks" {
+                    "public"
+                } else {
+                    "owner"
+                }) == value,
+                move |studio| patch_value(studio, &vis_kind, &vis_id, "visibility", json!(chosen)),
+            ));
+        }
+        for (key, title) in [
+            ("initial", "Starting value"),
+            ("min", "Minimum"),
+            ("max", "Maximum"),
+        ] {
+            let value_id = id.to_string();
+            let value_kind = kind.to_string();
+            form = form.child(pickers::number(
+                k,
+                s,
+                &format!("{prefix}-{key}"),
+                title,
+                v[key].as_i64().unwrap_or(0),
+                0..=9999,
+                move |studio, next| patch_value(studio, &value_kind, &value_id, key, json!(next)),
+            ));
+        }
+        if kind == "resources" && v["owner"].as_str() != Some("shared") {
             let permitted = v["other_write"] == true;
             let permit_id = id.to_string();
             form = form.child(press(
@@ -1032,6 +1313,9 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                 format!("{prefix}-other-write"),
                 permitted,
                 move |studio| {
+                    if !permitted {
+                        patch_value(studio, "resources", &permit_id, "owner", json!("personal"));
+                    }
                     patch_value(
                         studio,
                         "resources",
@@ -1219,7 +1503,10 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
         return None;
     }
     let id = focus(s, VALUE);
-    let kind = if definitions(s, "resources").iter().any(|row| pid(row) == id) {
+    let remembered = focus(s, KIND);
+    let kind = if remembered == "resources" || remembered == "tracks" {
+        remembered.as_str()
+    } else if definitions(s, "resources").iter().any(|row| pid(row) == id) {
         "resources"
     } else if definitions(s, "tracks").iter().any(|row| pid(row) == id) {
         "tracks"
@@ -1268,11 +1555,22 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
     if s.book_editable() {
         panel = panel.child(paper::command(
             k,
-            "Add a track",
+            if kind == "tracks" {
+                "Add a track"
+            } else {
+                "Add a resource"
+            },
             "value-add-track",
             true,
             true,
-            |studio| create_value(studio, "tracks"),
+            {
+                let created = if kind == "tracks" {
+                    "tracks"
+                } else {
+                    "resources"
+                };
+                move |studio| create_value(studio, created)
+            },
         ));
     }
     if id.is_empty() {
@@ -1501,7 +1799,7 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
         ));
     }
     for fact in &facts {
-        let id = pid(fact);
+        let id = fact_id(fact);
         let on = p["available"]["fact"] == id.as_str();
         let pick = id.clone();
         body = body.child(press(
@@ -1511,6 +1809,28 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
             on,
             move |s| change(s, |p| p["available"] = json!({"fact": pick})),
         ));
+    }
+    if let Some(required) = p["available"]["fact"].as_str() {
+        if !facts.iter().any(|fact| fact_id(fact) == required) {
+            let pick = required.to_string();
+            body = body.child(press(
+                k,
+                &pretty(required),
+                format!("guard-fact-{required}"),
+                true,
+                move |s| change(s, |p| p["available"] = json!({"fact": pick})),
+            ));
+            body = body.child(
+                shell::prose(
+                    k,
+                    &format!(
+                        "This action still requires {}. Add that fact, or clear the requirement.",
+                        pretty(required)
+                    ),
+                )
+                .key("guard-fact-unlisted"),
+            );
+        }
     }
     let fact_key = format!("guard-fact-{}-{}", s.book.as_deref().unwrap_or(""), pid(p));
     body = body
@@ -1531,7 +1851,7 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
             patch_doc(s, |doc| {
                 let rows = doc.entry("facts").or_insert_with(|| json!([]));
                 if let Some(list) = rows.as_array_mut() {
-                    if !list.iter().any(|row| pid(row) == id) {
+                    if !list.iter().any(|row| fact_id(row) == id) {
                         list.push(json!({"id": id, "label": name.trim()}));
                     }
                 }
@@ -1832,6 +2152,13 @@ fn patch_doc(s: &mut Studio, f: impl FnOnce(&mut serde_json::Map<String, Value>)
     let mut doc = document_map(s);
     f(&mut doc);
     save_document(s, doc);
+}
+
+fn fact_id(row: &Value) -> String {
+    if let Some(id) = row.as_str() {
+        return id.to_string();
+    }
+    pid(row)
 }
 
 fn fact_rows(s: &Studio) -> Vec<Value> {
@@ -2327,9 +2654,12 @@ fn adjustment_target(
                             .and_then(Value::as_array_mut)
                             .and_then(|rows| {
                                 rows.iter_mut()
-                                    .find(|r| pid(r) == id && r["owner"] == "personal")
+                                    .find(|r| pid(r) == id && r["owner"].as_str() != Some("shared"))
                             })
                         {
+                            if !permitted {
+                                row["owner"] = json!("personal");
+                            }
                             row["other_write"] = json!(!permitted);
                         }
                     })
@@ -2771,7 +3101,8 @@ pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El 
                     if let Some(caption) = sheet_caption_of(&item) {
                         line = format!("{line} · {caption}");
                     }
-                    body = body.child(shell::prose(k, &line).key(format!("book-reads-{id}")));
+                    body =
+                        body.child(shell::prose(k, &line).key(format!("book-reads-{kind}-{id}")));
                 }
             }
         }

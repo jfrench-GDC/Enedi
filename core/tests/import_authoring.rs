@@ -1449,3 +1449,70 @@ fn assigning_a_setting_overwrites_an_existing_balance_on_every_play() {
         .unwrap()
         .ends_with("/sheet"));
 }
+
+#[test]
+fn shared_visibility_and_sheet_policy_import() {
+    let body = json!({
+        "version": 1,
+        "resources": [
+            {
+                "id": "hope",
+                "label": "Hope",
+                "min": 0,
+                "max": 6,
+                "initial": 2,
+                "owner": "personal",
+                "sheet": {"field": "tide"},
+                "visibility": "owner",
+                "missing": "required",
+                "read": "seed"
+            },
+            {
+                "id": "alarm",
+                "label": "Alarm",
+                "min": 0,
+                "max": 6,
+                "initial": 0,
+                "owner": "shared",
+                "visibility": "public"
+            }
+        ],
+        "presents": {"studio_omitted": ["resources:tide"]},
+        "procedures": [{
+            "id": "sound",
+            "label": "Sound",
+            "player_action": true,
+            "steps": [{"op": "adjust", "resource": "hope", "amount": {"lit": 1}}]
+        }]
+    });
+    let imported = import_checks(&profile(body)).expect("import");
+    let resources = imported["draft"]["rules"]["resources"].as_array().unwrap();
+    let hope = resources.iter().find(|row| row["id"] == "hope").unwrap();
+    assert_eq!(hope["owner"], "actor");
+    assert_eq!(hope["visibility"], "owner");
+    assert_eq!(hope["missing"], "required");
+    assert_eq!(hope["read"], "seed");
+    let alarm = resources.iter().find(|row| row["id"] == "alarm").unwrap();
+    assert_eq!(alarm["owner"], "table");
+    assert_eq!(alarm["visibility"], "public");
+}
+
+#[test]
+fn other_write_without_personal_owner_is_refused() {
+    let body = json!({
+        "version": 1,
+        "resources": [
+            {"id": "hope", "label": "Hope", "min": 0, "max": 6, "initial": 2, "other_write": true}
+        ],
+        "procedures": [{
+            "id": "sound",
+            "label": "Sound",
+            "steps": [{"op": "adjust", "resource": "hope", "amount": {"lit": 1}}]
+        }]
+    });
+    let err = import_checks(&profile(body)).unwrap_err();
+    assert!(
+        err.contains("declare personal ownership before granting access"),
+        "{err}"
+    );
+}

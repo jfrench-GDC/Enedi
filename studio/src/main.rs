@@ -3051,7 +3051,25 @@ mod tests {
         settle(&mut rt);
         click(&mut rt, "definition-tide-house-resources-tide-other-write");
         settle(&mut rt);
-        click(&mut rt, "value-create");
+        click(
+            &mut rt,
+            "definition-tide-house-resources-tide-visibility-owner",
+        );
+        settle(&mut rt);
+        click(
+            &mut rt,
+            "definition-tide-house-resources-tide-missing-required",
+        );
+        settle(&mut rt);
+        click(&mut rt, "definition-tide-house-resources-tide-read-seed");
+        settle(&mut rt);
+        click(&mut rt, "value-create-fact");
+        settle(&mut rt);
+        click(&mut rt, "definition-tide-house-facts-fact-1-name");
+        settle(&mut rt);
+        type_into(&mut rt, "Harbour mark");
+        settle(&mut rt);
+        click(&mut rt, "value-create-resource");
         settle(&mut rt);
         let created = rt
             .state
@@ -3080,6 +3098,15 @@ mod tests {
         assert_eq!(sounding["sheet"]["field"], "tide");
         assert_eq!(sounding["other_write"], true);
         assert_eq!(sounding["owner"], "personal");
+        assert_eq!(sounding["type"], "number");
+        assert_eq!(sounding["visibility"], "owner");
+        assert_eq!(sounding["missing"], "required");
+        assert_eq!(sounding["read"], "seed");
+        let facts = authored["facts"].as_array().cloned().unwrap_or_default();
+        assert!(
+            facts.iter().any(|row| row["label"] == "Harbour mark"),
+            "the fact keeps the name the author typed: {facts:?}"
+        );
         let pool = authored["resources"]
             .as_array()
             .unwrap()
@@ -3095,6 +3122,10 @@ mod tests {
         settle(&mut rt);
         rt.state.inspector.set_open(true);
         rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "entry-title");
+        settle(&mut rt);
+        type_into(&mut rt, "Sound the tide");
         settle(&mut rt);
         click(&mut rt, "entry-create-action");
         settle(&mut rt);
@@ -3199,14 +3230,470 @@ mod tests {
         assert_eq!(saved_tide["label"], "Sounding");
         assert_eq!(saved_tide["sheet"]["field"], "tide");
         assert_eq!(saved_tide["other_write"], true);
-        assert_eq!(
-            reopened["book"]["mechanics"]["procedures"]["presents"]["studio_book"][&linked]
-                ["entry"]
-                .as_str()
-                .is_some(),
-            true
+        assert_eq!(saved_tide["visibility"], "owner");
+        assert_eq!(saved_tide["missing"], "required");
+        assert_eq!(saved_tide["read"], "seed");
+        let entry_id = reopened["book"]["mechanics"]["procedures"]["presents"]["studio_book"]
+            [&linked]["entry"]
+            .as_str()
+            .unwrap_or("");
+        assert!(!entry_id.is_empty());
+        let titles: Vec<String> = reopened["book"]["chapters"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|chapter| chapter["entries"].as_array().cloned().unwrap_or_default())
+            .filter_map(|entry| entry["title"].as_str().map(str::to_string))
+            .collect();
+        assert!(
+            titles.iter().any(|title| title == "Sound the tide"),
+            "the Book entry keeps the name the author typed: {titles:?}"
         );
         assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
+    }
+
+    #[test]
+    fn keyboard_authors_sheet_source_and_visibility() {
+        use model::DesignTool;
+        use rune::{Key, KeyEvent, Mods, TextEdit};
+        let mut rt = studio();
+        rt.set_full_keyboard_access(true);
+        rt.on_key = Some(on_key);
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = TextEdit::new("Key House");
+        rt.state.write_ruleset();
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@character.field", "Tide");
+        click(&mut rt, "character-add-field");
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-tracks");
+        settle(&mut rt);
+        click(&mut rt, "definition-resources-tide");
+        settle(&mut rt);
+        fn press_key(rt: &mut Runtime<Studio>, key: Key) {
+            rt.key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+            rt.frame(1.0 / 60.0);
+        }
+        fn tab_to(rt: &mut Runtime<Studio>, key: &str) {
+            for _ in 0..80 {
+                if rt.presented_focus_key() == Some(key) {
+                    for _ in 0..40 {
+                        let Some((x, y)) = rt.find(key) else { break };
+                        if (8.0..1192.0).contains(&x) && (8.0..752.0).contains(&y) {
+                            break;
+                        }
+                        let dy = if y >= 752.0 { -480.0 } else { 480.0 };
+                        rt.wheel(x.clamp(360.0, 860.0), 420.0, dy);
+                        rt.frame(1.0 / 60.0);
+                    }
+                    return;
+                }
+                press_key(rt, Key::Tab);
+            }
+            panic!(
+                "keyboard could not reach {key}, focus is {:?}",
+                rt.presented_focus_key()
+            );
+        }
+        tab_to(&mut rt, "definition-key-house-resources-tide-bind-none");
+        press_key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        let cleared = procedures_doc(&rt);
+        let tide = cleared["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "tide")
+            .expect("tide");
+        assert!(
+            tide.get("sheet").is_none() || tide["sheet"].is_null(),
+            "keyboard clears the sheet source: {tide}"
+        );
+        tab_to(
+            &mut rt,
+            "definition-key-house-resources-tide-bind-field-tide",
+        );
+        press_key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        tab_to(
+            &mut rt,
+            "definition-key-house-resources-tide-visibility-public",
+        );
+        press_key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        tab_to(
+            &mut rt,
+            "definition-key-house-resources-tide-missing-optional",
+        );
+        press_key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        tab_to(
+            &mut rt,
+            "definition-key-house-resources-tide-read-execution",
+        );
+        press_key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        let authored = rt.state.mechanic("procedures").expect("procedures");
+        let tide = authored["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "tide")
+            .expect("tide");
+        assert_eq!(tide["sheet"]["field"], "tide");
+        assert_eq!(tide["visibility"], "public", "{tide}");
+        assert_eq!(tide["missing"], "optional");
+        assert_eq!(tide["read"], "execution");
+    }
+
+    fn blank_sheet_house(name: &str) -> Runtime<Studio> {
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = TextEdit::new(name);
+        rt.state.write_ruleset();
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@character.field", "Tide");
+        rt.state.set_draft("@character.track", "Marks");
+        click(&mut rt, "character-add-field");
+        click(&mut rt, "character-add-track");
+        rt
+    }
+
+    fn procedures_doc(rt: &Runtime<Studio>) -> serde_json::Value {
+        rt.state
+            .mechanic("procedures")
+            .unwrap_or_else(|| serde_json::json!({}))
+    }
+
+    #[test]
+    fn sheet_track_resource_keeps_its_own_editor() {
+        use model::DesignTool;
+        let mut rt = blank_sheet_house("Marks House");
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-tracks");
+        settle(&mut rt);
+        click(&mut rt, "definition-resources-marks");
+        settle(&mut rt);
+        assert!(
+            rt.find("definition-marks-house-resources-marks-other-write")
+                .is_some(),
+            "the sheet track resource keeps other-write"
+        );
+        assert!(
+            rt.find("definition-marks-house-resources-marks-bind-track-marks")
+                .is_some(),
+            "the sheet track resource keeps its sheet source"
+        );
+        click(&mut rt, "definition-tracks-marks");
+        settle(&mut rt);
+        assert!(
+            rt.find("definition-marks-house-tracks-marks-remove")
+                .is_some(),
+            "the track form is the track editor"
+        );
+        assert!(
+            rt.find("definition-marks-house-tracks-marks-other-write")
+                .is_none(),
+            "the track editor does not show resource controls"
+        );
+        click(&mut rt, "definition-resources-marks");
+        settle(&mut rt);
+        click(&mut rt, "definition-marks-house-resources-marks-remove");
+        settle(&mut rt);
+        let kept = procedures_doc(&rt);
+        assert!(
+            kept["tracks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|row| row["id"] == "marks"),
+            "removing the resource leaves the track: {kept}"
+        );
+        assert!(
+            !kept["resources"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|row| row["id"] == "marks"),
+            "the resource stays removed: {kept}"
+        );
+    }
+
+    #[test]
+    fn deleted_sheet_value_stays_gone_after_save() {
+        use model::DesignTool;
+        let mut rt = blank_sheet_house("Omit House");
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-tracks");
+        settle(&mut rt);
+        click(&mut rt, "definition-resources-tide");
+        settle(&mut rt);
+        click(&mut rt, "definition-omit-house-resources-tide-remove");
+        settle(&mut rt);
+        let kept = procedures_doc(&rt);
+        assert!(
+            !kept["resources"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|row| row["id"] == "tide"),
+            "the deleted sheet field stays gone: {kept}"
+        );
+        assert!(
+            rt.find("definition-resources-tide").is_none(),
+            "the omitted sheet field does not return to the list"
+        );
+        let reopened = save_book(&rt.state.open_book_doc().unwrap().clone());
+        let saved = reopened["book"]["mechanics"]["procedures"]["resources"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            !saved.iter().any(|row| row["id"] == "tide"),
+            "save and reload keep the sheet field omitted: {saved:?}"
+        );
+    }
+
+    #[test]
+    fn unlisted_fact_requirement_stays_visible() {
+        use model::DesignTool;
+        let mut rt = blank_sheet_house("Fact House");
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "add-entry-Rule");
+        settle(&mut rt);
+        rt.state.inspector.set_open(true);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "entry-create-action");
+        settle(&mut rt);
+        let linked = rt
+            .state
+            .drafts
+            .get("@engine.proc")
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        let mut doc = procedures_doc(&rt);
+        if let Some(proc) = doc["procedures"]
+            .as_array_mut()
+            .and_then(|rows| rows.iter_mut().find(|row| row["id"] == linked))
+        {
+            proc["available"] = serde_json::json!({"fact": "harbour-mark"});
+        }
+        rt.state.set_mechanic("procedures", doc);
+        rt.state.open_named_procedure(&linked);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-authority");
+        settle(&mut rt);
+        assert!(
+            rt.find("guard-fact-harbour-mark").is_some(),
+            "an unlisted required fact still appears"
+        );
+        assert!(
+            rt.find("guard-fact-unlisted").is_some(),
+            "the editor names the missing fact"
+        );
+    }
+
+    #[test]
+    fn other_write_writes_the_personal_owner_the_form_shows() {
+        use model::DesignTool;
+        let mut rt = blank_sheet_house("Owner House");
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-tracks");
+        settle(&mut rt);
+        click(&mut rt, "definition-resources-tide");
+        settle(&mut rt);
+        let mut doc = procedures_doc(&rt);
+        if let Some(row) = doc["resources"]
+            .as_array_mut()
+            .and_then(|rows| rows.iter_mut().find(|row| row["id"] == "tide"))
+        {
+            row.as_object_mut().unwrap().remove("owner");
+            row.as_object_mut().unwrap().remove("other_write");
+        }
+        rt.state.set_mechanic("procedures", doc);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "definition-owner-house-resources-tide-other-write");
+        settle(&mut rt);
+        let authored = procedures_doc(&rt);
+        let tide = authored["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "tide")
+            .expect("tide");
+        assert_eq!(tide["owner"], "personal");
+        assert_eq!(tide["other_write"], true);
+        match crate::compiler_status::view(&rt.state) {
+            crate::compiler_status::CompilerView::Ready { .. } => {}
+            crate::compiler_status::CompilerView::Faults(faults) => {
+                panic!("other-write without a stored owner must still publish: {faults:?}")
+            }
+            crate::compiler_status::CompilerView::Unavailable => {
+                panic!("other-write publication was unavailable")
+            }
+        }
+    }
+
+    #[test]
+    fn adding_a_string_fact_does_not_duplicate_it() {
+        use model::DesignTool;
+        let mut rt = blank_sheet_house("String House");
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "add-entry-Rule");
+        settle(&mut rt);
+        rt.state.inspector.set_open(true);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "entry-create-action");
+        settle(&mut rt);
+        let linked = rt
+            .state
+            .drafts
+            .get("@engine.proc")
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        let mut doc = procedures_doc(&rt);
+        doc["facts"] = serde_json::json!(["harbour-mark"]);
+        rt.state.set_mechanic("procedures", doc);
+        rt.state.open_named_procedure(&linked);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-authority");
+        settle(&mut rt);
+        let fact_key = format!("guard-fact-string-house-{linked}");
+        click(&mut rt, &fact_key);
+        settle(&mut rt);
+        type_into(&mut rt, "Harbour mark");
+        settle(&mut rt);
+        click(&mut rt, "guard-fact");
+        settle(&mut rt);
+        let facts = procedures_doc(&rt)["facts"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let matches = facts
+            .iter()
+            .filter(|row| row.as_str() == Some("harbour-mark") || row["id"] == "harbour-mark")
+            .count();
+        assert_eq!(matches, 1, "the same fact is not appended twice: {facts:?}");
+    }
+
+    #[test]
+    fn dangling_resource_is_not_hidden_by_a_suffix() {
+        use model::DesignTool;
+        let mut rt = blank_sheet_house("Suffix House");
+        let mut doc = procedures_doc(&rt);
+        doc["procedures"] = serde_json::json!([{
+            "id": "check-1",
+            "label": "Check",
+            "player_action": true,
+            "cost": [{"resource": "sounding-pool", "amount": 1}],
+            "steps": [{"op": "adjust", "resource": "pool", "amount": {"lit": 1}}]
+        }]);
+        rt.state.set_mechanic("procedures", doc);
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-tracks");
+        settle(&mut rt);
+        assert!(
+            rt.find("values-dangling-cost-check-1-sounding-pool")
+                .is_some(),
+            "the missing cost resource is named"
+        );
+        assert!(
+            rt.find("values-dangling-resource-pool").is_some(),
+            "a later missing resource is not hidden by a suffix match"
+        );
+    }
+
+    #[test]
+    fn book_reads_keep_resource_and_track_kinds_apart() {
+        use model::DesignTool;
+        let mut rt = blank_sheet_house("Read House");
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-tracks");
+        settle(&mut rt);
+        click(&mut rt, "definition-resources-marks");
+        settle(&mut rt);
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "add-entry-Rule");
+        settle(&mut rt);
+        let entry_id = rt
+            .state
+            .selected_rule_entry()
+            .map(|entry| entry.id.clone())
+            .expect("the new rule is selected");
+        rt.state.inspector.set_open(true);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "entry-create-action");
+        settle(&mut rt);
+        let linked = rt
+            .state
+            .drafts
+            .get("@engine.proc")
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        let mut doc = procedures_doc(&rt);
+        if let Some(proc) = doc["procedures"]
+            .as_array_mut()
+            .and_then(|rows| rows.iter_mut().find(|row| row["id"] == linked))
+        {
+            proc["cost"] = serde_json::json!([{"resource": "marks", "amount": 1}]);
+            proc["available"] = serde_json::json!({
+                "calc": "gte",
+                "of": [{"ref": "track.marks"}, {"lit": 1}]
+            });
+        }
+        rt.state.set_mechanic("procedures", doc);
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, &format!("entry-{entry_id}"));
+        settle(&mut rt);
+        rt.state.inspector.set_open(true);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "book-tab-entry");
+        settle(&mut rt);
+        assert!(
+            rt.find("book-reads-resources-marks").is_some(),
+            "the Book names the resource read"
+        );
+        assert!(
+            rt.find("book-reads-tracks-marks").is_some(),
+            "the Book names the track read separately"
+        );
     }
 
     fn authored_tide_house() -> Runtime<Studio> {
@@ -3249,6 +3736,10 @@ mod tests {
         settle(&mut rt);
         rt.state.inspector.set_open(true);
         rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "entry-title");
+        settle(&mut rt);
+        type_into(&mut rt, "Sound the tide");
         settle(&mut rt);
         click(&mut rt, "entry-create-action");
         settle(&mut rt);

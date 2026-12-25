@@ -1272,17 +1272,23 @@ pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Va
     }
     for (kind, rows) in [("track", &r.tracks), ("resource", &r.resources)] {
         for b in rows {
-            let initial = b
-                .sheet
-                .as_ref()
-                .and_then(|binding| {
-                    case.sheet_values
-                        .get(&b.owner)?
-                        .get(&binding.source)?
-                        .get(&binding.field)
-                })
-                .copied()
-                .unwrap_or(b.initial);
+            let projected = b.sheet.as_ref().and_then(|binding| {
+                case.sheet_values
+                    .get(&b.owner)?
+                    .get(&binding.source)?
+                    .get(&binding.field)
+                    .copied()
+            });
+            if projected.is_none()
+                && b.sheet.is_some()
+                && b.missing == Some(MissingPolicy::Required)
+            {
+                return Err(format!(
+                    "{}.{kind}.{}: the sheet has no required number",
+                    b.owner, b.id
+                ));
+            }
+            let initial = projected.unwrap_or(b.initial);
             if !(b.min..=b.max).contains(&initial) {
                 return Err(format!(
                     "{}.{kind}.{}: sheet value outside bounds",

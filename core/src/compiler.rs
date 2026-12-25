@@ -347,6 +347,25 @@ pub fn compile(doc: &Ruleset) -> Report {
                     "Select a numeric source and field on a resource",
                 );
             }
+            if x.sheet.is_some()
+                && !r
+                    .owners
+                    .iter()
+                    .any(|owner| owner.id == x.owner && owner.scope == Scope::Character)
+            {
+                c.error(
+                    &format!("{}/sheet", c.report.index[&key]),
+                    "INVALID_BINDING",
+                    "A sheet binding belongs to each character",
+                );
+            }
+            if (x.missing.is_some() || x.read.is_some()) && x.sheet.is_none() {
+                c.error(
+                    &format!("{}/sheet", c.report.index[&key]),
+                    "INVALID_BINDING",
+                    "Choose a sheet source before setting how it is read",
+                );
+            }
             if !(x.min..=x.max).contains(&x.initial) {
                 c.error(
                     &format!("{}/initial", c.report.index[&key]),
