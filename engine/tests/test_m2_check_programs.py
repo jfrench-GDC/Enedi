@@ -86,6 +86,13 @@ def test_real_program_matches_historical_check_and_history(name):
             for key in ("actor", "formula", "total", "dice", "modifier", "purpose", "outcome"):
                 assert getattr(old.roll_log[-1], key) == getattr(new.roll_log[-1], key)
             assert json.dumps(historical._results[-1], sort_keys=True) == json.dumps(installed._results[-1], sort_keys=True)
+            if name == "gumshoe":
+                # Pinned catalog spends reduce the rating that paid. Restore the
+                # compared sheets so the next Outcome still grades the same pool
+                # as the historical check. Catalog tests lock the spend write.
+                for who in ("ada", "bo"):
+                    historical._resolve(who).data["skills"] = {"Test": 3}
+                    installed._resolve(who).data["skills"] = {"Test": 3}
 
 
 # Each pair fixes the hit then the miss as (seed, difficulty). Rank comparisons

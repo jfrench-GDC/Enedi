@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-enedi-page="site">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -2617,78 +2617,7 @@
     </div>
   </footer>
 
-  <script src="assets/enedi/vendor/dice.js"></script>
   <script src="minster-data.js"></script>
-  <script src="minster.js"></script>
-  <script src="sections.js"></script>
-  <script src="waitlist.js" defer></script>
-  <script>
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    const nav = document.querySelector(".nav");
-    const progress = document.querySelector(".progress");
-    const onScroll = () => {
-      nav.classList.toggle("is-scrolled", window.scrollY > 8);
-      const h = document.documentElement.scrollHeight - window.innerHeight;
-      progress.style.transform = "scaleX(" + (h > 0 ? window.scrollY / h : 0) + ")";
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
-
-    // The hero carries the big wordmark; the header adds its own once the hero has scrolled away.
-    const heroEl = document.querySelector(".hero");
-    if (heroEl && "IntersectionObserver" in window) {
-      const navHeight = () => nav.offsetHeight || 60;
-      let wordObserver;
-      const watchHero = () => {
-        if (wordObserver) wordObserver.disconnect();
-        wordObserver = new IntersectionObserver(([entry]) => {
-          nav.classList.toggle("has-word", !entry.isIntersecting && entry.boundingClientRect.bottom <= navHeight());
-        }, { rootMargin: "-" + navHeight() + "px 0px 0px 0px" });
-        wordObserver.observe(heroEl);
-      };
-      watchHero();
-      window.addEventListener("resize", watchHero);
-    }
-
-    const links = [...document.querySelectorAll(".nav-links a")];
-    const spy = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (!entry.isIntersecting) return;
-        const id = "#" + entry.target.id;
-        links.forEach((a) => a.classList.toggle("is-on", a.getAttribute("href") === id));
-      });
-    }, { rootMargin: "-45% 0px -45% 0px" });
-    links.forEach((a) => {
-      const section = document.querySelector(a.getAttribute("href"));
-      if (section) spy.observe(section);
-    });
-
-    const io = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (!entry.isIntersecting) return;
-        entry.target.classList.add("in");
-        io.unobserve(entry.target);
-      });
-    }, { threshold: 0.18 });
-    document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
-
-    const navToggle = document.querySelector(".nav-toggle");
-    if (navToggle) {
-      navToggle.addEventListener("click", () => {
-        const open = nav.classList.toggle("is-open");
-        navToggle.setAttribute("aria-expanded", open ? "true" : "false");
-        navToggle.querySelector(".sr-only").textContent = open ? "Close" : "Menu";
-      });
-      document.querySelectorAll(".nav-links a").forEach((link) => {
-        link.addEventListener("click", () => {
-          nav.classList.remove("is-open");
-          navToggle.setAttribute("aria-expanded", "false");
-          navToggle.querySelector(".sr-only").textContent = "Menu";
-        });
-      });
-    }
-
-  </script>
+  <script type="module" src="boot.js"></script>
 </body>
 </html>

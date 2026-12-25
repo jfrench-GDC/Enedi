@@ -5,7 +5,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 #[cfg(not(target_arch = "wasm32"))]
-use std::io::Write;
+use std::io::{Read, Write};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::process::Command;
@@ -224,7 +224,7 @@ fn studio_catalog_with<T: serde::de::DeserializeOwned, P: serde::Serialize>(
     run_author(&mut command, payload.as_deref())
 }
 
-/// Create a minimal scenario YAML via pack_import and return the reloaded shelf entry.
+/// Create a minimal scenario YAML through the Rust writer and return the reloaded shelf entry.
 pub fn create_scenario(id: &str, title: &str, ruleset: &str) -> Result<Scenario, String> {
     let payload = serde_json::json!({
         "scenario_id": id,
@@ -246,25 +246,17 @@ pub fn create_scenario(id: &str, title: &str, ruleset: &str) -> Result<Scenario,
 
 #[cfg(not(target_arch = "wasm32"))]
 fn create_scenario_file(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let mut command = crate::hold::python_command();
-    command.args([
-        "-c",
-        r#"
-import json, sys
-from pathlib import Path
-from dmcore import pack_import
-body = json.load(sys.stdin)
-path = pack_import.create_scenario_file(
-    scenario_id=str(body.get("scenario_id") or "imported-pack"),
-    title=str(body.get("title") or "Imported Pack"),
-    ruleset=str(body.get("ruleset") or "ember-lite"),
-    scenarios_dir=Path(sys.argv[1]),
-)
-print(json.dumps({"ok": True, "path": str(path), "file": path.name, "id": path.stem}))
-"#,
-    ]);
-    command.arg(crate::hold::scenarios_dir());
-    run_author(&mut command, Some(payload.to_string().as_bytes()))
+    let report = pack_launch_json(enedi_core::pack_launch::create_scenario(
+        &crate::hold::scenarios_dir().to_string_lossy(),
+        payload["scenario_id"].as_str().unwrap_or("imported-pack"),
+        payload["title"].as_str().unwrap_or("Imported Pack"),
+        payload["ruleset"].as_str().unwrap_or("ember-lite"),
+        &crate::hold::rulesets_dir().to_string_lossy(),
+    ))?;
+    if report.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        return Err(pack_issues(&report, "Could not create the scenario."));
+    }
+    Ok(report)
 }
 
 pub fn pack_scan(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -292,9 +284,259 @@ fn pack_import_cmd(flag: &str, payload: &serde_json::Value) -> Result<serde_json
 
 #[cfg(not(target_arch = "wasm32"))]
 fn pack_import_cmd(flag: &str, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let mut command = crate::hold::python_command();
-    command.args(["-m", "dmcore.pack_import", flag]);
-    run_author(&mut command, Some(payload.to_string().as_bytes()))
+    let mut body = payload.clone();
+    body["staging_root"] = serde_json::json!(pack_staging_root());
+    body["scenarios_dir"] = serde_json::json!(crate::hold::scenarios_dir());
+    body["rulesets_dir"] = serde_json::json!(crate::hold::rulesets_dir());
+    if flag == "--scan" {
+        stage_drive_pack(&mut body)?;
+        let report = pack_launch_json(enedi_core::pack_launch::scan_pack(&body.to_string()))?;
+        if report.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+            return Err(pack_issues(&report, "Pack scan failed."));
+        }
+        return Ok(report);
+    }
+    if flag == "--save-queue" {
+        let report = pack_launch_json(enedi_core::pack_launch::save_queue(&body.to_string()))?;
+        if report.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+            return Err(pack_issues(&report, "Could not save the pack queue."));
+        }
+        return Ok(report);
+    }
+    pack_launch_json(enedi_core::pack_launch::commit_pack(&body.to_string()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pack_staging_root() -> PathBuf {
+    let root = crate::hold::data_root().join("pack-import");
+    let _ = fs::create_dir_all(&root);
+    root
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pack_launch_json(raw: String) -> Result<serde_json::Value, String> {
+    serde_json::from_str(&raw).map_err(|err| err.to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn pack_issues(report: &serde_json::Value, fallback: &str) -> String {
+    report
+        .get("issues")
+        .and_then(|v| v.as_array())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|v| v.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn stage_drive_pack(body: &mut serde_json::Value) -> Result<(), String> {
+    let local = body["local_path"].as_str().unwrap_or("").trim();
+    if !local.is_empty() {
+        return Ok(());
+    }
+    let folder = body["folder"].as_str().unwrap_or("").trim().to_string();
+    if folder.is_empty() {
+        return Err("Paste a folder or PDF path first.".into());
+    }
+    let folder_id = crate::pack_import::parse_folder_id(&folder)?;
+    let mut token = body["token"].as_str().unwrap_or("").trim().to_string();
+    if token.is_empty() {
+        token = std::env::var("GOOGLE_DRIVE_TOKEN").unwrap_or_default();
+    }
+    if token.trim().is_empty() {
+        return Err(
+            "Connect Google Drive in Account (paste an OAuth access token), or set GOOGLE_DRIVE_TOKEN."
+                .into(),
+        );
+    }
+    let dest = pack_staging_root().join(format!(
+        "drive-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    fs::create_dir_all(&dest).map_err(|err| err.to_string())?;
+    let files = list_drive_folder(&folder_id, token.trim())?;
+    for file in files {
+        let rel = file["path"].as_str().unwrap_or("file");
+        let Ok(path) = contained_pack_path(&dest, rel) else {
+            continue;
+        };
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        if path.is_file() {
+            continue;
+        }
+        if download_drive_file(file["id"].as_str().unwrap_or(""), &path, token.trim()).is_err() {
+            discard_incomplete_download(&path);
+            continue;
+        }
+    }
+    body["local_path"] = serde_json::json!(dest);
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn contained_pack_path(root: &std::path::Path, rel: &str) -> Result<std::path::PathBuf, String> {
+    let rel = rel.replace('\\', "/");
+    if rel.starts_with('/')
+        || rel
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err(format!("The pack has an unsafe path ({rel})."));
+    }
+    let path = root.join(&rel);
+    if !path.starts_with(root) {
+        return Err(format!("The pack has an unsafe path ({rel})."));
+    }
+    Ok(path)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn list_drive_folder(folder_id: &str, token: &str) -> Result<Vec<serde_json::Value>, String> {
+    let mut out = Vec::new();
+    walk_drive_folder(folder_id, "", token, &mut out)?;
+    Ok(out)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn walk_drive_folder(
+    parent: &str,
+    prefix: &str,
+    token: &str,
+    out: &mut Vec<serde_json::Value>,
+) -> Result<(), String> {
+    let mut page = String::new();
+    loop {
+        let query = format!("'{parent}' in parents and trashed=false");
+        let mut url = format!(
+            "https://www.googleapis.com/drive/v3/files?q={}&fields=nextPageToken,files(id,name,mimeType,size)&pageSize=100&supportsAllDrives=true&includeItemsFromAllDrives=true",
+            quote_query(&query)
+        );
+        if !page.is_empty() {
+            url.push_str("&pageToken=");
+            url.push_str(&quote_query(&page));
+        }
+        let body = drive_json(&url, token)?;
+        for row in body["files"].as_array().into_iter().flatten() {
+            let name = row["name"].as_str().unwrap_or("file");
+            if name.is_empty()
+                || name == "."
+                || name == ".."
+                || name.contains('/')
+                || name.contains('\\')
+            {
+                continue;
+            }
+            let mime = row["mimeType"].as_str().unwrap_or("");
+            let rel = if prefix.is_empty() {
+                name.to_string()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            if mime == "application/vnd.google-apps.folder" {
+                walk_drive_folder(row["id"].as_str().unwrap_or(""), &rel, token, out)?;
+            } else {
+                out.push(serde_json::json!({
+                    "id": row["id"],
+                    "name": name,
+                    "path": rel.replace('\\', "/"),
+                    "mime": mime,
+                    "size": row["size"].as_i64().unwrap_or(0),
+                }));
+            }
+        }
+        page = body["nextPageToken"].as_str().unwrap_or("").to_string();
+        if page.is_empty() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn download_drive_file(file_id: &str, dest: &std::path::Path, token: &str) -> Result<(), String> {
+    if file_id.is_empty() {
+        return Err("Drive file id missing.".into());
+    }
+    let url = format!(
+        "https://www.googleapis.com/drive/v3/files/{file_id}?alt=media&supportsAllDrives=true"
+    );
+    let response = ureq::get(&url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|err| format!("Drive download failed: {err}"))?;
+    let mut reader = response.into_reader();
+    write_complete_download(dest, &mut reader)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn partial_download_path(dest: &std::path::Path) -> std::path::PathBuf {
+    let name = dest
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    dest.with_file_name(format!("{name}.enedi-part"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn discard_incomplete_download(dest: &std::path::Path) {
+    let _ = fs::remove_file(partial_download_path(dest));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_complete_download(dest: &std::path::Path, reader: &mut impl Read) -> Result<(), String> {
+    if dest.is_file() {
+        return Ok(());
+    }
+    let partial = partial_download_path(dest);
+    let written = (|| {
+        let mut file = fs::File::create(&partial).map_err(|err| err.to_string())?;
+        std::io::copy(reader, &mut file).map_err(|err| err.to_string())?;
+        file.flush().map_err(|err| err.to_string())?;
+        fs::rename(&partial, dest).map_err(|err| err.to_string())?;
+        Ok(())
+    })();
+    if written.is_err() {
+        discard_incomplete_download(dest);
+    }
+    written
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn drive_json(url: &str, token: &str) -> Result<serde_json::Value, String> {
+    let response = ureq::get(url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|err| format!("Drive request failed: {err}"))?;
+    let mut body = String::new();
+    response
+        .into_reader()
+        .read_to_string(&mut body)
+        .map_err(|err| format!("Drive listing could not be read: {err}"))?;
+    serde_json::from_str(&body).map_err(|err| format!("Drive listing was not JSON: {err}"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn quote_query(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 pub fn apply_board(
@@ -1540,4 +1782,86 @@ fn slipway_barrel_carries_its_unblocked_text() {
         "{}",
         barrel.text_unblocked
     );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn drive_pack_paths_stay_inside_the_staging_folder() {
+    let root = std::path::Path::new("/tmp/enedi-drive-stage");
+    assert!(contained_pack_path(root, "Maps/keep.png").is_ok());
+    assert!(contained_pack_path(root, "../escape.png").is_err());
+    assert!(contained_pack_path(root, "Maps/../../escape.png").is_err());
+    assert!(contained_pack_path(root, "/tmp/escape.png").is_err());
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn failed_drive_copy_does_not_leave_pack_content() {
+    struct FailAfter {
+        left: usize,
+    }
+    impl Read for FailAfter {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.left == 0 {
+                return Err(std::io::Error::other("copy failed"));
+            }
+            let n = buf.len().min(self.left);
+            buf[..n].fill(b'x');
+            self.left -= n;
+            Ok(n)
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("enedi-drive-partial-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let dest = root.join("brief.txt");
+    let mut reader = FailAfter { left: 8 };
+    assert!(write_complete_download(&dest, &mut reader).is_err());
+    assert!(!dest.exists(), "a failed copy must not leave pack content");
+    assert!(
+        !partial_download_path(&dest).exists(),
+        "a failed copy must not leave a partial download"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn failed_drive_download_keeps_a_completed_file() {
+    struct FailAfter {
+        left: usize,
+    }
+    impl Read for FailAfter {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.left == 0 {
+                return Err(std::io::Error::other("copy failed"));
+            }
+            let n = buf.len().min(self.left);
+            buf[..n].fill(b'x');
+            self.left -= n;
+            Ok(n)
+        }
+    }
+
+    let root = std::env::temp_dir().join(format!("enedi-drive-keep-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let dest = root.join("brief.txt");
+    fs::write(&dest, "Lantern Ferry").unwrap();
+    fs::write(partial_download_path(&dest), "trunc").unwrap();
+    discard_incomplete_download(&dest);
+    assert_eq!(
+        fs::read_to_string(&dest).unwrap(),
+        "Lantern Ferry",
+        "a failed later download must not delete a completed file"
+    );
+    assert!(
+        !partial_download_path(&dest).exists(),
+        "cleanup must still remove that attempt's partial file"
+    );
+    let mut reader = FailAfter { left: 8 };
+    assert!(write_complete_download(&dest, &mut reader).is_ok());
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "Lantern Ferry");
+    let _ = fs::remove_dir_all(&root);
 }

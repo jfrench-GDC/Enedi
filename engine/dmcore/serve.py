@@ -3925,6 +3925,28 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             studio_web = paths.studio_web_dir()
             if studio_web is not None and self._send_studio_file(studio_web, parsed.path):
                 return
+            if parsed.path == "/api/protocol":
+                # Keep these numbers with core/src/protocol.rs.
+                self._json(200, {"schema": 1, "client": 1})
+                return
+            if parsed.path.startswith("/pkg/"):
+                name = parsed.path[len("/pkg/") :]
+                if re.fullmatch(r"[A-Za-z0-9._-]+", name):
+                    target = WEB_DIR / "pkg" / name
+                    mime = {
+                        ".js": "text/javascript; charset=utf-8",
+                        ".wasm": "application/wasm",
+                    }.get(target.suffix)
+                    if mime and target.is_file():
+                        self._send(200, target.read_bytes(), mime)
+                        return
+                self._send(404, b"not found", "text/plain; charset=utf-8")
+                return
+            if parsed.path == "/boot.js":
+                boot = WEB_DIR / "boot.js"
+                if boot.is_file():
+                    self._send(200, boot.read_bytes(), "text/javascript; charset=utf-8")
+                    return
             if parsed.path == "/api/turn-status":
                 if not self._token_ok():
                     self._json(403, {"error": "join the table first"})
