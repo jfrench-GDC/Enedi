@@ -829,17 +829,20 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
 
 
 def _settled_request(engine: Engine, spec: dict) -> dict:
-    """Record the decision an omitted answer or cancel actually resolved."""
+    """Record the decision and actor an omitted answer or cancel actually resolved."""
     if not isinstance(spec, dict):
         return spec
-    if spec.get("type") not in ("procedure_answer", "procedure_cancel") or spec.get("decision"):
-        return spec
-    pending = engine.campaign.procedure_state.get("pending") if isinstance(
-        engine.campaign.procedure_state, dict) else None
-    if not isinstance(pending, dict) or not pending.get("decision"):
-        return spec
     stored = dict(spec)
-    stored["decision"] = pending["decision"]
+    if spec.get("type") in ("procedure_answer", "procedure_cancel"):
+        pending = engine.campaign.procedure_state.get("pending") if isinstance(
+            engine.campaign.procedure_state, dict) else None
+        if isinstance(pending, dict):
+            if not stored.get("decision") and pending.get("decision"):
+                stored["decision"] = pending["decision"]
+            if not stored.get("actor") and pending.get("actor"):
+                stored["actor"] = pending["actor"]
+    elif spec.get("type") == "kernel_action" and not stored.get("actor"):
+        stored["actor"] = "pc"
     return stored
 
 

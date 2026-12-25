@@ -268,8 +268,8 @@ class SessionHost:
         """The stored outcome for this command id, or None.
 
         A desk answer names the decision. An execute_action retry may omit it.
-        Those are the same command. A different value, or two named decisions
-        that disagree, is a conflict.
+        Those are the same command. A different value, a different named actor,
+        or two named decisions that disagree, is a conflict.
         """
         stored = self._receipt_for({"id": command_id})
         if stored is None:
@@ -297,7 +297,7 @@ def _settled_payload(spec: dict) -> dict:
 
     return {
         key: value for key, value in spec.items()
-        if key not in ("command_id", "actor") and key not in _EXECUTION_CONTEXT
+        if key != "command_id" and key not in _EXECUTION_CONTEXT
     }
 
 
@@ -305,8 +305,9 @@ def _settled_conflict(prior: dict, spec: dict) -> bool:
     """True when the retry is a different player request.
 
     A desk answer names the decision. An execute_action retry may omit it and
-    let the open choice fill it in. That omission is the same command. A
-    different value, or two named decisions that disagree, is a conflict.
+    let the open choice fill it in. That omission is the same command. A desk
+    answer may also omit the actor. A different value, two named actors that
+    disagree, or two named decisions that disagree, is a conflict.
     """
     left = _settled_payload(prior)
     right = _settled_payload(spec)
@@ -314,6 +315,9 @@ def _settled_conflict(prior: dict, spec: dict) -> bool:
         if not left.get("decision") or not right.get("decision"):
             left.pop("decision", None)
             right.pop("decision", None)
+    if not left.get("actor") or not right.get("actor"):
+        left.pop("actor", None)
+        right.pop("actor", None)
     return left != right
 
 

@@ -913,6 +913,10 @@ def cancel(engine, decision, command_id=None, *, record=True):
 
     command_id = _command_id(command_id)
     spec = {"type": "procedure_cancel", "decision": decision}
+    pending = engine.campaign.procedure_state.get("pending") if isinstance(
+        engine.campaign.procedure_state, dict) else None
+    if isinstance(pending, dict) and pending.get("actor"):
+        spec["actor"] = pending["actor"]
     if command_id:
         spec["command_id"] = command_id
     if record:
@@ -969,6 +973,10 @@ def answer(engine, decision, value, command_id=None, *, record=True):
 
     command_id = _command_id(command_id)
     spec = {"type": "procedure_answer", "decision": decision, "value": value}
+    pending = engine.campaign.procedure_state.get("pending") if isinstance(
+        engine.campaign.procedure_state, dict) else None
+    if isinstance(pending, dict) and pending.get("actor"):
+        spec["actor"] = pending["actor"]
     if command_id:
         spec["command_id"] = command_id
     if record:

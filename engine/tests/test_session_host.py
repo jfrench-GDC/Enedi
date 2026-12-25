@@ -974,6 +974,82 @@ class SessionHostTests(unittest.TestCase):
         self.assertIn("command payload conflict", str(decision_conflict.exception))
         self.assertEqual(app.engine.campaign.procedure_state, settled)
 
+    def test_a_reused_command_id_from_a_different_actor_conflicts(self):
+        """Host replay keeps actor in the command identity on a live draft."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from dmcore import procedures, systems
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        spend = procedures.construct("spend", "Spend", [
+            {"op": "set", "name": "note", "type": "boolean", "value": {"lit": True}},
+        ], cost=[{"resource": "light", "amount": 1}])
+        spend["player_action"] = True
+        book = procedures.document(
+            [spend],
+            resources=[{"id": "light", "label": "Light", "initial": 2, "max": 2, "owner": "personal"}],
+        )
+        systems.save_profile({
+            "id": "host-actor", "name": "Host actor", "family": "blank",
+            "procedures": book, "procedures_intent": "replace",
+        })
+        document = {
+            "id": "actor-room", "title": "Actor room", "ruleset": "host-actor",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [
+                {"id": "pc", "name": "Charles", "hp": 10},
+                {"id": "ally", "name": "Ally", "hp": 10},
+            ],
+        }
+        scenario_path = os.path.join(folder.name, "actor-room.yaml")
+        with open(scenario_path, "w", encoding="utf-8") as handle:
+            json.dump(document, handle)
+        app = build_app(
+            scenario_path,
+            db=os.path.join(folder.name, "actor.sqlite"),
+            campaign_id="actor-table",
+            provider=ScriptedProvider(["The hall stays quiet."]),
+            seed=1,
+            token="table-token",
+            manual=True,
+        )
+        self.addCleanup(app.store.close)
+        played = app.commit_action(
+            lambda draft: execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "spend",
+                 "command_id": "spend-actor"},
+                draft.engine,
+            ),
+        )
+        self.assertTrue(played.get("ok"), played)
+        settled = deepcopy(app.engine.campaign.procedure_state)
+        replayed = app.commit_action(
+            lambda draft: execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "spend",
+                 "command_id": "spend-actor"},
+                draft.engine,
+            ),
+        )
+        self.assertTrue(replayed.get("ok"), replayed)
+        self.assertTrue(replayed.get("duplicate"), replayed)
+        self.assertEqual(app.engine.campaign.procedure_state, settled)
+        with self.assertRaises(EngineError) as conflict:
+            app.commit_action(
+                lambda draft: execute_action(
+                    {"type": "kernel_action", "actor": "ally", "action": "spend",
+                     "command_id": "spend-actor"},
+                    draft.engine,
+                ),
+            )
+        self.assertIn("command payload conflict", str(conflict.exception))
+        self.assertEqual(app.engine.campaign.procedure_state, settled)
+
     def test_a_failed_cli_settlement_leaves_the_command_retryable(self):
         """The CLI restores presence when the campaign commit fails after apply."""
         from pathlib import Path
