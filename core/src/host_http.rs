@@ -120,13 +120,14 @@ impl Host {
     fn load_persisted(&mut self) {
         let mut file_state = json!({});
         if !self.config.state_path.is_empty() {
-            if let Some(state) = read_state_file(&self.config.state_path) {
+            // A leftover .tmp is a completed snapshot whose replace did not finish.
+            // Prefer it over the live file, which may still be the previous snapshot.
+            if let Some(state) = read_state_file(&format!("{}.tmp", self.config.state_path)) {
+                file_state = state;
+            } else if let Some(state) = read_state_file(&self.config.state_path) {
                 file_state = state;
             } else if std::path::Path::new(&self.config.state_path).exists() {
                 self.store_readable = false;
-            } else if let Some(state) = read_state_file(&format!("{}.tmp", self.config.state_path))
-            {
-                file_state = state;
             } else if let Some(state) = read_state_file(&format!("{}.bak", self.config.state_path))
             {
                 file_state = state;
@@ -146,29 +147,37 @@ impl Host {
         self.platform_state = file_state;
     }
 
-    fn persist(&mut self) {
+    fn persist(&mut self) -> Result<(), String> {
         if !self.owns_store {
-            return;
+            return Ok(());
         }
         if !self.config.database_url.is_empty() {
             self.retry_database_load();
-            if self.db_loaded {
-                if let Ok(mut client) = crate::platform::neon::connect(&self.config.database_url) {
-                    let _ = crate::platform::neon::save_state(&mut client, &self.platform_state);
-                }
+            if !self.db_loaded {
+                return Err("The host store is unavailable.".into());
             }
+            let mut client = crate::platform::neon::connect(&self.config.database_url)?;
+            crate::platform::neon::save_state(&mut client, &self.platform_state)?;
         }
-        if self.config.state_path.is_empty() || !self.store_readable {
-            return;
+        if self.config.state_path.is_empty() {
+            return Ok(());
+        }
+        if !self.store_readable {
+            return Err("The host store is unavailable.".into());
         }
         if let Some(parent) = std::path::Path::new(&self.config.state_path).parent() {
-            let _ = std::fs::create_dir_all(parent);
+            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
         let tmp = format!("{}.tmp", self.config.state_path);
-        if std::fs::write(&tmp, self.platform_state.to_string()).is_err() {
-            return;
+        if let Err(err) = std::fs::write(&tmp, self.platform_state.to_string()) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err.to_string());
         }
-        replace_state_file(&tmp, &self.config.state_path);
+        if let Err(err) = replace_state_file(&tmp, &self.config.state_path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err);
+        }
+        Ok(())
     }
 }
 
@@ -177,23 +186,24 @@ fn read_state_file(path: &str) -> Option<Value> {
     serde_json::from_str(&text).ok()
 }
 
-fn replace_state_file(tmp: &str, dest: &str) {
+fn replace_state_file(tmp: &str, dest: &str) -> Result<(), String> {
     if std::fs::rename(tmp, dest).is_ok() {
-        return;
+        return Ok(());
     }
     if !std::path::Path::new(dest).exists() {
-        return;
+        return Err("The host store is unavailable.".into());
     }
     let bak = format!("{dest}.bak");
     let _ = std::fs::remove_file(&bak);
     if std::fs::rename(dest, &bak).is_err() {
-        return;
+        return Err("The host store is unavailable.".into());
     }
     if std::fs::rename(tmp, dest).is_err() {
         let _ = std::fs::rename(&bak, dest);
-        return;
+        return Err("The host store is unavailable.".into());
     }
     let _ = std::fs::remove_file(&bak);
+    Ok(())
 }
 
 pub fn resolve_table_token(configured: &str, lan: bool) -> String {
@@ -319,6 +329,9 @@ fn dispatch_shared(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> HttpRespon
         return object_unlocked(host, request);
     }
     let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
+    if request.path.starts_with("/object/") {
+        host.retry_database_load();
+    }
     dispatch(&mut host, request)
 }
 
@@ -831,8 +844,16 @@ fn mutate_unlocked(
     let response = run(&mut local);
     if response.status < 400 {
         let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
+        let previous = host.platform_state.clone();
         host.platform_state = local.platform_state;
-        host.persist();
+        if host.persist().is_err() {
+            host.platform_state = previous;
+            return json_response(
+                503,
+                json!({"error": "The host store is unavailable."}),
+                vec![],
+            );
+        }
     }
     response
 }
@@ -849,8 +870,16 @@ fn platform_reply(host: &mut Host, reply: Result<String, String>, shop: bool) ->
     let status = value.get("status").and_then(Value::as_u64).unwrap_or(500) as u16;
     if value.get("ok").and_then(Value::as_bool) == Some(true) {
         if let Some(state) = value.get("state") {
+            let previous = host.platform_state.clone();
             host.platform_state = state.clone();
-            host.persist();
+            if host.persist().is_err() {
+                host.platform_state = previous;
+                return json_response(
+                    503,
+                    json!({"error": "The host store is unavailable."}),
+                    vec![],
+                );
+            }
         }
         let mut result = value.get("result").cloned().unwrap_or(json!({}));
         if let Some(store) = crate::platform::objects::ObjectStore::from_providers(&providers(host))
@@ -1557,6 +1586,11 @@ mod tests {
         dir.join("platform-host.json")
     }
 
+    fn postgres_guard() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
     #[test]
     fn leftover_tmp_state_is_loaded_when_the_live_file_is_gone() {
         let state_path = temp_state_path();
@@ -1589,7 +1623,7 @@ mod tests {
         let blocked = state_path.with_extension("json.blocked");
         std::fs::rename(&state_path, &blocked).unwrap();
         std::fs::create_dir(&state_path).unwrap();
-        host.persist();
+        let _ = host.persist();
         let live_exists = state_path.exists();
         let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
         assert!(
@@ -1640,6 +1674,7 @@ mod tests {
 
     #[test]
     fn a_failed_database_load_does_not_overwrite_the_snapshot() {
+        let _guard = postgres_guard();
         let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
             "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
         });
@@ -1700,6 +1735,132 @@ mod tests {
         assert_eq!(
             saved["entitlements"]["buyer-1:fog-chapel"]["item"],
             "fog-chapel"
+        );
+    }
+
+    #[test]
+    fn leftover_tmp_is_loaded_when_the_live_file_is_older() {
+        let state_path = temp_state_path();
+        std::fs::write(
+            &state_path,
+            json!({"objects": {"keep.png": "YQ=="}}).to_string(),
+        )
+        .unwrap();
+        let tmp = format!("{}.tmp", state_path.display());
+        std::fs::write(
+            &tmp,
+            json!({"objects": {"keep.png": "YQ==", "next.png": "Yg=="}}).to_string(),
+        )
+        .unwrap();
+        let host = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert_eq!(
+            host.platform_state["objects"]["next.png"], "Yg==",
+            "a leftover .tmp store must reload even when the older live file still exists"
+        );
+    }
+
+    #[test]
+    fn a_failed_replace_does_not_acknowledge_the_write() {
+        let state_path = temp_state_path();
+        std::fs::write(
+            &state_path,
+            json!({"objects": {"keep.png": "YQ=="}}).to_string(),
+        )
+        .unwrap();
+        let tmp = format!("{}.tmp", state_path.display());
+        std::fs::create_dir(&tmp).unwrap();
+        let (port, _) = start(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let now = now_secs();
+        let key = "submissions/seller-1/x/package.zip";
+        let upload = crate::platform::sign_object_url_for(
+            b"enedi-local-signing-secret",
+            key,
+            now + 600,
+            "PUT",
+        );
+        let query = upload.split_once('?').unwrap().1;
+        let written = call(
+            port,
+            &format!(
+                "PUT /object/{key}?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 8\r\n\r\nreplaced"
+            ),
+        );
+        let live = std::fs::read_to_string(&state_path).unwrap_or_default();
+        let restarted = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert!(
+            written.contains("503") || written.contains("500"),
+            "a failed persist must not acknowledge the write: {written}"
+        );
+        assert!(
+            live.contains("keep.png") && !live.contains("replaced"),
+            "the live file must keep the previous snapshot: {live}"
+        );
+        assert_eq!(
+            restarted.platform_state["objects"]["keep.png"], "YQ==",
+            "restart must not drop the previous snapshot after a failed replace"
+        );
+        assert!(
+            restarted.platform_state["objects"].get(key).is_none(),
+            "restart must not invent the unacknowledged object"
+        );
+    }
+
+    #[test]
+    fn an_object_read_retries_the_database_after_a_failed_load() {
+        let _guard = postgres_guard();
+        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
+        });
+        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+            return;
+        };
+        client
+            .batch_execute(
+                "create table if not exists platform_secrets (
+                    key text primary key,
+                    value text not null,
+                    updated_at timestamptz not null default now()
+                 );
+                 insert into platform_secrets (key, value) values (
+                    'enedi_host_state',
+                    '{\"objects\":{\"keep.zip\":\"YQ==\"}}'
+                 )
+                 on conflict (key) do update set value = excluded.value;",
+            )
+            .expect("snapshot table");
+        client
+            .batch_execute("alter table platform_secrets rename to platform_secrets_hidden")
+            .expect("hide snapshot table");
+        let (port, _) = start(HostConfig {
+            database_url: url.clone(),
+            ..HostConfig::default()
+        });
+        client
+            .batch_execute("alter table platform_secrets_hidden rename to platform_secrets")
+            .expect("restore snapshot table");
+        let now = now_secs();
+        let key = "keep.zip";
+        let download =
+            crate::platform::sign_object_url(b"enedi-local-signing-secret", key, now + 600);
+        let query = download.split_once('?').unwrap().1;
+        let read = call(
+            port,
+            &format!("GET /object/{key}?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"),
+        );
+        assert!(
+            read.contains("200") && read.contains("\r\n\r\na"),
+            "an object read must reload the database after a failed startup load: {read}"
         );
     }
 }
