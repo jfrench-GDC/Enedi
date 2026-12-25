@@ -120,6 +120,7 @@ impl Host {
     fn load_persisted(&mut self) {
         let mut file_state = json!({});
         if !self.config.state_path.is_empty() {
+            promote_recovered_snapshot(&self.config.state_path);
             // A leftover .tmp is a completed snapshot whose replace did not finish.
             // Prefer it over the live file, which may still be the previous snapshot.
             if let Some(state) = read_state_file(&format!("{}.tmp", self.config.state_path)) {
@@ -147,7 +148,7 @@ impl Host {
         self.platform_state = file_state;
     }
 
-    fn persist(&mut self) -> Result<(), String> {
+    fn persist(&mut self, previous: &Value) -> Result<(), String> {
         if !self.owns_store {
             return Ok(());
         }
@@ -156,34 +157,89 @@ impl Host {
             if !self.db_loaded {
                 return Err("The host store is unavailable.".into());
             }
-            let mut client = crate::platform::neon::connect(&self.config.database_url)?;
-            crate::platform::neon::save_state(&mut client, &self.platform_state)?;
         }
+        let file_written = self.persist_file()?;
+        if !self.config.database_url.is_empty() {
+            let mut client = crate::platform::neon::connect(&self.config.database_url)?;
+            if let Err(err) = crate::platform::neon::save_state(&mut client, &self.platform_state) {
+                if file_written {
+                    let _ = self.restore_file(previous);
+                }
+                let _ = crate::platform::neon::save_state(&mut client, previous);
+                return Err(err);
+            }
+        }
+        Ok(())
+    }
+
+    fn persist_file(&mut self) -> Result<bool, String> {
         if self.config.state_path.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         if !self.store_readable {
+            if !self.config.database_url.is_empty() && self.db_loaded {
+                return Ok(false);
+            }
             return Err("The host store is unavailable.".into());
         }
         if let Some(parent) = std::path::Path::new(&self.config.state_path).parent() {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
-        let tmp = format!("{}.tmp", self.config.state_path);
+        let tmp = persist_temp_path(&self.config.state_path);
         if let Err(err) = std::fs::write(&tmp, self.platform_state.to_string()) {
-            let _ = std::fs::remove_file(&tmp);
+            discard_failed_temp(&tmp, &self.config.state_path);
             return Err(err.to_string());
         }
         if let Err(err) = replace_state_file(&tmp, &self.config.state_path) {
-            let _ = std::fs::remove_file(&tmp);
+            discard_failed_temp(&tmp, &self.config.state_path);
             return Err(err);
         }
-        Ok(())
+        Ok(true)
+    }
+
+    fn restore_file(&mut self, previous: &Value) -> Result<(), String> {
+        if self.config.state_path.is_empty() || !self.store_readable {
+            return Ok(());
+        }
+        let tmp = persist_temp_path(&self.config.state_path);
+        std::fs::write(&tmp, previous.to_string()).map_err(|err| err.to_string())?;
+        replace_state_file(&tmp, &self.config.state_path)
     }
 }
 
 fn read_state_file(path: &str) -> Option<Value> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
+}
+
+fn persist_temp_path(state_path: &str) -> String {
+    let tmp = format!("{state_path}.tmp");
+    if read_state_file(&tmp).is_some() {
+        format!("{state_path}.next")
+    } else {
+        tmp
+    }
+}
+
+fn promote_recovered_snapshot(state_path: &str) {
+    let tmp = format!("{state_path}.tmp");
+    if read_state_file(&tmp).is_some() {
+        let _ = replace_state_file(&tmp, state_path);
+    }
+    let next = format!("{state_path}.next");
+    if read_state_file(&next).is_some() && read_state_file(&tmp).is_none() {
+        let _ = replace_state_file(&next, state_path);
+    }
+}
+
+fn discard_failed_temp(tmp: &str, state_path: &str) {
+    let recovered = format!("{state_path}.tmp");
+    if tmp == recovered && read_state_file(&recovered).is_some() {
+        return;
+    }
+    if std::path::Path::new(state_path).exists() {
+        let _ = std::fs::remove_file(tmp);
+    }
 }
 
 fn replace_state_file(tmp: &str, dest: &str) -> Result<(), String> {
@@ -328,11 +384,51 @@ fn dispatch_shared(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> HttpRespon
     {
         return object_unlocked(host, request);
     }
-    let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
     if request.path.starts_with("/object/") {
-        host.retry_database_load();
+        let (secret, method) = {
+            let host = host.lock().unwrap_or_else(|err| err.into_inner());
+            let method = if request.method == "PUT" || request.method == "POST" {
+                "PUT"
+            } else {
+                "GET"
+            };
+            (host.config.signing_secret.clone(), method)
+        };
+        let key = request.path.trim_start_matches("/object/");
+        let url = format!("https://packages.test/{key}?{}", request.query);
+        if verify_object_url_for(secret.as_bytes(), &url, now_secs(), method).is_err() {
+            return json_response(
+                403,
+                json!({"error": "The download link is unsigned."}),
+                vec![],
+            );
+        }
+        retry_database_load_shared(host);
     }
+    let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
     dispatch(&mut host, request)
+}
+
+fn retry_database_load_shared(host: &Arc<Mutex<Host>>) {
+    let url = {
+        let host = host.lock().unwrap_or_else(|err| err.into_inner());
+        if host.config.database_url.is_empty() || host.db_loaded {
+            return;
+        }
+        host.config.database_url.clone()
+    };
+    let Ok(mut client) = crate::platform::neon::connect(&url) else {
+        return;
+    };
+    let Ok(state) = crate::platform::neon::load_state(&mut client) else {
+        return;
+    };
+    let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
+    if host.db_loaded {
+        return;
+    }
+    host.platform_state = crate::platform::neon::merge_loaded_state(&host.platform_state, &state);
+    host.db_loaded = true;
 }
 
 struct HttpRequest {
@@ -846,7 +942,7 @@ fn mutate_unlocked(
         let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
         let previous = host.platform_state.clone();
         host.platform_state = local.platform_state;
-        if host.persist().is_err() {
+        if host.persist(&previous).is_err() {
             host.platform_state = previous;
             return json_response(
                 503,
@@ -872,7 +968,7 @@ fn platform_reply(host: &mut Host, reply: Result<String, String>, shop: bool) ->
         if let Some(state) = value.get("state") {
             let previous = host.platform_state.clone();
             host.platform_state = state.clone();
-            if host.persist().is_err() {
+            if host.persist(&previous).is_err() {
                 host.platform_state = previous;
                 return json_response(
                     503,
@@ -1623,7 +1719,8 @@ mod tests {
         let blocked = state_path.with_extension("json.blocked");
         std::fs::rename(&state_path, &blocked).unwrap();
         std::fs::create_dir(&state_path).unwrap();
-        let _ = host.persist();
+        let previous = json!({"objects": {"keep.png": "YQ=="}});
+        let _ = host.persist(&previous);
         let live_exists = state_path.exists();
         let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
         assert!(
@@ -1861,6 +1958,191 @@ mod tests {
         assert!(
             read.contains("200") && read.contains("\r\n\r\na"),
             "an object read must reload the database after a failed startup load: {read}"
+        );
+    }
+
+    #[test]
+    fn a_recovered_tmp_snapshot_survives_a_later_failed_persist() {
+        let state_path = temp_state_path();
+        std::fs::write(
+            &state_path,
+            json!({"objects": {"keep.png": "YQ=="}}).to_string(),
+        )
+        .unwrap();
+        let tmp = format!("{}.tmp", state_path.display());
+        std::fs::write(
+            &tmp,
+            json!({"objects": {"keep.png": "YQ==", "next.png": "Yg=="}}).to_string(),
+        )
+        .unwrap();
+        let mut host = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        assert_eq!(host.platform_state["objects"]["next.png"], "Yg==");
+        if std::path::Path::new(&tmp).is_file() {
+            std::fs::rename(&tmp, format!("{tmp}.saved")).unwrap();
+        }
+        std::fs::create_dir(&tmp).unwrap();
+        let previous = host.platform_state.clone();
+        host.platform_state =
+            json!({"objects": {"keep.png": "YQ==", "next.png": "Yg==", "later.png": "Yw=="}});
+        let failed = host.persist(&previous).is_err();
+        if std::path::Path::new(&tmp).is_dir() {
+            std::fs::remove_dir(&tmp).unwrap();
+        }
+        let restarted = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert!(
+            failed,
+            "the later persist must fail when the temp path is blocked"
+        );
+        assert_eq!(
+            restarted.platform_state["objects"]["next.png"], "Yg==",
+            "a recovered snapshot must survive a later failed persist"
+        );
+        assert!(
+            restarted.platform_state["objects"]
+                .get("later.png")
+                .is_none(),
+            "the unacknowledged later write must not appear after restart"
+        );
+    }
+
+    #[test]
+    fn an_unsigned_object_read_does_not_reload_the_database() {
+        let _guard = postgres_guard();
+        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
+        });
+        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+            return;
+        };
+        client
+            .batch_execute(
+                "create table if not exists platform_secrets (
+                    key text primary key,
+                    value text not null,
+                    updated_at timestamptz not null default now()
+                 );
+                 insert into platform_secrets (key, value) values (
+                    'enedi_host_state',
+                    '{\"objects\":{\"keep.zip\":\"YQ==\"}}'
+                 )
+                 on conflict (key) do update set value = excluded.value;",
+            )
+            .expect("snapshot table");
+        client
+            .batch_execute("alter table platform_secrets rename to platform_secrets_hidden")
+            .expect("hide snapshot table");
+        let (port, host) = start(HostConfig {
+            database_url: url.clone(),
+            ..HostConfig::default()
+        });
+        client
+            .batch_execute("alter table platform_secrets_hidden rename to platform_secrets")
+            .expect("restore snapshot table");
+        let unsigned = call(
+            port,
+            "GET /object/keep.zip HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        );
+        let loaded = host.lock().unwrap().platform_state.clone();
+        assert!(unsigned.contains("403"), "{unsigned}");
+        assert!(
+            loaded
+                .get("objects")
+                .and_then(|objects| objects.get("keep.zip"))
+                .is_none(),
+            "an unsigned object read must not reload the database: {loaded}"
+        );
+        let now = now_secs();
+        let download =
+            crate::platform::sign_object_url(b"enedi-local-signing-secret", "keep.zip", now + 600);
+        let query = download.split_once('?').unwrap().1;
+        let read = call(
+            port,
+            &format!("GET /object/keep.zip?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"),
+        );
+        assert!(
+            read.contains("200") && read.contains("\r\n\r\na"),
+            "a signed object read must still reload the recovered database: {read}"
+        );
+    }
+
+    #[test]
+    fn a_failed_file_persist_does_not_leave_database_changes() {
+        let _guard = postgres_guard();
+        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
+        });
+        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+            return;
+        };
+        let state_path = temp_state_path();
+        std::fs::write(
+            &state_path,
+            json!({"objects": {"keep.png": "YQ=="}}).to_string(),
+        )
+        .unwrap();
+        client
+            .batch_execute(
+                "create table if not exists platform_secrets (
+                    key text primary key,
+                    value text not null,
+                    updated_at timestamptz not null default now()
+                 );
+                 insert into platform_secrets (key, value) values (
+                    'enedi_host_state',
+                    '{\"objects\":{\"keep.png\":\"YQ==\"}}'
+                 )
+                 on conflict (key) do update set value = excluded.value;",
+            )
+            .expect("snapshot table");
+        let tmp = format!("{}.tmp", state_path.display());
+        std::fs::create_dir(&tmp).unwrap();
+        let (port, _) = start(HostConfig {
+            database_url: url.clone(),
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let now = now_secs();
+        let key = "submissions/seller-1/x/package.zip";
+        let upload = crate::platform::sign_object_url_for(
+            b"enedi-local-signing-secret",
+            key,
+            now + 600,
+            "PUT",
+        );
+        let query = upload.split_once('?').unwrap().1;
+        let written = call(
+            port,
+            &format!(
+                "PUT /object/{key}?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 8\r\n\r\nreplaced"
+            ),
+        );
+        let rows = client
+            .query(
+                "select value from platform_secrets where key = 'enedi_host_state'",
+                &[],
+            )
+            .expect("snapshot row");
+        let raw: String = rows[0].get("value");
+        let saved: Value = serde_json::from_str(&raw).unwrap();
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert!(
+            written.contains("503") || written.contains("500"),
+            "a failed file persist must not acknowledge the write: {written}"
+        );
+        assert_eq!(
+            saved["objects"]["keep.png"], "YQ==",
+            "a rejected write must not remain in the database: {saved}"
+        );
+        assert!(
+            saved["objects"].get(key).is_none(),
+            "a rejected object write must not reappear from the database: {saved}"
         );
     }
 }
