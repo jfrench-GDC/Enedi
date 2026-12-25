@@ -1,0 +1,27 @@
+{
+  "defaults": {"absorbs": {"mild": 2, "moderate": 4, "severe": 6}},
+  "effects": [{"apply": "consequence"}],
+  "program": {
+    "version": 1,
+    "setup": [
+      ["severity", ["lower", ["trim", "$input.severity"]]],
+      ["aspect", ["trim", "$input.aspect"]],
+      ["absorbs", ["get", "$rule.absorbs", "$severity"]],
+      ["held", ["get", ["or_else", ["field", "consequences"], {}], "$severity"]],
+      ["ready", ["if", ["in", "$absorbs", null], ["deny", "unknown consequence severity"], ["if", ["eq", "$aspect", ""], ["deny", "a consequence needs aspect text"], ["if", ["in", "$held", null, "", true], true, ["deny", "that consequence is already written"]]]]]
+    ],
+    "draws": [],
+    "resolve": [],
+    "report": {
+      "success": "$ready",
+      "natural": 0,
+      "total": "$absorbs",
+      "modifier": 0,
+      "difficulty": 0,
+      "margin": "$absorbs",
+      "dice": "$faces",
+      "level": "$severity",
+      "detail": {"severity": "$severity", "aspect": "$aspect", "absorbs": "$absorbs", "free_invoke": true}
+    }
+  }
+}

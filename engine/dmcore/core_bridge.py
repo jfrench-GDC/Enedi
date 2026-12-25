@@ -166,13 +166,16 @@ def resolve_kernel(spec, action, actor, target, state, roller):
     return result
 
 
-def resolve_check(spec, actor, inputs, roller):
+def resolve_check(spec, actor, inputs, roller, opposition=None):
     """Supply the requested physical dice. The installed core owns all readings."""
     resolve = getattr(_core(), "resolve_check", None)
     if not callable(resolve):
         raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for pinned checks")
     request = {"program": spec["program"], "rules": spec["rules"], "sheet": actor.data,
                "name": actor.name, "inputs": inputs}
+    if opposition is not None:
+        request["opposition"] = opposition.data
+        request["opposition_name"] = opposition.name
     faces = []
     for _ in range(101):
         pause = _call(resolve, json.dumps(request, allow_nan=False))

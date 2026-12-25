@@ -137,6 +137,9 @@ fn upsert_balance(
     rows.push(Balance {
         other_write: None,
         sheet: None,
+        visibility: None,
+        missing: None,
+        read: None,
         id: id.into(),
         owner: owner.into(),
         min,
@@ -1420,6 +1423,29 @@ fn lower_procedure(ruleset: &Ruleset, procedure: &Procedure) -> Result<Value, Fa
     Ok(row)
 }
 
+fn copy_balance_policy(row: &mut Value, balance: &Balance) {
+    row["type"] = json!("number");
+    if let Some(visibility) = balance.visibility {
+        row["visibility"] = json!(match visibility {
+            Visibility::Public => "public",
+            Visibility::Owner => "owner",
+            Visibility::Gm => "gm",
+        });
+    }
+    if let Some(missing) = balance.missing {
+        row["missing"] = json!(match missing {
+            MissingPolicy::Optional => "optional",
+            MissingPolicy::Required => "required",
+        });
+    }
+    if let Some(read) = balance.read {
+        row["read"] = json!(match read {
+            ReadWhen::Seed => "seed",
+            ReadWhen::Execution => "execution",
+        });
+    }
+}
+
 fn push_resource(
     resources: &mut Vec<Value>,
     seen: &mut BTreeMap<String, i64>,
@@ -1598,6 +1624,7 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
                     ));
                 }
             }
+            copy_balance_policy(row, balance);
         }
     }
     for field in &rules.fields {
@@ -1636,13 +1663,15 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
             ));
             continue;
         }
-        tracks.push(json!({
+        let mut row = json!({
             "id": ident,
             "label": ident,
             "min": track.min.min(track.initial),
             "max": track.max.max(track.initial),
             "initial": track.initial,
-        }));
+        });
+        copy_balance_policy(&mut row, track);
+        tracks.push(row);
     }
     let mut values = Vec::new();
     for field in &rules.values {

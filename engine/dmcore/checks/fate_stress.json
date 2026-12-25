@@ -1,0 +1,30 @@
+{
+  "defaults": {"track": "physical_stress", "tracks": ["physical_stress", "mental_stress"]},
+  "effects": [{"when": "absorbed", "apply": "stress"}],
+  "program": {
+    "version": 1,
+    "setup": [
+      ["amount", ["int", "$input.amount"]],
+      ["track", ["if", ["in", "$input.track", null, ""], "$rule.track", "$input.track"]],
+      ["known", ["contains", "$rule.tracks", "$track"]],
+      ["boxes", ["if", "$known", ["or_else", ["field", "$track"], ["list"]], ["deny", "that track is not a stress track"]]],
+      ["cover", ["keep_at_least", "$boxes", "$amount"]],
+      ["fits", ["gt", ["length", "$cover"], 0]],
+      ["box", ["if", ["gte", 0, "$amount"], null, ["if", "$fits", ["lowest", "$cover"], ["deny", "no open stress box covers that hit"]]]],
+      ["left", ["if", ["in", "$box", null], "$boxes", ["without_first", "$boxes", "$box"]]]
+    ],
+    "draws": [],
+    "resolve": [],
+    "report": {
+      "success": true,
+      "natural": 0,
+      "total": "$amount",
+      "modifier": 0,
+      "difficulty": 0,
+      "margin": 0,
+      "dice": "$faces",
+      "level": ["if", ["in", "$box", null], "clear", "absorbed"],
+      "detail": {"absorbed": ["gt", "$amount", 0], "box": "$box", "open_boxes": "$left", "track": "$track", "amount": "$amount"}
+    }
+  }
+}
