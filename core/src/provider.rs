@@ -890,9 +890,9 @@ fn extract_actions(text: &str) -> (Vec<Value>, Option<usize>) {
                 if let Some(close) = text[end..].find("```").map(|n| end + n) {
                     if take_actions(&text[brace..end], &mut actions) {
                         spans.push((fence_at, close + 3));
-                        i = close + 3;
-                        continue;
                     }
+                    i = close + 3;
+                    continue;
                 }
             }
         }
@@ -1106,6 +1106,14 @@ mod tests {
         let (listed, _) =
             parse_actions("The lamp holds.\n{\"actions\": \"look\"}\nThe door stays shut.");
         assert!(listed.contains("door stays shut"));
+        let (between, later) = parse_actions(
+            "The lamp holds.\n```json\n{\"note\": \"not an action list\"}\n```\nThe door stays shut.\n```json\n{\"actions\": [{\"type\": \"look\", \"actor\": \"pc\"}]}\n```\nThe fog does not part.",
+        );
+        assert_eq!(later[0]["type"], "look");
+        assert!(between.contains("lamp holds"));
+        assert!(between.contains("door stays shut"));
+        assert!(!between.contains("does not part"));
+        assert!(!between.contains("```"));
     }
 
     #[test]

@@ -56,6 +56,17 @@ class TestNarrationCleaning(unittest.TestCase):
             'The lamp holds.\n{"actions": "look"}\nThe door stays shut.'
         )
         self.assertIn("door stays shut", listed)
+        between, later = Provider.parse_actions(
+            "The lamp holds.\n```json\n{\"note\": \"not an action list\"}\n```\n"
+            "The door stays shut.\n"
+            "```json\n{\"actions\": [{\"type\": \"look\", \"actor\": \"pc\"}]}\n```\n"
+            "The fog does not part."
+        )
+        self.assertEqual(later[0]["type"], "look")
+        self.assertIn("lamp holds", between)
+        self.assertIn("door stays shut", between)
+        self.assertNotIn("does not part", between)
+        self.assertNotIn("```", between)
 
     def test_unfenced_actions_and_emphasis_do_not_survive(self):
         narration, actions = Provider.parse_actions(
