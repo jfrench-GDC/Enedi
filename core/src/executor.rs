@@ -5,6 +5,7 @@
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 type Obj = Map<String, Value>;
 
@@ -1095,11 +1096,10 @@ impl Runner {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        runner.facts = data
-            .get("facts")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        runner.facts = match data.get("facts").and_then(Value::as_array) {
+            Some(rows) => fact_ids(rows.iter().cloned()),
+            None => fact_ids(arr(&runner.doc, "facts").into_iter().cloned()),
+        };
         runner.zones = data
             .get("zones")
             .and_then(Value::as_object)
@@ -1309,7 +1309,7 @@ impl Runner {
             in_listen: false,
             revision: Value::Null,
         };
-        runner.facts = arr(&runner.doc, "facts").into_iter().cloned().collect();
+        runner.facts = fact_ids(arr(&runner.doc, "facts").into_iter().cloned());
         runner.revision = runner.doc.get("revision").cloned().unwrap_or(Value::Null);
         runner.seed_shared();
         Ok(runner)
@@ -2257,6 +2257,11 @@ impl Runner {
     }
 
     fn op_condition(&mut self, step: &Value) -> Result<&'static str, String> {
+        match step.get("target") {
+            None | Some(Value::Null) => {}
+            Some(target) if target.as_str() == Some("self") => {}
+            _ => return Err("Choose a self action".into()),
+        }
         let actor = self.target_actor(step.get("target"))?;
         let cid = step
             .get("id")
@@ -4231,7 +4236,7 @@ impl Runner {
             return Ok(json!(false));
         }
         if let Some(fact) = object.get("fact") {
-            return Ok(json!(self.facts.iter().any(|item| item == fact)));
+            return Ok(json!(fact_known(&self.facts, fact)));
         }
         Ok(node.clone())
     }
@@ -4285,7 +4290,7 @@ impl Runner {
                 && !object.contains_key("lit")
                 && !object.contains_key("ref")
             {
-                return Ok(self.facts.iter().any(|item| item == &object["fact"]));
+                return Ok(fact_known(&self.facts, &object["fact"]));
             }
             if object.contains_key("not") && !object.contains_key("lit") {
                 return Ok(!self.truth_at(&object["not"])?);
@@ -6101,6 +6106,38 @@ fn py_key(parts: &[Value]) -> String {
     }
     out.push(']');
     out
+}
+
+fn fact_token(item: &Value) -> Option<String> {
+    if let Some(id) = item.as_str().filter(|id| !id.is_empty()) {
+        return Some(id.to_string());
+    }
+    item.get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
+fn fact_ids(rows: impl IntoIterator<Item = Value>) -> Vec<Value> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        if let Some(id) = fact_token(&row) {
+            if seen.insert(id.clone()) {
+                out.push(json!(id));
+            }
+        }
+    }
+    out
+}
+
+fn fact_known(facts: &[Value], fact: &Value) -> bool {
+    let Some(wanted) = fact_token(fact) else {
+        return false;
+    };
+    facts
+        .iter()
+        .any(|item| fact_token(item).as_deref() == Some(wanted.as_str()))
 }
 
 fn arr<'a>(value: &'a Value, key: &str) -> Vec<&'a Value> {

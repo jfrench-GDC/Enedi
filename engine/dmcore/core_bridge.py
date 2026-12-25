@@ -160,7 +160,7 @@ def resolve_kernel(spec, action, actor, target, state, roller, *, hold=False, fa
     return result
 
 
-def resolve_check(spec, actor, inputs, roller, *, hold=False, faces=None, request=None):
+def resolve_check(spec, actor, inputs, roller, opposition=None, *, hold=False, faces=None, request=None):
     """Supply the requested physical dice. The installed core owns all readings."""
     resolve = getattr(_core(), "resolve_check", None)
     if not callable(resolve):
@@ -168,6 +168,9 @@ def resolve_check(spec, actor, inputs, roller, *, hold=False, faces=None, reques
     if request is None:
         request = {"program": spec["program"], "rules": spec["rules"], "sheet": actor.data,
                    "name": actor.name, "inputs": inputs}
+        if opposition is not None:
+            request["opposition"] = opposition.data
+            request["opposition_name"] = opposition.name
     else:
         request = dict(request)
     drawn = list(faces or request.get("faces") or [])

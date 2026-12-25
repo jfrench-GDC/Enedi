@@ -76,6 +76,13 @@ pub fn seed(resources: &Value, sheet: &Value) -> Result<Value, String> {
                 }
             }
         };
+        if projected.is_none()
+            && resource.get("missing").and_then(Value::as_str) == Some("required")
+        {
+            return Err(format!(
+                "{path}: the sheet has no number for {field}. Fill the sheet or keep the starting value."
+            ));
+        }
         if let Some(n) = projected {
             let low = resource.get("min").and_then(Value::as_i64).unwrap_or(0);
             let high = resource
@@ -110,5 +117,12 @@ mod tests {
         }
         rules["a"]["owner"] = json!("shared");
         assert!(seed(&rules, &data).unwrap_err().contains("personal"));
+        rules["a"]["owner"] = json!("personal");
+        rules["a"]["missing"] = json!("required");
+        assert!(seed(&rules, &json!({"fields":{}}))
+            .unwrap_err()
+            .contains("no number"));
+        rules["a"]["missing"] = json!("optional");
+        assert_eq!(seed(&rules, &json!({"fields":{}})).unwrap(), json!({}));
     }
 }

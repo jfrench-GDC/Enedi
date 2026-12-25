@@ -412,6 +412,13 @@ PROFILES = {
     "coc7": {
         **_BASE,
         "check_program": "digits",
+        "action_programs": {
+            "defence": "brp_defence",
+            "damage_bonus": "brp_damage_bonus",
+            "insanity": "brp_insanity",
+            "skill_tick": "brp_skill_tick",
+            "chase": "brp_chase",
+        },
         "id": "coc7",
         "name": "Call of Cthulhu",
         "family": "brp",
@@ -428,6 +435,13 @@ PROFILES = {
     "brp": {
         **_BASE,
         "check_program": "digits",
+        "action_programs": {
+            "defence": "brp_defence",
+            "damage_bonus": "brp_damage_bonus",
+            "insanity": "brp_insanity",
+            "skill_tick": "brp_skill_tick",
+            "chase": "brp_chase",
+        },
         "id": "brp",
         "name": "Basic Roleplaying",
         "family": "brp",
@@ -440,6 +454,7 @@ PROFILES = {
     "ember-lite": {
         **_BASE,
         "check_program": "addition",
+        "action_programs": {"attack": "ember_attack"},
         "id": "ember-lite",
         "name": "Ember-Lite",
         "family": "ember",
@@ -661,6 +676,14 @@ PROFILES = {
     "fate": {
         **_BASE,
         "check_program": "shifts",
+        "action_programs": {
+            "stress": "fate_stress",
+            "absorb": "fate_absorb",
+            "consequence": "fate_consequence",
+            "concede": "fate_concede",
+            "taken_out": "fate_taken_out",
+            "aspects": "fate_aspects",
+        },
         "id": "fate",
         "name": "Fate",
         "family": "fate",
@@ -681,6 +704,14 @@ PROFILES = {
     "contextbound": {
         **_BASE,
         "check_program": "shifts",
+        "action_programs": {
+            "stress": "fate_stress",
+            "absorb": "fate_absorb",
+            "consequence": "fate_consequence",
+            "concede": "fate_concede",
+            "taken_out": "fate_taken_out",
+            "aspects": "fate_aspects",
+        },
         "id": "contextbound",
         "name": "Contextbound",
         "family": "fate",
@@ -1304,6 +1335,26 @@ def check_snapshot(ruleset: str) -> dict | None:
     spec = {"ruleset": ruleset, "family": base["family"], "program": definition["program"],
             "receipt": definition.get("receipt", "outcome"),
             "rules": {k: settings.get(k, v) for k, v in definition["defaults"].items()}}
+    if definition.get("costs"):
+        spec["costs"] = definition["costs"]
+    if definition.get("opposed"):
+        spec["opposed"] = True
+    actions = {}
+    for name, binding in (base.get("action_programs") or {}).items():
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+            raise ValueError("Invalid action program name")
+        if not isinstance(binding, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", binding):
+            raise ValueError("Invalid action program reference")
+        action_source = Path(__file__).with_name("checks") / f"{binding}.json"
+        action = json.loads(action_source.read_text(encoding="utf-8"))
+        pinned = {
+            "program": action["program"],
+            "rules": {k: settings.get(k, v) for k, v in (action.get("defaults") or {}).items()},
+            "effects": list(action.get("effects") or []),
+        }
+        actions[name] = pinned
+    if actions:
+        spec["actions"] = actions
     return {"kind": "checks", "executor": "rust", "spec": spec, "digest": _spec_digest(spec)}
 
 

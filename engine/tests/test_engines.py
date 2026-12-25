@@ -123,7 +123,7 @@ class TestEngineDispatch(unittest.TestCase):
     def test_fate_invoke(self):
         eng = self._eng("fate", {
             "id": "pc", "name": "Ace",
-            "skills": {"Shoot": 3}, "hp": 2, "max_hp": 2,
+            "skills": {"Shoot": 3}, "hp": 2, "max_hp": 2, "fate_points": 3,
         }, [3, 3, 2, 2])  # +1 +1 0 0
         out = eng.system_check("pc", "Shoot", dc=2, invokes=1)
         self.assertTrue(out.success)

@@ -417,6 +417,9 @@ fn overview(s: &Studio, _k: &Kit) -> El {
         .unwrap_or(index.as_ref().map(|row| row.world).unwrap_or(0));
     let mut body = col().w_full().min_w(0.0).gap(14.0).key("overview-map");
     body = body.child(crate::compiler_status::notice(s, k, "overview"));
+    body = body.child(crate::procedure_ui::author::binding_report(
+        s, k, "overview",
+    ));
     let (book_chapter, book_entry, book_title) = current_book_line(s);
     body = body.child(paper::entry(
         k,

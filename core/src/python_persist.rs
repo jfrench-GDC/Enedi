@@ -243,6 +243,16 @@ impl NativeStore {
             .map_err(fail)
     }
 
+    fn load_session_host(&self, campaign_id: &str) -> PyResult<Option<String>> {
+        self.lock()?.load_session_host(campaign_id).map_err(fail)
+    }
+
+    fn save_session_host(&self, campaign_id: &str, state: &str) -> PyResult<()> {
+        self.lock_mut()?
+            .save_session_host(campaign_id, state)
+            .map_err(fail)
+    }
+
     fn upsert_scenario_version(
         &self,
         scenario_id: &str,

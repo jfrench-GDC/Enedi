@@ -852,6 +852,10 @@ fn ensure_procedure_tables(tx: &rusqlite::Transaction<'_>) -> Result<(), String>
             state TEXT NOT NULL,
             PRIMARY KEY (event_id, sink)
         );
+        CREATE TABLE IF NOT EXISTS session_host (
+            campaign_id TEXT PRIMARY KEY,
+            state TEXT NOT NULL
+        );
         "#,
     )
     .map_err(|err| err.to_string())?;

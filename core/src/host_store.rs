@@ -418,6 +418,29 @@ impl Store {
         self.with_write(|conn| write_transcript(conn, campaign_id, contents))
     }
 
+    pub fn load_session_host(&self, campaign_id: &str) -> Result<Option<String>, String> {
+        self.conn
+            .query_row(
+                "SELECT state FROM session_host WHERE campaign_id=?1",
+                [campaign_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|err| err.to_string())
+    }
+
+    pub fn save_session_host(&mut self, campaign_id: &str, state: &str) -> Result<(), String> {
+        self.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO session_host (campaign_id, state) VALUES (?1, ?2)
+                 ON CONFLICT(campaign_id) DO UPDATE SET state=excluded.state",
+                rusqlite::params![campaign_id, state],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
     pub fn list_scenario_versions(&self, scenario_id: &str) -> Result<Vec<Value>, String> {
         let mut stmt = self
             .conn
