@@ -368,7 +368,6 @@ def _tables(app, desk: Desk, genre: str, kit: dict) -> list[dict]:
 def world(app) -> dict:
     """The whole campaign, linked by id, for the GM."""
     from .systems import profile_for
-    from .procedure_play import gm_prompt
 
     c = app.engine.campaign
     desk = app.gm_desk()
@@ -529,7 +528,7 @@ def world(app) -> dict:
     return {
         "ok": True,
         "campaign_id": c.id,
-        "procedure_prompt": gm_prompt(c),
+        "procedure_prompt": _desk_prompt(app, c),
         "scenario": scenario.title,
         "scenario_id": scenario.id,
         "ruleset": c.ruleset,
@@ -934,6 +933,22 @@ def _give(app, ref: str, to: Entity) -> dict:
     })
     app.engine.record_event("item_transfer", {"from": "gm", "to": to.id, "item": ent.id})
     return {"item": ent.id, "name": ent.name, "to": to.id}
+
+
+def _desk_prompt(app, campaign):
+    """Deliver the GM prompt after the table connection is attached.
+
+    A missing session returns no prompt. Rust names the waiting label. A Python
+    pin still falls back to the host reader when Rust has no pause.
+    """
+    from .session_host import SessionHost, deliver_prompt
+
+    presence = getattr(app, "presence", None)
+    if isinstance(presence, SessionHost):
+        from .serve import TABLE_CONNECTION
+        return deliver_prompt(presence, TABLE_CONNECTION, campaign, role="gm")
+    from .procedure_play import gm_prompt
+    return gm_prompt(campaign)
 
 
 def act(app, body: dict) -> dict:

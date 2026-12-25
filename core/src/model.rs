@@ -30,6 +30,8 @@ choices!(Scope {
 });
 choices!(Access { Player, Gm, Helper });
 choices!(Visibility { Owner, Gm, Public });
+choices!(MissingPolicy { Optional, Required });
+choices!(ReadWhen { Seed, Execution });
 choices!(Window {
     Before,
     After,
@@ -99,6 +101,15 @@ pub struct Balance {
     pub sheet: Option<SheetBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other_write: Option<bool>,
+    /// Who may see this balance. Absent keeps the current seat view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<Visibility>,
+    /// What a missing sheet value does. Absent leaves the starting value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<MissingPolicy>,
+    /// Whether the sheet seeds once or is read at execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadWhen>,
 }
 record!(Die {id:String,owner:String,faces:Vec<Face>});
 record!(Face {

@@ -24,7 +24,7 @@ Signed request contract: `Authorization: Bearer <jwt>` with `sub`, `exp` and `is
 
 Studio default path: `studio/src/native_platform.rs` calls `platform_service` in process, stores package bytes beside Studio data, and uploads or downloads through the signed object URL. Set `DM_PLATFORM_SHOP` to post to an HTTP host instead.
 
-`enedi_host` serves the same shop routes, signed PUT/GET object URLs, and social-sync POST.
+`enedi_platform_host` serves the same shop routes, signed PUT/GET object URLs, and social-sync POST.
 
 ## Social sync
 
@@ -50,10 +50,11 @@ Studio default path: `studio/src/native_platform.rs` runs the same sync op. Set 
 | --- | --- |
 | `core/src/table_host.rs` | Join URL, LAN addresses, bind address, `/api/state` revision headers, `/api/stream` event. |
 | `core/src/host_http.rs` | Native HTTP host for `/join`, `/api/state`, `/api/stream`, shop routes, signed objects and social sync. |
-| `core/src/bin/enedi_host.rs` | Prints join links and serves that host. |
+| `core/src/bin/enedi_platform_host.rs` | Prints join links and serves that host. |
+| `core/src/bin/enedi_host.rs` | Native procedure-table host. `--db`, `--campaign` and `--bind` stay the session-host CLI. |
 | `engine/dmcore/table_host.py` | Python adapter. The live table asks Rust for join, LAN and stream contracts. |
 | `engine/dmcore/serve.py` | Still applies gameplay. Join URLs, LAN bind advertisement, revision headers and `/api/stream` come from the Rust host. The table fails closed if that export is missing. |
 
 ## Remaining callers
 
-The Python table still owns gameplay, lobby, reconnect and shutdown. Session orchestration and the two-client restart proof stay open. A live Neon deploy of `enedi_host` with `DATABASE_URL`, object-storage keys and the production JWKS is still an operator step. M4 is not signed off.
+The Python table still owns gameplay pages, lobby, reconnect and shutdown. The native host applies an attached procedure command and restores two clients after a restart. Studio still starts `dmcore.serve` for the desks. A live Neon deploy of `enedi_platform_host` with `DATABASE_URL`, object-storage keys and the production JWKS is still an operator step. M4 is not signed off.

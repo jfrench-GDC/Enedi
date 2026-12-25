@@ -785,6 +785,15 @@ pub fn resolve(
     Ok(out)
 }
 
+/// True when this family call is in the catalogue. Offer checks use this so a
+/// live seat can refuse an unknown call before the host draws.
+pub fn known(family: &str, call: &str) -> bool {
+    match resolve(family, call, &[], &Map::new()) {
+        Ok(_) => true,
+        Err(reason) => reason != format!("missing reference {family}.{call}"),
+    }
+}
+
 /// Classic pool, then optional Willpower. `extra` is applied after the roll,
 /// the same way the instrument runner calls `apply_willpower`.
 #[allow(clippy::too_many_arguments)]

@@ -3,7 +3,7 @@
 //!
 //! Compatible request shapes stay the ones `platform/functions/shop` and
 //! `platform/functions/socialsync` already accept. Studio calls this module
-//! in process, and `enedi_host` serves the same routes over HTTP. Production
+//! in process, and `enedi_platform_host` serves the same routes over HTTP. Production
 //! Neon Auth JWTs are verified against the JWKS. Live social fetch, object
 //! storage and Postgres run on this host when those providers are configured.
 //! Test providers stand in for those edges. Duplicate callbacks return the
@@ -1897,6 +1897,119 @@ mod tests {
         assert_eq!(
             verify_object_url_for(secret, &upload, NOW, "PUT").unwrap(),
             "pkg.zip"
+        );
+    }
+
+    #[test]
+    fn a_duplicate_callback_returns_the_stored_result() {
+        let first = call(json!({
+            "op": "sync",
+            "method": "POST",
+            "now": NOW,
+            "providers": providers(),
+            "headers": {
+                "x-neon-trigger-invocation-id": "pay-1",
+                "x-enedi-schedule-secret": "schedule-secret"
+            },
+            "body": {}
+        }));
+        assert_eq!(first["ok"], true, "{first}");
+        let again = call(json!({
+            "op": "sync",
+            "method": "POST",
+            "now": NOW,
+            "providers": providers(),
+            "state": first["state"],
+            "headers": {
+                "x-neon-trigger-invocation-id": "pay-1",
+                "x-enedi-schedule-secret": "schedule-secret"
+            },
+            "body": {}
+        }));
+        assert_eq!(again["ok"], true, "{again}");
+        assert_eq!(again["result"], first["result"]);
+        assert_eq!(
+            again["state"]["posts"].as_object().unwrap().len(),
+            first["state"]["posts"].as_object().unwrap().len()
+        );
+    }
+
+    #[test]
+    fn a_rejected_request_writes_nothing() {
+        let refused = call(json!({
+            "op": "shop",
+            "route": "/submit/start",
+            "method": "POST",
+            "now": NOW,
+            "headers": headers("seller-1"),
+            "providers": providers(),
+            "body": {"kind": "scenario", "item_id": "fog-chapel", "title": "", "package": {"bytes": 12, "sha256": "ab"}}
+        }));
+        assert_eq!(refused["ok"], false);
+        assert_eq!(refused["state"]["submissions"], json!({}));
+        let unsigned = call(json!({
+            "op": "sync",
+            "method": "POST",
+            "now": NOW,
+            "providers": providers(),
+            "body": {}
+        }));
+        assert_eq!(unsigned["ok"], false);
+        assert_eq!(unsigned["state"]["posts"], json!({}));
+    }
+
+    #[test]
+    fn restoration_keeps_listings_entitlements_and_posts() {
+        let (bytes, hash) = scenario_zip();
+        let started = call(json!({
+            "op": "shop", "route": "/submit/start", "method": "POST", "now": NOW,
+            "headers": headers("seller-1"), "providers": providers(),
+            "body": {"kind": "scenario", "item_id": "fog-chapel", "title": "Fog chapel",
+                     "package": {"bytes": bytes.len(), "sha256": hash}, "declarations": declared()}
+        }));
+        let id = started["result"]["id"].as_str().unwrap().to_string();
+        let uploaded = call(json!({
+            "op": "shop", "route": "/upload", "method": "PUT", "state": started["state"],
+            "providers": providers(),
+            "body": {"key": format!("submissions/seller-1/{id}/package.zip"), "bytes_b64": b64_encode(&bytes)}
+        }));
+        let finished = call(json!({
+            "op": "shop", "route": "/submit/finish", "method": "POST", "now": NOW,
+            "headers": headers("seller-1"), "providers": providers(), "state": uploaded["state"],
+            "body": {"id": id}
+        }));
+        let published = call(json!({
+            "op": "shop", "route": "/admin/review", "method": "POST", "now": NOW,
+            "headers": headers("admin-1"), "providers": providers(), "state": finished["state"],
+            "body": {"id": id, "action": "approve"}
+        }));
+        let installed = call(json!({
+            "op": "shop", "route": "/install", "method": "POST", "now": NOW,
+            "headers": headers("buyer-1"), "providers": providers(), "state": published["state"],
+            "body": {"id": id, "listing_key": "fog-chapel"}
+        }));
+        assert_eq!(installed["ok"], true, "{installed}");
+        let synced = call(json!({
+            "op": "sync", "method": "POST", "now": NOW, "providers": providers(),
+            "headers": {
+                "x-neon-trigger-invocation-id": "tick-restore",
+                "x-enedi-schedule-secret": "schedule-secret"
+            },
+            "state": installed["state"],
+            "body": {}
+        }));
+        let restored = call(json!({"op": "restore", "state": synced["state"]}));
+        assert_eq!(restored["result"]["listings"], 1);
+        assert_eq!(restored["result"]["entitlements"], 1);
+        assert_eq!(restored["result"]["posts"], 1);
+        let inventory = call(json!({"op": "inventory", "state": restored["state"]}));
+        assert_eq!(
+            inventory["result"]["shop"][0],
+            "platform/functions/shop/index.mjs"
+        );
+        assert_eq!(
+            inventory["result"]["socialsync"][0],
+            "platform/functions/socialsync/index.mjs"
         );
     }
 }

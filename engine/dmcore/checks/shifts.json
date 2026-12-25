@@ -1,5 +1,12 @@
 {
   "defaults": {},
+  "costs": [{
+    "field": "fate_points",
+    "amount": 1,
+    "if_invokes": true,
+    "if_purpose": ["invoke", "invoke-plus2", "plus2", "reroll", "invoke-reroll"],
+    "if_purpose_prefix": ["reroll"]
+  }],
   "program": {
     "version": 1,
     "specialties": ["skills", "abilities"],
