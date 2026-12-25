@@ -979,3 +979,110 @@ class Wave2SeatedRoute(unittest.TestCase):
                 coc,
             )
         self.assertEqual(coc.campaign.state_signature(), before)
+
+    def test_unpinned_invalid_defence_mode_leaves_rolls_unchanged(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "skills": {"Fighting": 65}},
+            {"id": "bo", "name": "Bo", "hp": 10, "skills": {"Fighting": 40}},
+        ]
+        engine = self._open(
+            "coc-legacy-mode", "coc7", party, runtime={"kind": "legacy"},
+        )
+        engine.roller = FakeRoller([2, 0, 4, 0])
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as refused:
+            execute_action(
+                {"type": "defence", "actor": "ada", "target": "bo",
+                 "ability": "Fighting", "mode": "shrug"},
+                engine,
+            )
+        self.assertIn("dodge", str(refused.exception).lower())
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine.roller.history, [])
+        dodged = execute_action(
+            {"type": "defence", "actor": "ada", "target": "bo",
+             "ability": "Fighting", "mode": "dodge"},
+            engine,
+        )
+        self.assertEqual(dodged["result"]["defence"], "attacker")
+        bare = Scenario.from_dict({
+            "id": "coc-legacy-mode-bare", "title": "Hall", "ruleset": "coc7",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": party,
+        }).build_campaign(
+            "coc-legacy-mode-bare", seed=7, pinned_runtime={"kind": "legacy"},
+        )
+        lone = Engine(bare, roller=FakeRoller([2, 0, 4, 0]))
+        before = lone.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            execute_action(
+                {"type": "defence", "actor": "ada", "target": "bo",
+                 "ability": "Fighting", "mode": "shrug"},
+                lone,
+            )
+        self.assertEqual(lone.campaign.state_signature(), before)
+        self.assertEqual(lone.roller.history, [])
+        self.assertEqual(list(lone.campaign.roll_log), [])
+        brp = self._open(
+            "brp-legacy-mode", "brp", party, runtime={"kind": "legacy"},
+        )
+        brp.roller = FakeRoller([2, 0, 4, 0])
+        before = brp.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            execute_action(
+                {"type": "defence", "actor": "ada", "target": "bo",
+                 "ability": "Fighting", "mode": "shrug"},
+                brp,
+            )
+        self.assertEqual(brp.campaign.state_signature(), before)
+        self.assertEqual(brp.roller.history, [])
+
+    def test_unpinned_stress_and_absorb_honour_the_named_track(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "fate_points": 1,
+             "skills": {"Fight": 2}, "aspects": ["Quick"],
+             "physical_stress": [1, 2], "mental_stress": [1, 2]},
+        ]
+        engine = self._open(
+            "fate-legacy-track", "fate", party, runtime={"kind": "legacy"},
+        )
+        stressed = execute_action(
+            {"type": "stress", "actor": "ada", "amount": 1, "track": "mental_stress"},
+            engine,
+        )
+        self.assertEqual(stressed["result"]["box"], 1)
+        self.assertEqual(stressed["result"]["track"], "mental_stress")
+        self.assertEqual(engine._resolve("ada").data["mental_stress"], [2])
+        self.assertEqual(engine._resolve("ada").data["physical_stress"], [1, 2])
+        absorbed = execute_action(
+            {"type": "absorb", "actor": "ada", "shifts": 1, "track": "mental_stress"},
+            engine,
+        )
+        self.assertEqual(absorbed["result"]["stress_box"], 2)
+        self.assertEqual(absorbed["result"]["track"], "mental_stress")
+        self.assertEqual(engine._resolve("ada").data["mental_stress"], [])
+        self.assertEqual(engine._resolve("ada").data["physical_stress"], [1, 2])
+        physical = execute_action(
+            {"type": "stress", "actor": "ada", "amount": 2},
+            engine,
+        )
+        self.assertEqual(physical["result"]["box"], 2)
+        self.assertEqual(engine._resolve("ada").data["physical_stress"], [1])
+        self.assertEqual(engine._resolve("ada").data["mental_stress"], [])
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as refused:
+            execute_action(
+                {"type": "stress", "actor": "ada", "amount": 1, "track": "loot"},
+                engine,
+            )
+        self.assertIn("stress track", str(refused.exception))
+        with self.assertRaises(EngineError):
+            execute_action(
+                {"type": "absorb", "actor": "ada", "shifts": 1, "track": "fate_points"},
+                engine,
+            )
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine._resolve("ada").data["physical_stress"], [1])
+        self.assertEqual(engine._resolve("ada").data["mental_stress"], [])
+        self.assertEqual(engine._resolve("ada").data["fate_points"], 1)

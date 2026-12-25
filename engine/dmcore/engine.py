@@ -160,6 +160,14 @@ def _whole_number(value, label: str) -> int:
         raise EngineError(f"{label} must be a whole number") from exc
 
 
+def _legacy_stress_track(spec: dict) -> str:
+    """The named stress track on an unpinned Fate leftover. Default stays physical."""
+    track = str(spec.get("track") or "physical_stress").strip() or "physical_stress"
+    if track not in ("physical_stress", "mental_stress"):
+        raise EngineError("that track is not a stress track")
+    return track
+
+
 class EngineError(Exception):
     """Base class for a rejected / illegal action.
 
@@ -1293,11 +1301,14 @@ class Engine:
             self._save()
             return payload
         from .core_bridge import require_python_gameplay
-        from .coc import defence as catalog_defence
+        from .coc import DEFENCE_MODES, defence as catalog_defence
         from .engines import family_for
         require_python_gameplay("defence")
         if family_for(self.campaign.ruleset) != "brp" and self.campaign.ruleset != "coc7":
             raise EngineError("this save does not compare a dodge or fight-back")
+        mode = str(mode or "dodge").strip().lower()
+        if mode not in DEFENCE_MODES:
+            raise EngineError("Choose dodge or fight back")
         actor_ent = self._resolve(actor)
         other = self._resolve(target)
         if actor_ent.id == other.id:
@@ -1451,22 +1462,24 @@ class Engine:
         elif kind == "chase":
             raise EngineError("the chase is not wired on this save")
         elif kind == "stress":
+            track = _legacy_stress_track(spec)
             info = fate.absorb_stress(
-                _whole_number(spec.get("amount"), "amount"), ent.data.get("physical_stress"),
+                _whole_number(spec.get("amount"), "amount"), ent.data.get(track),
             )
             if not info.get("ok"):
                 raise EngineError("no open stress box covers that hit")
-            ent.data["physical_stress"] = list(info.get("open_boxes") or [])
-            payload = info
+            ent.data[track] = list(info.get("open_boxes") or [])
+            payload = {**info, "track": track}
         elif kind == "absorb":
+            track = _legacy_stress_track(spec)
             info = fate.absorb_hit(
-                _whole_number(spec.get("shifts"), "shifts"), ent.data.get("physical_stress"),
+                _whole_number(spec.get("shifts"), "shifts"), ent.data.get(track),
                 use_stress=spec.get("use_stress", True) is not False,
             )
-            ent.data["physical_stress"] = list(info.get("open_boxes") or [])
+            ent.data[track] = list(info.get("open_boxes") or [])
             if info.get("taken_out"):
                 ent.data["taken_out"] = True
-            payload = info
+            payload = {**info, "track": track}
         elif kind == "consequence":
             try:
                 info = fate.consequence(str(spec.get("severity") or ""))
