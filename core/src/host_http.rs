@@ -39,6 +39,31 @@ pub struct HostConfig {
     pub schedule_secret: String,
 }
 
+/// Default file for platform state when `DM_PLATFORM_STATE` is unset.
+/// Windows often omits `HOME` and sets `USERPROFILE`. A missing home is an
+/// error: the working directory is not a store.
+pub fn default_platform_state_path(
+    explicit: Option<&str>,
+    home: Option<&str>,
+    user_profile: Option<&str>,
+) -> Result<String, String> {
+    if let Some(path) = explicit.map(str::trim).filter(|path| !path.is_empty()) {
+        return Ok(path.to_string());
+    }
+    let root = home
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .or_else(|| user_profile.map(str::trim).filter(|path| !path.is_empty()))
+        .ok_or_else(|| {
+            "DM_PLATFORM_STATE is unset and no home directory is available".to_string()
+        })?;
+    Ok(std::path::Path::new(root)
+        .join(".enedi")
+        .join("platform-host.json")
+        .to_string_lossy()
+        .into_owned())
+}
+
 impl Default for HostConfig {
     fn default() -> Self {
         Self {
@@ -3623,6 +3648,40 @@ mod tests {
         assert_eq!(
             restarted.platform_state["objects"]["later.png"], "Yg==",
             "restart must keep a write acknowledged after recovery stamped .bak into the future"
+        );
+    }
+
+    #[test]
+    fn platform_state_defaults_to_userprofile_when_home_is_unset() {
+        let path = default_platform_state_path(None, None, Some(r"C:\Users\ada")).unwrap();
+        let expected = std::path::Path::new(r"C:\Users\ada")
+            .join(".enedi")
+            .join("platform-host.json");
+        assert_eq!(path, expected.to_string_lossy());
+        assert!(!path.starts_with('.'), "{path}");
+    }
+
+    #[test]
+    fn platform_state_prefers_home_over_userprofile() {
+        let path =
+            default_platform_state_path(None, Some("/home/ada"), Some(r"C:\Users\ada")).unwrap();
+        let expected = std::path::Path::new("/home/ada")
+            .join(".enedi")
+            .join("platform-host.json");
+        assert_eq!(path, expected.to_string_lossy());
+    }
+
+    #[test]
+    fn platform_state_refuses_a_working_directory_fallback() {
+        assert!(default_platform_state_path(None, None, None).is_err());
+        assert!(default_platform_state_path(Some(""), Some("  "), Some("")).is_err());
+    }
+
+    #[test]
+    fn platform_state_keeps_an_explicit_path() {
+        assert_eq!(
+            default_platform_state_path(Some("/tmp/custom.json"), None, None).unwrap(),
+            "/tmp/custom.json"
         );
     }
 }

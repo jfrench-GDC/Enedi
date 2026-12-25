@@ -347,7 +347,16 @@ fn sync_caller(state: &PlatformState, request: &Request, now: i64) -> Result<Str
         )
     }
     .map_err(|message| HttpError::new(401, message))?;
-    let admin = account_of(state, &claims.sub)
+    let account = account_of(state, &claims.sub);
+    if account
+        .as_ref()
+        .and_then(|account| account.get("banned").and_then(Value::as_bool))
+        == Some(true)
+    {
+        return Err(HttpError::new(403, "This account is banned."));
+    }
+    let admin = account
+        .as_ref()
         .and_then(|account| account.get("admin").and_then(Value::as_bool))
         == Some(true);
     if admin {
@@ -1956,6 +1965,37 @@ mod tests {
         }));
         assert_eq!(unsigned["ok"], false);
         assert_eq!(unsigned["state"]["posts"], json!({}));
+    }
+
+    #[test]
+    fn a_banned_admin_cannot_sync() {
+        let mut providers = providers();
+        providers["accounts"]["banned-admin-1"] = json!({
+            "name": "Banned admin",
+            "email_verified": true,
+            "banned": true,
+            "admin": true
+        });
+        let refused = call(json!({
+            "op": "sync",
+            "method": "POST",
+            "now": NOW,
+            "headers": headers("banned-admin-1"),
+            "providers": providers.clone(),
+            "body": {}
+        }));
+        assert_eq!(refused["ok"], false, "{refused}");
+        assert_eq!(refused["status"], 403, "{refused}");
+        assert_eq!(refused["state"]["posts"], json!({}));
+        let allowed = call(json!({
+            "op": "sync",
+            "method": "POST",
+            "now": NOW,
+            "headers": headers("admin-1"),
+            "providers": providers,
+            "body": {}
+        }));
+        assert_eq!(allowed["ok"], true, "{allowed}");
     }
 
     #[test]

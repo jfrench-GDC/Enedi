@@ -4,8 +4,8 @@ use std::env;
 use std::sync::{Arc, Mutex};
 
 use enedi_core::host_http::{
-    listen, resolve_guest_token, resolve_signing_secret, resolve_table_token, serve, Host,
-    HostConfig,
+    default_platform_state_path, listen, resolve_guest_token, resolve_signing_secret,
+    resolve_table_token, serve, Host, HostConfig,
 };
 use enedi_core::table_host::{bind_host, join_links, lan_ips};
 
@@ -86,10 +86,17 @@ fn main() {
         database_url: env::var("DATABASE_URL").unwrap_or_default(),
         table_upstream: env::var("DM_TABLE_UPSTREAM").unwrap_or_default(),
         schedule_secret: env::var("DM_PLATFORM_SCHEDULE_SECRET").unwrap_or_default(),
-        state_path: env::var("DM_PLATFORM_STATE").unwrap_or_else(|_| {
-            let home = env::var("HOME").unwrap_or_else(|_| ".".into());
-            format!("{home}/.enedi/platform-host.json")
-        }),
+        state_path: match default_platform_state_path(
+            env::var("DM_PLATFORM_STATE").ok().as_deref(),
+            env::var("HOME").ok().as_deref(),
+            env::var("USERPROFILE").ok().as_deref(),
+        ) {
+            Ok(path) => path,
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+        },
         ..HostConfig::default()
     })));
     if let Err(err) = serve(listener, host) {
