@@ -540,7 +540,12 @@ fn upsert_report(client: &mut Client, id: &str, row: &Value) -> Result<(), Strin
                case when $6 in ('resolved', 'dismissed') then coalesce(nullif($9, '')::timestamptz, now()) else null end)
              on conflict (id) do update set
                status = excluded.status, resolution = excluded.resolution, details = excluded.details,
-               resolved_by = excluded.resolved_by, resolved_at = excluded.resolved_at",
+               resolved_by = excluded.resolved_by,
+               resolved_at = case
+                 when excluded.status not in ('resolved', 'dismissed') then null
+                 when shop_reports.resolved_at is not null then shop_reports.resolved_at
+                 else excluded.resolved_at
+               end",
             &[
                 &id,
                 &submission,
@@ -1161,6 +1166,64 @@ mod tests {
         assert_eq!(
             report_status, "open",
             "a failed removal must not leave an unseen report resolved"
+        );
+    }
+
+    #[test]
+    fn a_later_save_keeps_the_first_resolution_time() {
+        let _guard = db_guard();
+        let Some(mut client) = local_client() else {
+            return;
+        };
+        ensure_shop_tables(&mut client);
+        client
+            .batch_execute(
+                "delete from shop_reports where id = 'ffffffff-0000-1111-2222-333333333333';
+                 delete from shop_submissions where id = 'cccccccc-dddd-eeee-ffff-000000000004';
+                 insert into shop_submissions (id, owner_id, kind, item_id, title, status)
+                 values ('cccccccc-dddd-eeee-ffff-000000000004', 'seller-1', 'scenario', 'fog-chapel', 'Fog chapel', 'removed');
+                 insert into shop_reports (id, submission_id, reporter_id, reason, details, status, resolution)
+                 values ('ffffffff-0000-1111-2222-333333333333', 'cccccccc-dddd-eeee-ffff-000000000004', 'player-1', 'other', 'spam', 'open', '');",
+            )
+            .expect("open report");
+        let mut removal = load_state(&mut client).expect("load before removal");
+        removal["reports"]["ffffffff-0000-1111-2222-333333333333"]["status"] = json!("resolved");
+        removal["reports"]["ffffffff-0000-1111-2222-333333333333"]["resolution"] =
+            json!("Taken down.");
+        removal["reports"]["ffffffff-0000-1111-2222-333333333333"]["resolved_by"] =
+            json!("admin-1");
+        removal["reports"]["ffffffff-0000-1111-2222-333333333333"]
+            .as_object_mut()
+            .unwrap()
+            .remove("resolved_at");
+        save_state(&mut client, &removal).expect("first resolution save");
+        let first = client
+            .query(
+                "select resolved_at::text as resolved_at from shop_reports where id = 'ffffffff-0000-1111-2222-333333333333'",
+                &[],
+            )
+            .expect("first resolution time");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        save_state(&mut client, &removal).expect("later save without resolved_at");
+        let later = client
+            .query(
+                "select resolved_at::text as resolved_at from shop_reports where id = 'ffffffff-0000-1111-2222-333333333333'",
+                &[],
+            )
+            .expect("later resolution time");
+        let _ = client.batch_execute(
+            "delete from shop_reports where id = 'ffffffff-0000-1111-2222-333333333333';
+             delete from shop_submissions where id = 'cccccccc-dddd-eeee-ffff-000000000004';",
+        );
+        let first_at: String = first[0].get("resolved_at");
+        let later_at: String = later[0].get("resolved_at");
+        assert!(
+            !first_at.is_empty(),
+            "the first resolution save must store resolved_at"
+        );
+        assert_eq!(
+            later_at, first_at,
+            "a later save must keep the first resolution time"
         );
     }
 
