@@ -913,10 +913,6 @@ def cancel(engine, decision, command_id=None, *, record=True):
 
     command_id = _command_id(command_id)
     spec = {"type": "procedure_cancel", "decision": decision}
-    pending = engine.campaign.procedure_state.get("pending") if isinstance(
-        engine.campaign.procedure_state, dict) else None
-    if isinstance(pending, dict) and pending.get("actor"):
-        spec["actor"] = pending["actor"]
     if command_id:
         spec["command_id"] = command_id
     if record:
@@ -939,7 +935,10 @@ def cancel(engine, decision, command_id=None, *, record=True):
         with atomic_play(engine):
             result = _resume(engine, pending, {"option": "cancel"}, command_id=command_id)
             if record:
-                _remember_host_settled(engine, command_id, spec, result)
+                stored = dict(spec)
+                if pending.get("actor"):
+                    stored["actor"] = pending["actor"]
+                _remember_host_settled(engine, command_id, stored, result)
                 from .session import _command_identity, _commit_play_step
 
                 logged = {"type": "procedure_cancel", "actor": pending.get("actor")}
@@ -973,10 +972,6 @@ def answer(engine, decision, value, command_id=None, *, record=True):
 
     command_id = _command_id(command_id)
     spec = {"type": "procedure_answer", "decision": decision, "value": value}
-    pending = engine.campaign.procedure_state.get("pending") if isinstance(
-        engine.campaign.procedure_state, dict) else None
-    if isinstance(pending, dict) and pending.get("actor"):
-        spec["actor"] = pending["actor"]
     if command_id:
         spec["command_id"] = command_id
     if record:
@@ -1009,7 +1004,10 @@ def answer(engine, decision, value, command_id=None, *, record=True):
             else:
                 result = _resume(engine, pending, {"value": value}, command_id=command_id)
             if record:
-                _remember_host_settled(engine, command_id, spec, result)
+                stored = dict(spec)
+                if pending.get("actor"):
+                    stored["actor"] = pending["actor"]
+                _remember_host_settled(engine, command_id, stored, result)
                 from .session import _command_identity, _commit_play_step
 
                 logged = {"type": "procedure_answer", "value": value, "actor": pending.get("actor")}
