@@ -1099,6 +1099,73 @@ class RustWave3(unittest.TestCase):
         self.assertEqual(_current(engine, "ada", "effort"), 5)
         self.assertEqual(_current(engine, "bo", "effort_die"), 6)
 
+    def test_python_target_sheet_error_is_a_stored_refusal(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "stats": {"DEX": 4},
+             "fields": {"effort_die": 8}},
+            {"id": "bo", "name": "Bo", "hp": 10, "stats": {"DEX": 1},
+             "fields": {"effort_die": 6}},
+        ]
+        engine = self._open(
+            "icrpg-python-bad-sheet", "icrpg-wave3", icrpg_wave3_document(), party,
+        )
+        engine.campaign.entities["ada"].data["fields"] = {"effort_die": 8}
+        engine.campaign.entities["bo"].data["fields"] = {"effort_die": 6}
+        engine.campaign.procedure_state = {"done_procs": ["older"]}
+        engine.roller = FakeRoller(faces=[5])
+        _play(engine, "ada", "effort_d8", "python-icrpg-effort-ready")
+        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
+        self.assertEqual(_current(engine, "ada", "effort"), 5)
+        engine.campaign.entities["bo"].data["fields"] = {"effort_die": "not a number"}
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            _play(engine, "ada", "wear", "python-bad-target-sheet", target="bo")
+        self.assertEqual(engine.campaign.state_signature(), before)
+        stored = self.store.seated_command(engine.campaign.id, "python-bad-target-sheet")
+        self.assertIsNotNone(stored)
+        self.assertFalse(stored["result"]["ok"])
+        engine.campaign.entities["bo"].data["fields"] = {"effort_die": 6}
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(_current(engine, "ada", "effort"), 5)
+        with self.assertRaises(EngineError):
+            _play(engine, "ada", "wear", "python-bad-target-sheet", target="bo")
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(_current(engine, "ada", "effort"), 5)
+
+    def test_python_helper_call_writes_the_other_seat(self):
+        row = procedures.construct("share", "Share", [
+            {"op": "call", "procedure": "give", "inputs": {}},
+        ])
+        helper = procedures.construct("give", "Give", [
+            {"op": "adjust", "resource": "grain", "target": "other", "amount": {"lit": 2}},
+        ])
+        row["player_action"] = True
+        helper["player_action"] = False
+        doc = procedures.document([row, helper], revision="python-helper", resources=[
+            {"id": "grain", "label": "Grain", "min": 0, "max": 5, "initial": 1,
+             "owner": "personal", "other_write": True},
+        ])
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10},
+            {"id": "bo", "name": "Bo", "hp": 10},
+        ]
+        engine = self._open("python-helper-share", "python-helper", doc, party)
+        engine.campaign.procedure_state = {"done_procs": ["older"]}
+        offer = _offer(engine, "ada", "share")
+        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
+        self.assertFalse(offer["blocked"])
+        self.assertEqual(offer["target"], "other")
+        self.assertEqual([seat["id"] for seat in offer["targets"]], ["bo"])
+        _play(engine, "ada", "share", "python-helper-share", target="bo")
+        self.assertEqual(_current(engine, "bo", "grain"), 3)
+        self.assertEqual(_current(engine, "ada", "grain"), 1)
+        engine.campaign.entities["bo"].data["hidden"] = True
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            _play(engine, "ada", "share", "python-helper-hidden", target="bo")
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(_current(engine, "bo", "grain"), 3)
+
 
 @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class CatalogCampaignWave3(unittest.TestCase):

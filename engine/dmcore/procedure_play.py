@@ -110,11 +110,11 @@ def _sheet_number(entity, kind, name):
     if value is None or value == "":
         return None
     if isinstance(value, bool) or not isinstance(value, (int, str)):
-        raise procedures.ProcedureError("Sheet value is not a whole number")
+        raise core_bridge.SheetBindingError("Sheet value is not a whole number")
     try:
         return int(str(value).strip())
     except (TypeError, ValueError) as exc:
-        raise procedures.ProcedureError("Sheet value is not a whole number") from exc
+        raise core_bridge.SheetBindingError("Sheet value is not a whole number") from exc
 
 
 def _other_seats(engine, actor):
@@ -441,8 +441,42 @@ def action_opposes(doc, proc_id) -> bool:
     return False
 
 
+def _walk_names_another(doc, node, seen) -> bool:
+    """True when a step, or a helper it calls, aims at another seat."""
+    if isinstance(node, dict):
+        if "lit" in node:
+            return False
+        op = node.get("op")
+        if op == "strike":
+            return True
+        if op == "adjust" and node.get("target") == "other":
+            return True
+        ref = node.get("ref")
+        if isinstance(ref, str) and ref.startswith("aim.resource."):
+            return True
+        if op == "call":
+            helper_id = node.get("procedure")
+            if isinstance(helper_id, str) and helper_id not in seen:
+                seen.add(helper_id)
+                for row in doc.get("procedures") or []:
+                    if isinstance(row, dict) and row.get("id") == helper_id:
+                        if _walk_names_another(doc, row.get("steps"), seen):
+                            return True
+                        break
+        return any(_walk_names_another(doc, value, seen) for value in node.values())
+    if isinstance(node, list):
+        return any(_walk_names_another(doc, item, seen) for item in node)
+    return False
+
+
 def _names_another(doc, proc_id) -> bool:
-    return action_strikes(doc, proc_id) or action_opposes(doc, proc_id)
+    """True when this procedure, or a helper it calls, aims at another seat."""
+    if not isinstance(doc, dict) or not isinstance(proc_id, str):
+        return False
+    for row in doc.get("procedures") or []:
+        if isinstance(row, dict) and row.get("id") == proc_id:
+            return _walk_names_another(doc, row.get("steps"), {proc_id})
+    return False
 
 
 def _seat_projection(engine, runner, pc, pending, cancel, executor=None) -> dict:
@@ -817,7 +851,12 @@ def perform(engine, actor, name, command_id=None, target=None):
         if not any(seat["id"] == target for seat in _other_seats(engine, actor)):
             raise EngineError("No available target")
         runner.aim = str(target)
-        runner.ensure_actor(str(target))
+        try:
+            runner.ensure_actor(str(target))
+        except ProcedureError as exc:
+            raise EngineError(str(exc)) from exc
+        except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+            raise EngineError("Check the action bindings in Studio") from exc
     try:
         result = runner.start(name, _inputs(runner, row, actor), actor=actor)
     except ProcedureError as exc:
