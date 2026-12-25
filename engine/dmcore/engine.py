@@ -553,7 +553,10 @@ class Engine:
         from .state import new_id
 
         state = dict(self.campaign.procedure_state or {})
+        previous = state.get("pending") if isinstance(state.get("pending"), dict) else {}
         parked = dict(pending)
+        if "spec" not in parked and isinstance(previous.get("spec"), dict):
+            parked["spec"] = previous["spec"]
         parked.setdefault("decision", new_id("decision"))
         parked.setdefault("draws", [])
         state["pending"] = parked
@@ -1404,7 +1407,11 @@ class Engine:
         spec = {"program": action["program"], "rules": action.get("rules") or {}}
         resume = self._resume_check if isinstance(self._resume_check, dict) else None
         try:
-            if resume is not None and resume.get("request") is not None:
+            if (
+                resume is not None
+                and resume.get("request") is not None
+                and resume.get("action") == name
+            ):
                 self._resume_check = None
                 return core_bridge.resolve_check(
                     spec, actor, inputs, self.roller,
@@ -1751,7 +1758,11 @@ class Engine:
             from . import wave4_catalog
             resume = self._resume_check if isinstance(self._resume_check, dict) else None
             try:
-                if resume is not None and resume.get("request") is not None:
+                if (
+                    resume is not None
+                    and resume.get("request") is not None
+                    and not resume.get("action")
+                ):
                     self._resume_check = None
                     inputs = dict(resume.get("inputs") or {})
                     report = core_bridge.resolve_check(
@@ -8572,7 +8583,11 @@ class Engine:
                     "standalone": False, "opacity": state.get("opacity"), "dc": None, "spend": 0,
                 }
                 resume = self._resume_check if isinstance(self._resume_check, dict) else None
-                if resume is not None and resume.get("request") is not None:
+                if (
+                    resume is not None
+                    and resume.get("request") is not None
+                    and not resume.get("action")
+                ):
                     self._resume_check = None
                     report = core_bridge.resolve_check(
                         self._check_spec, ent, inputs, self.roller,
