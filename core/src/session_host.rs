@@ -580,7 +580,7 @@ fn apply_attached(
         .insert(campaign_id.to_string(), saved.clone());
     refresh_turn_order(&mut next, &saved);
     let role = role_for(&next, connection_id, &Value::Null);
-    let seat = match seat_for(&next, connection_id, &Value::Null) {
+    let seat = match seat_for(&next, connection_id, &Value::Null, &saved, &role) {
         Ok(seat) => seat,
         Err(body) => return body,
     };
@@ -622,11 +622,11 @@ fn apply_attached(
 fn prompt(state: &HostState, connection_id: &Value, seat: &Value, role: &Value) -> Value {
     match session_campaign(state, connection_id) {
         Ok((connection_id, campaign_id, campaign)) => {
-            let seat = match seat_for(state, &connection_id, seat) {
+            let role = role_for(state, &connection_id, role);
+            let seat = match seat_for(state, &connection_id, seat, campaign, &role) {
                 Ok(seat) => seat,
                 Err(body) => return body,
             };
-            let role = role_for(state, &connection_id, role);
             let prompt = prompt_for(campaign, &seat, &role);
             let mut body = ok(
                 "PROMPT",
@@ -649,11 +649,11 @@ fn prompt(state: &HostState, connection_id: &Value, seat: &Value, role: &Value) 
 fn project_view(state: &HostState, connection_id: &Value, seat: &Value, role: &Value) -> Value {
     match session_campaign(state, connection_id) {
         Ok((connection_id, campaign_id, campaign)) => {
-            let seat = match seat_for(state, &connection_id, seat) {
+            let role = role_for(state, &connection_id, role);
+            let seat = match seat_for(state, &connection_id, seat, campaign, &role) {
                 Ok(seat) => seat,
                 Err(body) => return body,
             };
-            let role = role_for(state, &connection_id, role);
             let view = project_campaign(campaign, &seat, &role);
             ok(
                 "PROJECTED",
@@ -725,11 +725,15 @@ fn join(
         .roles
         .get(connection)
         .map(String::as_str)
-        .unwrap_or("player");
-    let view = next
-        .campaigns
-        .get(campaign)
-        .map(|campaign| project_campaign(campaign, connection, role));
+        .unwrap_or("player")
+        .to_string();
+    let view = next.campaigns.get(campaign).map(|saved| {
+        match seat_for(&next, connection, &Value::Null, saved, &role) {
+            Ok(seat) => project_campaign(saved, &seat, &role),
+            // A lobby guest has joined, but holds no party seat yet.
+            Err(_) => project_campaign(saved, "", &role),
+        }
+    });
     let mut body = ok(
         "JOINED",
         "joined the table".into(),
@@ -904,9 +908,24 @@ fn reconnect(
     }
     issue_connection_token(&mut next, connection_id_text);
     let role = role_for(&next, connection_id_text, &Value::Null);
-    let seat = match seat_for(&next, connection_id_text, seat) {
-        Ok(seat) => seat,
-        Err(body) => return body,
+    let campaign = next
+        .connections
+        .get(connection_id_text)
+        .and_then(|id| next.campaigns.get(id));
+    let seat = match campaign {
+        Some(saved) => match seat_for(&next, connection_id_text, seat, saved, &role) {
+            Ok(seat) => seat,
+            Err(body)
+                if role != "gm"
+                    && seat.as_str().unwrap_or("").is_empty()
+                    && bound_player_seat(&next, connection_id_text, saved).is_none() =>
+            {
+                let _ = body;
+                String::new()
+            }
+            Err(body) => return body,
+        },
+        None => connection_id_text.to_string(),
     };
     let campaign = next
         .connections
@@ -955,6 +974,21 @@ fn claim_seat(
     };
     if !state.connections.contains_key(connection_id) {
         return no_session(state);
+    }
+    if let Some(campaign) = state
+        .connections
+        .get(connection_id)
+        .and_then(|campaign_id| state.campaigns.get(campaign_id))
+    {
+        let party = party_seats(campaign);
+        if !party.is_empty() && !party.iter().any(|name| name == seat) {
+            return refusal(
+                state,
+                "SEAT_MISMATCH",
+                "this connection may only claim a party seat".into(),
+                Some("seat"),
+            );
+        }
     }
     if let Some(held) = state.seats.get(seat) {
         let held_claim = held.get("claim_id").and_then(Value::as_str).unwrap_or("");
@@ -1515,21 +1549,88 @@ fn claimed_seat<'a>(state: &'a HostState, connection_id: &str) -> Option<&'a str
     None
 }
 
-fn seat_for(state: &HostState, connection_id: &str, seat: &Value) -> Result<String, Value> {
-    if let Some(claimed) = claimed_seat(state, connection_id) {
-        if let Some(requested) = seat.as_str() {
-            if !requested.is_empty() && requested != claimed {
-                return Err(refusal(
-                    state,
-                    "SEAT_MISMATCH",
-                    "this connection may only use the seat it claimed".into(),
-                    Some("seat"),
-                ));
+fn seat_label(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| value.get("id").and_then(Value::as_str).map(str::to_string))
+}
+
+fn party_seats(campaign: &Value) -> Vec<String> {
+    for pointer in [
+        "/seats",
+        "/session/seats",
+        "/turn_order",
+        "/session/turn_order",
+    ] {
+        if let Some(rows) = campaign.pointer(pointer).and_then(Value::as_array) {
+            let names: Vec<String> = rows.iter().filter_map(seat_label).collect();
+            if !names.is_empty() {
+                return names;
             }
         }
-        return Ok(claimed.to_string());
     }
-    Ok(connection_id.to_string())
+    Vec::new()
+}
+
+fn held_by_other(state: &HostState, seat: &str, connection_id: &str) -> bool {
+    state.seats.get(seat).is_some_and(|held| {
+        held.get("connection_id")
+            .and_then(Value::as_str)
+            .is_some_and(|holder| !holder.is_empty() && holder != connection_id)
+    })
+}
+
+fn bound_player_seat(state: &HostState, connection_id: &str, campaign: &Value) -> Option<String> {
+    if let Some(claimed) = claimed_seat(state, connection_id) {
+        let party = party_seats(campaign);
+        if party.is_empty() || party.iter().any(|name| name == claimed) {
+            return Some(claimed.to_string());
+        }
+        return None;
+    }
+    let party = party_seats(campaign);
+    if !party.is_empty() && !party.iter().any(|name| name == connection_id) {
+        return None;
+    }
+    if held_by_other(state, connection_id, connection_id) {
+        return None;
+    }
+    Some(connection_id.to_string())
+}
+
+fn seat_for(
+    state: &HostState,
+    connection_id: &str,
+    seat: &Value,
+    campaign: &Value,
+    role: &str,
+) -> Result<String, Value> {
+    if role == "gm" {
+        if let Some(claimed) = claimed_seat(state, connection_id) {
+            return Ok(claimed.to_string());
+        }
+        return Ok(connection_id.to_string());
+    }
+    let Some(bound) = bound_player_seat(state, connection_id, campaign) else {
+        return Err(refusal(
+            state,
+            "SEAT_MISMATCH",
+            "this connection may only project the seat it holds".into(),
+            Some("seat"),
+        ));
+    };
+    if let Some(requested) = seat.as_str() {
+        if !requested.is_empty() && requested != bound {
+            return Err(refusal(
+                state,
+                "SEAT_MISMATCH",
+                "this connection may only use the seat it claimed".into(),
+                Some("seat"),
+            ));
+        }
+    }
+    Ok(bound)
 }
 
 fn bind_command(
@@ -1539,7 +1640,11 @@ fn bind_command(
     command: &Value,
 ) -> Result<Value, Value> {
     let role = role_for(state, connection_id, &Value::Null);
-    let seat = acting_seat(state, connection_id)?;
+    let seat = if role == "gm" {
+        claimed_seat(state, connection_id).unwrap_or(connection_id)
+    } else {
+        acting_seat(state, connection_id, campaign)?
+    };
     let mut bound = command.clone();
     let kind = bound
         .get("type")
@@ -1647,16 +1752,14 @@ fn pending_record(campaign: &Value) -> Option<&Value> {
     })
 }
 
-fn acting_seat<'a>(state: &'a HostState, connection_id: &'a str) -> Result<&'a str, Value> {
+fn acting_seat<'a>(
+    state: &'a HostState,
+    connection_id: &'a str,
+    campaign: &Value,
+) -> Result<&'a str, Value> {
     if let Some(claimed) = claimed_seat(state, connection_id) {
-        return Ok(claimed);
-    }
-    if let Some(held) = state.seats.get(connection_id) {
-        let holder = held
-            .get("connection_id")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if !holder.is_empty() && holder != connection_id {
+        let party = party_seats(campaign);
+        if !party.is_empty() && !party.iter().any(|name| name == claimed) {
             return Err(refusal(
                 state,
                 "ACTOR_MISMATCH",
@@ -1664,6 +1767,24 @@ fn acting_seat<'a>(state: &'a HostState, connection_id: &'a str) -> Result<&'a s
                 Some("actor"),
             ));
         }
+        return Ok(claimed);
+    }
+    let party = party_seats(campaign);
+    if !party.is_empty() && !party.iter().any(|name| name == connection_id) {
+        return Err(refusal(
+            state,
+            "ACTOR_MISMATCH",
+            "this connection may only act as the seat it claimed".into(),
+            Some("actor"),
+        ));
+    }
+    if held_by_other(state, connection_id, connection_id) {
+        return Err(refusal(
+            state,
+            "ACTOR_MISMATCH",
+            "this connection may only act as the seat it claimed".into(),
+            Some("actor"),
+        ));
     }
     Ok(connection_id)
 }
@@ -3727,15 +3848,8 @@ mod tests {
             "state": state_of(&stolen_claim),
             "connection_id": "tablet",
         }));
-        assert_eq!(stolen_project["code"], "PROJECTED", "{stolen_project}");
-        assert!(
-            stolen_project["view"]["facts"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|fact| fact["id"] != "open-fact"),
-            "{stolen_project}"
-        );
+        assert_eq!(stolen_project["code"], "SEAT_MISMATCH", "{stolen_project}");
+        assert!(stolen_project.get("view").is_none(), "{stolen_project}");
         let recovered = call(json!({
             "op": "join",
             "state": state_of(&ada),
@@ -4041,6 +4155,121 @@ mod tests {
             "state": gm_state,
             "connection_id": "gm",
             "campaign_id": "partial-campaign",
+        }));
+        let gm_project = call(json!({
+            "op": "project",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "role": "gm",
+        }));
+        assert_eq!(
+            gm_project["view"]["session"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
+            "{gm_project}"
+        );
+    }
+
+    #[test]
+    fn a_guest_cannot_project_another_owners_hidden_piles() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": lantern_campaign(),
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        let impostor = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+        }));
+        assert_eq!(impostor["code"], "JOINED", "{impostor}");
+        assert_ne!(
+            impostor["view"]["session"]["zones"]["hand"],
+            json!(["lantern_notes"]),
+            "{impostor}"
+        );
+        let impostor_project = call(json!({
+            "op": "project",
+            "state": state_of(&impostor),
+            "connection_id": "ada",
+        }));
+        assert_eq!(
+            impostor_project["code"], "SEAT_MISMATCH",
+            "{impostor_project}"
+        );
+        assert!(impostor_project.get("view").is_none(), "{impostor_project}");
+        let opposition = call(json!({
+            "op": "join",
+            "state": state_of(&impostor),
+            "connection_id": "opposition",
+            "campaign_id": "lantern-campaign",
+        }));
+        assert_eq!(opposition["code"], "JOINED", "{opposition}");
+        assert!(
+            opposition["view"]["session"]["zones"]
+                .get("opposition")
+                .is_none(),
+            "{opposition}"
+        );
+        let opposition_project = call(json!({
+            "op": "project",
+            "state": state_of(&opposition),
+            "connection_id": "opposition",
+        }));
+        assert_eq!(
+            opposition_project["code"], "SEAT_MISMATCH",
+            "{opposition_project}"
+        );
+        let guest = call(json!({
+            "op": "join",
+            "state": state_of(&opposition),
+            "connection_id": "tablet",
+            "campaign_id": "lantern-campaign",
+        }));
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&guest),
+            "connection_id": "tablet",
+            "seat": "opposition",
+            "claim_id": "claim-opp",
+        }));
+        assert_eq!(claimed["code"], "SEAT_MISMATCH", "{claimed}");
+        assert!(
+            claimed["state"]["seats"].get("opposition").is_none(),
+            "{claimed}"
+        );
+        let other_seat = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "seat": "bo",
+        }));
+        assert_eq!(other_seat["code"], "SEAT_MISMATCH", "{other_seat}");
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+        }));
+        assert_player_piles(
+            &ada_project["view"]["session"]["zones"],
+            json!(["lantern_notes"]),
+            "ada project",
+        );
+        let mut gm_state = state_of(&ada);
+        gm_state["roles"]["gm"] = json!("gm");
+        let gm = call(json!({
+            "op": "attach",
+            "state": gm_state,
+            "connection_id": "gm",
+            "campaign_id": "lantern-campaign",
         }));
         let gm_project = call(json!({
             "op": "project",
