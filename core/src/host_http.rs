@@ -164,14 +164,14 @@ impl Host {
                 Ok(client) => client,
                 Err(err) => {
                     if file_written {
-                        let _ = self.restore_file(previous);
+                        self.recover_previous_file(previous);
                     }
                     return Err(err);
                 }
             };
             if let Err(err) = crate::platform::neon::save_state(&mut client, &self.platform_state) {
                 if file_written {
-                    let _ = self.restore_file(previous);
+                    self.recover_previous_file(previous);
                 }
                 let _ = crate::platform::neon::save_state(&mut client, previous);
                 return Err(err);
@@ -209,10 +209,44 @@ impl Host {
         if self.config.state_path.is_empty() || !self.store_readable {
             return Ok(());
         }
+        #[cfg(test)]
+        if FAIL_FILE_RESTORE.with(|flag| flag.get()) {
+            return Err("The host store is unavailable.".into());
+        }
         let tmp = persist_temp_path(&self.config.state_path);
         std::fs::write(&tmp, previous.to_string()).map_err(|err| err.to_string())?;
         replace_state_file(&tmp, &self.config.state_path)
     }
+
+    fn recover_previous_file(&mut self, previous: &Value) {
+        if self.restore_file(previous).is_ok() {
+            return;
+        }
+        if self.config.state_path.is_empty() || !self.store_readable {
+            return;
+        }
+        // restore_file failed, so the live file may still hold the rejected write.
+        // Keep the previous snapshot where startup will prefer it.
+        let tmp = format!("{}.tmp", self.config.state_path);
+        if std::fs::write(&tmp, previous.to_string()).is_ok() {
+            let _ = replace_state_file(&tmp, &self.config.state_path);
+            if read_state_file(&self.config.state_path).as_ref() == Some(previous) {
+                return;
+            }
+            if read_state_file(&tmp).as_ref() == Some(previous) {
+                return;
+            }
+        }
+        let bak = format!("{}.bak", self.config.state_path);
+        if std::fs::write(&bak, previous.to_string()).is_ok() {
+            let _ = std::fs::remove_file(&self.config.state_path);
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_FILE_RESTORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn read_state_file(path: &str) -> Option<Value> {
@@ -2330,6 +2364,95 @@ mod tests {
                 .get("rejected.png")
                 .is_none(),
             "restart must not reload a write that failed to reach the database"
+        );
+    }
+
+    struct FailFileRestore;
+
+    impl FailFileRestore {
+        fn arm() -> Self {
+            FAIL_FILE_RESTORE.with(|flag| flag.set(true));
+            Self
+        }
+    }
+
+    impl Drop for FailFileRestore {
+        fn drop(&mut self) {
+            FAIL_FILE_RESTORE.with(|flag| flag.set(false));
+        }
+    }
+
+    #[test]
+    fn a_failed_restore_does_not_keep_the_rejected_snapshot() {
+        let _guard = postgres_guard();
+        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
+        });
+        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+            return;
+        };
+        let state_path = temp_state_path();
+        std::fs::write(
+            &state_path,
+            json!({"objects": {"keep.png": "YQ=="}}).to_string(),
+        )
+        .unwrap();
+        client
+            .batch_execute(
+                "create table if not exists platform_secrets (
+                    key text primary key,
+                    value text not null,
+                    updated_at timestamptz not null default now()
+                 );
+                 insert into platform_secrets (key, value) values (
+                    'enedi_host_state',
+                    '{\"objects\":{\"keep.png\":\"YQ==\"}}'
+                 )
+                 on conflict (key) do update set value = excluded.value;",
+            )
+            .expect("snapshot table");
+        let mut host = Host::new(HostConfig {
+            database_url: url,
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let previous = host.platform_state.clone();
+        host.platform_state = json!({"objects": {"keep.png": "YQ==", "rejected.png": "Yg=="}});
+        host.config.database_url =
+            "postgresql://ubuntu@/postgres?host=/var/run/postgresql-missing&sslmode=disable".into();
+        let failed = {
+            let _fail = FailFileRestore::arm();
+            host.persist(&previous).is_err()
+        };
+        let live = std::fs::read_to_string(&state_path).unwrap_or_default();
+        let tmp =
+            std::fs::read_to_string(format!("{}.tmp", state_path.display())).unwrap_or_default();
+        let bak =
+            std::fs::read_to_string(format!("{}.bak", state_path.display())).unwrap_or_default();
+        let restarted = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert!(
+            failed,
+            "persist must fail when the database cannot be opened"
+        );
+        assert!(
+            !live.contains("rejected.png")
+                || tmp.contains("keep.png")
+                || bak.contains("keep.png"),
+            "a failed restore must not leave only the rejected snapshot: live={live} tmp={tmp} bak={bak}"
+        );
+        assert_eq!(
+            restarted.platform_state["objects"]["keep.png"], "YQ==",
+            "restart must keep the previous snapshot after a failed restore"
+        );
+        assert!(
+            restarted.platform_state["objects"]
+                .get("rejected.png")
+                .is_none(),
+            "restart must not load a write whose restore failed"
         );
     }
 }
