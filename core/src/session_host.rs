@@ -585,7 +585,7 @@ fn apply_attached(
     };
     let view = project_campaign(&saved, &seat, &role);
     let prompt = prompt_for(&saved, &seat, &role);
-    let result = visible_result(&applied, &saved, &seat, &role);
+    let result = visible_result(&applied, &seat, &role);
     let mut body = ok(
         "APPLIED",
         "this connection applied the command".into(),
@@ -1742,13 +1742,12 @@ fn refuse_bound_connection(
     }
 }
 
-fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> Value {
+fn visible_result(applied: &Value, seat: &str, role: &str) -> Value {
     if role == "gm" {
         return applied.clone();
     }
     let mut result = redact_value(applied, seat);
     hide_gm_pause(&mut result);
-    retain_visible_session_facts(&mut result, campaign, seat);
     result
 }
 
@@ -1854,9 +1853,7 @@ fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
     if role == "gm" {
         return campaign.clone();
     }
-    let mut view = redact_value(campaign, seat);
-    retain_visible_session_facts(&mut view, campaign, seat);
-    view
+    redact_value(campaign, seat)
 }
 
 fn redact_value(value: &Value, seat: &str) -> Value {
@@ -1921,43 +1918,6 @@ fn fact_visible(fact: &Value, seat: &str) -> bool {
         None => true,
         _ => false,
     }
-}
-
-/// Session facts are stored as ids. A player projection replaces those ids
-/// with the campaign fact records that seat may know.
-fn retain_visible_session_facts(value: &mut Value, campaign: &Value, seat: &str) {
-    let Some(session) = value.get_mut("session") else {
-        return;
-    };
-    let Some(facts) = session.get_mut("facts").and_then(Value::as_array_mut) else {
-        return;
-    };
-    if !facts.iter().all(Value::is_string) {
-        return;
-    }
-    let visible = visible_fact_records(campaign, seat);
-    let kept: Vec<Value> = facts
-        .iter()
-        .filter_map(Value::as_str)
-        .filter_map(|id| {
-            visible
-                .iter()
-                .find(|fact| fact.get("id").and_then(Value::as_str) == Some(id))
-        })
-        .cloned()
-        .collect();
-    *facts = kept;
-}
-
-fn visible_fact_records(campaign: &Value, seat: &str) -> Vec<Value> {
-    campaign
-        .get("facts")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|fact| fact_visible(fact, seat))
-        .map(|fact| redact_value(fact, seat))
-        .collect()
 }
 
 fn public_seats(seats: &Map<String, Value>) -> Map<String, Value> {
