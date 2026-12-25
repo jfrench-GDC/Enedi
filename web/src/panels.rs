@@ -1,0 +1,1158 @@
+//! Catalogue family panels. Resolution uses system.id, then family, then sheet.
+//! Behaviour comes from the authored system fields, not from a label.
+
+use serde_json::Value;
+
+use crate::html::{esc, json_i64, json_text, signed};
+use crate::ui::{self, chip, pack, ratings, stat, track};
+
+pub const FAMILIES: [&str; 18] = [
+    "dicebound",
+    "brp",
+    "ember",
+    "ore",
+    "fitd",
+    "gumshoe",
+    "osr",
+    "tiny",
+    "icrpg",
+    "gurps",
+    "d20",
+    "fourth",
+    "fifth",
+    "fate",
+    "quorum",
+    "storyteller",
+    "amber",
+    "pool",
+];
+
+pub fn resolve(system: &Value) -> Option<&'static str> {
+    for key in ["id", "family", "sheet"] {
+        if let Some(id) = system.get(key).and_then(Value::as_str) {
+            if FAMILIES.contains(&id) {
+                return Some(FAMILIES.iter().copied().find(|name| *name == id).unwrap());
+            }
+        }
+    }
+    None
+}
+
+fn section(who: &str, body: &str) -> String {
+    if body.is_empty() {
+        return String::new();
+    }
+    let head = if who.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"who\">{}</div>", esc(who))
+    };
+    format!("<div class=\"seen\">{head}{body}</div>")
+}
+
+fn list_block(rows: &[String]) -> String {
+    let items: Vec<&String> = rows.iter().filter(|row| !row.is_empty()).collect();
+    if items.is_empty() {
+        return String::new();
+    }
+    format!(
+        "<div class=\"stack-list\">{}</div>",
+        items
+            .iter()
+            .map(|row| format!("<div class=\"stack-line\">{}</div>", esc(row)))
+            .collect::<String>()
+    )
+}
+
+fn plays_block(chips: &str) -> String {
+    if chips.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"plays\">{chips}</div>")
+    }
+}
+
+fn framed_pack(label: &str, items: &Value, empty: &str) -> String {
+    let list = items.as_array().cloned().unwrap_or_default();
+    if list.is_empty() {
+        return empty.to_string();
+    }
+    section(label, &pack(items))
+}
+
+fn pairs(value: &Value) -> Vec<(String, String)> {
+    value
+        .as_object()
+        .map(|map| map.iter().map(|(k, v)| (k.clone(), json_text(v))).collect())
+        .unwrap_or_default()
+}
+
+fn sorted_num(mut rows: Vec<(String, String)>) -> Vec<(String, String)> {
+    rows.sort_by(|a, b| {
+        json_i64(&Value::from(b.1.parse::<f64>().unwrap_or(0.0) as i64)).cmp(&json_i64(
+            &Value::from(a.1.parse::<f64>().unwrap_or(0.0) as i64),
+        ))
+    });
+    rows
+}
+
+fn pc_of(state: &Value) -> Value {
+    state.get("pc").cloned().unwrap_or(Value::Null)
+}
+
+fn system_of(state: &Value) -> Value {
+    state.get("system").cloned().unwrap_or(Value::Null)
+}
+
+pub fn you(pc: &Value, system: &Value, base: &str) -> String {
+    let Some(family) = resolve(system) else {
+        return base.to_string();
+    };
+    let extra = family_you(family, pc, system);
+    if matches!(family, "gurps" | "tiny" | "icrpg" | "quorum") {
+        if extra.is_empty() {
+            base.to_string()
+        } else {
+            extra
+        }
+    } else {
+        format!("{base}{extra}")
+    }
+}
+
+pub fn pack_html(items: &Value, state: &Value) -> String {
+    let system = system_of(state);
+    match resolve(&system) {
+        Some("brp") => brp_pack(items, state),
+        Some("ember") => framed_pack(
+            "Gear",
+            items,
+            "<div class=\"empty-state\"><b>No gear</b>Weapons, tools, and kit will show here.</div>",
+        ),
+        Some("d20") => framed_pack(
+            "Gear",
+            items,
+            "<div class=\"empty-state\"><b>Gear</b>Nothing on the belt yet.</div>",
+        ),
+        Some("fifth") => framed_pack(
+            "Inventory",
+            items,
+            "<div class=\"empty-state\"><b>Inventory</b>Nothing carried.</div>",
+        ),
+        Some("osr") => framed_pack(
+            "Gear",
+            items,
+            "<div class=\"empty-state\"><b>Gear</b>Empty pack — torches, rations, and rope wait elsewhere.</div>",
+        ),
+        Some("gumshoe") => framed_pack(
+            "Gear",
+            items,
+            "<div class=\"empty-state\"><b>Gear</b>Nothing packed for the case.</div>",
+        ),
+        Some("fourth") => framed_pack(
+            "Gear",
+            items,
+            "<div class=\"empty-state\"><b>No gear</b>Arms, implements, and kit will show here.</div>",
+        ),
+        Some("fitd") => framed_pack(
+            "Load",
+            items,
+            "<div class=\"empty-state\"><b>Load</b>Nothing on your load yet — mark light, normal, or heavy when you gear up.</div>",
+        ),
+        Some("tiny") => framed_pack(
+            "Weapons",
+            items,
+            "<div class=\"empty-state\"><b>No weapons</b>Pick a weapon group on the sheet, then take gear from the scene.</div>",
+        ),
+        Some("icrpg") => framed_pack(
+            "Loot",
+            items,
+            "<div class=\"empty-state\"><b>No loot</b>Most of what you can do comes from loot cards.</div>",
+        ),
+        Some("fate") => fate_pack(items, state),
+        Some("quorum") => quorum_pack(items, state),
+        Some("amber") => amber_pack(items, state),
+        Some(_) => framed_pack("Gear", items, &pack(items)),
+        None => pack(items),
+    }
+}
+
+pub fn hands(state: &Value) -> Option<String> {
+    let system = system_of(state);
+    if system.get("hands") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    match resolve(&system) {
+        Some("gumshoe") => Some(gumshoe_hands(state)),
+        Some("fate") => Some(fate_hands(state)),
+        Some("fourth") => Some(fourth_hands(state)),
+        Some("quorum") => Some(quorum_hands(state)),
+        Some("dicebound") => None,
+        Some(_)
+            if system.get("pool") == Some(&Value::Bool(true))
+                || system.get("sheet").and_then(Value::as_str) == Some("dice") =>
+        {
+            None
+        }
+        Some(_) => Some(section(
+            system
+                .pointer("/labels/hands")
+                .and_then(Value::as_str)
+                .unwrap_or("Hands"),
+            "<p class=\"empty-line\">No hands panel for this ruleset yet.</p>",
+        )),
+        None => None,
+    }
+}
+
+pub fn play(state: &Value, actions: &str) -> String {
+    let system = system_of(state);
+    let Some(family) = resolve(&system) else {
+        return actions.to_string();
+    };
+    let extra = family_play(family, state);
+    if extra.is_empty() {
+        actions.to_string()
+    } else {
+        format!("{extra}{actions}")
+    }
+}
+
+fn family_you(family: &str, pc: &Value, system: &Value) -> String {
+    match family {
+        "dicebound" => dicebound_you(pc),
+        "brp" => brp_you(pc),
+        "ember" => ember_you(pc, system),
+        "ore" => ore_you(pc),
+        "fitd" => fitd_you(pc, system),
+        "gumshoe" => gumshoe_you(pc),
+        "osr" => osr_you(pc),
+        "tiny" => tiny_you(pc),
+        "icrpg" => icrpg_you(pc, system),
+        "gurps" => gurps_you(pc),
+        "d20" => d20_you(pc),
+        "fourth" => fourth_you(pc),
+        "fifth" => fifth_you(pc),
+        "fate" => fate_you(pc),
+        "quorum" => quorum_you(pc),
+        "storyteller" => storyteller_you(pc),
+        "amber" => amber_you(pc, system),
+        "pool" => {
+            let skills = sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)));
+            if skills.is_empty() {
+                String::new()
+            } else {
+                section("Skills", &ratings(&skills))
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+fn family_play(family: &str, state: &Value) -> String {
+    match family {
+        "dicebound" => dicebound_play(state),
+        "brp" => brp_play(state),
+        "ember" => ember_play(state),
+        "ore" => ore_play(state),
+        "fitd" => fitd_play(state),
+        "gumshoe" => gumshoe_play(state),
+        "osr" => osr_play(state),
+        "tiny" => plays_block(&tiny_chips()),
+        "icrpg" => icrpg_play(state),
+        "gurps" => gurps_play(state),
+        "d20" => d20_play(state),
+        "fourth" => fourth_play(state),
+        "fifth" => fifth_play(state),
+        "fate" => fate_play(state),
+        "quorum" => quorum_play(state),
+        "storyteller" => storyteller_play(state),
+        "amber" => amber_play(state),
+        "pool" => pool_play(state),
+        _ => String::new(),
+    }
+}
+
+fn dicebound_you(pc: &Value) -> String {
+    let mut body = String::new();
+    let prof: Vec<(String, String)> = ["Brawn", "Finesse", "Vision", "Resolve"]
+        .into_iter()
+        .filter_map(|attr| {
+            let n = pc
+                .pointer(&format!("/proficiency/{attr}"))
+                .map(json_i64)
+                .unwrap_or(0);
+            if n != 0 {
+                Some((attr.to_string(), signed(n)))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if !prof.is_empty() {
+        body.push_str(&section("Proficiency", &ratings(&prof)));
+    }
+    let mut faces = Vec::new();
+    if let Some(dice) = pc.get("dice").and_then(Value::as_array) {
+        for (di, die) in dice.iter().enumerate() {
+            let id = die
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("die-{}", di + 1));
+            let marked = die
+                .get("faces")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|face| {
+                    let rows: Vec<String> = face
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .filter(|(_, v)| json_i64(v) > 0)
+                        .map(|(k, v)| format!("{k} {}", json_text(v)))
+                        .collect();
+                    if rows.is_empty() {
+                        None
+                    } else {
+                        Some(rows.join(" · "))
+                    }
+                })
+                .collect::<Vec<_>>();
+            if !marked.is_empty() {
+                faces.push(format!("{id}: {}", marked.join("; ")));
+            }
+        }
+    }
+    if !faces.is_empty() {
+        body.push_str(&section("Die faces", &list_block(&faces)));
+    }
+    body
+}
+
+fn dicebound_play(state: &Value) -> String {
+    let labels = state
+        .pointer("/system/labels")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let vision = state.pointer("/pc/pool/Vision").map(json_i64).unwrap_or(0);
+    let look = labels
+        .get("look")
+        .and_then(Value::as_str)
+        .unwrap_or("Look harder");
+    let mut chips = if vision < 1 {
+        chip(
+            &format!("{look} · needs Vision 1"),
+            &serde_json::json!({}),
+            true,
+        )
+    } else {
+        chip(look, &serde_json::json!({"type": "look"}), false)
+    };
+    if let Some(places) = state.get("places").and_then(Value::as_array) {
+        for place in places {
+            if place.get("closer") != Some(&Value::Bool(true)) {
+                continue;
+            }
+            let Some(id) = place.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let name = place.get("name").and_then(Value::as_str).unwrap_or(id);
+            chips.push_str(&chip(
+                name,
+                &serde_json::json!({"type": "examine", "feature": id}),
+                place.get("affordable") == Some(&Value::Bool(false)),
+            ));
+        }
+    }
+    chips.push_str(&chip(
+        labels
+            .get("strike")
+            .and_then(Value::as_str)
+            .unwrap_or("Bare fist"),
+        &serde_json::json!({"type": "kernel_action", "action": "strike"}),
+        false,
+    ));
+    plays_block(&chips)
+}
+
+fn brp_you(pc: &Value) -> String {
+    let mut bits = String::new();
+    if pc.get("luck").is_none() {
+        if let Some(luck) = pc.get("Luck") {
+            bits.push_str(&stat("Luck", luck, ""));
+        }
+    }
+    bits
+}
+
+fn brp_pack(items: &Value, state: &Value) -> String {
+    framed_pack("Kit", items, &pack(items)).to_string()
+        + &{
+            let _ = state;
+            String::new()
+        }
+}
+
+fn brp_play(state: &Value) -> String {
+    let pc = pc_of(state);
+    let mut chips = String::new();
+    for (name, value) in sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)))
+        .into_iter()
+        .take(8)
+    {
+        chips.push_str(&chip(
+            &format!("{name} · {value}%"),
+            &serde_json::json!({"type": "check", "ability": name, "difficulty": "regular"}),
+            false,
+        ));
+    }
+    if chips.is_empty() {
+        String::new()
+    } else {
+        section("Checks", &plays_block(&chips))
+    }
+}
+
+fn ember_you(pc: &Value, system: &Value) -> String {
+    let mods = pc
+        .get("abilities")
+        .or_else(|| pc.get("modifiers"))
+        .or_else(|| pc.get("attributes"))
+        .or_else(|| pc.get("stats"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let names: Vec<String> = system
+        .get("attributes")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            mods.as_object()
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default()
+        });
+    let pairs: Vec<(String, String)> = names
+        .iter()
+        .map(|name| {
+            (
+                name.clone(),
+                signed(mods.get(name).map(json_i64).unwrap_or(0)),
+            )
+        })
+        .collect();
+    let mut body = String::new();
+    if !pairs.is_empty() {
+        body.push_str(&section("Ability modifiers", &ratings(&pairs)));
+    }
+    body
+}
+
+fn ember_play(state: &Value) -> String {
+    let pc = pc_of(state);
+    let system = system_of(state);
+    let mods = pc
+        .get("abilities")
+        .or_else(|| pc.get("modifiers"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut chips = String::new();
+    if let Some(map) = mods.as_object() {
+        for name in map.keys() {
+            chips.push_str(&chip(
+                name,
+                &serde_json::json!({"type": "check", "ability": name, "difficulty": "medium"}),
+                false,
+            ));
+        }
+    }
+    let _ = system;
+    plays_block(&chips)
+}
+
+fn ore_you(pc: &Value) -> String {
+    let skills = sorted_num(pairs(
+        pc.get("skills")
+            .or_else(|| pc.get("abilities"))
+            .unwrap_or(&Value::Null),
+    ));
+    let mut body = String::new();
+    if !skills.is_empty() {
+        body.push_str(&section("Skills", &ratings(&skills)));
+    }
+    body
+}
+
+fn ore_play(state: &Value) -> String {
+    let pc = pc_of(state);
+    let mut chips = chip("Declare set", &serde_json::json!({}), true)
+        + &chip("Strike", &serde_json::json!({}), true);
+    for (name, n) in sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)))
+        .into_iter()
+        .filter(|(_, v)| v.parse::<f64>().unwrap_or(0.0) > 0.0)
+        .take(8)
+    {
+        chips.push_str(&chip(
+            &format!("Declare · {name}"),
+            &serde_json::json!({}),
+            true,
+        ));
+        let _ = n;
+    }
+    plays_block(&chips)
+}
+
+fn fitd_you(pc: &Value, system: &Value) -> String {
+    let raw = pc
+        .get("actions")
+        .or_else(|| pc.get("skills"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut body = String::new();
+    let pairs = pairs(&raw);
+    if !pairs.is_empty() {
+        body.push_str(&section("Actions", &ratings(&pairs)));
+    }
+    body.push_str(&track(
+        "Stress",
+        pc.get("stress")
+            .or_else(|| pc.get("sanity"))
+            .unwrap_or(&Value::from(0)),
+        pc.get("max_stress")
+            .or_else(|| pc.get("max_sanity"))
+            .unwrap_or(&Value::from(9)),
+        "mind",
+    ));
+    let _ = system;
+    body
+}
+
+fn fitd_play(state: &Value) -> String {
+    let pc = pc_of(state);
+    let raw = pc
+        .get("actions")
+        .or_else(|| pc.get("skills"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut chips = String::new();
+    for (name, value) in pairs(&raw) {
+        if value.parse::<f64>().unwrap_or(0.0) > 0.0 {
+            chips.push_str(&chip(&name, &serde_json::json!({}), true));
+        }
+    }
+    chips.push_str(&chip("Resist", &serde_json::json!({}), true));
+    chips.push_str(&chip("Push", &serde_json::json!({}), true));
+    plays_block(&chips)
+}
+
+fn gumshoe_you(pc: &Value) -> String {
+    let inv = pairs(
+        pc.get("investigative")
+            .or_else(|| pc.get("skills"))
+            .unwrap_or(&Value::Null),
+    );
+    let gen: Vec<(String, String)> = pairs(
+        pc.get("general")
+            .or_else(|| pc.get("pools"))
+            .unwrap_or(&Value::Null),
+    )
+    .into_iter()
+    .filter(|(k, _)| k != "Health" && k != "Stability")
+    .collect();
+    let mut html = String::new();
+    if !inv.is_empty() {
+        html.push_str(&section("Investigative", &ratings(&inv)));
+    }
+    if !gen.is_empty() {
+        html.push_str(&section("General pools", &ratings(&gen)));
+    }
+    html
+}
+
+fn gumshoe_hands(state: &Value) -> String {
+    let pc = pc_of(state);
+    let mut chips = String::new();
+    for (name, raw) in pairs(
+        pc.get("investigative")
+            .or_else(|| pc.get("skills"))
+            .unwrap_or(&Value::Null),
+    ) {
+        let n = raw.parse::<i64>().unwrap_or(0);
+        chips.push_str(&chip(
+            &if n > 0 { format!("{name} ({n})") } else { name },
+            &serde_json::json!({}),
+            n <= 0,
+        ));
+    }
+    section(
+        system_of(state)
+            .pointer("/labels/hands")
+            .and_then(Value::as_str)
+            .unwrap_or("Pools"),
+        &format!("<div class=\"hand\">{chips}</div>"),
+    )
+}
+
+fn gumshoe_play(state: &Value) -> String {
+    let pc = pc_of(state);
+    let mut chips = String::new();
+    for (name, _) in pairs(
+        pc.get("investigative")
+            .or_else(|| pc.get("skills"))
+            .unwrap_or(&Value::Null),
+    ) {
+        chips.push_str(&chip(
+            &format!("Investigate · {name}"),
+            &serde_json::json!({}),
+            true,
+        ));
+    }
+    plays_block(&chips)
+}
+
+fn osr_you(pc: &Value) -> String {
+    let mut html = String::new();
+    let mut identity = String::new();
+    if let Some(cls) = pc
+        .get("class")
+        .or_else(|| pc.get("background"))
+        .and_then(Value::as_str)
+    {
+        identity.push_str(&stat("Class", &Value::String(cls.into()), ""));
+    }
+    if !identity.is_empty() {
+        html.push_str(&section(
+            "Adventurer",
+            &format!("<div class=\"stats\">{identity}</div>"),
+        ));
+    }
+    html
+}
+
+fn osr_play(_state: &Value) -> String {
+    plays_block(
+        &(chip("Attack", &serde_json::json!({}), true)
+            + &chip("Search", &serde_json::json!({}), true)
+            + &chip("Listen", &serde_json::json!({}), true)
+            + &chip("Force door", &serde_json::json!({}), true)),
+    )
+}
+
+fn tiny_you(pc: &Value) -> String {
+    let mut html = format!(
+        "<div class=\"hero-name\">{}</div>",
+        esc(pc.get("name").and_then(Value::as_str).unwrap_or("Hero"))
+    );
+    html.push_str(&track(
+        "Hit points",
+        pc.get("hp").unwrap_or(&Value::from(0)),
+        pc.get("max_hp").unwrap_or(&Value::from(1)),
+        "",
+    ));
+    html
+}
+
+fn tiny_chips() -> String {
+    [
+        "Test",
+        "Attack",
+        "Test + Advantage",
+        "Attack + Advantage",
+        "Focus",
+        "Evade",
+    ]
+    .into_iter()
+    .map(|label| chip(label, &serde_json::json!({}), true))
+    .collect()
+}
+
+fn icrpg_you(pc: &Value, system: &Value) -> String {
+    let hp = pc.get("hp").cloned().unwrap_or(Value::from(0));
+    let max = pc.get("max_hp").cloned().unwrap_or(Value::from(1));
+    let mut html = format!(
+        "<div class=\"hero-name\">{}</div>",
+        esc(pc.get("name").and_then(Value::as_str).unwrap_or("Hero"))
+    );
+    html.push_str(&track("Hearts", &hp, &max, ""));
+    let mods = pc
+        .get("stats")
+        .or_else(|| pc.get("modifiers"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let names: Vec<String> = system
+        .get("attributes")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            ["STR", "DEX", "CON", "INT", "WIS", "CHA"]
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        });
+    let tiles = names
+        .iter()
+        .filter_map(|k| mods.get(k).map(|v| stat(k, v, "")))
+        .collect::<String>();
+    if !tiles.is_empty() {
+        html.push_str(&format!("<div class=\"stats\">{tiles}</div>"));
+    }
+    html
+}
+
+fn icrpg_play(state: &Value) -> String {
+    let pc = pc_of(state);
+    let mods = pc
+        .get("stats")
+        .or_else(|| pc.get("modifiers"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut chips = String::new();
+    if let Some(map) = mods.as_object() {
+        for key in map.keys() {
+            chips.push_str(&chip(
+                &format!("Attempt {key}"),
+                &serde_json::json!({}),
+                true,
+            ));
+        }
+    }
+    plays_block(&chips)
+}
+
+fn gurps_you(pc: &Value) -> String {
+    let hp = pc
+        .get("hp")
+        .or_else(|| pc.pointer("/stats/HP"))
+        .cloned()
+        .unwrap_or(Value::from(0));
+    let max = pc
+        .get("max_hp")
+        .or_else(|| pc.pointer("/stats/HP"))
+        .cloned()
+        .unwrap_or(Value::from(1));
+    let mut html = format!(
+        "<div class=\"hero-name\">{}</div>",
+        esc(pc
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("Character"))
+    );
+    html.push_str(&track("HP", &hp, &max, ""));
+    html
+}
+
+fn gurps_play(state: &Value) -> String {
+    let pc = pc_of(state);
+    let skills = sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)));
+    let mut block = String::new();
+    if !skills.is_empty() {
+        let chips = skills
+            .iter()
+            .take(12)
+            .map(|(name, _)| chip(name, &serde_json::json!({}), true))
+            .collect::<String>();
+        block.push_str(&section("Skills", &plays_block(&chips)));
+    }
+    block
+}
+
+fn d20_you(pc: &Value) -> String {
+    let skills = sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)));
+    if skills.is_empty() {
+        String::new()
+    } else {
+        section(
+            "Skills",
+            &ratings(&skills.into_iter().take(10).collect::<Vec<_>>()),
+        )
+    }
+}
+
+fn d20_play(state: &Value) -> String {
+    let pc = pc_of(state);
+    let mut chips = chip("Attack", &serde_json::json!({}), true);
+    for (name, _) in sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)))
+        .into_iter()
+        .take(12)
+    {
+        chips.push_str(&chip(&name, &serde_json::json!({}), true));
+    }
+    plays_block(&chips)
+}
+
+fn fourth_you(pc: &Value) -> String {
+    let skills = sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)));
+    if skills.is_empty() {
+        String::new()
+    } else {
+        section("Skills", &ratings(&skills))
+    }
+}
+
+fn fourth_hands(state: &Value) -> String {
+    let pc = pc_of(state);
+    let max = pc.get("max_surges").map(json_i64).unwrap_or(6).max(1);
+    let cur = pc.get("surges").map(json_i64).unwrap_or(max);
+    section(
+        "Surges",
+        &format!(
+            "{}<div class=\"hand\">{}</div>",
+            track("Healing surges", &Value::from(cur), &Value::from(max), ""),
+            chip("Spend healing surge", &serde_json::json!({}), cur <= 0)
+        ),
+    )
+}
+
+fn fourth_play(state: &Value) -> String {
+    let _ = state;
+    String::new()
+}
+
+fn fifth_you(pc: &Value) -> String {
+    let skills = sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)));
+    if skills.is_empty() {
+        String::new()
+    } else {
+        section("Skills", &ratings(&skills))
+    }
+}
+
+fn fifth_play(state: &Value) -> String {
+    let pc = pc_of(state);
+    let mut chips = chip("Check", &serde_json::json!({}), true)
+        + &chip("Attack", &serde_json::json!({}), true)
+        + &chip("Save", &serde_json::json!({}), true);
+    for (name, _) in sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)))
+        .into_iter()
+        .take(10)
+    {
+        chips.push_str(&chip(&name, &serde_json::json!({}), true));
+    }
+    plays_block(&chips)
+}
+
+fn fate_you(pc: &Value) -> String {
+    let mut html = String::new();
+    html.push_str(&section(
+        "Consequences",
+        &list_block(&[
+            "Mild (−2): free".into(),
+            "Moderate (−4): free".into(),
+            "Severe (−6): free".into(),
+        ]),
+    ));
+    let _ = pc;
+    html
+}
+
+fn fate_pack(items: &Value, state: &Value) -> String {
+    let _ = state;
+    section("Inventory", &pack(items))
+}
+
+fn fate_hands(state: &Value) -> String {
+    let pc = pc_of(state);
+    let fp = pc
+        .get("fate_points")
+        .or_else(|| pc.get("pool"))
+        .map(json_i64)
+        .unwrap_or(3);
+    let refresh = pc.get("refresh").map(json_i64).unwrap_or(3).max(1);
+    section(
+        "Fate points",
+        &track(
+            "Fate points",
+            &Value::from(fp),
+            &Value::from(refresh),
+            "mind",
+        ),
+    )
+}
+
+fn fate_play(_state: &Value) -> String {
+    section(
+        "Four actions",
+        &plays_block(
+            &(chip(
+                "Create advantage",
+                &serde_json::json!({"type":"check","purpose":"create"}),
+                false,
+            ) + &chip(
+                "Overcome",
+                &serde_json::json!({"type":"check","purpose":"overcome"}),
+                false,
+            ) + &chip(
+                "Attack",
+                &serde_json::json!({"type":"check","purpose":"attack"}),
+                false,
+            ) + &chip(
+                "Defend",
+                &serde_json::json!({"type":"check","purpose":"defend"}),
+                false,
+            )),
+        ),
+    )
+}
+
+fn quorum_you(pc: &Value) -> String {
+    format!(
+        "<div class=\"hero-name\">{}</div><div class=\"stats\">{}{}</div>",
+        esc(pc.get("name").and_then(Value::as_str).unwrap_or("You")),
+        stat(
+            "Role",
+            pc.get("role").unwrap_or(&Value::String("—".into())),
+            ""
+        ),
+        stat(
+            "Attention",
+            &Value::String(format!(
+                "{} / {}",
+                json_text(pc.get("attention").unwrap_or(&Value::Null)),
+                json_text(
+                    pc.get("refresh_attention")
+                        .or_else(|| pc.get("attention"))
+                        .unwrap_or(&Value::Null)
+                )
+            )),
+            ""
+        )
+    )
+}
+
+fn quorum_pack(items: &Value, state: &Value) -> String {
+    let ledger = state
+        .pointer("/quorum/ledger")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let rows: Vec<String> = ledger
+        .iter()
+        .map(|f| {
+            format!(
+                "{}: {}",
+                json_text(f.get("id").unwrap_or(&Value::Null)),
+                json_text(f.get("text").unwrap_or(&Value::Null))
+            )
+        })
+        .collect();
+    let mut html = if rows.is_empty() {
+        section(
+            "Ledger",
+            "<p class=\"empty-line\">No citable facts yet.</p>",
+        )
+    } else {
+        section("Ledger", &list_block(&rows))
+    };
+    if items.as_array().map(|a| !a.is_empty()).unwrap_or(false) {
+        html.push_str(&section("Hooks / gear", &pack(items)));
+    }
+    html
+}
+
+fn quorum_hands(state: &Value) -> String {
+    let pc = pc_of(state);
+    let attn = pc.get("attention").map(json_i64).unwrap_or(0);
+    let refresh = pc
+        .get("refresh_attention")
+        .map(json_i64)
+        .unwrap_or(attn)
+        .max(1);
+    section(
+        "Attention",
+        &track(
+            "Attention",
+            &Value::from(attn),
+            &Value::from(refresh),
+            "mind",
+        ),
+    )
+}
+
+fn quorum_play(state: &Value) -> String {
+    let _ = state;
+    section(
+        "Protocol moves",
+        &plays_block(
+            &(chip("Propose", &serde_json::json!({}), true)
+                + &chip("Challenge", &serde_json::json!({}), true)
+                + &chip("Cite", &serde_json::json!({}), true)
+                + &chip("Retrieve", &serde_json::json!({"type":"retrieve"}), false)
+                + &chip("Pass", &serde_json::json!({"type":"pass"}), false)),
+        ),
+    )
+}
+
+fn storyteller_you(pc: &Value) -> String {
+    let abilities = sorted_num(pairs(
+        pc.get("skills")
+            .or_else(|| pc.get("abilities"))
+            .unwrap_or(&Value::Null),
+    ));
+    if abilities.is_empty() {
+        String::new()
+    } else {
+        section("Abilities", &ratings(&abilities))
+    }
+}
+
+fn storyteller_play(state: &Value) -> String {
+    let pc = pc_of(state);
+    let mut chips = String::new();
+    for (ability, _) in sorted_num(pairs(
+        pc.get("skills")
+            .or_else(|| pc.get("abilities"))
+            .unwrap_or(&Value::Null),
+    ))
+    .into_iter()
+    .take(10)
+    {
+        chips.push_str(&chip(&ability, &serde_json::json!({}), true));
+    }
+    plays_block(&chips)
+}
+
+fn amber_you(pc: &Value, system: &Value) -> String {
+    let raw = pc
+        .get("ranks")
+        .or_else(|| pc.get("attributes"))
+        .or_else(|| pc.get("stats"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let names: Vec<String> = system
+        .get("attributes")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            ["Psyche", "Strength", "Endurance", "Warfare"]
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        });
+    let ranks: Vec<(String, String)> = names
+        .iter()
+        .map(|n| {
+            (
+                n.clone(),
+                json_text(raw.get(n).unwrap_or(&Value::String("—".into()))),
+            )
+        })
+        .collect();
+    section("Ranks", &ratings(&ranks))
+}
+
+fn amber_pack(items: &Value, _state: &Value) -> String {
+    pack(items)
+}
+
+fn amber_play(state: &Value) -> String {
+    let system = system_of(state);
+    let names: Vec<String> = system
+        .get("attributes")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            ["Psyche", "Strength", "Endurance", "Warfare"]
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        });
+    let chips = names
+        .iter()
+        .map(|attr| chip(&format!("Contest · {attr}"), &serde_json::json!({}), true))
+        .collect::<String>();
+    plays_block(&chips)
+}
+
+fn pool_play(state: &Value) -> String {
+    let pc = pc_of(state);
+    let mut chips = String::new();
+    for (skill, _) in sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)))
+        .into_iter()
+        .take(10)
+    {
+        chips.push_str(&chip(&skill, &serde_json::json!({}), true));
+    }
+    plays_block(&chips)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn every_catalogue_family_resolves() {
+        for family in FAMILIES {
+            let system = json!({"family": family});
+            assert_eq!(resolve(&system), Some(family));
+        }
+    }
+
+    #[test]
+    fn a_renamed_family_key_still_resolves_from_sheet() {
+        assert_eq!(resolve(&json!({"sheet": "fate"})), Some("fate"));
+        assert_eq!(resolve(&json!({"id": "quorum"})), Some("quorum"));
+        assert_eq!(resolve(&json!({"family": "blank"})), None);
+    }
+
+    #[test]
+    fn each_family_paints_you_pack_and_play() {
+        for family in FAMILIES {
+            let system = json!({"family": family, "hands": true});
+            let pc = json!({
+                "name": "Ada",
+                "proficiency": {"Brawn": 2},
+                "investigative": {"Notice": 1},
+                "skills": {"Athletics": 1},
+                "fate_points": 3
+            });
+            let state = json!({"system": system, "pc": pc, "items": []});
+            let sheet = you(&pc, &system, "<p>base</p>");
+            assert!(!sheet.is_empty(), "{family} painted an empty You sheet");
+            let pack = pack_html(&json!([]), &state);
+            assert!(!pack.is_empty(), "{family} painted an empty pack");
+            let played = play(&state, "<button>Act</button>");
+            assert!(played.contains("Act"), "{family} dropped the play actions");
+        }
+        let gumshoe = json!({
+            "system": {"family": "gumshoe", "hands": true},
+            "pc": {"investigative": {"Notice": 1}}
+        });
+        let hands_html = hands(&gumshoe).expect("gumshoe hands");
+        assert!(hands_html.contains("Notice"));
+        let dicebound_you = you(
+            &json!({"proficiency": {"Brawn": 2}}),
+            &json!({"family": "dicebound"}),
+            "",
+        );
+        assert!(dicebound_you.contains("Brawn"));
+        let fate_you = you(&json!({}), &json!({"family": "fate"}), "");
+        assert!(fate_you.contains("Consequences"));
+    }
+}
+
+// silence unused import in native tests
+#[allow(dead_code)]
+fn _ui() {
+    let _ = ui::sheet;
+}

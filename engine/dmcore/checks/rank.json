@@ -7,10 +7,15 @@
     "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
     "setup": [
       ["kind", ["lower", "$input.difficulty"]],
-      ["a", ["or_else", ["rating", "$input.ability"], 0]],
-      ["b", ["int", ["or_else", "$input.target_rank", ["or_else", "$input.dc", 0]]]],
-      ["end", ["in", "$kind", "endurance", "duration", "long"]],
       ["stuff", ["in", "$kind", "stuff"]],
+      ["sheet_stuff", ["field", "stuff"]],
+      ["rated", ["or_else", ["rating", "$input.ability"], 0]],
+      ["a", ["if", ["and", "$stuff", ["not", ["in", "$sheet_stuff", null, ""]]], ["int", "$sheet_stuff"], "$rated"]],
+      ["b", ["int", ["or_else", "$input.target_rank", ["or_else", "$input.dc", ["or_else", "$input.pool", 0]]]]],
+      ["end", ["in", "$kind", "endurance", "duration", "long"]],
+      ["power", ["eq", "$kind", "power"]],
+      ["auction", ["eq", "$kind", "auction"]],
+      ["flag", ["max", 0, ["int", ["or_else", "$input.power", 0]]]],
       ["changed", ["and", ["not", ["or", "$end", "$stuff"]], ["or", "$input.footing_changed", ["in", "$kind", "footing"]]]],
       ["word", ["lower", "$input.purpose"]],
       ["tactic", ["if", ["in", "$word", "help", "cheat", "leave"], "$word", "attribute"]],
@@ -29,15 +34,15 @@
       ["summary", {"attribute": "$attr", "a_rank": "$a", "b_rank": "$b", "winner": "$winner", "footing_changed": "$changed"}]
     ],
     "report": {
-      "success": ["not", ["eq", ["if", "$stuff", "none", "$winner"], "b"]],
-      "natural": "$a",
-      "total": "$a",
-      "modifier": ["if", "$stuff", 0, "$b"],
-      "difficulty": ["if", "$stuff", "stuff", "$attr"],
-      "margin": ["if", "$stuff", "$a", ["if", "$leave", 0, ["sub", ["if", ["eq", "$b", 0], 99, "$b"], ["if", ["eq", "$a", 0], 99, "$a"]]]],
+      "success": ["if", "$power", ["gte", "$flag", 1], ["if", "$auction", ["gte", "$b", 1], ["not", ["eq", ["if", "$stuff", "none", "$winner"], "b"]]]],
+      "natural": ["if", "$power", "$flag", "$a"],
+      "total": ["if", "$power", "$flag", ["if", "$auction", "$b", "$a"]],
+      "modifier": ["if", ["or", "$stuff", "$power"], 0, "$b"],
+      "difficulty": ["if", "$stuff", "stuff", ["if", "$power", "power", ["if", "$auction", "auction", "$attr"]]],
+      "margin": ["if", "$stuff", "$a", ["if", "$power", "$flag", ["if", "$auction", "$b", ["if", "$leave", 0, ["sub", ["if", ["eq", "$b", 0], 99, "$b"], ["if", ["eq", "$a", 0], 99, "$a"]]]]]],
       "dice": "$faces",
-      "level": ["if", "$stuff", "$lean", ["if", "$end", "$duration", ["if", "$leave", "leave", ["if", "$changed", "footing", ["if", "$tie", "tie", ["if", "$wins", "outrank", "outranked"]]]]]],
-      "detail": ["if", "$stuff", {"stuff": "$a", "lean": "$lean", "note": ["if", ["gt", "$a", 0], "Good stuff: lean luck and coincidence toward this character.", ["if", ["gt", 0, "$a"], "Bad stuff: lean luck and coincidence against this character.", "No stuff: no luck lean either way."]]}, ["merge", "$summary", ["if", "$end", {"duration": "$duration"}, ["if", "$changed", {"tactic": "$tactic"}, {}]]]]
+      "level": ["if", "$stuff", "$lean", ["if", "$power", ["if", ["gte", "$flag", 1], "declared", "refused"], ["if", "$auction", "auction", ["if", "$end", "$duration", ["if", "$leave", "leave", ["if", "$changed", "footing", ["if", "$tie", "tie", ["if", "$wins", "outrank", "outranked"]]]]]]]],
+      "detail": ["if", "$stuff", {"stuff": "$a", "lean": "$lean", "note": ["if", ["gt", "$a", 0], "Good stuff: lean luck and coincidence toward this character.", ["if", ["gt", 0, "$a"], "Bad stuff: lean luck and coincidence against this character.", "No stuff: no luck lean either way."]]}, ["if", "$power", {"power": "$flag", "declared": ["gte", "$flag", 1]}, ["if", "$auction", {"attribute": "$attr", "rank": "$b", "bid": "$b"}, ["merge", "$summary", ["if", "$end", {"duration": "$duration"}, ["if", "$changed", {"tactic": "$tactic"}, {}]]]]]]
     }
   }
 }

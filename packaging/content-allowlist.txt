@@ -25,3 +25,4 @@ rulesets/contextbound.json
 rulesets/deathtodice.json
 rulesets/lantern-struggle.json
 rulesets/relay-compact.json
+rulesets/starters/**
