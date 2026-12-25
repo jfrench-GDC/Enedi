@@ -2139,11 +2139,14 @@ fn pile_document(campaign: &Value, extra: &Value) -> Value {
 /// see. The saved campaign still holds every stored key.
 fn hide_piles(value: &mut Value, campaign: &Value, seat: &str) {
     let doc = pile_document(campaign, value);
+    // Command-log events stay executor-shaped in the save so replay can
+    // match them. The player clone can still name the acting seat.
+    stamp_command_log_for_view(value);
     hide_pile_maps(value, &doc, seat);
     let visible = visible_card_ids(value);
     let hidden = hidden_card_ids(campaign, &doc, seat);
     let catalog = catalog_card_ids(&doc);
-    hide_hidden_traffic(value, &visible, &hidden, &catalog, seat);
+    hide_hidden_traffic(value, campaign, &doc, &visible, &hidden, &catalog, seat);
 }
 
 fn visible_card_ids(value: &Value) -> Vec<String> {
@@ -2243,6 +2246,8 @@ fn catalog_card_ids(doc: &Value) -> Vec<String> {
 
 fn hide_hidden_traffic(
     value: &mut Value,
+    campaign: &Value,
+    doc: &Value,
     visible: &[String],
     hidden: &[String],
     catalog: &[String],
@@ -2250,24 +2255,23 @@ fn hide_hidden_traffic(
 ) {
     match value {
         Value::Object(map) => {
-            let zones = map.get("zones").cloned();
             for key in ["mutations", "events", "trace"] {
                 if let Some(Value::Array(rows)) = map.get_mut(key) {
                     rows.retain(|row| {
-                        traffic_visible(row, visible, hidden, catalog, seat, zones.as_ref())
+                        traffic_visible(row, campaign, doc, visible, hidden, catalog, seat)
                     });
                 }
             }
             let keys: Vec<String> = map.keys().cloned().collect();
             for key in keys {
                 if let Some(child) = map.get_mut(&key) {
-                    hide_hidden_traffic(child, visible, hidden, catalog, seat);
+                    hide_hidden_traffic(child, campaign, doc, visible, hidden, catalog, seat);
                 }
             }
         }
         Value::Array(items) => {
             for item in items {
-                hide_hidden_traffic(item, visible, hidden, catalog, seat);
+                hide_hidden_traffic(item, campaign, doc, visible, hidden, catalog, seat);
             }
         }
         _ => {}
@@ -2276,11 +2280,12 @@ fn hide_hidden_traffic(
 
 fn traffic_visible(
     row: &Value,
+    campaign: &Value,
+    doc: &Value,
     visible: &[String],
     hidden: &[String],
     catalog: &[String],
     seat: &str,
-    zones: Option<&Value>,
 ) -> bool {
     let mut names = Vec::new();
     collect_traffic_names(row, &mut names);
@@ -2300,7 +2305,7 @@ fn traffic_visible(
     if actor.as_deref() == Some(seat) {
         return true;
     }
-    if actor.is_none() && dest_pile_holds_cards(zones, row, &cards) {
+    if actor.is_none() && dest_pile_unique_to_seat(campaign, doc, seat, row, &cards) {
         return true;
     }
     // Another seat holding the same authored id does not make that seat's
@@ -2311,7 +2316,28 @@ fn traffic_visible(
     })
 }
 
-fn dest_pile_holds_cards(zones: Option<&Value>, row: &Value, cards: &[String]) -> bool {
+fn stored_campaign_zones(campaign: &Value) -> Option<&Value> {
+    campaign
+        .pointer("/session/zones")
+        .or_else(|| campaign.get("zones"))
+}
+
+fn pile_holds_cards(zones: &Value, key: &str, cards: &[String]) -> bool {
+    let Some(pile) = zones.get(key).and_then(Value::as_array) else {
+        return false;
+    };
+    cards
+        .iter()
+        .all(|card| pile.iter().any(|item| crate::piles::card_id(item) == *card))
+}
+
+fn dest_pile_unique_to_seat(
+    campaign: &Value,
+    doc: &Value,
+    seat: &str,
+    row: &Value,
+    cards: &[String],
+) -> bool {
     let dest = row
         .get("after")
         .and_then(Value::as_str)
@@ -2325,15 +2351,75 @@ fn dest_pile_holds_cards(zones: Option<&Value>, row: &Value, cards: &[String]) -
     if dest.is_empty() {
         return false;
     }
-    let Some(pile) = zones
-        .and_then(|zones| zones.get(dest))
-        .and_then(Value::as_array)
-    else {
+    let personal = crate::piles::zone_meta(doc, dest)
+        .and_then(|meta| meta.get("owner"))
+        .and_then(Value::as_str)
+        == Some("personal");
+    if !personal {
+        return false;
+    }
+    let Some(zones) = stored_campaign_zones(campaign) else {
         return false;
     };
-    cards
-        .iter()
-        .all(|card| pile.iter().any(|item| crate::piles::card_id(item) == *card))
+    let own_key = format!("{seat}/{dest}");
+    let own_key = if zones.get(&own_key).is_some() {
+        own_key
+    } else {
+        dest.to_string()
+    };
+    if !pile_holds_cards(zones, &own_key, cards) {
+        return false;
+    }
+    let Some(map) = zones.as_object() else {
+        return true;
+    };
+    !map.iter().any(|(key, _)| {
+        key.split_once('/')
+            .is_some_and(|(owner, zone)| owner != seat && zone == dest)
+            && pile_holds_cards(zones, key, cards)
+    })
+}
+
+fn stamp_command_log_for_view(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Object(log)) = map.get_mut("command_log") {
+                for entry in log.values_mut() {
+                    let actor = entry
+                        .pointer("/request/actor")
+                        .or_else(|| entry.pointer("/request/inputs/actor"))
+                        .and_then(Value::as_str)
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_string);
+                    let Some(actor) = actor else {
+                        continue;
+                    };
+                    let Some(events) = entry.get_mut("events").and_then(Value::as_array_mut) else {
+                        continue;
+                    };
+                    for event in events {
+                        if event.pointer("/payload/actor").is_some() {
+                            continue;
+                        }
+                        if let Some(payload) =
+                            event.get_mut("payload").and_then(Value::as_object_mut)
+                        {
+                            payload.insert("actor".into(), json!(actor));
+                        }
+                    }
+                }
+            }
+            for child in map.values_mut() {
+                stamp_command_log_for_view(child);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                stamp_command_log_for_view(item);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn traffic_actor(row: &Value) -> Option<String> {
@@ -2406,8 +2492,18 @@ fn stamp_row_list(value: &mut Value, previous: &Value, key: &str, actor: &str, e
     let Some(rows) = value.get_mut(key).and_then(Value::as_array_mut) else {
         return;
     };
-    for row in rows {
-        if prior.iter().any(|seen| seen == row) {
+    // Trace, mutation, and event lists append. A new row can equal an earlier
+    // unstamped row, so identity is the suffix after the previous length.
+    let start = if rows.len() >= prior.len() {
+        prior.len()
+    } else {
+        0
+    };
+    for (index, row) in rows.iter_mut().enumerate() {
+        if start == 0 && prior.iter().any(|seen| seen == row) {
+            continue;
+        }
+        if index < start {
             continue;
         }
         if event {
@@ -5462,25 +5558,29 @@ mod tests {
             "step": "0",
             "actor": "ada"
         });
+        let campaign = lantern_campaign();
+        let doc = campaign["document"].clone();
         assert!(
             traffic_visible(
                 &row,
+                &campaign,
+                &doc,
                 &["lantern_notes".into()],
                 &["lantern_notes".into()],
                 &["lantern_notes".into()],
-                "ada",
-                None
+                "ada"
             ),
             "the acting seat must keep a shared-id trace that names the card"
         );
         assert!(
             !traffic_visible(
                 &row,
+                &campaign,
+                &doc,
                 &["lantern_notes".into()],
                 &["lantern_notes".into()],
                 &["lantern_notes".into()],
-                "bo",
-                None
+                "bo"
             ),
             "another seat must not keep that shared-id trace"
         );
@@ -5707,24 +5807,28 @@ mod tests {
             "zone_from": "hand",
             "actor": "ada"
         });
+        let campaign = distinct_hand_campaign();
+        let doc = campaign["document"].clone();
         assert!(
             !traffic_visible(
                 &row,
+                &campaign,
+                &doc,
                 &["bo_notes".into()],
                 &["ada_notes".into()],
                 &["ada_notes".into(), "bo_notes".into()],
-                "bo",
-                None
+                "bo"
             ),
             "a card object must count as a hidden card name"
         );
         assert!(traffic_visible(
             &row,
+            &campaign,
+            &doc,
             &["ada_notes".into()],
             &[],
             &["ada_notes".into(), "bo_notes".into()],
-            "ada",
-            None
+            "ada"
         ));
     }
 
@@ -5872,5 +5976,209 @@ mod tests {
                 "bo answer replay result leaked ada hand: {stolen}"
             );
         }
+    }
+
+    #[test]
+    fn an_unstamped_shared_card_move_does_not_leak_when_both_dest_piles_hold_it() {
+        let mut campaign = lantern_campaign();
+        campaign["session"]["zones"] = json!({
+            "opposition": ["tangled_mark"],
+            "ada/hand": [],
+            "ada/spent": ["lantern_notes"],
+            "bo/hand": [],
+            "bo/spent": ["lantern_notes"]
+        });
+        campaign["session"]["mutations"] = json!([{
+            "source": "interpret:move",
+            "group": "staged",
+            "committed": false,
+            "key": ["zone", "hand", "spent"],
+            "before": "lantern_notes",
+            "after": "spent",
+            "refunded": false,
+            "card": "lantern_notes",
+            "zone_from": "hand"
+        }]);
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": campaign,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&bo),
+            "connection_id": "bo",
+        }));
+        assert!(
+            !traffic_names_card(&bo_project["view"]["session"]["mutations"], "lantern_notes"),
+            "bo spent holding lantern_notes must not keep an unstamped hidden move: {bo_project}"
+        );
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&bo),
+            "connection_id": "ada",
+        }));
+        assert!(
+            !traffic_names_card(&ada_project["view"]["session"]["mutations"], "lantern_notes"),
+            "an unstamped shared-id move stays hidden when both dest piles hold the card: {ada_project}"
+        );
+    }
+
+    #[test]
+    fn the_acting_seat_keeps_its_own_command_log_card_events() {
+        let mut campaign = distinct_hand_campaign();
+        campaign["document"]["procedures"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": "miss",
+                "actor": "self",
+                "player_action": true,
+                "inputs": [],
+                "steps": [{"op": "move", "card": "secret_slip", "from": "hand", "to": "spent"}]
+            }));
+        campaign["session"]["document"] = campaign["document"].clone();
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": campaign,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-log-event", "procedure": "miss", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert!(
+            traffic_names_card(&played["result"]["command_log"], "secret_slip"),
+            "ada lost her own command-log card event: {played}"
+        );
+        let saved_log = &played["state"]["receipts"]["cmd-log-event"]["applied"]["command_log"];
+        assert!(
+            saved_log["cmd-log-event"]["events"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .all(|event| event.pointer("/payload/actor").is_none()),
+            "saved command log events stay executor-shaped: {saved_log}"
+        );
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&played),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let replay = call(json!({
+            "op": "submit",
+            "state": state_of(&bo),
+            "connection_id": "bo",
+            "command": {"type": "play", "schema": 1, "id": "cmd-log-event", "procedure": "miss", "actor": "ada", "inputs": {}},
+        }));
+        assert_ne!(replay["code"], "APPLIED", "{replay}");
+        if replay.get("result").is_some() {
+            assert!(
+                !traffic_names_card(&replay["result"]["command_log"], "secret_slip"),
+                "bo replay leaked ada command-log card event: {replay}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_repeated_unstamped_trace_still_records_the_acting_seat() {
+        let mut campaign = lantern_campaign();
+        campaign["document"]["procedures"][0]["steps"][0]["as"] = json!("lantern_notes");
+        campaign["session"]["document"] = campaign["document"].clone();
+        campaign["session"]["trace"] = json!([
+            {"procedure": "interpret", "kind": "move", "text": "lantern_notes", "step": "0"},
+            {"procedure": "interpret", "kind": "adjust", "text": "adjust", "step": "1"}
+        ]);
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": campaign,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-repeat-trace", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        let saved_trace = played["state"]["campaigns"]["lantern-campaign"]["session"]["trace"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            saved_trace.len() >= 4,
+            "play should append the repeated trace: {saved_trace:?}"
+        );
+        assert!(
+            saved_trace
+                .iter()
+                .skip(2)
+                .all(|row| row.get("actor").and_then(Value::as_str) == Some("ada")),
+            "repeated trace rows must record the acting seat: {saved_trace:?}"
+        );
+        assert!(
+            traffic_names_card(&played["result"]["session"]["trace"], "lantern_notes"),
+            "ada lost her repeated shared-id trace: {played}"
+        );
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&played),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&bo),
+            "connection_id": "bo",
+        }));
+        let leaked = bo_project["view"]["session"]["trace"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| {
+                row.get("text").and_then(Value::as_str) == Some("lantern_notes")
+                    && row.get("actor").and_then(Value::as_str) == Some("ada")
+            });
+        assert!(
+            !leaked,
+            "bo view kept ada's repeated shared-id trace: {bo_project}"
+        );
     }
 }
