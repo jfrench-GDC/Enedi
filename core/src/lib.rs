@@ -11,6 +11,8 @@ pub mod executor;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod graph_mirror;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod host_http;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod host_store;
 pub mod kernel;
 pub mod migration;
@@ -24,7 +26,6 @@ pub mod pack;
 pub mod pack_harvest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pack_launch;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod platform;
 pub mod protocol;
 #[cfg(feature = "python")]
@@ -38,6 +39,8 @@ pub mod sheet;
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod table_host;
 pub use compiler::{compile, Report};
 use model::Ruleset;
 pub use model::AUTHORING_FORMAT;
@@ -539,6 +542,43 @@ mod python {
     fn host_platform(request: &str) -> PyResult<String> {
         crate::platform::platform_service(request).map_err(PyValueError::new_err)
     }
+    #[pyfunction(name = "table_host")]
+    fn host_table(request: &str) -> PyResult<String> {
+        crate::table_host::table_host(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction(name = "verify_object_url_for")]
+    fn host_verify_object(secret: &[u8], url: &str, now: i64, method: &str) -> PyResult<String> {
+        crate::platform::verify_object_url_for(secret, url, now, method)
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction(name = "verify_session")]
+    fn host_verify_session(
+        token: &str,
+        now: i64,
+        issuer: &str,
+        secret: &[u8],
+        jwks_json: Option<&str>,
+    ) -> PyResult<String> {
+        let jwks = match jwks_json {
+            Some(raw) if !raw.is_empty() => Some(
+                serde_json::from_str(raw).map_err(|err| PyValueError::new_err(err.to_string()))?,
+            ),
+            _ => None,
+        };
+        let claims = crate::platform::verify_session(token, now, issuer, secret, jwks.as_ref())
+            .map_err(PyValueError::new_err)?;
+        Ok(json!({"sub": claims.sub, "exp": claims.exp, "iss": claims.iss}).to_string())
+    }
+    #[pyfunction(name = "seller_profile")]
+    fn host_seller_profile(database_url: &str, uid: &str) -> PyResult<String> {
+        let mut client =
+            crate::platform::neon::connect(database_url).map_err(PyValueError::new_err)?;
+        match crate::platform::neon::seller_profile(&mut client, uid) {
+            Ok(Some(profile)) => Ok(profile.to_string()),
+            Ok(None) => Ok("null".into()),
+            Err(err) => Err(PyValueError::new_err(err)),
+        }
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
@@ -603,6 +643,10 @@ mod python {
         m.add_class::<crate::python_persist::NativeGraphMirror>()?;
         m.add_function(wrap_pyfunction!(host_session, m)?)?;
         m.add_function(wrap_pyfunction!(host_platform, m)?)?;
+        m.add_function(wrap_pyfunction!(host_table, m)?)?;
+        m.add_function(wrap_pyfunction!(host_verify_object, m)?)?;
+        m.add_function(wrap_pyfunction!(host_verify_session, m)?)?;
+        m.add_function(wrap_pyfunction!(host_seller_profile, m)?)?;
         Ok(())
     }
 }

@@ -325,19 +325,10 @@ const ROUTES = {
 };
 
 export default {
-  async fetch(request) {
-    const route = ROUTES[new URL(request.url).pathname];
-    if (!route) return Response.json({ error: 'Not found.' }, { status: 404 });
-    if (request.method !== 'POST') return Response.json({ error: 'POST only.' }, { status: 405 });
-    try {
-      const who = await caller(request);
-      const body = await request.json().catch(() => ({}));
-      return Response.json(await route(who, body));
-    } catch (err) {
-      if (err instanceof HttpError) return Response.json({ error: err.message }, { status: err.status });
-      if (err instanceof Rejected) return Response.json({ error: err.message }, { status: 422 });
-      console.error('shop:', err);
-      return Response.json({ error: 'The store hit an error. Try again shortly.' }, { status: 500 });
-    }
+  async fetch() {
+    return Response.json(
+      { error: 'The shop HTTP host is the Rust platform service.' },
+      { status: 410 },
+    );
   },
 };
