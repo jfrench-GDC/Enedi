@@ -228,7 +228,7 @@ impl Host {
         // restore_file failed, so the live file may still hold the rejected write.
         // Keep the previous snapshot where startup will prefer it.
         let tmp = format!("{}.tmp", self.config.state_path);
-        if std::fs::write(&tmp, previous.to_string()).is_ok() {
+        if recovery_tmp_write(&tmp, previous) {
             let _ = replace_state_file(&tmp, &self.config.state_path);
             if read_state_file(&self.config.state_path).as_ref() == Some(previous) {
                 return;
@@ -239,7 +239,7 @@ impl Host {
         }
         let bak = format!("{}.bak", self.config.state_path);
         if std::fs::write(&bak, previous.to_string()).is_ok() {
-            let _ = std::fs::remove_file(&self.config.state_path);
+            let _ = remove_rejected_live_file(&self.config.state_path);
         }
     }
 }
@@ -247,6 +247,24 @@ impl Host {
 #[cfg(test)]
 thread_local! {
     static FAIL_FILE_RESTORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FAIL_RECOVERY_TMP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FAIL_LIVE_REMOVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn recovery_tmp_write(tmp: &str, previous: &Value) -> bool {
+    #[cfg(test)]
+    if FAIL_RECOVERY_TMP.with(|flag| flag.get()) {
+        return false;
+    }
+    std::fs::write(tmp, previous.to_string()).is_ok()
+}
+
+fn remove_rejected_live_file(state_path: &str) -> bool {
+    #[cfg(test)]
+    if FAIL_LIVE_REMOVE.with(|flag| flag.get()) {
+        return false;
+    }
+    std::fs::remove_file(state_path).is_ok()
 }
 
 fn read_state_file(path: &str) -> Option<Value> {
@@ -280,11 +298,12 @@ fn snapshot_is_newer(candidate: &str, current: &str) -> bool {
 fn newest_readable_snapshot(state_path: &str) -> Option<String> {
     let tmp = format!("{state_path}.tmp");
     let next = format!("{state_path}.next");
+    let bak = format!("{state_path}.bak");
     let mut chosen = None;
     if read_state_file(state_path).is_some() {
         chosen = Some(state_path.to_string());
     }
-    for candidate in [&tmp, &next] {
+    for candidate in [&tmp, &next, &bak] {
         if read_state_file(candidate).is_none() {
             continue;
         }
@@ -302,6 +321,7 @@ fn newest_readable_snapshot(state_path: &str) -> Option<String> {
 fn promote_recovered_snapshot(state_path: &str) {
     let tmp = format!("{state_path}.tmp");
     let next = format!("{state_path}.next");
+    let bak = format!("{state_path}.bak");
     if let Some(source) = newest_readable_snapshot(state_path) {
         if source != state_path {
             let _ = replace_state_file(&source, state_path);
@@ -313,6 +333,9 @@ fn promote_recovered_snapshot(state_path: &str) {
         }
         if read_state_file(&next).is_some() && !snapshot_is_newer(&next, state_path) {
             let _ = std::fs::remove_file(&next);
+        }
+        if read_state_file(&bak).is_some() && !snapshot_is_newer(&bak, state_path) {
+            let _ = std::fs::remove_file(&bak);
         }
     }
 }
@@ -2382,6 +2405,72 @@ mod tests {
         }
     }
 
+    struct FailRecoveryTmp;
+
+    impl FailRecoveryTmp {
+        fn arm() -> Self {
+            FAIL_RECOVERY_TMP.with(|flag| flag.set(true));
+            Self
+        }
+    }
+
+    impl Drop for FailRecoveryTmp {
+        fn drop(&mut self) {
+            FAIL_RECOVERY_TMP.with(|flag| flag.set(false));
+        }
+    }
+
+    struct FailLiveRemove;
+
+    impl FailLiveRemove {
+        fn arm() -> Self {
+            FAIL_LIVE_REMOVE.with(|flag| flag.set(true));
+            Self
+        }
+    }
+
+    impl Drop for FailLiveRemove {
+        fn drop(&mut self) {
+            FAIL_LIVE_REMOVE.with(|flag| flag.set(false));
+        }
+    }
+
+    fn bak_recovery_host() -> Option<(std::path::PathBuf, Host, Value)> {
+        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
+        });
+        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+            return None;
+        };
+        let state_path = temp_state_path();
+        std::fs::write(
+            &state_path,
+            json!({"objects": {"keep.png": "YQ=="}}).to_string(),
+        )
+        .unwrap();
+        client
+            .batch_execute(
+                "create table if not exists platform_secrets (
+                    key text primary key,
+                    value text not null,
+                    updated_at timestamptz not null default now()
+                 );
+                 insert into platform_secrets (key, value) values (
+                    'enedi_host_state',
+                    '{\"objects\":{\"keep.png\":\"YQ==\"}}'
+                 )
+                 on conflict (key) do update set value = excluded.value;",
+            )
+            .expect("snapshot table");
+        let host = Host::new(HostConfig {
+            database_url: url,
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let previous = host.platform_state.clone();
+        Some((state_path, host, previous))
+    }
+
     #[test]
     fn a_failed_restore_does_not_keep_the_rejected_snapshot() {
         let _guard = postgres_guard();
@@ -2453,6 +2542,105 @@ mod tests {
                 .get("rejected.png")
                 .is_none(),
             "restart must not load a write whose restore failed"
+        );
+    }
+
+    #[test]
+    fn a_failed_live_delete_still_loads_the_backup_snapshot() {
+        let _guard = postgres_guard();
+        let Some((state_path, mut host, previous)) = bak_recovery_host() else {
+            return;
+        };
+        host.platform_state = json!({"objects": {"keep.png": "YQ==", "rejected.png": "Yg=="}});
+        host.config.database_url =
+            "postgresql://ubuntu@/postgres?host=/var/run/postgresql-missing&sslmode=disable".into();
+        let failed = {
+            let _restore = FailFileRestore::arm();
+            let _tmp = FailRecoveryTmp::arm();
+            let _live = FailLiveRemove::arm();
+            host.persist(&previous).is_err()
+        };
+        let live = std::fs::read_to_string(&state_path).unwrap_or_default();
+        let bak =
+            std::fs::read_to_string(format!("{}.bak", state_path.display())).unwrap_or_default();
+        let restarted = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert!(
+            failed,
+            "persist must fail when the database cannot be opened"
+        );
+        assert!(
+            live.contains("rejected.png"),
+            "this regression keeps the rejected live file in place: {live}"
+        );
+        assert!(
+            bak.contains("keep.png") && !bak.contains("rejected.png"),
+            "recovery must still write the previous snapshot to .bak: {bak}"
+        );
+        assert_eq!(
+            restarted.platform_state["objects"]["keep.png"], "YQ==",
+            "restart must load .bak when the rejected live file could not be deleted"
+        );
+        assert!(
+            restarted.platform_state["objects"]
+                .get("rejected.png")
+                .is_none(),
+            "a leftover rejected live file must not outrank the backup snapshot"
+        );
+    }
+
+    #[test]
+    fn a_stale_next_does_not_outrank_the_backup_snapshot() {
+        let _guard = postgres_guard();
+        let Some((state_path, mut host, previous)) = bak_recovery_host() else {
+            return;
+        };
+        let next = format!("{}.next", state_path.display());
+        std::fs::write(&next, json!({"objects": {"stale.png": "Yw=="}}).to_string()).unwrap();
+        let stale = SystemTime::now()
+            .checked_sub(std::time::Duration::from_secs(30))
+            .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&next)
+            .unwrap()
+            .set_modified(stale)
+            .unwrap();
+        host.platform_state = json!({"objects": {"keep.png": "YQ==", "rejected.png": "Yg=="}});
+        host.config.database_url =
+            "postgresql://ubuntu@/postgres?host=/var/run/postgresql-missing&sslmode=disable".into();
+        let failed = {
+            let _restore = FailFileRestore::arm();
+            let _tmp = FailRecoveryTmp::arm();
+            host.persist(&previous).is_err()
+        };
+        let restarted = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert!(
+            failed,
+            "persist must fail when the database cannot be opened"
+        );
+        assert_eq!(
+            restarted.platform_state["objects"]["keep.png"], "YQ==",
+            "restart must keep the backup snapshot after live-file recovery"
+        );
+        assert!(
+            restarted.platform_state["objects"]
+                .get("stale.png")
+                .is_none(),
+            "a stale .next recovery file must not outrank .bak"
+        );
+        assert!(
+            restarted.platform_state["objects"]
+                .get("rejected.png")
+                .is_none(),
+            "restart must not load the rejected write"
         );
     }
 }
