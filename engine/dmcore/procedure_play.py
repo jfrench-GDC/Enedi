@@ -170,11 +170,14 @@ def _check_path(runner, row, path=(), bindings=None, actor=None):
             op = step["op"]
             if step.get("visibility", "public") != "public":
                 raise ValueError("Private action")
-            if op == "roll" and (
-                step.get("again") or step.get("explode")
-                or step.get("instrument") in ("family", "storyteller")
-            ):
+            if op == "roll" and step.get("instrument") in ("family", "storyteller"):
                 raise ValueError("Unsupported roll instrument")
+            if op == "roll" and (step.get("again") or step.get("explode")):
+                sides = int(step.get("sides") or 10)
+                again = step.get("again")
+                threshold = int(again) if again not in (None, False, 0, "") else sides
+                if not 2 <= threshold <= sides:
+                    raise ValueError("Check the explosion threshold")
             if op == "branch":
                 check(step.get("then") or [])
                 check(step.get("else") or [])

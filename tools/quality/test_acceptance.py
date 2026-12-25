@@ -606,6 +606,37 @@ class AcceptanceWorkflow(unittest.TestCase):
                     [step.get("uses") for step in steps[:check]],
                 )
 
+    def test_standards_installs_the_wasm_target_before_the_browser_evidence(self):
+        setup = (REPO / ".github/actions/setup-acceptance/action.yml").read_text()
+        self.assertIn("wasm32-unknown-unknown", setup)
+        self.assertIn("wasm-bindgen-cli", setup)
+        workflow = yaml.safe_load((REPO / ".github/workflows/quality.yml").read_text())
+        steps = workflow["jobs"]["standards"]["steps"]
+        check = next(
+            i for i, step in enumerate(steps) if "verify-acceptance" in step.get("run", "")
+        )
+        prepared = "\n".join(
+            (step.get("run") or "") + (step.get("uses") or "") for step in steps[:check]
+        )
+        self.assertIn("setup-acceptance", prepared)
+        build = (REPO / "web" / "build.sh").read_text()
+        self.assertIn("rustup target add wasm32-unknown-unknown", build)
+        self.assertIn("wasm-bindgen", build)
+
+    def test_studio_builds_wasm_before_the_desk_browser_test(self):
+        workflow = yaml.safe_load((REPO / ".github/workflows/studio.yml").read_text())
+        steps = workflow["jobs"]["test-and-package"]["steps"]
+        check = next(
+            i
+            for i, step in enumerate(steps)
+            if "playwright test --project=desks" in step.get("run", "")
+        )
+        prepared = "\n".join(step.get("run") or "" for step in steps[:check])
+        self.assertIn("wasm32-unknown-unknown", prepared)
+        self.assertIn("web/build.sh", prepared)
+        config = (REPO / "e2e" / "playwright.config.ts").read_text()
+        self.assertIn("timeout: 180_000", config)
+
 
 class CodeOwners(unittest.TestCase):
     def test_acceptance_and_the_checker_require_the_product_owner(self):

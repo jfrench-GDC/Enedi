@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -23,11 +25,39 @@ class TestPlayerPanelScaffold(unittest.TestCase):
 
     def test_index_loads_panels_registry_and_families(self) -> None:
         html = (WEB / "index.html").read_text(encoding="utf-8")
-        self.assertIn('src="/panels.js"', html)
+        boot = (WEB / "boot.js").read_text(encoding="utf-8")
+        desk = (WEB.parents[2] / "web" / "src" / "desk.rs").read_text(encoding="utf-8")
+        panels = (WEB.parents[2] / "web" / "src" / "panels.rs").read_text(encoding="utf-8")
+        self.assertIn('<script type="module" src="/boot.js"></script>', html)
+        self.assertNotIn('src="/panels.js"', html)
+        self.assertIn('from "/pkg/enedi_web.js"', boot)
+        self.assertIn("await init()", boot)
+        self.assertIn("panels::you", desk)
+        self.assertIn("panels::pack_html", desk)
+        self.assertIn("panels::hands", desk)
+        self.assertIn("panels::play", desk)
         for family in FAMILIES:
             if family["id"] == "blank":
                 continue
-            self.assertIn(f'src="/panels/{family["id"]}.js"', html, family["id"])
+            self.assertNotIn(f'src="/panels/{family["id"]}.js"', html, family["id"])
+            self.assertIn(f'"{family["id"]}"', panels, family["id"])
+
+    @unittest.skipUnless(shutil.which("cargo"), "cargo is not installed")
+    def test_the_rust_panels_still_paint_each_family(self) -> None:
+        run = subprocess.run(
+            [
+                "cargo",
+                "test",
+                "--locked",
+                "--manifest-path",
+                str(WEB.parents[2] / "web" / "Cargo.toml"),
+                "panels::",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr or run.stdout)
 
     def test_panels_js_exports_dmpanels(self) -> None:
         text = (WEB / "panels.js").read_text(encoding="utf-8")

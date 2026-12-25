@@ -49,14 +49,17 @@ NATIVE_STILL = (
     "Engine.system_check still rolls a FitD resistance from the catalog",
     "critical resistance clear stays on the FitD catalog",
     "Engine.system_check still rolls a FitD fortune from the catalog",
+    "FitD push and assist stress costs stay on the catalog",
     "catalog gumshoe resolves as a built-in engine",
     "Engine.system_check still finds a catalog clue from the rating",
+    "Gumshoe clue-pool spends stay on the catalog",
     "catalog ore resolves as a built-in engine",
     "Engine.system_check still grades matching sets from the catalog",
     "catalog amber resolves as a built-in engine",
     "Engine.system_check still compares catalog ranks",
     "Engine.system_check still changes footing from the catalog",
     "powers, the creation auction, and stuff stay on the Amber catalog",
+    "Amber power use stays on the catalog",
     "catalog storyteller resolves as a built-in engine",
     "Engine.system_check still grades a classic d10 pool from the catalog",
     "willpower spend is seated separately",
@@ -68,11 +71,14 @@ NATIVE_STILL = (
     "engines.storyteller.soak still grades a soak pool on a vampire catalog campaign",
     "Engine.system_check still grades a classic d10 pool from a vampire catalog campaign",
     "Hunger dice stay out of scope on the vampire-masquerade overlay",
+    "vampire overlay cancellation and exploding tens stay on the catalog",
     "engines.storyteller.soak still grades a soak pool on a world-of-darkness catalog campaign",
     "Engine.system_check still grades a classic d10 pool from a world-of-darkness catalog campaign",
+    "world-of-darkness overlay cancellation and exploding tens stay on the catalog",
     "catalog year-zero resolves as an authored pool engine",
     "Engine.system_check still rolls a Year Zero pool from the catalog",
     "generated pool push attribute damage stays on the Year Zero catalog",
+    "Year Zero retained push results stay on the catalog",
     "catalog quorum resolves as a built-in engine",
     "Engine.system_check still retrieves against opacity from the catalog",
     "Engine.quorum_move still seals a catalog Frame digest",
@@ -100,6 +106,10 @@ CHECK_ACTION = "Prowl"
 CLUE_ABILITY = "Evidence Collection"
 # The fact a trained investigator learns when the clue procedure grants.
 CLUE_FACT = "blotter-page"
+# The extra fact a clue-pool spend buys after the core clue.
+CLUE_EXTRA_FACT = "blotter-extra"
+# The fact an authored Amber power grants. The procedure does not read the power name.
+POWER_FACT = "declared-working"
 # The seated Amber rank compare reads this attribute from the sheet.
 COMPARE_RANK = "Warfare"
 
@@ -1113,6 +1123,82 @@ def fitd_fortune_document(*, pool: int = 3, zero: int = 0) -> dict:
     )
 
 
+def fitd_stress_document(*, stress: int = 0) -> dict:
+    """Spend authored stress for push yourself or assist. No die.
+
+    Push costs ``value.push`` (default 2). Assist costs ``value.assist``
+    (default 1). Each spend raises that seat's personal stress and marks the
+    pass. A spend that would pass the track max is refused before the cost, so
+    stress stays where it started. Trauma fill, harm, clocks, and the extra
+    die a catalog push can buy stay on the FitD catalog. Resistance stress
+    stays on ``fitd_resist_document``. The other seat's stress is not read.
+    """
+    push_cost = 2
+    assist_cost = 1
+    push = construct(
+        "push", "Push yourself",
+        [
+            {"op": "adjust", "resource": "stress", "amount": {"ref": "value.push"}},
+            {"op": "adjust", "resource": "mark", "amount": {"lit": 1}},
+            {"op": "set", "name": "success", "type": "boolean",
+             "value": {"lit": True, "type": "boolean"}},
+            {"op": "set", "name": "stress", "type": "number",
+             "value": {"ref": "resource.stress"}},
+            {"op": "set", "name": "mark", "type": "number",
+             "value": {"ref": "resource.mark"}},
+            {"op": "commit"},
+        ],
+        available={"calc": "lte", "of": [
+            {"calc": "add", "of": [{"ref": "resource.stress"}, {"ref": "value.push"}]},
+            {"lit": 9},
+        ]},
+        outputs=[
+            {"name": "success", "type": "boolean"},
+            {"name": "stress", "type": "number"},
+            {"name": "mark", "type": "number"},
+        ],
+    )
+    assist = construct(
+        "assist", "Assist",
+        [
+            {"op": "adjust", "resource": "stress", "amount": {"ref": "value.assist"}},
+            {"op": "adjust", "resource": "mark", "amount": {"lit": 1}},
+            {"op": "set", "name": "success", "type": "boolean",
+             "value": {"lit": True, "type": "boolean"}},
+            {"op": "set", "name": "stress", "type": "number",
+             "value": {"ref": "resource.stress"}},
+            {"op": "set", "name": "mark", "type": "number",
+             "value": {"ref": "resource.mark"}},
+            {"op": "commit"},
+        ],
+        available={"calc": "lte", "of": [
+            {"calc": "add", "of": [{"ref": "resource.stress"}, {"ref": "value.assist"}]},
+            {"lit": 9},
+        ]},
+        outputs=[
+            {"name": "success", "type": "boolean"},
+            {"name": "stress", "type": "number"},
+            {"name": "mark", "type": "number"},
+        ],
+    )
+    push["player_action"] = True
+    assist["player_action"] = True
+    return document(
+        [push, assist],
+        revision="m2-fitd-stress",
+        resources=[
+            {"id": "mark", "label": "Mark", "min": 0, "max": 9,
+             "initial": 0, "owner": "personal"},
+            {"id": "stress", "label": "Stress", "min": 0, "max": 9,
+             "initial": max(0, int(stress)), "owner": "personal", "sheet": {"stress": True}},
+        ],
+        values=[
+            {"id": "push", "label": "Push cost", "type": "number", "initial": push_cost},
+            {"id": "assist", "label": "Assist cost", "type": "number", "initial": assist_cost},
+        ],
+    )
+
+
 def icrpg_attempt_document(*, target: int = 12, stat: int = 0) -> dict:
     """Roll a d20, add this seat's own DEX, and compare it with the room target.
 
@@ -1500,6 +1586,38 @@ def gumshoe_clue_document(*, rating: int = 0) -> dict:
     )
 
 
+def gumshoe_spend_document(*, rating: int = 0) -> dict:
+    """Spend one point from this seat's investigative pool to buy an extra clue.
+
+    No die is rolled. Evidence Collection is the pool. A pool of one or more
+    pays the cost, then grants the declared extra fact. A pool of zero is
+    refused before the spend, so the extra fact stays unset. The core clue
+    stays on ``gumshoe_clue_document``. General ability tests, contests,
+    damage, and Health or Stability refresh stay on the catalog. The other
+    seat's pool is not read.
+    """
+    spend = construct(
+        "spend", "Spend for an extra clue",
+        [
+            {"op": "emit", "for": "scenario", "event": "learn",
+             "payload": {"fact": CLUE_EXTRA_FACT}},
+        ],
+        cost=[{"resource": "rating", "amount": 1}],
+        available={"calc": "gte", "of": [{"ref": "resource.rating"}, {"lit": 1}]},
+    )
+    spend["player_action"] = True
+    return document(
+        [spend],
+        revision="m2-gumshoe-spend",
+        resources=[
+            {"id": "rating", "label": CLUE_ABILITY, "min": 0, "max": 9,
+             "initial": int(rating), "owner": "personal",
+             "sheet": {"investigative": CLUE_ABILITY}},
+        ],
+        facts=[CLUE_EXTRA_FACT],
+    )
+
+
 def osr_save_document(*, target: int = 12) -> dict:
     """Roll a natural d20 and succeed at or over the save target.
 
@@ -1670,6 +1788,50 @@ def amber_footing_document(*, target: int = 2, rank: int = 0) -> dict:
         }],
     )
 
+
+def amber_power_document(*, power: int = 0) -> dict:
+    """Use an authored power flag. No die, and no behaviour from the power name.
+
+    ``resource.power`` is the authored flag. A flag of one or more grants the
+    declared fact and marks the pass. A flag of zero is refused before the
+    grant. The procedure does not read Pattern, Logrus, Trump, or Shape
+    Shifting as names. Rank compare and footing stay on their documents. The
+    creation auction and stuff stay on the catalog. The other seat is not read.
+    """
+    use = construct(
+        "power", "Use the declared power",
+        [
+            {"op": "emit", "for": "scenario", "event": "learn",
+             "payload": {"fact": POWER_FACT}},
+            {"op": "adjust", "resource": "mark", "amount": {"lit": 1}},
+            {"op": "set", "name": "success", "type": "boolean",
+             "value": {"lit": True, "type": "boolean"}},
+            {"op": "set", "name": "mark", "type": "number",
+             "value": {"ref": "resource.mark"}},
+            {"op": "commit"},
+        ],
+        available={"calc": "gte", "of": [{"ref": "resource.power"}, {"lit": 1}]},
+        outputs=[
+            {"name": "success", "type": "boolean"},
+            {"name": "mark", "type": "number"},
+        ],
+    )
+    use["player_action"] = True
+    return document(
+        [use],
+        revision="m2-amber-power",
+        resources=[
+            {"id": "power", "label": "Declared power", "min": 0, "max": 1,
+             "initial": 1 if int(power) else 0, "owner": "personal"},
+            {"id": "mark", "label": "Mark", "min": 0, "max": 9,
+             "initial": 0, "owner": "personal"},
+            {"id": "hp", "label": "Hit points", "min": 0, "max": 99,
+             "initial": 10, "owner": "personal"},
+        ],
+        facts=[POWER_FACT],
+    )
+
+
 def storyteller_roll_document(*, difficulty: int = 6, dice: int = 5) -> dict:
     """Roll a fixed pool of d10s and succeed on net successes at the difficulty.
 
@@ -1832,21 +1994,12 @@ def storyteller_willpower_document(*, willpower: int = 1, successes: int = 0) ->
              "initial": 10, "owner": "personal"},
         ],
     )
-def storyteller_explode_document(
-    *, difficulty: int = 8, again: int = 10, dice: int = 3,
-) -> dict:
-    """Roll a fixed d10 pool with edition explode (again set, ones do not cancel).
 
-    Catalog ``roll(..., again=10)`` marks faces at or over ``again`` to explode;
-    the caller supplies re-rolled faces in the pool. Classic ones-cancel is off
-    when again is set. This seat rolls in successes mode at ``value.difficulty``
-    without ``cancel_ones``, counts faces at or over ``value.again`` onto personal
-    ``exploded``, then adds that count as extra successes (authored stand-in for
-    caller-supplied explode dice). Live recursive explode dice stay on the
-    catalog. The instrument stays unset. Initiative and health penalties stay on
-    the catalog. Vampire and World of Darkness overlays stay authored there. The
-    other seat is not read.
-    """
+
+def _exploding_pool_document(
+    *, revision: str, difficulty: int, again: int, dice: int, blurb: str,
+) -> dict:
+    """Shared exploding d10 pool. ``again`` is an authored threshold, not a family name."""
     pool = construct(
         "explode", "Exploding pool",
         [
@@ -1863,6 +2016,23 @@ def storyteller_explode_document(
                 "calc": "add", "of": [{"ref": "successes"}, {"ref": "exploded"}],
             }},
             {"op": "adjust", "resource": "exploded", "amount": {"ref": "exploded"}},
+            {"op": "branch", "when": {
+                "calc": "gte", "of": [{"ref": "exploded"}, {"lit": 1}],
+            }, "then": [
+                {"op": "roll", "as": "extra", "count": {"ref": "exploded"},
+                 "sides": 10, "mode": "successes",
+                 "success_at": {"ref": "value.difficulty"},
+                 "again": int(again)},
+                {"op": "set", "name": "grown", "type": "number", "value": {
+                    "calc": "add", "of": [
+                        {"ref": "successes"},
+                        {"read": "extra", "reading": "successes"},
+                    ],
+                }},
+            ], "else": [
+                {"op": "set", "name": "grown", "type": "number",
+                 "value": {"ref": "successes"}},
+            ]},
             {"op": "set", "name": "success", "type": "boolean", "value": {
                 "calc": "gte", "of": [{"ref": "total"}, {"lit": 1}],
             }},
@@ -1879,14 +2049,15 @@ def storyteller_explode_document(
             {"name": "successes", "type": "number"},
             {"name": "exploded", "type": "number"},
             {"name": "total", "type": "number"},
+            {"name": "grown", "type": "number"},
             {"name": "success", "type": "boolean"},
             {"name": "mark", "type": "number"},
         ],
     )
     pool["player_action"] = True
-    return document(
+    doc = document(
         [pool],
-        revision="m2-storyteller-explode",
+        revision=revision,
         resources=[
             {"id": "exploded", "label": "Exploded", "min": 0, "max": 99,
              "initial": 0, "owner": "personal"},
@@ -1906,6 +2077,135 @@ def storyteller_explode_document(
             },
         ],
     )
+    doc["_blurb"] = blurb
+    return doc
+
+
+def _again_pool_document(
+    *, revision: str, difficulty: int, again: int, dice: int, blurb: str,
+) -> dict:
+    """Explode on the first roll. Faces at ``again`` append to the same capture."""
+    pool = construct(
+        "explode", "Exploding pool",
+        [
+            {"op": "roll", "as": "die", "count": {"lit": int(dice)}, "sides": 10,
+             "mode": "successes", "success_at": {"ref": "value.difficulty"},
+             "again": int(again)},
+            {"op": "set", "name": "successes", "type": "number", "value": {
+                "read": "die", "reading": "successes",
+            }},
+            {"op": "set", "name": "exploded", "type": "number", "value": {
+                "read": "die", "reading": "count",
+                "at": {"ref": "value.again"},
+            }},
+            {"op": "adjust", "resource": "exploded", "amount": {"ref": "exploded"}},
+            {"op": "set", "name": "success", "type": "boolean", "value": {
+                "calc": "gte", "of": [{"ref": "successes"}, {"lit": 1}],
+            }},
+            {"op": "branch", "when": {"ref": "success"}, "then": [
+                {"op": "adjust", "resource": "mark", "amount": {"ref": "successes"}},
+            ]},
+            {"op": "set", "name": "mark", "type": "number",
+             "value": {"ref": "resource.mark"}},
+            {"op": "set", "name": "exploded", "type": "number",
+             "value": {"ref": "resource.exploded"}},
+            {"op": "commit"},
+        ],
+        outputs=[
+            {"name": "successes", "type": "number"},
+            {"name": "exploded", "type": "number"},
+            {"name": "success", "type": "boolean"},
+            {"name": "mark", "type": "number"},
+        ],
+    )
+    pool["player_action"] = True
+    doc = document(
+        [pool],
+        revision=revision,
+        resources=[
+            {"id": "exploded", "label": "Exploded", "min": 0, "max": 99,
+             "initial": 0, "owner": "personal"},
+            {"id": "mark", "label": "Mark", "min": 0, "max": 99,
+             "initial": 0, "owner": "personal"},
+            {"id": "hp", "label": "Hit points", "min": 0, "max": 99,
+             "initial": 10, "owner": "personal"},
+        ],
+        values=[
+            {
+                "id": "difficulty", "label": "Difficulty", "type": "number",
+                "initial": int(difficulty),
+            },
+            {
+                "id": "again", "label": "Again", "type": "number",
+                "initial": int(again),
+            },
+        ],
+    )
+    doc["_blurb"] = blurb
+    return doc
+
+
+def storyteller_again_document(
+    *, difficulty: int = 8, again: int = 10, dice: int = 3,
+) -> dict:
+    """Storyteller pool that appends explode faces to the first capture."""
+    doc = _again_pool_document(
+        revision="m2-storyteller-again",
+        difficulty=difficulty, again=again, dice=dice,
+        blurb="storyteller",
+    )
+    doc.pop("_blurb", None)
+    return doc
+
+
+def vampire_again_document(
+    *, difficulty: int = 8, again: int = 10, dice: int = 3,
+) -> dict:
+    """Vampire overlay pool that appends explode faces to the first capture."""
+    doc = _again_pool_document(
+        revision="m2-vampire-again",
+        difficulty=difficulty, again=again, dice=dice,
+        blurb="vampire",
+    )
+    doc.pop("_blurb", None)
+    return doc
+
+
+def wod_again_document(
+    *, difficulty: int = 8, again: int = 10, dice: int = 3,
+) -> dict:
+    """World of Darkness overlay pool that appends explode faces to the first capture."""
+    doc = _again_pool_document(
+        revision="m2-wod-again",
+        difficulty=difficulty, again=again, dice=dice,
+        blurb="wod",
+    )
+    doc.pop("_blurb", None)
+    return doc
+
+
+def storyteller_explode_document(
+    *, difficulty: int = 8, again: int = 10, dice: int = 3,
+) -> dict:
+    """Roll a fixed d10 pool that explodes at the authored again threshold.
+
+    Faces at or over ``again`` draw another die of the same size, up to the
+    engine explosion budget. Classic ones-cancel stays off. The first pool
+    counts successes, then adds one extra success per exploded face. Extra
+    dice still roll, and successes on that grown draw are published as
+    ``grown``. A miss leaves mark and hit points at their start.
+    The instrument stays unset. Initiative and health penalties stay on the
+    catalog. Vampire and World of Darkness overlays have their own seated
+    explode documents. Catalog builtin campaigns still expand explode dice
+    through ``Engine.system_check``. The other seat is not read.
+    """
+    doc = _exploding_pool_document(
+        revision="m2-storyteller-explode",
+        difficulty=difficulty, again=again, dice=dice,
+        blurb="storyteller",
+    )
+    doc.pop("_blurb", None)
+    return doc
 
 
 def vampire_soak_document(*, difficulty: int = 6, dice: int = 5) -> dict:
@@ -2049,6 +2349,112 @@ def wod_soak_document(*, difficulty: int = 6, dice: int = 5) -> dict:
     )
 
 
+def _cancel_pool_document(*, revision: str, difficulty: int, dice: int) -> dict:
+    """Classic d10 pool with ones cancelling. Overlay seats reuse this shape."""
+    pool = construct(
+        "roll", "Pool roll",
+        [
+            {"op": "roll", "as": "die", "count": {"lit": int(dice)}, "sides": 10,
+             "mode": "successes", "success_at": {"ref": "value.difficulty"},
+             "cancel_ones": True},
+            {"op": "set", "name": "successes", "type": "number", "value": {
+                "read": "die", "reading": "successes",
+            }},
+            {"op": "set", "name": "ones", "type": "number", "value": {
+                "calc": "sub", "of": [
+                    {"read": "die", "reading": "count", "at": {"lit": 1}},
+                    {"read": "die", "reading": "count", "at": {"lit": 2}},
+                ],
+            }},
+            {"op": "set", "name": "success", "type": "boolean", "value": {
+                "calc": "gte", "of": [{"ref": "successes"}, {"lit": 1}],
+            }},
+            {"op": "set", "name": "botch", "type": "boolean", "value": {
+                "all": [
+                    {"calc": "eq", "of": [{"ref": "successes"}, {"lit": 0}]},
+                    {"calc": "gt", "of": [{"ref": "ones"}, {"lit": 0}]},
+                ],
+            }},
+            {"op": "branch", "when": {"ref": "success"}, "then": [
+                {"op": "adjust", "resource": "mark", "amount": {"lit": 1}},
+            ]},
+            {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+            {"op": "commit"},
+        ],
+        outputs=[
+            {"name": "successes", "type": "number"},
+            {"name": "ones", "type": "number"},
+            {"name": "success", "type": "boolean"},
+            {"name": "botch", "type": "boolean"},
+            {"name": "mark", "type": "number"},
+        ],
+    )
+    pool["player_action"] = True
+    return document(
+        [pool],
+        revision=revision,
+        resources=[
+            {"id": "mark", "label": "Mark", "min": 0, "max": 9,
+             "initial": 0, "owner": "personal"},
+            {"id": "hp", "label": "Hit points", "min": 0, "max": 99,
+             "initial": 10, "owner": "personal"},
+        ],
+        values=[{
+            "id": "difficulty", "label": "Difficulty", "type": "number",
+            "initial": int(difficulty),
+        }],
+    )
+
+
+def vampire_roll_document(*, difficulty: int = 6, dice: int = 5) -> dict:
+    """Roll a Vampire overlay pool with ones cancelling successes.
+
+    Mirrors ``storyteller_roll_document`` for a Vampire procedures seat. The
+    catalog overlay stays authored. Hunger dice stay out of scope. The other
+    seat is not read.
+    """
+    return _cancel_pool_document(
+        revision="m2-vampire-roll", difficulty=difficulty, dice=dice,
+    )
+
+
+def wod_roll_document(*, difficulty: int = 6, dice: int = 5) -> dict:
+    """Roll a World of Darkness overlay pool with ones cancelling successes.
+
+    Mirrors ``storyteller_roll_document`` for a World of Darkness procedures
+    seat. The catalog overlay stays authored. The other seat is not read.
+    """
+    return _cancel_pool_document(
+        revision="m2-wod-roll", difficulty=difficulty, dice=dice,
+    )
+
+
+def vampire_explode_document(
+    *, difficulty: int = 8, again: int = 10, dice: int = 3,
+) -> dict:
+    """Explode a Vampire overlay d10 pool at the authored again threshold."""
+    doc = _exploding_pool_document(
+        revision="m2-vampire-explode",
+        difficulty=difficulty, again=again, dice=dice,
+        blurb="vampire",
+    )
+    doc.pop("_blurb", None)
+    return doc
+
+
+def wod_explode_document(
+    *, difficulty: int = 8, again: int = 10, dice: int = 3,
+) -> dict:
+    """Explode a World of Darkness overlay d10 pool at the authored again threshold."""
+    doc = _exploding_pool_document(
+        revision="m2-wod-explode",
+        difficulty=difficulty, again=again, dice=dice,
+        blurb="wod",
+    )
+    doc.pop("_blurb", None)
+    return doc
+
+
 def year_zero_push_document(
     *,
     dice: int = 4,
@@ -2061,8 +2467,9 @@ def year_zero_push_document(
     rises by one before the dice land. Faces at or over ``value.success_on``
     are hits. Meeting ``value.need`` marks the pass. A miss leaves the mark
     where it started and still keeps the damage. The other seat is not read.
-    Skill tests, kept dice from a prior roll, and healing attribute damage stay
-    on the Year Zero catalog. The family stays authored there.
+    Skill tests, retained hits from a prior roll, and healing attribute damage
+    stay on ``year_zero_retain_document`` or the Year Zero catalog. The family
+    stays authored there.
     """
     push = construct(
         "push", "Push",
@@ -2119,6 +2526,521 @@ def year_zero_push_document(
                 "id": "need", "label": "Hits needed", "type": "number",
                 "initial": int(need),
             },
+        ],
+    )
+
+
+def year_zero_retain_document(
+    *,
+    dice: int = 4,
+    success_on: int = 6,
+    need: int = 1,
+) -> dict:
+    """Roll a skill pool, keep the hits, then push by re-rolling only the rest.
+
+    ``test`` rolls ``value.dice`` d6 and stores hits at ``value.success_on`` in
+    personal ``kept``. Meeting ``value.need`` marks the pass. ``push`` is
+    offered only after that test. It raises attribute damage by one, re-rolls
+    ``dice - kept`` dice when any remain, and adds the new hits to the retained
+    total. A miss still keeps the damage and the retained hits. Healing stays
+    on the catalog. The other seat is not read.
+    """
+    test = construct(
+        "test", "Skill test",
+        [
+            {"op": "roll", "as": "die", "count": {"ref": "value.dice"}, "sides": 6,
+             "mode": "sum"},
+            {"op": "set", "name": "hits", "type": "number", "value": {
+                "read": "die", "reading": "count",
+                "at": {"ref": "value.success_on"},
+            }},
+            {"op": "adjust", "resource": "kept", "amount": {"ref": "hits"}},
+            {"op": "adjust", "resource": "rolled", "amount": {"lit": 1}},
+            {"op": "compare", "as": "margin", "left": {"ref": "hits"},
+             "right": {"ref": "value.need"}},
+            {"op": "set", "name": "success", "type": "boolean", "value": {
+                "calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}],
+            }},
+            {"op": "branch", "when": {"ref": "success"}, "then": [
+                {"op": "adjust", "resource": "mark", "amount": {"lit": 1}},
+            ]},
+            {"op": "set", "name": "kept", "type": "number",
+             "value": {"ref": "resource.kept"}},
+            {"op": "set", "name": "mark", "type": "number",
+             "value": {"ref": "resource.mark"}},
+            {"op": "commit"},
+        ],
+        available={"calc": "eq", "of": [{"ref": "resource.rolled"}, {"lit": 0}]},
+        outputs=[
+            {"name": "hits", "type": "number"},
+            {"name": "success", "type": "boolean"},
+            {"name": "kept", "type": "number"},
+            {"name": "mark", "type": "number"},
+        ],
+    )
+    push = construct(
+        "push", "Push and keep hits",
+        [
+            {"op": "adjust", "resource": "attribute_damage", "amount": {"lit": 1}},
+            {"op": "set", "name": "remaining", "type": "number", "value": {
+                "calc": "max", "of": [
+                    {"lit": 0},
+                    {"calc": "sub", "of": [
+                        {"ref": "value.dice"}, {"ref": "resource.kept"},
+                    ]},
+                ],
+            }},
+            {"op": "branch", "when": {
+                "calc": "gte", "of": [{"ref": "remaining"}, {"lit": 1}],
+            }, "then": [
+                {"op": "roll", "as": "die", "count": {"ref": "remaining"},
+                 "sides": 6, "mode": "sum"},
+                {"op": "set", "name": "fresh", "type": "number", "value": {
+                    "read": "die", "reading": "count",
+                    "at": {"ref": "value.success_on"},
+                }},
+            ], "else": [
+                {"op": "set", "name": "fresh", "type": "number",
+                 "value": {"lit": 0}},
+            ]},
+            {"op": "adjust", "resource": "kept", "amount": {"ref": "fresh"}},
+            {"op": "set", "name": "hits", "type": "number",
+             "value": {"ref": "resource.kept"}},
+            {"op": "compare", "as": "margin", "left": {"ref": "hits"},
+             "right": {"ref": "value.need"}},
+            {"op": "set", "name": "success", "type": "boolean", "value": {
+                "calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}],
+            }},
+            {"op": "branch", "when": {"ref": "success"}, "then": [
+                {"op": "adjust", "resource": "mark", "amount": {"lit": 1}},
+            ]},
+            {"op": "set", "name": "kept", "type": "number",
+             "value": {"ref": "resource.kept"}},
+            {"op": "set", "name": "mark", "type": "number",
+             "value": {"ref": "resource.mark"}},
+            {"op": "set", "name": "attribute_damage", "type": "number",
+             "value": {"ref": "resource.attribute_damage"}},
+            {"op": "commit"},
+        ],
+        available={"all": [
+            {"calc": "gte", "of": [{"ref": "resource.rolled"}, {"lit": 1}]},
+            {"calc": "eq", "of": [{"ref": "resource.attribute_damage"}, {"lit": 0}]},
+        ]},
+        outputs=[
+            {"name": "hits", "type": "number"},
+            {"name": "fresh", "type": "number"},
+            {"name": "success", "type": "boolean"},
+            {"name": "kept", "type": "number"},
+            {"name": "mark", "type": "number"},
+            {"name": "attribute_damage", "type": "number"},
+        ],
+    )
+    test["player_action"] = True
+    push["player_action"] = True
+    return document(
+        [test, push],
+        revision="m2-year-zero-retain",
+        resources=[
+            {"id": "kept", "label": "Retained hits", "min": 0, "max": 20,
+             "initial": 0, "owner": "personal"},
+            {"id": "rolled", "label": "Rolled", "min": 0, "max": 1,
+             "initial": 0, "owner": "personal"},
+            {"id": "attribute_damage", "label": "Attribute damage", "min": 0, "max": 5,
+             "initial": 0, "owner": "personal"},
+            {"id": "mark", "label": "Mark", "min": 0, "max": 9,
+             "initial": 0, "owner": "personal"},
+            {"id": "hp", "label": "Hit points", "min": 0, "max": 99,
+             "initial": 4, "owner": "personal"},
+        ],
+        values=[
+            {"id": "dice", "label": "Pool", "type": "number", "initial": int(dice)},
+            {"id": "success_on", "label": "Hit on", "type": "number",
+             "initial": int(success_on)},
+            {"id": "need", "label": "Hits needed", "type": "number",
+             "initial": int(need)},
+        ],
+    )
+
+
+def fitd_push_die_document(*, rating: int = 2, stress: int = 0) -> dict:
+    """Push yourself: pay authored stress, then roll one extra action die.
+
+    Personal stress rises by ``value.push`` (default 2) before the dice. The
+    pool is ``value.rating`` plus one extra d6, keep highest. A spend that
+    would pass the track max is refused before the cost. Trauma fill stays on
+    ``fitd_trauma_document``. The other seat is not read.
+    """
+    push = construct(
+        "push", "Push yourself",
+        [
+            {"op": "adjust", "resource": "stress", "amount": {"ref": "value.push"}},
+            {"op": "roll", "as": "die", "count": {
+                "calc": "add", "of": [{"ref": "value.rating"}, {"lit": 1}],
+            }, "sides": 6, "mode": "sum", "keep": "highest", "keep_n": 1},
+            {"op": "set", "name": "face", "type": "number", "value": {
+                "read": "die", "reading": "highest",
+            }},
+            {"op": "set", "name": "success", "type": "boolean", "value": {
+                "calc": "gte", "of": [{"ref": "face"}, {"lit": 4}],
+            }},
+            {"op": "branch", "when": {"ref": "success"}, "then": [
+                {"op": "adjust", "resource": "mark", "amount": {"lit": 1}},
+            ]},
+            {"op": "set", "name": "stress", "type": "number",
+             "value": {"ref": "resource.stress"}},
+            {"op": "set", "name": "mark", "type": "number",
+             "value": {"ref": "resource.mark"}},
+            {"op": "commit"},
+        ],
+        available={"calc": "lte", "of": [
+            {"calc": "add", "of": [{"ref": "resource.stress"}, {"ref": "value.push"}]},
+            {"lit": 9},
+        ]},
+        outputs=[
+            {"name": "face", "type": "number"},
+            {"name": "success", "type": "boolean"},
+            {"name": "stress", "type": "number"},
+            {"name": "mark", "type": "number"},
+        ],
+    )
+    push["player_action"] = True
+    return document(
+        [push],
+        revision="m2-fitd-push-die",
+        resources=[
+            {"id": "stress", "label": "Stress", "min": 0, "max": 9,
+             "initial": max(0, int(stress)), "owner": "personal"},
+            {"id": "mark", "label": "Mark", "min": 0, "max": 9,
+             "initial": 0, "owner": "personal"},
+        ],
+        values=[
+            {"id": "push", "label": "Push cost", "type": "number", "initial": 2},
+            {"id": "rating", "label": "Rating", "type": "number",
+             "initial": max(0, int(rating))},
+        ],
+    )
+
+
+def fitd_trauma_document(*, stress: int = 9, trauma: int = 0) -> dict:
+    """Fill trauma when stress meets the track max.
+
+    Personal trauma rises by one and stress returns to zero. A trauma track
+    already at ``value.max_trauma`` is refused. The other seat is not read.
+    """
+    fill = construct(
+        "trauma", "Take trauma",
+        [
+            {"op": "adjust", "resource": "trauma", "amount": {"lit": 1}},
+            {"op": "adjust", "resource": "stress", "amount": {
+                "calc": "sub", "of": [{"lit": 0}, {"ref": "resource.stress"}],
+            }},
+            {"op": "set", "name": "trauma", "type": "number",
+             "value": {"ref": "resource.trauma"}},
+            {"op": "set", "name": "stress", "type": "number",
+             "value": {"ref": "resource.stress"}},
+            {"op": "commit"},
+        ],
+        available={"all": [
+            {"calc": "gte", "of": [{"ref": "resource.stress"}, {"lit": 9}]},
+            {"calc": "lt", "of": [
+                {"ref": "resource.trauma"}, {"ref": "value.max_trauma"},
+            ]},
+        ]},
+        outputs=[
+            {"name": "trauma", "type": "number"},
+            {"name": "stress", "type": "number"},
+        ],
+    )
+    fill["player_action"] = True
+    return document(
+        [fill],
+        revision="m2-fitd-trauma",
+        resources=[
+            {"id": "stress", "label": "Stress", "min": 0, "max": 9,
+             "initial": max(0, int(stress)), "owner": "personal"},
+            {"id": "trauma", "label": "Trauma", "min": 0, "max": 4,
+             "initial": max(0, int(trauma)), "owner": "personal"},
+        ],
+        values=[
+            {"id": "max_trauma", "label": "Trauma max", "type": "number",
+             "initial": 4},
+        ],
+    )
+
+
+def fitd_harm_document(*, level: int = 1) -> dict:
+    """Record authored harm on this seat. Level 2 takes a die on later actions."""
+    harm = construct(
+        "harm", "Take harm",
+        [
+            {"op": "adjust", "resource": "harm", "amount": {"ref": "value.level"}},
+            {"op": "set", "name": "harm", "type": "number",
+             "value": {"ref": "resource.harm"}},
+            {"op": "commit"},
+        ],
+        outputs=[{"name": "harm", "type": "number"}],
+    )
+    harm["player_action"] = True
+    return document(
+        [harm],
+        revision="m2-fitd-harm",
+        resources=[
+            {"id": "harm", "label": "Harm", "min": 0, "max": 4,
+             "initial": 0, "owner": "personal"},
+        ],
+        values=[
+            {"id": "level", "label": "Harm level", "type": "number",
+             "initial": max(1, int(level))},
+        ],
+    )
+
+
+def fitd_clock_document(*, size: int = 6, ticks: int = 2) -> dict:
+    """Advance a shared progress clock by authored ticks."""
+    clock = construct(
+        "clock", "Tick the clock",
+        [
+            {"op": "adjust", "resource": "clock", "amount": {"ref": "value.ticks"}},
+            {"op": "set", "name": "clock", "type": "number",
+             "value": {"ref": "resource.clock"}},
+            {"op": "commit"},
+        ],
+        outputs=[{"name": "clock", "type": "number"}],
+    )
+    clock["player_action"] = True
+    return document(
+        [clock],
+        revision="m2-fitd-clock",
+        resources=[
+            {"id": "clock", "label": "Progress clock", "min": 0,
+             "max": max(1, int(size)), "initial": 0, "owner": "shared"},
+        ],
+        values=[
+            {"id": "ticks", "label": "Ticks", "type": "number",
+             "initial": max(0, int(ticks))},
+        ],
+    )
+
+
+def gumshoe_spend_two_document(*, rating: int = 0) -> dict:
+    """Spend two investigative points to buy an extra clue."""
+    spend = construct(
+        "spend", "Spend two for an extra clue",
+        [
+            {"op": "emit", "for": "scenario", "event": "learn",
+             "payload": {"fact": CLUE_EXTRA_FACT}},
+        ],
+        cost=[{"resource": "rating", "amount": 2}],
+        available={"calc": "gte", "of": [{"ref": "resource.rating"}, {"lit": 2}]},
+    )
+    spend["player_action"] = True
+    return document(
+        [spend],
+        revision="m2-gumshoe-spend-two",
+        resources=[
+            {"id": "rating", "label": CLUE_ABILITY, "min": 0, "max": 9,
+             "initial": int(rating), "owner": "personal",
+             "sheet": {"investigative": CLUE_ABILITY}},
+        ],
+        facts=[CLUE_EXTRA_FACT],
+    )
+
+
+def gumshoe_test_document(*, rating: int = 4, difficulty: int = 4) -> dict:
+    """Spend from a general pool, roll 1d6, and meet the difficulty."""
+    test = construct(
+        "test", "General test",
+        [
+            {"op": "adjust", "resource": "rating", "amount": {
+                "calc": "sub", "of": [{"lit": 0}, {"ref": "value.spend"}],
+            }},
+            {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum"},
+            {"op": "set", "name": "total", "type": "number", "value": {
+                "calc": "add", "of": [
+                    {"read": "die", "reading": "sum"},
+                    {"ref": "value.spend"},
+                ],
+            }},
+            {"op": "set", "name": "success", "type": "boolean", "value": {
+                "calc": "gte", "of": [{"ref": "total"}, {"ref": "value.difficulty"}],
+            }},
+            {"op": "branch", "when": {"ref": "success"}, "then": [
+                {"op": "adjust", "resource": "mark", "amount": {"lit": 1}},
+            ]},
+            {"op": "set", "name": "mark", "type": "number",
+             "value": {"ref": "resource.mark"}},
+            {"op": "commit"},
+        ],
+        available={"calc": "gte", "of": [
+            {"ref": "resource.rating"}, {"ref": "value.spend"},
+        ]},
+        outputs=[
+            {"name": "total", "type": "number"},
+            {"name": "success", "type": "boolean"},
+            {"name": "mark", "type": "number"},
+        ],
+    )
+    test["player_action"] = True
+    return document(
+        [test],
+        revision="m2-gumshoe-test",
+        resources=[
+            {"id": "rating", "label": "Athletics", "min": 0, "max": 20,
+             "initial": int(rating), "owner": "personal"},
+            {"id": "mark", "label": "Mark", "min": 0, "max": 9,
+             "initial": 0, "owner": "personal"},
+        ],
+        values=[
+            {"id": "spend", "label": "Spend", "type": "number", "initial": 1},
+            {"id": "difficulty", "label": "Difficulty", "type": "number",
+             "initial": int(difficulty)},
+        ],
+    )
+
+
+def amber_auction_document(*, bid: int = 1) -> dict:
+    """Record an authored auction bid as the seat's rank. No die."""
+    auction = construct(
+        "auction", "Auction a rank",
+        [
+            {"op": "adjust", "resource": "rank", "amount": {"ref": "value.bid"}},
+            {"op": "emit", "for": "scenario", "event": "learn",
+             "payload": {"fact": "auction-rank"}},
+            {"op": "set", "name": "rank", "type": "number",
+             "value": {"ref": "resource.rank"}},
+            {"op": "commit"},
+        ],
+        outputs=[{"name": "rank", "type": "number"}],
+    )
+    auction["player_action"] = True
+    return document(
+        [auction],
+        revision="m2-amber-auction",
+        resources=[
+            {"id": "rank", "label": "Warfare", "min": 0, "max": 99,
+             "initial": 0, "owner": "personal"},
+        ],
+        values=[
+            {"id": "bid", "label": "Bid", "type": "number", "initial": int(bid)},
+        ],
+        facts=["auction-rank"],
+    )
+
+
+def amber_stuff_document(*, stuff: int = 0) -> dict:
+    """Record leftover creation stuff as a luck lean. The power name is unread."""
+    note = construct(
+        "stuff", "Record stuff",
+        [
+            {"op": "adjust", "resource": "stuff", "amount": {"ref": "value.stuff"}},
+            {"op": "emit", "for": "scenario", "event": "learn",
+             "payload": {"fact": "stuff-lean"}},
+            {"op": "set", "name": "stuff", "type": "number",
+             "value": {"ref": "resource.stuff"}},
+            {"op": "commit"},
+        ],
+        outputs=[{"name": "stuff", "type": "number"}],
+    )
+    note["player_action"] = True
+    return document(
+        [note],
+        revision="m2-amber-stuff",
+        resources=[
+            {"id": "stuff", "label": "Stuff", "min": -20, "max": 20,
+             "initial": 0, "owner": "personal"},
+        ],
+        values=[
+            {"id": "stuff", "label": "Stuff", "type": "number", "initial": int(stuff)},
+        ],
+        facts=["stuff-lean"],
+    )
+
+
+def hunger_document(*, dice: int = 5, hunger: int = 1, difficulty: int = 6) -> dict:
+    """Roll a d10 pool whose last authored hunger dice succeed at 6.
+
+    Hunger count comes from ``value.hunger``, not from a family or overlay name.
+    Regular dice succeed at ``value.difficulty``. A miss leaves the mark alone.
+    """
+    pool = construct(
+        "hunger", "Hunger pool",
+        [
+            {"op": "set", "name": "hungry_n", "type": "number", "value": {
+                "calc": "min", "of": [
+                    {"ref": "value.dice"},
+                    {"calc": "max", "of": [
+                        {"lit": 0}, {"ref": "value.hunger"},
+                    ]},
+                ],
+            }},
+            {"op": "set", "name": "regular", "type": "number", "value": {
+                "calc": "max", "of": [
+                    {"lit": 0},
+                    {"calc": "sub", "of": [
+                        {"ref": "value.dice"}, {"ref": "hungry_n"},
+                    ]},
+                ],
+            }},
+            {"op": "branch", "when": {
+                "calc": "gte", "of": [{"ref": "regular"}, {"lit": 1}],
+            }, "then": [
+                {"op": "roll", "as": "die", "count": {"ref": "regular"},
+                 "sides": 10, "mode": "sum"},
+                {"op": "set", "name": "plain", "type": "number", "value": {
+                    "read": "die", "reading": "count",
+                    "at": {"ref": "value.difficulty"},
+                }},
+            ], "else": [
+                {"op": "set", "name": "plain", "type": "number",
+                 "value": {"lit": 0}},
+            ]},
+            {"op": "branch", "when": {
+                "calc": "gte", "of": [{"ref": "hungry_n"}, {"lit": 1}],
+            }, "then": [
+                {"op": "roll", "as": "blood", "count": {"ref": "hungry_n"},
+                 "sides": 10, "mode": "sum"},
+                {"op": "set", "name": "hungry", "type": "number", "value": {
+                    "read": "blood", "reading": "count", "at": {"lit": 6},
+                }},
+            ], "else": [
+                {"op": "set", "name": "hungry", "type": "number",
+                 "value": {"lit": 0}},
+            ]},
+            {"op": "set", "name": "successes", "type": "number", "value": {
+                "calc": "add", "of": [{"ref": "plain"}, {"ref": "hungry"}],
+            }},
+            {"op": "set", "name": "success", "type": "boolean", "value": {
+                "calc": "gte", "of": [{"ref": "successes"}, {"lit": 1}],
+            }},
+            {"op": "branch", "when": {"ref": "success"}, "then": [
+                {"op": "adjust", "resource": "mark", "amount": {"ref": "successes"}},
+            ]},
+            {"op": "set", "name": "mark", "type": "number",
+             "value": {"ref": "resource.mark"}},
+            {"op": "commit"},
+        ],
+        outputs=[
+            {"name": "successes", "type": "number"},
+            {"name": "success", "type": "boolean"},
+            {"name": "mark", "type": "number"},
+        ],
+    )
+    pool["player_action"] = True
+    return document(
+        [pool],
+        revision="m2-hunger",
+        resources=[
+            {"id": "mark", "label": "Mark", "min": 0, "max": 99,
+             "initial": 0, "owner": "personal"},
+            {"id": "hunger", "label": "Hunger", "min": 0, "max": 5,
+             "initial": max(0, int(hunger)), "owner": "personal"},
+        ],
+        values=[
+            {"id": "dice", "label": "Pool", "type": "number", "initial": int(dice)},
+            {"id": "hunger", "label": "Hunger dice", "type": "number",
+             "initial": max(0, int(hunger))},
+            {"id": "difficulty", "label": "Difficulty", "type": "number",
+             "initial": int(difficulty)},
         ],
     )
 
