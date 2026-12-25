@@ -502,3 +502,44 @@ class CatalogWave4Reload(unittest.TestCase):
         restored = Engine(store.load_campaign("fitd"), store=store)
         self.assertEqual(restored._resolve("ada").data["stress"], 2)
         self.assertEqual(restored._resolve("bo").data["stress"], 2)
+
+    def test_a_failed_record_save_does_not_keep_catalog_consequences_without_the_check(self):
+        import tempfile
+        from unittest.mock import patch
+
+        from dmcore.state import StateStore
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        store = StateStore(enable_mirror=False)
+        self.addCleanup(store.close)
+        scene = {
+            "id": "fitd", "title": "Score", "ruleset": "fitd",
+            "starting_location": "room",
+            "locations": [{"id": "room", "name": "Room"}],
+            "party": _fitd_party(),
+        }
+        built = Scenario.from_dict(scene).build_campaign("fitd", seed=7)
+        built.seed = 7
+        built.deterministic = True
+        built.play_source = "human"
+        built.scenario_revision = store.upsert_scenario_version(
+            "fitd", scene, source="play",
+        )
+        store.create_campaign(built)
+        engine = Engine(built, store=store, roller=FakeRoller([5, 3]))
+        before = store.load_campaign("fitd")
+        original = store.save
+
+        def fail_record_save(campaign):
+            if campaign.roll_log:
+                raise OSError("roll log save failed")
+            return original(campaign)
+
+        with patch.object(store, "save", side_effect=fail_record_save):
+            with self.assertRaises(OSError):
+                engine.system_check("ada", "Prowess", difficulty="resist")
+        saved = store.load_campaign("fitd")
+        self.assertEqual(saved.entities["ada"].data["stress"], before.entities["ada"].data["stress"])
+        self.assertEqual(saved.entities["bo"].data["stress"], before.entities["bo"].data["stress"])
+        self.assertEqual(saved.roll_log, [])

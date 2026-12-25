@@ -2,9 +2,10 @@
 
 The check program grades the dice. This module spends pools, writes FitD
 stress including a resistance cost, fills trauma, ticks a progress clock,
-records retained hits, and grants declared facts. A refused action raises
-before any of those writes. Historical campaigns without a check pin do
-not call this module.
+records retained hits, and grants declared facts. The host records the
+check and saves those writes together. A refused action raises before any
+of those writes. Historical campaigns without a check pin do not call this
+module.
 """
 from __future__ import annotations
 
@@ -192,7 +193,6 @@ def apply(engine, ent, outcome, *, ability, difficulty, spend, dc, pool, effect,
         _apply_amber(engine, ent, outcome, kind=kind, dc=dc, pool=pool)
     elif family == "pool":
         outcome = _apply_year_zero(engine, ent, outcome, kind=kind)
-    engine._save()
     return outcome
 
 
