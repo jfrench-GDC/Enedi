@@ -585,7 +585,7 @@ fn apply_attached(
     };
     let view = project_campaign(&saved, &seat, &role);
     let prompt = prompt_for(&saved, &seat, &role);
-    let result = visible_result(&applied, &seat, &role);
+    let result = visible_result(&applied, &saved, &seat, &role);
     let mut body = ok(
         "APPLIED",
         "this connection applied the command".into(),
@@ -1742,11 +1742,12 @@ fn refuse_bound_connection(
     }
 }
 
-fn visible_result(applied: &Value, seat: &str, role: &str) -> Value {
+fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> Value {
     if role == "gm" {
         return applied.clone();
     }
-    let mut result = redact_value(applied, seat);
+    let catalog = fact_catalog(campaign, applied);
+    let mut result = redact_value(applied, seat, &catalog);
     hide_gm_pause(&mut result);
     result
 }
@@ -1853,10 +1854,45 @@ fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
     if role == "gm" {
         return campaign.clone();
     }
-    redact_value(campaign, seat)
+    let catalog = fact_catalog(campaign, campaign);
+    redact_value(campaign, seat, &catalog)
 }
 
-fn redact_value(value: &Value, seat: &str) -> Value {
+/// Session facts are stored as ids after a Rust play. Visibility still lives on
+/// the campaign fact records, so a player projection resolves those ids first.
+fn fact_catalog(campaign: &Value, extra: &Value) -> Vec<Value> {
+    let mut catalog = Vec::new();
+    collect_fact_catalog(campaign, &mut catalog);
+    if extra != campaign {
+        collect_fact_catalog(extra, &mut catalog);
+    }
+    catalog
+}
+
+fn collect_fact_catalog(value: &Value, catalog: &mut Vec<Value>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(facts) = map.get("facts").and_then(Value::as_array) {
+                for fact in facts {
+                    if fact.get("id").and_then(Value::as_str).is_some() {
+                        catalog.push(fact.clone());
+                    }
+                }
+            }
+            for child in map.values() {
+                collect_fact_catalog(child, catalog);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_fact_catalog(item, catalog);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn redact_value(value: &Value, seat: &str, catalog: &[Value]) -> Value {
     match value {
         Value::Object(map) => {
             let mut out = Map::new();
@@ -1865,19 +1901,22 @@ fn redact_value(value: &Value, seat: &str) -> Value {
                     continue;
                 }
                 if key == "facts" {
-                    out.insert(key.clone(), redact_facts(child, seat));
+                    out.insert(key.clone(), redact_facts(child, seat, catalog));
                     continue;
                 }
                 if key == "tokens" {
                     continue;
                 }
-                out.insert(key.clone(), redact_value(child, seat));
+                out.insert(key.clone(), redact_value(child, seat, catalog));
             }
             Value::Object(out)
         }
-        Value::Array(items) => {
-            Value::Array(items.iter().map(|item| redact_value(item, seat)).collect())
-        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| redact_value(item, seat, catalog))
+                .collect(),
+        ),
         other => other.clone(),
     }
 }
@@ -1895,20 +1934,35 @@ fn is_secret_key(key: &str) -> bool {
     )
 }
 
-fn redact_facts(value: &Value, seat: &str) -> Value {
+fn redact_facts(value: &Value, seat: &str, catalog: &[Value]) -> Value {
     let Some(facts) = value.as_array() else {
-        return redact_value(value, seat);
+        return redact_value(value, seat, catalog);
     };
     Value::Array(
         facts
             .iter()
+            .filter_map(|fact| resolved_fact(fact, catalog))
             .filter(|fact| fact_visible(fact, seat))
-            .map(|fact| redact_value(fact, seat))
+            .map(|fact| redact_value(&fact, seat, catalog))
             .collect(),
     )
 }
 
+fn resolved_fact(fact: &Value, catalog: &[Value]) -> Option<Value> {
+    if fact.is_object() {
+        return Some(fact.clone());
+    }
+    let id = fact.as_str().filter(|id| !id.is_empty())?;
+    catalog
+        .iter()
+        .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+        .cloned()
+}
+
 fn fact_visible(fact: &Value, seat: &str) -> bool {
+    if fact.as_str().is_some() {
+        return false;
+    }
     if fact.get("kind").and_then(Value::as_str) == Some("gm_secret") {
         return false;
     }
@@ -3099,6 +3153,119 @@ mod tests {
         assert_eq!(
             asked["state"]["campaigns"]["dock-campaign"]["session"]["pause"]["participant"],
             "gm"
+        );
+    }
+
+    #[test]
+    fn a_player_view_hides_session_fact_ids_the_seat_has_not_learned() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-mark", "procedure": "mark", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert!(
+            !played["view"].to_string().contains("hidden-fact"),
+            "{played}"
+        );
+        assert!(
+            !played["result"].to_string().contains("hidden-fact"),
+            "{played}"
+        );
+        assert_eq!(
+            played["state"]["campaigns"]["dock-campaign"]["session"]["facts"],
+            json!(["open-fact", "hidden-fact"])
+        );
+        let asked = call(json!({
+            "op": "submit",
+            "state": state_of(&played),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-ask", "procedure": "ask", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(asked["code"], "APPLIED", "{asked}");
+        assert!(
+            !asked["view"].to_string().contains("hidden-fact"),
+            "{asked}"
+        );
+        assert!(
+            !asked["result"].to_string().contains("hidden-fact"),
+            "{asked}"
+        );
+        assert_eq!(
+            asked["view"]["pending"]["session"]["facts"][0]["id"],
+            "open-fact"
+        );
+        let bram = call(json!({
+            "op": "join",
+            "state": state_of(&asked),
+            "connection_id": "bram",
+            "campaign_id": "dock-campaign",
+            "seat": "bram",
+            "claim_id": "claim-bram",
+        }));
+        let bram_view = call(json!({
+            "op": "project",
+            "state": state_of(&bram),
+            "connection_id": "bram",
+        }));
+        assert_eq!(bram_view["code"], "PROJECTED", "{bram_view}");
+        assert!(
+            !bram_view["view"].to_string().contains("open-fact"),
+            "{bram_view}"
+        );
+        assert!(
+            !bram_view["view"].to_string().contains("hidden-fact"),
+            "{bram_view}"
+        );
+    }
+
+    #[test]
+    fn a_player_view_drops_a_session_fact_id_with_no_campaign_record() {
+        let mut campaign = procedure_campaign();
+        campaign.as_object_mut().unwrap().remove("facts");
+        campaign["session"] = json!({
+            "document": campaign["document"].clone(),
+            "facts": ["open-fact", "hidden-fact"]
+        });
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": campaign,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let projected = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+        }));
+        assert_eq!(projected["code"], "PROJECTED", "{projected}");
+        assert_eq!(projected["view"]["session"]["facts"], json!([]));
+        assert!(
+            !projected["view"].to_string().contains("hidden-fact"),
+            "{projected}"
+        );
+        assert!(
+            !projected["view"].to_string().contains("open-fact"),
+            "{projected}"
         );
     }
 
