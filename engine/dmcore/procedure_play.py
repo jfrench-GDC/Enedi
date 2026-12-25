@@ -922,6 +922,9 @@ def cancel(engine, decision, command_id=None, *, record=True):
     prior = _replay_host_settled(engine, command_id, spec)
     if prior is not None:
         return prior
+    from .session import _hold_host_state, _restore_host_state
+
+    held_host = _hold_host_state(engine)
     try:
         pending = engine.campaign.procedure_state.get("pending")
         if not pending or pending["decision"] != decision:
@@ -947,7 +950,11 @@ def cancel(engine, decision, command_id=None, *, record=True):
                 )
             return result
     except EngineError as exc:
+        _restore_host_state(engine, held_host)
         _keep_refusal(engine, spec, command_id, exc, record=record)
+        raise
+    except Exception:
+        _restore_host_state(engine, held_host)
         raise
 
 
@@ -971,6 +978,9 @@ def answer(engine, decision, value, command_id=None, *, record=True):
     prior = _replay_host_settled(engine, command_id, spec)
     if prior is not None:
         return prior
+    from .session import _hold_host_state, _restore_host_state
+
+    held_host = _hold_host_state(engine)
     try:
         pending = engine.campaign.procedure_state.get("pending")
         if not pending or pending["decision"] != decision:
@@ -1006,7 +1016,11 @@ def answer(engine, decision, value, command_id=None, *, record=True):
                 )
             return result
     except EngineError as exc:
+        _restore_host_state(engine, held_host)
         _keep_refusal(engine, spec, command_id, exc, record=record)
+        raise
+    except Exception:
+        _restore_host_state(engine, held_host)
         raise
 
 

@@ -803,11 +803,15 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
             return prior
         prior = _replay_host_settled(engine, spec)
         if prior is not None:
+            if "ok" not in prior:
+                prior = {"ok": True, **prior}
             return prior
+        stored_spec = _settled_request(engine, spec)
+        held_host = _hold_host_state(engine)
         try:
             with atomic_play(engine):
                 result = _execute_action_body(spec, engine)
-                _remember_host_settled(engine, command_id, spec, result)
+                _remember_host_settled(engine, command_id, stored_spec, result)
                 _commit_play_step(
                     engine, spec, ok=True, chooser=chooser,
                     receipt=_stored_receipt(engine, result, command_id),
@@ -815,9 +819,45 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
                 )
             return result
         except EngineError as exc:
+            _restore_host_state(engine, held_host)
             if str(exc) != "command payload conflict":
                 _commit_refusal(engine, spec, command_id, digest, str(exc), chooser)
             raise
+        except Exception:
+            _restore_host_state(engine, held_host)
+            raise
+
+
+def _settled_request(engine: Engine, spec: dict) -> dict:
+    """Record the decision an omitted answer or cancel actually resolved."""
+    if not isinstance(spec, dict):
+        return spec
+    if spec.get("type") not in ("procedure_answer", "procedure_cancel") or spec.get("decision"):
+        return spec
+    pending = engine.campaign.procedure_state.get("pending") if isinstance(
+        engine.campaign.procedure_state, dict) else None
+    if not isinstance(pending, dict) or not pending.get("decision"):
+        return spec
+    stored = dict(spec)
+    stored["decision"] = pending["decision"]
+    return stored
+
+
+def _hold_host_state(engine: Engine):
+    """Copy presence before a command writes a receipt the campaign has not committed."""
+    host = getattr(engine, "session_host", None)
+    state = getattr(host, "state", None)
+    if host is None or not isinstance(state, dict):
+        return None
+    return deepcopy(state)
+
+
+def _restore_host_state(engine: Engine, held) -> None:
+    """A failed settlement leaves the command retryable and writes no receipt."""
+    host = getattr(engine, "session_host", None)
+    if host is None or held is None:
+        return
+    host.state = held
 
 
 def _remember_host_settled(engine: Engine, command_id: str | None, spec: dict, result: dict) -> None:

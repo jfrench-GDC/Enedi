@@ -885,6 +885,160 @@ class SessionHostTests(unittest.TestCase):
         self.assertIn("command payload conflict", str(cancel_conflict.exception))
         self.assertEqual(app.engine.campaign.procedure_state, cancelled_state)
 
+    def test_a_desk_answer_replays_when_execute_action_omits_the_decision(self):
+        """The same committed answer is one command on the desk and on execute_action."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from dmcore import gm_desk, procedures, systems
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        ask = procedures.construct("ask", "Ask", [{
+            "op": "choice", "as": "n", "type": "number",
+            "participant": "gm", "prompt": "Approve this action before it runs.",
+            "external": {
+                "domain": {"type": "integer", "min": 1, "max": 6},
+                "audience": "gm", "timeout": "hold", "continuation": "resume",
+            },
+        }])
+        ask["player_action"] = True
+        book = procedures.document(
+            [ask],
+            resources=[{"id": "light", "label": "Light", "initial": 2, "max": 2, "owner": "personal"}],
+        )
+        systems.save_profile({
+            "id": "host-cross", "name": "Host cross", "family": "blank",
+            "procedures": book, "procedures_intent": "replace",
+        })
+        document = {
+            "id": "cross-room", "title": "Cross room", "ruleset": "host-cross",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "pc", "name": "Charles", "hp": 10}],
+        }
+        scenario_path = os.path.join(folder.name, "cross-room.yaml")
+        with open(scenario_path, "w", encoding="utf-8") as handle:
+            json.dump(document, handle)
+        app = build_app(
+            scenario_path,
+            db=os.path.join(folder.name, "cross.sqlite"),
+            campaign_id="cross-table",
+            provider=ScriptedProvider(["The hall stays quiet."]),
+            seed=1,
+            token="table-token",
+            manual=True,
+        )
+        self.addCleanup(app.store.close)
+        waiting = app.commit_action(
+            App.run_act, {"type": "kernel_action", "action": "ask", "command_id": "ask-cross"},
+        )
+        self.assertTrue(waiting[0], waiting)
+        prompt = gm_desk._desk_prompt(app, app.engine.campaign)
+        answered = app.commit_action(
+            App.gm_act,
+            {"op": "procedure_answer", "decision": prompt["decision"], "value": 2,
+             "command_id": "answer-cross"},
+        )
+        self.assertTrue(answered.get("message") or answered.get("result"))
+        settled = deepcopy(app.engine.campaign.procedure_state)
+        replayed = app.commit_action(
+            lambda draft: execute_action(
+                {"type": "procedure_answer", "value": 2, "command_id": "answer-cross"},
+                draft.engine,
+            ),
+        )
+        self.assertTrue(replayed.get("ok"), replayed)
+        self.assertTrue(replayed.get("duplicate"), replayed)
+        self.assertEqual(app.engine.campaign.procedure_state, settled)
+        with self.assertRaises(EngineError) as conflict:
+            app.commit_action(
+                lambda draft: execute_action(
+                    {"type": "procedure_answer", "value": 4, "command_id": "answer-cross"},
+                    draft.engine,
+                ),
+            )
+        self.assertIn("command payload conflict", str(conflict.exception))
+        self.assertEqual(app.engine.campaign.procedure_state, settled)
+        with self.assertRaises(EngineError) as decision_conflict:
+            app.commit_action(
+                lambda draft: execute_action(
+                    {"type": "procedure_answer", "decision": "other-ticket",
+                     "value": 2, "command_id": "answer-cross"},
+                    draft.engine,
+                ),
+            )
+        self.assertIn("command payload conflict", str(decision_conflict.exception))
+        self.assertEqual(app.engine.campaign.procedure_state, settled)
+
+    def test_a_failed_cli_settlement_leaves_the_command_retryable(self):
+        """The CLI restores presence when the campaign commit fails after apply."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from dmcore import procedures, systems
+        from dmcore.scenario import Scenario
+        from dmcore.session_host import publish_cli_campaign
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        spend = procedures.construct("spend", "Spend", [
+            {"op": "set", "name": "note", "type": "boolean", "value": {"lit": True}},
+        ], cost=[{"resource": "light", "amount": 1}])
+        spend["player_action"] = True
+        book = procedures.document(
+            [spend],
+            resources=[{"id": "light", "label": "Light", "initial": 2, "max": 2, "owner": "personal"}],
+        )
+        systems.save_profile({
+            "id": "host-cli-retry", "name": "Host CLI retry", "family": "blank",
+            "procedures": book, "procedures_intent": "replace",
+        })
+        document = {
+            "id": "cli-retry-room", "title": "CLI retry room", "ruleset": "host-cli-retry",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "pc", "name": "Charles", "hp": 10}],
+        }
+        cli_store = StateStore(os.path.join(folder.name, "cli-retry.sqlite"))
+        self.addCleanup(cli_store.close)
+        scenario = Scenario.from_dict(document)
+        campaign = scenario.build_campaign("cli-retry", seed=1)
+        cli_store.create_campaign(campaign)
+        engine = Engine(campaign, store=cli_store, roller=Roller(seed=1))
+        presence = open_cli_presence(engine)
+        session = Session(
+            scenario, engine, manual=True,
+            presence=presence, connection_id=CLI_CONNECTION,
+        )
+        before = cli_store.load_campaign(campaign.id).state_signature()
+        spec = {
+            "type": "kernel_action", "actor": "pc", "action": "spend",
+            "command_id": "cli-spend-1",
+        }
+        with patch.object(cli_store, "commit_play_step", side_effect=OSError("no space")):
+            with self.assertRaises(OSError):
+                execute_action(spec, engine)
+        self.assertEqual(cli_store.load_campaign(campaign.id).state_signature(), before)
+        self.assertNotIn("cli-spend-1", presence.state.get("receipts") or {})
+        publish_cli_campaign(presence, engine)
+        restarted = SessionHost(
+            store=cli_store, path=cli_store.path, campaign_id=campaign.id,
+        )
+        restarted.restore(campaign.id)
+        self.assertNotIn("cli-spend-1", restarted.state.get("receipts") or {})
+        played = execute_action(spec, session.engine)
+        self.assertTrue(played.get("ok"), played)
+        self.assertNotEqual(cli_store.load_campaign(campaign.id).state_signature(), before)
+        publish_cli_campaign(presence, engine)
+        self.assertIn("cli-spend-1", presence.state.get("receipts") or {})
+
 
 def _post(opener, port: int, path: str, obj: dict) -> tuple[int, dict]:
     req = urllib.request.Request(

@@ -267,9 +267,9 @@ class SessionHost:
     def replay_settled(self, command_id: str, spec: dict) -> dict | None:
         """The stored outcome for this command id, or None.
 
-        Identity is the player request digest, not a raw dict compare. A desk
-        answer and an execute_action retry can name the same command with
-        different surrounding fields. A different player payload conflicts.
+        A desk answer names the decision. An execute_action retry may omit it.
+        Those are the same command. A different value, or two named decisions
+        that disagree, is a conflict.
         """
         stored = self._receipt_for({"id": command_id})
         if stored is None:
@@ -278,14 +278,9 @@ class SessionHost:
         if not isinstance(settled, dict):
             return None
         prior = stored.get("settled_spec")
-        if isinstance(prior, dict):
+        if isinstance(prior, dict) and _settled_conflict(prior, spec if isinstance(spec, dict) else {}):
             from .engine import EngineError
-            from .session import _command_identity
-
-            _, digest = _command_identity(spec if isinstance(spec, dict) else {})
-            _, prior_digest = _command_identity(prior)
-            if prior_digest and digest and prior_digest != digest:
-                raise EngineError("command payload conflict")
+            raise EngineError("command payload conflict")
         delivered = dict(settled)
         delivered["duplicate"] = True
         return delivered
@@ -294,6 +289,32 @@ class SessionHost:
         body = _call({"op": op, "state": self.state, **fields})
         self.state = body["state"]
         return body
+
+
+def _settled_payload(spec: dict) -> dict:
+    """The player fields that identify a settled answer, cancel, or action."""
+    from .session import _EXECUTION_CONTEXT
+
+    return {
+        key: value for key, value in spec.items()
+        if key not in ("command_id", "actor") and key not in _EXECUTION_CONTEXT
+    }
+
+
+def _settled_conflict(prior: dict, spec: dict) -> bool:
+    """True when the retry is a different player request.
+
+    A desk answer names the decision. An execute_action retry may omit it and
+    let the open choice fill it in. That omission is the same command. A
+    different value, or two named decisions that disagree, is a conflict.
+    """
+    left = _settled_payload(prior)
+    right = _settled_payload(spec)
+    if left.get("type") in ("procedure_answer", "procedure_cancel"):
+        if not left.get("decision") or not right.get("decision"):
+            left.pop("decision", None)
+            right.pop("decision", None)
+    return left != right
 
 
 def campaign_snapshot(engine) -> dict:
