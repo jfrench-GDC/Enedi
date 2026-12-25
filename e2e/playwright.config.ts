@@ -23,12 +23,14 @@ export default defineConfig({
       cwd: "../site",
       url: "http://127.0.0.1:4173",
       reuseExistingServer: true,
+      timeout: 180_000,
     },
     {
       command: "bash ../../../web/build.sh desks && python3 -m http.server 4174 --bind 127.0.0.1",
       cwd: "../engine/dmcore/web",
       url: "http://127.0.0.1:4174/gm.html",
       reuseExistingServer: true,
+      timeout: 180_000,
     },
   ],
 });
