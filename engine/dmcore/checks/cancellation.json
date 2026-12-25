@@ -14,6 +14,7 @@
       ["adjust", ["if", ["or", "$initiative", ["in", "$marked", null, ""]], 0, ["band", "$rule.health", "$marked", 0]]],
       ["size", ["if", "$initiative", 1, ["if", ["gte", -99, "$adjust"], ["deny", "Actor is incapacitated and cannot act"], ["max", 0, ["add", "$base", "$adjust"]]]]],
       ["n", ["if", ["or", ["gt", "$size", 0], ["gt", "$input.spend", 0]], "$size", ["deny", "Actor has an empty dice pool"]]],
+      ["hunger", ["min", "$n", ["max", 0, ["int", ["or_else", "$input.hunger", 0]]]]],
       ["again", ["if", ["or", "$initiative", ["in", "$rule.again", null, 0, false]], null, ["min", 10, ["max", 2, "$rule.again"]]]],
       ["target", ["if", "$initiative", null, ["int", ["or_else", "$input.dc", "$rule.difficulty"]]]],
       ["cut", ["if", "$initiative", 1, ["min", 10, ["max", 2, "$target"]]]],
@@ -24,7 +25,12 @@
       {"count": "$n", "sides": 10, "again": "$again"}
     ],
     "resolve": [
-      ["raw", ["length", ["keep_at_least", "$faces", "$cut"]]],
+      ["opened", ["take", "$faces", "$n"]],
+      ["head", ["take", "$opened", ["max", 0, ["sub", "$n", "$hunger"]]]],
+      ["blast", ["sub", ["length", ["keep_at_least", "$faces", "$cut"]], ["length", ["keep_at_least", "$opened", "$cut"]]]],
+      ["reg", ["add", ["length", ["keep_at_least", "$head", "$cut"]], "$blast"]],
+      ["hun", ["sub", ["length", ["keep_at_least", "$opened", 6]], ["length", ["keep_at_least", "$head", 6]]]],
+      ["raw", ["if", ["eq", "$hunger", 0], ["length", ["keep_at_least", "$faces", "$cut"]], ["add", "$reg", "$hun"]]],
       ["ones", ["frequency", "$faces", 1]],
       ["after", ["max", 0, ["sub", "$raw", ["if", "$rule.ones_cancel", "$ones", 0]]]],
       ["prior", ["if", ["gte", "$after", "$rule.marginal_at"], "$after", 0]],
