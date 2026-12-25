@@ -152,6 +152,79 @@ class CatalogWave4(unittest.TestCase):
         self.assertEqual(engine._resolve("ada").data["trauma"], 1)
         self.assertEqual(engine._resolve("bo").data["trauma"], 0)
 
+    def test_fitd_harm_records_the_requested_level_not_the_die(self):
+        engine = _campaign("fitd", _fitd_party())
+        engine.roller = FakeRoller([6, 6])
+        engine.system_check("ada", "Prowl", difficulty="harm", dc=2)
+        harm = engine._resolve("ada").data["harm"]
+        self.assertEqual(harm[-1]["level"], 2)
+        self.assertFalse(harm[-1].get("fatal"))
+        self.assertEqual(engine._resolve("bo").data.get("harm"), None)
+
+    def test_fitd_numeric_harm_keeps_the_earlier_level(self):
+        engine = _campaign("fitd", _fitd_party(harm=2))
+        engine.system_check("ada", "Prowl", difficulty="harm", dc=1)
+        from dmcore.wave4_catalog import harm_level
+        self.assertEqual(harm_level(engine._resolve("ada")), 2)
+        levels = [
+            row["level"] if isinstance(row, dict) else int(row)
+            for row in engine._resolve("ada").data["harm"]
+        ]
+        self.assertIn(2, levels)
+        self.assertIn(1, levels)
+
+    def test_fitd_trauma_refuses_when_the_stress_track_is_not_full(self):
+        engine = _campaign("fitd", _fitd_party(ada_stress=1))
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            engine.system_check("ada", "Prowl", difficulty="trauma")
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine._resolve("ada").data["trauma"], 0)
+        self.assertEqual(engine._resolve("ada").data["stress"], 1)
+
+    def test_fitd_trauma_refuses_at_maximum_trauma_and_leaves_state(self):
+        party = _fitd_party(ada_stress=9)
+        party[0]["trauma"] = 4
+        engine = _campaign("fitd", party)
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            engine.system_check("ada", "Prowl", difficulty="trauma")
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine._resolve("ada").data["trauma"], 4)
+        self.assertEqual(engine._resolve("ada").data["stress"], 9)
+
+    def test_fitd_push_refuses_at_maximum_trauma_while_stress_has_room(self):
+        party = _fitd_party(ada_stress=1)
+        party[0]["trauma"] = 4
+        engine = _campaign("fitd", party)
+        engine.roller = FakeRoller([6, 6, 6])
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            engine.system_check("ada", "Prowl", difficulty="push")
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine._resolve("ada").data["stress"], 1)
+        self.assertEqual(engine.roller.history, [])
+
+    def test_fitd_assist_ignores_harm_and_succeeds_after_the_stress_cost(self):
+        engine = _campaign("fitd", _fitd_party(harm=[{"level": 2}]))
+        engine.roller = FakeRoller([2, 2])
+        made = engine.system_check("ada", "Prowl", difficulty="assist")
+        self.assertEqual(made.detail["dice"], [2, 2])
+        self.assertTrue(made.success)
+        self.assertEqual(made.detail["effect"], "standard")
+        self.assertEqual(engine._resolve("ada").data["stress"], 2)
+        self.assertEqual(engine._resolve("bo").data["stress"], 2)
+
+    def test_fitd_assist_refuses_fatal_harm_and_leaves_state(self):
+        engine = _campaign("fitd", _fitd_party(harm=[{"level": 4}]))
+        engine.roller = FakeRoller([6, 6])
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            engine.system_check("ada", "Prowl", difficulty="assist")
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine._resolve("ada").data["stress"], 1)
+        self.assertEqual(engine.roller.history, [])
+
     def test_gumshoe_spend_two_and_a_general_test(self):
         party = [
             {"id": "ada", "name": "Ada", "hp": 8,
@@ -186,6 +259,39 @@ class CatalogWave4(unittest.TestCase):
             )
         self.assertEqual(engine.campaign.state_signature(), before)
 
+    def test_gumshoe_spend_reduces_a_rating_stored_under_skills(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 8, "skills": {"Athletics": 4}},
+            {"id": "bo", "name": "Bo", "hp": 8, "skills": {"Athletics": 2}},
+        ]
+        engine = _campaign("gumshoe", party)
+        engine.roller = FakeRoller([4])
+        tested = engine.system_check("ada", "Athletics", spend=2, dc=4)
+        self.assertTrue(tested.success)
+        self.assertEqual(engine._resolve("ada").data["skills"]["Athletics"], 2)
+        self.assertEqual(engine._resolve("bo").data["skills"]["Athletics"], 2)
+        engine.roller = FakeRoller([4])
+        again = engine.system_check("ada", "Athletics", spend=2, dc=4)
+        self.assertTrue(again.success)
+        self.assertEqual(engine._resolve("ada").data["skills"]["Athletics"], 0)
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            engine.system_check("ada", "Athletics", spend=1, dc=4)
+        self.assertEqual(engine.campaign.state_signature(), before)
+        clue_party = [
+            {"id": "ada", "name": "Ada", "hp": 8,
+             "skills": {"Evidence Collection": 3}},
+        ]
+        clue_engine = _campaign("gumshoe", clue_party)
+        found = clue_engine.system_check(
+            "ada", "Evidence Collection", difficulty="clue", spend=2,
+        )
+        self.assertTrue(found.success)
+        self.assertEqual(
+            clue_engine._resolve("ada").data["skills"]["Evidence Collection"], 1,
+        )
+        self.assertIn("blotter-extra", clue_engine._resolve("ada").data["known_facts"])
+
     def test_amber_power_reads_the_flag_not_the_name(self):
         named = [
             {"id": "ada", "name": "Ada", "hp": 10,
@@ -212,6 +318,19 @@ class CatalogWave4(unittest.TestCase):
         self.assertTrue(stuff.success)
         self.assertIn(stuff.level, ("good", "bad", "neutral"))
         self.assertEqual(engine._resolve("ada").data["stuff"], 1)
+        self.assertEqual(engine._resolve("ada").data["ranks"]["Warfare"], 2)
+        engine._resolve("ada").data["stuff"] = 0
+        leftover = engine.system_check("ada", "Warfare", difficulty="stuff")
+        self.assertEqual(leftover.detail["stuff"], 0)
+        self.assertEqual(leftover.level, "neutral")
+        self.assertEqual(engine._resolve("ada").data["stuff"], 0)
+        auction = engine.system_check("ada", "Warfare", difficulty="auction", pool=3)
+        self.assertTrue(auction.success)
+        self.assertEqual(engine._resolve("ada").data["ranks"]["Warfare"], 3)
+        disagreed = engine.system_check(
+            "ada", "Warfare", difficulty="auction", dc=2, target_rank=5,
+        )
+        self.assertTrue(disagreed.success)
         self.assertEqual(engine._resolve("ada").data["ranks"]["Warfare"], 2)
 
     def test_hunger_comes_from_the_sheet(self):

@@ -109,20 +109,27 @@ def prepare(engine, ent, *, ability, difficulty, dc, bonus, penalty, spend, invo
     if family == "fitd":
         level = harm_level(ent)
         inputs["harm_level"] = level
+        trauma = int(ent.data.get("trauma") or 0)
+        max_trauma = int(ent.data.get("max_trauma") or fitd.TRAUMA_MAX)
+        max_stress = int(ent.data.get("max_stress") or fitd.STRESS_MAX)
+        stress = int(ent.data.get("stress") or 0)
         if kind in ("push", "assist"):
-            cost = PUSH_COST if kind == "push" else ASSIST_COST
-            _refuse_stress(ent, cost)
-        if kind in ("resist", "resistance"):
-            trauma = int(ent.data.get("trauma") or 0)
-            max_trauma = int(ent.data.get("max_trauma") or fitd.TRAUMA_MAX)
             if trauma >= max_trauma:
                 raise EngineError(f"{ent.name} cannot take more trauma")
+            cost = PUSH_COST if kind == "push" else ASSIST_COST
+            _refuse_stress(ent, cost)
+        if kind in ("resist", "resistance", "trauma"):
+            if trauma >= max_trauma:
+                raise EngineError(f"{ent.name} cannot take more trauma")
+        if kind == "trauma" and stress < max_stress:
+            raise EngineError(f"{ent.name} has not filled the stress track")
         action = kind in ("", "action", "push") or kind not in (
             "resist", "resistance", "fortune", "assist", "harm", "clock", "trauma",
         )
-        if action:
+        if action or kind == "assist":
             if level >= 4:
                 raise EngineError(f"{ent.name} is fatally harmed and cannot act")
+        if action:
             if level >= 3 and str(purpose or "").strip().lower() != "help":
                 raise EngineError(f"{ent.name} needs help to act")
         if kind in ("harm", "clock", "trauma"):
@@ -140,10 +147,21 @@ def prepare(engine, ent, *, ability, difficulty, dc, bonus, penalty, spend, invo
         inputs["power"] = power_flag(ent)
         if kind == "power" and inputs["power"] < 1:
             raise EngineError(f"{ent.name} has no declared power")
+        leftover = (ent.data or {}).get("stuff")
+        if leftover not in (None, ""):
+            inputs["stuff"] = _int(leftover, 0)
         if kind == "auction":
-            bid = _int(dc if dc is not None else pool, 0)
+            if dc is not None:
+                bid = _int(dc, 0)
+            elif pool is not None:
+                bid = _int(pool, 0)
+            else:
+                bid = _int(target_rank, 0)
             if bid < 1:
                 raise EngineError("an auction bid must be at least 1")
+            inputs["dc"] = bid
+            inputs["target_rank"] = bid
+            inputs["pool"] = bid
     elif family == "storyteller":
         inputs["hunger"] = hunger_rating(ent, (engine._check_spec or {}).get("rules"))
     elif family == "pool":
@@ -189,9 +207,9 @@ def _apply_fitd(engine, ent, outcome, *, kind, effect, dc):
         else:
             _write_stress(ent, int(detail.get("stress") or 0))
     if kind == "harm":
-        level = int((outcome.detail or {}).get("level") or outcome.total or 0)
-        harm = list(ent.data.get("harm") or []) if isinstance(ent.data.get("harm"), list) else []
-        harm.append(fitd.harm_level(level if level else 1))
+        requested = 1 if dc in (None, "") else max(1, _int(dc, 1))
+        harm = _harm_rows(ent.data.get("harm"))
+        harm.append(fitd.harm_level(requested))
         ent.data["harm"] = harm
     if kind == "trauma":
         _write_stress(ent, max(0, int(ent.data.get("max_stress") or fitd.STRESS_MAX)))
@@ -212,13 +230,15 @@ def _apply_gumshoe(engine, ent, outcome, *, ability, kind, spend):
     if not paid:
         return
     if kind in ("clue", "investigate", "look"):
-        if _has_rating(ent, "investigative", ability):
-            _spend_map(ent, "investigative", ability, paid)
+        section = _rating_section(ent, ability)
+        if section:
+            _spend_map(ent, section, ability, paid)
             if outcome.success:
                 _grant(engine, ent, CLUE_EXTRA_FACT)
     elif kind not in ("contest", "damage"):
-        if _has_rating(ent, "general", ability):
-            _spend_map(ent, "general", ability, paid)
+        section = _rating_section(ent, ability)
+        if section:
+            _spend_map(ent, section, ability, paid)
 
 
 def _apply_amber(engine, ent, outcome, *, kind, dc, pool):
@@ -232,7 +252,8 @@ def _apply_amber(engine, ent, outcome, *, kind, dc, pool):
         _grant(engine, ent, AUCTION_FACT)
     if kind == "stuff":
         leftover = ent.data.get("stuff")
-        ent.data["stuff"] = _int(leftover, 0)
+        if leftover not in (None, ""):
+            ent.data["stuff"] = _int(leftover, 0)
         _grant(engine, ent, STUFF_FACT)
 
 
@@ -312,10 +333,30 @@ def _tick_clock(engine, ticks: int) -> None:
     loc.data["progress_clock"] = {"filled": filled, "size": size, "full": filled >= size}
 
 
-def _has_rating(ent, section: str, ability: str) -> bool:
-    table = (ent.data or {}).get(section) or {}
+def _harm_rows(raw) -> list:
+    """Keep earlier harm whether the sheet stored a list, a number, a mapping, or text."""
+    if raw in (None, "", []):
+        return []
+    if isinstance(raw, list):
+        return list(raw)
+    if isinstance(raw, dict):
+        return list(raw.values())
+    return [raw]
+
+
+def _rating_section(ent, ability: str) -> str | None:
+    data = ent.data or {}
     want = str(ability or "").strip().lower()
-    return any(str(name).strip().lower() == want for name in table)
+    for section in (
+        "investigative", "general", "skills", "abilities", "attributes",
+        "actions", "pools", "ranks",
+    ):
+        table = data.get(section) or {}
+        if not isinstance(table, dict):
+            continue
+        if any(str(name).strip().lower() == want for name in table):
+            return section
+    return None
 
 
 def _spend_map(ent, section: str, ability: str, amount: int) -> None:

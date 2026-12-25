@@ -11,11 +11,12 @@
       ["skill", ["if", ["eq", "$group", null], ["require", ["rating", "$input.ability"]], ["count_fields", "actions", "$group", 1]]],
       ["resist", ["in", "$kind", "resist", "resistance"]],
       ["fortune", ["in", "$kind", "fortune"]],
+      ["assist", ["eq", "$kind", "assist"]],
       ["push", ["eq", "$kind", "push"]],
       ["harm", ["max", 0, ["int", ["or_else", "$input.harm_level", 0]]]],
       ["extra", ["if", ["or", "$fortune", "$resist"], 0, ["add", ["max", 0, "$input.bonus"], ["if", "$push", 1, 0]]]],
       ["mod", ["max", 0, ["if", "$fortune", ["int", ["or_else", "$input.pool", "$skill"]], "$skill"]]],
-      ["action", ["not", ["or", "$fortune", "$resist"]]],
+      ["action", ["not", ["or", "$fortune", ["or", "$resist", "$assist"]]]],
       ["size", ["max", 0, ["sub", ["add", "$mod", "$extra"], ["if", ["and", "$action", ["gte", "$harm", 2]], 1, 0]]]],
       ["zero", ["eq", "$size", 0]],
       ["pos", ["lower", "$input.position"]],
@@ -36,7 +37,7 @@
       ["ticks", ["add", ["get", {"limited": 1, "standard": 2, "great": 3}, "$impact"], ["if", "$crit", 1, 0]]]
     ],
     "report": {
-      "success": ["or", "$resist", ["gte", "$face", 4]],
+      "success": ["or", "$resist", ["or", "$assist", ["gte", "$face", 4]]],
       "natural": "$face",
       "total": "$face",
       "modifier": "$mod",

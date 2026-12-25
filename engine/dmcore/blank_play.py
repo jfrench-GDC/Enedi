@@ -2965,11 +2965,19 @@ def hunger_document(*, dice: int = 5, hunger: int = 1, difficulty: int = 6) -> d
     pool = construct(
         "hunger", "Hunger pool",
         [
+            {"op": "set", "name": "hungry_n", "type": "number", "value": {
+                "calc": "min", "of": [
+                    {"ref": "value.dice"},
+                    {"calc": "max", "of": [
+                        {"lit": 0}, {"ref": "value.hunger"},
+                    ]},
+                ],
+            }},
             {"op": "set", "name": "regular", "type": "number", "value": {
                 "calc": "max", "of": [
                     {"lit": 0},
                     {"calc": "sub", "of": [
-                        {"ref": "value.dice"}, {"ref": "value.hunger"},
+                        {"ref": "value.dice"}, {"ref": "hungry_n"},
                     ]},
                 ],
             }},
@@ -2987,9 +2995,9 @@ def hunger_document(*, dice: int = 5, hunger: int = 1, difficulty: int = 6) -> d
                  "value": {"lit": 0}},
             ]},
             {"op": "branch", "when": {
-                "calc": "gte", "of": [{"ref": "value.hunger"}, {"lit": 1}],
+                "calc": "gte", "of": [{"ref": "hungry_n"}, {"lit": 1}],
             }, "then": [
-                {"op": "roll", "as": "blood", "count": {"ref": "value.hunger"},
+                {"op": "roll", "as": "blood", "count": {"ref": "hungry_n"},
                  "sides": 10, "mode": "sum"},
                 {"op": "set", "name": "hungry", "type": "number", "value": {
                     "read": "blood", "reading": "count", "at": {"lit": 6},

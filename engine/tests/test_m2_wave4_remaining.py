@@ -69,3 +69,10 @@ class SeatedRemainingWave4(unittest.TestCase):
             force={"die": [2, 3, 6]}, actor="ada",
         )
         self.assertFalse(calm["outputs"]["success"])
+        overflow = run(
+            hunger_document(dice=3, hunger=5, difficulty=8), "hunger", {},
+            force={"blood": [6, 6, 6, 6, 6]}, actor="ada",
+        )
+        self.assertEqual(overflow["captures"]["blood"]["faces"], [6, 6, 6])
+        self.assertNotIn("die", overflow["captures"])
+        self.assertEqual(overflow["outputs"]["successes"], 3)
