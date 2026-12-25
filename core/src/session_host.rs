@@ -1762,6 +1762,28 @@ fn bind_command(
         } else if matches!(kind.as_str(), "play" | "end_turn") {
             bound["actor"] = json!(seat);
         }
+        if kind == "play" {
+            // The executor prefers inputs.actor over command.actor. A seated
+            // player may only play as the seat this connection holds.
+            if let Some(input_actor) = bound.pointer("/inputs/actor") {
+                if !input_actor.is_null() {
+                    let name = input_actor.as_str().unwrap_or("");
+                    if !name.is_empty() && name != seat {
+                        return Err(refusal(
+                            state,
+                            "ACTOR_MISMATCH",
+                            "this connection may only act as the seat it claimed".into(),
+                            Some("actor"),
+                        ));
+                    }
+                }
+            }
+            bound["actor"] = json!(seat);
+            if !bound.get("inputs").is_some_and(Value::is_object) {
+                bound["inputs"] = json!({});
+            }
+            bound["inputs"]["actor"] = json!(seat);
+        }
         if matches!(kind.as_str(), "answer" | "cancel") {
             if let Some(pause) = pending_pause(campaign) {
                 let participant = pause
@@ -4838,5 +4860,66 @@ mod tests {
             json!(["lantern_notes"]),
             "ada still sees her hand",
         );
+    }
+
+    #[test]
+    fn a_player_play_cannot_spend_another_seats_hand_through_inputs_actor() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": lantern_campaign(),
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        let before = ada["state"]["campaigns"]["lantern-campaign"].clone();
+        let stolen = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "command": {
+                "type": "play",
+                "schema": 1,
+                "id": "cmd-inputs-actor",
+                "procedure": "interpret",
+                "actor": "ada",
+                "inputs": {"actor": "bo"}
+            },
+        }));
+        assert_eq!(stolen["code"], "ACTOR_MISMATCH", "{stolen}");
+        assert!(!stolen["applied"].as_bool().unwrap(), "{stolen}");
+        assert_eq!(
+            stolen["state"]["campaigns"]["lantern-campaign"], before,
+            "{stolen}"
+        );
+        let saved = &stolen["state"]["campaigns"]["lantern-campaign"]["session"]["zones"];
+        assert_eq!(saved["ada/hand"], json!(["lantern_notes"]), "{saved}");
+        assert_eq!(saved["bo/hand"], json!(["lantern_notes"]), "{saved}");
+        assert_eq!(saved["ada/spent"], json!([]), "{saved}");
+        assert_eq!(saved["bo/spent"], json!([]), "{saved}");
+        let own = call(json!({
+            "op": "submit",
+            "state": state_of(&stolen),
+            "connection_id": "phone",
+            "command": {
+                "type": "play",
+                "schema": 1,
+                "id": "cmd-own-hand",
+                "procedure": "interpret",
+                "actor": "ada",
+                "inputs": {"actor": "ada"}
+            },
+        }));
+        assert_eq!(own["code"], "APPLIED", "{own}");
+        let after = &own["state"]["campaigns"]["lantern-campaign"]["session"]["zones"];
+        assert_eq!(after["ada/hand"], json!([]), "{after}");
+        assert_eq!(after["ada/spent"], json!(["lantern_notes"]), "{after}");
+        assert_eq!(after["bo/hand"], json!(["lantern_notes"]), "{after}");
+        assert_eq!(after["bo/spent"], json!([]), "{after}");
     }
 }
