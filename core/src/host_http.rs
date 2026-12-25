@@ -239,6 +239,7 @@ impl Host {
         }
         let bak = format!("{}.bak", self.config.state_path);
         if std::fs::write(&bak, previous.to_string()).is_ok() {
+            mark_backup_newer_than_live(&bak, &self.config.state_path);
             let _ = remove_rejected_live_file(&self.config.state_path);
         }
     }
@@ -295,6 +296,38 @@ fn snapshot_is_newer(candidate: &str, current: &str) -> bool {
     }
 }
 
+fn mark_backup_newer_than_live(bak: &str, state_path: &str) {
+    let Some(live_time) = file_mtime(state_path) else {
+        return;
+    };
+    if snapshot_is_strictly_newer(bak, state_path) {
+        return;
+    }
+    let newer = live_time
+        .checked_add(std::time::Duration::from_secs(1))
+        .unwrap_or(live_time);
+    let _ = std::fs::File::options()
+        .write(true)
+        .open(bak)
+        .and_then(|file| file.set_modified(newer));
+}
+
+fn snapshot_is_strictly_newer(candidate: &str, current: &str) -> bool {
+    match (file_mtime(candidate), file_mtime(current)) {
+        (Some(candidate_time), Some(current_time)) => candidate_time > current_time,
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
+fn candidate_outranks(candidate: &str, current: &str, bak: &str) -> bool {
+    if candidate == bak {
+        snapshot_is_strictly_newer(candidate, current)
+    } else {
+        snapshot_is_newer(candidate, current)
+    }
+}
+
 fn newest_readable_snapshot(state_path: &str) -> Option<String> {
     let tmp = format!("{state_path}.tmp");
     let next = format!("{state_path}.next");
@@ -308,7 +341,7 @@ fn newest_readable_snapshot(state_path: &str) -> Option<String> {
             continue;
         }
         let take = match &chosen {
-            Some(current) => snapshot_is_newer(candidate, current),
+            Some(current) => candidate_outranks(candidate, current, &bak),
             None => true,
         };
         if take {
@@ -334,7 +367,7 @@ fn promote_recovered_snapshot(state_path: &str) {
         if read_state_file(&next).is_some() && !snapshot_is_newer(&next, state_path) {
             let _ = std::fs::remove_file(&next);
         }
-        if read_state_file(&bak).is_some() && !snapshot_is_newer(&bak, state_path) {
+        if read_state_file(&bak).is_some() && !snapshot_is_strictly_newer(&bak, state_path) {
             let _ = std::fs::remove_file(&bak);
         }
     }
@@ -352,15 +385,21 @@ fn replace_state_file(tmp: &str, dest: &str) -> Result<(), String> {
         return Err("The host store is unavailable.".into());
     }
     let bak = format!("{dest}.bak");
-    let _ = std::fs::remove_file(&bak);
-    if std::fs::rename(dest, &bak).is_err() {
+    // Promoting .bak must not delete the source snapshot.
+    let aside = if tmp == bak {
+        format!("{dest}.rejected")
+    } else {
+        bak.clone()
+    };
+    let _ = std::fs::remove_file(&aside);
+    if std::fs::rename(dest, &aside).is_err() {
         return Err("The host store is unavailable.".into());
     }
     if std::fs::rename(tmp, dest).is_err() {
-        let _ = std::fs::rename(&bak, dest);
+        let _ = std::fs::rename(&aside, dest);
         return Err("The host store is unavailable.".into());
     }
-    let _ = std::fs::remove_file(&bak);
+    let _ = std::fs::remove_file(&aside);
     Ok(())
 }
 
@@ -2641,6 +2680,65 @@ mod tests {
                 .get("rejected.png")
                 .is_none(),
             "restart must not load the rejected write"
+        );
+    }
+
+    #[test]
+    fn promoting_backup_does_not_delete_the_previous_snapshot() {
+        let state_path = temp_state_path();
+        let bak = format!("{}.bak", state_path.display());
+        std::fs::write(&bak, json!({"objects": {"keep.png": "YQ=="}}).to_string()).unwrap();
+        std::fs::create_dir(&state_path).unwrap();
+        let host = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let bak_left = std::fs::read_to_string(&bak).unwrap_or_default();
+        let live = std::fs::read_to_string(&state_path).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert_eq!(
+            host.platform_state["objects"]["keep.png"], "YQ==",
+            "startup must keep the backup snapshot when the live path cannot be replaced in one rename"
+        );
+        assert!(
+            bak_left.contains("keep.png") || live.contains("keep.png"),
+            "promotion must not delete the backup snapshot: bak={bak_left} live={live}"
+        );
+    }
+
+    #[test]
+    fn an_equal_timestamp_backup_does_not_outrank_the_live_file() {
+        let state_path = temp_state_path();
+        let bak = format!("{}.bak", state_path.display());
+        std::fs::write(
+            &state_path,
+            json!({"objects": {"keep.png": "YQ==", "next.png": "Yg=="}}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(&bak, json!({"objects": {"keep.png": "YQ=="}}).to_string()).unwrap();
+        let stamp = SystemTime::now()
+            .checked_sub(std::time::Duration::from_secs(5))
+            .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&state_path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&bak)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        let host = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert_eq!(
+            host.platform_state["objects"]["next.png"], "Yg==",
+            "an equal-timestamp backup must not roll back the live snapshot"
         );
     }
 }
