@@ -585,7 +585,7 @@ fn apply_attached(
     };
     let view = project_campaign(&saved, &seat, &role);
     let prompt = prompt_for(&saved, &seat, &role);
-    let result = visible_result(&applied, &saved, &seat, &role);
+    let result = visible_result(&applied, &seat, &role);
     let mut body = ok(
         "APPLIED",
         "this connection applied the command".into(),
@@ -1742,14 +1742,11 @@ fn refuse_bound_connection(
     }
 }
 
-fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> Value {
+fn visible_result(applied: &Value, seat: &str, role: &str) -> Value {
     if role == "gm" {
         return applied.clone();
     }
-    let mut catalog = Vec::new();
-    collect_fact_catalog(campaign, &mut catalog);
-    collect_fact_catalog(applied, &mut catalog);
-    let mut result = redact_value(applied, seat, &catalog);
+    let mut result = redact_value(applied, seat);
     hide_gm_pause(&mut result);
     result
 }
@@ -1856,35 +1853,10 @@ fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
     if role == "gm" {
         return campaign.clone();
     }
-    let mut catalog = Vec::new();
-    collect_fact_catalog(campaign, &mut catalog);
-    redact_value(campaign, seat, &catalog)
+    redact_value(campaign, seat)
 }
 
-fn collect_fact_catalog(value: &Value, catalog: &mut Vec<Value>) {
-    match value {
-        Value::Object(map) => {
-            if let Some(facts) = map.get("facts").and_then(Value::as_array) {
-                for fact in facts {
-                    if fact.get("id").and_then(Value::as_str).is_some() {
-                        catalog.push(fact.clone());
-                    }
-                }
-            }
-            for child in map.values() {
-                collect_fact_catalog(child, catalog);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                collect_fact_catalog(item, catalog);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn redact_value(value: &Value, seat: &str, catalog: &[Value]) -> Value {
+fn redact_value(value: &Value, seat: &str) -> Value {
     match value {
         Value::Object(map) => {
             let mut out = Map::new();
@@ -1893,22 +1865,19 @@ fn redact_value(value: &Value, seat: &str, catalog: &[Value]) -> Value {
                     continue;
                 }
                 if key == "facts" {
-                    out.insert(key.clone(), redact_facts(child, seat, catalog));
+                    out.insert(key.clone(), redact_facts(child, seat));
                     continue;
                 }
                 if key == "tokens" {
                     continue;
                 }
-                out.insert(key.clone(), redact_value(child, seat, catalog));
+                out.insert(key.clone(), redact_value(child, seat));
             }
             Value::Object(out)
         }
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .map(|item| redact_value(item, seat, catalog))
-                .collect(),
-        ),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|item| redact_value(item, seat)).collect())
+        }
         other => other.clone(),
     }
 }
@@ -1926,32 +1895,17 @@ fn is_secret_key(key: &str) -> bool {
     )
 }
 
-fn redact_facts(value: &Value, seat: &str, catalog: &[Value]) -> Value {
+fn redact_facts(value: &Value, seat: &str) -> Value {
     let Some(facts) = value.as_array() else {
-        return redact_value(value, seat, catalog);
+        return redact_value(value, seat);
     };
     Value::Array(
         facts
             .iter()
-            .map(|fact| resolved_fact(fact, catalog))
             .filter(|fact| fact_visible(fact, seat))
-            .map(|fact| redact_value(&fact, seat, catalog))
+            .map(|fact| redact_value(fact, seat))
             .collect(),
     )
-}
-
-fn resolved_fact(fact: &Value, catalog: &[Value]) -> Value {
-    if fact.get("id").and_then(Value::as_str).is_some() {
-        return fact.clone();
-    }
-    let Some(id) = fact.as_str().filter(|id| !id.is_empty()) else {
-        return fact.clone();
-    };
-    catalog
-        .iter()
-        .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
-        .cloned()
-        .unwrap_or_else(|| fact.clone())
 }
 
 fn fact_visible(fact: &Value, seat: &str) -> bool {
