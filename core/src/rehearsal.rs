@@ -1234,6 +1234,48 @@ impl<'a> Trial<'a> {
     }
 }
 
+fn project_sheet_balances(
+    rules: &Rules,
+    sheet_values: &SheetValues,
+    state: &mut State,
+    execution_only: bool,
+) -> Result<()> {
+    for (kind, rows) in [("track", &rules.tracks), ("resource", &rules.resources)] {
+        for balance in rows {
+            if execution_only && balance.read != Some(ReadWhen::Execution) {
+                continue;
+            }
+            let projected = balance.sheet.as_ref().and_then(|binding| {
+                sheet_values
+                    .get(&balance.owner)?
+                    .get(&binding.source)?
+                    .get(&binding.field)
+                    .copied()
+            });
+            if projected.is_none()
+                && balance.sheet.is_some()
+                && balance.missing == Some(MissingPolicy::Required)
+            {
+                return Err(format!(
+                    "{}.{kind}.{}: the sheet has no required number",
+                    balance.owner, balance.id
+                ));
+            }
+            let initial = projected.unwrap_or(balance.initial);
+            if !(balance.min..=balance.max).contains(&initial) {
+                return Err(format!(
+                    "{}.{kind}.{}: sheet value outside bounds",
+                    balance.owner, balance.id
+                ));
+            }
+            state
+                .balances
+                .insert(format!("{}.{kind}.{}", balance.owner, balance.id), initial);
+        }
+    }
+    Ok(())
+}
+
 /// Compile first and execute the resulting typed snapshot. A refused command
 /// drops its entire tentative state, including any randomness it consumed.
 pub fn rehearse(doc: &Ruleset, case: Case) -> Result<Value> {
@@ -1270,36 +1312,7 @@ pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Va
             zone.cards.clone(),
         );
     }
-    for (kind, rows) in [("track", &r.tracks), ("resource", &r.resources)] {
-        for b in rows {
-            let projected = b.sheet.as_ref().and_then(|binding| {
-                case.sheet_values
-                    .get(&b.owner)?
-                    .get(&binding.source)?
-                    .get(&binding.field)
-                    .copied()
-            });
-            if projected.is_none()
-                && b.sheet.is_some()
-                && b.missing == Some(MissingPolicy::Required)
-            {
-                return Err(format!(
-                    "{}.{kind}.{}: the sheet has no required number",
-                    b.owner, b.id
-                ));
-            }
-            let initial = projected.unwrap_or(b.initial);
-            if !(b.min..=b.max).contains(&initial) {
-                return Err(format!(
-                    "{}.{kind}.{}: sheet value outside bounds",
-                    b.owner, b.id
-                ));
-            }
-            state
-                .balances
-                .insert(format!("{}.{kind}.{}", b.owner, b.id), initial);
-        }
-    }
+    project_sheet_balances(&r, &case.sheet_values, &mut state, false)?;
     for c in &r.clocks {
         state
             .clocks
@@ -1322,6 +1335,9 @@ pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Va
     let mut receipts = vec![];
     let mut pending: Option<Trial> = None;
     for (index, command) in case.commands.into_iter().enumerate() {
+        if matches!(command, Command::Play { .. }) {
+            project_sheet_balances(&r, &case.sheet_values, &mut state, true)?;
+        }
         let ticket = index + 1;
         let (run, result) = if let Some(mut trial) = pending.take() {
             if let Err(reason) = trial.answer(&command) {

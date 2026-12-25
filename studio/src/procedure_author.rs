@@ -744,8 +744,12 @@ fn fact_form(s: &Studio, k: &Kit, id: &str) -> El {
                 let next = name.trim().to_string();
                 patch_doc(studio, |doc| {
                     if let Some(rows) = doc.get_mut("facts").and_then(Value::as_array_mut) {
-                        if let Some(row) = rows.iter_mut().find(|row| pid(row) == name_id) {
-                            row["label"] = json!(next);
+                        if let Some(row) = rows.iter_mut().find(|row| fact_id(row) == name_id) {
+                            if row.is_string() {
+                                *row = json!({"id": name_id, "label": next, "type": "fact"});
+                            } else {
+                                row["label"] = json!(next);
+                            }
                         }
                     }
                 });
@@ -1165,8 +1169,18 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                                 .into();
                         return;
                     }
-                    patch_value(studio, "resources", &shared, "owner", json!("shared"));
-                    patch_value(studio, "resources", &shared, "other_write", json!(false));
+                    patch_doc(studio, |doc| {
+                        if let Some(row) = doc
+                            .get_mut("resources")
+                            .and_then(Value::as_array_mut)
+                            .and_then(|rows| rows.iter_mut().find(|row| pid(row) == shared))
+                        {
+                            row["owner"] = json!("shared");
+                            if let Some(map) = row.as_object_mut() {
+                                map.remove("other_write");
+                            }
+                        }
+                    });
                 },
             ));
             if v["owner"] == "shared" {

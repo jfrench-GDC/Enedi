@@ -3558,6 +3558,186 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_resource_publishes_from_the_table_choice() {
+        use model::DesignTool;
+        let mut rt = blank_sheet_house("Table House");
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-tracks");
+        settle(&mut rt);
+        click(&mut rt, "value-create-resource");
+        settle(&mut rt);
+        let created = rt
+            .state
+            .drafts
+            .get("@engine.definition")
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        click(
+            &mut rt,
+            &format!("definition-table-house-resources-{created}-shared"),
+        );
+        settle(&mut rt);
+        let row = procedures_doc(&rt)["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == created)
+            .cloned()
+            .expect("shared resource");
+        assert_eq!(row["owner"], "shared");
+        assert!(
+            row.get("other_write").is_none(),
+            "sharing a value does not store other-write: {row}"
+        );
+        match crate::compiler_status::view(&rt.state) {
+            crate::compiler_status::CompilerView::Ready { .. } => {}
+            crate::compiler_status::CompilerView::Faults(faults) => {
+                panic!("a table-owned resource must publish: {faults:?}")
+            }
+            crate::compiler_status::CompilerView::Unavailable => {
+                panic!("table-owned publication was unavailable")
+            }
+        }
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "add-entry-Rule");
+        settle(&mut rt);
+        rt.state.inspector.set_open(true);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "entry-create-action");
+        settle(&mut rt);
+        match crate::compiler_status::view(&rt.state) {
+            crate::compiler_status::CompilerView::Ready { .. } => {}
+            crate::compiler_status::CompilerView::Faults(faults) => {
+                panic!("a table-owned resource must publish with a rule: {faults:?}")
+            }
+            crate::compiler_status::CompilerView::Unavailable => {
+                panic!("table-owned publication was unavailable")
+            }
+        }
+        let reopened = save_book(&rt.state.open_book_doc().unwrap().clone());
+        assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
+    }
+
+    #[test]
+    fn renaming_a_string_fact_keeps_the_typed_name() {
+        use model::DesignTool;
+        let mut rt = blank_sheet_house("Rename House");
+        let mut doc = procedures_doc(&rt);
+        doc["facts"] = serde_json::json!(["harbour-mark"]);
+        rt.state.set_mechanic("procedures", doc);
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-tracks");
+        settle(&mut rt);
+        click(&mut rt, "definition-facts-harbour-mark");
+        settle(&mut rt);
+        click(&mut rt, "definition-rename-house-facts-harbour-mark-name");
+        settle(&mut rt);
+        type_into(&mut rt, "Harbour mark");
+        settle(&mut rt);
+        let facts = procedures_doc(&rt)["facts"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let renamed = facts
+            .iter()
+            .find(|row| row.as_str() == Some("harbour-mark") || row["id"] == "harbour-mark");
+        let renamed = renamed.expect("harbour-mark");
+        assert_eq!(
+            renamed["label"].as_str().or(renamed.as_str()),
+            Some("Harbour mark"),
+            "rename writes the typed name: {facts:?}"
+        );
+        assert_ne!(
+            renamed.as_str(),
+            Some("harbour-mark"),
+            "a renamed string fact is stored with its new label: {facts:?}"
+        );
+    }
+
+    #[test]
+    fn rehearsal_and_live_play_follow_an_edited_sheet_value() {
+        let mut rt = authored_tide_house();
+        rt.state.set_draft("@try.actor", "mara");
+        set_character_number(&mut rt, "mara", "tide", 1);
+        let linked = rt
+            .state
+            .drafts
+            .get("@engine.proc")
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        let first = procedure_ui::sample_procedure(&mut rt.state, "tide-house", &linked)
+            .expect("first rehearsal");
+        let first_change = sample_change(&first, "Sounding");
+        assert_eq!(first_change, "Sounding · 1 → 0", "{first}");
+
+        set_character_number(&mut rt, "mara", "tide", 4);
+        let edited = procedure_ui::sample_procedure(&mut rt.state, "tide-house", &linked)
+            .expect("edited rehearsal");
+        assert_eq!(
+            sample_change(&edited, "Sounding"),
+            "Sounding · 4 → 3",
+            "rehearsal follows the edited sheet value: {edited}"
+        );
+
+        set_character_number(&mut rt, "mara", "tide", 0);
+        let refused = procedure_ui::sample_procedure(&mut rt.state, "tide-house", &linked)
+            .expect("refused rehearsal");
+        assert_eq!(
+            refused["result"]["status"].as_str(),
+            Some("refused"),
+            "{refused}"
+        );
+        assert_eq!(character_number(&rt, "mara", "tide"), 0);
+        let stored = procedures_doc(&rt)["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "tide")
+            .unwrap()["initial"]
+            .as_i64();
+        assert_eq!(stored, Some(1), "a refused play leaves the authored start");
+    }
+
+    fn set_character_number(rt: &mut Runtime<Studio>, person: &str, field: &str, value: i64) {
+        let book_id = rt.state.book.clone().unwrap_or_default();
+        if let Some(book) = rt.state.books.iter_mut().find(|book| book.id == book_id) {
+            if let Some(row) = book.characters.iter_mut().find(|row| row["id"] == person) {
+                row[field] = serde_json::json!(value);
+            }
+        }
+    }
+
+    fn character_number(rt: &Runtime<Studio>, person: &str, field: &str) -> i64 {
+        rt.state
+            .open_book_doc()
+            .and_then(|book| {
+                book.characters
+                    .iter()
+                    .find(|row| row["id"] == person)
+                    .and_then(|row| row[field].as_i64())
+            })
+            .unwrap_or(-1)
+    }
+
+    fn sample_change(body: &serde_json::Value, label: &str) -> String {
+        body["result"]["changes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row.as_str())
+            .find(|line| line.starts_with(label))
+            .unwrap_or("")
+            .to_string()
+    }
+
+    #[test]
     fn adding_a_string_fact_does_not_duplicate_it() {
         use model::DesignTool;
         let mut rt = blank_sheet_house("String House");
@@ -3779,7 +3959,7 @@ mod tests {
             (1280, 900, "overview", DesignTool::Overview),
             (1280, 900, "book", DesignTool::Book),
             (1280, 900, "engine", DesignTool::Engine),
-            (1024, 800, "values-narrow", DesignTool::Values),
+            (960, 800, "values-narrow", DesignTool::Values),
         ] {
             let mut authored = authored_tide_house();
             authored.state.show_design(tool);
@@ -3828,6 +4008,29 @@ mod tests {
                     scale: 1.0,
                 },
             );
+            if name == "values-narrow" {
+                rt.invalidate();
+                settle(&mut rt);
+                rt.set_wheel_glide(false);
+                let key = "definition-tide-house-resources-tide-bind-field-tide";
+                let mut visible = false;
+                for _ in 0..40 {
+                    let (x, y) = rt
+                        .find(key)
+                        .unwrap_or_else(|| panic!("missing {key} on the 960 values view"));
+                    if (8.0..792.0).contains(&y) {
+                        visible = true;
+                        break;
+                    }
+                    let dy = if y >= 792.0 { -360.0 } else { 360.0 };
+                    rt.wheel(x.clamp(280.0, 860.0), 420.0, dy);
+                    rt.frame(1.0 / 60.0);
+                }
+                assert!(
+                    visible,
+                    "Sheet source stayed off the 960 Engine values view"
+                );
+            }
             paint_studio(&mut rt, w, h, &format!("/tmp/enedi-m2-{name}.png"));
         }
     }

@@ -110,6 +110,18 @@ class TestDocument(unittest.TestCase):
         self.assertEqual(saved["facts"][0]["id"], "harbour-mark")
         runner = Runner(saved)
         self.assertIn("harbour-mark", runner.facts)
+        shared = document(
+            [construct(
+                "sound", "Sound",
+                [{"op": "adjust", "resource": "alarm", "amount": {"lit": 1}}],
+            )],
+            revision="policy",
+            resources=[{
+                "id": "alarm", "label": "Alarm", "min": 0, "max": 6, "initial": 0,
+                "owner": "shared", "other_write": False,
+            }],
+        )
+        self.assertEqual(diagnose(shared), [])
         bad = document(
             [construct(
                 "sound", "Sound",

@@ -235,7 +235,7 @@ fn balance(
                 .ok_or_else(|| format!("{path}/other_write: expected true or false"))
         })
         .transpose()?;
-    if other_write.is_some() && row["owner"] != "personal" {
+    if other_write == Some(true) && row["owner"] != "personal" {
         return Err(format!(
             "{path}/owner: declare personal ownership before granting access"
         ));
@@ -282,7 +282,7 @@ fn balance(
         return Err(format!("{path}/id: duplicate {kind}"));
     }
     let row_balance = Balance {
-        other_write,
+        other_write: if shared { None } else { other_write },
         sheet,
         visibility,
         missing,

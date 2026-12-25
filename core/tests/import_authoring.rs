@@ -1348,6 +1348,76 @@ fn only_an_explicit_sheet_binding_changes_the_initial_balance_and_digest() {
         7
     );
     assert!(run(&bound, 11).unwrap_err().contains("outside bounds"));
+    assert_eq!(
+        run(&bound, 2).unwrap()["receipts"][0]["state"]["balances"]["actor.resource.spot"],
+        2,
+        "a later sheet value is the rehearsal start"
+    );
+}
+
+#[test]
+fn rehearsal_reads_the_sheet_again_when_execution_is_authored() {
+    let body = json!({
+        "version": 1,
+        "revision": "shoals",
+        "resources": [{
+            "id": "depth",
+            "min": 0,
+            "max": 12,
+            "initial": 2,
+            "owner": "personal",
+            "sheet": {"field": "tide"},
+            "read": "execution"
+        }],
+        "procedures": [{
+            "id": "sound",
+            "label": "Sound",
+            "player_action": true,
+            "actor": "self",
+            "inputs": [],
+            "outputs": [],
+            "available": {"calc": "gte", "of": [{"ref": "resource.depth"}, {"lit": 1}]},
+            "steps": [{"op": "adjust", "resource": "depth", "amount": {"lit": -1}}]
+        }]
+    });
+    let rules = serde_json::from_value(draft(body)).unwrap();
+    let play = json!({"kind":"play","seat":"actor.seat.player","action":"actor.action.sound"});
+    let played = rehearse(
+        &rules,
+        serde_json::from_value(json!({
+            "seed": 7,
+            "commands": [play.clone(), play],
+            "sheet_values": {"actor": {"field": {"tide": 4}}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(played["receipts"][0]["accepted"], true, "{played}");
+    assert_eq!(
+        played["receipts"][0]["state"]["balances"]["actor.resource.depth"],
+        3
+    );
+    assert_eq!(played["receipts"][1]["accepted"], true, "{played}");
+    assert_eq!(
+        played["receipts"][1]["state"]["balances"]["actor.resource.depth"], 3,
+        "read-at-execution re-reads the sheet before the next play: {played}"
+    );
+
+    let refused = rehearse(
+        &rules,
+        serde_json::from_value(json!({
+            "seed": 7,
+            "commands": [play],
+            "sheet_values": {"actor": {"field": {"tide": 0}}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(refused["receipts"][0]["accepted"], false, "{refused}");
+    assert_eq!(
+        refused["receipts"][0]["state"]["balances"]["actor.resource.depth"],
+        0
+    );
 }
 
 #[test]
@@ -1495,6 +1565,35 @@ fn shared_visibility_and_sheet_policy_import() {
     let alarm = resources.iter().find(|row| row["id"] == "alarm").unwrap();
     assert_eq!(alarm["owner"], "table");
     assert_eq!(alarm["visibility"], "public");
+}
+
+#[test]
+fn a_shared_resource_publishes_when_other_write_is_false() {
+    let body = json!({
+        "version": 1,
+        "resources": [{
+            "id": "alarm",
+            "label": "Alarm",
+            "min": 0,
+            "max": 6,
+            "initial": 0,
+            "owner": "shared",
+            "other_write": false
+        }],
+        "procedures": [{
+            "id": "sound",
+            "label": "Sound",
+            "steps": [{"op": "adjust", "resource": "alarm", "amount": {"lit": 1}}]
+        }]
+    });
+    let imported = import_checks(&profile(body)).expect("shared resource publishes");
+    let alarm = imported["draft"]["rules"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "alarm")
+        .unwrap();
+    assert_eq!(alarm["owner"], "table");
 }
 
 #[test]

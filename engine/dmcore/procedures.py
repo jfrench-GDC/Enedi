@@ -367,7 +367,9 @@ def diagnose(document: dict) -> list:
             diags.append(_diag(path, "amounts are whole numbers"))
         elif initial > maximum or initial < int(row.get("min", 0) or 0):
             diags.append(_diag(path + ".initial", "the starting amount does not fit"))
-        if "other_write" in row and (type(row["other_write"]) is not bool or owner != "personal"):
+        if "other_write" in row and type(row["other_write"]) is not bool:
+            diags.append(_diag(path + ".other_write", "choose a personal resource and a boolean permission"))
+        elif row.get("other_write") is True and owner != "personal":
             diags.append(_diag(path + ".other_write", "choose a personal resource and a boolean permission"))
         _sheet_binding(row.get("sheet"), path + ".sheet", diags)
         if row.get("sheet") is not None and owner != "personal":

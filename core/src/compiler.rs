@@ -321,12 +321,11 @@ pub fn compile(doc: &Ruleset) -> Report {
         for x in rows {
             let key = format!("{}.{kind}.{}", x.owner, x.id);
             if let Some(allowed) = x.other_write {
-                if kind != "resource"
-                    || !r
-                        .owners
+                let personal = kind == "resource"
+                    && r.owners
                         .iter()
-                        .any(|o| o.id == x.owner && o.scope == Scope::Character)
-                {
+                        .any(|o| o.id == x.owner && o.scope == Scope::Character);
+                if allowed && !personal {
                     c.error(
                         &format!("{}/other_write", c.report.index[&key]),
                         "INVALID_BINDING",
