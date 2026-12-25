@@ -5,6 +5,7 @@
 
 use postgres::{Client, NoTls};
 use serde_json::{json, Map, Value};
+use uuid::Uuid;
 
 const HOST_STATE_KEY: &str = "enedi_host_state";
 
@@ -185,21 +186,45 @@ pub fn save_state(client: &mut Client, state: &Value) -> Result<(), String> {
         for (id, row) in submissions {
             upsert_submission(client, id, row)?;
         }
+        delete_missing_ids(
+            client,
+            "delete from shop_submissions where not (id::text = any($1::text[]))",
+            "delete from shop_submissions",
+            submissions.keys().cloned().collect(),
+        )?;
     }
     if let Some(checks) = state.get("checks").and_then(Value::as_object) {
         for (id, row) in checks {
             upsert_check(client, id, row)?;
         }
+        delete_missing_ids(
+            client,
+            "delete from shop_checks where not (submission_id::text = any($1::text[]))",
+            "delete from shop_checks",
+            checks.keys().cloned().collect(),
+        )?;
     }
     if let Some(reports) = state.get("reports").and_then(Value::as_object) {
         for (id, row) in reports {
             upsert_report(client, id, row)?;
         }
+        delete_missing_ids(
+            client,
+            "delete from shop_reports where not (id::text = any($1::text[]))",
+            "delete from shop_reports",
+            reports.keys().cloned().collect(),
+        )?;
     }
     if let Some(posts) = state.get("posts").and_then(Value::as_object) {
         for post in posts.values() {
             upsert_post(client, post)?;
         }
+        delete_missing_ids(
+            client,
+            "delete from social_posts where not ((platform || ':' || external_id) = any($1::text[]))",
+            "delete from social_posts",
+            posts.keys().cloned().collect(),
+        )?;
     }
     if let Some(tokens) = state.get("tokens").and_then(Value::as_object) {
         for (key, token) in tokens {
@@ -283,7 +308,28 @@ pub fn merge_loaded_state(live: &Value, loaded: &Value) -> Value {
     next
 }
 
+fn delete_missing_ids(
+    client: &mut Client,
+    sql: &str,
+    delete_all: &str,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    // rust-postgres cannot serialize an empty Vec without an element type, and
+    // an empty saved map means every leftover row must go.
+    let result = if ids.is_empty() {
+        client.execute(delete_all, &[])
+    } else {
+        client.execute(sql, &[&ids])
+    };
+    result.map(|_| ()).map_err(|err| err.to_string())
+}
+
+fn uuid_param(id: &str) -> Result<Uuid, String> {
+    Uuid::parse_str(id).map_err(|err| err.to_string())
+}
+
 fn upsert_submission(client: &mut Client, id: &str, row: &Value) -> Result<(), String> {
+    let id = uuid_param(id)?;
     let owner = row.get("owner_id").and_then(Value::as_str).unwrap_or("");
     let owner_name = row.get("owner_name").and_then(Value::as_str).unwrap_or("");
     let kind = row
@@ -358,10 +404,11 @@ fn upsert_check(client: &mut Client, id: &str, row: &Value) -> Result<(), String
     let ai = row.get("ai").cloned().unwrap_or(json!({}));
     let seller = row.get("seller").cloned().unwrap_or(json!({}));
     let fingerprint = row.get("fingerprint").cloned().unwrap_or(json!({}));
-    let submission = row
-        .get("submission_id")
-        .and_then(Value::as_str)
-        .unwrap_or(id);
+    let submission = uuid_param(
+        row.get("submission_id")
+            .and_then(Value::as_str)
+            .unwrap_or(id),
+    )?;
     client
         .execute(
             "insert into shop_checks (submission_id, flags, duplicates, ai, seller, fingerprint)
@@ -383,6 +430,8 @@ fn upsert_report(client: &mut Client, id: &str, row: &Value) -> Result<(), Strin
     if submission.is_empty() {
         return Ok(());
     }
+    let id = uuid_param(id)?;
+    let submission = uuid_param(submission)?;
     let reporter = row.get("reporter_id").and_then(Value::as_str).unwrap_or("");
     let reason = row.get("reason").and_then(Value::as_str).unwrap_or("other");
     let details = row.get("details").and_then(Value::as_str).unwrap_or("");
@@ -421,7 +470,7 @@ fn upsert_post(client: &mut Client, post: &Value) -> Result<(), String> {
     client
         .execute(
             "insert into social_posts (platform, external_id, author, text, url, media_url, posted_at)
-             values ($1, $2, $3, $4, $5, $6, $7::timestamptz)
+             values ($1, $2, $3, $4, $5, $6, $7::text::timestamptz)
              on conflict (platform, external_id) do update set
                author = excluded.author, text = excluded.text, url = excluded.url,
                media_url = excluded.media_url, posted_at = excluded.posted_at, updated_at = now()",
@@ -605,6 +654,137 @@ mod tests {
         assert!(
             loaded.is_err(),
             "a failed snapshot query must not look like a missing snapshot: {loaded:?}"
+        );
+    }
+
+    #[test]
+    fn a_rolled_back_save_does_not_reload_a_rejected_submission() {
+        let Some(mut client) = local_client() else {
+            return;
+        };
+        client
+            .batch_execute(
+                "create table if not exists shop_submissions (
+                    id uuid primary key,
+                    owner_id text not null,
+                    owner_name text not null default '',
+                    kind text not null,
+                    item_id text not null,
+                    title text not null,
+                    summary text not null default '',
+                    credits jsonb not null default '{}',
+                    declarations jsonb not null default '{}',
+                    version integer not null default 1,
+                    status text not null default 'draft',
+                    risk text not null default '',
+                    package_key text not null default '',
+                    package_sha256 text not null default '',
+                    package_bytes bigint not null default 0,
+                    cover_key text not null default '',
+                    files jsonb not null default '[]',
+                    review_note text not null default '',
+                    updated_at timestamptz not null default now()
+                 );
+                 create table if not exists shop_checks (
+                    submission_id uuid primary key,
+                    flags jsonb not null default '[]',
+                    duplicates jsonb not null default '[]',
+                    ai jsonb not null default '{}',
+                    seller jsonb not null default '{}',
+                    fingerprint jsonb not null default '{}',
+                    ran_at timestamptz not null default now()
+                 );
+                 create table if not exists shop_reports (
+                    id uuid primary key,
+                    submission_id uuid,
+                    reporter_id text,
+                    reason text,
+                    details text,
+                    status text,
+                    resolution text
+                 );
+                 create table if not exists social_posts (
+                    id uuid primary key default gen_random_uuid(),
+                    platform text not null,
+                    external_id text not null,
+                    author text not null default '',
+                    text text not null default '',
+                    url text not null default '',
+                    media_url text not null default '',
+                    posted_at timestamptz not null default now(),
+                    updated_at timestamptz not null default now(),
+                    unique (platform, external_id)
+                 );
+                 create table if not exists platform_secrets (
+                    key text primary key,
+                    value text not null,
+                    updated_at timestamptz not null default now()
+                 );
+                 create table if not exists social_accounts (
+                    platform text primary key,
+                    source_id text,
+                    last_error text,
+                    last_synced_at timestamptz
+                 );
+                 create table if not exists catalog_fingerprints (
+                    item_key text primary key,
+                    title text,
+                    fingerprint jsonb
+                 );",
+            )
+            .expect("shop tables");
+        client
+            .batch_execute(
+                "delete from shop_submissions where id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+                 delete from social_posts where platform = 'discord' and external_id = 'rejected';",
+            )
+            .expect("clear leftover rejected rows");
+        let previous = load_state(&mut client).unwrap_or_else(|_| {
+            json!({
+                "submissions": {},
+                "checks": {},
+                "reports": {},
+                "posts": {},
+                "tokens": {},
+                "social_accounts": {}
+            })
+        });
+        let mut rejected = previous.clone();
+        if !rejected["submissions"].is_object() {
+            rejected["submissions"] = json!({});
+        }
+        if !rejected["posts"].is_object() {
+            rejected["posts"] = json!({});
+        }
+        rejected["submissions"]["aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"] = json!({
+            "owner_id": "seller-1",
+            "owner_name": "Ada",
+            "kind": "scenario",
+            "item_id": "fog-chapel",
+            "title": "Fog chapel",
+            "status": "draft"
+        });
+        rejected["posts"]["discord:rejected"] = json!({
+            "platform": "discord",
+            "external_id": "rejected",
+            "text": "no"
+        });
+        save_state(&mut client, &rejected).expect("partial save");
+        save_state(&mut client, &previous).expect("rollback save");
+        let loaded = load_state(&mut client).expect("reload");
+        assert!(
+            loaded["submissions"]
+                .get("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+                .is_none(),
+            "a rejected submission must not return on the next load: {loaded}"
+        );
+        assert!(
+            loaded["posts"].get("discord:rejected").is_none(),
+            "a rejected post must not return on the next load: {loaded}"
+        );
+        let _ = client.batch_execute(
+            "delete from shop_submissions where id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+             delete from social_posts where platform = 'discord' and external_id = 'rejected';",
         );
     }
 

@@ -199,7 +199,8 @@ impl Host {
                 if file_written {
                     self.recover_previous_file(previous);
                 }
-                let _ = crate::platform::neon::save_state(&mut client, previous);
+                let restored = restore_table_maps(previous);
+                let _ = crate::platform::neon::save_state(&mut client, &restored);
                 return Err(err);
             }
         }
@@ -305,6 +306,20 @@ fn remove_rejected_live_file(state_path: &str) -> bool {
 fn read_state_file(path: &str) -> Option<Value> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
+}
+
+fn restore_table_maps(previous: &Value) -> Value {
+    let mut state = if previous.is_object() {
+        previous.clone()
+    } else {
+        json!({})
+    };
+    for key in ["submissions", "checks", "reports", "posts"] {
+        if !state.get(key).map(Value::is_object).unwrap_or(false) {
+            state[key] = json!({});
+        }
+    }
+    state
 }
 
 fn persist_temp_path(state_path: &str) -> String {
@@ -1149,6 +1164,13 @@ fn read_request_body(
         }
         request.body.extend_from_slice(&tmp[..n]);
     }
+    if request.body.len() < length {
+        return Err(json_response(
+            400,
+            json!({"error": "The request body was incomplete."}),
+            vec![],
+        ));
+    }
     request.body.truncate(length);
     Ok(())
 }
@@ -1578,7 +1600,7 @@ fn mutate_unlocked(
         }
         host.detached()
     };
-    let response = run(&mut local);
+    let mut response = run(&mut local);
     if response.status < 400 {
         let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
         let previous = host.platform_state.clone();
@@ -1590,6 +1612,18 @@ fn mutate_unlocked(
                 json!({"error": "The host store is unavailable."}),
                 vec![],
             );
+        }
+        if let Some(store) =
+            crate::platform::objects::ObjectStore::from_providers(&providers(&host))
+        {
+            if upload_local_objects(&host, &store).is_ok() {
+                rewrite_response_s3_gets(
+                    &mut response,
+                    &store,
+                    host.config.signing_secret.as_bytes(),
+                    now_secs(),
+                );
+            }
         }
     }
     response
@@ -1619,18 +1653,7 @@ fn platform_reply(host: &mut Host, reply: Result<String, String>, shop: bool) ->
             }
         }
         let mut result = value.get("result").cloned().unwrap_or(json!({}));
-        if let Some(store) = crate::platform::objects::ObjectStore::from_providers(&providers(host))
-        {
-            upload_local_objects(host, &store);
-            rewrite_s3_urls(
-                &mut result,
-                &store,
-                host.config.signing_secret.as_bytes(),
-                now_secs(),
-            );
-        } else {
-            rewrite_object_urls(&mut result, &object_origin(host));
-        }
+        rewrite_object_urls(&mut result, &object_origin(host));
         json_response(status, result, vec![])
     } else if shop {
         json_response(
@@ -1671,13 +1694,26 @@ fn rewrite_object_urls(value: &mut Value, origin: &str) {
     }
 }
 
-fn upload_local_objects(host: &Host, store: &crate::platform::objects::ObjectStore) {
+fn object_content_type(key: &str) -> &'static str {
+    if key.ends_with(".png") {
+        "image/png"
+    } else if key.ends_with(".jpg") || key.ends_with(".jpeg") {
+        "image/jpeg"
+    } else {
+        "application/zip"
+    }
+}
+
+fn upload_local_objects(
+    host: &Host,
+    store: &crate::platform::objects::ObjectStore,
+) -> Result<(), String> {
     let Some(objects) = host
         .platform_state
         .get("objects")
         .and_then(Value::as_object)
     else {
-        return;
+        return Ok(());
     };
     for (key, value) in objects {
         let Some(encoded) = value.as_str() else {
@@ -1686,15 +1722,9 @@ fn upload_local_objects(host: &Host, store: &crate::platform::objects::ObjectSto
         let Some(bytes) = b64_decode(encoded) else {
             continue;
         };
-        let content_type = if key.ends_with(".png") {
-            "image/png"
-        } else if key.ends_with(".jpg") || key.ends_with(".jpeg") {
-            "image/jpeg"
-        } else {
-            "application/zip"
-        };
-        let _ = store.put(key, &bytes, content_type);
+        store.put(key, &bytes, object_content_type(key))?;
     }
+    Ok(())
 }
 
 pub fn s3_expires_seconds(expires: i64, now: i64) -> i64 {
@@ -1705,7 +1735,23 @@ pub fn s3_expires_seconds(expires: i64, now: i64) -> i64 {
     }
 }
 
+fn rewrite_response_s3_gets(
+    response: &mut HttpResponse,
+    store: &crate::platform::objects::ObjectStore,
+    secret: &[u8],
+    now: i64,
+) {
+    let Ok(mut value) = serde_json::from_slice::<Value>(&response.body) else {
+        return;
+    };
+    rewrite_s3_urls(&mut value, store, secret, now);
+    response.body = value.to_string().into_bytes();
+}
+
 fn signed_object_grant(secret: &[u8], url: &str, now: i64) -> Option<(String, String, i64)> {
+    if !(url.starts_with("https://packages.test/") || url.contains("/object/")) {
+        return None;
+    }
     let query = url.split_once('?')?.1;
     let mut method = String::new();
     let mut expires = 0i64;
@@ -1733,8 +1779,8 @@ fn rewrite_s3_urls(
 ) {
     match value {
         Value::String(text) => {
-            if text.starts_with("https://packages.test/") {
-                if let Some((method, key, expires)) = signed_object_grant(secret, text, now) {
+            if let Some((method, key, expires)) = signed_object_grant(secret, text, now) {
+                if method == "GET" {
                     *text = store.presign(&method, &key, s3_expires_seconds(expires, now));
                 }
             }
@@ -1788,17 +1834,6 @@ fn object(host: &mut Host, request: &HttpRequest) -> HttpResponse {
             })
             .to_string(),
         );
-        if let Ok(raw) = &reply {
-            if let Ok(value) = serde_json::from_str::<Value>(raw) {
-                if value.get("ok").and_then(Value::as_bool) == Some(true) {
-                    if let Some(store) =
-                        crate::platform::objects::ObjectStore::from_providers(&providers(host))
-                    {
-                        let _ = store.put(key, &request.body, "application/zip");
-                    }
-                }
-            }
-        }
         return platform_reply(host, reply, true);
     }
     if request.method != "GET" {
@@ -1817,7 +1852,7 @@ fn object(host: &mut Host, request: &HttpRequest) -> HttpResponse {
     match stored {
         Some(bytes) => HttpResponse {
             status: 200,
-            headers: vec![("Content-Type".into(), "application/zip".into())],
+            headers: vec![("Content-Type".into(), object_content_type(key).into())],
             body: bytes,
         },
         None => json_response(404, json!({"error": "Not available."}), vec![]),
@@ -2216,12 +2251,7 @@ mod tests {
         assert!(download.contains(victim), "{download}");
         assert!(download.contains("X-Amz-Signature="), "{download}");
         assert!(!download.contains("method=PUT"), "{download}");
-        let upload = result["upload_url"].as_str().unwrap();
-        assert!(
-            upload.contains("submissions/seller-1/own/package.zip"),
-            "{upload}"
-        );
-        assert!(upload.contains("X-Amz-Signature="), "{upload}");
+        assert_eq!(result["upload_url"], signed_put, "{result}");
     }
 
     fn start_body(item_id: &str, title: &str) -> String {
@@ -3753,6 +3783,347 @@ mod tests {
         assert_eq!(
             default_platform_state_path(Some("/tmp/custom.json"), None, None).unwrap(),
             "/tmp/custom.json"
+        );
+    }
+
+    fn s3_env_guard() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
+    fn set_s3_env(endpoint: &str) {
+        std::env::set_var("SHOP_BUCKET", "shop");
+        std::env::set_var("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE");
+        std::env::set_var("AWS_SECRET_ACCESS_KEY", "s3-secret");
+        std::env::set_var("AWS_ENDPOINT_URL_S3", endpoint);
+        std::env::set_var("AWS_REGION", "us-east-1");
+    }
+
+    fn clear_s3_env() {
+        for key in [
+            "SHOP_BUCKET",
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_ENDPOINT_URL_S3",
+            "AWS_REGION",
+        ] {
+            std::env::remove_var(key);
+        }
+    }
+
+    type FakeS3Objects = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
+
+    fn start_fake_s3(fail_put: bool) -> (u16, FakeS3Objects) {
+        let listener = listen("127.0.0.1", 0).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let objects = Arc::new(Mutex::new(BTreeMap::new()));
+        let stored = Arc::clone(&objects);
+        thread::spawn(move || {
+            for incoming in listener.incoming() {
+                let Ok(mut stream) = incoming else { continue };
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 1024];
+                loop {
+                    let n = stream.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let header_end = buf
+                    .windows(4)
+                    .position(|w| w == b"\r\n\r\n")
+                    .map(|i| i + 4)
+                    .unwrap_or(buf.len());
+                let head = String::from_utf8_lossy(&buf[..header_end]);
+                let mut lines = head.lines();
+                let request = lines.next().unwrap_or("");
+                let mut parts = request.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let path = parts.next().unwrap_or("").to_string();
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                let mut body = buf[header_end..].to_vec();
+                while body.len() < length {
+                    let n = stream.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    body.extend_from_slice(&tmp[..n]);
+                }
+                if method == "PUT" {
+                    if fail_put {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 500 Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    } else {
+                        stored.lock().unwrap().insert(path.clone(), body);
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                } else if let Some(bytes) = stored.lock().unwrap().get(&path).cloned() {
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        bytes.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes());
+                    let _ = stream.write_all(&bytes);
+                } else {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                }
+            }
+        });
+        thread::sleep(Duration::from_millis(20));
+        (port, objects)
+    }
+
+    #[test]
+    fn s3_start_keeps_the_package_upload_on_the_host() {
+        let _guard = s3_env_guard();
+        let (s3_port, _) = start_fake_s3(false);
+        set_s3_env(&format!("http://127.0.0.1:{s3_port}"));
+        let (port, host) = start(HostConfig::default());
+        {
+            let mut host = host.lock().unwrap();
+            host.platform_state = json!({
+                "accounts": {
+                    "seller-1": {
+                        "name": "Ada",
+                        "email_verified": true,
+                        "banned": false,
+                        "admin": false
+                    }
+                }
+            });
+        }
+        let token = seller_token("seller-1");
+        let body = start_body("fog-chapel", "Fog chapel");
+        let started = call(
+            port,
+            &format!(
+                "POST /submit/start HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        clear_s3_env();
+        assert!(started.contains("/object/"), "{started}");
+        assert!(
+            !started.contains(&format!("127.0.0.1:{s3_port}")),
+            "a package upload must stay on the host so finish can read local bytes: {started}"
+        );
+        let upload = started
+            .split("\"upload_url\":\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or("");
+        let path = upload.split("/object/").nth(1).unwrap_or("");
+        let put = call(
+            port,
+            &format!(
+                "PUT /object/{path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 12\r\n\r\npackage-byte"
+            ),
+        );
+        assert!(put.contains("200") || put.contains("stored"), "{put}");
+        let state = host.lock().unwrap().platform_state.clone();
+        let key = path.split('?').next().unwrap_or("");
+        assert!(
+            state["objects"].get(key).is_some(),
+            "finish reads local objects, so the host upload must store the package: {state}"
+        );
+    }
+
+    #[test]
+    fn a_cover_download_keeps_the_image_content_type() {
+        let (port, host) = start(HostConfig::default());
+        let key = "submissions/seller-1/x/cover.png";
+        {
+            let mut host = host.lock().unwrap();
+            host.platform_state = json!({"objects": {key: b64_encode(b"png-bytes")}});
+        }
+        let download =
+            crate::platform::sign_object_url(b"enedi-local-signing-secret", key, now_secs() + 600);
+        let query = download.split_once('?').unwrap().1;
+        let read = call(
+            port,
+            &format!("GET /object/{key}?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"),
+        );
+        assert!(read.contains("200"), "{read}");
+        assert!(
+            read.to_ascii_lowercase()
+                .contains("content-type: image/png"),
+            "{read}"
+        );
+        assert!(read.contains("png-bytes"), "{read}");
+    }
+
+    #[test]
+    fn a_short_object_body_does_not_replace_a_complete_draft() {
+        let (port, host) = start(HostConfig::default());
+        let key = "submissions/seller-1/x/package.zip";
+        {
+            let mut host = host.lock().unwrap();
+            host.platform_state = json!({
+                "submissions": {
+                    "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee": {
+                        "status": "draft",
+                        "package_key": key
+                    }
+                },
+                "objects": {key: b64_encode(b"complete")}
+            });
+        }
+        let upload = crate::platform::sign_object_url_for(
+            b"enedi-local-signing-secret",
+            key,
+            now_secs() + 600,
+            "PUT",
+        );
+        let query = upload.split_once('?').unwrap().1;
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .write_all(
+                format!(
+                    "PUT /object/{key}?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 8\r\n\r\nzip!"
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let mut reply = String::new();
+        let _ = stream.read_to_string(&mut reply);
+        assert!(reply.contains("400"), "{reply}");
+        assert!(reply.contains("incomplete"), "{reply}");
+        let stored = host.lock().unwrap().platform_state["objects"][key]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(stored, b64_encode(b"complete"));
+    }
+
+    #[test]
+    fn a_failed_s3_put_does_not_rewrite_download_urls_to_the_bucket() {
+        let _guard = s3_env_guard();
+        let (s3_port, _) = start_fake_s3(true);
+        set_s3_env(&format!("http://127.0.0.1:{s3_port}"));
+        let (port, host) = start(HostConfig::default());
+        {
+            let mut host = host.lock().unwrap();
+            host.platform_state = json!({
+                "accounts": {
+                    "seller-1": {
+                        "name": "Ada",
+                        "email_verified": true,
+                        "banned": false,
+                        "admin": false
+                    }
+                }
+            });
+        }
+        let token = seller_token("seller-1");
+        let body = start_body("fog-chapel", "Fog chapel");
+        let started = call(
+            port,
+            &format!(
+                "POST /submit/start HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        let upload = started
+            .split("\"upload_url\":\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or("");
+        let path = upload.split("/object/").nth(1).unwrap_or("");
+        let put = call(
+            port,
+            &format!(
+                "PUT /object/{path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 12\r\n\r\npackage-byte"
+            ),
+        );
+        let id = started
+            .split("\"id\":\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or("");
+        let download_body = json!({"id": id}).to_string();
+        let downloaded = call(
+            port,
+            &format!(
+                "POST /download HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{download_body}",
+                download_body.len()
+            ),
+        );
+        clear_s3_env();
+        assert!(put.contains("200") || put.contains("stored"), "{put}");
+        assert!(downloaded.contains("/object/"), "{downloaded}");
+        assert!(
+            !downloaded.contains(&format!("127.0.0.1:{s3_port}")),
+            "a failed bucket write must not mint an S3 download URL: {downloaded}"
+        );
+        let key = path.split('?').next().unwrap_or("");
+        let download =
+            crate::platform::sign_object_url(b"enedi-local-signing-secret", key, now_secs() + 600);
+        let get_query = download.split_once('?').unwrap().1;
+        let read = call(
+            port,
+            &format!("GET /object/{key}?{get_query} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"),
+        );
+        assert!(read.contains("package-byte"), "{read}");
+    }
+
+    #[test]
+    fn a_rolled_back_object_write_does_not_remain_in_s3() {
+        let _guard = s3_env_guard();
+        let (s3_port, stored) = start_fake_s3(false);
+        set_s3_env(&format!("http://127.0.0.1:{s3_port}"));
+        let state_path = temp_state_path();
+        std::fs::write(
+            &state_path,
+            json!({"objects": {"keep.png": "YQ=="}}).to_string(),
+        )
+        .unwrap();
+        let tmp = format!("{}.tmp", state_path.display());
+        std::fs::create_dir(&tmp).unwrap();
+        let (port, _) = start(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let key = "submissions/seller-1/x/package.zip";
+        let upload = crate::platform::sign_object_url_for(
+            b"enedi-local-signing-secret",
+            key,
+            now_secs() + 600,
+            "PUT",
+        );
+        let query = upload.split_once('?').unwrap().1;
+        let written = call(
+            port,
+            &format!(
+                "PUT /object/{key}?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 8\r\n\r\nreplaced"
+            ),
+        );
+        clear_s3_env();
+        let leftover = stored.lock().unwrap().clone();
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert!(
+            written.contains("503") || written.contains("500"),
+            "{written}"
+        );
+        assert!(
+            leftover.keys().all(|path| !path.contains("package.zip")),
+            "a rolled-back persist must not leave the object in the bucket: {leftover:?}"
         );
     }
 }
