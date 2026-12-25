@@ -272,18 +272,36 @@ def _brace_end(text: str, start: int) -> int:
     return -1
 
 
+def _backtick_inside_json_string(text: str, start: int, at: int) -> bool:
+    in_str = False
+    esc = False
+    for ch in text[start:at]:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+    return in_str
+
+
 def _fence_close(text: str, after: int) -> int:
     """Index of the fence closer after ``after``, ignoring ``` inside a JSON string."""
     brace = text.find("{", after)
     early = text.find("```", after)
-    if early >= 0 and (brace < 0 or early < brace):
+    if early < 0:
+        return -1
+    if brace < 0 or early < brace:
         return early
-    if brace < 0:
-        return -1
-    end = _brace_end(text, brace)
-    if end < 0:
-        return -1
-    return text.find("```", end)
+    if _backtick_inside_json_string(text, brace, early):
+        end = _brace_end(text, brace)
+        if end > 0:
+            return text.find("```", end)
+    return early
 
 
 def _extract_actions(text: str) -> tuple[list, int | None]:

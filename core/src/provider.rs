@@ -904,17 +904,41 @@ fn brace_end(text: &str, start: usize) -> Option<usize> {
     None
 }
 
-fn fence_close(text: &str, after: usize) -> Option<usize> {
-    let brace = text[after..].find('{').map(|n| after + n);
-    let early_close = text[after..].find("```").map(|n| after + n);
-    if let Some(close) = early_close {
-        if brace.is_none_or(|brace| close < brace) {
-            return Some(close);
+fn backtick_inside_json_string(text: &str, start: usize, at: usize) -> bool {
+    let bytes = text.as_bytes();
+    let mut in_str = false;
+    let mut esc = false;
+    for ch in bytes.iter().take(at).skip(start) {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if *ch == b'\\' {
+                esc = true;
+            } else if *ch == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        if *ch == b'"' {
+            in_str = true;
         }
     }
+    in_str
+}
+
+fn fence_close(text: &str, after: usize) -> Option<usize> {
+    let brace = text[after..].find('{').map(|n| after + n);
+    let close = text[after..].find("```").map(|n| after + n)?;
+    if brace.is_none_or(|brace| close < brace) {
+        return Some(close);
+    }
     let brace = brace?;
-    let end = brace_end(text, brace)?;
-    text[end..].find("```").map(|n| end + n)
+    if backtick_inside_json_string(text, brace, close) {
+        if let Some(end) = brace_end(text, brace) {
+            return text[end..].find("```").map(|n| end + n);
+        }
+    }
+    Some(close)
 }
 
 fn extract_actions(text: &str) -> (Vec<Value>, Option<usize>) {
@@ -1197,6 +1221,22 @@ mod tests {
         assert!(later_key.contains("lamp holds"));
         assert!(!later_key.contains("does not part"));
         assert!(!later_key.contains("```"));
+        let (unclosed, unclosed_actions) = parse_actions(
+            "The lamp holds.\n```json\n{not json\n```\nThe door stays shut.\n```json\n{\"actions\": [{\"type\": \"look\", \"actor\": \"pc\"}]}\n```\nThe fog does not part.",
+        );
+        assert_eq!(unclosed_actions[0]["type"], "look");
+        assert!(unclosed.contains("lamp holds"));
+        assert!(unclosed.contains("door stays shut"));
+        assert!(!unclosed.contains("does not part"));
+        assert!(!unclosed.contains("```"));
+        let (late_brace, late_actions) = parse_actions(
+            "The lamp holds.\n```json\n{\"note\": \"oops\"\n```\nThe door stays shut.\n```json\n{\"actions\": [{\"type\": \"look\", \"actor\": \"pc\"}]}\n```\nThe fog does not part.",
+        );
+        assert_eq!(late_actions[0]["type"], "look");
+        assert!(late_brace.contains("lamp holds"));
+        assert!(late_brace.contains("door stays shut"));
+        assert!(!late_brace.contains("does not part"));
+        assert!(!late_brace.contains("```"));
     }
 
     #[test]

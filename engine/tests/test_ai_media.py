@@ -152,6 +152,44 @@ class TestProviderBoundary(unittest.TestCase):
         self.assertNotIn("does not part", narration)
         self.assertNotIn("```", narration)
 
+    def test_an_unclosed_fence_brace_keeps_later_narration(self):
+        raw = (
+            "The lamp holds.\n"
+            "```json\n"
+            "{not json\n"
+            "```\n"
+            "The door stays shut.\n"
+            "```json\n"
+            '{"actions": [{"type": "look", "actor": "pc"}]}\n'
+            "```\n"
+            "The fog does not part."
+        )
+        narration, actions = Provider.parse_actions(raw)
+        self.assertEqual([a.get("type") for a in actions], ["look"])
+        self.assertIn("lamp holds", narration)
+        self.assertIn("door stays shut", narration)
+        self.assertNotIn("does not part", narration)
+        self.assertNotIn("```", narration)
+
+    def test_a_fence_brace_that_closes_after_the_fence_keeps_later_narration(self):
+        raw = (
+            "The lamp holds.\n"
+            "```json\n"
+            '{"note": "oops"\n'
+            "```\n"
+            "The door stays shut.\n"
+            "```json\n"
+            '{"actions": [{"type": "look", "actor": "pc"}]}\n'
+            "```\n"
+            "The fog does not part."
+        )
+        narration, actions = Provider.parse_actions(raw)
+        self.assertEqual([a.get("type") for a in actions], ["look"])
+        self.assertIn("lamp holds", narration)
+        self.assertIn("door stays shut", narration)
+        self.assertNotIn("does not part", narration)
+        self.assertNotIn("```", narration)
+
     def test_intent_phrases_need_word_boundaries(self):
         self.assertTrue(player_wants_to_glance("see what"))
         self.assertFalse(player_wants_to_glance("see whatever"))
