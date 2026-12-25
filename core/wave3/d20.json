@@ -797,13 +797,21 @@
           "name": "dealt",
           "type": "number",
           "value": {
-            "calc": "add",
+            "calc": "max",
             "of": [
               {
-                "ref": "scaled"
+                "lit": 0
               },
               {
-                "ref": "resource.damage_mod"
+                "calc": "add",
+                "of": [
+                  {
+                    "ref": "scaled"
+                  },
+                  {
+                    "ref": "resource.damage_mod"
+                  }
+                ]
               }
             ]
           }
@@ -1124,7 +1132,7 @@
     {
       "id": "order",
       "label": "Initiative",
-      "min": 0,
+      "min": -5,
       "max": 40,
       "initial": 0,
       "owner": "personal"

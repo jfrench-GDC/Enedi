@@ -76,7 +76,7 @@ def _resolve_sheet(entity, binding):
     from . import blank_play
 
     if kind in ("field", "track"):
-        raise procedures.ProcedureError("Custom sheet fields require the Rust executor")
+        return _sheet_number(entity, kind, str(name))
     if kind == "modifier":
         return blank_play.acting_modifier(entity, str(name))
     if kind == "skill":
@@ -96,6 +96,48 @@ def _resolve_sheet(entity, binding):
     if kind == "retrieve_bonus":
         return blank_play.acting_retrieve_bonus(entity) if name is True else None
     return None
+
+
+def _sheet_number(entity, kind, name):
+    """Read one custom sheet field or track. A missing key leaves the initial."""
+    data = getattr(entity, "data", None)
+    if not isinstance(data, dict) or not name:
+        return None
+    table = data.get("fields" if kind == "field" else "tracks")
+    if not isinstance(table, dict) or name not in table:
+        return None
+    value = table[name]
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise procedures.ProcedureError("Sheet value is not a whole number")
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError) as exc:
+        raise procedures.ProcedureError("Sheet value is not a whole number") from exc
+
+
+def _other_seats(engine, actor):
+    """Other living, visible, co-located player seats."""
+    from .engine import Engine
+
+    here_ent = engine.campaign.entities.get(actor)
+    if here_ent is None:
+        return []
+    here = Engine._actor_here(engine, here_ent)
+    if not here:
+        return []
+    seats = []
+    for seat in engine.campaign.entities.values():
+        if (
+            seat.id != actor
+            and seat.kind == "pc"
+            and seat.alive()
+            and not seat.data.get("hidden")
+            and Engine._actor_here(engine, seat) == here
+        ):
+            seats.append({"id": seat.id, "name": seat.name, "kind": "pc"})
+    return seats
 
 
 def _check_path(runner, row, path=(), bindings=None, actor=None):
@@ -138,8 +180,17 @@ def _check_path(runner, row, path=(), bindings=None, actor=None):
                     raise ValueError("Call needs safe input bindings")
                 _check_path(runner, runner.procedures[step["procedure"]], path + (row["id"],), inputs, actor)
             elif op in ("adjust", "advance"):
-                if step.get("target") not in (None, "self"):
-                    raise ValueError("Choose a self action")
+                target = step.get("target")
+                if target not in (None, "self"):
+                    resource = runner.resources.get(step.get("resource")) or {}
+                    if (
+                        op != "adjust"
+                        or target != "other"
+                        or step.get("track")
+                        or resource.get("owner", "personal") != "personal"
+                        or resource.get("other_write") is not True
+                    ):
+                        raise ValueError("Choose a self action")
                 if step.get("track") and step["track"] not in runner.tracks_meta:
                     raise ValueError("Missing track")
                 if not step.get("track") and step.get("resource") not in runner.resources:
@@ -500,7 +551,8 @@ def _panel_actions(engine, runner, pc, pending, cancel):
     ] + [
         {"id": row["id"], "label": row["label"], "cost": _cost(row),
          "target": "other" if _names_another(runner.doc, row["id"]) else "self",
-         "targets": [], "blocked": _blocked(engine, runner, pc.id, row)}
+         "targets": _other_seats(engine, pc.id) if _names_another(runner.doc, row["id"]) else [],
+         "blocked": _blocked(engine, runner, pc.id, row)}
         for row in runner.procedures.values() if row.get("player_action") is True
     ]
     if not any(row["id"] == END_TURN_ACTION for row in actions):
@@ -762,6 +814,8 @@ def perform(engine, actor, name, command_id=None, target=None):
             raise EngineError("no target")
         if target == actor:
             raise EngineError("Choose another actor")
+        if not any(seat["id"] == target for seat in _other_seats(engine, actor)):
+            raise EngineError("No available target")
         runner.aim = str(target)
         runner.ensure_actor(str(target))
     try:

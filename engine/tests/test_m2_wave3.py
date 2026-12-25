@@ -1008,6 +1008,97 @@ class RustWave3(unittest.TestCase):
             # Next damage is not doubled: 3 + 4 = 7.
             self.assertEqual(_current(engine, "bo", "hp"), 16)
 
+    def test_python_overlay_attack_wounds_the_other_seat(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10,
+             "abilities": {"STR": 4, "WIS": 4, "DEX": 2}},
+            {"id": "bo", "name": "Bo", "hp": 10,
+             "abilities": {"STR": 1, "WIS": 1, "DEX": 1}},
+        ]
+        engine = self._open("d20-python-attack", "d20-wave3", d20_wave3_document(), party)
+        engine.campaign.procedure_state = {"done_procs": ["older"]}
+        offer = _offer(engine, "ada", "attack")
+        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
+        self.assertFalse(offer["blocked"])
+        self.assertEqual(offer["target"], "other")
+        self.assertEqual([row["id"] for row in offer["targets"]], ["bo"])
+        engine.roller = FakeRoller(faces=[13])
+        hit = _play(engine, "ada", "attack", "python-atk", target="bo")
+        self.assertTrue(hit["hit"])
+        self.assertEqual(_current(engine, "bo", "hp"), 9)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        engine.campaign.entities["bo"].data["hidden"] = True
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            _play(engine, "ada", "attack", "python-hidden", target="bo")
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(_current(engine, "bo", "hp"), 9)
+
+    def test_negative_damage_does_not_heal_the_target(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": -5, "WIS": 1, "DEX": 1}},
+            {"id": "bo", "name": "Bo", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 1, "DEX": 1}},
+        ]
+        engine = self._open("d20-neg-damage", "d20-wave3", d20_wave3_document(), party)
+        with core_bridge.python_gameplay_disabled():
+            self.assertEqual(_current(engine, "ada", "damage_mod"), -5)
+            engine.roller = FakeRoller(faces=[1])
+            _play(engine, "ada", "damage", "d20-neg-dmg", target="bo")
+            self.assertEqual(_current(engine, "bo", "hp"), 10)
+            self.assertEqual(_current(engine, "ada", "hp"), 10)
+        fifth = self._open("fifth-neg-damage", "fifth-wave3", fifth_wave3_document(), party)
+        with core_bridge.python_gameplay_disabled():
+            self.assertEqual(_current(fifth, "ada", "damage_mod"), -5)
+            fifth.roller = FakeRoller(faces=[1])
+            _play(fifth, "ada", "damage", "fifth-neg-dmg", target="bo")
+            self.assertEqual(_current(fifth, "bo", "hp"), 10)
+            self.assertEqual(_current(fifth, "ada", "hp"), 10)
+
+    def test_negative_initiative_is_kept(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 8, "DEX": -5}},
+            {"id": "bo", "name": "Bo", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 1, "DEX": 0}},
+        ]
+        engine = self._open("d20-neg-init", "d20-wave3", d20_wave3_document(), party)
+        with core_bridge.python_gameplay_disabled():
+            self.assertEqual(_current(engine, "ada", "dex"), -5)
+            engine.roller = FakeRoller(faces=[1])
+            _play(engine, "ada", "initiative", "d20-neg-init")
+            # 1+DEX -5 = -4. A floor of 0 would hide the total and tie with an unrolled seat.
+            self.assertEqual(_current(engine, "ada", "order"), -4)
+            self.assertEqual(_current(engine, "bo", "order"), 0)
+            self.assertEqual(_current(engine, "ada", "hp"), 10)
+        restored = self._reload(engine)
+        self.assertEqual(_current(restored, "ada", "order"), -4)
+        self.assertEqual(_current(restored, "bo", "order"), 0)
+
+    def test_python_icrpg_seeds_the_effort_die_field(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "stats": {"DEX": 4},
+             "fields": {"effort_die": 8}},
+            {"id": "bo", "name": "Bo", "hp": 10, "stats": {"DEX": 1},
+             "fields": {"effort_die": 6}},
+        ]
+        engine = self._open(
+            "icrpg-python-field", "icrpg-wave3", icrpg_wave3_document(), party,
+        )
+        engine.campaign.entities["ada"].data["fields"] = {"effort_die": 8}
+        engine.campaign.entities["bo"].data["fields"] = {"effort_die": 6}
+        engine.campaign.procedure_state = {"done_procs": ["older"]}
+        self.assertEqual(engine.campaign.procedure_state.get("executor"), None)
+        self.assertEqual(_current(engine, "ada", "effort_die"), 8)
+        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
+        self.assertTrue(_offer(engine, "ada", "effort_d6")["blocked"])
+        self.assertFalse(_offer(engine, "ada", "effort_d8")["blocked"])
+        engine.roller = FakeRoller(faces=[5])
+        _play(engine, "ada", "effort_d8", "python-icrpg-effort")
+        self.assertEqual(_current(engine, "ada", "effort"), 5)
+        self.assertEqual(_current(engine, "bo", "effort_die"), 6)
+
 
 @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class CatalogCampaignWave3(unittest.TestCase):

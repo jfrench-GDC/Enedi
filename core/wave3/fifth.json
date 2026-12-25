@@ -302,13 +302,21 @@
           "name": "dealt",
           "type": "number",
           "value": {
-            "calc": "add",
+            "calc": "max",
             "of": [
               {
-                "ref": "dice"
+                "lit": 0
               },
               {
-                "ref": "resource.damage_mod"
+                "calc": "add",
+                "of": [
+                  {
+                    "ref": "dice"
+                  },
+                  {
+                    "ref": "resource.damage_mod"
+                  }
+                ]
               }
             ]
           }
