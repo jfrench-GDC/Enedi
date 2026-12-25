@@ -1335,9 +1335,6 @@ pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Va
     let mut receipts = vec![];
     let mut pending: Option<Trial> = None;
     for (index, command) in case.commands.into_iter().enumerate() {
-        if matches!(command, Command::Play { .. }) {
-            project_sheet_balances(&r, &case.sheet_values, &mut state, true)?;
-        }
         let ticket = index + 1;
         let (run, result) = if let Some(mut trial) = pending.take() {
             if let Err(reason) = trial.answer(&command) {
@@ -1371,6 +1368,9 @@ pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Va
                 seat: String::new(),
                 aim: String::new(),
             };
+            if matches!(command, Command::Play { .. }) {
+                project_sheet_balances(&r, &case.sheet_values, &mut trial.state, true)?;
+            }
             let result = trial.execute(command, ticket);
             (trial, result)
         };

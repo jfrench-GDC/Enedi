@@ -1421,6 +1421,102 @@ fn rehearsal_reads_the_sheet_again_when_execution_is_authored() {
 }
 
 #[test]
+fn a_pending_choice_keeps_an_earlier_execution_sheet_spend() {
+    let body = json!({
+        "version": 1,
+        "revision": "shoals",
+        "resources": [{
+            "id": "depth",
+            "min": 0,
+            "max": 12,
+            "initial": 2,
+            "owner": "personal",
+            "sheet": {"field": "tide"},
+            "read": "execution"
+        }],
+        "procedures": [
+            {
+                "id": "sound",
+                "label": "Sound",
+                "player_action": true,
+                "actor": "self",
+                "inputs": [],
+                "outputs": [],
+                "available": {"calc": "gte", "of": [{"ref": "resource.depth"}, {"lit": 1}]},
+                "steps": [{"op": "adjust", "resource": "depth", "amount": {"lit": -1}}]
+            },
+            {
+                "id": "ask",
+                "label": "Ask",
+                "player_action": true,
+                "actor": "self",
+                "inputs": [],
+                "outputs": [],
+                "steps": [{
+                    "op": "choice",
+                    "as": "answer",
+                    "type": "boolean",
+                    "prompt": "Keep sounding?",
+                    "options": [
+                        {"id": "yes", "label": "Yes", "value": true},
+                        {"id": "no", "label": "No", "value": false}
+                    ]
+                }]
+            }
+        ]
+    });
+    let rules = serde_json::from_value(draft(body)).unwrap();
+    let played = rehearse(
+        &rules,
+        serde_json::from_value(json!({
+            "seed": 7,
+            "commands": [
+                {"kind":"play","seat":"actor.seat.player","action":"actor.action.sound"},
+                {"kind":"play","seat":"actor.seat.player","action":"actor.action.ask"},
+                {"kind":"play","seat":"actor.seat.player","action":"actor.action.sound"},
+                {"kind":"cancel","seat":"actor.seat.player","ticket": 2},
+                {"kind":"play","seat":"actor.seat.player","action":"actor.action.sound"}
+            ],
+            "sheet_values": {"actor": {"field": {"tide": 4}}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(played["receipts"][0]["accepted"], true, "{played}");
+    assert_eq!(
+        played["receipts"][0]["state"]["balances"]["actor.resource.depth"],
+        3
+    );
+    assert_eq!(played["receipts"][1]["accepted"], true, "{played}");
+    assert_eq!(
+        played["receipts"][1]["pending"]["prompt"], "Keep sounding?",
+        "{played}"
+    );
+    assert_eq!(
+        played["receipts"][1]["state"]["balances"]["actor.resource.depth"], 3,
+        "a waiting play must not replace the earlier spend: {played}"
+    );
+    assert_eq!(played["receipts"][2]["accepted"], false, "{played}");
+    assert_eq!(
+        played["receipts"][2]["reason"], "Choice pending",
+        "{played}"
+    );
+    assert_eq!(
+        played["receipts"][2]["state"]["balances"]["actor.resource.depth"], 3,
+        "a refused play while a choice is pending must keep the earlier spend: {played}"
+    );
+    assert_eq!(
+        played["receipts"][3]["state"]["balances"]["actor.resource.depth"], 3,
+        "cancel must keep the earlier spend after the refused play: {played}"
+    );
+    assert_eq!(played["receipts"][4]["accepted"], true, "{played}");
+    assert_eq!(
+        played["receipts"][4]["state"]["balances"]["actor.resource.depth"], 3,
+        "a later successful play still re-reads the sheet: {played}"
+    );
+}
+
+#[test]
 fn paid_roll_uses_only_the_declared_exceptions_and_actor_pool() {
     let mut body = json!({
         "version":1, "revision":"shoals",
