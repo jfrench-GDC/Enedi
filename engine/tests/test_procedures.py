@@ -87,6 +87,55 @@ class TestDocument(unittest.TestCase):
         )])
         self.assertTrue(any("different kinds" in row["message"] for row in diagnose(mismatch)))
 
+    def test_authored_balance_policy_and_named_facts_save(self):
+        kept = document(
+            [construct(
+                "sound", "Sound",
+                [{"op": "set", "name": "n", "type": "number", "value": {"lit": 1}}],
+                outputs=[{"name": "n", "type": "number"}],
+                available={"fact": "harbour-mark"},
+            )],
+            revision="policy",
+            resources=[{
+                "id": "hope", "label": "Hope", "type": "number",
+                "min": 0, "max": 6, "initial": 2, "owner": "personal",
+                "sheet": {"field": "tide"}, "visibility": "owner",
+                "missing": "required", "read": "seed",
+            }],
+            facts=[{"id": "harbour-mark", "label": "Harbour mark", "type": "fact"}],
+        )
+        self.assertEqual(diagnose(kept), [])
+        saved = normalize(kept)
+        self.assertEqual(saved["resources"][0]["visibility"], "owner")
+        self.assertEqual(saved["facts"][0]["id"], "harbour-mark")
+        runner = Runner(saved)
+        self.assertIn("harbour-mark", runner.facts)
+        shared = document(
+            [construct(
+                "sound", "Sound",
+                [{"op": "adjust", "resource": "alarm", "amount": {"lit": 1}}],
+            )],
+            revision="policy",
+            resources=[{
+                "id": "alarm", "label": "Alarm", "min": 0, "max": 6, "initial": 0,
+                "owner": "shared", "other_write": False,
+            }],
+        )
+        self.assertEqual(diagnose(shared), [])
+        bad = document(
+            [construct(
+                "sound", "Sound",
+                [{"op": "set", "name": "n", "type": "number", "value": {"lit": 1}}],
+                outputs=[{"name": "n", "type": "number"}],
+            )],
+            revision="policy",
+            resources=[{
+                "id": "hope", "min": 0, "max": 6, "initial": 2,
+                "type": "fact",
+            }],
+        )
+        self.assertTrue(any(row["path"].endswith(".type") for row in diagnose(bad)))
+
         unreachable = document([construct(
             "a", "A",
             [{"op": "branch", "when": {"lit": False, "type": "boolean"},

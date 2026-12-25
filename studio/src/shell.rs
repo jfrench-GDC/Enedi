@@ -609,6 +609,7 @@ pub fn name_field(k: &Kit, s: &Studio, label: &str) -> El {
                 .build(k),
         )
         .build(k)
+        .key("entry-title")
 }
 
 pub fn body_field(k: &Kit, s: &Studio, label: &str) -> El {

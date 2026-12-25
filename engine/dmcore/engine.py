@@ -140,6 +140,34 @@ def _rating(ent, name: str):
     return best
 
 
+def _matched_key(table, name: str) -> str:
+    """The sheet key that a case-insensitive rating lookup would read."""
+    want = str(name or "").strip().lower()
+    if isinstance(table, dict) and want:
+        for label in table:
+            if str(label).strip().lower() == want:
+                return label
+    return str(name or "")
+
+
+def _whole_number(value, label: str) -> int:
+    """A leftover input as an integer. Invalid text is a rules refusal."""
+    if value in (None, ""):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise EngineError(f"{label} must be a whole number") from exc
+
+
+def _legacy_stress_track(spec: dict) -> str:
+    """The named stress track on an unpinned Fate leftover. Default stays physical."""
+    track = str(spec.get("track") or "physical_stress").strip() or "physical_stress"
+    if track not in ("physical_stress", "mental_stress"):
+        raise EngineError("that track is not a stress track")
+    return track
+
+
 class EngineError(Exception):
     """Base class for a rejected / illegal action.
 
@@ -1069,12 +1097,430 @@ class Engine:
         self._save()
         return outcome
 
+    def _check_cost_due(self, inputs: dict) -> list[tuple[str, int]]:
+        """Authored check costs that this request owes. Empty when none apply."""
+        due = []
+        invokes = int(inputs.get("invokes") or 0)
+        purpose = str(inputs.get("purpose") or "").lower()
+        for cost in (self._check_spec or {}).get("costs") or []:
+            if not isinstance(cost, dict) or not cost.get("field"):
+                continue
+            amount = int(cost.get("amount") or 0)
+            if amount <= 0:
+                continue
+            matched = False
+            if cost.get("if_invokes") and invokes > 0:
+                due.append((str(cost["field"]), amount * invokes))
+                matched = True
+            purposes = [str(item).lower() for item in cost.get("if_purpose") or []]
+            prefixes = [str(item).lower() for item in cost.get("if_purpose_prefix") or []]
+            if not matched and (
+                purpose in purposes or any(purpose.startswith(prefix) for prefix in prefixes)
+            ):
+                due.append((str(cost["field"]), amount))
+        return due
+
+    def _pay_check_costs(self, ent, inputs: dict) -> list[tuple[object, str, int]]:
+        paid = []
+        for field, amount in self._check_cost_due(inputs):
+            have = int(ent.data.get(field) or 0)
+            label = field.replace("_", " ")
+            if have < amount:
+                raise EngineError(f"need {amount} {label} (have {have})")
+            ent.data[field] = have - amount
+            paid.append((ent, field, amount))
+        return paid
+
+    def _refund_check_costs(self, paid: list[tuple[object, str, int]]) -> None:
+        for ent, field, amount in paid:
+            ent.data[field] = int(ent.data.get(field) or 0) + amount
+
+    def prepare_seated_check(self, actor: str, ability: str, *,
+                             aspect: str | None = None, versus: str | None = None) -> None:
+        """Refuse an illegal seated check before any authored cost is spent."""
+        ent = self._resolve(actor)
+        if self._check_spec is None:
+            if versus:
+                other = self._resolve(versus)
+                if other.id == ent.id:
+                    raise EngineError("choose another actor")
+            return
+        named = str(aspect or "").strip()
+        if named:
+            held = [str(item) for item in (ent.data.get("aspects") or [])]
+            if named not in held:
+                raise EngineError("that aspect is not on this sheet")
+        if versus:
+            other = self._resolve(versus)
+            if other.id == ent.id:
+                raise EngineError("choose another actor")
+
+    def pay_seated_check_costs(self, actor: str, spec: dict) -> list[tuple[object, str, int]]:
+        """Spend the pinned check cost on the seated command. Engine.system_check does not spend."""
+        if self._check_spec is None:
+            return []
+        ent = self._resolve(actor)
+        inputs = {
+            "invokes": int(spec.get("invokes") or 0),
+            "purpose": spec.get("purpose"),
+        }
+        return self._pay_check_costs(ent, inputs)
+
+    def opposed_check(self, actor: str, target: str, ability: str, *,
+                      bonus: int = 0, penalty: int = 0, purpose: str | None = None):
+        """Compare two percentile degrees. A refused aim leaves both sheets unchanged."""
+        if not str(target or "").strip():
+            raise EngineError("no target")
+        actor_ent = self._resolve(actor)
+        other = self._resolve(target)
+        if actor_ent.id == other.id:
+            raise EngineError("choose another actor")
+        if self._check_spec is not None:
+            if not self._check_spec.get("opposed"):
+                raise EngineError("this pin does not compare opposed degrees")
+            return self.system_check(
+                actor_ent.id, ability, bonus=bonus, penalty=penalty, purpose=purpose,
+                versus=other.id,
+            )
+        from .core_bridge import require_python_gameplay
+        from .coc import opposed
+        from .engines import family_for
+        require_python_gameplay("opposed_check")
+        family = family_for(self.campaign.ruleset)
+        if family != "brp" and self.campaign.ruleset != "coc7":
+            raise EngineError("this save does not compare opposed degrees")
+        ours = self.coc_check(actor_ent.id, ability, bonus=bonus, penalty=penalty, purpose=purpose)
+        theirs = self.coc_check(other.id, ability, purpose=purpose)
+        winner = opposed(ours.level, ours.value, ours.roll, theirs.level, theirs.value, theirs.roll)
+        payload = ours.to_dict()
+        payload.update({
+            "success": winner == "a",
+            "level": winner,
+            "opposed": True,
+            "winner": winner,
+            "degree": ours.level,
+            "opposition": theirs.level,
+            "opposition_roll": theirs.roll,
+            "opposition_value": theirs.value,
+            "ability": ability,
+        })
+        self._results.append({"kind": "opposed", "ability": ability, "result": payload})
+        self._save()
+        return replace(ours, resolved_success=(winner == "a"))
+
+    def _pin_runs_action(self, name: str) -> bool:
+        action = ((self._check_spec or {}).get("actions") or {}).get(name)
+        return isinstance(action, dict) and isinstance(action.get("program"), dict)
+
+    def _pinned_action(self, name: str) -> dict:
+        action = ((self._check_spec or {}).get("actions") or {}).get(name)
+        if not isinstance(action, dict) or not isinstance(action.get("program"), dict):
+            raise EngineError("this pin does not run that action")
+        return action
+
+    def _resolve_pinned_action(self, name: str, actor, inputs: dict, opposition=None) -> dict:
+        from . import core_bridge
+        from .procedures import ProcedureError
+        action = self._pinned_action(name)
+        spec = {"program": action["program"], "rules": action.get("rules") or {}}
+        try:
+            return core_bridge.resolve_check(
+                spec, actor, inputs, self.roller, opposition=opposition,
+            )
+        except ProcedureError as exc:
+            raise EngineError(str(exc)) from exc
+
+    def _seated_attack(self, atk, tgt, damage_formula, purpose):
+        report = self._resolve_pinned_action(
+            "attack", atk, {"target": tgt.id, "purpose": purpose}, opposition=tgt,
+        )
+        detail = report.get("detail") or {}
+        natural = int(report["natural"])
+        to_hit = int(detail["to_hit"] if "to_hit" in detail else (report.get("modifier") or 0))
+        ac = int(detail["ac"] if "ac" in detail else (report.get("difficulty") or 0))
+        hit = bool(detail.get("hit"))
+        critical = bool(detail.get("critical"))
+        fumble = bool(detail.get("fumble"))
+        dmg_formula = damage_formula or atk.data.get("damage")
+        rec = RollRecord(
+            id=new_id("r"),
+            campaign_id=self.campaign.id,
+            ts=now(),
+            actor=atk.id,
+            formula="1d20" + (f"+{to_hit}" if to_hit > 0 else (f"{to_hit}" if to_hit < 0 else "")),
+            total=int(report["total"]),
+            dice=list(report.get("dice") or [natural]),
+            modifier=to_hit,
+            purpose=purpose or f"attack {tgt.name}",
+            outcome="hit" if hit else "miss",
+        )
+        self.campaign.roll_log.append(rec)
+        dmg_total = 0
+        if hit and dmg_formula:
+            dmg_roll = self.roll(dmg_formula, actor=atk.id,
+                                purpose=f"damage for {atk.id}->{tgt.name}")
+            dmg_total = dmg_roll.total
+            if critical:
+                dmg_total *= int(detail.get("crit_multiplier") or 2)
+        outcome = rules.AttackOutcome(
+            natural=natural, to_hit=to_hit, ac=ac, hit=hit, critical=critical,
+            fumble=fumble, damage=dmg_total if hit else 0, damage_formula=dmg_formula,
+        )
+        if outcome.hit and outcome.damage:
+            self.apply_damage(tgt.id, outcome.damage, source=f"{atk.id}'s attack")
+        if atk.kind == "pc" and tgt.kind == "enemy" and tgt.alive():
+            self._ensure_fight(atk)
+            if outcome.hit and self.campaign.ruleset != "dicebound":
+                self.begin_pending_attack(atk, tgt.id)
+        attacked = {"kind": "attack", "attacker": atk.id, "target": tgt.id,
+                    "result": outcome.to_dict()}
+        self._results.append(attacked)
+        clock = self._advance_round(atk)
+        if clock:
+            attacked["clock"] = clock
+        return outcome
+
+    def defence(self, actor: str, target: str, ability: str, *,
+                mode: str = "dodge", bonus: int = 0, penalty: int = 0,
+                purpose: str | None = None):
+        """Compare a dodge or fight-back with the attack. Mode comes from the pin."""
+        if self._pin_runs_action("defence"):
+            checked = self._resolve_pinned_action(
+                "defence", self._resolve(actor), {"mode": mode, "ability": ability},
+            )
+            mode = (checked.get("detail") or {}).get("mode") or mode
+            outcome = self.opposed_check(
+                actor, target, ability, bonus=bonus, penalty=penalty, purpose=purpose,
+            )
+            recorded = self._results[-1]["result"] if self._results else {}
+            winner = recorded.get("winner")
+            mapped = {"a": "attacker", "b": "defender"}.get(winner, "tie")
+            payload = dict(recorded)
+            payload.update({"defence": mapped, "mode": mode, "success": mapped == "defender"})
+            self._results.append({"kind": "defence", "ability": ability, "result": payload})
+            self._save()
+            return payload
+        from .core_bridge import require_python_gameplay
+        from .coc import DEFENCE_MODES, defence as catalog_defence
+        from .engines import family_for
+        require_python_gameplay("defence")
+        if family_for(self.campaign.ruleset) != "brp" and self.campaign.ruleset != "coc7":
+            raise EngineError("this save does not compare a dodge or fight-back")
+        mode = str(mode or "dodge").strip().lower()
+        if mode not in DEFENCE_MODES:
+            raise EngineError("Choose dodge or fight back")
+        actor_ent = self._resolve(actor)
+        other = self._resolve(target)
+        if actor_ent.id == other.id:
+            raise EngineError("choose another actor")
+        ours = self.coc_check(actor_ent.id, ability, bonus=bonus, penalty=penalty, purpose=purpose)
+        theirs = self.coc_check(other.id, ability, purpose=purpose)
+        who = catalog_defence(
+            ours.level, ours.value, ours.roll, theirs.level, theirs.value, theirs.roll,
+            mode=mode,
+        )
+        payload = ours.to_dict()
+        payload.update({
+            "defence": who, "mode": mode, "success": who == "defender",
+            "degree": ours.level, "opposition": theirs.level,
+            "opposition_roll": theirs.roll, "opposition_value": theirs.value,
+        })
+        self._results.append({"kind": "defence", "ability": ability, "result": payload})
+        self._save()
+        return payload
+
+    def seated_protocol(self, kind: str, actor: str, spec: dict) -> dict:
+        """Run one pinned leftover action. A refusal leaves the sheet unchanged."""
+        ent = self._resolve(actor)
+        if not self._pin_runs_action(kind):
+            return self._legacy_protocol(kind, ent, spec)
+        inputs = {
+            "mode": None, "ability": None, "loss": None, "day_loss": None,
+            "amount": None, "track": None, "shifts": None, "use_stress": None,
+            "severity": None, "aspect": None, "before_roll": None, "target": None,
+            "chase_left": None,
+        }
+        inputs.update({key: spec.get(key) for key in spec if key not in ("type", "actor", "command_id")})
+        if kind == "chase":
+            here = str(ent.data.get("location") or self.campaign.current_location or "")
+            place = self.campaign.entities.get(here)
+            inputs["here"] = here
+            inputs["exits"] = list((place.data.get("exits") if place is not None else None) or [])
+            inputs["target"] = spec.get("target")
+            token = int(ent.data.get("round_token") or 0)
+            stored_round = ent.data.get("chase_round")
+            if stored_round is None or int(stored_round) != token:
+                inputs["chase_left"] = ent.data.get("mov")
+            else:
+                inputs["chase_left"] = ent.data.get("chase_left", ent.data.get("mov"))
+        report = self._resolve_pinned_action(kind, ent, inputs)
+        self._apply_action_effects(kind, ent, spec, report)
+        detail = dict(report.get("detail") or {})
+        payload = {
+            "success": report.get("success"),
+            "level": report.get("level"),
+            "natural": report.get("natural"),
+            "total": report.get("total"),
+            **detail,
+        }
+        self._results.append({"kind": kind, "actor": ent.id, "result": payload})
+        self._save()
+        return payload
+
+    def _apply_action_effects(self, kind: str, ent, spec: dict, report: dict) -> None:
+        action = self._pinned_action(kind)
+        detail = report.get("detail") or {}
+        for effect in action.get("effects") or []:
+            if not isinstance(effect, dict):
+                continue
+            when = effect.get("when")
+            if when and not detail.get(when) and not report.get(when):
+                continue
+            apply = effect.get("apply")
+            if apply == "damage_bonus":
+                ent.data["damage_bonus"] = detail.get("formula")
+                ent.data["build"] = detail.get("build")
+            elif apply == "condition":
+                name = str(effect.get("name") or "")
+                if name:
+                    conds = ent.data.setdefault("conditions", [])
+                    if name not in conds:
+                        conds.append(name)
+            elif apply == "skill_gain":
+                ability = str(spec.get("ability") or detail.get("ability") or "")
+                skills = ent.data.setdefault("skills", {})
+                key = _matched_key(skills, ability)
+                skills[key] = int(skills.get(key) or detail.get("skill") or 0) + int(detail.get("gain") or 0)
+            elif apply == "chase":
+                target = str(detail.get("target") or spec.get("target") or "")
+                ent.data["location"] = target
+                ent.data["chase_left"] = int(detail.get("chase_left") or 0)
+                ent.data["chase_round"] = int(ent.data.get("round_token") or 0)
+            elif apply == "stress":
+                track = str(detail.get("track") or "physical_stress")
+                self._write_stress_track(kind, ent, track, detail.get("open_boxes"))
+            elif apply == "absorb":
+                track = str(detail.get("track") or "physical_stress")
+                self._write_stress_track(kind, ent, track, detail.get("open_boxes"))
+                held = dict(ent.data.get("consequences") or {})
+                pending = (action.get("rules") or {}).get("pending", True)
+                for severity in ("mild", "moderate", "severe"):
+                    if detail.get(severity) and held.get(severity) in (None, ""):
+                        held[severity] = pending
+                ent.data["consequences"] = held
+                if detail.get("taken_out"):
+                    ent.data["taken_out"] = True
+            elif apply == "consequence":
+                held = dict(ent.data.get("consequences") or {})
+                held[str(detail.get("severity"))] = str(detail.get("aspect") or "")
+                ent.data["consequences"] = held
+            elif apply == "concede":
+                ent.data["conceded"] = True
+            elif apply == "taken_out":
+                ent.data["taken_out"] = True
+
+    def _write_stress_track(self, kind: str, ent, track: str, boxes) -> None:
+        allowed = ((self._pinned_action(kind).get("rules") or {}).get("tracks")
+                   or ["physical_stress", "mental_stress"])
+        if track not in allowed:
+            raise EngineError("that track is not a stress track")
+        ent.data[track] = list(boxes or [])
+
+    def _legacy_protocol(self, kind: str, ent, spec: dict) -> dict:
+        from .core_bridge import require_python_gameplay
+        from . import coc
+        from .engines import fate
+        require_python_gameplay(kind)
+        if kind == "damage_bonus":
+            formula, build = coc.damage_bonus(
+                int((ent.data.get("characteristics") or {}).get("STR") or 0),
+                int((ent.data.get("characteristics") or {}).get("SIZ") or 0),
+            )
+            ent.data["damage_bonus"] = formula
+            ent.data["build"] = build
+            payload = {"formula": formula, "build": build, "success": True}
+        elif kind == "insanity":
+            loss = _whole_number(spec.get("loss"), "loss")
+            day = _whole_number(spec.get("day_loss") if spec.get("day_loss") not in (None, "") else loss, "day_loss")
+            sanity = int(ent.data.get("sanity") or 0)
+            temporary = coc.temporary_insanity(loss)
+            indefinite = coc.indefinite_insanity(day, sanity)
+            if temporary:
+                ent.data.setdefault("conditions", []).append("temporary_insanity")
+            if indefinite:
+                ent.data.setdefault("conditions", []).append("indefinite_insanity")
+            payload = {"temporary": temporary, "indefinite": indefinite, "success": temporary or indefinite}
+        elif kind == "skill_tick":
+            ability = str(spec.get("ability") or "")
+            skill = int((ent.data.get("skills") or {}).get(ability) or 0)
+            face = int(self.roller.roll("1d100").dice[0])
+            improved = coc.skill_tick_check(face, skill)
+            gain = coc.skill_tick_gain(int(self.roller.roll("1d10").dice[0])) if improved else 0
+            if improved:
+                ent.data.setdefault("skills", {})[ability] = skill + gain
+            payload = {"success": improved, "gain": gain, "natural": face, "skill": skill}
+        elif kind == "chase":
+            raise EngineError("the chase is not wired on this save")
+        elif kind == "stress":
+            track = _legacy_stress_track(spec)
+            info = fate.absorb_stress(
+                _whole_number(spec.get("amount"), "amount"), ent.data.get(track),
+            )
+            if not info.get("ok"):
+                raise EngineError("no open stress box covers that hit")
+            ent.data[track] = list(info.get("open_boxes") or [])
+            payload = {**info, "track": track}
+        elif kind == "absorb":
+            track = _legacy_stress_track(spec)
+            info = fate.absorb_hit(
+                _whole_number(spec.get("shifts"), "shifts"), ent.data.get(track),
+                use_stress=spec.get("use_stress", True) is not False,
+            )
+            ent.data[track] = list(info.get("open_boxes") or [])
+            if info.get("taken_out"):
+                ent.data["taken_out"] = True
+            payload = {**info, "track": track}
+        elif kind == "consequence":
+            try:
+                info = fate.consequence(str(spec.get("severity") or ""))
+            except ValueError as exc:
+                raise EngineError(str(exc)) from exc
+            aspect = str(spec.get("aspect") or "").strip()
+            if not aspect:
+                raise EngineError("a consequence needs aspect text")
+            held = dict(ent.data.get("consequences") or {})
+            if held.get(info["severity"]) not in (None, "", True):
+                raise EngineError("that consequence is already written")
+            held[info["severity"]] = aspect
+            ent.data["consequences"] = held
+            payload = {**info, "aspect": aspect}
+        elif kind == "concede":
+            if ent.data.get("taken_out"):
+                raise EngineError("already taken out")
+            ent.data["conceded"] = True
+            payload = fate.concede(before_roll=bool(spec.get("before_roll"))).detail
+        elif kind == "taken_out":
+            ent.data["taken_out"] = True
+            payload = fate.taken_out(_whole_number(spec.get("shifts"), "shifts")).detail
+        elif kind == "aspects":
+            aspects = list(ent.data.get("aspects") or [])
+            named = str(spec.get("aspect") or "").strip()
+            if named and named not in aspects:
+                raise EngineError("that aspect is not on this sheet")
+            payload = {"aspects": aspects, "aspect": named, "success": True}
+        else:
+            raise EngineError(f"Unknown action type: {kind!r}")
+        self._results.append({"kind": kind, "actor": ent.id, "result": payload})
+        self._save()
+        return payload
+
     def system_check(self, actor: str, ability: str, *,
                      difficulty=None, dc=None, bonus: int = 0, penalty: int = 0,
                      spend: int = 0, invokes: int = 0, pool: int | None = None,
                      position: str = "risky", effect: str = "standard",
                      focus: bool = False, footing_changed: bool = False,
-                     target_rank: int | None = None, purpose: str | None = None):
+                     target_rank: int | None = None, purpose: str | None = None,
+                     versus: str | None = None, aspect: str | None = None):
         """Resolve a check using the campaign ruleset's engine family.
 
         Dicebound still uses the pool economy; Call of Cthulhu keeps
@@ -1088,15 +1534,29 @@ class Engine:
             from .procedures import ProcedureError
             from .engines.common import Outcome
             ent = self._resolve(actor)
+            named = str(aspect or "").strip()
+            if named:
+                held = [str(item) for item in (ent.data.get("aspects") or [])]
+                if named not in held:
+                    raise EngineError("that aspect is not on this sheet")
+            opposition = None
+            if versus:
+                opposition = self._resolve(versus)
+                if opposition.id == ent.id:
+                    raise EngineError("choose another actor")
+            inputs = {
+                "standalone": True,
+                "opacity": self._quorum_state().get("opacity") if self.supports_quorum else None,
+                "ability": ability, "difficulty": difficulty, "dc": dc, "bonus": bonus,
+                "penalty": penalty, "spend": spend, "invokes": invokes, "pool": pool,
+                "position": position, "effect": effect, "focus": focus, "purpose": purpose,
+                "footing_changed": footing_changed, "target_rank": target_rank,
+                "versus": versus,
+            }
             try:
-                report = core_bridge.resolve_check(self._check_spec, ent, {
-                    "standalone": True,
-                    "opacity": self._quorum_state().get("opacity") if self.supports_quorum else None,
-                    "ability": ability, "difficulty": difficulty, "dc": dc, "bonus": bonus,
-                    "penalty": penalty, "spend": spend, "invokes": invokes, "pool": pool,
-                    "position": position, "effect": effect, "focus": focus, "purpose": purpose,
-                    "footing_changed": footing_changed, "target_rank": target_rank,
-                }, self.roller)
+                report = core_bridge.resolve_check(
+                    self._check_spec, ent, inputs, self.roller, opposition=opposition,
+                )
             except ProcedureError as exc:
                 raise EngineError(str(exc)) from exc
             if self._check_spec["receipt"] == "percentile":
@@ -1509,9 +1969,20 @@ class Engine:
             resolved_success=report["success"], resolved_dc=detail["dc"])
         self.campaign.roll_log.append(self._percentile_record(
             ent.id, outcome.roll, outcome.tens, outcome.units,
-            purpose or f"{ability} {outcome.difficulty}", outcome.level))
-        self._results.append({"kind": "check", "ability": ability,
-                              "result": dict(outcome.to_dict(), ability=ability)})
+            purpose or f"{ability} {outcome.difficulty}",
+            detail.get("degree") or outcome.level))
+        recorded = dict(outcome.to_dict(), ability=ability)
+        detail = report.get("detail") or {}
+        if detail.get("opposed"):
+            recorded.update({
+                "opposed": True,
+                "winner": detail.get("winner"),
+                "degree": detail.get("degree"),
+                "opposition": detail.get("opposition"),
+                "opposition_roll": detail.get("opposition_roll"),
+                "opposition_value": detail.get("opposition_value"),
+            })
+        self._results.append({"kind": "check", "ability": ability, "result": recorded})
         self._save()
         return outcome
 
@@ -1674,6 +2145,8 @@ class Engine:
             raise TargetDownError(f"{tgt.name!r} is already down")
         if self._storyteller_family():
             return self._storyteller_attack(atk, tgt, purpose)
+        if (self._check_spec or {}).get("actions", {}).get("attack"):
+            return self._seated_attack(atk, tgt, damage_formula, purpose)
         to_hit = atk.data.get("to_hit", (atk.data.get("modifiers") or {}).get("attack", 0))
         roll_formula = "1d20" + (f"+{to_hit}" if to_hit > 0 else (f"{to_hit}" if to_hit < 0 else ""))
         rec = self.roll(roll_formula, actor=attacker, purpose=purpose or f"attack {tgt.name}")
@@ -3812,6 +4285,8 @@ class Engine:
         walking so linger clocks stay paused until you stay and roll.
         """
         ent.data["round_token"] = int(ent.data.get("round_token", 0) or 0) + 1
+        ent.data.pop("chase_left", None)
+        ent.data.pop("chase_round", None)
         self._tick_environment(ent)
         if not tick_clock:
             return ""

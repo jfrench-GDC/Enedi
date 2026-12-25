@@ -1,5 +1,6 @@
 {
   "receipt": "percentile",
+  "opposed": true,
   "defaults": {"hard_divisor": 2, "extreme_divisor": 5, "critical_roll": 1, "fumble_roll": 100, "fumble_from": 96, "fumble_below": 50},
   "program": {
     "version": 1,
@@ -8,16 +9,22 @@
     "aliases": {"luck": "luck", "san": "sanity", "sanity": "sanity"},
     "setup": [
       ["skill", ["require", ["rating", "$input.ability"]]],
-      ["kind", ["if", ["in", "$input.difficulty", null, 0, ""], "regular", "$input.difficulty"]],
+      ["versus", ["if", ["in", "$input.versus", null, ""], null, "$input.versus"]],
+      ["opposed", ["not", ["in", "$versus", null]]],
+      ["other", ["if", "$opposed", ["require", ["other_rating", "$input.ability"]], 0]],
+      ["kind", ["if", "$opposed", "regular", ["if", ["in", "$input.difficulty", null, 0, ""], "regular", "$input.difficulty"]]],
       ["target", ["if", ["in", "$kind", "regular", "hard", "extreme"], "$kind", ["deny", "Choose a valid difficulty"]]],
       ["net", ["sub", "$input.bonus", "$input.penalty"]],
       ["n", ["add", 1, ["max", "$net", ["sub", 0, "$net"]]]],
       ["hard", ["div", "$skill", "$rule.hard_divisor"]],
       ["extreme", ["div", "$skill", "$rule.extreme_divisor"]],
-      ["dc", ["if", ["in", "$kind", "extreme"], "$extreme", ["if", ["in", "$kind", "hard"], "$hard", "$skill"]]]
+      ["dc", ["if", ["in", "$kind", "extreme"], "$extreme", ["if", ["in", "$kind", "hard"], "$hard", "$skill"]]],
+      ["other_hard", ["div", "$other", "$rule.hard_divisor"]],
+      ["other_extreme", ["div", "$other", "$rule.extreme_divisor"]]
     ],
     "draws": [
-      {"count": ["add", "$n", 1], "sides": 10, "zero_face": true}
+      {"count": ["add", "$n", 1], "sides": 10, "zero_face": true},
+      {"count": ["if", "$opposed", 2, 0], "sides": 10, "zero_face": true}
     ],
     "resolve": [
       ["digits", ["map_remainder", "$faces", 10]],
@@ -26,18 +33,26 @@
       ["ten", ["if", ["gt", 0, "$net"], ["highest", "$tens"], ["lowest", "$tens"]]],
       ["face", ["if", ["in", ["add", ["mul", "$ten", 10], "$units"], null, 0, ""], 100, ["add", ["mul", "$ten", 10], "$units"]]],
       ["grade", ["if", ["eq", "$face", "$rule.critical_roll"], "critical", ["if", ["or", ["eq", "$face", "$rule.fumble_roll"], ["and", ["gt", "$rule.fumble_below", "$skill"], ["gte", "$face", "$rule.fumble_from"]]], "fumble", ["if", ["and", ["gt", "$skill", 0], ["gte", "$extreme", "$face"]], "extreme", ["if", ["and", ["gt", "$skill", 0], ["gte", "$hard", "$face"]], "hard", ["if", ["gte", "$skill", "$face"], "regular", "fail"]]]]]],
-      ["margin", ["sub", "$dc", "$face"]]
+      ["margin", ["sub", "$dc", "$face"]],
+      ["opp_ten", ["if", "$opposed", ["at", "$digits", ["add", "$n", 1]], 0]],
+      ["opp_units", ["if", "$opposed", ["at", "$digits", ["add", "$n", 2]], 0]],
+      ["opp_face", ["if", "$opposed", ["if", ["in", ["add", ["mul", "$opp_ten", 10], "$opp_units"], null, 0, ""], 100, ["add", ["mul", "$opp_ten", 10], "$opp_units"]], 0]],
+      ["opp_grade", ["if", ["not", "$opposed"], "fail", ["if", ["eq", "$opp_face", "$rule.critical_roll"], "critical", ["if", ["or", ["eq", "$opp_face", "$rule.fumble_roll"], ["and", ["gt", "$rule.fumble_below", "$other"], ["gte", "$opp_face", "$rule.fumble_from"]]], "fumble", ["if", ["and", ["gt", "$other", 0], ["gte", "$other_extreme", "$opp_face"]], "extreme", ["if", ["and", ["gt", "$other", 0], ["gte", "$other_hard", "$opp_face"]], "hard", ["if", ["gte", "$other", "$opp_face"], "regular", "fail"]]]]]]],
+      ["rank", ["if", ["eq", "$grade", "critical"], 5, ["if", ["eq", "$grade", "extreme"], 4, ["if", ["eq", "$grade", "hard"], 3, ["if", ["eq", "$grade", "regular"], 2, ["if", ["eq", "$grade", "fail"], 1, 0]]]]]],
+      ["other_rank", ["if", ["eq", "$opp_grade", "critical"], 5, ["if", ["eq", "$opp_grade", "extreme"], 4, ["if", ["eq", "$opp_grade", "hard"], 3, ["if", ["eq", "$opp_grade", "regular"], 2, ["if", ["eq", "$opp_grade", "fail"], 1, 0]]]]]],
+      ["winner", ["if", ["not", "$opposed"], "a", ["if", ["gt", "$rank", "$other_rank"], "a", ["if", ["gt", "$other_rank", "$rank"], "b", ["if", ["gt", "$skill", "$other"], "a", ["if", ["gt", "$other", "$skill"], "b", ["if", ["gt", "$opp_face", "$face"], "a", ["if", ["gt", "$face", "$opp_face"], "b", "tie"]]]]]]]],
+      ["plain", ["if", ["in", "$grade", "critical", "extreme"], true, ["if", ["eq", "$grade", "hard"], ["not", ["in", "$kind", "extreme"]], ["if", ["eq", "$grade", "regular"], ["in", "$kind", "regular"], false]]]]
     ],
     "report": {
-      "success": ["if", ["in", "$grade", "critical", "extreme"], true, ["if", ["eq", "$grade", "hard"], ["not", ["in", "$kind", "extreme"]], ["if", ["eq", "$grade", "regular"], ["in", "$kind", "regular"], false]]],
+      "success": ["if", "$opposed", ["eq", "$winner", "a"], "$plain"],
       "natural": "$face",
       "total": "$face",
       "modifier": 0,
       "difficulty": "$target",
       "margin": "$margin",
       "dice": "$digits",
-      "level": "$grade",
-      "detail": {"tens": "$tens", "units": "$units", "value": "$skill", "hard_div": "$rule.hard_divisor", "extreme_div": "$rule.extreme_divisor", "dc": "$dc"}
+      "level": ["if", "$opposed", "$winner", "$grade"],
+      "detail": ["merge", {"tens": "$tens", "units": "$units", "value": "$skill", "hard_div": "$rule.hard_divisor", "extreme_div": "$rule.extreme_divisor", "dc": "$dc"}, ["if", "$opposed", {"opposed": true, "winner": "$winner", "degree": "$grade", "opposition": "$opp_grade", "opposition_roll": "$opp_face", "opposition_value": "$other", "opposition_tens": ["list", "$opp_ten"], "opposition_units": "$opp_units"}, {}]]
     }
   }
 }
