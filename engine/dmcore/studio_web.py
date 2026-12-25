@@ -32,6 +32,7 @@ PLATFORM = {
 }
 RELAY_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 RELAY_LIMIT = 16 * 1024 * 1024
+MAX_OBJECT_BYTES = 100 * 1024 * 1024
 # Hop-by-hop and framing headers belong to each leg, not the request.
 _DROPPED = frozenset({"host", "content-length", "connection", "accept-encoding",
                       "transfer-encoding", "keep-alive", "upgrade", "te", "trailer"})
@@ -228,6 +229,9 @@ def _seller_account(sub: str, token: str) -> dict:
                 account["name"] = str(profile.get("name") or sub)
                 return account
     account["email_verified"] = _claim_verified(_token_claims(token))
+    # Without a loaded profile these defaults are unknown, not false.
+    account.pop("banned", None)
+    account.pop("admin", None)
     return account
 
 
@@ -238,6 +242,8 @@ def _store_seller_account(accounts: dict, sub: str, token: str) -> None:
     fresh = _seller_account(sub, token)
     current = accounts.get(sub)
     if not isinstance(current, dict):
+        fresh.setdefault("banned", False)
+        fresh.setdefault("admin", False)
         accounts[sub] = fresh
         return
     merged = dict(current)
@@ -339,8 +345,8 @@ def _rust_platform(kind: str, method: str, url: str, headers: dict, data: bytes 
     }
 
 
-def object_request(method: str, path: str, query: str, body: bytes) -> tuple[int, bytes, str]:
-    """Serve a signed package URL on the table that owns the Rust shop."""
+def object_signature_refusal(method: str, path: str, query: str) -> tuple[int, bytes, str] | None:
+    """Return a refusal when the object URL is unsigned. None means the signature is good."""
     try:
         import enedi_core
     except ImportError as err:
@@ -356,6 +362,21 @@ def object_request(method: str, path: str, query: str, body: bytes) -> tuple[int
         verify(secret, url, int(time.time()), want)
     except Exception:
         return 403, b'{"error":"The download link is unsigned."}', "application/json; charset=utf-8"
+    return None
+
+
+def object_request(method: str, path: str, query: str, body: bytes) -> tuple[int, bytes, str]:
+    """Serve a signed package URL on the table that owns the Rust shop."""
+    refused = object_signature_refusal(method, path, query)
+    if refused is not None:
+        return refused
+    try:
+        import enedi_core
+    except ImportError as err:
+        raise Refused("The Rust platform host is not installed.") from err
+    key = path.removeprefix("/api/object/")
+    want = "PUT" if method in ("PUT", "POST") else "GET"
+    secret = _signing_secret()
     state = _load_platform_state()
     if want == "PUT":
         service = enedi_core.platform_service
@@ -365,7 +386,7 @@ def object_request(method: str, path: str, query: str, body: bytes) -> tuple[int
             "method": "PUT",
             "now": int(time.time()),
             "state": state,
-            "providers": {"signing_secret": secret.decode("utf-8")},
+            "providers": {"signing_secret": secret},
             "body": {"key": key, "bytes_b64": base64.b64encode(body).decode("ascii")},
         })))
         if reply.get("ok") and isinstance(reply.get("state"), dict):

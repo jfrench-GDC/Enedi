@@ -4162,7 +4162,28 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
 
         def _platform_object(self, method: str) -> None:
             parsed = urlparse(self.path)
-            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                self._json(400, {"error": "The request body was incomplete."})
+                return
+            if length < 0:
+                self._json(400, {"error": "The request body was incomplete."})
+                return
+            if method != "GET":
+                if length > studio_web.MAX_OBJECT_BYTES:
+                    self._json(413, {"error": "That request is too large."})
+                    return
+                try:
+                    refused = studio_web.object_signature_refusal(
+                        method, parsed.path, parsed.query)
+                except studio_web.Refused as exc:
+                    self._json(403, {"error": str(exc)})
+                    return
+                if refused is not None:
+                    status, payload, mime = refused
+                    self._send(status, payload, mime)
+                    return
             body = self.rfile.read(length) if length > 0 and method != "GET" else b""
             try:
                 status, payload, mime = studio_web.object_request(

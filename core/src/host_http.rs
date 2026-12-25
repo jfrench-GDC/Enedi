@@ -464,6 +464,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
 const BODY_DEADLINE: Duration = Duration::from_secs(60);
+const MIN_BODY_BYTES_PER_SEC: u64 = 32 * 1024;
 const MAX_PROXY_RESPONSE: usize = MAX_OBJECT_BODY + 1024 * 1024;
 
 static OPEN_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
@@ -538,7 +539,8 @@ pub fn handle_client(mut stream: TcpStream, host: Arc<Mutex<Host>>) -> std::io::
             );
         }
     }
-    if let Err(response) = read_request_body(&mut stream, &mut request, started + BODY_DEADLINE) {
+    let body_deadline = body_read_deadline(started, &request);
+    if let Err(response) = read_request_body(&mut stream, &mut request, body_deadline) {
         return write_response(&mut stream, &response);
     }
     let upstream = {
@@ -930,6 +932,16 @@ fn body_limit(path: &str, method: &str) -> usize {
     } else {
         MAX_JSON_BODY
     }
+}
+
+fn body_read_deadline(started: Instant, request: &HttpRequest) -> Instant {
+    let length = request
+        .headers
+        .get("content-length")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    let scaled = length.div_ceil(MIN_BODY_BYTES_PER_SEC);
+    started + Duration::from_secs(scaled.max(BODY_DEADLINE.as_secs()))
 }
 
 fn set_read_deadline(stream: &TcpStream, deadline: Instant) -> std::io::Result<()> {
@@ -2275,6 +2287,65 @@ mod tests {
             buf.contains("403"),
             "an unsigned object write must be refused before the body is buffered: {buf}"
         );
+    }
+
+    #[test]
+    fn a_progressing_object_upload_can_outlast_one_minute() {
+        let (port, host) = start(HostConfig::default());
+        let now = now_secs();
+        let key = "submissions/seller-1/slow/package.zip";
+        let upload = crate::platform::sign_object_url_for(
+            b"enedi-local-signing-secret",
+            key,
+            now + 600,
+            "PUT",
+        );
+        let query = upload.split_once('?').unwrap().1;
+        let body = vec![b'z'; 3 * 1024 * 1024];
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+            .write_all(
+                format!(
+                    "PUT /object/{key}?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let started = Instant::now();
+        let mut sent = 0;
+        while sent < body.len() {
+            let end = (sent + 48 * 1024).min(body.len());
+            stream.write_all(&body[sent..end]).unwrap_or_else(|err| {
+                panic!("a progressing upload must stay open past one minute: {err}");
+            });
+            sent = end;
+            if sent < body.len() {
+                thread::sleep(Duration::from_millis(1100));
+            }
+        }
+        assert!(
+            started.elapsed() > Duration::from_secs(60),
+            "the upload must keep sending past the one-minute body deadline"
+        );
+        let mut buf = String::new();
+        let _ = stream.read_to_string(&mut buf);
+        let stored = host
+            .lock()
+            .unwrap()
+            .platform_state
+            .get("objects")
+            .and_then(|objects| objects.get(key))
+            .and_then(Value::as_str)
+            .and_then(b64_decode);
+        assert!(
+            buf.contains("200") || buf.contains("stored"),
+            "a progressing upload slower than one minute must still store: {buf}"
+        );
+        assert_eq!(stored.as_deref(), Some(body.as_slice()));
     }
 
     #[test]

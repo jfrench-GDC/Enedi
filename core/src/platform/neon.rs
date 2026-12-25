@@ -9,14 +9,10 @@ use serde_json::{json, Map, Value};
 const HOST_STATE_KEY: &str = "enedi_host_state";
 
 pub fn tls_required(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    if lower.contains("sslmode=disable") {
-        return false;
-    }
-    lower.contains("sslmode=require")
-        || lower.contains("sslmode=verify-ca")
-        || lower.contains("sslmode=verify-full")
-        || lower.contains("neon.tech")
+    // Postgres defaults sslmode to prefer. A remote URL must offer a TLS
+    // connector so the client can negotiate TLS and check certificates.
+    // Local tests and Unix sockets pass sslmode=disable.
+    !url.to_ascii_lowercase().contains("sslmode=disable")
 }
 
 pub fn connect(url: &str) -> Result<Client, String> {
@@ -519,6 +515,21 @@ mod tests {
         assert!(!tls_required(
             "postgresql://ubuntu@localhost/postgres?sslmode=disable"
         ));
+        assert!(tls_required("postgresql://enedi:secret@db.example/neondb"));
+        assert!(tls_required(
+            "postgresql://enedi:secret@db.example/neondb?sslmode=prefer"
+        ));
+    }
+
+    #[test]
+    fn a_local_url_without_sslmode_still_connects() {
+        let url = "postgresql://ubuntu@/postgres?host=/var/run/postgresql";
+        if connect("postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable")
+            .is_err()
+        {
+            return;
+        }
+        connect(url).expect("a local Postgres URL must still connect when TLS is preferred");
     }
 
     #[test]

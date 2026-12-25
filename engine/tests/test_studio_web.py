@@ -11,6 +11,7 @@ import http.cookiejar
 import io
 import json
 import os
+import socket
 import tempfile
 import threading
 import time
@@ -413,6 +414,123 @@ class TestStudioWeb(unittest.TestCase):
             saved = json.loads(Path(state).read_text())
             self.assertIs(saved["accounts"]["later-verified"].get("email_verified"), True)
 
+    def test_relay_refresh_keeps_stored_admin_and_ban_without_a_profile(self) -> None:
+        shop = studio_web.PLATFORM["DM_PLATFORM_SHOP"]
+        self.get(f"/play?k={TOKEN}")
+        secret = "relay-test-secret"
+
+        def token_for(sub: str) -> str:
+            claims = {
+                "sub": sub, "iss": "https://auth.test",
+                "exp": int(time.time()) + 600, "email_verified": True,
+            }
+            payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+            header = base64.urlsafe_b64encode(b'{"alg":"HS256","typ":"JWT"}').rstrip(b"=").decode()
+            signing = f"{header}.{payload}"
+            sig = base64.urlsafe_b64encode(
+                hmac.new(secret.encode(), signing.encode(), hashlib.sha256).digest()
+            ).rstrip(b"=").decode()
+            return f"{signing}.{sig}"
+
+        start = {
+            "kind": "scenario",
+            "item_id": "fog-chapel",
+            "title": "Fog chapel",
+            "package": {
+                "bytes": 12,
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            },
+            "declarations": {
+                "owns_rights": True, "ai_use": "none",
+                "credits_sources": True, "accepts_terms": True,
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            state = os.path.join(tmp, "platform-host.json")
+            Path(state).write_text(json.dumps({
+                "accounts": {
+                    "admin-1": {
+                        "name": "Admin", "email_verified": True, "banned": False, "admin": True,
+                    },
+                    "banned-1": {
+                        "name": "Banned", "email_verified": True, "banned": True, "admin": False,
+                    },
+                },
+                "submissions": {
+                    "sub-1": {
+                        "id": "sub-1", "owner_id": "seller-1", "status": "pending",
+                        "kind": "scenario", "item_id": "fog-chapel", "title": "Fog chapel",
+                    }
+                },
+            }), encoding="utf-8")
+            env = {
+                "DM_PLATFORM_STATE": state,
+                "DM_PLATFORM_LIVE": "0",
+                "DM_PLATFORM_SIGNING_SECRET": secret,
+                "DM_PLATFORM_ISSUER": "https://auth.test",
+            }
+            with patch.dict(os.environ, env):
+                os.environ.pop("DATABASE_URL", None)
+                code, listed = self.post("/api/platform", {
+                    "method": "POST",
+                    "url": f"{shop}/covers",
+                    "headers": [["Authorization", f"Bearer {token_for('admin-1')}"]],
+                    "body": base64.b64encode(b'{"ids":[]}').decode(),
+                })
+                self.assertEqual(code, 200)
+                self.assertEqual(listed["status"], 200)
+                saved = json.loads(Path(state).read_text())
+                self.assertIs(saved["accounts"]["admin-1"].get("admin"), True)
+                self.assertIsNot(saved["accounts"]["admin-1"].get("banned"), True)
+
+                code, reviewed = self.post("/api/platform", {
+                    "method": "POST",
+                    "url": f"{shop}/admin/review",
+                    "headers": [["Authorization", f"Bearer {token_for('admin-1')}"]],
+                    "body": base64.b64encode(json.dumps({
+                        "id": "sub-1", "action": "approve",
+                    }).encode()).decode(),
+                })
+                self.assertEqual(code, 200)
+                self.assertNotEqual(reviewed["status"], 403)
+                reviewed_body = json.loads(base64.b64decode(reviewed["body"]))
+                self.assertNotIn("Admins only", reviewed_body.get("error", ""))
+
+                code, refused = self.post("/api/platform", {
+                    "method": "POST",
+                    "url": f"{shop}/submit/start",
+                    "headers": [["Authorization", f"Bearer {token_for('banned-1')}"]],
+                    "body": base64.b64encode(json.dumps(start).encode()).decode(),
+                })
+                self.assertEqual(code, 200)
+                self.assertEqual(refused["status"], 403)
+                refused_body = json.loads(base64.b64decode(refused["body"]))
+                self.assertIn("banned", refused_body.get("error", "").lower())
+                saved = json.loads(Path(state).read_text())
+                self.assertIs(saved["accounts"]["banned-1"].get("banned"), True)
+
+            Path(state).write_text(json.dumps({
+                "accounts": {
+                    "admin-1": {
+                        "name": "Admin", "email_verified": True, "banned": False, "admin": True,
+                    },
+                },
+            }), encoding="utf-8")
+            with patch.dict(os.environ, {
+                **env,
+                "DATABASE_URL": "postgresql://ubuntu@/postgres?host=/var/run/postgresql-missing&sslmode=disable",
+            }):
+                code, listed = self.post("/api/platform", {
+                    "method": "POST",
+                    "url": f"{shop}/covers",
+                    "headers": [["Authorization", f"Bearer {token_for('admin-1')}"]],
+                    "body": base64.b64encode(b'{"ids":[]}').decode(),
+                })
+                self.assertEqual(code, 200)
+                self.assertEqual(listed["status"], 200)
+                saved = json.loads(Path(state).read_text())
+                self.assertIs(saved["accounts"]["admin-1"].get("admin"), True)
+
     def test_relay_refuses_an_unsigned_shop_upload(self) -> None:
         shop = studio_web.PLATFORM["DM_PLATFORM_SHOP"]
         self.get(f"/play?k={TOKEN}")
@@ -448,6 +566,73 @@ class TestStudioWeb(unittest.TestCase):
                 self.assertEqual(got, 200)
                 self.assertEqual(body, b"original-package")
                 self.assertIn("not relayed", reply.get("error", ""))
+
+    def test_unsigned_object_put_is_refused_before_the_body_is_read(self) -> None:
+        self.get(f"/play?k={TOKEN}")
+        key = "submissions/seller-1/x/package.zip"
+        original = base64.b64encode(b"original-package").decode()
+        with tempfile.TemporaryDirectory() as tmp:
+            state = os.path.join(tmp, "platform-host.json")
+            Path(state).write_text(json.dumps({"objects": {key: original}}), encoding="utf-8")
+            with patch.dict(os.environ, {
+                "DM_PLATFORM_STATE": state,
+                "DM_PLATFORM_LIVE": "0",
+                "DM_PLATFORM_SIGNING_SECRET": "relay-test-secret",
+            }):
+                host, port = self.httpd.server_address[:2]
+                sock = socket.create_connection((host, port), timeout=2)
+                sock.sendall(
+                    f"PUT /api/object/{key} HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1\r\n"
+                    f"Content-Length: 5000000\r\n"
+                    f"\r\n".encode()
+                )
+                sock.settimeout(1.5)
+                started = time.time()
+                try:
+                    reply = sock.recv(4096)
+                except TimeoutError:
+                    sock.close()
+                    self.fail("an unsigned object write waited for the declared body")
+                sock.close()
+                self.assertLess(time.time() - started, 1.5)
+                self.assertIn(b"403", reply.split(b"\r\n", 1)[0])
+                saved = json.loads(Path(state).read_text())
+                self.assertEqual(saved.get("objects", {}).get(key), original)
+
+                sock = socket.create_connection((host, port), timeout=2)
+                sock.sendall(
+                    f"PUT /api/object/{key} HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1\r\n"
+                    f"Content-Length: {100 * 1024 * 1024 + 1}\r\n"
+                    f"\r\n".encode()
+                )
+                sock.settimeout(1.5)
+                try:
+                    oversized = sock.recv(4096)
+                except TimeoutError:
+                    sock.close()
+                    self.fail("an oversized object write waited for the declared body")
+                sock.close()
+                self.assertIn(b"413", oversized.split(b"\r\n", 1)[0])
+                saved = json.loads(Path(state).read_text())
+                self.assertEqual(saved.get("objects", {}).get(key), original)
+
+                expires = int(time.time()) + 600
+                sig = hmac.new(
+                    b"relay-test-secret", f"PUT:{key}:{expires}".encode(), hashlib.sha256
+                ).hexdigest()
+                body = b"signed-package"
+                request = urllib.request.Request(
+                    self.base + f"/api/object/{key}?expires={expires}&method=PUT&sig={sig}",
+                    data=body, method="PUT",
+                    headers={"Content-Type": "application/zip"},
+                )
+                with self.opener.open(request) as stored:
+                    self.assertEqual(stored.status, 200)
+                saved = json.loads(Path(state).read_text())
+                self.assertEqual(
+                    base64.b64decode(saved["objects"][key]), body)
 
     def test_object_route_refuses_the_compiled_signing_secret(self) -> None:
         self.get(f"/play?k={TOKEN}")
