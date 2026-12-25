@@ -177,6 +177,11 @@ impl Host {
                 return Err(err);
             }
         }
+        if file_written {
+            // Keep recovery .bak until the write is acknowledged. After that,
+            // a backup stamped one second ahead must not outrank the live file.
+            discard_recovery_backup(&self.config.state_path);
+        }
         Ok(())
     }
 
@@ -215,7 +220,9 @@ impl Host {
         }
         let tmp = persist_temp_path(&self.config.state_path);
         std::fs::write(&tmp, previous.to_string()).map_err(|err| err.to_string())?;
-        replace_state_file(&tmp, &self.config.state_path)
+        replace_state_file(&tmp, &self.config.state_path)?;
+        discard_recovery_backup(&self.config.state_path);
+        Ok(())
     }
 
     fn recover_previous_file(&mut self, previous: &Value) {
@@ -231,6 +238,7 @@ impl Host {
         if recovery_tmp_write(&tmp, previous) {
             let _ = replace_state_file(&tmp, &self.config.state_path);
             if read_state_file(&self.config.state_path).as_ref() == Some(previous) {
+                discard_recovery_backup(&self.config.state_path);
                 return;
             }
             if read_state_file(&tmp).as_ref() == Some(previous) {
@@ -375,6 +383,10 @@ fn promote_recovered_snapshot(state_path: &str) {
 
 fn discard_failed_temp(tmp: &str, _state_path: &str) {
     let _ = std::fs::remove_file(tmp);
+}
+
+fn discard_recovery_backup(state_path: &str) {
+    let _ = std::fs::remove_file(format!("{state_path}.bak"));
 }
 
 fn replace_state_file(tmp: &str, dest: &str) -> Result<(), String> {
@@ -2739,6 +2751,49 @@ mod tests {
         assert_eq!(
             host.platform_state["objects"]["next.png"], "Yg==",
             "an equal-timestamp backup must not roll back the live snapshot"
+        );
+    }
+
+    #[test]
+    fn a_later_persist_is_not_rolled_back_by_a_future_backup() {
+        let state_path = temp_state_path();
+        std::fs::write(
+            &state_path,
+            json!({"objects": {"keep.png": "YQ=="}}).to_string(),
+        )
+        .unwrap();
+        let mut host = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let bak = format!("{}.bak", state_path.display());
+        std::fs::write(&bak, json!({"objects": {"keep.png": "YQ=="}}).to_string()).unwrap();
+        let future = SystemTime::now()
+            .checked_add(std::time::Duration::from_secs(1))
+            .unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&bak)
+            .unwrap()
+            .set_modified(future)
+            .unwrap();
+        host.platform_state = json!({"objects": {"keep.png": "YQ==", "later.png": "Yg=="}});
+        let previous = json!({"objects": {"keep.png": "YQ=="}});
+        host.persist(&previous)
+            .expect("a later persist must acknowledge the write");
+        let live = std::fs::read_to_string(&state_path).unwrap_or_default();
+        let restarted = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert!(
+            live.contains("later.png"),
+            "the acknowledged write must reach the live file: {live}"
+        );
+        assert_eq!(
+            restarted.platform_state["objects"]["later.png"], "Yg==",
+            "restart must keep a write acknowledged after recovery stamped .bak into the future"
         );
     }
 }
