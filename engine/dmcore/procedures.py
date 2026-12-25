@@ -206,6 +206,16 @@ _SHEET_NAMED = frozenset({
 _SHEET_FLAGS = frozenset({"fate_points", "stress", "retrieve_bonus"})
 
 
+def _fact_ids(rows) -> set:
+    found = set()
+    for row in rows or []:
+        if isinstance(row, str) and row:
+            found.add(row)
+        elif isinstance(row, dict) and row.get("id"):
+            found.add(str(row["id"]))
+    return found
+
+
 def _sheet_binding(sheet, path: str, diags: list) -> None:
     """Reject unknown or empty resource.sheet shapes."""
     if sheet is None:
@@ -357,7 +367,10 @@ def diagnose(document: dict) -> list:
         if not isinstance(row, dict):
             diags.append(_diag(path, "a resource needs an id"))
             continue
-        _unknown(row, path, {"id", "label", "min", "max", "initial", "owner", "sheet", "other_write"}, diags)
+        _unknown(row, path, {
+            "id", "label", "min", "max", "initial", "owner", "sheet", "other_write",
+            "type", "visibility", "missing", "read",
+        }, diags)
         rid = _id(row.get("id"), path + ".id", diags)
         if rid in resources:
             diags.append(_diag(path, "duplicate resource"))
@@ -365,17 +378,41 @@ def diagnose(document: dict) -> list:
         owner = row.get("owner", "personal")
         if owner not in OWNERS:
             diags.append(_diag(path + ".owner", "unknown ownership"))
+        if "type" in row and row.get("type") != "number":
+            diags.append(_diag(path + ".type", "expected a number"))
+        if "visibility" in row and row.get("visibility") not in ("public", "owner", "gm"):
+            diags.append(_diag(path + ".visibility", "choose everyone, this character, or the GM"))
         initial = row.get("initial", 0)
         maximum = row.get("max", initial)
         if not all(_is_int(n) for n in (initial, maximum, row.get("min", 0))):
             diags.append(_diag(path, "amounts are whole numbers"))
         elif initial > maximum or initial < int(row.get("min", 0) or 0):
             diags.append(_diag(path + ".initial", "the starting amount does not fit"))
-        if "other_write" in row and (type(row["other_write"]) is not bool or owner != "personal"):
+        if "other_write" in row and type(row["other_write"]) is not bool:
+            diags.append(_diag(path + ".other_write", "choose a personal resource and a boolean permission"))
+        elif row.get("other_write") is True and owner != "personal":
             diags.append(_diag(path + ".other_write", "choose a personal resource and a boolean permission"))
         _sheet_binding(row.get("sheet"), path + ".sheet", diags)
         if row.get("sheet") is not None and owner != "personal":
             diags.append(_diag(path + ".sheet", "a sheet binding requires a personal resource"))
+        if "missing" in row and row.get("missing") not in ("optional", "required"):
+            diags.append(_diag(path + ".missing", "keep the starting value or require the sheet"))
+        if "read" in row and row.get("read") not in ("seed", "execution"):
+            diags.append(_diag(path + ".read", "seed once or read the sheet at execution"))
+        if ("missing" in row or "read" in row) and row.get("sheet") is None:
+            diags.append(_diag(path, "missing and read need a sheet binding"))
+
+    for index, row in enumerate(document.get("facts") or []):
+        path = f"facts.{index}"
+        if isinstance(row, str):
+            _id(row, path, diags)
+        elif isinstance(row, dict):
+            _unknown(row, path, {"id", "label", "type"}, diags)
+            _id(row.get("id"), path + ".id", diags)
+            if "type" in row and row.get("type") != "fact":
+                diags.append(_diag(path + ".type", "expected a fact"))
+        else:
+            diags.append(_diag(path, "a fact needs a name"))
 
     tracks = {}
     for index, row in enumerate(document.get("tracks") or []):
@@ -1411,7 +1448,7 @@ class Runner:
         self.originals: dict = {}
         self.stack: list = []
         self.values: dict = {}
-        self.facts = set(doc.get("facts") or [])
+        self.facts = _fact_ids(doc.get("facts"))
         self.zones = {}
         self.cards = [copy.deepcopy(card) for card in (doc.get("cards") or [])]
         self.dice = {}

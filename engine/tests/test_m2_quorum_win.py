@@ -349,7 +349,7 @@ class RustQuorumWin(unittest.TestCase):
             "op": "effect",
             "effect": {
                 "op": "assign",
-                "account": "actor.resource.drift",
+                "account": "table.resource.drift",
                 "value": {"read": "actor.zone.frame", "reading": "ungrounded"},
             },
         })
@@ -378,7 +378,7 @@ class RustQuorumWin(unittest.TestCase):
         })
         self.assertEqual(lock["available"]["of"][2], {
             "kind": "compare", "op": "gte",
-            "left": {"read": "actor.resource.matching_seals"},
+            "left": {"read": "table.resource.matching_seals"},
             "right": {"read": "settings.value.min_seals"},
         })
         self.assertEqual(lock["available"]["of"][3]["left"], {

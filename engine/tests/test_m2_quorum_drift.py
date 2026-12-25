@@ -377,7 +377,7 @@ class RustQuorumDrift(unittest.TestCase):
             "op": "effect",
             "effect": {
                 "op": "assign",
-                "account": "actor.resource.drift",
+                "account": "table.resource.drift",
                 "value": {"read": "settings.value.total"},
             },
         })

@@ -1348,6 +1348,172 @@ fn only_an_explicit_sheet_binding_changes_the_initial_balance_and_digest() {
         7
     );
     assert!(run(&bound, 11).unwrap_err().contains("outside bounds"));
+    assert_eq!(
+        run(&bound, 2).unwrap()["receipts"][0]["state"]["balances"]["actor.resource.spot"],
+        2,
+        "a later sheet value is the rehearsal start"
+    );
+}
+
+#[test]
+fn rehearsal_reads_the_sheet_again_when_execution_is_authored() {
+    let body = json!({
+        "version": 1,
+        "revision": "shoals",
+        "resources": [{
+            "id": "depth",
+            "min": 0,
+            "max": 12,
+            "initial": 2,
+            "owner": "personal",
+            "sheet": {"field": "tide"},
+            "read": "execution"
+        }],
+        "procedures": [{
+            "id": "sound",
+            "label": "Sound",
+            "player_action": true,
+            "actor": "self",
+            "inputs": [],
+            "outputs": [],
+            "available": {"calc": "gte", "of": [{"ref": "resource.depth"}, {"lit": 1}]},
+            "steps": [{"op": "adjust", "resource": "depth", "amount": {"lit": -1}}]
+        }]
+    });
+    let rules = serde_json::from_value(draft(body)).unwrap();
+    let play = json!({"kind":"play","seat":"actor.seat.player","action":"actor.action.sound"});
+    let played = rehearse(
+        &rules,
+        serde_json::from_value(json!({
+            "seed": 7,
+            "commands": [play.clone(), play],
+            "sheet_values": {"actor": {"field": {"tide": 4}}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(played["receipts"][0]["accepted"], true, "{played}");
+    assert_eq!(
+        played["receipts"][0]["state"]["balances"]["actor.resource.depth"],
+        3
+    );
+    assert_eq!(played["receipts"][1]["accepted"], true, "{played}");
+    assert_eq!(
+        played["receipts"][1]["state"]["balances"]["actor.resource.depth"], 3,
+        "read-at-execution re-reads the sheet before the next play: {played}"
+    );
+
+    let refused = rehearse(
+        &rules,
+        serde_json::from_value(json!({
+            "seed": 7,
+            "commands": [play],
+            "sheet_values": {"actor": {"field": {"tide": 0}}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(refused["receipts"][0]["accepted"], false, "{refused}");
+    assert_eq!(
+        refused["receipts"][0]["state"]["balances"]["actor.resource.depth"],
+        0
+    );
+}
+
+#[test]
+fn a_pending_choice_keeps_an_earlier_execution_sheet_spend() {
+    let body = json!({
+        "version": 1,
+        "revision": "shoals",
+        "resources": [{
+            "id": "depth",
+            "min": 0,
+            "max": 12,
+            "initial": 2,
+            "owner": "personal",
+            "sheet": {"field": "tide"},
+            "read": "execution"
+        }],
+        "procedures": [
+            {
+                "id": "sound",
+                "label": "Sound",
+                "player_action": true,
+                "actor": "self",
+                "inputs": [],
+                "outputs": [],
+                "available": {"calc": "gte", "of": [{"ref": "resource.depth"}, {"lit": 1}]},
+                "steps": [{"op": "adjust", "resource": "depth", "amount": {"lit": -1}}]
+            },
+            {
+                "id": "ask",
+                "label": "Ask",
+                "player_action": true,
+                "actor": "self",
+                "inputs": [],
+                "outputs": [],
+                "steps": [{
+                    "op": "choice",
+                    "as": "answer",
+                    "type": "boolean",
+                    "prompt": "Keep sounding?",
+                    "options": [
+                        {"id": "yes", "label": "Yes", "value": true},
+                        {"id": "no", "label": "No", "value": false}
+                    ]
+                }]
+            }
+        ]
+    });
+    let rules = serde_json::from_value(draft(body)).unwrap();
+    let played = rehearse(
+        &rules,
+        serde_json::from_value(json!({
+            "seed": 7,
+            "commands": [
+                {"kind":"play","seat":"actor.seat.player","action":"actor.action.sound"},
+                {"kind":"play","seat":"actor.seat.player","action":"actor.action.ask"},
+                {"kind":"play","seat":"actor.seat.player","action":"actor.action.sound"},
+                {"kind":"cancel","seat":"actor.seat.player","ticket": 2},
+                {"kind":"play","seat":"actor.seat.player","action":"actor.action.sound"}
+            ],
+            "sheet_values": {"actor": {"field": {"tide": 4}}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(played["receipts"][0]["accepted"], true, "{played}");
+    assert_eq!(
+        played["receipts"][0]["state"]["balances"]["actor.resource.depth"],
+        3
+    );
+    assert_eq!(played["receipts"][1]["accepted"], true, "{played}");
+    assert_eq!(
+        played["receipts"][1]["pending"]["prompt"], "Keep sounding?",
+        "{played}"
+    );
+    assert_eq!(
+        played["receipts"][1]["state"]["balances"]["actor.resource.depth"], 3,
+        "a waiting play must not replace the earlier spend: {played}"
+    );
+    assert_eq!(played["receipts"][2]["accepted"], false, "{played}");
+    assert_eq!(
+        played["receipts"][2]["reason"], "Choice pending",
+        "{played}"
+    );
+    assert_eq!(
+        played["receipts"][2]["state"]["balances"]["actor.resource.depth"], 3,
+        "a refused play while a choice is pending must keep the earlier spend: {played}"
+    );
+    assert_eq!(
+        played["receipts"][3]["state"]["balances"]["actor.resource.depth"], 3,
+        "cancel must keep the earlier spend after the refused play: {played}"
+    );
+    assert_eq!(played["receipts"][4]["accepted"], true, "{played}");
+    assert_eq!(
+        played["receipts"][4]["state"]["balances"]["actor.resource.depth"], 3,
+        "a later successful play still re-reads the sheet: {played}"
+    );
 }
 
 #[test]
@@ -1448,4 +1614,100 @@ fn assigning_a_setting_overwrites_an_existing_balance_on_every_play() {
         .as_str()
         .unwrap()
         .ends_with("/sheet"));
+}
+
+#[test]
+fn shared_visibility_and_sheet_policy_import() {
+    let body = json!({
+        "version": 1,
+        "resources": [
+            {
+                "id": "hope",
+                "label": "Hope",
+                "min": 0,
+                "max": 6,
+                "initial": 2,
+                "owner": "personal",
+                "sheet": {"field": "tide"},
+                "visibility": "owner",
+                "missing": "required",
+                "read": "seed"
+            },
+            {
+                "id": "alarm",
+                "label": "Alarm",
+                "min": 0,
+                "max": 6,
+                "initial": 0,
+                "owner": "shared",
+                "visibility": "public"
+            }
+        ],
+        "presents": {"studio_omitted": ["resources:tide"]},
+        "procedures": [{
+            "id": "sound",
+            "label": "Sound",
+            "player_action": true,
+            "steps": [{"op": "adjust", "resource": "hope", "amount": {"lit": 1}}]
+        }]
+    });
+    let imported = import_checks(&profile(body)).expect("import");
+    let resources = imported["draft"]["rules"]["resources"].as_array().unwrap();
+    let hope = resources.iter().find(|row| row["id"] == "hope").unwrap();
+    assert_eq!(hope["owner"], "actor");
+    assert_eq!(hope["visibility"], "owner");
+    assert_eq!(hope["missing"], "required");
+    assert_eq!(hope["read"], "seed");
+    let alarm = resources.iter().find(|row| row["id"] == "alarm").unwrap();
+    assert_eq!(alarm["owner"], "table");
+    assert_eq!(alarm["visibility"], "public");
+}
+
+#[test]
+fn a_shared_resource_publishes_when_other_write_is_false() {
+    let body = json!({
+        "version": 1,
+        "resources": [{
+            "id": "alarm",
+            "label": "Alarm",
+            "min": 0,
+            "max": 6,
+            "initial": 0,
+            "owner": "shared",
+            "other_write": false
+        }],
+        "procedures": [{
+            "id": "sound",
+            "label": "Sound",
+            "steps": [{"op": "adjust", "resource": "alarm", "amount": {"lit": 1}}]
+        }]
+    });
+    let imported = import_checks(&profile(body)).expect("shared resource publishes");
+    let alarm = imported["draft"]["rules"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "alarm")
+        .unwrap();
+    assert_eq!(alarm["owner"], "table");
+}
+
+#[test]
+fn other_write_without_personal_owner_is_refused() {
+    let body = json!({
+        "version": 1,
+        "resources": [
+            {"id": "hope", "label": "Hope", "min": 0, "max": 6, "initial": 2, "other_write": true}
+        ],
+        "procedures": [{
+            "id": "sound",
+            "label": "Sound",
+            "steps": [{"op": "adjust", "resource": "hope", "amount": {"lit": 1}}]
+        }]
+    });
+    let err = import_checks(&profile(body)).unwrap_err();
+    assert!(
+        err.contains("declare personal ownership before granting access"),
+        "{err}"
+    );
 }

@@ -111,6 +111,27 @@ struct Owned {
     face_caps: BTreeMap<String, u32>,
 }
 
+fn balance_key(owned: &Owned, kind: &str, id: &str) -> Option<String> {
+    let bag = if kind == "resource" {
+        &owned.resources
+    } else {
+        &owned.tracks
+    };
+    for owner in ["actor", "table"] {
+        let key = format!("{owner}.{kind}.{id}");
+        if bag.contains_key(&key) {
+            return Some(key);
+        }
+    }
+    None
+}
+
+/// Resolve a declared balance. A missing name stays an actor reference so
+/// compile can report INVALID_REFERENCE instead of failing the import.
+fn account_key(owned: &Owned, kind: &str, id: &str) -> String {
+    balance_key(owned, kind, id).unwrap_or_else(|| format!("actor.{kind}.{id}"))
+}
+
 pub(crate) fn sheet_binding(sheet: &Value, path: &str) -> Result<SheetBinding, String> {
     let map = sheet
         .as_object()
@@ -162,16 +183,38 @@ fn balance(
             "owner",
             "sheet",
             "other_write",
+            "type",
+            "visibility",
+            "missing",
+            "read",
         ]
     } else {
-        &["id", "label", "min", "max", "initial"]
+        &["id", "label", "min", "max", "initial", "type", "visibility"]
     };
     keys(row, allowed, path)?;
     let id = ident(&row["id"], &format!("{path}/id"))?;
+    if row.get("type").is_some_and(|value| value != "number") {
+        return Err(format!("{path}/type: expected a number"));
+    }
+    let shared = kind == "resource" && row.get("owner").is_some_and(|owner| owner == "shared");
     if let Some(owner) = row.get("owner") {
         if owner != "personal" && owner != "shared" {
-            return Err(format!("{path}/owner: expected the acting character"));
+            return Err(format!("{path}/owner: choose each character or the table"));
         }
+        if owner == "shared" && kind != "resource" {
+            return Err(format!("{path}/owner: a track belongs to the table"));
+        }
+    }
+    if shared && row.get("sheet").is_some() {
+        return Err(format!(
+            "{path}/sheet: a sheet binding belongs to each character"
+        ));
+    }
+    if shared && !doc.rules.owners.iter().any(|owner| owner.id == "table") {
+        doc.rules.owners.push(Owner {
+            id: "table".into(),
+            scope: Scope::Global,
+        });
     }
     let sheet = row
         .get("sheet")
@@ -180,7 +223,6 @@ fn balance(
     let min = whole(&row["min"], &format!("{path}/min"))?;
     let max = whole(&row["max"], &format!("{path}/max"))?;
     let initial = whole(&row["initial"], &format!("{path}/initial"))?;
-    let key = format!("actor.{kind}.{id}");
     let bag = if kind == "resource" {
         &mut owned.resources
     } else {
@@ -193,18 +235,59 @@ fn balance(
                 .ok_or_else(|| format!("{path}/other_write: expected true or false"))
         })
         .transpose()?;
-    if other_write.is_some() && row["owner"] != "personal" {
+    if other_write == Some(true) && row["owner"] != "personal" {
         return Err(format!(
             "{path}/owner: declare personal ownership before granting access"
         ));
     }
+    let visibility = match row.get("visibility").and_then(Value::as_str) {
+        None => None,
+        Some("public") => Some(Visibility::Public),
+        Some("owner") => Some(Visibility::Owner),
+        Some("gm") => Some(Visibility::Gm),
+        Some(_) => {
+            return Err(format!(
+                "{path}/visibility: choose everyone, this character, or the GM"
+            ))
+        }
+    };
+    let missing = match row.get("missing").and_then(Value::as_str) {
+        None => None,
+        Some("optional") => Some(MissingPolicy::Optional),
+        Some("required") => Some(MissingPolicy::Required),
+        Some(_) => {
+            return Err(format!(
+                "{path}/missing: keep the starting value or require the sheet"
+            ))
+        }
+    };
+    let read = match row.get("read").and_then(Value::as_str) {
+        None => None,
+        Some("seed") => Some(ReadWhen::Seed),
+        Some("execution") => Some(ReadWhen::Execution),
+        Some(_) => {
+            return Err(format!(
+                "{path}/read: seed once or read the sheet at execution"
+            ))
+        }
+    };
+    if (missing.is_some() || read.is_some()) && sheet.is_none() {
+        return Err(format!(
+            "{path}/sheet: choose a sheet source before setting how it is read"
+        ));
+    }
+    let owner = if shared { "table" } else { "actor" };
+    let key = format!("{owner}.{kind}.{id}");
     if bag.insert(key.clone(), other_write == Some(true)).is_some() {
         return Err(format!("{path}/id: duplicate {kind}"));
     }
     let row_balance = Balance {
-        other_write,
+        other_write: if shared { None } else { other_write },
         sheet,
-        owner: "actor".into(),
+        visibility,
+        missing,
+        read,
+        owner: owner.into(),
         id: id.into(),
         min,
         max,
@@ -234,15 +317,8 @@ fn effect_one(step: &Value, at: &str, owned: &Owned) -> Result<Option<Effect>, S
             ("track", "track")
         };
         let id = ident(&step[field], &format!("{at}/{field}"))?;
-        let key = format!("actor.{kind}.{id}");
-        let known = if kind == "resource" {
-            owned.resources.contains_key(&key)
-        } else {
-            owned.tracks.contains_key(&key)
-        };
-        if !known {
-            return Err(format!("{at}/{field}: missing {kind} {id}"));
-        }
+        let key = balance_key(owned, kind, id)
+            .ok_or_else(|| format!("{at}/{field}: missing {kind} {id}"))?;
         if let Some(target) = step.get("target") {
             keys(step, &["op", "resource", "amount", "target"], at)?;
             if op != "adjust" || target != "other" || owned.resources.get(&key) != Some(&true) {
@@ -266,7 +342,7 @@ fn effect_one(step: &Value, at: &str, owned: &Owned) -> Result<Option<Effect>, S
             keys(step, &["op", field, "set"], at)?;
             return Ok(Some(Effect::Assign {
                 account: key,
-                value: amount_of(&step["set"], &format!("{at}/set"))?,
+                value: amount_of(&step["set"], &format!("{at}/set"), owned)?,
             }));
         }
         keys(step, &["op", field, "amount"], at)?;
@@ -471,10 +547,8 @@ fn raise_face(step: &Value, at: &str, doc: &Ruleset, owned: &Owned) -> Result<Ef
     }
     let attribute = ident(&step["attribute"], &format!("{at}/attribute"))?;
     let resource = ident(&step["resource"], &format!("{at}/resource"))?;
-    let account = format!("actor.resource.{resource}");
-    if !owned.resources.contains_key(&account) {
-        return Err(format!("{at}/resource: missing resource {account}"));
-    }
+    let account = balance_key(owned, "resource", resource)
+        .ok_or_else(|| format!("{at}/resource: missing resource {resource}"))?;
     let cap = owned
         .face_caps
         .get(&key)
@@ -701,7 +775,7 @@ fn positive_cost(v: &Value, path: &str) -> Result<i64, String> {
     Ok(n)
 }
 
-fn procedure_costs(row: &Value, at: &str) -> Result<Vec<Cost>, String> {
+fn procedure_costs(row: &Value, at: &str, owned: &Owned) -> Result<Vec<Cost>, String> {
     let Some(raw) = row.get("cost").filter(|v| !v.is_null()) else {
         return Ok(Vec::new());
     };
@@ -714,15 +788,16 @@ fn procedure_costs(row: &Value, at: &str) -> Result<Vec<Cost>, String> {
         keys(cost, &["resource", "amount"], &path)?;
         let id = ident(&cost["resource"], &format!("{path}/resource"))?;
         let amount = positive_cost(&cost["amount"], &format!("{path}/amount"))?;
+        let account = account_key(owned, "resource", id);
         out.push(Cost {
-            account: format!("actor.resource.{id}"),
+            account,
             amount: Amount::Literal(amount),
         });
     }
     Ok(out)
 }
 
-fn amount_of(v: &Value, path: &str) -> Result<Amount, String> {
+fn amount_of(v: &Value, path: &str, owned: &Owned) -> Result<Amount, String> {
     if v.get("lit").is_some() {
         keys(v, &["lit", "type"], path)?;
         if v.get("type").is_some_and(|t| t != "number") {
@@ -739,8 +814,8 @@ fn amount_of(v: &Value, path: &str) -> Result<Amount, String> {
             return Err(format!("{path}/ref: expected a short name"));
         }
         let key = match kind {
-            "resource" => format!("actor.resource.{id}"),
-            "track" => format!("actor.track.{id}"),
+            "resource" => account_key(owned, "resource", id),
+            "track" => account_key(owned, "track", id),
             "value" => format!("settings.value.{id}"),
             "zone" => format!("actor.zone.{id}"),
             "card" => format!("actor.card.{id}"),
@@ -778,11 +853,11 @@ fn amount_of(v: &Value, path: &str) -> Result<Amount, String> {
     Err(format!("{path}: unsupported condition"))
 }
 
-fn parse_guard(value: &Value, at: &str) -> Result<Guard, String> {
-    parse_guard_at(value, &format!("{at}/available"))
+fn parse_guard(value: &Value, at: &str, owned: &Owned) -> Result<Guard, String> {
+    parse_guard_at(value, &format!("{at}/available"), owned)
 }
 
-fn parse_guard_at(value: &Value, path: &str) -> Result<Guard, String> {
+fn parse_guard_at(value: &Value, path: &str, owned: &Owned) -> Result<Guard, String> {
     if value.get("all").is_some() {
         keys(value, &["all"], path)?;
         let parts = value["all"]
@@ -791,7 +866,7 @@ fn parse_guard_at(value: &Value, path: &str) -> Result<Guard, String> {
             .ok_or_else(|| format!("{path}/all: expected a condition"))?;
         let mut guards = Vec::new();
         for (index, part) in parts.iter().enumerate() {
-            guards.push(parse_guard_at(part, &format!("{path}/all/{index}"))?);
+            guards.push(parse_guard_at(part, &format!("{path}/all/{index}"), owned)?);
         }
         return Ok(Guard::All { of: guards });
     }
@@ -825,8 +900,8 @@ fn parse_guard_at(value: &Value, path: &str) -> Result<Guard, String> {
             .ok_or_else(|| format!("{path}/of: expected two values"))?;
         return Ok(Guard::Compare {
             op: rel,
-            left: amount_of(&args[0], &format!("{path}/of/0"))?,
-            right: amount_of(&args[1], &format!("{path}/of/1"))?,
+            left: amount_of(&args[0], &format!("{path}/of/0"), owned)?,
+            right: amount_of(&args[1], &format!("{path}/of/1"), owned)?,
         });
     }
     Err(format!("{path}: unsupported condition"))
@@ -851,7 +926,30 @@ fn automation_of(row: &Value, at: &str) -> Result<Automation, String> {
 }
 
 fn import_book(source: &Value, presents: &Value, doc: &mut Ruleset) -> Result<(), String> {
-    keys(presents, &["studio_book"], "/procedures/presents")?;
+    keys(
+        presents,
+        &["studio_book", "studio_omitted"],
+        "/procedures/presents",
+    )?;
+    if let Some(omitted) = presents.get("studio_omitted").filter(|v| !v.is_null()) {
+        let rows = omitted.as_array().ok_or_else(|| {
+            "/procedures/presents/studio_omitted: expected a list of omitted sheet values"
+                .to_string()
+        })?;
+        for (i, row) in rows.iter().enumerate() {
+            let path = format!("/procedures/presents/studio_omitted/{i}");
+            let Some(key) = row.as_str() else {
+                return Err(format!("{path}: expected resources:name or tracks:name"));
+            };
+            let Some((kind, id)) = key.split_once(':') else {
+                return Err(format!("{path}: expected resources:name or tracks:name"));
+            };
+            if kind != "resources" && kind != "tracks" {
+                return Err(format!("{path}: expected resources:name or tracks:name"));
+            }
+            ident(&json!(id), &path)?;
+        }
+    }
     let Some(links) = presents.get("studio_book").filter(|v| !v.is_null()) else {
         return Ok(());
     };
@@ -1485,10 +1583,10 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
         Some(_) => return Err(format!("{at}/player_action: expected true or false")),
     };
     let automation_level = automation_of(row, at)?;
-    let costs = procedure_costs(row, at)?;
+    let costs = procedure_costs(row, at, owned)?;
     let available = match row.get("available") {
         None | Some(Value::Null) => None,
-        Some(value) => Some(parse_guard(value, at)?),
+        Some(value) => Some(parse_guard(value, at, owned)?),
     };
     let steps = row["steps"]
         .as_array()
@@ -2032,7 +2130,12 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
                 let path = format!("/procedures/{key}/{i}");
                 balance(row, &path, kind, &mut draft, &mut owned)?;
                 let id = row["id"].as_str().unwrap();
-                sources.insert(format!("actor.{kind}.{id}"), format!("{path}/initial"));
+                let owner = if row.get("owner").is_some_and(|value| value == "shared") {
+                    "table"
+                } else {
+                    "actor"
+                };
+                sources.insert(format!("{owner}.{kind}.{id}"), format!("{path}/initial"));
             }
         }
     }
@@ -2068,7 +2171,10 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
             let id = if row.is_string() {
                 ident(row, &path)?
             } else {
-                keys(row, &["id", "label"], &path)?;
+                keys(row, &["id", "label", "type"], &path)?;
+                if row.get("type").is_some_and(|value| value != "fact") {
+                    return Err(format!("{path}/type: expected a fact"));
+                }
                 ident(&row["id"], &format!("{path}/id"))?
             };
             if draft.rules.facts.iter().any(|fact| fact.id == id) {

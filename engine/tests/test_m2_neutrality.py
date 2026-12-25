@@ -220,6 +220,27 @@ class MechanicalNeutrality(unittest.TestCase):
             execute_action(request, restored)
             self.assertEqual(balances(restored), {"depth": 1, "sounding": 8})
 
+            edited = _seat(doc, "soundings-edit")
+            self.addCleanup(edited._overlay.cleanup)
+            edited.campaign.entities["pc"].data["fields"] = {
+                "sounding": 2, "depth": 7, "Sounding": 9,
+            }
+            self.assertEqual(balances(edited), {"depth": 2, "sounding": 8})
+            edited.campaign.entities["pc"].data["fields"]["sounding"] = 5
+            self.assertEqual(balances(edited)["depth"], 5)
+            execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "launch", "command_id": "launch-edit"},
+                edited,
+            )
+            self.assertEqual(balances(edited)["depth"], 4)
+            reloaded = Engine(edited.store.load_campaign(edited.campaign.id), store=edited.store)
+            reloaded.campaign.entities["pc"].data["fields"]["sounding"] = 6
+            execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "launch", "command_id": "launch-edit"},
+                reloaded,
+            )
+            self.assertEqual(balances(reloaded), {"depth": 4, "sounding": 8})
+
     def test_cp08_acquire_reshuffle_play_and_reload_an_original_deck(self):
         from dmcore.engine import EngineError
         from dmcore.procedures import construct

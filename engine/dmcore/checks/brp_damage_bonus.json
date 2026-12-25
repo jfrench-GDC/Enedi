@@ -1,0 +1,33 @@
+{
+  "defaults": {
+    "strength": "STR",
+    "size": "SIZ",
+    "bands": [[0, ["-2", -2]], [65, ["-1", -1]], [85, ["0", 0]], [125, ["1d4", 1]], [165, ["1d6", 2]], [205, ["2d6", 3]], [285, ["3d6", 4]], [365, ["4d6", 5]]]
+  },
+  "effects": [{"apply": "damage_bonus"}],
+  "program": {
+    "version": 1,
+    "sources": ["characteristics", "attributes"],
+    "setup": [
+      ["strength", ["require", ["rating", "$rule.strength"]]],
+      ["size", ["require", ["rating", "$rule.size"]]],
+      ["sum", ["add", "$strength", "$size"]],
+      ["row", ["band", "$rule.bands", "$sum", ["list", "0", 0]]],
+      ["formula", ["at", "$row", 0]],
+      ["build", ["at", "$row", 1]]
+    ],
+    "draws": [],
+    "resolve": [],
+    "report": {
+      "success": true,
+      "natural": 0,
+      "total": "$sum",
+      "modifier": 0,
+      "difficulty": 0,
+      "margin": "$build",
+      "dice": "$faces",
+      "level": "$formula",
+      "detail": {"formula": "$formula", "build": "$build", "sum": "$sum"}
+    }
+  }
+}
