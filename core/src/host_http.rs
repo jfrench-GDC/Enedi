@@ -121,12 +121,12 @@ impl Host {
         let mut file_state = json!({});
         if !self.config.state_path.is_empty() {
             promote_recovered_snapshot(&self.config.state_path);
-            // A leftover .tmp is a completed snapshot whose replace did not finish.
-            // Prefer it over the live file, which may still be the previous snapshot.
-            if let Some(state) = read_state_file(&format!("{}.tmp", self.config.state_path)) {
-                file_state = state;
-            } else if let Some(state) = read_state_file(&self.config.state_path) {
-                file_state = state;
+            // After promotion, load the newest readable snapshot. A leftover
+            // .tmp must not outrank a newer live file if replace or delete failed.
+            if let Some(path) = newest_readable_snapshot(&self.config.state_path) {
+                if let Some(state) = read_state_file(&path) {
+                    file_state = state;
+                }
             } else if std::path::Path::new(&self.config.state_path).exists() {
                 self.store_readable = false;
             } else if let Some(state) = read_state_file(&format!("{}.bak", self.config.state_path))
@@ -243,7 +243,7 @@ fn snapshot_is_newer(candidate: &str, current: &str) -> bool {
     }
 }
 
-fn promote_recovered_snapshot(state_path: &str) {
+fn newest_readable_snapshot(state_path: &str) -> Option<String> {
     let tmp = format!("{state_path}.tmp");
     let next = format!("{state_path}.next");
     let mut chosen = None;
@@ -262,7 +262,13 @@ fn promote_recovered_snapshot(state_path: &str) {
             chosen = Some(candidate.clone());
         }
     }
-    if let Some(source) = chosen {
+    chosen
+}
+
+fn promote_recovered_snapshot(state_path: &str) {
+    let tmp = format!("{state_path}.tmp");
+    let next = format!("{state_path}.next");
+    if let Some(source) = newest_readable_snapshot(state_path) {
         if source != state_path {
             let _ = replace_state_file(&source, state_path);
         }
@@ -2243,7 +2249,10 @@ mod tests {
         let stale = SystemTime::now()
             .checked_sub(std::time::Duration::from_secs(30))
             .unwrap();
-        std::fs::File::open(&tmp)
+        // Windows SetFileTime needs write access; File::open is read-only there.
+        std::fs::File::options()
+            .write(true)
+            .open(&tmp)
             .unwrap()
             .set_modified(stale)
             .unwrap();
