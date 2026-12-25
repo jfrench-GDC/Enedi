@@ -308,6 +308,44 @@ class TestStudioWeb(unittest.TestCase):
                 self.assertEqual(code, 403)
                 self.assertIn("DM_PLATFORM_SIGNING_SECRET", denied.get("error", ""))
 
+    def test_a_verified_session_does_not_mint_a_verified_shop_account(self) -> None:
+        shop = studio_web.PLATFORM["DM_PLATFORM_SHOP"]
+        self.get(f"/play?k={TOKEN}")
+        secret = "relay-test-secret"
+        with tempfile.TemporaryDirectory() as tmp:
+            state = os.path.join(tmp, "platform-host.json")
+            env = {
+                "DM_PLATFORM_STATE": state,
+                "DM_PLATFORM_LIVE": "0",
+                "DM_PLATFORM_SIGNING_SECRET": secret,
+                "DM_PLATFORM_ISSUER": "https://auth.test",
+            }
+            payload = base64.urlsafe_b64encode(json.dumps({
+                "sub": "unverified-seller", "iss": "https://auth.test",
+                "exp": int(time.time()) + 600,
+            }).encode()).rstrip(b"=").decode()
+            header = base64.urlsafe_b64encode(b'{"alg":"HS256","typ":"JWT"}').rstrip(b"=").decode()
+            signing = f"{header}.{payload}"
+            sig = base64.urlsafe_b64encode(
+                hmac.new(secret.encode(), signing.encode(), hashlib.sha256).digest()
+            ).rstrip(b"=").decode()
+            token = f"{signing}.{sig}"
+            with patch.dict(os.environ, env):
+                code, reply = self.post("/api/platform", {
+                    "method": "POST",
+                    "url": f"{shop}/submit/start",
+                    "headers": [["Authorization", f"Bearer {token}"]],
+                    "body": base64.b64encode(b'{"kind":"scenario"}').decode(),
+                })
+            self.assertEqual(code, 200)
+            self.assertEqual(reply["status"], 403)
+            body = json.loads(base64.b64decode(reply["body"]))
+            self.assertIn("Verify your email", body.get("error", ""))
+            saved = json.loads(Path(state).read_text()) if os.path.exists(state) else {}
+            account = (saved.get("accounts") or {}).get("unverified-seller") or {}
+            self.assertIsNot(account.get("email_verified"), True)
+            self.assertFalse(saved.get("submissions"))
+
     def test_object_route_refuses_the_compiled_signing_secret(self) -> None:
         self.get(f"/play?k={TOKEN}")
         key = "submissions/seller-1/x/package.zip"

@@ -177,6 +177,48 @@ def _verified_sub(token: str, issuer: str, secret: str, jwks_url: str) -> str:
     return str(claims.get("sub") or "")
 
 
+def _token_claims(token: str) -> dict:
+    try:
+        payload = token.split(".")[1]
+        padded = payload + "=" * (-len(payload) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+    except (IndexError, ValueError, json.JSONDecodeError):
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
+def _claim_verified(claims: dict) -> bool:
+    return claims.get("email_verified") is True or claims.get("emailVerified") is True
+
+
+def _seller_account(sub: str, token: str) -> dict:
+    account = {
+        "name": sub,
+        "email_verified": False,
+        "banned": False,
+        "admin": False,
+        "created_at": "2026-01-01T00:00:00Z",
+    }
+    database_url = (os.environ.get("DATABASE_URL") or "").strip()
+    if database_url:
+        try:
+            import enedi_core
+        except ImportError:
+            enedi_core = None
+        lookup = getattr(enedi_core, "seller_profile", None) if enedi_core else None
+        if callable(lookup):
+            try:
+                profile = json.loads(lookup(database_url, sub) or "null")
+            except Exception:
+                profile = None
+            if isinstance(profile, dict):
+                account.update(profile)
+                account["name"] = str(profile.get("name") or sub)
+                return account
+    account["email_verified"] = _claim_verified(_token_claims(token))
+    return account
+
+
 def _schedule_headers(headers: dict) -> dict:
     cleaned = {key.lower(): value for key, value in headers.items()}
     want = (os.environ.get("DM_PLATFORM_SCHEDULE_SECRET") or "").strip()
@@ -217,13 +259,7 @@ def _rust_platform(kind: str, method: str, url: str, headers: dict, data: bytes 
     sub = _verified_sub(token, issuer, secret, jwks_url)
     if sub:
         accounts = state.setdefault("accounts", {})
-        accounts.setdefault(sub, {
-            "name": sub,
-            "email_verified": True,
-            "banned": False,
-            "admin": False,
-            "created_at": "2026-01-01T00:00:00Z",
-        })
+        accounts.setdefault(sub, _seller_account(sub, token))
     path = urlsplit(url).path or "/"
     if kind == "shop" and path.startswith("/shop/"):
         path = path[5:]

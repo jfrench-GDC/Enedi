@@ -535,6 +535,16 @@ mod python {
             .map_err(PyValueError::new_err)?;
         Ok(json!({"sub": claims.sub, "exp": claims.exp, "iss": claims.iss}).to_string())
     }
+    #[pyfunction(name = "seller_profile")]
+    fn host_seller_profile(database_url: &str, uid: &str) -> PyResult<String> {
+        let mut client =
+            crate::platform::neon::connect(database_url).map_err(PyValueError::new_err)?;
+        match crate::platform::neon::seller_profile(&mut client, uid) {
+            Ok(Some(profile)) => Ok(profile.to_string()),
+            Ok(None) => Ok("null".into()),
+            Err(err) => Err(PyValueError::new_err(err)),
+        }
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
@@ -598,6 +608,7 @@ mod python {
         m.add_function(wrap_pyfunction!(host_table, m)?)?;
         m.add_function(wrap_pyfunction!(host_verify_object, m)?)?;
         m.add_function(wrap_pyfunction!(host_verify_session, m)?)?;
+        m.add_function(wrap_pyfunction!(host_seller_profile, m)?)?;
         Ok(())
     }
 }

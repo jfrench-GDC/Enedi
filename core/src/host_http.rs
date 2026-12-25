@@ -9,8 +9,9 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -456,11 +457,46 @@ pub fn listen(host: &str, port: u16) -> std::io::Result<TcpListener> {
     TcpListener::bind((host, port))
 }
 
+const MAX_CONNECTIONS: usize = 64;
+const MAX_OBJECT_BODY: usize = 100 * 1024 * 1024;
+const MAX_JSON_BODY: usize = 16 * 1024 * 1024;
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
+static OPEN_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+
+struct ConnGuard;
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        OPEN_CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn claim_connection() -> bool {
+    loop {
+        let open = OPEN_CONNECTIONS.load(Ordering::SeqCst);
+        if open >= MAX_CONNECTIONS {
+            return false;
+        }
+        if OPEN_CONNECTIONS
+            .compare_exchange(open, open + 1, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            return true;
+        }
+    }
+}
+
 pub fn serve(listener: TcpListener, host: Arc<Mutex<Host>>) -> std::io::Result<()> {
     for stream in listener.incoming() {
         let stream = stream?;
+        if !claim_connection() {
+            continue;
+        }
         let host = Arc::clone(&host);
         std::thread::spawn(move || {
+            let _guard = ConnGuard;
             let _ = handle_client(stream, host);
         });
     }
@@ -468,7 +504,34 @@ pub fn serve(listener: TcpListener, host: Arc<Mutex<Host>>) -> std::io::Result<(
 }
 
 pub fn handle_client(mut stream: TcpStream, host: Arc<Mutex<Host>>) -> std::io::Result<()> {
-    let request = read_request(&mut stream)?;
+    stream.set_read_timeout(Some(READ_TIMEOUT))?;
+    stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
+    let mut request = match read_request_head(&mut stream)? {
+        RequestHead::Ready(request) => request,
+        RequestHead::Refuse(response) => return write_response(&mut stream, &response),
+    };
+    if request.path.starts_with("/object/") && (request.method == "PUT" || request.method == "POST")
+    {
+        let secret = {
+            let host = host.lock().unwrap_or_else(|err| err.into_inner());
+            host.config.signing_secret.clone()
+        };
+        let key = request.path.trim_start_matches("/object/");
+        let url = format!("https://packages.test/{key}?{}", request.query);
+        if verify_object_url_for(secret.as_bytes(), &url, now_secs(), "PUT").is_err() {
+            return write_response(
+                &mut stream,
+                &json_response(
+                    403,
+                    json!({"error": "The download link is unsigned."}),
+                    vec![],
+                ),
+            );
+        }
+    }
+    if let Err(response) = read_request_body(&mut stream, &mut request) {
+        return write_response(&mut stream, &response);
+    }
     let upstream = {
         let host = host.lock().unwrap_or_else(|err| err.into_inner());
         host.config.table_upstream.clone()
@@ -495,11 +558,8 @@ fn proxy_table(
     upstream: &str,
     request: &HttpRequest,
 ) -> std::io::Result<()> {
-    let target = upstream
-        .trim_end_matches('/')
-        .trim_start_matches("http://")
-        .trim_start_matches("https://");
-    let mut remote = TcpStream::connect(target)?;
+    let target = parse_upstream(upstream)?;
+    let mut remote = connect_upstream(&target)?;
     let query = if request.query.is_empty() {
         String::new()
     } else {
@@ -516,7 +576,7 @@ fn proxy_table(
         .headers
         .get("host")
         .cloned()
-        .unwrap_or_else(|| target.to_string());
+        .unwrap_or_else(|| target.addr.clone());
     out.push_str(&format!("Host: {host_header}\r\n"));
     out.push_str(&format!("Content-Length: {}\r\n\r\n", request.body.len()));
     remote.write_all(out.as_bytes())?;
@@ -524,6 +584,96 @@ fn proxy_table(
     let mut buf = Vec::new();
     remote.read_to_end(&mut buf)?;
     stream.write_all(&buf)
+}
+
+struct UpstreamTarget {
+    tls: bool,
+    addr: String,
+    hostname: String,
+}
+
+enum UpstreamStream {
+    Plain(TcpStream),
+    Tls(native_tls::TlsStream<TcpStream>),
+}
+
+impl Read for UpstreamStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(stream) => stream.read(buf),
+            Self::Tls(stream) => stream.read(buf),
+        }
+    }
+}
+
+impl Write for UpstreamStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(stream) => stream.write(buf),
+            Self::Tls(stream) => stream.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Plain(stream) => stream.flush(),
+            Self::Tls(stream) => stream.flush(),
+        }
+    }
+}
+
+fn parse_upstream(upstream: &str) -> std::io::Result<UpstreamTarget> {
+    let trimmed = upstream.trim().trim_end_matches('/');
+    let (tls, rest) = if let Some(rest) = trimmed.strip_prefix("https://") {
+        (true, rest)
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        (false, rest)
+    } else {
+        (false, trimmed)
+    };
+    let hostport = rest.split('/').next().unwrap_or(rest);
+    if hostport.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "The table upstream is empty.",
+        ));
+    }
+    let hostname = hostport
+        .rsplit_once(':')
+        .map(|(host, _)| host)
+        .unwrap_or(hostport)
+        .trim_matches(|ch| ch == '[' || ch == ']')
+        .to_string();
+    let addr = if hostport.contains(':') {
+        hostport.to_string()
+    } else if tls {
+        format!("{hostport}:443")
+    } else {
+        format!("{hostport}:80")
+    };
+    Ok(UpstreamTarget {
+        tls,
+        addr,
+        hostname,
+    })
+}
+
+fn connect_upstream(target: &UpstreamTarget) -> std::io::Result<UpstreamStream> {
+    let tcp = TcpStream::connect(&target.addr)?;
+    tcp.set_read_timeout(Some(READ_TIMEOUT))?;
+    tcp.set_write_timeout(Some(WRITE_TIMEOUT))?;
+    if !target.tls {
+        return Ok(UpstreamStream::Plain(tcp));
+    }
+    let connector = native_tls::TlsConnector::new().map_err(tls_error)?;
+    let tls = connector
+        .connect(&target.hostname, tcp)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string()))?;
+    Ok(UpstreamStream::Tls(tls))
+}
+
+fn tls_error(err: native_tls::Error) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string())
 }
 
 fn dispatch_shared(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> HttpResponse {
@@ -605,7 +755,20 @@ fn now_secs() -> i64 {
         .unwrap_or(1_700_000_000)
 }
 
-fn read_request(stream: &mut TcpStream) -> std::io::Result<HttpRequest> {
+enum RequestHead {
+    Ready(HttpRequest),
+    Refuse(HttpResponse),
+}
+
+fn body_limit(path: &str, method: &str) -> usize {
+    if path.starts_with("/object/") && (method == "PUT" || method == "POST") {
+        MAX_OBJECT_BODY
+    } else {
+        MAX_JSON_BODY
+    }
+}
+
+fn read_request_head(stream: &mut TcpStream) -> std::io::Result<RequestHead> {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 1024];
     loop {
@@ -645,24 +808,48 @@ fn read_request(stream: &mut TcpStream) -> std::io::Result<HttpRequest> {
     let length = headers
         .get("content-length")
         .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0)
-        .min(100 * 1024 * 1024);
-    let mut body = buf[header_end..].to_vec();
-    while body.len() < length {
-        let n = stream.read(&mut tmp)?;
-        if n == 0 {
-            break;
-        }
-        body.extend_from_slice(&tmp[..n]);
+        .unwrap_or(0);
+    if length > body_limit(&path, &method) {
+        return Ok(RequestHead::Refuse(json_response(
+            413,
+            json!({"error": "That request is too large."}),
+            vec![],
+        )));
     }
-    body.truncate(length);
-    Ok(HttpRequest {
+    Ok(RequestHead::Ready(HttpRequest {
         method,
         path,
         query,
         headers,
-        body,
-    })
+        body: buf[header_end..].to_vec(),
+    }))
+}
+
+fn read_request_body(
+    stream: &mut TcpStream,
+    request: &mut HttpRequest,
+) -> Result<(), HttpResponse> {
+    let length = request
+        .headers
+        .get("content-length")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut tmp = [0u8; 1024];
+    while request.body.len() < length {
+        let n = stream.read(&mut tmp).map_err(|_| {
+            json_response(
+                400,
+                json!({"error": "The request body was incomplete."}),
+                vec![],
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        request.body.extend_from_slice(&tmp[..n]);
+    }
+    request.body.truncate(length);
+    Ok(())
 }
 
 fn write_response(stream: &mut TcpStream, response: &HttpResponse) -> std::io::Result<()> {
@@ -1784,6 +1971,54 @@ mod tests {
         assert!(
             !recorded.contains(&format!("Host: 127.0.0.1:{upstream}")),
             "{recorded}"
+        );
+    }
+
+    #[test]
+    fn an_https_table_upstream_does_not_forward_secrets_in_plaintext() {
+        let (upstream, seen) = start_upstream();
+        let (port, _) = start(HostConfig {
+            table_upstream: format!("https://127.0.0.1:{upstream}"),
+            ..HostConfig::default()
+        });
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let _ = stream.write_all(
+            b"GET /library HTTP/1.1\r\nHost: table.example:9000\r\nAuthorization: Bearer table-secret\r\nCookie: dm_token=join-secret\r\n\r\n",
+        );
+        let mut buf = String::new();
+        let _ = stream.read_to_string(&mut buf);
+        thread::sleep(Duration::from_millis(50));
+        let recorded = seen.lock().unwrap().join("\n");
+        assert!(
+            !recorded.contains("table-secret") && !recorded.contains("join-secret"),
+            "an HTTPS table upstream must not receive secrets in plaintext: {recorded}"
+        );
+        assert!(
+            !buf.contains("UPSTREAM"),
+            "plaintext HTTPS downgrade must not succeed: {buf}"
+        );
+    }
+
+    #[test]
+    fn an_unsigned_object_put_is_refused_before_the_body_is_read() {
+        let (port, _) = start(HostConfig::default());
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        stream
+            .write_all(
+                b"PUT /object/submissions/seller-1/x/package.zip HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 5000000\r\n\r\n",
+            )
+            .unwrap();
+        let mut buf = String::new();
+        let _ = stream.read_to_string(&mut buf);
+        assert!(
+            buf.contains("403"),
+            "an unsigned object write must be refused before the body is buffered: {buf}"
         );
     }
 
