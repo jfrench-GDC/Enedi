@@ -1,11 +1,10 @@
-"""Explode a d10 pool: count again-faces and add them as extra successes.
+"""Explode a d10 pool: faces at the again threshold draw another die.
 
 The catalog decision is recorded here before a procedures campaign plays it.
-When again is set, faces at or over that threshold are marked to explode and
-ones do not cancel. The caller supplies re-rolled faces. This seat counts the
-explode faces and double-counts them as an authored stand-in; live recursive
-explode dice stay on the catalog. Initiative and health stay catalog.
-Storyteller stays a Python builtin.
+When again is set, faces at or over that threshold explode and ones do not
+cancel. This seat rolls the extra dice on the procedure path. Catalog builtin
+campaigns still expand explode dice in Python. Initiative and health stay
+catalog. Storyteller stays a Python builtin.
 """
 
 import copy
@@ -15,7 +14,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import NATIVE_STILL, storyteller_explode_document
+from dmcore.blank_play import (
+    NATIVE_STILL, storyteller_again_document, storyteller_explode_document,
+)
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -262,6 +263,68 @@ class PythonStorytellerExplode(unittest.TestCase):
         self.assertEqual(_kept(kept, "mark"), 3)
         self.assertEqual(_kept(kept, "exploded"), 1)
 
+    def test_an_exploded_face_draws_another_die(self):
+        doc = storyteller_explode_document(
+            difficulty=DIFFICULTY, again=AGAIN, dice=3,
+        )
+        extra = next(
+            step for step in next(
+                row for row in doc["procedures"] if row["id"] == "explode"
+            )["steps"]
+            if step["op"] == "branch" and "then" in step
+            and any(row.get("as") == "extra" for row in step["then"])
+        )
+        self.assertEqual(extra["then"][0]["again"], AGAIN)
+        boom = run(
+            doc, "explode", {},
+            force={"die": EXPLODE, "extra": [8]}, actor="ada",
+        )
+        self.assertEqual(boom["captures"]["die"]["faces"], [10, 9, 7])
+        self.assertEqual(boom["captures"]["extra"]["faces"], [8])
+        self.assertEqual(boom["outputs"]["grown"], 3)
+        kept = run(
+            doc, "explode", {},
+            force={"die": ONES_KEEP, "extra": [4]}, actor="ada",
+        )
+        self.assertEqual(kept["captures"]["die"]["faces"], [1, 10, 8])
+        self.assertEqual(kept["captures"]["extra"]["faces"], [4])
+        self.assertEqual(kept["outputs"]["grown"], 2)
+        self.assertEqual(kept["outputs"]["successes"], 2)
+
+    def test_again_on_the_first_roll_appends_the_explode_face(self):
+        doc = storyteller_again_document(
+            difficulty=DIFFICULTY, again=AGAIN, dice=3,
+        )
+        self.assertEqual(procedures.diagnose(doc), [])
+        pool = next(row for row in doc["procedures"] if row["id"] == "explode")
+        self.assertEqual(pool["steps"][3], {
+            "op": "adjust", "resource": "exploded", "amount": {"ref": "exploded"},
+        })
+        host = compile_profile({
+            "id": "storyteller-again", "name": "Storyteller again",
+            "family": "blank", "sheet": "written", "runtime_status": "procedures",
+            "built_in": False, "procedures": doc,
+        })
+        self.assertTrue(host["ok"], host.get("diagnostics"))
+        stored = next(
+            row for row in host["plan"]["document"]["procedures"]
+            if row["id"] == "explode"
+        )
+        self.assertEqual(stored["steps"][0]["again"], AGAIN)
+        boom = run(
+            doc, "explode", {},
+            force={"die": EXPLODE, "die.explode": [8]}, actor="ada",
+        )
+        self.assertEqual(boom["captures"]["die"]["faces"], [10, 9, 7, 8])
+        self.assertEqual(boom["outputs"]["successes"], 3)
+        kept = run(
+            doc, "explode", {},
+            force={"die": ONES_KEEP, "die.explode": [4]}, actor="ada",
+        )
+        self.assertEqual(kept["captures"]["die"]["faces"], [1, 10, 8, 4])
+        self.assertEqual(kept["outputs"]["mark"], 2)
+        self.assertEqual(_kept(kept, "mark"), 2)
+
 
 def _current(engine, actor, resource):
     rows = panel(engine, engine.campaign.entities[actor])["resources"]
@@ -283,9 +346,9 @@ class RustStorytellerExplode(unittest.TestCase):
         self.addCleanup(overlay.stop)
         self.store = StateStore(enable_mirror=False)
 
-    def _open(self, campaign, *, difficulty=SEATED_DIFFICULTY, again=AGAIN):
+    def _open(self, campaign, *, difficulty=SEATED_DIFFICULTY, again=AGAIN, dice=3):
         doc = storyteller_explode_document(
-            difficulty=difficulty, again=again, dice=3,
+            difficulty=difficulty, again=again, dice=dice,
         )
         systems.save_profile({
             "id": "storyteller-explode", "name": "Storyteller explode",
@@ -400,6 +463,79 @@ class RustStorytellerExplode(unittest.TestCase):
         self.assertEqual(_current(restored, "ada", "hp"), 10)
         self.assertEqual(_current(restored, "bo", "hp"), 10)
         self.assertEqual(systems.resolve_runtime("storyteller"), {"kind": "builtin"})
+
+    def test_a_new_campaign_rolls_the_extra_die(self):
+        engine = self._open("storyteller-explode-again", dice=9)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                self.assertFalse(_offer(engine, "ada")["blocked"])
+                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
+                engine.roller = Roller(seed=7)
+                made = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "explode",
+                     "command_id": "explode-again"},
+                    engine,
+                )
+                self.assertTrue(made["hit"])
+                self.assertEqual(_faces(engine), [6, 3, 7, 1, 2, 9, 2, 6, 10, 1])
+                self.assertEqual(_current(engine, "ada", "exploded"), 1)
+                self.assertEqual(_current(engine, "ada", "mark"), 3)
+                self.assertEqual(_current(engine, "bo", "exploded"), 0)
+                self.assertEqual(_current(engine, "bo", "mark"), 0)
+                replayed = replay_playthrough(self.store, engine.campaign.id)
+                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+        restored = Engine(
+            self.store.load_campaign(engine.campaign.id),
+            store=self.store,
+            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
+        )
+        self.assertEqual(_current(restored, "ada", "exploded"), 1)
+        self.assertEqual(_current(restored, "ada", "mark"), 3)
+
+    def test_a_grown_pool_marks_the_successes_including_the_extra_die(self):
+        doc = storyteller_again_document(
+            difficulty=SEATED_DIFFICULTY, again=AGAIN, dice=9,
+        )
+        systems.save_profile({
+            "id": "storyteller-again", "name": "Storyteller again",
+            "family": "blank", "procedures": doc, "procedures_intent": "replace",
+        })
+        scene = {
+            "id": "storyteller-again-rust", "title": "Yard",
+            "ruleset": "storyteller-again",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": _party(),
+        }
+        built = Scenario.from_dict(scene).build_campaign(
+            "storyteller-again-rust", seed=7,
+        )
+        built.seed = 7
+        built.deterministic = True
+        built.play_source = "human"
+        built.scenario_revision = self.store.upsert_scenario_version(
+            "storyteller-again-rust", scene, source="play",
+        )
+        self.store.create_campaign(built)
+        engine = Engine(built, store=self.store, roller=FakeRoller())
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                engine.roller = Roller(seed=7)
+                made = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "explode",
+                     "command_id": "explode-grown"},
+                    engine,
+                )
+                self.assertTrue(made["hit"])
+                self.assertEqual(_faces(engine), [6, 3, 7, 1, 2, 9, 2, 6, 10, 1])
+                self.assertEqual(_current(engine, "ada", "mark"), 2)
+        restored = Engine(
+            self.store.load_campaign(engine.campaign.id),
+            store=self.store,
+            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
+        )
+        self.assertEqual(_current(restored, "ada", "mark"), 2)
 
     def test_a_played_unpinned_save_stays_on_python(self):
         engine = self._open("storyteller-explode-python")

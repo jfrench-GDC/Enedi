@@ -1902,7 +1902,11 @@ class Runner:
             grown = list(faces)
             while index < len(grown) and guard < 80:
                 if grown[index] >= threshold:
-                    grown.append(self.rng.face(sides) if not self.force.get(name + ".explode") else self.force[name + ".explode"].pop(0))
+                    extra_name = name + ".explode"
+                    if self.force.get(extra_name):
+                        grown.append(self.force[extra_name].pop(0))
+                    else:
+                        grown.append(self._faces_for(extra_name, 1, sides)[0])
                 index += 1
                 guard += 1
             faces = grown

@@ -2,8 +2,9 @@
 
 The catalog decision is recorded here before a procedures campaign plays it.
 Stress rises by max(0, 6 - kept). A six costs nothing. Resist always marks
-the pass. The other seat's stress stays put. Critical clear stays on the
-catalog. FitD stays a Python builtin.
+the pass. A catalog resistance writes that cost onto the acting sheet. The
+other seat's stress stays put. A refused resistance leaves both sheets
+unchanged. FitD stays a Python builtin.
 """
 
 import copy
@@ -130,7 +131,7 @@ class PythonFitdResist(unittest.TestCase):
         self.assertFalse(made.detail["critical"])
         self.assertTrue(made.success)
         self.assertEqual(made.level, "resist")
-        self.assertEqual(_sheet(engine, "ada"), ada)
+        self.assertEqual(engine._resolve("ada").data["stress"], ADA_STRESS + 1)
         self.assertEqual(_sheet(engine, "bo"), bo)
 
         six = engine.system_check("ada", CHECK_ACTION, difficulty="resist")
@@ -138,13 +139,16 @@ class PythonFitdResist(unittest.TestCase):
         self.assertEqual(six.natural, 6)
         self.assertEqual(six.detail["stress"], 0)
         self.assertTrue(six.success)
-        self.assertEqual(_sheet(engine, "ada"), ada)
+        self.assertEqual(engine._resolve("ada").data["stress"], ADA_STRESS + 1)
+        self.assertEqual(_sheet(engine, "bo"), bo)
 
         under = engine.system_check("ada", CHECK_ACTION, difficulty="resist")
         self.assertEqual(under.detail["dice"], [2, 4])
         self.assertEqual(under.natural, 4)
         self.assertEqual(under.detail["stress"], 2)
         self.assertTrue(under.success)
+        self.assertEqual(engine._resolve("ada").data["stress"], ADA_STRESS + 3)
+        self.assertEqual(_sheet(engine, "bo"), bo)
         self.assertEqual(len(engine.campaign.event_log), events)
 
         costly = engines.fitd.resistance_roll([4], rating=1)
@@ -173,7 +177,7 @@ class PythonFitdResist(unittest.TestCase):
         self.assertEqual(missed.modifier, ADA_PROWL)
         self.assertEqual(missed.detail["stress"], 5)
         self.assertTrue(missed.success)
-        self.assertEqual(_sheet(engine, "ada"), ada)
+        self.assertEqual(engine._resolve("ada").data["stress"], ADA_STRESS + 5)
         self.assertEqual(_sheet(engine, "bo"), bo)
 
         made = engine.system_check("bo", CHECK_ACTION, difficulty="resist")
@@ -182,10 +186,47 @@ class PythonFitdResist(unittest.TestCase):
         self.assertTrue(made.detail["critical"])
         self.assertEqual(made.detail["clear"], 1)
         self.assertTrue(made.success)
-        self.assertEqual(_sheet(engine, "ada"), ada)
+        self.assertEqual(engine._resolve("ada").data["stress"], ADA_STRESS + 5)
         self.assertEqual(engine._resolve("bo").data["actions"]["Hunt"], BO_HUNT)
         self.assertEqual(engine._resolve("ada").data["actions"][CHECK_ACTION], ADA_PROWL)
         self.assertEqual(engine._resolve("ada").data["actions"]["Hunt"], ADA_HUNT)
+        self.assertEqual(engine._resolve("bo").data["stress"], BO_STRESS - 1)
+
+    def test_a_refused_resistance_leaves_the_sheet_unchanged(self):
+        engine = _engine([6, 6, 6])
+        ada = _sheet(engine, "ada")
+        bo = _sheet(engine, "bo")
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            engine.system_check("absent", CHECK_ACTION, difficulty="resist")
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(_sheet(engine, "ada"), ada)
+        self.assertEqual(_sheet(engine, "bo"), bo)
+        self.assertEqual(engine.roller.history, [])
+
+        engine._resolve("ada").data["trauma"] = 4
+        engine._resolve("ada").data["stress"] = 9
+        locked = _sheet(engine, "ada")
+        signature = engine.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            engine.system_check("ada", CHECK_ACTION, difficulty="resist")
+        self.assertEqual(engine.campaign.state_signature(), signature)
+        self.assertEqual(_sheet(engine, "ada"), locked)
+        self.assertEqual(_sheet(engine, "bo"), bo)
+        self.assertEqual(engine.roller.history, [])
+
+    def test_an_unpinned_save_leaves_catalog_resistance_on_python(self):
+        scene = Scenario.from_dict({
+            "id": "t", "ruleset": "fitd", "starting_location": "room",
+            "locations": [{"id": "room", "name": "Room"}],
+            "objectives": [{"name": "Cut"}],
+            "party": _party(),
+        })
+        engine = Engine(scene.build_campaign("old", pinned_runtime={"kind": "legacy"}))
+        engine.roller = FakeRoller([5, 3])
+        self.assertIsNone(engine._check_spec)
+        made = engine.system_check("ada", "Prowess", difficulty="resist")
+        self.assertEqual(made.detail["stress"], 1)
         self.assertEqual(engine._resolve("ada").data["stress"], ADA_STRESS)
         self.assertEqual(engine._resolve("bo").data["stress"], BO_STRESS)
 
