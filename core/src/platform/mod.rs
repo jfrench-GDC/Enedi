@@ -1478,6 +1478,57 @@ mod tests {
         assert!(!synced["logs"].to_string().contains(SECRET));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_failed_live_instagram_sync_does_not_store_the_token() {
+        let token = "ig-live-secret-token-do-not-leak";
+        let mut providers = providers();
+        providers["live"] = json!(true);
+        providers["secrets"] = json!({"INSTAGRAM_TOKEN": token});
+        providers["social_accounts"] = json!({
+            "instagram": {
+                "platform": "instagram",
+                "handle": "enedi",
+                "source_id": "1",
+                "enabled": true
+            }
+        });
+        // Same query shape live_fetch builds. Port 1 forces a transport error
+        // instead of an HTTP status, which already reports only the host.
+        providers["endpoints"] = json!({
+            "instagram_refresh": format!(
+                "http://127.0.0.1:1/refresh_access_token?grant_type=ig_refresh_token&access_token={token}"
+            ),
+            "instagram": format!(
+                "http://127.0.0.1:1/1/media?fields=id&limit=20&access_token={token}"
+            )
+        });
+        let synced = call(json!({
+            "op": "sync", "method": "POST", "now": NOW, "providers": providers,
+            "headers": headers("admin-1"),
+            "body": {"platform": "instagram"}
+        }));
+        assert_eq!(
+            synced["result"]["report"]["instagram"]["ok"], false,
+            "{synced}"
+        );
+        let error = synced["result"]["report"]["instagram"]["error"]
+            .as_str()
+            .unwrap();
+        let last_error = synced["state"]["social_accounts"]["instagram"]["last_error"]
+            .as_str()
+            .unwrap();
+        assert!(!error.contains(token), "{error}");
+        assert!(!last_error.contains(token), "{last_error}");
+        assert!(!error.contains("access_token="), "{error}");
+        assert!(!last_error.contains("access_token="), "{last_error}");
+        assert!(
+            !synced["logs"].to_string().contains(token),
+            "{}",
+            synced["logs"]
+        );
+    }
+
     #[test]
     fn parse_ai_reply_does_not_panic_when_braces_are_reversed() {
         assert!(parse_ai_reply(&json!("} {")).is_err());

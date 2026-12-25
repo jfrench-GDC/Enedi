@@ -23,6 +23,21 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
+fn host_of(url: &str) -> &str {
+    url.split('/').nth(2).unwrap_or(url)
+}
+
+/// Transport errors from ureq include the request URL. Instagram puts the
+/// long-lived token in that query string, and the message is stored in
+/// `social_accounts.last_error`, which anonymous Data API roles can read.
+fn transport_failed(url: &str, err: ureq::Error) -> String {
+    let host = host_of(url);
+    match err {
+        ureq::Error::Transport(transport) => format!("{host}: {}", transport.kind()),
+        other => format!("{host}: {}", other.to_string().replace(url, host)),
+    }
+}
+
 pub fn get_json(url: &str, headers: &[(&str, &str)]) -> Result<Value, String> {
     let mut request = agent().get(url);
     for (name, value) in headers {
@@ -38,14 +53,14 @@ pub fn get_json(url: &str, headers: &[(&str, &str)]) -> Result<Value, String> {
             }
         }
         Err(ureq::Error::Status(code, response)) => {
-            let host = url.split('/').nth(2).unwrap_or(url);
+            let host = host_of(url);
             let text = response.into_string().unwrap_or_default();
             Err(format!(
                 "{host} {code}: {}",
                 text.chars().take(200).collect::<String>()
             ))
         }
-        Err(err) => Err(err.to_string()),
+        Err(err) => Err(transport_failed(url, err)),
     }
 }
 
@@ -53,10 +68,10 @@ pub fn get_text(url: &str) -> Result<String, String> {
     match agent().get(url).call() {
         Ok(response) => response.into_string().map_err(|err| err.to_string()),
         Err(ureq::Error::Status(code, _)) => {
-            let host = url.split('/').nth(2).unwrap_or(url);
+            let host = host_of(url);
             Err(format!("{host} {code}"))
         }
-        Err(err) => Err(err.to_string()),
+        Err(err) => Err(transport_failed(url, err)),
     }
 }
 
@@ -77,7 +92,7 @@ pub fn post_form(url: &str, body: &str) -> Result<Value, String> {
                 text.chars().take(200).collect::<String>()
             ))
         }
-        Err(err) => Err(err.to_string()),
+        Err(err) => Err(transport_failed(url, err)),
     }
 }
 
@@ -98,7 +113,7 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
                 text.chars().take(200).collect::<String>()
             ))
         }
-        Err(err) => Err(err.to_string()),
+        Err(err) => Err(transport_failed(url, err)),
     }
 }
 
@@ -397,4 +412,19 @@ fn urlencoding(value: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transport_errors_omit_query_tokens() {
+        let token = "ig-live-secret-token-do-not-leak";
+        let url = format!("http://127.0.0.1:1/me/media?fields=id&access_token={token}");
+        let err = get_json(&url, &[]).unwrap_err();
+        assert!(!err.contains(token), "{err}");
+        assert!(!err.contains("access_token="), "{err}");
+        assert!(!err.contains(&url), "{err}");
+    }
 }
