@@ -1,0 +1,24 @@
+{
+  "defaults": {"modes": ["dodge", "fight_back"]},
+  "program": {
+    "version": 1,
+    "setup": [
+      ["mode", ["lower", ["trim", "$input.mode"]]],
+      ["ok", ["contains", "$rule.modes", "$mode"]],
+      ["checked", ["if", "$ok", "$mode", ["deny", "Choose dodge or fight back"]]]
+    ],
+    "draws": [],
+    "resolve": [],
+    "report": {
+      "success": true,
+      "natural": 0,
+      "total": 0,
+      "modifier": 0,
+      "difficulty": 0,
+      "margin": 0,
+      "dice": "$faces",
+      "level": "$checked",
+      "detail": {"mode": "$checked"}
+    }
+  }
+}

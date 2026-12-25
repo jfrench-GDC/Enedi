@@ -1,0 +1,27 @@
+{
+  "defaults": {"temporary_loss": 5, "indefinite_factor": 5},
+  "effects": [{"when": "temporary", "apply": "condition", "name": "temporary_insanity"}, {"when": "indefinite", "apply": "condition", "name": "indefinite_insanity"}],
+  "program": {
+    "version": 1,
+    "setup": [
+      ["loss", ["int", "$input.loss"]],
+      ["day", ["int", ["or_else", "$input.day_loss", "$loss"]]],
+      ["sanity", ["int", ["or_else", ["field", "sanity"], 0]]],
+      ["temporary", ["gte", "$loss", "$rule.temporary_loss"]],
+      ["indefinite", ["if", ["gte", 0, "$sanity"], ["gt", "$day", 0], ["gte", ["mul", "$day", "$rule.indefinite_factor"], "$sanity"]]]
+    ],
+    "draws": [],
+    "resolve": [],
+    "report": {
+      "success": ["or", "$temporary", "$indefinite"],
+      "natural": 0,
+      "total": "$loss",
+      "modifier": 0,
+      "difficulty": "$sanity",
+      "margin": "$day",
+      "dice": "$faces",
+      "level": ["if", "$indefinite", "indefinite", ["if", "$temporary", "temporary", "steady"]],
+      "detail": {"temporary": "$temporary", "indefinite": "$indefinite", "loss": "$loss", "day_loss": "$day", "sanity": "$sanity"}
+    }
+  }
+}

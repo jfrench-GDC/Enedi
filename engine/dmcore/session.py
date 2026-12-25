@@ -1105,29 +1105,81 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         return {"ok": True, "kind": "roll", "formula": r.formula, "total": r.total,
                 "dice": r.dice}
     if t == "check":
-        o = engine.system_check(
-            spec["actor"], spec["ability"],
-            difficulty=spec.get("difficulty"),
-            dc=spec.get("dc"),
-            bonus=int(spec.get("bonus") or 0),
-            penalty=int(spec.get("penalty") or 0),
-            spend=int(spec.get("spend") or 0),
-            invokes=int(spec.get("invokes") or 0),
-            pool=spec.get("pool"),
-            position=str(spec.get("position") or "risky"),
-            effect=str(spec.get("effect") or "standard"),
-            focus=bool(spec.get("focus")),
-            footing_changed=bool(spec.get("footing_changed")),
-            target_rank=spec.get("target_rank"),
-            purpose=spec.get("purpose"),
+        engine.prepare_seated_check(
+            spec["actor"], spec["ability"], aspect=spec.get("aspect"),
         )
+        paid = engine.pay_seated_check_costs(spec["actor"], spec)
+        try:
+            o = engine.system_check(
+                spec["actor"], spec["ability"],
+                difficulty=spec.get("difficulty"),
+                dc=spec.get("dc"),
+                bonus=int(spec.get("bonus") or 0),
+                penalty=int(spec.get("penalty") or 0),
+                spend=int(spec.get("spend") or 0),
+                invokes=int(spec.get("invokes") or 0),
+                pool=spec.get("pool"),
+                position=str(spec.get("position") or "risky"),
+                effect=str(spec.get("effect") or "standard"),
+                focus=bool(spec.get("focus")),
+                footing_changed=bool(spec.get("footing_changed")),
+                target_rank=spec.get("target_rank"),
+                purpose=spec.get("purpose"),
+                aspect=spec.get("aspect"),
+            )
+        except Exception:
+            engine._refund_check_costs(paid)
+            raise
         out = o.to_dict()
         out["ability"] = spec["ability"]  # the skill/characteristic rolled, for the readout
+        recorded = engine._results[-1]["result"] if engine._results else {}
+        if isinstance(recorded, dict):
+            for key in ("opposed", "winner", "degree", "opposition",
+                        "opposition_roll", "opposition_value"):
+                if key in recorded:
+                    out[key] = recorded[key]
         return {"ok": True, "kind": "check", "result": out}
+    if t == "opposed":
+        engine.prepare_seated_check(
+            spec["actor"], spec["ability"], versus=spec.get("target"),
+        )
+        paid = engine.pay_seated_check_costs(spec["actor"], spec)
+        try:
+            o = engine.opposed_check(
+                spec["actor"], spec.get("target"), spec["ability"],
+                bonus=int(spec.get("bonus") or 0),
+                penalty=int(spec.get("penalty") or 0),
+                purpose=spec.get("purpose"),
+            )
+        except Exception:
+            engine._refund_check_costs(paid)
+            raise
+        out = o.to_dict()
+        out["ability"] = spec["ability"]
+        recorded = engine._results[-1]["result"] if engine._results else {}
+        if isinstance(recorded, dict):
+            for key in ("opposed", "winner", "degree", "opposition",
+                        "opposition_roll", "opposition_value", "success", "level"):
+                if key in recorded:
+                    out[key] = recorded[key]
+        return {"ok": True, "kind": "opposed", "result": out}
     if t == "attack":
         o = engine.attack(spec["actor"], spec["target"],
                           damage_formula=spec.get("damage"), purpose=spec.get("purpose"))
         return {"ok": True, "kind": "attack", "result": o.to_dict()}
+    if t == "defence":
+        result = engine.defence(
+            spec["actor"], spec.get("target"), spec["ability"],
+            mode=str(spec.get("mode") or "dodge"),
+            bonus=int(spec.get("bonus") or 0),
+            penalty=int(spec.get("penalty") or 0),
+            purpose=spec.get("purpose"),
+        )
+        return {"ok": True, "kind": "defence", "result": result}
+    if t in ("damage_bonus", "insanity", "skill_tick", "chase",
+             "stress", "absorb", "consequence", "concede", "taken_out", "aspects"):
+        result = engine.seated_protocol(t, spec.get("actor", "pc"), spec)
+        return {"ok": True, "kind": t, "result": result}
     if t == "damage":
         new = engine.apply_damage(spec["target"], int(spec["amount"]), source=spec.get("source"))
         return {"ok": True, "kind": "damage", "new_hp": new}

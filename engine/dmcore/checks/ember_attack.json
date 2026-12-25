@@ -1,0 +1,32 @@
+{
+  "defaults": {"crit_natural": 20, "fumble_natural": 1, "crit_multiplier": 2},
+  "effects": [{"when": "hit", "apply": "damage"}],
+  "program": {
+    "version": 1,
+    "sources": ["modifiers"],
+    "setup": [
+      ["to_hit", ["int", ["or_else", ["field", "to_hit"], ["or_else", ["get", ["field", "modifiers"], "attack"], 0]]]],
+      ["ac", ["int", ["or_else", ["other_field", "ac"], 0]]]
+    ],
+    "draws": [{"count": 1, "sides": 20}],
+    "resolve": [
+      ["face", ["at", "$faces", 0]],
+      ["total", ["add", "$face", "$to_hit"]],
+      ["critical", ["eq", "$face", "$rule.crit_natural"]],
+      ["fumble", ["eq", "$face", "$rule.fumble_natural"]],
+      ["hit", ["if", "$critical", true, ["if", "$fumble", false, ["gte", "$total", "$ac"]]]],
+      ["margin", ["sub", "$total", "$ac"]]
+    ],
+    "report": {
+      "success": "$hit",
+      "natural": "$face",
+      "total": "$total",
+      "modifier": "$to_hit",
+      "difficulty": "$ac",
+      "margin": "$margin",
+      "dice": "$faces",
+      "level": ["if", "$critical", "critical", ["if", "$hit", "hit", "miss"]],
+      "detail": {"hit": "$hit", "critical": "$critical", "fumble": "$fumble", "to_hit": "$to_hit", "ac": "$ac", "crit_multiplier": "$rule.crit_multiplier"}
+    }
+  }
+}

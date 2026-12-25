@@ -1,0 +1,29 @@
+{
+  "effects": [{"when": "moved", "apply": "chase"}],
+  "program": {
+    "version": 1,
+    "setup": [
+      ["target", ["trim", "$input.target"]],
+      ["here", ["trim", "$input.here"]],
+      ["exits", ["or_else", "$input.exits", ["list"]]],
+      ["mov", ["require", ["field", "mov"]]],
+      ["left", ["int", ["or_else", "$input.chase_left", ["or_else", ["field", "chase_left"], "$mov"]]]],
+      ["open", ["contains", "$exits", "$target"]],
+      ["ready", ["if", ["eq", "$target", ""], ["deny", "a chase needs a destination"], ["if", ["eq", "$target", "$here"], ["deny", "already at that place"], ["if", ["not", "$open"], ["deny", "that place is not the next step"], ["if", ["gt", 1, "$left"], ["deny", "no movement left"], true]]]]],
+      ["remain", ["sub", "$left", 1]]
+    ],
+    "draws": [],
+    "resolve": [],
+    "report": {
+      "success": "$ready",
+      "natural": 0,
+      "total": "$remain",
+      "modifier": 0,
+      "difficulty": "$mov",
+      "margin": "$remain",
+      "dice": "$faces",
+      "level": "moved",
+      "detail": {"moved": true, "target": "$target", "here": "$here", "chase_left": "$remain", "mov": "$mov"}
+    }
+  }
+}
