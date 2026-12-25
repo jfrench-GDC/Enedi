@@ -10,7 +10,7 @@
 //! or failed call returns an error and no actions.
 
 use serde_json::{json, Map, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// Action types the Keeper may emit. A missing or unknown type is not an action.
@@ -69,8 +69,10 @@ pub const KNOWN_ACTION_TYPES: &[&str] = &[
 ];
 
 static CANCELLED: AtomicBool = AtomicBool::new(false);
+static CANCEL_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn request_cancel() {
+    CANCEL_SEQ.fetch_add(1, Ordering::SeqCst);
     CANCELLED.store(true, Ordering::SeqCst);
 }
 
@@ -80,6 +82,14 @@ pub fn clear_cancel() {
 
 pub fn is_cancelled() -> bool {
     CANCELLED.load(Ordering::SeqCst)
+}
+
+fn cancel_seq() -> u64 {
+    CANCEL_SEQ.load(Ordering::SeqCst)
+}
+
+fn cancelled_since(seq: u64) -> bool {
+    is_cancelled() || cancel_seq() != seq
 }
 
 pub fn known_action(kind: &str) -> bool {
@@ -510,6 +520,7 @@ pub fn scripted_chat(queue: &mut Vec<Value>, fallback: &str, raw: &str) -> Value
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn http_chat(request: &Value) -> Value {
+    let seq = cancel_seq();
     if is_cancelled() {
         return response("", &[], "", Some("cancelled"));
     }
@@ -524,12 +535,12 @@ pub fn http_chat(request: &Value) -> Value {
         .min(5) as u32;
     let mut last_error = String::from("provider failed");
     for attempt in 0..=retries {
-        if is_cancelled() {
+        if cancelled_since(seq) {
             return response("", &[], "", Some("cancelled"));
         }
         match http_once(kind, request) {
             Ok(content) => {
-                if is_cancelled() {
+                if cancelled_since(seq) {
                     return response("", &[], "", Some("cancelled"));
                 }
                 let (narration, actions) = parse_actions(&content);
@@ -542,6 +553,9 @@ pub fn http_chat(request: &Value) -> Value {
                 });
             }
             Err(error) => {
+                if cancelled_since(seq) {
+                    return response("", &[], "", Some("cancelled"));
+                }
                 last_error = error;
             }
         }
@@ -890,6 +904,19 @@ fn brace_end(text: &str, start: usize) -> Option<usize> {
     None
 }
 
+fn fence_close(text: &str, after: usize) -> Option<usize> {
+    let brace = text[after..].find('{').map(|n| after + n);
+    let early_close = text[after..].find("```").map(|n| after + n);
+    if let Some(close) = early_close {
+        if brace.is_none_or(|brace| close < brace) {
+            return Some(close);
+        }
+    }
+    let brace = brace?;
+    let end = brace_end(text, brace)?;
+    text[end..].find("```").map(|n| end + n)
+}
+
 fn extract_actions(text: &str) -> (Vec<Value>, Option<usize>) {
     let mut actions = Vec::new();
     let mut spans: Vec<(usize, usize)> = Vec::new();
@@ -898,7 +925,7 @@ fn extract_actions(text: &str) -> (Vec<Value>, Option<usize>) {
     while let Some(rel) = find_fence(text, i) {
         let fence_at = rel;
         let after = fence_at + fence_len(text, fence_at);
-        if let Some(close) = text[after..].find("```").map(|n| after + n) {
+        if let Some(close) = fence_close(text, after) {
             if let Some(brace) = text[after..close].find('{').map(|n| after + n) {
                 if let Some(end) = brace_end(text, brace) {
                     if end <= close && take_actions(&text[brace..end], &mut actions) {
@@ -984,7 +1011,7 @@ fn remove_action_blobs(text: &str) -> String {
     let mut i = 0;
     while let Some(fence_at) = find_fence(text, i) {
         let after = fence_at + fence_len(text, fence_at);
-        if let Some(close) = text[after..].find("```").map(|n| after + n) {
+        if let Some(close) = fence_close(text, after) {
             spans.push((fence_at, close + 3));
             i = close + 3;
             continue;
@@ -1156,6 +1183,20 @@ mod tests {
         assert!(prose.contains("door stays shut"));
         assert!(!prose.contains("does not part"));
         assert!(!prose.contains("```"));
+        let (quoted, quoted_actions) = parse_actions(
+            "The lamp holds.\n```json\n{\"actions\": [{\"type\": \"look\", \"actor\": \"pc\", \"note\": \"see ``` here\"}]}\n```\nThe fog does not part.",
+        );
+        assert_eq!(quoted_actions[0]["type"], "look");
+        assert!(quoted.contains("lamp holds"));
+        assert!(!quoted.contains("does not part"));
+        assert!(!quoted.contains("```"));
+        let (later_key, later_actions) = parse_actions(
+            "The lamp holds.\n```json\n{\"note\": \"see ``` here\", \"actions\": [{\"type\": \"look\", \"actor\": \"pc\"}]}\n```\nThe fog does not part.",
+        );
+        assert_eq!(later_actions[0]["type"], "look");
+        assert!(later_key.contains("lamp holds"));
+        assert!(!later_key.contains("does not part"));
+        assert!(!later_key.contains("```"));
     }
 
     #[test]
@@ -1187,8 +1228,14 @@ mod tests {
         assert!(!player_wants_to_move("ago backward"));
     }
 
+    fn cancel_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     #[test]
     fn cancelled_scripted_chat_returns_no_actions() {
+        let _guard = cancel_test_lock();
         clear_cancel();
         request_cancel();
         let mut queue = vec![json!("You take the ring.")];
@@ -1242,6 +1289,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn http_retries_then_reports_provider_failure() {
+        let _guard = cancel_test_lock();
         clear_cancel();
         let reply = http_chat(&json!({
             "kind": "ollama",
@@ -1264,9 +1312,11 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
         use std::thread;
-        use std::time::Duration;
+        use std::time::{Duration, Instant};
 
+        let _guard = cancel_test_lock();
         clear_cancel();
+        let seq = cancel_seq();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let started = Arc::new(AtomicBool::new(false));
@@ -1276,7 +1326,10 @@ mod tests {
             let mut buf = [0u8; 4096];
             let _ = stream.read(&mut buf);
             started_server.store(true, Ordering::SeqCst);
-            thread::sleep(Duration::from_millis(250));
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while cancel_seq() == seq && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
             let body = r#"{"message":{"content":"You take the ring."}}"#;
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -1291,6 +1344,64 @@ mod tests {
                 thread::sleep(Duration::from_millis(5));
             }
             request_cancel();
+        });
+        let reply = http_chat(&json!({
+            "kind": "ollama",
+            "base_url": format!("http://{addr}"),
+            "model": "none",
+            "messages": [{"role": "user", "content": "hello"}],
+            "retries": 0,
+            "timeout": 2.0,
+        }));
+        canceller.join().unwrap();
+        server.join().unwrap();
+        clear_cancel();
+        assert_eq!(reply["error"], "cancelled", "{reply}");
+        assert_eq!(reply["actions"].as_array().unwrap().len(), 0);
+        assert_eq!(reply["narration"], "");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn http_chat_keeps_an_in_flight_cancel_after_the_flag_is_cleared() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        let _guard = cancel_test_lock();
+        clear_cancel();
+        let seq = cancel_seq();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let started = Arc::new(AtomicBool::new(false));
+        let started_server = started.clone();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            started_server.store(true, Ordering::SeqCst);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while (cancel_seq() == seq || is_cancelled()) && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+            let body = r#"{"message":{"content":"You take the ring."}}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        let started_cancel = started.clone();
+        let canceller = thread::spawn(move || {
+            while !started_cancel.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            request_cancel();
+            clear_cancel();
         });
         let reply = http_chat(&json!({
             "kind": "ollama",

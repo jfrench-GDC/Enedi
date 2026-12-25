@@ -272,6 +272,20 @@ def _brace_end(text: str, start: int) -> int:
     return -1
 
 
+def _fence_close(text: str, after: int) -> int:
+    """Index of the fence closer after ``after``, ignoring ``` inside a JSON string."""
+    brace = text.find("{", after)
+    early = text.find("```", after)
+    if early >= 0 and (brace < 0 or early < brace):
+        return early
+    if brace < 0:
+        return -1
+    end = _brace_end(text, brace)
+    if end < 0:
+        return -1
+    return text.find("```", end)
+
+
 def _extract_actions(text: str) -> tuple[list, int | None]:
     """Return (actions, index of the first action block)."""
     actions: list = []
@@ -299,7 +313,7 @@ def _extract_actions(text: str) -> tuple[list, int | None]:
         m = _FENCE_RE.search(text, i)
         if not m:
             break
-        close = text.find("```", m.end())
+        close = _fence_close(text, m.end())
         if close < 0:
             i = m.end()
             continue
@@ -363,7 +377,7 @@ def _remove_action_blobs(text: str) -> str:
         m = _FENCE_RE.search(text, i)
         if not m:
             break
-        close = text.find("```", m.end())
+        close = _fence_close(text, m.end())
         if close < 0:
             i = m.end()
             continue

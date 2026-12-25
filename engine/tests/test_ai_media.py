@@ -138,6 +138,20 @@ class TestProviderBoundary(unittest.TestCase):
         self.assertIn("door stays shut", narration)
         self.assertNotIn("does not part", narration)
 
+    def test_a_fence_keeps_backticks_inside_a_json_string(self):
+        raw = (
+            "The lamp holds.\n"
+            "```json\n"
+            '{"note": "see ``` here", "actions": [{"type": "look", "actor": "pc"}]}\n'
+            "```\n"
+            "The fog does not part."
+        )
+        narration, actions = Provider.parse_actions(raw)
+        self.assertEqual([a.get("type") for a in actions], ["look"])
+        self.assertIn("lamp holds", narration)
+        self.assertNotIn("does not part", narration)
+        self.assertNotIn("```", narration)
+
     def test_intent_phrases_need_word_boundaries(self):
         self.assertTrue(player_wants_to_glance("see what"))
         self.assertFalse(player_wants_to_glance("see whatever"))
