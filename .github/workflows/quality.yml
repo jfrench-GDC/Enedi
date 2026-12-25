@@ -17,14 +17,11 @@ jobs:
           ENEDI_CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: tools/enedi-check/ci-base.sh
       - uses: ./.github/actions/setup-acceptance
+      - name: Browser Wasm
+        run: bash web/build.sh
       - name: Acceptance record
         run: python -m tools.quality.commands verify-acceptance
 
-      - name: Browser Wasm
-        run: |
-          rustup target add wasm32-unknown-unknown
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
-          bash web/build.sh
       - name: Browser journeys
         run: python -m tools.quality.commands verify-browser
       - uses: actions/upload-artifact@v4

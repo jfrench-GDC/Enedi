@@ -17,6 +17,7 @@ use enedi_core::protocol::{mismatch_message, ProtocolHello, CLIENT_PROTOCOL};
 thread_local! {
     static PLAYER: std::cell::RefCell<PlayerDesk> = std::cell::RefCell::new(PlayerDesk::default());
     static GM: std::cell::RefCell<GmDesk> = std::cell::RefCell::new(GmDesk::default());
+    static THEATER: std::cell::RefCell<TheaterRun> = std::cell::RefCell::new(TheaterRun::default());
 }
 
 #[derive(Default)]
@@ -27,6 +28,7 @@ struct PlayerDesk {
     story_mode: String,
     typed: Vec<String>,
     primed: bool,
+    sync: crate::desk_load::DeskSync,
 }
 
 #[derive(Default)]
@@ -37,6 +39,60 @@ struct GmDesk {
     blocked: Option<String>,
     last_fp: String,
     join_url: String,
+    sync: crate::desk_load::DeskSync,
+}
+
+#[derive(Default)]
+struct TheaterRun {
+    gen: u64,
+    key: String,
+    timer: i32,
+    tick: Option<Closure<dyn FnMut()>>,
+}
+
+fn player_begin_mutation() {
+    PLAYER.with(|desk| {
+        let mut desk = desk.borrow_mut();
+        desk.busy = true;
+        desk.sync.begin_mutation();
+    });
+}
+
+fn player_end_mutation() {
+    PLAYER.with(|desk| {
+        let mut desk = desk.borrow_mut();
+        desk.busy = false;
+        desk.sync.end_mutation();
+    });
+}
+
+fn gm_begin_mutation() {
+    GM.with(|desk| {
+        let mut desk = desk.borrow_mut();
+        desk.busy = true;
+        desk.sync.begin_mutation();
+    });
+}
+
+fn gm_end_mutation() {
+    GM.with(|desk| {
+        let mut desk = desk.borrow_mut();
+        desk.busy = false;
+        desk.sync.end_mutation();
+    });
+}
+
+fn cancel_theater() {
+    THEATER.with(|run| {
+        let mut run = run.borrow_mut();
+        if run.timer != 0 {
+            bind::clear_timeout(run.timer);
+            run.timer = 0;
+        }
+        run.tick = None;
+        run.gen += 1;
+        run.key.clear();
+    });
 }
 
 pub fn start_join() {
@@ -135,8 +191,10 @@ pub fn player_state() -> Option<serde_json::Value> {
 }
 
 pub fn apply_player_state(state: serde_json::Value) {
+    player_begin_mutation();
     PLAYER.with(|desk| desk.borrow_mut().state = Some(state));
     render_player();
+    player_end_mutation();
 }
 
 pub fn player_error_public(message: &str) {
@@ -386,12 +444,18 @@ async fn load_gm() {
         gm_error(&message);
         return;
     }
+    let (poll_id, started) = GM.with(|desk| desk.borrow_mut().sync.start_poll());
     match api("/api/state", None).await {
         Ok(state) => {
             let seats = api("/api/seats", None).await.ok();
+            let may_apply = GM.with(|desk| desk.borrow().sync.may_apply_poll(poll_id, started));
+            if !may_apply {
+                return;
+            }
             let fp = crate::gm::refresh_fingerprint(&state, seats.as_ref());
             let changed = GM.with(|desk| {
                 let mut desk = desk.borrow_mut();
+                desk.sync.apply_poll(poll_id);
                 let changed = desk.last_fp != fp;
                 desk.state = Some(state);
                 desk.seats = seats;
@@ -404,7 +468,17 @@ async fn load_gm() {
                 render_gm();
             }
         }
-        Err(_) => gm_error("Cannot reach the PC. Is the server still running?"),
+        Err(err) => {
+            let may_apply = GM.with(|desk| desk.borrow().sync.may_apply_poll(poll_id, started));
+            if !may_apply {
+                return;
+            }
+            gm_error(&crate::desk_load::load_failure_message(
+                err.status,
+                &err.message,
+                crate::desk_load::GM_OFFLINE,
+            ));
+        }
     }
 }
 
@@ -589,14 +663,24 @@ fn render_gm_seats(state: &serde_json::Value) {
         let handler = Closure::wrap(Box::new(move |_event: Event| {
             let seat = seat.clone();
             spawn_local(async move {
+                if GM.with(|desk| desk.borrow().busy) {
+                    return;
+                }
+                gm_begin_mutation();
                 match api(
                     "/api/seats/release",
                     Some(serde_json::json!({ "seat": seat })),
                 )
                 .await
                 {
-                    Ok(_) => load_gm().await,
-                    Err(err) => gm_error(&err.message),
+                    Ok(_) => {
+                        gm_end_mutation();
+                        load_gm().await;
+                    }
+                    Err(err) => {
+                        gm_end_mutation();
+                        gm_error(&err.message);
+                    }
                 }
             });
         }) as Box<dyn FnMut(Event)>);
@@ -662,7 +746,7 @@ async fn send_gm_turn() {
         return;
     }
     bind::set_input("input", "");
-    GM.with(|desk| desk.borrow_mut().busy = true);
+    gm_begin_mutation();
     if let Some(commit) = by_id("commit").and_then(|el| el.dyn_into::<HtmlElement>().ok()) {
         let _ = commit.set_attribute("disabled", "");
     }
@@ -680,7 +764,7 @@ async fn send_gm_turn() {
             gm_error(&err.message);
         }
     }
-    GM.with(|desk| desk.borrow_mut().busy = false);
+    gm_end_mutation();
     if let Some(commit) = by_id("commit") {
         let _ = commit.remove_attribute("disabled");
     }
@@ -696,6 +780,7 @@ async fn reset_gm() {
     if !confirmed {
         return;
     }
+    gm_begin_mutation();
     match api("/api/reset", Some(serde_json::json!({}))).await {
         Ok(state) => {
             GM.with(|desk| desk.borrow_mut().state = Some(state));
@@ -703,6 +788,7 @@ async fn reset_gm() {
         }
         Err(err) => gm_error(&err.message),
     }
+    gm_end_mutation();
 }
 
 fn player_error(message: &str) {
@@ -735,8 +821,7 @@ fn wire_player() {
     if let Some(skip) = by_id("forge-skip") {
         let handler = Closure::wrap(Box::new(move |_event: Event| {
             spawn_local(async {
-                let _ = api("/api/character", Some(serde_json::json!({ "skip": true }))).await;
-                load_player().await;
+                player_run_then_reload("/api/character", serde_json::json!({ "skip": true })).await;
             });
         }) as Box<dyn FnMut(Event)>);
         let _ = skip.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
@@ -752,8 +837,7 @@ fn wire_player() {
             let handler = Closure::wrap(Box::new(move |_event: Event| {
                 let path = path.clone();
                 spawn_local(async move {
-                    let _ = api(&path, Some(serde_json::json!({}))).await;
-                    load_player().await;
+                    player_run_then_reload(&path, serde_json::json!({})).await;
                 });
             }) as Box<dyn FnMut(Event)>);
             let _ =
@@ -763,13 +847,33 @@ fn wire_player() {
     }
 }
 
+async fn player_run_then_reload(path: &str, body: serde_json::Value) {
+    if PLAYER.with(|desk| desk.borrow().busy || desk.borrow().blocked.is_some()) {
+        return;
+    }
+    if crate::desk_load::player_action_sets_busy() {
+        player_begin_mutation();
+    }
+    let _ = api(path, Some(body)).await;
+    player_end_mutation();
+    load_player().await;
+}
+
 async fn load_player() {
+    if PLAYER.with(|desk| desk.borrow().busy) {
+        return;
+    }
     if let Some(message) = PLAYER.with(|desk| desk.borrow().blocked.clone()) {
         player_error(&message);
         return;
     }
+    let (poll_id, started) = PLAYER.with(|desk| desk.borrow_mut().sync.start_poll());
     match api("/api/state", None).await {
         Ok(state) => {
+            let may_apply = PLAYER.with(|desk| desk.borrow().sync.may_apply_poll(poll_id, started));
+            if !may_apply {
+                return;
+            }
             let party_len = state
                 .get("party")
                 .and_then(|v| v.as_array())
@@ -787,15 +891,27 @@ async fn load_player() {
                 let _ = bind::window().location().replace("/join");
                 return;
             }
-            PLAYER.with(|desk| desk.borrow_mut().state = Some(state));
+            PLAYER.with(|desk| {
+                let mut desk = desk.borrow_mut();
+                desk.sync.apply_poll(poll_id);
+                desk.state = Some(state);
+            });
             render_player();
         }
         Err(err) => {
+            let may_apply = PLAYER.with(|desk| desk.borrow().sync.may_apply_poll(poll_id, started));
+            if !may_apply {
+                return;
+            }
             if err.status == 403 && err.message.to_lowercase().contains("seat") {
                 let _ = bind::window().location().replace("/join");
                 return;
             }
-            player_error("Can't reach the table.");
+            player_error(&crate::desk_load::load_failure_message(
+                err.status,
+                &err.message,
+                crate::desk_load::PLAYER_OFFLINE,
+            ));
         }
     }
 }
@@ -1015,6 +1131,7 @@ fn pool_dice(state: &serde_json::Value) -> String {
 
 fn paint_theater(state: &serde_json::Value) {
     let Some(gate) = crate::theater::pick_theater(state) else {
+        cancel_theater();
         if let Some(theater) = by_id("theater") {
             let _ = theater.class_list().add_1("hidden");
         }
@@ -1023,60 +1140,89 @@ fn paint_theater(state: &serde_json::Value) {
     if let Some(theater) = by_id("theater") {
         let _ = theater.class_list().remove_1("hidden");
     }
+    let key = crate::theater::face_key(&gate);
+    let previous = THEATER.with(|run| run.borrow().key.clone());
+    if !crate::theater::theater_should_animate(&previous, &key) {
+        return;
+    }
+    THEATER.with(|run| {
+        let mut run = run.borrow_mut();
+        if run.timer != 0 {
+            bind::clear_timeout(run.timer);
+            run.timer = 0;
+        }
+        run.tick = None;
+        run.gen += 1;
+        run.key = key;
+    });
     set_html("theater-read", &crate::theater::brief_html(&gate, false));
     let face = crate::theater::theater_face(&gate);
     set_text("theater-die-label", &face);
-    animate_theater_die(&gate, &face);
+    let gen = THEATER.with(|run| run.borrow().gen);
+    animate_theater_die(&gate, &face, gen);
 }
 
-fn animate_theater_die(gate: &serde_json::Value, settled: &str) {
-    let Some(el) = by_id("theater-die") else {
+fn theater_paint_face(text: &str) {
+    let draw = Draw {
+        sides: 20,
+        content: Some(dice::FaceContent::Text {
+            text: text.to_string(),
+        }),
+        ink: dice::INK.into(),
+        ..Draw::default()
+    };
+    if let Some(die) = by_id("theater-die") {
+        die.set_inner_html(&dice::svg(&draw));
+        let _ = die.class_list().add_1("dsolid");
+    }
+}
+
+fn theater_tick_live(gen: u64) -> bool {
+    THEATER.with(|run| crate::theater::theater_tick_applies(gen, run.borrow().gen))
+}
+
+fn animate_theater_die(gate: &serde_json::Value, settled: &str, gen: u64) {
+    if by_id("theater-die").is_none() {
         return;
-    };
+    }
     let frames = crate::theater::frames(gate);
-    let paint = |text: &str| {
-        let draw = Draw {
-            sides: 20,
-            content: Some(dice::FaceContent::Text {
-                text: text.to_string(),
-            }),
-            ink: dice::INK.into(),
-            ..Draw::default()
-        };
-        if let Some(die) = by_id("theater-die") {
-            die.set_inner_html(&dice::svg(&draw));
-            let _ = die.class_list().add_1("dsolid");
-        }
-    };
+    if !theater_tick_live(gen) {
+        return;
+    }
     if !bind::motion_ok() || frames.is_empty() {
-        paint(settled);
+        theater_paint_face(settled);
         set_html("theater-read", &crate::theater::gate_html(gate));
         return;
     }
-    paint(frames[0]);
+    theater_paint_face(frames[0]);
     let settled = settled.to_string();
     let gate = gate.clone();
     let step = std::rc::Rc::new(std::cell::Cell::new(0usize));
-    let tick = std::rc::Rc::new(std::cell::RefCell::new(None::<Closure<dyn FnMut()>>));
-    let tick_clone = tick.clone();
-    *tick.borrow_mut() = Some(Closure::wrap(Box::new(move || {
+    let tick = Closure::wrap(Box::new(move || {
+        if !theater_tick_live(gen) {
+            return;
+        }
         let index = step.get() + 1;
         step.set(index);
         if index >= frames.len() {
-            paint(&settled);
+            theater_paint_face(&settled);
             set_html("theater-read", &crate::theater::gate_html(&gate));
             return;
         }
-        paint(frames[index]);
-        if let Some(callback) = tick_clone.borrow().as_ref() {
-            bind::set_timeout(callback, 70);
-        }
-    }) as Box<dyn FnMut()>));
-    if let Some(callback) = tick.borrow().as_ref() {
-        bind::set_timeout(callback, 70);
-    }
-    std::mem::forget(tick);
-    let _ = el;
+        theater_paint_face(frames[index]);
+        THEATER.with(|run| {
+            let mut run = run.borrow_mut();
+            if let Some(callback) = run.tick.as_ref() {
+                run.timer = bind::set_timeout(callback, 70);
+            }
+        });
+    }) as Box<dyn FnMut()>);
+    let timer = bind::set_timeout(&tick, 70);
+    THEATER.with(|run| {
+        let mut run = run.borrow_mut();
+        run.tick = Some(tick);
+        run.timer = timer;
+    });
 }
 
 fn bind_rail() {
@@ -1108,7 +1254,13 @@ fn bind_player_chips() {
         let handler = Closure::wrap(Box::new(move |_event: Event| {
             let spec = spec.clone();
             spawn_local(async move {
+                if PLAYER.with(|desk| desk.borrow().busy || desk.borrow().blocked.is_some()) {
+                    return;
+                }
                 if let Ok(body) = serde_json::from_str::<serde_json::Value>(&spec) {
+                    if crate::desk_load::player_action_sets_busy() {
+                        player_begin_mutation();
+                    }
                     match api("/api/act", Some(body)).await {
                         Ok(state) => {
                             PLAYER.with(|desk| desk.borrow_mut().state = Some(state));
@@ -1116,6 +1268,7 @@ fn bind_player_chips() {
                         }
                         Err(err) => player_error(&err.message),
                     }
+                    player_end_mutation();
                 }
             });
         }) as Box<dyn FnMut(Event)>);
@@ -1127,8 +1280,7 @@ fn bind_player_chips() {
         let handler = Closure::wrap(Box::new(move |_event: Event| {
             let item = item.clone();
             spawn_local(async move {
-                let _ = api("/api/read", Some(serde_json::json!({ "item": item }))).await;
-                load_player().await;
+                player_run_then_reload("/api/read", serde_json::json!({ "item": item })).await;
             });
         }) as Box<dyn FnMut(Event)>);
         let _ = button.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
@@ -1141,12 +1293,11 @@ fn bind_player_chips() {
             let item = item.clone();
             let ability = ability.clone();
             spawn_local(async move {
-                let _ = api(
+                player_run_then_reload(
                     "/api/use",
-                    Some(serde_json::json!({ "item": item, "ability": ability })),
+                    serde_json::json!({ "item": item, "ability": ability }),
                 )
                 .await;
-                load_player().await;
             });
         }) as Box<dyn FnMut(Event)>);
         let _ = button.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
@@ -1157,12 +1308,8 @@ fn bind_player_chips() {
         let handler = Closure::wrap(Box::new(move |_event: Event| {
             let location = location.clone();
             spawn_local(async move {
-                let _ = api(
-                    "/api/move",
-                    Some(serde_json::json!({ "location": location })),
-                )
-                .await;
-                load_player().await;
+                player_run_then_reload("/api/move", serde_json::json!({ "location": location }))
+                    .await;
             });
         }) as Box<dyn FnMut(Event)>);
         let _ = button.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
@@ -1182,7 +1329,7 @@ async fn send_player_turn() {
         return;
     }
     bind::set_input("input", "");
-    PLAYER.with(|desk| desk.borrow_mut().busy = true);
+    player_begin_mutation();
     match api("/api/turn", Some(serde_json::json!({ "text": text }))).await {
         Ok(state) => {
             PLAYER.with(|desk| desk.borrow_mut().state = Some(state));
@@ -1201,5 +1348,5 @@ async fn send_player_turn() {
             });
         }
     }
-    PLAYER.with(|desk| desk.borrow_mut().busy = false);
+    player_end_mutation();
 }

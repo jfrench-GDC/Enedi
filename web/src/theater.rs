@@ -25,6 +25,17 @@ pub fn is_hits(gate: &Value) -> bool {
     theater_mode(gate) == "hits"
 }
 
+/// A later paint of the same gate must not start another tumble. The 8 second
+/// refresh redraws the desk; replaying the gate would overwrite a settled face.
+pub fn theater_should_animate(previous_key: &str, next_key: &str) -> bool {
+    previous_key != next_key
+}
+
+/// An older tumble must stop writing once a later render has taken the theater.
+pub fn theater_tick_applies(tick_gen: u64, current_gen: u64) -> bool {
+    tick_gen == current_gen
+}
+
 pub fn face_key(gate: &Value) -> String {
     serde_json::json!([
         gate.get("d20"),
@@ -304,5 +315,27 @@ mod tests {
         });
         let picked = pick_theater(&state).unwrap();
         assert_eq!(picked["d20"], 18);
+    }
+
+    #[test]
+    fn the_same_gate_does_not_replay_on_the_next_render() {
+        let gate = json!({"d20": 18, "outcome": "success", "action": "search"});
+        let key = face_key(&gate);
+        assert!(theater_should_animate("", &key));
+        assert!(
+            !theater_should_animate(&key, &key),
+            "redrawing the desk must not restart the same gate animation"
+        );
+        let later = face_key(&json!({"d20": 4, "outcome": "fail", "action": "search"}));
+        assert!(theater_should_animate(&key, &later));
+    }
+
+    #[test]
+    fn an_older_theater_tick_cannot_overwrite_a_later_render() {
+        assert!(theater_tick_applies(3, 3));
+        assert!(
+            !theater_tick_applies(2, 3),
+            "a leaked tumble from an earlier gate must not write the later theater"
+        );
     }
 }

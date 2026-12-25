@@ -83,6 +83,34 @@ test("an unreachable table is reported and leaves the composer", async ({ page }
   await expect(page.locator("#input")).toBeEnabled();
 });
 
+test("a reachable player table refusal is shown", async ({ page }) => {
+  await page.route("**/api/state", async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "The table refused this seat." }),
+    });
+  });
+  await page.goto("/index.html");
+  await commandsReady(page);
+  await expect(page.locator("#error")).toContainText("The table refused this seat.");
+  await expect(page.locator("#error")).not.toContainText("Can't reach the table.");
+});
+
+test("a reachable GM table refusal is shown", async ({ page }) => {
+  await page.route("**/api/state", async (route) => {
+    await route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Sign in to this table." }),
+    });
+  });
+  await page.goto("/gm.html");
+  await commandsReady(page);
+  await expect(page.locator("#error")).toContainText("Sign in to this table.");
+  await expect(page.locator("#error")).not.toContainText("Cannot reach the PC.");
+});
+
 test("an unreachable join page reports the missing table", async ({ page }) => {
   await page.goto("/join.html");
   await expect(page.locator("#err")).toContainText("Cannot reach the table.");

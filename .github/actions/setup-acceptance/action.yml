@@ -31,3 +31,8 @@ runs:
       run: |
         npm ci
         npx playwright install --with-deps chromium firefox webkit
+    - name: Install the Wasm target used by the desk browser test
+      shell: bash
+      run: |
+        rustup target add wasm32-unknown-unknown
+        cargo install wasm-bindgen-cli --version 0.2.130 --locked

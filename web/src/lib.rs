@@ -5,6 +5,7 @@
 //! keep in first-party JavaScript. DOM, fetch, and storage live in [`bind`].
 
 pub mod commands;
+pub mod desk_load;
 pub mod dice;
 mod dice_icons;
 pub mod gm;
