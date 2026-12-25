@@ -840,18 +840,20 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
                         receipt=_stored_receipt(engine, result, command_id),
                         command_id=command_id, digest=digest, result=result,
                     )
-            if parked is None:
-                return result
-            if getattr(engine, "stop_at_roll_pause", False):
-                return result
-            return _finish_parked_command(
-                engine, spec, parked, chooser=chooser,
-                command_id=command_id, digest=digest,
-            )
         except EngineError as exc:
             if str(exc) != "command payload conflict":
                 _commit_refusal(engine, spec, command_id, digest, str(exc), chooser)
             raise
+        # The pause is already committed. A later draw or finish error must
+        # leave that pause and the original command id free for the same retry.
+        if parked is None:
+            return result
+        if getattr(engine, "stop_at_roll_pause", False):
+            return result
+        return _finish_parked_command(
+            engine, spec, parked, chooser=chooser,
+            command_id=command_id, digest=digest,
+        )
 
 
 def replay_seated(engine: Engine, spec: dict) -> dict | None:

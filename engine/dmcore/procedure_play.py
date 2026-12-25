@@ -840,7 +840,7 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
         }
     if not row or row.get("player_action") is not True:
         raise EngineError("Unknown action")
-    return _settle(engine, runner, row, actor, result, core_bridge.RUST)
+    return _settle(engine, runner, row, actor, result, core_bridge.RUST, command=command)
 
 
 def gm_prompt(campaign):
@@ -1010,7 +1010,10 @@ def _resume(engine, pending, choice, command_id=None):
         except ProcedureError as exc:
             from .engine import EngineError
             raise EngineError(str(exc)) from exc
-        return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], result, executor)
+        return _settle(
+            engine, runner, runner.procedures[pending["name"]], pending["actor"],
+            result, executor, command=command,
+        )
     runner = TableRunner(engine)
     runner.__dict__.update(procedures.Runner.from_dict(session).__dict__)
     runner.draws = list(pending["draws"])
@@ -1020,7 +1023,7 @@ def _resume(engine, pending, choice, command_id=None):
     return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], runner._drive(), executor)
 
 
-def _settle(engine, runner, row, actor, result, executor):
+def _settle(engine, runner, row, actor, result, executor, command=None):
     from .engine import EngineError
     from .state import EventRecord, RollRecord, new_id, now
 
@@ -1050,7 +1053,10 @@ def _settle(engine, runner, row, actor, result, executor):
                 pause.setdefault("kind", "waiting_roll")
             held = {key: value for key, value in result.items() if key != "command"}
             held["session"] = state["pending"]["session"]
-            state["pending"]["resume"] = {"result": held}
+            resume = {"result": held}
+            if isinstance(command, dict):
+                resume["command"] = deepcopy(command)
+            state["pending"]["resume"] = resume
         previous = campaign.procedure_state
         campaign.procedure_state = state
         try:

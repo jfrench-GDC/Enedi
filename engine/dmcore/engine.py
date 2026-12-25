@@ -664,12 +664,9 @@ class Engine:
         session["document"] = self.procedure_doc
         held_result = dict(held_result)
         held_result["session"] = session
-        command = {
-            "schema": core_bridge.COMMAND_SCHEMA,
-            "type": "play",
-            "procedure": pending.get("name") or "",
-            "actor": pending.get("actor"),
-        }
+        command = resume.get("command") if isinstance(resume.get("command"), dict) else None
+        if not isinstance(command, dict) or not command.get("type"):
+            raise EngineError("That roll is no longer waiting")
         try:
             result = core_bridge._supply_faces(
                 held_result, self.roller, command, list(runner.draws),
@@ -679,7 +676,10 @@ class Engine:
         row = runner.procedures.get(pending.get("name")) or {
             "id": pending.get("name"), "label": pending.get("name"),
         }
-        public = _settle(self, runner, row, pending.get("actor"), result, core_bridge.RUST)
+        public = _settle(
+            self, runner, row, pending.get("actor"), result, core_bridge.RUST,
+            command=command,
+        )
         return {"ok": True, **public}
 
     def _save(self) -> None:
