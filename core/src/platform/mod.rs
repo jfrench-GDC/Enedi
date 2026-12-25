@@ -1215,6 +1215,60 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_package_cannot_be_overwritten_by_the_upload_url() {
+        let (bytes, hash) = scenario_zip();
+        let started = call(json!({
+            "op": "shop", "route": "/submit/start", "method": "POST", "now": NOW,
+            "headers": headers("seller-1"), "providers": providers(),
+            "body": {"kind": "scenario", "item_id": "fog-chapel", "title": "Fog chapel",
+                     "package": {"bytes": bytes.len(), "sha256": hash}, "declarations": declared()}
+        }));
+        assert_eq!(started["ok"], true, "{started}");
+        let id = started["result"]["id"].as_str().unwrap().to_string();
+        let key = format!("submissions/seller-1/{id}/package.zip");
+        let uploaded = call(json!({
+            "op": "shop", "route": "/upload", "method": "PUT", "state": started["state"],
+            "providers": providers(),
+            "body": {"key": key, "bytes_b64": b64_encode(&bytes)}
+        }));
+        assert_eq!(uploaded["ok"], true, "{uploaded}");
+        let finished = call(json!({
+            "op": "shop", "route": "/submit/finish", "method": "POST", "now": NOW,
+            "headers": headers("seller-1"), "providers": providers(), "state": uploaded["state"],
+            "body": {"id": id}
+        }));
+        assert_eq!(finished["ok"], true, "{finished}");
+        let published = call(json!({
+            "op": "shop", "route": "/admin/review", "method": "POST", "now": NOW,
+            "headers": headers("admin-1"), "providers": providers(), "state": finished["state"],
+            "body": {"id": id, "action": "approve"}
+        }));
+        assert_eq!(published["result"]["status"], "approved", "{published}");
+        let overwritten = call(json!({
+            "op": "shop", "route": "/upload", "method": "PUT", "state": published["state"],
+            "providers": providers(),
+            "body": {"key": key, "bytes_b64": b64_encode(b"replaced-package")}
+        }));
+        assert_eq!(overwritten["ok"], false, "{overwritten}");
+        assert_eq!(
+            overwritten["state"]["objects"][&key], published["state"]["objects"][&key],
+            "a finished package must keep the reviewed bytes"
+        );
+        let download = call(json!({
+            "op": "shop", "route": "/download", "method": "POST", "now": NOW,
+            "headers": headers("buyer-1"), "providers": providers(), "state": overwritten["state"],
+            "body": {"id": id}
+        }));
+        assert_eq!(download["ok"], true, "{download}");
+        assert_eq!(download["result"]["sha256"], hash);
+        let stored = overwritten["state"]["objects"][&key]
+            .as_str()
+            .and_then(b64_decode)
+            .unwrap_or_default();
+        assert_eq!(crate::platform::sign::sha256_hex(&stored), hash);
+    }
+
+    #[test]
     fn catalogue_publication_download_entitlement_and_restore() {
         let (bytes, hash) = scenario_zip();
         let started = call(json!({
@@ -1358,14 +1412,17 @@ mod tests {
             "body": {"id": id, "listing_key": "fog-chapel"}
         }));
         let key = format!("submissions/seller-1/{id}/package.zip");
-        let corrupted = call(json!({
+        let refused = call(json!({
             "op": "shop", "route": "/upload", "method": "PUT", "state": installed["state"],
             "providers": providers(),
             "body": {"key": key, "bytes_b64": b64_encode(b"not-a-package")}
         }));
+        assert_eq!(refused["ok"], false, "{refused}");
+        let mut corrupted = installed["state"].clone();
+        corrupted["objects"][&key] = json!(b64_encode(b"not-a-package"));
         let failed = call(json!({
             "op": "shop", "route": "/install", "method": "POST", "now": NOW,
-            "headers": headers("buyer-1"), "providers": providers(), "state": corrupted["state"],
+            "headers": headers("buyer-1"), "providers": providers(), "state": corrupted,
             "body": {"id": id, "listing_key": "fog-chapel"}
         }));
         assert_eq!(failed["ok"], false);

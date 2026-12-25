@@ -636,6 +636,15 @@ pub fn put_object(state: &PlatformState, body: &Value) -> Result<PlatformState, 
     if key.is_empty() || bytes.is_empty() {
         return Err(HttpError::new(400, "The upload did not arrive."));
     }
+    for row in state.submissions.values() {
+        let package_key = row.get("package_key").and_then(Value::as_str).unwrap_or("");
+        let cover_key = row.get("cover_key").and_then(Value::as_str).unwrap_or("");
+        if (package_key == key || (!cover_key.is_empty() && cover_key == key))
+            && row.get("status").and_then(Value::as_str) != Some("draft")
+        {
+            return Err(HttpError::new(409, "This submission was already sent."));
+        }
+    }
     let mut next = state.clone();
     next.objects.insert(key.to_string(), json!(bytes));
     Ok(next)

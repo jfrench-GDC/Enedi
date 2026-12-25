@@ -460,6 +460,9 @@ pub fn listen(host: &str, port: u16) -> std::io::Result<TcpListener> {
 const MAX_CONNECTIONS: usize = 64;
 const MAX_OBJECT_BODY: usize = 100 * 1024 * 1024;
 const MAX_JSON_BODY: usize = 16 * 1024 * 1024;
+const MAX_PORTRAIT_BODY: usize = 8 * 1024 * 1024;
+const MAX_LOOP_BODY: usize = 24 * 1024 * 1024;
+const MAX_TRANSCRIBE_BODY: usize = 25 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
@@ -520,13 +523,12 @@ pub fn handle_client(mut stream: TcpStream, host: Arc<Mutex<Host>>) -> std::io::
         RequestHead::Ready(request) => request,
         RequestHead::Refuse(response) => return write_response(&mut stream, &response),
     };
-    if request.path.starts_with("/object/") && (request.method == "PUT" || request.method == "POST")
-    {
+    if is_object_write(&request.method, &request.path) {
         let secret = {
             let host = host.lock().unwrap_or_else(|err| err.into_inner());
             host.config.signing_secret.clone()
         };
-        let key = request.path.trim_start_matches("/object/");
+        let key = object_write_key(&request.path);
         let url = format!("https://packages.test/{key}?{}", request.query);
         if verify_object_url_for(secret.as_bytes(), &url, now_secs(), "PUT").is_err() {
             return write_response(
@@ -538,6 +540,9 @@ pub fn handle_client(mut stream: TcpStream, host: Arc<Mutex<Host>>) -> std::io::
                 ),
             );
         }
+    }
+    if let Some(refusal) = refuse_unauthorised_table_upload(&host, &request) {
+        return write_response(&mut stream, &refusal);
     }
     let body_deadline = body_read_deadline(started, &request);
     if let Err(response) = read_request_body(&mut stream, &mut request, body_deadline) {
@@ -926,18 +931,71 @@ enum RequestHead {
     Refuse(HttpResponse),
 }
 
+fn is_object_write(method: &str, path: &str) -> bool {
+    (path.starts_with("/object/") || path.starts_with("/api/object/"))
+        && (method == "PUT" || method == "POST")
+}
+
+fn object_write_key(path: &str) -> &str {
+    path.trim_start_matches("/api/object/")
+        .trim_start_matches("/object/")
+}
+
+fn table_upload_limit(path: &str, method: &str) -> Option<usize> {
+    if method != "POST" {
+        return None;
+    }
+    match path {
+        "/api/portraits" => Some(MAX_PORTRAIT_BODY),
+        "/api/audio" => Some(MAX_LOOP_BODY),
+        "/api/transcribe" => Some(MAX_TRANSCRIBE_BODY),
+        _ => None,
+    }
+}
+
 fn body_limit(path: &str, method: &str) -> usize {
-    if path.starts_with("/object/") && (method == "PUT" || method == "POST") {
+    if is_object_write(method, path) {
         MAX_OBJECT_BODY
+    } else if let Some(limit) = table_upload_limit(path, method) {
+        limit
     } else {
         MAX_JSON_BODY
     }
 }
 
+fn refuse_unauthorised_table_upload(
+    host: &Arc<Mutex<Host>>,
+    request: &HttpRequest,
+) -> Option<HttpResponse> {
+    table_upload_limit(&request.path, &request.method)?;
+    let host = host.lock().unwrap_or_else(|err| err.into_inner());
+    let role = token_role(
+        supplied_token(request),
+        &host.config.token,
+        &host.config.guest_token,
+    );
+    let allowed = match request.path.as_str() {
+        "/api/transcribe" => role.is_some(),
+        "/api/portraits" | "/api/audio" => {
+            if host.config.guest_token.is_empty() {
+                role.is_some()
+            } else {
+                role == Some("host")
+            }
+        }
+        _ => true,
+    };
+    if allowed {
+        None
+    } else {
+        Some(json_response(403, json!({"error": "unauthorized"}), vec![]))
+    }
+}
+
 fn body_read_deadline(started: Instant, request: &HttpRequest) -> Instant {
-    let object_write = request.path.starts_with("/object/")
-        && (request.method == "PUT" || request.method == "POST");
-    if !object_write {
+    let scaled_upload = is_object_write(&request.method, &request.path)
+        || table_upload_limit(&request.path, &request.method).is_some();
+    if !scaled_upload {
         return started + BODY_DEADLINE;
     }
     let length = request
@@ -960,12 +1018,22 @@ fn set_read_deadline(stream: &TcpStream, deadline: Instant) -> std::io::Result<(
     stream.set_read_timeout(Some(remaining.min(READ_TIMEOUT)))
 }
 
+fn deadline_passed(deadline: Instant) -> bool {
+    Instant::now() >= deadline
+}
+
 fn read_request_head(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<RequestHead> {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 1024];
     loop {
         set_read_deadline(stream, deadline)?;
         let n = stream.read(&mut tmp)?;
+        if deadline_passed(deadline) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "The request took too long.",
+            ));
+        }
         if n == 0 {
             break;
         }
@@ -1044,6 +1112,13 @@ fn read_request_body(
                 vec![],
             )
         })?;
+        if deadline_passed(deadline) {
+            return Err(json_response(
+                400,
+                json!({"error": "The request body was incomplete."}),
+                vec![],
+            ));
+        }
         if n == 0 {
             break;
         }
@@ -2076,6 +2151,67 @@ mod tests {
         (port, seen)
     }
 
+    fn start_body_upstream() -> u16 {
+        let listener = listen("127.0.0.1", 0).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for incoming in listener.incoming() {
+                let Ok(mut stream) = incoming else {
+                    continue;
+                };
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 8192];
+                loop {
+                    let n = stream.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(header_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..header_end + 4]);
+                        let length = head
+                            .lines()
+                            .find_map(|line| {
+                                line.split_once(':').and_then(|(name, value)| {
+                                    name.eq_ignore_ascii_case("content-length")
+                                        .then(|| value.trim().parse::<usize>().ok())
+                                        .flatten()
+                                })
+                            })
+                            .unwrap_or(0);
+                        if buf.len() >= header_end + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nUPSTREAM",
+                );
+            }
+        });
+        thread::sleep(Duration::from_millis(20));
+        port
+    }
+
+    fn send_progressing_body(stream: &mut TcpStream, body: &[u8]) {
+        let started = Instant::now();
+        let mut sent = 0;
+        while sent < body.len() {
+            let end = (sent + 48 * 1024).min(body.len());
+            stream.write_all(&body[sent..end]).unwrap_or_else(|err| {
+                panic!("a progressing upload must stay open past one minute: {err}");
+            });
+            sent = end;
+            if sent < body.len() {
+                thread::sleep(Duration::from_millis(1100));
+            }
+        }
+        assert!(
+            started.elapsed() > Duration::from_secs(60),
+            "the upload must keep sending past the one-minute body deadline"
+        );
+    }
+
     #[test]
     fn concurrent_shop_starts_keep_both_submissions() {
         let dir = std::env::temp_dir().join(format!("enedi-host-{}", random_secret()));
@@ -2378,7 +2514,7 @@ mod tests {
             let mut buf = [0u8; 64];
             closed = match drip.read(&mut buf) {
                 Ok(0) => true,
-                Ok(_) => drip.write_all(b" ").is_err(),
+                Ok(_) => true,
                 Err(err)
                     if err.kind() == std::io::ErrorKind::TimedOut
                         || err.kind() == std::io::ErrorKind::WouldBlock =>
@@ -2396,6 +2532,76 @@ mod tests {
         assert!(
             reply.contains("HTTP/1.1"),
             "the host must still answer after a declared JSON length is dropped: {reply}"
+        );
+    }
+
+    #[test]
+    fn a_progressing_proxied_object_upload_can_outlast_one_minute() {
+        let upstream = start_body_upstream();
+        let (port, _) = start(HostConfig {
+            table_upstream: format!("127.0.0.1:{upstream}"),
+            ..HostConfig::default()
+        });
+        let now = now_secs();
+        let key = "submissions/seller-1/slow/package.zip";
+        let upload = crate::platform::sign_object_url_for(
+            b"enedi-local-signing-secret",
+            key,
+            now + 600,
+            "PUT",
+        );
+        let query = upload.split_once('?').unwrap().1;
+        let body = vec![b'z'; 3 * 1024 * 1024];
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+            .write_all(
+                format!(
+                    "PUT /api/object/{key}?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        send_progressing_body(&mut stream, &body);
+        let mut buf = String::new();
+        let _ = stream.read_to_string(&mut buf);
+        assert!(
+            buf.contains("200") && buf.contains("UPSTREAM"),
+            "a signed proxied package upload slower than one minute must still reach the table: {buf}"
+        );
+    }
+
+    #[test]
+    fn a_progressing_proxied_portrait_upload_can_outlast_one_minute() {
+        let upstream = start_body_upstream();
+        let (port, _) = start(HostConfig {
+            table_upstream: format!("127.0.0.1:{upstream}"),
+            token: "host-token".into(),
+            ..HostConfig::default()
+        });
+        let body = vec![b'p'; 3 * 1024 * 1024];
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+            .write_all(
+                format!(
+                    "POST /api/portraits?name=hero.png HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: dm_token=host-token\r\nContent-Length: {}\r\n\r\n",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        send_progressing_body(&mut stream, &body);
+        let mut buf = String::new();
+        let _ = stream.read_to_string(&mut buf);
+        assert!(
+            buf.contains("200") && buf.contains("UPSTREAM"),
+            "an authorised portrait upload slower than one minute must still reach the table: {buf}"
         );
     }
 
