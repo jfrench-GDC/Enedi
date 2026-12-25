@@ -209,6 +209,12 @@ class Campaign:
             if (self.runtime.get("executor") != "rust" or not isinstance(spec, dict)
                     or spec.get("ruleset") != self.ruleset or self.runtime.get("digest") != _spec_digest(spec)):
                 raise ValueError("Invalid pinned check program")
+            nested = self.runtime.get("procedures")
+            if nested is not None:
+                from .procedure_play import pin
+                if (not isinstance(nested, dict)
+                        or pin(nested.get("document"), nested.get("revision")) != nested):
+                    raise ValueError("Pinned procedure digest does not match")
             return None
         builtin = self.ruleset in PROFILES
         if not builtin and isinstance(self.runtime, dict) and self.runtime.get("kind") == "procedures":
@@ -1356,7 +1362,8 @@ class StateStore:
             )
             if not write.rowcount:
                 raise ValueError("An existing campaign's ruleset and pinned runtime cannot change")
-            if c.procedure_state or (c.runtime or {}).get("kind") == "procedures":
+            nested = isinstance(c.runtime, dict) and isinstance(c.runtime.get("procedures"), dict)
+            if c.procedure_state or (c.runtime or {}).get("kind") == "procedures" or nested:
                 self.conn.execute("UPDATE campaigns SET procedure_state = ? WHERE id = ?",
                                   (json.dumps(c.procedure_state), c.id))
             if c.roller_state is not None:

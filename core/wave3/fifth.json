@@ -291,6 +291,13 @@
           ]
         },
         {
+          "op": "adjust",
+          "resource": "critical",
+          "set": {
+            "lit": 0
+          }
+        },
+        {
           "op": "set",
           "name": "dealt",
           "type": "number",

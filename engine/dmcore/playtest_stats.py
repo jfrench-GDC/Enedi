@@ -812,6 +812,9 @@ def _offers(campaign, *, raw=False) -> dict:
     """What each player can do, including actions the table is currently withholding."""
     runtime = campaign.runtime if isinstance(campaign.runtime, dict) else {}
     document = runtime.get("document") if runtime.get("kind") == "procedures" else None
+    if not isinstance(document, dict) and campaign.procedure_state:
+        from .wave3_play import procedure_document
+        document = procedure_document(runtime)
     if not isinstance(document, dict):
         return {}
     from . import core_bridge
@@ -1022,7 +1025,11 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
         from . import procedure_play
 
         try:
-            procedure_play.seed_replay_executor(engine, c)
+            if (c.runtime or {}).get("kind") == "procedures":
+                procedure_play.seed_replay_executor(engine, c)
+            else:
+                # A catalog check can land before the first leftover pins an executor.
+                engine.campaign.procedure_state = {}
         except EngineError as exc:
             return {
                 "ok": False,

@@ -715,6 +715,13 @@
           }
         },
         {
+          "op": "adjust",
+          "resource": "threat",
+          "set": {
+            "lit": 0
+          }
+        },
+        {
           "op": "commit"
         }
       ],

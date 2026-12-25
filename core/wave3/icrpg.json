@@ -1010,6 +1010,13 @@
           }
         },
         {
+          "op": "adjust",
+          "resource": "effort",
+          "set": {
+            "lit": 0
+          }
+        },
+        {
           "op": "commit"
         }
       ],

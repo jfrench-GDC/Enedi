@@ -1058,7 +1058,8 @@ class App:
         pc = self._pc()
         loc = self.scenario.location(c.current_location) if c.current_location else None
         profile = profile_for(c.ruleset, runtime_spec=self.engine.runtime_spec)
-        if getattr(self.engine, "procedure_doc", None) is not None:
+        if (getattr(self.engine, "procedure_doc", None) is not None
+                and getattr(self.engine, "_check_spec", None) is None):
             # Never send the authored document (including hidden fact IDs) to the desk.
             from .systems import normalize_layout
             profile = dict(profile, runtime_status="procedures", engine=True)
@@ -2430,7 +2431,10 @@ class App:
             public = {key: value for key, value in result.items() if key not in kernels.STATE_FIELDS}
             self.transcript.append({"role": "system", "text": describe_result(public), "meta": public})
             return True, None, self.state_payload()
-        if self.engine.runtime_host == kernels.HOST or getattr(self.engine, "procedure_doc", None) is not None:
+        if self.engine.runtime_host == kernels.HOST or (
+            getattr(self.engine, "procedure_doc", None) is not None
+            and getattr(self.engine, "_check_spec", None) is None
+        ):
             return False, "Use an action from this ruleset", self.state_payload()
         family = self._campaign_family()
         claimed_seat = getattr(_request_ctx, "seat", None)

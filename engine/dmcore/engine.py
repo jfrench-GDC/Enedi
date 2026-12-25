@@ -471,8 +471,8 @@ class Engine:
         checks = runtime if runtime.get("kind") == "checks" else runtime.get("check")
         self._check_spec = deepcopy(checks["spec"]) if checks else None
         self._kernel_executor = runtime.get("executor") if runtime.get("kind") == "declarative" else None
-        self.procedure_doc = ((campaign.runtime or {}).get("document")
-                              if (campaign.runtime or {}).get("kind") == "procedures" else None)
+        from .wave3_play import procedure_document
+        self.procedure_doc = procedure_document(campaign.runtime)
         self._quorum_protocol = kernels.quorum_protocol_for(campaign.ruleset, self._runtime_spec)
         self._kernel_spec = self._runtime_spec if self.runtime_host == kernels.HOST else None
         self.store = store

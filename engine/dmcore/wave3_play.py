@@ -1,9 +1,9 @@
 """Thin compatibility caller for the authored wave 3 overlays.
 
 The overlays live in ``core/wave3``. Rust loads them. Execution is the seated
-procedure path. This module does not evaluate a check. Catalog campaigns stay
-Python builtins. A refused action leaves state unchanged. Historical pins are
-not rewritten.
+procedure path. This module does not evaluate a check. A new catalog campaign
+for these families pins the overlay beside its check program. A refused action
+leaves state unchanged. Historical pins are not rewritten.
 """
 
 from __future__ import annotations
@@ -84,3 +84,27 @@ DOCUMENTS = {
     "gurps": gurps_wave3_document,
     "ore": ore_wave3_document,
 }
+
+
+def catalog_procedure_pin(ruleset: str) -> dict | None:
+    """Pin the authored overlay for a catalog ruleset. Other ids stay unpinned."""
+    if ruleset not in FAMILIES:
+        return None
+    from .procedure_play import pin
+
+    doc = _overlay(ruleset)
+    return pin(doc, doc["revision"])
+
+
+def procedure_document(runtime) -> dict | None:
+    """The seated procedure document on a campaign pin, if one is stored."""
+    if not isinstance(runtime, dict):
+        return None
+    if runtime.get("kind") == "procedures" and isinstance(runtime.get("document"), dict):
+        return runtime["document"]
+    nested = runtime.get("procedures")
+    if isinstance(nested, dict) and nested.get("kind") == "procedures":
+        document = nested.get("document")
+        if isinstance(document, dict):
+            return document
+    return None

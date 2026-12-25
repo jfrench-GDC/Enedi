@@ -1,9 +1,9 @@
 """Seat wave 3 combat, supplies, injury, recovery, and progression on Rust.
 
-Catalog campaigns stay Python builtins. Each family records the catalog
-decision, then plays the authored procedure with Python evaluation disabled.
-A refused action leaves state unchanged. An unpinned played save stays on
-Python.
+Each family records the catalog decision, then plays the authored procedure
+with Python evaluation disabled. A new catalog campaign pins that overlay
+beside its check program. A refused action leaves state unchanged. An
+unpinned played save stays on Python.
 """
 
 import copy
@@ -63,6 +63,25 @@ class CatalogWave3(unittest.TestCase):
         for name in FAMILIES:
             with self.subTest(name=name):
                 self.assertEqual(systems.resolve_runtime(name), {"kind": "builtin"})
+
+    def test_new_catalog_campaigns_pin_the_wave3_overlay(self):
+        for name in FAMILIES:
+            with self.subTest(name=name):
+                scene = {
+                    "id": f"{name}-pin", "title": "Hall", "ruleset": name,
+                    "starting_location": "hall",
+                    "locations": [{"id": "hall", "name": "Hall"}],
+                    "party": [{"id": "ada", "name": "Ada", "hp": 10}],
+                }
+                built = Scenario.from_dict(scene).build_campaign(f"{name}-pin")
+                self.assertEqual(built.runtime["kind"], "checks")
+                self.assertEqual(
+                    built.runtime["procedures"]["revision"], f"m2-{name}-wave3",
+                )
+                old = Scenario.from_dict(scene).build_campaign(
+                    f"{name}-old", pinned_runtime={"kind": "legacy"},
+                )
+                self.assertIsNone(old.runtime)
 
     def test_catalog_records_combat_supplies_injury_recovery_and_progression(self):
         self.assertTrue(engines.d20sys.save(11, 4, 15).success)
@@ -772,6 +791,7 @@ class RustWave3(unittest.TestCase):
             _play(engine, "ada", "damage", "fifth-dmg", target="bo")
             # Crit doubles the d8 only: 1*2 + Strength 4 = 6.
             self.assertEqual(_current(engine, "bo", "hp"), 3)
+            self.assertEqual(_current(engine, "ada", "critical"), 0)
             self.assertEqual(_current(engine, "ada", "hp"), 10)
 
     def test_fourth_degrees_draw_steel_and_trespasser(self):
@@ -904,3 +924,311 @@ class RustWave3(unittest.TestCase):
         self.assertEqual(
             core_bridge.wave3_document("d20")["revision"], loaded["revision"],
         )
+
+    def test_wear_spends_the_effort_it_applies(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "stats": {"DEX": 4}},
+            {"id": "bo", "name": "Bo", "hp": 10, "stats": {"DEX": 1}},
+        ]
+        engine = self._open("icrpg-wear-spend", "icrpg-wave3", icrpg_wave3_document(), party)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[4])
+            _play(engine, "ada", "effort_d6", "icrpg-effort-once")
+            self.assertEqual(_current(engine, "ada", "effort"), 4)
+            _play(engine, "ada", "wear", "icrpg-wear-once", target="bo")
+            self.assertEqual(_current(engine, "bo", "hp"), 6)
+            self.assertEqual(_current(engine, "ada", "effort"), 0)
+            before = engine.campaign.state_signature()
+            with self.assertRaises(EngineError):
+                _play(engine, "ada", "wear", "icrpg-wear-again", target="bo")
+            self.assertEqual(engine.campaign.state_signature(), before)
+            self.assertEqual(_current(engine, "bo", "hp"), 6)
+
+    def test_confirm_clears_the_threat(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10,
+             "abilities": {"STR": 4, "WIS": 4, "DEX": 2}},
+            {"id": "bo", "name": "Bo", "hp": 10,
+             "abilities": {"STR": 1, "WIS": 1, "DEX": 1}},
+        ]
+        engine = self._open("d20-confirm-once", "d20-wave3", d20_wave3_document(), party)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[20, 15, 15])
+            self.assertTrue(_play(engine, "ada", "attack", "d20-threat-once", target="bo")["hit"])
+            self.assertEqual(_current(engine, "ada", "threat"), 1)
+            confirmed = _play(engine, "ada", "confirm", "d20-confirm-once")
+            self.assertTrue(confirmed["hit"])
+            self.assertEqual(_current(engine, "ada", "threat"), 0)
+            mark = _current(engine, "ada", "mark")
+            before = engine.campaign.state_signature()
+            with self.assertRaises(EngineError):
+                _play(engine, "ada", "confirm", "d20-confirm-again")
+            self.assertEqual(engine.campaign.state_signature(), before)
+            self.assertEqual(_current(engine, "ada", "mark"), mark)
+
+    def test_contest_awards_a_critical_success_over_a_failed_margin(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "fp": 1,
+             "skills": {"Guns": 2}, "stats": {"Dodge": 9}},
+            {"id": "bo", "name": "Bo", "hp": 10, "fp": 1,
+             "skills": {"Guns": 9}, "stats": {"Dodge": 7}},
+        ]
+        engine = self._open("gurps-contest-crit", "gurps-wave3", gurps_wave3_document(), party)
+        with core_bridge.python_gameplay_disabled():
+            # Ada 1+1+2=4 is a critical success, margin 2-4=-2.
+            # Bo 3+3+4=10 fails Guns 9, margin -1. Catalog still awards Ada.
+            engine.roller = FakeRoller(faces=[1, 1, 2, 3, 3, 4])
+            won = _play(engine, "ada", "contest", "gurps-contest-crit", target="bo")
+            self.assertTrue(won["hit"])
+            self.assertEqual(_current(engine, "ada", "mark"), 1)
+            self.assertEqual(_current(engine, "bo", "mark"), 0)
+            catalog = engines.gurps.contest([1, 1, 2], 2, [3, 3, 4], 9)
+            self.assertEqual(catalog.level, "a")
+
+    def test_fifth_critical_does_not_double_the_next_damage(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 4, "WIS": 1, "CON": 1}},
+            {"id": "bo", "name": "Bo", "hp": 30, "max_hp": 30,
+             "abilities": {"STR": 1, "WIS": 1, "CON": 1}},
+        ]
+        doc = fifth_wave3_document()
+        for row in doc["resources"]:
+            if row["id"] == "hp":
+                row["initial"] = 30
+        engine = self._open("fifth-crit-once", "fifth-wave3", doc, party)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[20, 1, 3])
+            self.assertTrue(_play(engine, "ada", "attack", "fifth-crit-once", target="bo")["hit"])
+            _play(engine, "ada", "damage", "fifth-dmg-crit", target="bo")
+            # Crit: 1*2 + Strength 4 = 6. Attack already wounded 1, so 30-1-6=23.
+            self.assertEqual(_current(engine, "bo", "hp"), 23)
+            self.assertEqual(_current(engine, "ada", "critical"), 0)
+            _play(engine, "ada", "damage", "fifth-dmg-plain", target="bo")
+            # Next damage is not doubled: 3 + 4 = 7.
+            self.assertEqual(_current(engine, "bo", "hp"), 16)
+
+
+@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+class CatalogCampaignWave3(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        self.store = StateStore(enable_mirror=False)
+
+    def _open(self, campaign, ruleset, party, seed=7):
+        scene = {
+            "id": campaign, "title": "Hall", "ruleset": ruleset,
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": party,
+        }
+        built = Scenario.from_dict(scene).build_campaign(campaign, seed=seed)
+        built.seed = seed
+        built.deterministic = True
+        built.play_source = "human"
+        built.scenario_revision = self.store.upsert_scenario_version(
+            campaign, scene, source="play",
+        )
+        self.store.create_campaign(built)
+        return Engine(built, store=self.store, roller=FakeRoller())
+
+    def _reload(self, engine):
+        saved = self.store.load_campaign(engine.campaign.id)
+        return Engine(
+            saved, store=self.store, roller=roller_from_campaign(saved),
+        )
+
+    def test_catalog_d20_leftovers_run_on_rust(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 4, "WIS": 4, "DEX": 2},
+             "skills": {"Open Lock": 7}},
+            {"id": "bo", "name": "Bo", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 1, "DEX": 1}},
+        ]
+        # Seed 9: check 15, attack 20, confirm 12, damage d8 5.
+        engine = self._open("d20-catalog", "d20", party, seed=9)
+        engine.roller = Roller(seed=9)
+        self.assertEqual(engine.campaign.runtime["procedures"]["revision"], "m2-d20-wave3")
+        with core_bridge.python_gameplay_disabled():
+            checked = execute_action(
+                {"type": "check", "actor": "ada", "ability": "Open Lock",
+                 "dc": 15, "command_id": "catalog-lock"},
+                engine,
+            )
+            self.assertEqual(checked["result"]["natural"], 15)
+            before = engine.campaign.state_signature()
+            with self.assertRaises(EngineError):
+                _play(engine, "ada", "confirm", "catalog-confirm-early")
+            self.assertEqual(engine.campaign.state_signature(), before)
+            self.assertTrue(_play(engine, "ada", "attack", "catalog-threat", target="bo")["hit"])
+            self.assertEqual(_current(engine, "ada", "threat"), 1)
+            self.assertTrue(_play(engine, "ada", "confirm", "catalog-confirm")["hit"])
+            self.assertEqual(_current(engine, "ada", "threat"), 0)
+            _play(engine, "ada", "damage", "catalog-damage", target="bo")
+            # Attack wounds 1, then damage 5+Strength 4. Multiply stays 1.
+            self.assertEqual(_current(engine, "bo", "hp"), 0)
+            before = engine.campaign.state_signature()
+            with self.assertRaises(EngineError):
+                _play(engine, "ada", "confirm", "catalog-confirm-again")
+            self.assertEqual(engine.campaign.state_signature(), before)
+            self.assertTrue(_play(engine, "ada", "opportunity", "catalog-aoo")["hit"])
+            _play(engine, "bo", "hit_points", "catalog-band")
+            self.assertEqual(_current(engine, "bo", "band"), 2)
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        restored = self._reload(engine)
+        self.assertEqual(_current(restored, "bo", "hp"), 0)
+        self.assertEqual(_current(restored, "bo", "band"), 2)
+        self.assertEqual(_current(restored, "ada", "threat"), 0)
+
+    def test_catalog_fifth_damage_runs_on_rust(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10,
+             "abilities": {"STR": 4, "WIS": 1, "CON": 1}},
+            {"id": "bo", "name": "Bo", "hp": 20, "max_hp": 20,
+             "abilities": {"STR": 1, "WIS": 1, "CON": 1}},
+        ]
+        engine = self._open("fifth-catalog", "fifth", party)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[20, 1])
+            self.assertTrue(_play(engine, "ada", "attack", "catalog-fifth-crit", target="bo")["hit"])
+            _play(engine, "ada", "damage", "catalog-fifth-dmg", target="bo")
+            # Overlay hit points start at 10. Attack wounds 1, then crit damage 6.
+            self.assertEqual(_current(engine, "bo", "hp"), 3)
+            self.assertEqual(_current(engine, "ada", "critical"), 0)
+
+    def test_catalog_fourth_leftovers_run_on_rust(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 4, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 4}},
+            {"id": "bo", "name": "Bo", "hp": 4, "max_hp": 10,
+             "abilities": {"STR": 1, "WIS": 1}},
+        ]
+        engine = self._open("fourth-catalog", "fourth", party)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[16, 8, 8, 12])
+            self.assertTrue(_play(engine, "ada", "degrees", "catalog-deg")["hit"])
+            self.assertEqual(_current(engine, "ada", "degree"), 1)
+            self.assertTrue(_play(engine, "ada", "draw_steel", "catalog-steel")["hit"])
+            self.assertEqual(_current(engine, "ada", "tier"), 2)
+            _play(engine, "ada", "trespasser", "catalog-tres")
+            self.assertEqual(_current(engine, "ada", "sparks"), 0)
+            self.assertEqual(_current(engine, "bo", "degree"), 0)
+
+    def test_catalog_osr_leftovers_run_on_rust(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "abilities": {"STR": 4}},
+            {"id": "bo", "name": "Bo", "hp": 10, "abilities": {"STR": 1}},
+        ]
+        engine = self._open("osr-catalog", "osr", party)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[1, 6, 6, 4, 2])
+            self.assertTrue(_play(engine, "ada", "chance", "catalog-chance")["hit"])
+            _play(engine, "ada", "reaction", "catalog-react")
+            self.assertEqual(_current(engine, "ada", "reaction"), 4)
+            self.assertTrue(_play(engine, "ada", "initiative", "catalog-init")["hit"])
+            self.assertEqual(_current(engine, "ada", "order"), 4)
+
+    def test_catalog_tiny_wound_runs_on_rust(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 2},
+            {"id": "bo", "name": "Bo", "hp": 2},
+        ]
+        engine = self._open("tiny-catalog", "tiny", party)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[5, 2, 1])
+            self.assertTrue(_play(engine, "ada", "advantage", "catalog-tiny-adv")["hit"])
+            _play(engine, "ada", "wound", "catalog-tiny-wound")
+            self.assertEqual(_current(engine, "ada", "hp"), 1)
+            self.assertEqual(_current(engine, "bo", "hp"), 2)
+
+    def test_catalog_icrpg_leftovers_run_on_rust(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "stats": {"DEX": 4},
+             "fields": {"effort_die": 8}},
+            {"id": "bo", "name": "Bo", "hp": 10, "stats": {"DEX": 1},
+             "fields": {"effort_die": 6}},
+        ]
+        engine = self._open("icrpg-catalog", "icrpg", party)
+        engine.campaign.entities["ada"].data["fields"] = {"effort_die": 8}
+        engine.campaign.entities["bo"].data["fields"] = {"effort_die": 6}
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[20, 5, 7, 3, 2])
+            self.assertTrue(_play(engine, "ada", "hard", "catalog-icrpg-hard")["hit"])
+            _play(engine, "ada", "effort_d8", "catalog-icrpg-effort")
+            self.assertEqual(_current(engine, "ada", "effort"), 12)
+            _play(engine, "ada", "timer", "catalog-icrpg-timer")
+            self.assertEqual(_current(engine, "ada", "timer"), 3)
+            _play(engine, "ada", "tick", "catalog-icrpg-tick")
+            self.assertEqual(_current(engine, "ada", "timer"), 2)
+            _play(engine, "ada", "milestone", "catalog-icrpg-mile")
+            self.assertEqual(_current(engine, "ada", "milestones"), 1)
+            self.assertEqual(_current(engine, "bo", "milestones"), 0)
+
+    def test_catalog_gurps_criticals_run_on_rust(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "fp": 1,
+             "skills": {"Guns": 9}, "stats": {"Dodge": 9}},
+            {"id": "bo", "name": "Bo", "hp": 10, "fp": 1,
+             "skills": {"Guns": 18}, "stats": {"Dodge": 7}},
+        ]
+        engine = self._open("gurps-catalog", "gurps", party)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[1, 1, 2, 6, 6, 6])
+            self.assertTrue(_play(engine, "ada", "success", "catalog-gurps-crit")["hit"])
+            self.assertEqual(_current(engine, "ada", "grade"), 2)
+            self.assertFalse(_play(engine, "bo", "success", "catalog-gurps-fail")["hit"])
+            self.assertEqual(_current(engine, "bo", "grade"), -1)
+
+    def test_catalog_ore_penalty_and_location_run_on_rust(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10},
+            {"id": "bo", "name": "Bo", "hp": 10},
+        ]
+        engine = self._open("ore-catalog", "ore", party)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller(faces=[6, 6, 3, 1])
+            hit = _play(engine, "ada", "strike", "catalog-ore-strike", target="bo")
+            self.assertTrue(hit["hit"])
+            self.assertEqual(_current(engine, "ada", "location"), 6)
+            self.assertLess(_current(engine, "bo", "hp"), 10)
+
+    def test_historical_catalog_save_stays_on_python(self):
+        scene = {
+            "id": "d20-old", "title": "Hall", "ruleset": "d20",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [
+                {"id": "ada", "name": "Ada", "hp": 10,
+                 "abilities": {"STR": 2, "DEX": 3, "WIS": 1},
+                 "skills": {"Open Lock": 7}},
+            ],
+        }
+        built = Scenario.from_dict(scene).build_campaign(
+            "d20-old", pinned_runtime={"kind": "legacy"},
+        )
+        self.assertIsNone(built.runtime)
+        engine = Engine(built, roller=FakeRoller([12]))
+        self.assertIsNone(engine.procedure_doc)
+        out = engine.system_check("ada", "Open Lock", dc=15)
+        self.assertTrue(out.success)
+        self.assertEqual(out.total, 19)
+        with self.assertRaises(EngineError):
+            engine.kernel_action("ada", "confirm")
+
+    def test_ember_catalog_campaign_does_not_pin_wave3(self):
+        scene = {
+            "id": "ember-n", "title": "Hall", "ruleset": "ember-lite",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "ada", "name": "Ada", "hp": 10}],
+        }
+        built = Scenario.from_dict(scene).build_campaign("ember-n")
+        self.assertEqual(built.runtime["kind"], "checks")
+        self.assertNotIn("procedures", built.runtime)
+        self.assertIsNone(Engine(built).procedure_doc)
