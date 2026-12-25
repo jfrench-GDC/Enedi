@@ -144,6 +144,14 @@ fn resolve_reports_for_removed_listings(state: &mut Value) {
         {
             report["resolved_by"] = submission.get("reviewed_by").cloned().unwrap_or(json!(""));
         }
+        if report
+            .get("resolved_at")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .is_empty()
+        {
+            report["resolved_at"] = json!("now");
+        }
     }
 }
 
@@ -247,6 +255,21 @@ fn secrets(client: &mut Client) -> Result<Value, String> {
 }
 
 pub fn save_state(client: &mut Client, state: &Value) -> Result<(), String> {
+    client
+        .batch_execute("begin")
+        .map_err(|err| err.to_string())?;
+    match save_state_in_transaction(client, state) {
+        Ok(()) => client
+            .batch_execute("commit")
+            .map_err(|err| err.to_string()),
+        Err(err) => {
+            let _ = client.batch_execute("rollback");
+            Err(err)
+        }
+    }
+}
+
+fn save_state_in_transaction(client: &mut Client, state: &Value) -> Result<(), String> {
     let mut owned = state.clone();
     let live = load_reports(client)?;
     merge_unseen_reports(&mut owned, &live);
@@ -503,13 +526,32 @@ fn upsert_report(client: &mut Client, id: &str, row: &Value) -> Result<(), Strin
     let details = row.get("details").and_then(Value::as_str).unwrap_or("");
     let status = row.get("status").and_then(Value::as_str).unwrap_or("open");
     let resolution = row.get("resolution").and_then(Value::as_str).unwrap_or("");
+    let resolved_by = row.get("resolved_by").and_then(Value::as_str).unwrap_or("");
+    let resolved_at = row.get("resolved_at").and_then(Value::as_str).unwrap_or("");
+    let resolved_at = if resolved_at.is_empty() || resolved_at == "now" {
+        String::new()
+    } else {
+        timestamptz_literal(resolved_at)
+    };
     client
         .execute(
-            "insert into shop_reports (id, submission_id, reporter_id, reason, details, status, resolution)
-             values ($1::uuid, $2::uuid, $3, $4, $5, $6, $7)
+            "insert into shop_reports (id, submission_id, reporter_id, reason, details, status, resolution, resolved_by, resolved_at)
+             values ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, nullif($8, ''),
+               case when $6 in ('resolved', 'dismissed') then coalesce(nullif($9, '')::timestamptz, now()) else null end)
              on conflict (id) do update set
-               status = excluded.status, resolution = excluded.resolution, details = excluded.details",
-            &[&id, &submission, &reporter, &reason, &details, &status, &resolution],
+               status = excluded.status, resolution = excluded.resolution, details = excluded.details,
+               resolved_by = excluded.resolved_by, resolved_at = excluded.resolved_at",
+            &[
+                &id,
+                &submission,
+                &reporter,
+                &reason,
+                &details,
+                &status,
+                &resolution,
+                &resolved_by,
+                &resolved_at,
+            ],
         )
         .map_err(|err| err.to_string())?;
     Ok(())
@@ -773,7 +815,9 @@ mod tests {
                     reason text,
                     details text,
                     status text,
-                    resolution text
+                    resolution text,
+                    resolved_by text,
+                    resolved_at timestamptz
                  );
                  create table if not exists social_posts (
                     id uuid primary key default gen_random_uuid(),
@@ -802,7 +846,9 @@ mod tests {
                     item_key text primary key,
                     title text,
                     fingerprint jsonb
-                 );",
+                 );
+                 alter table shop_reports add column if not exists resolved_by text;
+                 alter table shop_reports add column if not exists resolved_at timestamptz;",
             )
             .expect("shop tables");
         client
@@ -900,7 +946,9 @@ mod tests {
                     reason text,
                     details text,
                     status text,
-                    resolution text
+                    resolution text,
+                    resolved_by text,
+                    resolved_at timestamptz
                  );
                  create table if not exists social_posts (
                     id uuid primary key default gen_random_uuid(),
@@ -932,6 +980,12 @@ mod tests {
                  );",
             )
             .expect("shop tables");
+        client
+            .batch_execute(
+                "alter table shop_reports add column if not exists resolved_by text;
+                 alter table shop_reports add column if not exists resolved_at timestamptz;",
+            )
+            .expect("report audit columns");
     }
 
     #[test]
@@ -1004,7 +1058,8 @@ mod tests {
         save_state(&mut client, &stale).expect("remove listing");
         let rows = client
             .query(
-                "select status, resolution from shop_reports where id = 'dddddddd-eeee-ffff-0000-111111111111'",
+                "select status, resolution, resolved_by, resolved_at is not null as has_resolved_at
+                 from shop_reports where id = 'dddddddd-eeee-ffff-0000-111111111111'",
                 &[],
             )
             .expect("report row");
@@ -1016,14 +1071,96 @@ mod tests {
         assert_eq!(rows.len(), 1, "the unseen report must stay in the table");
         let status: String = rows[0].get("status");
         let resolution: String = rows[0].get("resolution");
+        let resolved_by: Option<String> = rows[0].get("resolved_by");
+        let has_resolved_at: bool = rows[0].get("has_resolved_at");
         assert_eq!(
             status, "resolved",
             "listing removal must resolve a report filed after the last load"
         );
         assert_eq!(resolution, "Taken down.");
+        assert_eq!(resolved_by.as_deref(), Some("admin-1"));
+        assert!(
+            has_resolved_at,
+            "listing removal must persist resolved_at on a report the host never loaded"
+        );
         assert_eq!(
             loaded["reports"]["dddddddd-eeee-ffff-0000-111111111111"]["status"],
             "resolved"
+        );
+        assert_eq!(
+            loaded["reports"]["dddddddd-eeee-ffff-0000-111111111111"]["resolved_by"],
+            "admin-1"
+        );
+        assert!(
+            loaded["reports"]["dddddddd-eeee-ffff-0000-111111111111"]["resolved_at"]
+                .as_str()
+                .is_some_and(|value| !value.is_empty()),
+            "reload must keep the resolution time: {loaded}"
+        );
+    }
+
+    #[test]
+    fn a_failed_removal_does_not_leave_an_unseen_report_resolved() {
+        let _guard = db_guard();
+        let Some(mut client) = local_client() else {
+            return;
+        };
+        ensure_shop_tables(&mut client);
+        client
+            .batch_execute(
+                "delete from shop_reports where id = 'eeeeeeee-ffff-0000-1111-222222222222';
+                 delete from shop_submissions where id = 'cccccccc-dddd-eeee-ffff-000000000003';
+                 insert into shop_submissions (id, owner_id, kind, item_id, title, status)
+                 values ('cccccccc-dddd-eeee-ffff-000000000003', 'seller-1', 'scenario', 'fog-chapel', 'Fog chapel', 'approved');
+                 insert into shop_reports (id, submission_id, reporter_id, reason, details, status, resolution)
+                 values ('eeeeeeee-ffff-0000-1111-222222222222', 'cccccccc-dddd-eeee-ffff-000000000003', 'player-1', 'other', 'spam', 'open', '');",
+            )
+            .expect("unseen report");
+        let previous = load_state(&mut client).expect("previous state");
+        let mut removal = previous.clone();
+        removal["reports"] = json!({});
+        removal["submissions"]["cccccccc-dddd-eeee-ffff-000000000003"]["status"] = json!("removed");
+        removal["submissions"]["cccccccc-dddd-eeee-ffff-000000000003"]["review_note"] =
+            json!("Taken down.");
+        removal["submissions"]["cccccccc-dddd-eeee-ffff-000000000003"]["reviewed_by"] =
+            json!("admin-1");
+        client
+            .batch_execute("alter table platform_secrets rename to platform_secrets_hidden")
+            .expect("hide snapshot table");
+        let saved = save_state(&mut client, &removal);
+        let _ =
+            client.batch_execute("alter table platform_secrets_hidden rename to platform_secrets");
+        let rolled = save_state(&mut client, &previous);
+        let listing = client
+            .query(
+                "select status from shop_submissions where id = 'cccccccc-dddd-eeee-ffff-000000000003'",
+                &[],
+            )
+            .expect("listing row");
+        let report = client
+            .query(
+                "select status from shop_reports where id = 'eeeeeeee-ffff-0000-1111-222222222222'",
+                &[],
+            )
+            .expect("report row");
+        let _ = client.batch_execute(
+            "delete from shop_reports where id = 'eeeeeeee-ffff-0000-1111-222222222222';
+             delete from shop_submissions where id = 'cccccccc-dddd-eeee-ffff-000000000003';",
+        );
+        assert!(
+            saved.is_err(),
+            "hiding the snapshot table must fail the removal save: {saved:?}"
+        );
+        assert!(
+            rolled.is_ok(),
+            "rollback save must restore the previous snapshot: {rolled:?}"
+        );
+        let listing_status: String = listing[0].get("status");
+        let report_status: String = report[0].get("status");
+        assert_eq!(listing_status, "approved");
+        assert_eq!(
+            report_status, "open",
+            "a failed removal must not leave an unseen report resolved"
         );
     }
 
