@@ -1544,16 +1544,16 @@ class Engine:
                 opposition = self._resolve(versus)
                 if opposition.id == ent.id:
                     raise EngineError("choose another actor")
-            inputs = {
-                "standalone": True,
-                "opacity": self._quorum_state().get("opacity") if self.supports_quorum else None,
-                "ability": ability, "difficulty": difficulty, "dc": dc, "bonus": bonus,
-                "penalty": penalty, "spend": spend, "invokes": invokes, "pool": pool,
-                "position": position, "effect": effect, "focus": focus, "purpose": purpose,
-                "footing_changed": footing_changed, "target_rank": target_rank,
-                "versus": versus,
-            }
+            from . import wave4_catalog
             try:
+                inputs = wave4_catalog.prepare(
+                    self, ent, ability=ability, difficulty=difficulty, dc=dc,
+                    bonus=bonus, penalty=penalty, spend=spend, invokes=invokes,
+                    pool=pool, position=position, effect=effect, focus=focus,
+                    purpose=purpose, footing_changed=footing_changed,
+                    target_rank=target_rank,
+                )
+                inputs["versus"] = versus
                 report = core_bridge.resolve_check(
                     self._check_spec, ent, inputs, self.roller, opposition=opposition,
                 )
@@ -1564,7 +1564,13 @@ class Engine:
             if self._check_spec["receipt"] == "check":
                 return self._record_ability(ability, actor, purpose, report)
             faces = report.pop("dice")
-            return self._record_check(ent, ability, self._check_spec["family"], purpose, faces, Outcome(**report))
+            outcome = wave4_catalog.apply(
+                self, ent, Outcome(**report), ability=ability,
+                difficulty=difficulty, spend=spend, dc=dc, pool=pool,
+                effect=effect, purpose=purpose,
+            )
+            return self._record_check(
+                ent, ability, self._check_spec["family"], purpose, faces, outcome)
         from .core_bridge import require_python_gameplay
         require_python_gameplay("system_check")
         family = "quorum" if self.supports_quorum else engines.family_for(ruleset)

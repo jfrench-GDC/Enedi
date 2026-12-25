@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-enedi-page="join">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -104,108 +104,6 @@
   <div class="err" id="err" hidden></div>
   <div class="seats" id="seats"></div>
   <p class="busy" id="busy" hidden>Claiming…</p>
-<script>
-(function () {
-  const $ = (id) => document.getElementById(id);
-  const params = new URLSearchParams(location.search);
-  const token = params.get("k");
-
-  async function api(path, opts) {
-    const res = await fetch(path, Object.assign({
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-    }, opts || {}));
-    const text = await res.text();
-    let data = {};
-    try { data = text ? JSON.parse(text) : {}; } catch (_) { data = { error: text }; }
-    if (!res.ok) {
-      const err = new Error(data.error || res.statusText || "request failed");
-      err.status = res.status;
-      err.data = data;
-      throw err;
-    }
-    return data;
-  }
-
-  function showErr(msg) {
-    const el = $("err");
-    if (!msg) { el.hidden = true; el.textContent = ""; return; }
-    el.hidden = false;
-    el.textContent = msg;
-  }
-
-  function render(seats) {
-    const host = $("seats");
-    host.innerHTML = "";
-    (seats || []).forEach((s) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "seat " + (s.open ? "open" : "filled");
-      btn.disabled = !s.open;
-      btn.dataset.seat = s.id;
-      const meta = s.open ? "Open — tap to sit" : ("Filled — " + (s.label || s.name));
-      btn.innerHTML = "<span>" + escapeHtml(s.name) + "</span>"
-        + "<span class=\"meta\">" + escapeHtml(meta) + "</span>";
-      if (s.open) {
-        btn.addEventListener("click", () => claim(s.id));
-      }
-      host.appendChild(btn);
-    });
-    if (!(seats || []).length) {
-      host.innerHTML = "<p class=\"busy\">This scenario has no party seats.</p>";
-    }
-  }
-
-  function escapeHtml(s) {
-    return String(s || "").replace(/[&<>"']/g, (c) => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
-    })[c]);
-  }
-
-  async function claim(seat) {
-    showErr("");
-    $("busy").hidden = false;
-    try {
-      const data = await api("/api/seats/claim", {
-        method: "POST",
-        body: JSON.stringify({ seat }),
-      });
-      location.replace("/?view=phone");
-      return data;
-    } catch (e) {
-      showErr(e.message || "Could not claim that seat");
-      if (e.data && e.data.seats) render(e.data.seats);
-      else await load();
-    } finally {
-      $("busy").hidden = true;
-    }
-  }
-
-  async function load() {
-    try {
-      if (token) {
-        // Prime the table cookie from the QR / join link.
-        await fetch("/join?k=" + encodeURIComponent(token), { credentials: "same-origin" });
-      }
-      const state = await api("/api/state");
-      $("scenario").textContent = (state.scenario || "Table") + " — pick an open seat";
-      const seats = await api("/api/seats");
-      render(seats.seats || state.party || []);
-      // Already seated? go play.
-      if (state.seat && (seats.seats || []).some((s) => s.id === state.seat && s.filled)) {
-        const mine = (seats.seats || []).find((s) => s.id === state.seat);
-        if (mine && !mine.open) {
-          /* stay on lobby if they want to switch — only auto-jump when solo */
-          if ((seats.seats || []).length === 1) location.replace("/?view=phone");
-        }
-      }
-    } catch (e) {
-      showErr(e.message || "Cannot reach the table. Open the QR link from the host.");
-    }
-  }
-
-  load();
-})();
-</script>
+<script type="module" src="/boot.js"></script>
 </body>
 </html>
