@@ -413,6 +413,42 @@ class TestStudioWeb(unittest.TestCase):
             saved = json.loads(Path(state).read_text())
             self.assertIs(saved["accounts"]["later-verified"].get("email_verified"), True)
 
+    def test_relay_refuses_an_unsigned_shop_upload(self) -> None:
+        shop = studio_web.PLATFORM["DM_PLATFORM_SHOP"]
+        self.get(f"/play?k={TOKEN}")
+        secret = "relay-test-secret"
+        key = "submissions/seller-1/stolen/package.zip"
+        original = base64.b64encode(b"original-package").decode()
+        replaced = base64.b64encode(b"substituted-package").decode()
+        with tempfile.TemporaryDirectory() as tmp:
+            state = os.path.join(tmp, "platform-host.json")
+            Path(state).write_text(json.dumps({"objects": {key: original}}), encoding="utf-8")
+            env = {
+                "DM_PLATFORM_STATE": state,
+                "DM_PLATFORM_LIVE": "0",
+                "DM_PLATFORM_SIGNING_SECRET": secret,
+            }
+            with patch.dict(os.environ, env):
+                code, reply = self.post("/api/platform", {
+                    "method": "POST",
+                    "url": f"{shop}/upload",
+                    "body": base64.b64encode(json.dumps({
+                        "key": key, "bytes_b64": replaced,
+                    }).encode()).decode(),
+                })
+                self.assertEqual(code, 403)
+                saved = json.loads(Path(state).read_text())
+                self.assertEqual(saved.get("objects", {}).get(key), original)
+                expires = int(time.time()) + 600
+                sig = hmac.new(
+                    secret.encode(), f"GET:{key}:{expires}".encode(), hashlib.sha256
+                ).hexdigest()
+                got, _, body = self.get(
+                    f"/api/object/{key}?expires={expires}&method=GET&sig={sig}")
+                self.assertEqual(got, 200)
+                self.assertEqual(body, b"original-package")
+                self.assertIn("not relayed", reply.get("error", ""))
+
     def test_object_route_refuses_the_compiled_signing_secret(self) -> None:
         self.get(f"/play?k={TOKEN}")
         key = "submissions/seller-1/x/package.zip"

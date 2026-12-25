@@ -86,6 +86,18 @@ class _Unfollowed(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_Unfollowed)
 
 
+_SHOP_ROUTES = frozenset({
+    "/submit/start", "/submit/finish", "/submit/withdraw", "/download", "/covers",
+    "/admin/review", "/admin/recheck", "/install",
+})
+
+
+def _shop_route(path: str) -> str:
+    if path.startswith("/shop/"):
+        return path[5:]
+    return path
+
+
 def _shop_or_sync(url: str) -> str:
     """Return ``shop`` or ``sync`` when ``url`` is a shop or social-sync address."""
     try:
@@ -278,8 +290,10 @@ def _rust_platform(kind: str, method: str, url: str, headers: dict, data: bytes 
         accounts = state.setdefault("accounts", {})
         _store_seller_account(accounts, sub, token)
     path = urlsplit(url).path or "/"
-    if kind == "shop" and path.startswith("/shop/"):
-        path = path[5:]
+    if kind == "shop":
+        path = _shop_route(path)
+        if path not in _SHOP_ROUTES:
+            raise Refused("That shop route is not relayed.")
     body = {}
     if data:
         try:
