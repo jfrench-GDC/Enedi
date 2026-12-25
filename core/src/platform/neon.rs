@@ -107,6 +107,46 @@ pub fn merge_unseen_reports(state: &mut Value, live: &Value) {
     }
 }
 
+fn resolve_reports_for_removed_listings(state: &mut Value) {
+    let Some(submissions) = state.get("submissions").and_then(Value::as_object).cloned() else {
+        return;
+    };
+    let Some(reports) = state.get_mut("reports").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for report in reports.values_mut() {
+        if report.get("status").and_then(Value::as_str) != Some("open") {
+            continue;
+        }
+        let Some(submission_id) = report.get("submission_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(submission) = submissions.get(submission_id) else {
+            continue;
+        };
+        if submission.get("status").and_then(Value::as_str) != Some("removed") {
+            continue;
+        }
+        report["status"] = json!("resolved");
+        if report
+            .get("resolution")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .is_empty()
+        {
+            report["resolution"] = submission.get("review_note").cloned().unwrap_or(json!(""));
+        }
+        if report
+            .get("resolved_by")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .is_empty()
+        {
+            report["resolved_by"] = submission.get("reviewed_by").cloned().unwrap_or(json!(""));
+        }
+    }
+}
+
 fn load_snapshot(client: &mut Client) -> Result<Option<Value>, String> {
     let rows = client
         .query(
@@ -208,10 +248,9 @@ fn secrets(client: &mut Client) -> Result<Value, String> {
 
 pub fn save_state(client: &mut Client, state: &Value) -> Result<(), String> {
     let mut owned = state.clone();
-    if owned.get("reports").and_then(Value::as_object).is_some() {
-        let live = load_reports(client)?;
-        merge_unseen_reports(&mut owned, &live);
-    }
+    let live = load_reports(client)?;
+    merge_unseen_reports(&mut owned, &live);
+    resolve_reports_for_removed_listings(&mut owned);
     let state = &owned;
     if let Some(submissions) = state.get("submissions").and_then(Value::as_object) {
         for (id, row) in submissions {
@@ -935,6 +974,56 @@ mod tests {
                 .get("bbbbbbbb-cccc-dddd-eeee-ffffffffffff")
                 .is_some(),
             "the next load must still see the player report: {loaded}"
+        );
+    }
+
+    #[test]
+    fn removing_a_listing_resolves_a_report_the_host_never_loaded() {
+        let _guard = db_guard();
+        let Some(mut client) = local_client() else {
+            return;
+        };
+        ensure_shop_tables(&mut client);
+        client
+            .batch_execute(
+                "delete from shop_reports where id = 'dddddddd-eeee-ffff-0000-111111111111';
+                 delete from shop_submissions where id = 'cccccccc-dddd-eeee-ffff-000000000002';
+                 insert into shop_submissions (id, owner_id, kind, item_id, title, status)
+                 values ('cccccccc-dddd-eeee-ffff-000000000002', 'seller-1', 'scenario', 'fog-chapel', 'Fog chapel', 'approved');
+                 insert into shop_reports (id, submission_id, reporter_id, reason, details, status, resolution)
+                 values ('dddddddd-eeee-ffff-0000-111111111111', 'cccccccc-dddd-eeee-ffff-000000000002', 'player-1', 'other', 'spam', 'open', '');",
+            )
+            .expect("unseen report");
+        let mut stale = load_state(&mut client).expect("load before removal");
+        stale["reports"] = json!({});
+        stale["submissions"]["cccccccc-dddd-eeee-ffff-000000000002"]["status"] = json!("removed");
+        stale["submissions"]["cccccccc-dddd-eeee-ffff-000000000002"]["review_note"] =
+            json!("Taken down.");
+        stale["submissions"]["cccccccc-dddd-eeee-ffff-000000000002"]["reviewed_by"] =
+            json!("admin-1");
+        save_state(&mut client, &stale).expect("remove listing");
+        let rows = client
+            .query(
+                "select status, resolution from shop_reports where id = 'dddddddd-eeee-ffff-0000-111111111111'",
+                &[],
+            )
+            .expect("report row");
+        let loaded = load_state(&mut client).expect("reload");
+        let _ = client.batch_execute(
+            "delete from shop_reports where id = 'dddddddd-eeee-ffff-0000-111111111111';
+             delete from shop_submissions where id = 'cccccccc-dddd-eeee-ffff-000000000002';",
+        );
+        assert_eq!(rows.len(), 1, "the unseen report must stay in the table");
+        let status: String = rows[0].get("status");
+        let resolution: String = rows[0].get("resolution");
+        assert_eq!(
+            status, "resolved",
+            "listing removal must resolve a report filed after the last load"
+        );
+        assert_eq!(resolution, "Taken down.");
+        assert_eq!(
+            loaded["reports"]["dddddddd-eeee-ffff-0000-111111111111"]["status"],
+            "resolved"
         );
     }
 
