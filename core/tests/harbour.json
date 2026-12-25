@@ -63,7 +63,8 @@
         {"op":"add","capture":"die","right":{"read":"ada.field.insight"},"output":"total"},
         {"op":"margin","left":"total","right":{"literal":4},"capture":"margin"},
         {"op":"pass","margin":"margin","output":"found"},
-        {"op":"remember","amount":{"read":"ada.resource.oil"},"output":"spare"}
+        {"op":"remember","amount":{"read":"ada.resource.oil"},"output":"spare"},
+        {"op":"remember","amount":{"read":"ada.zone.hand","reading":"icons","at":"scroll"},"output":"held"}
       ]},
       {"owner":"ada","id":"flare","access":"helper","automation_level":"automated","available":{"kind":"all","of":[{"kind":"compare","op":"gte","left":{"read":"ada.track.light"},"right":{"literal":0}}]},"steps":[
         {"op":"effect","effect":{"op":"assign","account":"ada.resource.oil","value":{"literal":2}}},

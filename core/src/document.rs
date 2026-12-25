@@ -1206,7 +1206,11 @@ fn procedure_label(ruleset: &Ruleset, procedure: &Procedure) -> String {
 fn lower_number(path: &str, amount: &Amount) -> Result<Value, Fault> {
     match amount {
         Amount::Literal(n) => Ok(json!({"lit":n})),
-        Amount::Read(key) => {
+        Amount::Read {
+            read: key,
+            reading,
+            at,
+        } => {
             let parts = key.split('.').collect::<Vec<_>>();
             let [owner, kind, id] = parts.as_slice() else {
                 return Err(fault(path, "INVALID_REFERENCE", key.clone()));
@@ -1215,9 +1219,27 @@ fn lower_number(path: &str, amount: &Amount) -> Result<Value, Fault> {
                 "value" => "value",
                 "field" | "resource" => "resource",
                 "track" => "track",
+                "zone" => "zone",
+                "card" => "card",
                 _ => return Err(fault(path, "NOT_EXECUTABLE", key.clone())),
             };
-            Ok(json!({"ref":format!("{prefix}.{owner}.{id}")}))
+            let reference = if matches!(*kind, "zone" | "card") {
+                format!("{prefix}.{id}")
+            } else {
+                format!("{prefix}.{owner}.{id}")
+            };
+            let mut node = json!({"ref": reference});
+            if let Some(reading) = reading {
+                node["reading"] = json!(reading);
+            }
+            if let Some(at) = at {
+                node["at"] = if at.is_object() {
+                    at.as_ref().clone()
+                } else {
+                    json!({"lit": at.as_ref()})
+                };
+            }
+            Ok(node)
         }
     }
 }

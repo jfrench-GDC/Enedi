@@ -19,6 +19,7 @@ pub mod mirror;
 pub mod model;
 pub mod offers;
 pub mod pack;
+pub mod piles;
 #[cfg(feature = "python")]
 mod python_persist;
 pub mod rehearsal;

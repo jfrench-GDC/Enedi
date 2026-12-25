@@ -186,11 +186,130 @@ pub enum TypedValue {
     Instrument(String),
     Lookup(String),
 }
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Amount {
     Literal(i64),
-    Read(String),
+    Read {
+        read: String,
+        reading: Option<String>,
+        at: Option<Box<serde_json::Value>>,
+    },
+}
+
+impl Serialize for Amount {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        match self {
+            Self::Literal(number) => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("literal", number)?;
+                map.end()
+            }
+            Self::Read { read, reading, at } => {
+                let mut map = serializer.serialize_map(Some(
+                    1 + usize::from(reading.is_some()) + usize::from(at.is_some()),
+                ))?;
+                map.serialize_entry("read", read)?;
+                if let Some(reading) = reading {
+                    map.serialize_entry("reading", reading)?;
+                }
+                if let Some(at) = at {
+                    map.serialize_entry("at", at)?;
+                }
+                map.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Amount {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Some(number) = value.get("literal").and_then(serde_json::Value::as_i64) {
+            return Ok(Self::Literal(number));
+        }
+        if let Some(read) = value.get("read").and_then(serde_json::Value::as_str) {
+            return Ok(Self::Read {
+                read: read.to_string(),
+                reading: value
+                    .get("reading")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string),
+                at: match value.get("at") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(node) => Some(Box::new(node.clone())),
+                },
+            });
+        }
+        Err(serde::de::Error::custom(
+            "expected a literal or a read amount",
+        ))
+    }
+}
+
+impl JsonSchema for Amount {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Amount".into()
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "oneOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "literal": {"type": "integer", "format": "int64"}
+                    },
+                    "required": ["literal"],
+                    "additionalProperties": false
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "read": {"type": "string"},
+                        "reading": {"type": "string"},
+                        "at": {
+                            "oneOf": [
+                                {"type": "string"},
+                                {"type": "object"}
+                            ]
+                        }
+                    },
+                    "required": ["read"],
+                    "additionalProperties": false
+                }
+            ]
+        })
+    }
+}
+
+impl Amount {
+    pub fn read(key: impl Into<String>) -> Self {
+        Self::Read {
+            read: key.into(),
+            reading: None,
+            at: None,
+        }
+    }
+
+    pub fn pile(
+        key: impl Into<String>,
+        reading: impl Into<String>,
+        at: Option<serde_json::Value>,
+    ) -> Self {
+        Self::Read {
+            read: key.into(),
+            reading: Some(reading.into()),
+            at: at.map(Box::new),
+        }
+    }
+
+    pub fn read_key(&self) -> Option<&str> {
+        match self {
+            Self::Read { read, .. } => Some(read),
+            Self::Literal(_) => None,
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

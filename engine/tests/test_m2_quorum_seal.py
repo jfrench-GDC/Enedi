@@ -1,12 +1,11 @@
-"""Set this seat's sealed digest from the authored frame digest. No die.
+"""Seal this seat to the live Frame digest. No die.
 
 The catalog decision is recorded here before a procedures campaign plays it.
 Engine.quorum_move seal writes this seat's seal to frame_digest(frame).
-consensus_sealed is true only when every seat sealed the same digest. A seated
-digest of zero is refused. The other seat's seal is not read. Drift,
-win_predicate, propose, and retrieve stay on the catalog. Quorum stays a
-Python builtin. Full multi-seat consensus_sealed stays on the catalog until
-peer wiring.
+consensus_sealed is true only when every party seat sealed the same digest. A
+seated empty Frame is refused. Each seal writes the live digest. Drift,
+win_predicate, propose, and retrieve stay on their own seated or catalog
+paths. Quorum stays a Python builtin.
 """
 
 import copy
@@ -30,12 +29,10 @@ from dmcore.state import StateStore
 
 from tests._util import FakeRoller
 
-# Authored numeric stand-in for the catalog string frame_digest.
-DIGEST = 42
-EMPTY = 0
 ADA_ROLE = "composer"
 BO_ROLE = "scout"
 SEED = "seed-carrier"
+DIGEST = procedures._digest_of(quorum_seal_document(), ["carrier"])
 
 
 def _party(*, ada_role=ADA_ROLE, bo_role=BO_ROLE):
@@ -171,18 +168,21 @@ class PythonQuorumSeal(unittest.TestCase):
         self.assertEqual(engine._resolve("ada").data["role"], ADA_ROLE)
 
     def test_the_procedure_sets_sealed_from_the_digest_and_uses_no_die(self):
-        doc = quorum_seal_document(digest=DIGEST)
+        doc = quorum_seal_document()
         self.assertEqual(procedures.diagnose(doc), [])
         seal = next(row for row in doc["procedures"] if row["id"] == "seal")
         self.assertNotIn("roll", [step["op"] for step in seal["steps"]])
         self.assertEqual(seal["steps"][0], {
-            "op": "adjust", "resource": "sealed", "set": {"ref": "value.digest"},
+            "op": "adjust", "resource": "sealed",
+            "set": {"ref": "zone.frame", "reading": "digest"},
         })
         self.assertEqual(seal["steps"][1], {
             "op": "adjust", "resource": "sealed_mark", "amount": {"lit": 1},
         })
         self.assertEqual(seal["available"], {"all": [
-            {"calc": "gte", "of": [{"ref": "value.digest"}, {"lit": 1}]},
+            {"calc": "gte", "of": [
+                {"ref": "zone.frame", "reading": "digest"}, {"lit": 1},
+            ]},
             {"calc": "eq", "of": [{"ref": "resource.sealed"}, {"lit": 0}]},
         ]})
         profile = {
@@ -196,18 +196,33 @@ class PythonQuorumSeal(unittest.TestCase):
             row for row in host["plan"]["document"]["procedures"]
             if row["id"] == "seal"
         )
-        self.assertEqual(stored["steps"][0]["set"], {"ref": "value.digest"})
+        self.assertEqual(stored["steps"][0]["set"], {
+            "ref": "zone.frame", "reading": "digest",
+        })
         self.assertEqual(stored["steps"][1]["amount"], {"lit": 1})
+        standin = quorum_seal_document()
+        standin["values"] = [
+            {"id": "digest", "label": "Digest", "type": "number", "initial": DIGEST},
+        ]
+        standin["procedures"][0]["steps"][0]["set"] = {"ref": "value.digest"}
+        profile["procedures"] = standin
+        host = compile_profile(profile)
+        self.assertTrue(host["ok"], host.get("diagnostics"))
+        stored = next(
+            row for row in host["plan"]["document"]["procedures"]
+            if row["id"] == "seal"
+        )
+        self.assertEqual(stored["steps"][0]["set"], {"ref": "value.digest"})
 
     def test_an_empty_digest_is_refused_and_a_digest_seals(self):
         refused = run(
-            quorum_seal_document(digest=EMPTY), "seal", {},
+            quorum_seal_document(empty=True), "seal", {},
             actor="ada",
         )
         self.assertEqual(refused["status"], "refused")
         self.assertEqual(refused.get("reason"), "unavailable")
 
-        runner = Runner(quorum_seal_document(digest=DIGEST))
+        runner = Runner(quorum_seal_document())
         sealed = runner.start("seal", {}, actor="ada")
         self.assertEqual(sealed["status"], "completed")
         self.assertEqual(_kept(sealed, "sealed"), DIGEST)
@@ -220,6 +235,15 @@ class PythonQuorumSeal(unittest.TestCase):
         self.assertEqual(runner.values[("ada", "sealed")], DIGEST)
         self.assertEqual(runner.values[("ada", "sealed_mark")], 1)
 
+        renamed = quorum_seal_document()
+        renamed["zones"][0]["id"] = "ledger"
+        seal = renamed["procedures"][0]
+        seal["steps"][0]["set"]["ref"] = "zone.ledger"
+        seal["available"]["all"][0]["of"][0]["ref"] = "zone.ledger"
+        sealed = run(renamed, "seal", {}, actor="ada")
+        self.assertEqual(sealed["status"], "completed")
+        self.assertEqual(_kept(sealed, "sealed"), procedures._digest_of(renamed, ["carrier"]))
+
 
 @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustQuorumSeal(unittest.TestCase):
@@ -231,8 +255,8 @@ class RustQuorumSeal(unittest.TestCase):
         self.addCleanup(overlay.stop)
         self.store = StateStore(enable_mirror=False)
 
-    def _open(self, campaign, *, digest=DIGEST):
-        doc = quorum_seal_document(digest=digest)
+    def _open(self, campaign, *, empty=False):
+        doc = quorum_seal_document(empty=empty)
         systems.save_profile({
             "id": "quorum-seal", "name": "Seal", "family": "blank",
             "procedures": doc, "procedures_intent": "replace",
@@ -254,7 +278,7 @@ class RustQuorumSeal(unittest.TestCase):
         return Engine(built, store=self.store, roller=FakeRoller())
 
     def test_the_compiler_sets_sealed_from_the_digest(self):
-        doc = quorum_seal_document(digest=DIGEST)
+        doc = quorum_seal_document()
         self.assertEqual(procedures.diagnose(doc), [])
         profile = {
             "id": "quorum-seal", "name": "Seal", "family": "blank",
@@ -271,7 +295,7 @@ class RustQuorumSeal(unittest.TestCase):
             "effect": {
                 "op": "assign",
                 "account": "actor.resource.sealed",
-                "value": {"read": "settings.value.digest"},
+                "value": {"read": "actor.zone.frame", "reading": "digest"},
             },
         })
         self.assertEqual(steps[1], {
@@ -282,12 +306,17 @@ class RustQuorumSeal(unittest.TestCase):
                 "delta": {"literal": 1},
             },
         })
+        self.assertEqual(steps[2]["effect"]["value"], {
+            "read": "actor.resource.sealed",
+            "reading": "matching",
+            "at": {"ref": "zone.frame", "reading": "digest"},
+        })
         self.assertEqual(imported["draft"]["rules"]["procedures"][0]["available"], {
             "kind": "all",
             "of": [
                 {
                     "kind": "compare", "op": "gte",
-                    "left": {"read": "settings.value.digest"},
+                    "left": {"read": "actor.zone.frame", "reading": "digest"},
                     "right": {"literal": 1},
                 },
                 {
@@ -300,11 +329,23 @@ class RustQuorumSeal(unittest.TestCase):
         host = compile_profile(profile)
         self.assertTrue(host["ok"], host.get("diagnostics"))
         stored = host["plan"]["document"]["procedures"][0]
+        self.assertEqual(stored["steps"][0]["set"], {
+            "ref": "zone.frame", "reading": "digest",
+        })
+        standin = quorum_seal_document()
+        standin["values"] = [
+            {"id": "digest", "label": "Digest", "type": "number", "initial": DIGEST},
+        ]
+        standin["procedures"][0]["steps"][0]["set"] = {"ref": "value.digest"}
+        profile["procedures"] = standin
+        host = compile_profile(profile)
+        self.assertTrue(host["ok"], host.get("diagnostics"))
+        stored = host["plan"]["document"]["procedures"][0]
         self.assertEqual(stored["steps"][0]["set"], {"ref": "value.digest"})
-        both = quorum_seal_document(digest=DIGEST)
+        both = quorum_seal_document()
         both["procedures"][0]["steps"] = [{
             "op": "adjust", "resource": "sealed",
-            "set": {"ref": "value.digest"}, "amount": {"lit": 1},
+            "set": {"ref": "zone.frame", "reading": "digest"}, "amount": {"lit": 1},
         }]
         profile["procedures"] = both
         with self.assertRaises(ProcedureError) as refused:
@@ -385,7 +426,7 @@ class RustQuorumSeal(unittest.TestCase):
         self.assertEqual(systems.resolve_runtime("quorum"), {"kind": "builtin"})
 
     def test_an_empty_digest_campaign_refuses_before_the_write(self):
-        engine = self._open("quorum-seal-empty", digest=EMPTY)
+        engine = self._open("quorum-seal-empty", empty=True)
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
             with core_bridge.python_gameplay_disabled():
                 self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")

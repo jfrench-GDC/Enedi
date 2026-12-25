@@ -1,13 +1,12 @@
-"""Lock this seat when seals and drift clear the authored stand-ins. No die.
+"""Lock the Frame when live seals and drift clear the authored win. No die.
 
 The catalog decision is recorded here before a procedures campaign plays it.
 engines.quorum.win_predicate is true when seals meet the protocol for the
-current frame_digest and false when drift is at or over max. Checked in
-_quorum_close_pulse which then sets locked and campaign status won. A seated
-lock requires this seat's sealed digest, drift under max_drift, and an authored
-peer_sealed stand-in. Live multi-seat consensus still goes through catalog
-pulse close. Quorum stays a Python builtin. Retrieve, seal, and drift stay on
-their own ownership rows.
+current frame_digest and false when drift is at or over max. A seated lock
+requires this seat's seal to match the live digest, shared matching seals to
+meet the authored party size, shared drift under max_drift, and a grounded
+Frame. Catalog pulse close still decides a builtin campaign. Retrieve, seal,
+and drift stay on their own ownership rows.
 """
 
 import copy
@@ -31,9 +30,8 @@ from dmcore.state import StateStore
 
 from tests._util import FakeRoller
 
-DIGEST = 42
-EMPTY = 0
 MAX_DRIFT = 3
+DIGEST = procedures._digest_of(quorum_win_document(), ["carrier"])
 ADA_ROLE = "composer"
 BO_ROLE = "scout"
 SEED = "seed-carrier"
@@ -83,7 +81,11 @@ def _sheet(engine, actor):
 
 
 def _kept(result, resource, actor="ada"):
-    return result["values"][json.dumps([actor, resource])]
+    values = result["values"]
+    personal = json.dumps([actor, resource])
+    if personal in values:
+        return values[personal]
+    return values[json.dumps(["shared", resource])]
 
 
 def _current(engine, actor, resource):
@@ -168,7 +170,7 @@ class PythonQuorumWin(unittest.TestCase):
         )
 
     def test_the_procedure_locks_without_a_die(self):
-        doc = quorum_win_document(digest=DIGEST, sealed=DIGEST)
+        doc = quorum_win_document()
         self.assertEqual(procedures.diagnose(doc), [])
         lock = next(row for row in doc["procedures"] if row["id"] == "lock")
         self.assertNotIn("roll", [step["op"] for step in lock["steps"]])
@@ -178,12 +180,47 @@ class PythonQuorumWin(unittest.TestCase):
         self.assertEqual(lock["steps"][1], {
             "op": "adjust", "resource": "won", "amount": {"lit": 1},
         })
+        self.assertEqual(lock["steps"][2], {
+            "op": "adjust", "resource": "drift",
+            "set": {"ref": "zone.frame", "reading": "ungrounded"},
+        })
+        self.assertEqual(lock["available"]["all"][1], {
+            "calc": "eq",
+            "of": [
+                {"ref": "resource.sealed"},
+                {"ref": "zone.frame", "reading": "digest"},
+            ],
+        })
+        self.assertEqual(lock["available"]["all"][2], {
+            "calc": "gte",
+            "of": [
+                {"ref": "resource.matching_seals"},
+                {"ref": "value.min_seals"},
+            ],
+        })
         self.assertEqual(lock["available"], {"all": [
             {"calc": "gte", "of": [{"ref": "resource.sealed"}, {"lit": 1}]},
-            {"calc": "eq", "of": [{"ref": "resource.sealed"}, {"ref": "value.digest"}]},
-            {"calc": "lt", "of": [{"ref": "resource.drift"}, {"ref": "value.max_drift"}]},
+            {"calc": "eq", "of": [
+                {"ref": "resource.sealed"},
+                {"ref": "zone.frame", "reading": "digest"},
+            ]},
+            {"calc": "gte", "of": [
+                {"ref": "resource.matching_seals"},
+                {"ref": "value.min_seals"},
+            ]},
+            {"calc": "gte", "of": [
+                {"ref": "resource.sealed", "reading": "matching",
+                 "at": {"ref": "zone.frame", "reading": "digest"}},
+                {"ref": "value.min_seals"},
+            ]},
+            {"calc": "lt", "of": [
+                {"ref": "value.peek_drift"},
+                {"ref": "value.max_drift"},
+            ]},
+            {"calc": "eq", "of": [
+                {"ref": "zone.frame", "reading": "ungrounded"}, {"lit": 0},
+            ]},
             {"calc": "eq", "of": [{"ref": "resource.locked"}, {"lit": 0}]},
-            {"calc": "eq", "of": [{"ref": "value.peer_sealed"}, {"ref": "value.digest"}]},
         ]})
         profile = {
             "id": "quorum-win", "name": "Lock", "family": "blank",
@@ -198,10 +235,13 @@ class PythonQuorumWin(unittest.TestCase):
         )
         self.assertEqual(stored["steps"][0]["amount"], {"lit": 1})
         self.assertEqual(stored["steps"][1]["amount"], {"lit": 1})
+        self.assertEqual(stored["steps"][2]["set"], {
+            "ref": "zone.frame", "reading": "ungrounded",
+        })
 
     def test_empty_seal_high_drift_and_already_locked_are_refused(self):
         empty = run(
-            quorum_win_document(digest=DIGEST, sealed=EMPTY), "lock", {},
+            quorum_win_document(), "lock", {},
             actor="ada",
         )
         self.assertEqual(empty["status"], "refused")
@@ -209,7 +249,7 @@ class PythonQuorumWin(unittest.TestCase):
 
         high = run(
             quorum_win_document(
-                digest=DIGEST, sealed=DIGEST, drift=MAX_DRIFT,
+                sealed=DIGEST, matching_seals=2, peeked=1, max_drift=2,
             ),
             "lock", {},
             actor="ada",
@@ -217,22 +257,22 @@ class PythonQuorumWin(unittest.TestCase):
         self.assertEqual(high["status"], "refused")
         self.assertEqual(high.get("reason"), "unavailable")
 
-        peer = run(
-            quorum_win_document(
-                digest=DIGEST, sealed=DIGEST, peer_sealed=EMPTY,
-            ),
-            "lock", {},
-            actor="ada",
-        )
+        peer_runner = Runner(quorum_win_document())
+        self.assertEqual(peer_runner.start("seal", {}, actor="ada")["status"], "completed")
+        peer = peer_runner.start("lock", {}, actor="ada")
         self.assertEqual(peer["status"], "refused")
         self.assertEqual(peer.get("reason"), "unavailable")
 
-        runner = Runner(quorum_win_document(digest=DIGEST, sealed=DIGEST))
+        runner = Runner(quorum_win_document())
+        self.assertEqual(runner.start("seal", {}, actor="ada")["status"], "completed")
+        self.assertEqual(runner.start("lock", {}, actor="ada")["status"], "refused")
+        self.assertEqual(runner.start("seal", {}, actor="bo")["status"], "completed")
         locked = runner.start("lock", {}, actor="ada")
         self.assertEqual(locked["status"], "completed")
         self.assertEqual(_kept(locked, "locked"), 1)
         self.assertEqual(_kept(locked, "won"), 1)
         self.assertEqual(_kept(locked, "sealed"), DIGEST)
+        self.assertEqual(locked["values"]['["shared", "drift"]'], 0)
         self.assertEqual(_kept(locked, "drift"), 0)
         self.assertEqual(_kept(locked, "hp"), 10)
 
@@ -276,7 +316,7 @@ class RustQuorumWin(unittest.TestCase):
         return Engine(built, store=self.store, roller=FakeRoller())
 
     def test_the_compiler_locks_from_sealed_and_drift_guards(self):
-        doc = quorum_win_document(digest=DIGEST, sealed=DIGEST)
+        doc = quorum_win_document()
         self.assertEqual(procedures.diagnose(doc), [])
         profile = {
             "id": "quorum-win", "name": "Lock", "family": "blank",
@@ -284,10 +324,11 @@ class RustQuorumWin(unittest.TestCase):
             "procedures": doc,
         }
         imported = core_bridge.import_checks(profile)
-        steps = next(
-            row["steps"] for row in imported["draft"]["rules"]["procedures"]
+        lock = next(
+            row for row in imported["draft"]["rules"]["procedures"]
             if row["id"] == "lock"
         )
+        steps = lock["steps"]
         self.assertEqual(steps[0], {
             "op": "effect",
             "effect": {
@@ -304,42 +345,62 @@ class RustQuorumWin(unittest.TestCase):
                 "delta": {"literal": 1},
             },
         })
+        self.assertEqual(steps[2], {
+            "op": "effect",
+            "effect": {
+                "op": "assign",
+                "account": "actor.resource.drift",
+                "value": {"read": "actor.zone.frame", "reading": "ungrounded"},
+            },
+        })
         self.assertEqual(imported["draft"]["rules"]["procedures"][0]["available"], {
             "kind": "all",
             "of": [
                 {
                     "kind": "compare", "op": "gte",
-                    "left": {"read": "actor.resource.sealed"},
+                    "left": {"read": "actor.zone.frame", "reading": "digest"},
                     "right": {"literal": 1},
                 },
                 {
                     "kind": "compare", "op": "eq",
                     "left": {"read": "actor.resource.sealed"},
-                    "right": {"read": "settings.value.digest"},
-                },
-                {
-                    "kind": "compare", "op": "lt",
-                    "left": {"read": "actor.resource.drift"},
-                    "right": {"read": "settings.value.max_drift"},
-                },
-                {
-                    "kind": "compare", "op": "eq",
-                    "left": {"read": "actor.resource.locked"},
                     "right": {"literal": 0},
-                },
-                {
-                    "kind": "compare", "op": "eq",
-                    "left": {"read": "settings.value.peer_sealed"},
-                    "right": {"read": "settings.value.digest"},
                 },
             ],
         })
+        self.assertEqual(lock["available"]["of"][1], {
+            "kind": "compare", "op": "eq",
+            "left": {"read": "actor.resource.sealed"},
+            "right": {
+                "read": "actor.zone.frame",
+                "reading": "digest",
+            },
+        })
+        self.assertEqual(lock["available"]["of"][2], {
+            "kind": "compare", "op": "gte",
+            "left": {"read": "actor.resource.matching_seals"},
+            "right": {"read": "settings.value.min_seals"},
+        })
+        self.assertEqual(lock["available"]["of"][3]["left"], {
+            "read": "actor.resource.sealed",
+            "reading": "matching",
+            "at": {
+                "ref": "zone.frame",
+                "reading": "digest",
+            },
+        })
         host = compile_profile(profile)
         self.assertTrue(host["ok"], host.get("diagnostics"))
-        stored = host["plan"]["document"]["procedures"][0]
+        stored = next(
+            row for row in host["plan"]["document"]["procedures"]
+            if row["id"] == "lock"
+        )
         self.assertEqual(stored["steps"][0]["amount"], {"lit": 1})
-        both = quorum_win_document(digest=DIGEST, sealed=DIGEST)
-        both["procedures"][0]["steps"] = [{
+        self.assertEqual(stored["steps"][2]["set"], {
+            "ref": "zone.frame", "reading": "ungrounded",
+        })
+        both = quorum_win_document()
+        next(row for row in both["procedures"] if row["id"] == "lock")["steps"] = [{
             "op": "adjust", "resource": "locked",
             "set": {"lit": 1}, "amount": {"lit": 1},
         }]
@@ -349,15 +410,20 @@ class RustQuorumWin(unittest.TestCase):
         self.assertIn("set or amount", str(refused.exception).lower())
 
     def test_a_new_campaign_locks_one_seat_and_leaves_the_other(self):
-        engine = self._open("quorum-win-rust", digest=DIGEST, sealed=DIGEST)
+        engine = self._open("quorum-win-rust-sealed", sealed=DIGEST, matching_seals=2)
+        offer = _offer(engine, "ada")
+        self.assertFalse(offer["blocked"])
+        self.assertEqual(_current(engine, "ada", "sealed"), DIGEST)
+        self.assertEqual(_current(engine, "bo", "sealed"), DIGEST)
+        engine = self._open("quorum-win-rust")
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
             with core_bridge.python_gameplay_disabled():
                 offer = _offer(engine, "ada")
                 self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
                 self.assertEqual(offer["target"], "self")
-                self.assertFalse(offer["blocked"])
-                self.assertEqual(_current(engine, "ada", "sealed"), DIGEST)
-                self.assertEqual(_current(engine, "bo", "sealed"), DIGEST)
+                self.assertEqual(offer["blocked"], "Requirement not met")
+                self.assertEqual(_current(engine, "ada", "sealed"), 0)
+                self.assertEqual(_current(engine, "bo", "sealed"), 0)
                 self.assertEqual(_current(engine, "ada", "locked"), 0)
                 self.assertEqual(_current(engine, "bo", "locked"), 0)
                 self.assertEqual(_current(engine, "ada", "won"), 0)
@@ -368,8 +434,8 @@ class RustQuorumWin(unittest.TestCase):
                 before = engine.campaign.state_signature()
                 with self.assertRaises(EngineError) as aimed:
                     execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "lock",
-                         "target": "ada", "command_id": "lock-ada"},
+                        {"type": "kernel_action", "actor": "bo", "action": "seal",
+                         "target": "ada", "command_id": "seal-ada-aimed"},
                         engine,
                     )
                 self.assertIn("yourself", str(aimed.exception).lower())
@@ -377,6 +443,35 @@ class RustQuorumWin(unittest.TestCase):
                 self.assertEqual(engine.roller.history, [])
                 self.assertEqual(_current(engine, "ada", "locked"), 0)
                 self.assertEqual(_current(engine, "bo", "locked"), 0)
+
+                self.assertEqual(
+                    execute_action(
+                        {"type": "kernel_action", "actor": "ada", "action": "seal",
+                         "command_id": "seal-ada"},
+                        engine,
+                    )["outcome"]["id"],
+                    "resolved",
+                )
+                self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+                self.assertEqual(
+                    execute_action(
+                        {"type": "kernel_action", "actor": "bo", "action": "seal",
+                         "command_id": "seal-bo"},
+                        engine,
+                    )["outcome"]["id"],
+                    "resolved",
+                )
+                self.assertFalse(_offer(engine, "ada")["blocked"])
+
+                before = engine.campaign.state_signature()
+                with self.assertRaises(EngineError) as aimed_lock:
+                    execute_action(
+                        {"type": "kernel_action", "actor": "bo", "action": "lock",
+                         "target": "ada", "command_id": "lock-ada"},
+                        engine,
+                    )
+                self.assertIn("yourself", str(aimed_lock.exception).lower())
+                self.assertEqual(engine.campaign.state_signature(), before)
 
                 locked = execute_action(
                     {"type": "kernel_action", "actor": "ada", "action": "lock",
@@ -426,7 +521,7 @@ class RustQuorumWin(unittest.TestCase):
         self.assertEqual(systems.resolve_runtime("quorum"), {"kind": "builtin"})
 
     def test_an_empty_seal_campaign_refuses_before_the_write(self):
-        engine = self._open("quorum-win-empty", digest=DIGEST, sealed=EMPTY)
+        engine = self._open("quorum-win-empty")
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
             with core_bridge.python_gameplay_disabled():
                 self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
@@ -447,7 +542,8 @@ class RustQuorumWin(unittest.TestCase):
     def test_high_drift_refuses_before_the_write(self):
         engine = self._open(
             "quorum-win-drift",
-            digest=DIGEST, sealed=DIGEST, drift=MAX_DRIFT,
+            sealed=DIGEST, matching_seals=2, peeked=1, max_drift=2,
+            drift=MAX_DRIFT,
         )
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
             with core_bridge.python_gameplay_disabled():
@@ -466,7 +562,9 @@ class RustQuorumWin(unittest.TestCase):
                 self.assertEqual(_current(engine, "ada", "drift"), MAX_DRIFT)
 
     def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("quorum-win-python", digest=DIGEST, sealed=DIGEST)
+        engine = self._open(
+            "quorum-win-python", sealed=DIGEST, matching_seals=2,
+        )
         engine.campaign.procedure_state = {"done_procs": ["older"]}
         engine.roller = FakeRoller([])
         self.assertFalse(_offer(engine, "ada")["blocked"])

@@ -740,6 +740,21 @@
             "read": {
               "type": "string",
               "x-enedi-role": "executable"
+            },
+            "reading": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "at": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object"
+                }
+              ],
+              "x-enedi-role": "executable"
             }
           },
           "required": [
