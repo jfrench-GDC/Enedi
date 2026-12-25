@@ -26,6 +26,7 @@ pub mod pack_harvest;
 pub mod pack_launch;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod platform;
+pub mod protocol;
 #[cfg(feature = "python")]
 mod python_persist;
 pub mod rehearsal;

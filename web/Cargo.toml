@@ -1,0 +1,66 @@
+[package]
+name = "enedi-web"
+version = "0.1.0"
+edition = "2021"
+description = "Browser desk, demo, and site application logic compiled to WebAssembly."
+license-file = "../LICENSE"
+publish = false
+
+[lib]
+name = "enedi_web"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+enedi-core = { path = "../core", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+  "Window",
+  "Crypto",
+  "UrlSearchParams",
+  "Document",
+  "Element",
+  "HtmlElement",
+  "HtmlInputElement",
+  "HtmlTextAreaElement",
+  "HtmlSelectElement",
+  "HtmlButtonElement",
+  "HtmlDialogElement",
+  "HtmlFormElement",
+  "HtmlDetailsElement",
+  "HtmlVideoElement",
+  "HtmlMediaElement",
+  "HtmlImageElement",
+  "HtmlScriptElement",
+  "HtmlHeadElement",
+  "Navigator",
+  "Clipboard",
+  "Event",
+  "EventTarget",
+  "KeyboardEvent",
+  "MouseEvent",
+  "InputEvent",
+  "Storage",
+  "Location",
+  "Headers",
+  "Request",
+  "RequestInit",
+  "RequestMode",
+  "RequestCredentials",
+  "Response",
+  "AbortController",
+  "AbortSignal",
+  "DomTokenList",
+  "CssStyleDeclaration",
+  "Node",
+  "NodeList",
+  "HtmlCollection",
+  "MediaQueryList",
+  "console",
+] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
