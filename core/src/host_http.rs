@@ -160,7 +160,15 @@ impl Host {
         }
         let file_written = self.persist_file()?;
         if !self.config.database_url.is_empty() {
-            let mut client = crate::platform::neon::connect(&self.config.database_url)?;
+            let mut client = match crate::platform::neon::connect(&self.config.database_url) {
+                Ok(client) => client,
+                Err(err) => {
+                    if file_written {
+                        let _ = self.restore_file(previous);
+                    }
+                    return Err(err);
+                }
+            };
             if let Err(err) = crate::platform::neon::save_state(&mut client, &self.platform_state) {
                 if file_written {
                     let _ = self.restore_file(previous);
@@ -221,25 +229,56 @@ fn persist_temp_path(state_path: &str) -> String {
     }
 }
 
-fn promote_recovered_snapshot(state_path: &str) {
-    let tmp = format!("{state_path}.tmp");
-    if read_state_file(&tmp).is_some() {
-        let _ = replace_state_file(&tmp, state_path);
-    }
-    let next = format!("{state_path}.next");
-    if read_state_file(&next).is_some() && read_state_file(&tmp).is_none() {
-        let _ = replace_state_file(&next, state_path);
+fn file_mtime(path: &str) -> Option<SystemTime> {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+}
+
+fn snapshot_is_newer(candidate: &str, current: &str) -> bool {
+    match (file_mtime(candidate), file_mtime(current)) {
+        (Some(candidate_time), Some(current_time)) => candidate_time >= current_time,
+        (Some(_), None) => true,
+        _ => false,
     }
 }
 
-fn discard_failed_temp(tmp: &str, state_path: &str) {
-    let recovered = format!("{state_path}.tmp");
-    if tmp == recovered && read_state_file(&recovered).is_some() {
-        return;
+fn promote_recovered_snapshot(state_path: &str) {
+    let tmp = format!("{state_path}.tmp");
+    let next = format!("{state_path}.next");
+    let mut chosen = None;
+    if read_state_file(state_path).is_some() {
+        chosen = Some(state_path.to_string());
     }
-    if std::path::Path::new(state_path).exists() {
-        let _ = std::fs::remove_file(tmp);
+    for candidate in [&tmp, &next] {
+        if read_state_file(candidate).is_none() {
+            continue;
+        }
+        let take = match &chosen {
+            Some(current) => snapshot_is_newer(candidate, current),
+            None => true,
+        };
+        if take {
+            chosen = Some(candidate.clone());
+        }
     }
+    if let Some(source) = chosen {
+        if source != state_path {
+            let _ = replace_state_file(&source, state_path);
+        }
+    }
+    if read_state_file(state_path).is_some() {
+        if read_state_file(&tmp).is_some() && !snapshot_is_newer(&tmp, state_path) {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        if read_state_file(&next).is_some() && !snapshot_is_newer(&next, state_path) {
+            let _ = std::fs::remove_file(&next);
+        }
+    }
+}
+
+fn discard_failed_temp(tmp: &str, _state_path: &str) {
+    let _ = std::fs::remove_file(tmp);
 }
 
 fn replace_state_file(tmp: &str, dest: &str) -> Result<(), String> {
@@ -2143,6 +2182,145 @@ mod tests {
         assert!(
             saved["objects"].get(key).is_none(),
             "a rejected object write must not reappear from the database: {saved}"
+        );
+    }
+
+    #[test]
+    fn a_failed_replace_does_not_promote_the_rejected_snapshot() {
+        let state_path = temp_state_path();
+        std::fs::write(
+            &state_path,
+            json!({"objects": {"keep.png": "YQ=="}}).to_string(),
+        )
+        .unwrap();
+        let mut host = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let previous = host.platform_state.clone();
+        host.platform_state = json!({"objects": {"keep.png": "YQ==", "rejected.png": "Yg=="}});
+        let blocked = state_path.with_extension("json.blocked");
+        std::fs::rename(&state_path, &blocked).unwrap();
+        std::fs::create_dir(&state_path).unwrap();
+        let bak = format!("{}.bak", state_path.display());
+        std::fs::create_dir(&bak).unwrap();
+        std::fs::write(format!("{bak}/hold"), "x").unwrap();
+        let failed = host.persist(&previous).is_err();
+        let tmp = format!("{}.tmp", state_path.display());
+        let tmp_left = std::path::Path::new(&tmp).exists();
+        let _ = std::fs::remove_dir_all(&state_path);
+        std::fs::rename(&blocked, &state_path).unwrap();
+        let restarted = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert!(
+            failed,
+            "persist must fail when replace cannot install the temp file"
+        );
+        assert!(
+            !tmp_left,
+            "a rejected persist must not leave a readable .tmp snapshot"
+        );
+        assert_eq!(
+            restarted.platform_state["objects"]["keep.png"], "YQ==",
+            "restart must keep the previous live snapshot"
+        );
+        assert!(
+            restarted.platform_state["objects"]
+                .get("rejected.png")
+                .is_none(),
+            "restart must not promote a rejected snapshot"
+        );
+    }
+
+    #[test]
+    fn a_stale_tmp_does_not_outrank_a_newer_live_file() {
+        let state_path = temp_state_path();
+        let tmp = format!("{}.tmp", state_path.display());
+        std::fs::write(&tmp, json!({"objects": {"keep.png": "YQ=="}}).to_string()).unwrap();
+        let stale = SystemTime::now()
+            .checked_sub(std::time::Duration::from_secs(30))
+            .unwrap();
+        std::fs::File::open(&tmp)
+            .unwrap()
+            .set_modified(stale)
+            .unwrap();
+        std::fs::write(
+            &state_path,
+            json!({"objects": {"keep.png": "YQ==", "next.png": "Yg=="}}).to_string(),
+        )
+        .unwrap();
+        let host = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert_eq!(
+            host.platform_state["objects"]["next.png"], "Yg==",
+            "a newer live snapshot must outrank a stale .tmp recovery file"
+        );
+    }
+
+    #[test]
+    fn a_database_connect_failure_restores_the_previous_file() {
+        let _guard = postgres_guard();
+        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
+        });
+        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+            return;
+        };
+        let state_path = temp_state_path();
+        std::fs::write(
+            &state_path,
+            json!({"objects": {"keep.png": "YQ=="}}).to_string(),
+        )
+        .unwrap();
+        client
+            .batch_execute(
+                "create table if not exists platform_secrets (
+                    key text primary key,
+                    value text not null,
+                    updated_at timestamptz not null default now()
+                 );
+                 insert into platform_secrets (key, value) values (
+                    'enedi_host_state',
+                    '{\"objects\":{\"keep.png\":\"YQ==\"}}'
+                 )
+                 on conflict (key) do update set value = excluded.value;",
+            )
+            .expect("snapshot table");
+        let mut host = Host::new(HostConfig {
+            database_url: url,
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let previous = host.platform_state.clone();
+        host.platform_state = json!({"objects": {"keep.png": "YQ==", "rejected.png": "Yg=="}});
+        host.config.database_url =
+            "postgresql://ubuntu@/postgres?host=/var/run/postgresql-missing&sslmode=disable".into();
+        let failed = host.persist(&previous).is_err();
+        let live = std::fs::read_to_string(&state_path).unwrap_or_default();
+        let restarted = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert!(
+            failed,
+            "persist must fail when the database cannot be opened"
+        );
+        assert!(
+            live.contains("keep.png") && !live.contains("rejected.png"),
+            "a connect failure must restore the previous file snapshot: {live}"
+        );
+        assert!(
+            restarted.platform_state["objects"]
+                .get("rejected.png")
+                .is_none(),
+            "restart must not reload a write that failed to reach the database"
         );
     }
 }
