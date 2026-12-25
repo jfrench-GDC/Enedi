@@ -531,7 +531,7 @@ fn apply_attached(
             );
         }
     }
-    let applied = match apply_command(&session.to_string(), &command.to_string()) {
+    let mut applied = match apply_command(&session.to_string(), &command.to_string()) {
         Ok(body) => match serde_json::from_str::<Value>(&body) {
             Ok(value) => value,
             Err(err) => {
@@ -542,6 +542,13 @@ fn apply_attached(
             return refusal(state, "REFUSED", err, None);
         }
     };
+    if let Some(actor) = command
+        .get("actor")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+    {
+        stamp_traffic_actor(&mut applied, session, actor);
+    }
     let mut next = state.clone();
     next.previous = Some(next.campaigns.clone());
     let mut saved = campaign.clone();
@@ -2134,7 +2141,9 @@ fn hide_piles(value: &mut Value, campaign: &Value, seat: &str) {
     let doc = pile_document(campaign, value);
     hide_pile_maps(value, &doc, seat);
     let visible = visible_card_ids(value);
-    hide_hidden_traffic(value, &visible, seat);
+    let hidden = hidden_card_ids(campaign, &doc, seat);
+    let catalog = catalog_card_ids(&doc);
+    hide_hidden_traffic(value, &visible, &hidden, &catalog, seat);
 }
 
 fn visible_card_ids(value: &Value) -> Vec<String> {
@@ -2171,49 +2180,234 @@ fn collect_visible_card_ids(value: &Value, ids: &mut Vec<String>) {
     }
 }
 
-fn hide_hidden_traffic(value: &mut Value, visible: &[String], seat: &str) {
+fn hidden_card_ids(campaign: &Value, doc: &Value, seat: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    collect_hidden_card_ids(campaign, doc, seat, &mut ids);
+    ids
+}
+
+fn collect_hidden_card_ids(value: &Value, doc: &Value, seat: &str, ids: &mut Vec<String>) {
     match value {
         Value::Object(map) => {
-            for key in ["mutations", "events", "trace"] {
-                if let Some(Value::Array(rows)) = map.get_mut(key) {
-                    rows.retain(|row| traffic_visible(row, visible, seat));
+            if let Some(zones) = map.get("zones").and_then(Value::as_object) {
+                for (key, cards) in zones {
+                    if stored_pile_visible(doc, key, seat) {
+                        continue;
+                    }
+                    for card in cards.as_array().into_iter().flatten() {
+                        let id = crate::piles::card_id(card);
+                        if !id.is_empty() && !ids.iter().any(|seen| seen == &id) {
+                            ids.push(id);
+                        }
+                    }
                 }
             }
-            let keys: Vec<String> = map.keys().cloned().collect();
-            for key in keys {
-                if let Some(child) = map.get_mut(&key) {
-                    hide_hidden_traffic(child, visible, seat);
+            for (key, child) in map {
+                if key != "zones" {
+                    collect_hidden_card_ids(child, doc, seat, ids);
                 }
             }
         }
         Value::Array(items) => {
             for item in items {
-                hide_hidden_traffic(item, visible, seat);
+                collect_hidden_card_ids(item, doc, seat, ids);
             }
         }
         _ => {}
     }
 }
 
-fn traffic_visible(row: &Value, visible: &[String], seat: &str) -> bool {
+fn stored_pile_visible(doc: &Value, key: &str, seat: &str) -> bool {
+    if let Some((owner, zone)) = key.split_once('/') {
+        if owner != seat {
+            return false;
+        }
+        return crate::piles::zone_meta(doc, zone)
+            .map(|meta| crate::piles::visible(meta, seat, false))
+            .unwrap_or(false);
+    }
+    crate::piles::zone_meta(doc, key)
+        .map(|meta| crate::piles::visible(meta, seat, false))
+        .unwrap_or(false)
+}
+
+fn catalog_card_ids(doc: &Value) -> Vec<String> {
+    doc.get("cards")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(crate::piles::card_id)
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+fn hide_hidden_traffic(
+    value: &mut Value,
+    visible: &[String],
+    hidden: &[String],
+    catalog: &[String],
+    seat: &str,
+) {
+    match value {
+        Value::Object(map) => {
+            for key in ["mutations", "events", "trace"] {
+                if let Some(Value::Array(rows)) = map.get_mut(key) {
+                    rows.retain(|row| traffic_visible(row, visible, hidden, catalog, seat));
+                }
+            }
+            let keys: Vec<String> = map.keys().cloned().collect();
+            for key in keys {
+                if let Some(child) = map.get_mut(&key) {
+                    hide_hidden_traffic(child, visible, hidden, catalog, seat);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                hide_hidden_traffic(item, visible, hidden, catalog, seat);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn traffic_visible(
+    row: &Value,
+    visible: &[String],
+    hidden: &[String],
+    catalog: &[String],
+    seat: &str,
+) -> bool {
     let mut names = Vec::new();
     collect_traffic_names(row, &mut names);
-    names.iter().all(|name| {
-        if name.contains('/') {
+    if names.iter().any(|name| {
+        name.contains('/') && {
             let owner = name.split('/').next().unwrap_or("");
-            return owner.is_empty() || owner == seat;
+            !owner.is_empty() && owner != seat
         }
-        if visible.iter().any(|card| card == name) {
-            return true;
-        }
-        // A mutation `before` or `card` names a hidden card. Other words stay.
-        !looks_like_hidden_card(row, name)
+    }) {
+        return false;
+    }
+    let cards = traffic_card_ids(row, catalog);
+    if cards.is_empty() {
+        return true;
+    }
+    let actor = traffic_actor(row);
+    if actor.as_deref() == Some(seat) {
+        return true;
+    }
+    // Another seat holding the same authored id does not make that seat's
+    // hidden move public. A card that also sits in a pile this viewer cannot
+    // see stays off the row unless this seat acted.
+    cards.iter().all(|card| {
+        visible.iter().any(|seen| seen == card) && !hidden.iter().any(|seen| seen == card)
     })
 }
 
-fn looks_like_hidden_card(row: &Value, name: &str) -> bool {
-    row.get("card").and_then(Value::as_str) == Some(name)
-        || row.get("before").and_then(Value::as_str) == Some(name)
+fn traffic_actor(row: &Value) -> Option<String> {
+    row.get("actor")
+        .and_then(Value::as_str)
+        .or_else(|| row.pointer("/payload/actor").and_then(Value::as_str))
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+}
+
+fn traffic_card_ids(row: &Value, catalog: &[String]) -> Vec<String> {
+    let mut ids = Vec::new();
+    collect_row_card_ids(row, catalog, &mut ids);
+    ids
+}
+
+fn collect_row_card_ids(value: &Value, catalog: &[String], ids: &mut Vec<String>) {
+    match value {
+        Value::String(text) => {
+            if catalog.iter().any(|card| card == text) {
+                push_card_id(ids, text);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_row_card_ids(item, catalog, ids);
+            }
+        }
+        Value::Object(map) => {
+            for (key, child) in map {
+                if key == "card" || key == "before" {
+                    let id = crate::piles::card_id(child);
+                    if !id.is_empty() {
+                        push_card_id(ids, &id);
+                    }
+                }
+                collect_row_card_ids(child, catalog, ids);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn push_card_id(ids: &mut Vec<String>, id: &str) {
+    if !ids.iter().any(|seen| seen == id) {
+        ids.push(id.to_string());
+    }
+}
+
+fn stamp_traffic_actor(applied: &mut Value, previous: &Value, actor: &str) {
+    stamp_rows(applied, previous, actor);
+    if let Some(session) = applied.get_mut("session") {
+        stamp_rows(session, previous, actor);
+    }
+    stamp_command_log(applied, previous, actor);
+    if let Some(session) = applied.get_mut("session") {
+        stamp_command_log(session, previous, actor);
+    }
+}
+
+fn stamp_command_log(value: &mut Value, previous: &Value, actor: &str) {
+    let Some(log) = value.get_mut("command_log").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let prior = previous
+        .get("command_log")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    for (id, entry) in log.iter_mut() {
+        if prior.get(id) == Some(entry) {
+            continue;
+        }
+        stamp_rows(entry, previous, actor);
+    }
+}
+
+fn stamp_rows(value: &mut Value, previous: &Value, actor: &str) {
+    stamp_row_list(value, previous, "mutations", actor, false);
+    stamp_row_list(value, previous, "events", actor, true);
+}
+
+fn stamp_row_list(value: &mut Value, previous: &Value, key: &str, actor: &str, event: bool) {
+    let prior = previous
+        .get(key)
+        .or_else(|| previous.get("session").and_then(|session| session.get(key)))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(rows) = value.get_mut(key).and_then(Value::as_array_mut) else {
+        return;
+    };
+    for row in rows {
+        if prior.iter().any(|seen| seen == row) {
+            continue;
+        }
+        if event {
+            if row.pointer("/payload/actor").is_none() {
+                if let Some(payload) = row.get_mut("payload").and_then(Value::as_object_mut) {
+                    payload.insert("actor".into(), json!(actor));
+                }
+            }
+        } else if row.get("actor").is_none() {
+            row["actor"] = json!(actor);
+        }
+    }
 }
 
 fn collect_traffic_names(value: &Value, names: &mut Vec<String>) {
@@ -5171,6 +5365,175 @@ mod tests {
             traffic_names_card(&gm_project["view"]["session"]["mutations"], "ada_notes"),
             "gm projection stays unredacted: {gm_project}"
         );
+    }
+
+    #[test]
+    fn a_shared_card_id_does_not_keep_another_seats_hidden_move() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": lantern_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&bo),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-shared-card", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&played),
+            "connection_id": "bo",
+        }));
+        assert_eq!(
+            bo_project["view"]["session"]["zones"]["hand"],
+            json!(["lantern_notes"]),
+            "{bo_project}"
+        );
+        let mutations = &bo_project["view"]["session"]["mutations"];
+        let leaked = mutations.as_array().into_iter().flatten().any(|row| {
+            row.get("card").and_then(Value::as_str) == Some("lantern_notes")
+                || row.get("before").and_then(Value::as_str) == Some("lantern_notes")
+        });
+        assert!(
+            !leaked,
+            "bo still holding lantern_notes must not keep ada's hidden move: {bo_project}"
+        );
+        assert!(
+            traffic_names_card(&played["result"]["session"]["mutations"], "lantern_notes"),
+            "ada still sees her own shared-id move: {played}"
+        );
+        assert!(
+            traffic_names_card(
+                &played["state"]["campaigns"]["lantern-campaign"]["session"]["mutations"],
+                "lantern_notes"
+            ),
+            "saved campaign keeps the shared-id mutation: {played}"
+        );
+    }
+
+    #[test]
+    fn a_nested_event_card_stays_off_another_seats_view() {
+        let mut campaign = distinct_hand_campaign();
+        campaign["document"]["procedures"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": "miss",
+                "actor": "self",
+                "player_action": true,
+                "inputs": [],
+                "steps": [{"op": "move", "card": "secret_slip", "from": "hand", "to": "spent"}]
+            }));
+        campaign["session"]["document"] = campaign["document"].clone();
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": campaign,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&bo),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-miss", "procedure": "miss", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert!(
+            traffic_names_card(
+                &played["state"]["campaigns"]["lantern-campaign"]["session"]["events"],
+                "secret_slip"
+            ),
+            "saved campaign keeps the nested event: {played}"
+        );
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&played),
+            "connection_id": "bo",
+        }));
+        assert!(
+            !traffic_names_card(&bo_project["view"]["session"]["events"], "secret_slip"),
+            "bo view leaked nested secret_slip: {bo_project}"
+        );
+        assert!(
+            !traffic_names_card(&bo_project["view"]["command_log"], "secret_slip")
+                && !traffic_names_card(
+                    &bo_project["view"]["session"]["command_log"],
+                    "secret_slip"
+                ),
+            "bo view leaked nested secret_slip in the command log: {bo_project}"
+        );
+        assert!(
+            traffic_names_card(&played["result"]["session"]["events"], "secret_slip"),
+            "ada still sees her own nested event on the apply result: {played}"
+        );
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&played),
+            "connection_id": "ada",
+        }));
+        assert!(
+            traffic_names_card(&ada_project["view"]["session"]["events"], "secret_slip"),
+            "ada still sees her own nested event: {ada_project}"
+        );
+    }
+
+    #[test]
+    fn a_card_object_mutation_stays_off_another_seats_view() {
+        let row = json!({
+            "source": "interpret:move",
+            "card": {"id": "ada_notes"},
+            "before": {"id": "ada_notes"},
+            "zone_from": "hand",
+            "actor": "ada"
+        });
+        assert!(
+            !traffic_visible(
+                &row,
+                &["bo_notes".into()],
+                &["ada_notes".into()],
+                &["ada_notes".into(), "bo_notes".into()],
+                "bo"
+            ),
+            "a card object must count as a hidden card name"
+        );
+        assert!(traffic_visible(
+            &row,
+            &["ada_notes".into()],
+            &[],
+            &["ada_notes".into(), "bo_notes".into()],
+            "ada"
+        ));
     }
 
     #[test]
