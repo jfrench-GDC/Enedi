@@ -1058,7 +1058,29 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         )
         out = o.to_dict()
         out["ability"] = spec["ability"]  # the skill/characteristic rolled, for the readout
+        recorded = engine._results[-1]["result"] if engine._results else {}
+        if isinstance(recorded, dict):
+            for key in ("opposed", "winner", "degree", "opposition",
+                        "opposition_roll", "opposition_value"):
+                if key in recorded:
+                    out[key] = recorded[key]
         return {"ok": True, "kind": "check", "result": out}
+    if t == "opposed":
+        o = engine.opposed_check(
+            spec["actor"], spec.get("target"), spec["ability"],
+            bonus=int(spec.get("bonus") or 0),
+            penalty=int(spec.get("penalty") or 0),
+            purpose=spec.get("purpose"),
+        )
+        out = o.to_dict()
+        out["ability"] = spec["ability"]
+        recorded = engine._results[-1]["result"] if engine._results else {}
+        if isinstance(recorded, dict):
+            for key in ("opposed", "winner", "degree", "opposition",
+                        "opposition_roll", "opposition_value", "success", "level"):
+                if key in recorded:
+                    out[key] = recorded[key]
+        return {"ok": True, "kind": "opposed", "result": out}
     if t == "attack":
         o = engine.attack(spec["actor"], spec["target"],
                           damage_formula=spec.get("damage"), purpose=spec.get("purpose"))

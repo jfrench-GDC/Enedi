@@ -62,13 +62,16 @@ fn bounded(n: Option<i64>) -> Result<Value> {
 
 impl Frame<'_> {
     fn rating(&self, name: &str) -> Option<i64> {
+        self.rating_in(&self.data["sheet"], name)
+    }
+    fn rating_in(&self, sheet: &Value, name: &str) -> Option<i64> {
         let key = name.trim().to_lowercase();
         if key.is_empty() {
             return None;
         }
         let mut best = None;
         for source in &self.program.sources {
-            let Some(table) = self.data["sheet"][source].as_object() else {
+            let Some(table) = sheet[source].as_object() else {
                 continue;
             };
             for (label, value) in table {
@@ -91,7 +94,7 @@ impl Frame<'_> {
         self.program
             .aliases
             .get(&key)
-            .and_then(|field| number(&self.data["sheet"][field]).ok())
+            .and_then(|field| number(&sheet[field]).ok())
             .or(best)
     }
     fn bind(&mut self, steps: &[(String, Value)]) -> Result<()> {
@@ -257,6 +260,17 @@ impl Frame<'_> {
             ("rating", [name]) => Ok(json!(
                 self.rating(name.as_str().ok_or("Expected a field name")?)
             )),
+            ("other_rating", [name]) => {
+                let sheet = self
+                    .data
+                    .get("opposition")
+                    .filter(|value| value.is_object())
+                    .ok_or("Opposed check needs the other sheet")?;
+                Ok(json!(self.rating_in(
+                    sheet,
+                    name.as_str().ok_or("Expected a field name")?
+                )))
+            }
             ("require", [val]) if val.is_null() => Err(format!(
                 "{} has no rating for {}",
                 self.data["name"].as_str().unwrap_or("Actor"),
@@ -442,5 +456,38 @@ mod tests {
             request["faces"] = json!(faces);
             assert!(evaluate(&request.to_string()).is_err());
         }
+    }
+
+    #[test]
+    fn other_rating_reads_the_opposition_sheet_and_refuses_a_missing_one() {
+        let program = json!({
+            "version": 1,
+            "sources": ["skills"],
+            "setup": [["theirs", ["require", ["other_rating", "$input.ability"]]]],
+            "draws": [],
+            "resolve": [],
+            "report": {
+                "success": true, "natural": 1, "total": "$theirs", "modifier": 0, "margin": 0,
+                "level": "ok", "detail": {}, "dice": "$faces"
+            }
+        });
+        let mut request = json!({
+            "program": program,
+            "rules": {},
+            "sheet": {"skills": {"Notice": 10}},
+            "opposition": {"skills": {"Notice": 40}},
+            "name": "Ada",
+            "inputs": {"ability": "Notice"},
+            "faces": []
+        });
+        let report: Value = serde_json::from_str(&evaluate(&request.to_string()).unwrap()).unwrap();
+        assert_eq!(report["total"], 40);
+        request["opposition"] = Value::Null;
+        assert!(evaluate(&request.to_string())
+            .unwrap_err()
+            .contains("Opposed check needs the other sheet"));
+        request["opposition"] = json!({"skills": {"Notice": 40}});
+        request["inputs"]["ability"] = json!("Missing");
+        assert!(evaluate(&request.to_string()).is_err());
     }
 }

@@ -1069,12 +1069,89 @@ class Engine:
         self._save()
         return outcome
 
+    def _check_cost_due(self, inputs: dict) -> list[tuple[str, int]]:
+        """Authored check costs that this request owes. Empty when none apply."""
+        due = []
+        invokes = int(inputs.get("invokes") or 0)
+        purpose = str(inputs.get("purpose") or "").lower()
+        for cost in (self._check_spec or {}).get("costs") or []:
+            if not isinstance(cost, dict) or not cost.get("field"):
+                continue
+            amount = int(cost.get("amount") or 0)
+            if amount <= 0:
+                continue
+            matched = False
+            if cost.get("if_invokes") and invokes > 0:
+                due.append((str(cost["field"]), amount * invokes))
+                matched = True
+            purposes = [str(item).lower() for item in cost.get("if_purpose") or []]
+            prefixes = [str(item).lower() for item in cost.get("if_purpose_prefix") or []]
+            if not matched and (
+                purpose in purposes or any(purpose.startswith(prefix) for prefix in prefixes)
+            ):
+                due.append((str(cost["field"]), amount))
+        return due
+
+    def _pay_check_costs(self, ent, inputs: dict) -> list[tuple[object, str, int]]:
+        paid = []
+        for field, amount in self._check_cost_due(inputs):
+            have = int(ent.data.get(field) or 0)
+            label = field.replace("_", " ")
+            if have < amount:
+                raise EngineError(f"need {amount} {label} (have {have})")
+            ent.data[field] = have - amount
+            paid.append((ent, field, amount))
+        return paid
+
+    def _refund_check_costs(self, paid: list[tuple[object, str, int]]) -> None:
+        for ent, field, amount in paid:
+            ent.data[field] = int(ent.data.get(field) or 0) + amount
+
+    def opposed_check(self, actor: str, target: str, ability: str, *,
+                      bonus: int = 0, penalty: int = 0, purpose: str | None = None):
+        """Compare two percentile degrees. A refused aim leaves both sheets unchanged."""
+        if not str(target or "").strip():
+            raise EngineError("no target")
+        if str(target) == str(actor):
+            raise EngineError("choose another actor")
+        self._resolve(actor)
+        other = self._resolve(target)
+        if self._check_spec is not None:
+            if not self._check_spec.get("opposed"):
+                raise EngineError("this pin does not compare opposed degrees")
+            return self.system_check(
+                actor, ability, bonus=bonus, penalty=penalty, purpose=purpose,
+                versus=other.id,
+            )
+        from .core_bridge import require_python_gameplay
+        from .coc import opposed
+        require_python_gameplay("opposed_check")
+        ours = self.coc_check(actor, ability, bonus=bonus, penalty=penalty, purpose=purpose)
+        theirs = self.coc_check(other.id, ability, purpose=purpose)
+        winner = opposed(ours.level, ours.value, ours.roll, theirs.level, theirs.value, theirs.roll)
+        payload = ours.to_dict()
+        payload.update({
+            "success": winner == "a",
+            "level": winner,
+            "opposed": True,
+            "winner": winner,
+            "degree": ours.level,
+            "opposition": theirs.level,
+            "opposition_roll": theirs.roll,
+            "opposition_value": theirs.value,
+            "ability": ability,
+        })
+        self._results.append({"kind": "opposed", "ability": ability, "result": payload})
+        self._save()
+        return replace(ours, resolved_success=(winner == "a"))
+
     def system_check(self, actor: str, ability: str, *,
                      difficulty=None, dc=None, bonus: int = 0, penalty: int = 0,
                      spend: int = 0, invokes: int = 0, pool: int | None = None,
                      position: str = "risky", effect: str = "standard",
                      focus: bool = False, footing_changed: bool = False,
-                     target_rank: int | None = None, purpose: str | None = None):
+                     target_rank: int | None = None, purpose: str | None = None,
+                     versus: str | None = None):
         """Resolve a check using the campaign ruleset's engine family.
 
         Dicebound still uses the pool economy; Call of Cthulhu keeps
@@ -1088,17 +1165,33 @@ class Engine:
             from .procedures import ProcedureError
             from .engines.common import Outcome
             ent = self._resolve(actor)
+            opposition = None
+            if versus:
+                if str(versus) == str(actor):
+                    raise EngineError("choose another actor")
+                opposition = self._resolve(versus)
+            inputs = {
+                "standalone": True,
+                "opacity": self._quorum_state().get("opacity") if self.supports_quorum else None,
+                "ability": ability, "difficulty": difficulty, "dc": dc, "bonus": bonus,
+                "penalty": penalty, "spend": spend, "invokes": invokes, "pool": pool,
+                "position": position, "effect": effect, "focus": focus, "purpose": purpose,
+                "footing_changed": footing_changed, "target_rank": target_rank,
+                "versus": versus,
+            }
+            paid = self._pay_check_costs(ent, inputs)
             try:
-                report = core_bridge.resolve_check(self._check_spec, ent, {
-                    "standalone": True,
-                    "opacity": self._quorum_state().get("opacity") if self.supports_quorum else None,
-                    "ability": ability, "difficulty": difficulty, "dc": dc, "bonus": bonus,
-                    "penalty": penalty, "spend": spend, "invokes": invokes, "pool": pool,
-                    "position": position, "effect": effect, "focus": focus, "purpose": purpose,
-                    "footing_changed": footing_changed, "target_rank": target_rank,
-                }, self.roller)
+                report = core_bridge.resolve_check(
+                    self._check_spec, ent, inputs, self.roller, opposition=opposition,
+                )
             except ProcedureError as exc:
+                self._refund_check_costs(paid)
                 raise EngineError(str(exc)) from exc
+            except Exception:
+                self._refund_check_costs(paid)
+                raise
+            if paid:
+                self._save()
             if self._check_spec["receipt"] == "percentile":
                 return self._record_percentile(ent, ability, actor, purpose, report)
             if self._check_spec["receipt"] == "check":
@@ -1509,9 +1602,20 @@ class Engine:
             resolved_success=report["success"], resolved_dc=detail["dc"])
         self.campaign.roll_log.append(self._percentile_record(
             ent.id, outcome.roll, outcome.tens, outcome.units,
-            purpose or f"{ability} {outcome.difficulty}", outcome.level))
-        self._results.append({"kind": "check", "ability": ability,
-                              "result": dict(outcome.to_dict(), ability=ability)})
+            purpose or f"{ability} {outcome.difficulty}",
+            detail.get("degree") or outcome.level))
+        recorded = dict(outcome.to_dict(), ability=ability)
+        detail = report.get("detail") or {}
+        if detail.get("opposed"):
+            recorded.update({
+                "opposed": True,
+                "winner": detail.get("winner"),
+                "degree": detail.get("degree"),
+                "opposition": detail.get("opposition"),
+                "opposition_roll": detail.get("opposition_roll"),
+                "opposition_value": detail.get("opposition_value"),
+            })
+        self._results.append({"kind": "check", "ability": ability, "result": recorded})
         self._save()
         return outcome
 

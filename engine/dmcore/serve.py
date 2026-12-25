@@ -2481,11 +2481,13 @@ class App:
         # Fate invoke spend: decrement fate points before the check.
         invokes = int(spec.get("invokes") or 0)
         purpose = str(spec.get("purpose") or "").lower()
-        spend_fate = act_type == "check" and family in ("fate",) and (
+        invoke_check = act_type == "check" and family in ("fate",) and (
             invokes > 0 or purpose.startswith("invoke"))
-        if spend_fate and invokes <= 0:
+        if invoke_check and invokes <= 0:
             spec["invokes"] = 1
             invokes = 1
+        pinned_costs = bool((getattr(self.engine, "_check_spec", None) or {}).get("costs"))
+        spend_fate = invoke_check and not pinned_costs
 
         # Ember/d20 checks need a DC when the chip only names an ability.
         if act_type == "check" and family in ("ember", "d20", "fifth", "osr", "tiny"):

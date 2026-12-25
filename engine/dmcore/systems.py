@@ -1304,6 +1304,10 @@ def check_snapshot(ruleset: str) -> dict | None:
     spec = {"ruleset": ruleset, "family": base["family"], "program": definition["program"],
             "receipt": definition.get("receipt", "outcome"),
             "rules": {k: settings.get(k, v) for k, v in definition["defaults"].items()}}
+    if definition.get("costs"):
+        spec["costs"] = definition["costs"]
+    if definition.get("opposed"):
+        spec["opposed"] = True
     return {"kind": "checks", "executor": "rust", "spec": spec, "digest": _spec_digest(spec)}
 
 
