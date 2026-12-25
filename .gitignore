@@ -48,6 +48,10 @@ target/
 dist/
 build/
 
+# Browser Wasm glue is built by web/build.sh
+engine/dmcore/web/pkg/
+site/pkg/
+
 # Browser tests
 node_modules/
 e2e/test-results/

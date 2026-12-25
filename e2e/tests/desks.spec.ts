@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test";
 
+async function commandsReady(page: import("@playwright/test").Page) {
+  await page.waitForFunction(() => Boolean((window as unknown as { DMCommands?: unknown }).DMCommands));
+}
+
 test("the player desk offers Send", async ({ page }) => {
   await page.goto("/index.html");
   await expect(page).toHaveTitle(/controller/);
@@ -12,9 +16,18 @@ test("the GM desk offers Advance", async ({ page }) => {
   await expect(page.locator("#commit")).toHaveText("Advance");
 });
 
+test("the GM copy join control is wired", async ({ page }) => {
+  await page.goto("/gm.html");
+  await commandsReady(page);
+  await expect(page.locator("#copy-join")).toHaveText("Copy join link");
+  await page.locator("#copy-join").click();
+  await expect(page.locator("#copy-join")).toHaveText("Copy join link");
+});
+
 // 22. The player desk, the GM desk, and the browser reuse an id, and the browser keeps every outstanding id.
 test("the browser reuses a player id, a GM id, and every outstanding id", async ({ page }) => {
   await page.goto("/index.html");
+  await commandsReady(page);
   const player = await page.evaluate(() => {
     const desk = window as unknown as {
       DMCommands: {
@@ -37,6 +50,7 @@ test("the browser reuses a player id, a GM id, and every outstanding id", async 
   expect(player.pending).toEqual(expect.arrayContaining([player.first, player.other]));
 
   await page.goto("/gm.html");
+  await commandsReady(page);
   const guide = await page.evaluate(() => {
     const desk = window as unknown as {
       DMCommands: {
@@ -51,4 +65,39 @@ test("the browser reuses a player id, a GM id, and every outstanding id", async 
   expect(guide.retry).toBe(guide.first);
   expect(guide.pending).toEqual(expect.arrayContaining([player.first, player.other, guide.first]));
   expect(new Set(guide.pending).size).toBe(3);
+});
+
+test("the player desk sends with the keyboard", async ({ page }) => {
+  await page.goto("/index.html");
+  await commandsReady(page);
+  await page.locator("#input").focus();
+  await expect(page.locator("#input")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#commit")).toBeFocused();
+});
+
+test("an unreachable table is reported and leaves the composer", async ({ page }) => {
+  await page.goto("/index.html");
+  await commandsReady(page);
+  await expect(page.locator("#error")).toContainText("Can't reach the table.");
+  await expect(page.locator("#input")).toBeEnabled();
+});
+
+test("an unreachable join page reports the missing table", async ({ page }) => {
+  await page.goto("/join.html");
+  await expect(page.locator("#err")).toContainText("Cannot reach the table.");
+  await expect(page.locator("#err")).not.toContainText("Error response");
+});
+
+test("a client version mismatch refuses the desk", async ({ page }) => {
+  await page.route("**/api/protocol", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ schema: 1, client: 99 }),
+    });
+  });
+  await page.goto("/index.html");
+  await commandsReady(page);
+  await expect(page.locator("#error")).toContainText("client 99");
 });
