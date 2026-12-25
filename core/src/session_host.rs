@@ -2319,6 +2319,8 @@ fn traffic_visible(
 fn stored_campaign_zones(campaign: &Value) -> Option<&Value> {
     campaign
         .pointer("/session/zones")
+        .or_else(|| campaign.pointer("/procedure_state/zones"))
+        .or_else(|| campaign.pointer("/pending/session/zones"))
         .or_else(|| campaign.get("zones"))
 }
 
@@ -2361,13 +2363,10 @@ fn dest_pile_unique_to_seat(
     let Some(zones) = stored_campaign_zones(campaign) else {
         return false;
     };
+    // A bare zone id is a historical shared pile. It cannot prove that this
+    // seat is the only holder of the named card.
     let own_key = format!("{seat}/{dest}");
-    let own_key = if zones.get(&own_key).is_some() {
-        own_key
-    } else {
-        dest.to_string()
-    };
-    if !pile_holds_cards(zones, &own_key, cards) {
+    if zones.get(&own_key).is_none() || !pile_holds_cards(zones, &own_key, cards) {
         return false;
     }
     let Some(map) = zones.as_object() else {
@@ -6179,6 +6178,125 @@ mod tests {
         assert!(
             !leaked,
             "bo view kept ada's repeated shared-id trace: {bo_project}"
+        );
+    }
+
+    #[test]
+    fn a_shared_destination_fallback_does_not_keep_an_unstamped_hidden_move() {
+        let mut campaign = lantern_campaign();
+        campaign["session"]["zones"] = json!({
+            "opposition": ["tangled_mark"],
+            "spent": ["lantern_notes"],
+            "ada/hand": ["lantern_notes"],
+            "bo/hand": []
+        });
+        campaign["session"]["mutations"] = json!([{
+            "source": "interpret:move",
+            "group": "staged",
+            "committed": false,
+            "key": ["zone", "hand", "spent"],
+            "before": "lantern_notes",
+            "after": "spent",
+            "refunded": false,
+            "card": "lantern_notes",
+            "zone_from": "hand"
+        }]);
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": campaign,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&bo),
+            "connection_id": "bo",
+        }));
+        assert!(
+            !traffic_names_card(&bo_project["view"]["session"]["mutations"], "lantern_notes"),
+            "a shared spent pile must not keep an unstamped hidden move: {bo_project}"
+        );
+    }
+
+    #[test]
+    fn a_live_snapshot_keeps_an_unstamped_move_on_the_seat_that_holds_the_card() {
+        let mut snapshot = live_lantern_snapshot();
+        snapshot["procedure_state"]["zones"] = json!({
+            "opposition": ["tangled_mark"],
+            "ada/hand": [],
+            "ada/spent": ["lantern_notes"],
+            "bo/hand": ["lantern_notes"],
+            "bo/spent": []
+        });
+        snapshot["procedure_state"]["mutations"] = json!([{
+            "source": "interpret:move",
+            "group": "staged",
+            "committed": false,
+            "key": ["zone", "hand", "spent"],
+            "before": "lantern_notes",
+            "after": "spent",
+            "refunded": false,
+            "card": "lantern_notes",
+            "zone_from": "hand"
+        }]);
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "live-lantern",
+                "campaign": snapshot,
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "live-lantern",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+        }));
+        assert!(
+            traffic_names_card(
+                &ada_project["view"]["procedure_state"]["mutations"],
+                "lantern_notes"
+            ),
+            "ada lost her live-snapshot unstamped mutation: {ada_project}"
+        );
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "tablet",
+            "campaign_id": "live-lantern",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&bo),
+            "connection_id": "tablet",
+        }));
+        assert!(
+            !traffic_names_card(
+                &bo_project["view"]["procedure_state"]["mutations"],
+                "lantern_notes"
+            ),
+            "bo live view kept an unstamped hidden move: {bo_project}"
         );
     }
 }
