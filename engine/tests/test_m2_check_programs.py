@@ -45,7 +45,8 @@ MODES = {
 def scene(name):
     return {"id": "room", "title": "Hall", "ruleset": name, "starting_location": "hall",
             "locations": [{"id": "hall", "name": "Hall"}],
-            "party": [{"id": who, "name": who.title(), "hp": 10, "skills": {"Test": 3}}
+            "party": [{"id": who, "name": who.title(), "hp": 10, "skills": {"Test": 3},
+                       "fate_points": 30}
                       for who in ("ada", "bo")]}
 
 

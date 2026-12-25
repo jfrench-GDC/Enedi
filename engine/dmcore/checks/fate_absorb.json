@@ -1,0 +1,60 @@
+{
+  "defaults": {
+    "track": "physical_stress",
+    "tracks": ["physical_stress", "mental_stress"],
+    "absorbs": {"mild": 2, "moderate": 4, "severe": 6},
+    "slots": ["mild", "moderate", "severe"],
+    "pending": true
+  },
+  "effects": [{"apply": "absorb"}],
+  "program": {
+    "version": 1,
+    "setup": [
+      ["shifts", ["int", "$input.shifts"]],
+      ["track", ["if", ["in", "$input.track", null, ""], "$rule.track", "$input.track"]],
+      ["known", ["contains", "$rule.tracks", "$track"]],
+      ["boxes", ["if", "$known", ["or_else", ["field", "$track"], ["list"]], ["deny", "that track is not a stress track"]]],
+      ["held", ["or_else", ["field", "consequences"], {}]],
+      ["use_stress", ["if", ["in", "$input.use_stress", null, ""], true, "$input.use_stress"]],
+      ["cover", ["keep_at_least", "$boxes", "$shifts"]],
+      ["fits", ["gt", ["length", "$cover"], 0]],
+      ["has_box", ["and", "$use_stress", ["and", ["gt", "$shifts", 0], ["gt", ["length", "$boxes"], 0]]]],
+      ["box", ["if", "$has_box", ["if", "$fits", ["lowest", "$cover"], ["highest", "$boxes"]], null]],
+      ["after_stress", ["if", ["in", "$box", null], "$shifts", ["max", 0, ["sub", "$shifts", "$box"]]]],
+      ["left_boxes", ["if", ["in", "$box", null], "$boxes", ["without_first", "$boxes", "$box"]]],
+      ["mild_free", ["in", ["get", "$held", "mild"], null, ""]],
+      ["use_mild", ["and", ["gt", "$after_stress", 0], "$mild_free"]],
+      ["after_mild", ["if", "$use_mild", ["max", 0, ["sub", "$after_stress", ["get", "$rule.absorbs", "mild"]]], "$after_stress"]],
+      ["mod_free", ["in", ["get", "$held", "moderate"], null, ""]],
+      ["use_mod", ["and", ["gt", "$after_mild", 0], "$mod_free"]],
+      ["after_mod", ["if", "$use_mod", ["max", 0, ["sub", "$after_mild", ["get", "$rule.absorbs", "moderate"]]], "$after_mild"]],
+      ["sev_free", ["in", ["get", "$held", "severe"], null, ""]],
+      ["use_sev", ["and", ["gt", "$after_mod", 0], "$sev_free"]],
+      ["remain", ["if", "$use_sev", ["max", 0, ["sub", "$after_mod", ["get", "$rule.absorbs", "severe"]]], "$after_mod"]],
+      ["taken", ["gt", "$remain", 0]]
+    ],
+    "draws": [],
+    "resolve": [],
+    "report": {
+      "success": ["not", "$taken"],
+      "natural": 0,
+      "total": "$shifts",
+      "modifier": 0,
+      "difficulty": 0,
+      "margin": "$remain",
+      "dice": "$faces",
+      "level": ["if", "$taken", "taken_out", "absorbed"],
+      "detail": {
+        "taken_out": "$taken",
+        "stress_box": "$box",
+        "open_boxes": "$left_boxes",
+        "track": "$track",
+        "remaining": "$remain",
+        "mild": "$use_mild",
+        "moderate": "$use_mod",
+        "severe": "$use_sev",
+        "shifts": "$shifts"
+      }
+    }
+  }
+}

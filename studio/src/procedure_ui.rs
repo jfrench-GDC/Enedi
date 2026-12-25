@@ -1178,7 +1178,8 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
         "connections" => page
             .child(author::dependencies(s, k, proc))
             .child(connections(k, rows, proc))
-            .child(sources(s, k, proc)),
+            .child(sources(s, k, proc))
+            .child(author::binding_report(s, k, "engine")),
         "authority" => {
             // "+ Effect or call" opens this tab. The picker authors a step;
             // it is not a free-text procedure document.
@@ -2884,6 +2885,7 @@ fn press(
         .on_press(on_press)
         .build(k)
         .key(key.into())
+        .press_on_return()
 }
 
 /// The procedures of the open ruleset, in document order.
@@ -3449,6 +3451,7 @@ fn save_document(s: &mut Studio, mut doc: serde_json::Map<String, Value>) {
     {
         doc.insert("revision".into(), json!("studio-1"));
     }
+    author::apply_sheet(s, &mut doc);
     s.set_mechanic("procedures", Value::Object(doc));
     // Editing the document is the explicit submission. Keep and Clear stay
     // until the author chooses them.

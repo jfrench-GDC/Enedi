@@ -17,8 +17,12 @@ pub mod migration;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mirror;
 pub mod model;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native_host;
 pub mod offers;
 pub mod pack;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod platform;
 #[cfg(feature = "python")]
 mod python_persist;
 pub mod rehearsal;
@@ -499,6 +503,10 @@ mod python {
     fn host_session(request: &str) -> PyResult<String> {
         crate::session_host::session_host(request).map_err(PyValueError::new_err)
     }
+    #[pyfunction(name = "platform_service")]
+    fn host_platform(request: &str) -> PyResult<String> {
+        crate::platform::platform_service(request).map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
@@ -558,6 +566,7 @@ mod python {
         m.add_class::<crate::python_persist::NativeArchive>()?;
         m.add_class::<crate::python_persist::NativeGraphMirror>()?;
         m.add_function(wrap_pyfunction!(host_session, m)?)?;
+        m.add_function(wrap_pyfunction!(host_platform, m)?)?;
         Ok(())
     }
 }
