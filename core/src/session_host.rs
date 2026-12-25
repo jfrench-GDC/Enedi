@@ -652,6 +652,15 @@ fn project_view(state: &HostState, connection_id: &Value, seat: &Value, role: &V
             let role = role_for(state, &connection_id, role);
             let seat = match seat_for(state, &connection_id, seat, campaign, &role) {
                 Ok(seat) => seat,
+                Err(body)
+                    if role != "gm"
+                        && seat.as_str().unwrap_or("").is_empty()
+                        && bound_player_seat(state, &connection_id, campaign).is_none() =>
+                {
+                    let _ = body;
+                    // A lobby guest holds no party seat. Project the public table only.
+                    String::new()
+                }
                 Err(body) => return body,
             };
             let view = project_campaign(campaign, &seat, &role);
@@ -3848,8 +3857,15 @@ mod tests {
             "state": state_of(&stolen_claim),
             "connection_id": "tablet",
         }));
-        assert_eq!(stolen_project["code"], "SEAT_MISMATCH", "{stolen_project}");
-        assert!(stolen_project.get("view").is_none(), "{stolen_project}");
+        assert_eq!(stolen_project["code"], "PROJECTED", "{stolen_project}");
+        assert!(
+            stolen_project["view"]["facts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|fact| fact["id"] != "open-fact"),
+            "{stolen_project}"
+        );
         let recovered = call(json!({
             "op": "join",
             "state": state_of(&ada),
@@ -4201,11 +4217,25 @@ mod tests {
             "state": state_of(&impostor),
             "connection_id": "ada",
         }));
-        assert_eq!(
-            impostor_project["code"], "SEAT_MISMATCH",
+        assert_eq!(impostor_project["code"], "PROJECTED", "{impostor_project}");
+        assert_ne!(
+            impostor_project["view"]["session"]["zones"]["hand"],
+            json!(["lantern_notes"]),
             "{impostor_project}"
         );
-        assert!(impostor_project.get("view").is_none(), "{impostor_project}");
+        assert!(
+            impostor_project["view"]["session"]["zones"]
+                .get("opposition")
+                .is_none(),
+            "{impostor_project}"
+        );
+        let named_ada = call(json!({
+            "op": "project",
+            "state": state_of(&impostor),
+            "connection_id": "ada",
+            "seat": "ada",
+        }));
+        assert_eq!(named_ada["code"], "SEAT_MISMATCH", "{named_ada}");
         let opposition = call(json!({
             "op": "join",
             "state": state_of(&impostor),
@@ -4225,7 +4255,13 @@ mod tests {
             "connection_id": "opposition",
         }));
         assert_eq!(
-            opposition_project["code"], "SEAT_MISMATCH",
+            opposition_project["code"], "PROJECTED",
+            "{opposition_project}"
+        );
+        assert!(
+            opposition_project["view"]["session"]["zones"]
+                .get("opposition")
+                .is_none(),
             "{opposition_project}"
         );
         let guest = call(json!({
