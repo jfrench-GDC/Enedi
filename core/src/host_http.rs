@@ -935,6 +935,11 @@ fn body_limit(path: &str, method: &str) -> usize {
 }
 
 fn body_read_deadline(started: Instant, request: &HttpRequest) -> Instant {
+    let object_write = request.path.starts_with("/object/")
+        && (request.method == "PUT" || request.method == "POST");
+    if !object_write {
+        return started + BODY_DEADLINE;
+    }
     let length = request
         .headers
         .get("content-length")
@@ -2346,6 +2351,52 @@ mod tests {
             "a progressing upload slower than one minute must still store: {buf}"
         );
         assert_eq!(stored.as_deref(), Some(body.as_slice()));
+    }
+
+    #[test]
+    fn a_declared_json_length_does_not_extend_the_body_deadline() {
+        let (port, _) = start(HostConfig::default());
+        let mut drip = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        drip.set_write_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        drip.write_all(
+            b"POST /submit/start HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 3145728\r\n\r\n",
+        )
+        .unwrap();
+        drip.write_all(b"{").unwrap();
+        let started = Instant::now();
+        let mut closed = false;
+        while started.elapsed() < Duration::from_secs(62) {
+            thread::sleep(Duration::from_secs(8));
+            if drip.write_all(b" ").is_err() {
+                closed = true;
+                break;
+            }
+        }
+        if !closed {
+            drip.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut buf = [0u8; 64];
+            closed = match drip.read(&mut buf) {
+                Ok(0) => true,
+                Ok(_) => drip.write_all(b" ").is_err(),
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::TimedOut
+                        || err.kind() == std::io::ErrorKind::WouldBlock =>
+                {
+                    false
+                }
+                Err(_) => true,
+            };
+        }
+        assert!(
+            closed,
+            "an unauthenticated JSON body must lose its slot when the one-minute deadline passes"
+        );
+        let reply = call(port, "GET /api/join HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(
+            reply.contains("HTTP/1.1"),
+            "the host must still answer after a declared JSON length is dropped: {reply}"
+        );
     }
 
     #[test]
