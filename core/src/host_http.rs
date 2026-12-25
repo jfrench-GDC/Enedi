@@ -65,6 +65,7 @@ pub struct Host {
     writes: Arc<Mutex<()>>,
     owns_store: bool,
     store_readable: bool,
+    db_loaded: bool,
 }
 
 impl Host {
@@ -75,6 +76,7 @@ impl Host {
             writes: Arc::new(Mutex::new(())),
             owns_store: true,
             store_readable: true,
+            db_loaded: true,
         };
         host.load_persisted();
         host
@@ -87,26 +89,56 @@ impl Host {
             writes: Arc::clone(&self.writes),
             owns_store: false,
             store_readable: self.store_readable,
+            db_loaded: self.db_loaded,
         }
+    }
+
+    fn can_write(&self) -> bool {
+        let file_ok = self.config.state_path.is_empty() || self.store_readable;
+        let db_ok = self.config.database_url.is_empty() || self.db_loaded;
+        if !self.config.database_url.is_empty() && self.db_loaded {
+            return true;
+        }
+        file_ok && db_ok
+    }
+
+    fn retry_database_load(&mut self) {
+        if self.config.database_url.is_empty() || self.db_loaded {
+            return;
+        }
+        let Ok(mut client) = crate::platform::neon::connect(&self.config.database_url) else {
+            return;
+        };
+        let Ok(state) = crate::platform::neon::load_state(&mut client) else {
+            return;
+        };
+        self.platform_state =
+            crate::platform::neon::merge_loaded_state(&self.platform_state, &state);
+        self.db_loaded = true;
     }
 
     fn load_persisted(&mut self) {
         let mut file_state = json!({});
         if !self.config.state_path.is_empty() {
-            match std::fs::read_to_string(&self.config.state_path) {
-                Ok(text) => match serde_json::from_str(&text) {
-                    Ok(state) => file_state = state,
-                    Err(_) => self.store_readable = false,
-                },
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => self.store_readable = false,
+            if let Some(state) = read_state_file(&self.config.state_path) {
+                file_state = state;
+            } else if std::path::Path::new(&self.config.state_path).exists() {
+                self.store_readable = false;
+            } else if let Some(state) = read_state_file(&format!("{}.tmp", self.config.state_path))
+            {
+                file_state = state;
+            } else if let Some(state) = read_state_file(&format!("{}.bak", self.config.state_path))
+            {
+                file_state = state;
             }
         }
+        self.db_loaded = self.config.database_url.is_empty();
         if !self.config.database_url.is_empty() {
             if let Ok(mut client) = crate::platform::neon::connect(&self.config.database_url) {
                 if let Ok(state) = crate::platform::neon::load_state(&mut client) {
                     self.platform_state =
                         crate::platform::neon::merge_loaded_state(&file_state, &state);
+                    self.db_loaded = true;
                     return;
                 }
             }
@@ -114,13 +146,16 @@ impl Host {
         self.platform_state = file_state;
     }
 
-    fn persist(&self) {
+    fn persist(&mut self) {
         if !self.owns_store {
             return;
         }
         if !self.config.database_url.is_empty() {
-            if let Ok(mut client) = crate::platform::neon::connect(&self.config.database_url) {
-                let _ = crate::platform::neon::save_state(&mut client, &self.platform_state);
+            self.retry_database_load();
+            if self.db_loaded {
+                if let Ok(mut client) = crate::platform::neon::connect(&self.config.database_url) {
+                    let _ = crate::platform::neon::save_state(&mut client, &self.platform_state);
+                }
             }
         }
         if self.config.state_path.is_empty() || !self.store_readable {
@@ -133,11 +168,32 @@ impl Host {
         if std::fs::write(&tmp, self.platform_state.to_string()).is_err() {
             return;
         }
-        if std::fs::rename(&tmp, &self.config.state_path).is_err() {
-            let _ = std::fs::remove_file(&self.config.state_path);
-            let _ = std::fs::rename(&tmp, &self.config.state_path);
-        }
+        replace_state_file(&tmp, &self.config.state_path);
     }
+}
+
+fn read_state_file(path: &str) -> Option<Value> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn replace_state_file(tmp: &str, dest: &str) {
+    if std::fs::rename(tmp, dest).is_ok() {
+        return;
+    }
+    if !std::path::Path::new(dest).exists() {
+        return;
+    }
+    let bak = format!("{dest}.bak");
+    let _ = std::fs::remove_file(&bak);
+    if std::fs::rename(dest, &bak).is_err() {
+        return;
+    }
+    if std::fs::rename(tmp, dest).is_err() {
+        let _ = std::fs::rename(&bak, dest);
+        return;
+    }
+    let _ = std::fs::remove_file(&bak);
 }
 
 pub fn resolve_table_token(configured: &str, lan: bool) -> String {
@@ -761,7 +817,15 @@ fn mutate_unlocked(
     };
     let _guard: MutexGuard<'_, ()> = writes.lock().unwrap_or_else(|err| err.into_inner());
     let mut local = {
-        let host = host.lock().unwrap_or_else(|err| err.into_inner());
+        let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
+        host.retry_database_load();
+        if !host.can_write() {
+            return json_response(
+                503,
+                json!({"error": "The host store is unavailable."}),
+                vec![],
+            );
+        }
         host.detached()
     };
     let response = run(&mut local);
@@ -1484,6 +1548,158 @@ mod tests {
         assert!(
             recorded.iter().all(|row| !row.starts_with("POST / ")),
             "POST / was forwarded to the table: {recorded:?}"
+        );
+    }
+
+    fn temp_state_path() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("enedi-host-{}", random_secret()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("platform-host.json")
+    }
+
+    #[test]
+    fn leftover_tmp_state_is_loaded_when_the_live_file_is_gone() {
+        let state_path = temp_state_path();
+        let tmp = format!("{}.tmp", state_path.display());
+        std::fs::write(&tmp, json!({"objects": {"keep.png": "YQ=="}}).to_string()).unwrap();
+        let host = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert_eq!(
+            host.platform_state["objects"]["keep.png"], "YQ==",
+            "a leftover .tmp store must reload when the live file is missing"
+        );
+    }
+
+    #[test]
+    fn persist_does_not_delete_the_live_state_file() {
+        let state_path = temp_state_path();
+        std::fs::write(
+            &state_path,
+            json!({"objects": {"keep.png": "YQ=="}}).to_string(),
+        )
+        .unwrap();
+        let mut host = Host::new(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        host.platform_state = json!({"objects": {"keep.png": "YQ==", "next.png": "Yg=="}});
+        let blocked = state_path.with_extension("json.blocked");
+        std::fs::rename(&state_path, &blocked).unwrap();
+        std::fs::create_dir(&state_path).unwrap();
+        host.persist();
+        let live_exists = state_path.exists();
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert!(
+            live_exists,
+            "persist must not delete the live state path when rename fails"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_store_refuses_writes() {
+        let state_path = temp_state_path();
+        std::fs::write(&state_path, "{not-json").unwrap();
+        let (port, host) = start(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        });
+        let now = now_secs();
+        let key = "submissions/seller-1/x/package.zip";
+        let upload = crate::platform::sign_object_url_for(
+            b"enedi-local-signing-secret",
+            key,
+            now + 600,
+            "PUT",
+        );
+        let query = upload.split_once('?').unwrap().1;
+        let written = call(
+            port,
+            &format!(
+                "PUT /object/{key}?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 8\r\n\r\nreplaced"
+            ),
+        );
+        let stored = host
+            .lock()
+            .unwrap()
+            .platform_state
+            .get("objects")
+            .cloned()
+            .unwrap_or(json!({}));
+        let file = std::fs::read_to_string(&state_path).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+        assert!(
+            written.contains("503") || written.contains("500"),
+            "an unreadable store must refuse the write: {written}"
+        );
+        assert_eq!(stored, json!({}));
+        assert_eq!(file, "{not-json");
+    }
+
+    #[test]
+    fn a_failed_database_load_does_not_overwrite_the_snapshot() {
+        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
+        });
+        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+            return;
+        };
+        client
+            .batch_execute(
+                "create table if not exists platform_secrets (
+                    key text primary key,
+                    value text not null,
+                    updated_at timestamptz not null default now()
+                 );
+                 insert into platform_secrets (key, value) values (
+                    'enedi_host_state',
+                    '{\"objects\":{\"keep.png\":\"YQ==\"},\"entitlements\":{\"buyer-1:fog-chapel\":{\"item\":\"fog-chapel\"}}}'
+                 )
+                 on conflict (key) do update set value = excluded.value;",
+            )
+            .expect("snapshot table");
+        client
+            .batch_execute("alter table platform_secrets rename to platform_secrets_hidden")
+            .expect("hide snapshot table");
+        let (port, _) = start(HostConfig {
+            database_url: url.clone(),
+            ..HostConfig::default()
+        });
+        client
+            .batch_execute("alter table platform_secrets_hidden rename to platform_secrets")
+            .expect("restore snapshot table");
+        let now = now_secs();
+        let key = "submissions/seller-1/x/package.zip";
+        let upload = crate::platform::sign_object_url_for(
+            b"enedi-local-signing-secret",
+            key,
+            now + 600,
+            "PUT",
+        );
+        let query = upload.split_once('?').unwrap().1;
+        let _ = call(
+            port,
+            &format!(
+                "PUT /object/{key}?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 8\r\n\r\nreplaced"
+            ),
+        );
+        let rows = client
+            .query(
+                "select value from platform_secrets where key = 'enedi_host_state'",
+                &[],
+            )
+            .expect("snapshot row");
+        let raw: String = rows[0].get("value");
+        let saved: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            saved["objects"]["keep.png"], "YQ==",
+            "a failed startup load must not persist fallback state over the snapshot: {saved}"
+        );
+        assert_eq!(
+            saved["entitlements"]["buyer-1:fog-chapel"]["item"],
+            "fog-chapel"
         );
     }
 }
