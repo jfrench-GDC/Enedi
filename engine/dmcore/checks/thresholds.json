@@ -10,7 +10,11 @@
       ["skill", ["if", ["eq", "$parts", null], ["require", ["rating", "$input.ability"]], ["ratings", "$parts"]]],
       ["base", ["max", 0, ["int", ["or_else", "$input.pool", "$skill"]]]],
       ["count", ["add", "$base", ["sub", "$input.bonus", "$input.penalty"]]],
-      ["n", ["if", ["gt", "$count", 0], "$count", ["deny", "Actor has an empty dice pool"]]],
+      ["kind", ["lower", ["trim", ["or_else", "$input.difficulty", ""]]]],
+      ["push", ["eq", "$kind", "push"]],
+      ["kept", ["max", 0, ["int", ["or_else", "$input.kept", 0]]]],
+      ["remain", ["if", "$push", ["max", 0, ["sub", "$count", "$kept"]], "$count"]],
+      ["n", ["if", ["gt", "$remain", 0], "$remain", ["if", "$push", 0, ["deny", "Actor has an empty dice pool"]]]],
       ["mode", ["lower", ["trim", "$rule.read"]]],
       ["read", ["if", ["in", "$mode", "any", "highest"], "$mode", "count"]],
       ["top", ["eq", "$read", "highest"]],
@@ -21,10 +25,11 @@
       {"count": "$n", "sides": "$rule.die_sides"}
     ],
     "resolve": [
-      ["face", ["highest", "$faces"]],
-      ["hits", ["keep_at_least", ["if", "$top", ["list", "$face"], "$faces"], "$target"]],
-      ["hit", ["gte", ["length", "$hits"], "$need"]],
-      ["total", ["if", "$top", "$face", ["length", "$hits"]]],
+      ["face", ["if", ["eq", ["length", "$faces"], 0], 0, ["highest", "$faces"]]],
+      ["fresh", ["if", ["eq", ["length", "$faces"], 0], ["list"], ["keep_at_least", ["if", "$top", ["list", "$face"], "$faces"], "$target"]]],
+      ["hits", ["if", "$push", ["add", "$kept", ["length", "$fresh"]], "$fresh"]],
+      ["hit", ["gte", ["if", "$push", "$hits", ["length", "$hits"]], "$need"]],
+      ["total", ["if", "$top", "$face", ["if", "$push", "$hits", ["length", "$hits"]]]],
       ["margin", ["max", 0, ["sub", "$total", ["if", "$top", "$target", "$need"]]]]
     ],
     "report": {
@@ -36,7 +41,7 @@
       "margin": "$margin",
       "dice": "$faces",
       "level": ["if", ["not", "$hit"], "fail", ["if", "$top", "success", ["if", ["gte", "$margin", 2], "exceptional", "success"]]],
-      "detail": {"dice": "$faces", "hits": "$hits", "need": "$need", "read": "$read", "sides": "$rule.die_sides"}
+      "detail": ["if", "$push", {"dice": "$faces", "hits": "$hits", "need": "$need", "read": "$read", "sides": "$rule.die_sides", "kept": "$hits", "retained": "$kept"}, {"dice": "$faces", "hits": "$hits", "need": "$need", "read": "$read", "sides": "$rule.die_sides"}]
     }
   }
 }

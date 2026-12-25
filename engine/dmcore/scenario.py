@@ -174,7 +174,7 @@ CREATION_KEYS = (
     "bonds", "flaws_text", "human_bonus", "trained", "at_will", "encounter", "daily", "weapon",
     "armour", "shield", "weapon_damage", "weapon_ability", "weapon_proficiency", "skill_dice",
     "special_dice", "mastered", "trade", "belief", "parentage", "items", "rolled", "hp_roll",
-    "thac0",
+    "thac0", "hunger", "power",
 )
 
 

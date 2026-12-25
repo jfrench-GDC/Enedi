@@ -15,7 +15,7 @@ from pathlib import Path
 SITE = Path(__file__).resolve().parent
 PAGES = ["index.html", "faq.html", "privacy.html", "sketch-gothic.html"]
 STYLES = ["minster.css", "sections.css", "page.css"]
-SCRIPTS = ["minster.js", "sections.js", "waitlist.js", "minster-data.js"]
+SCRIPTS = ["minster-data.js", "boot.js"]
 MARKS = ["brawn", "finesse", "vision", "insight", "empty"]  # minster.js: marks
 REMOTE = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//|#|%23|data:|mailto:|tel:|javascript:)", re.I)
 ATTR = re.compile(r"""\b(?:src|href|poster|data-[\w-]*src[\w-]*)\s*=\s*(["'])(.*?)\1""", re.I | re.S)
@@ -66,18 +66,18 @@ def collect():
             for ref in refs(path.read_text(encoding="utf-8"), LITERAL, 1):
                 add(script, ref)
 
-    # Names the demo builds at run time (minster.js: art, play, marks, dieFile, ROW_ICON, the portrait).
-    js = (SITE / "minster.js").read_text(encoding="utf-8")
-    art = re.search(r'const art = "([^"]+)"', js).group(1)
-    play = re.search(r'const play = "([^"]+)"', js).group(1)
+    # Names the demo builds at run time (web/src/minster.rs: ART, PLAY, MARKS).
+    rust = (SITE.parent / "web" / "src" / "minster.rs").read_text(encoding="utf-8")
+    art = re.search(r'const ART: &str = "([^"]+)"', rust).group(1)
+    play = re.search(r'const PLAY: &str = "([^"]+)"', rust).group(1)
     for mark in MARKS:
-        add("minster.js (pool dice)", f"{art}{mark}.svg")
-    add("minster.js (spent die)", f"{art}used-overlay.svg")
+        add("minster.rs (pool dice)", f"{art}{mark}.svg")
+    add("minster.rs (spent die)", f"{art}used-overlay.svg")
     for face in range(1, 21):
         for kind in ("bone", "obsidian"):
-            add("minster.js (d20)", f"{art}d20/{kind}-{face}.svg")
-    for icon in re.findall(r'(?:letter|ask|knife): "([^"]+\.(?:webp|png|svg))"', js):
-        add("minster.js (row icons)", f"{play}{icon}")
+            add("minster.rs (d20)", f"{art}d20/{kind}-{face}.svg")
+    for icon in ("letter.webp", "speech.webp"):
+        add("minster.rs (row icons)", f"{play}{icon}")
     # The scene mixer and ambience play the tracks minster-data.js names, from assets/enedi/audio.
     data = (SITE / "minster-data.js").read_text(encoding="utf-8")
     block = re.search(r'"tracks"\s*:\s*\{(.*?)\}', data, re.S)
