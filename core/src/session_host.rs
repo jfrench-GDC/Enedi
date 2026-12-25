@@ -1860,6 +1860,8 @@ fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
 
 /// Session facts are stored as ids after a Rust play. Visibility still lives on
 /// the campaign fact records, so a player projection resolves those ids first.
+/// Procedure documents declare facts as `{id, label, type}` with no visibility,
+/// so those declarations are not catalog records.
 fn fact_catalog(campaign: &Value, extra: &Value) -> Vec<Value> {
     let mut catalog = Vec::new();
     collect_fact_catalog(campaign, &mut catalog);
@@ -1869,12 +1871,21 @@ fn fact_catalog(campaign: &Value, extra: &Value) -> Vec<Value> {
     catalog
 }
 
+fn is_campaign_fact(fact: &Value) -> bool {
+    fact.get("id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty())
+        && (fact.get("known_by").is_some()
+            || fact.get("kind").is_some()
+            || fact.get("text").is_some())
+}
+
 fn collect_fact_catalog(value: &Value, catalog: &mut Vec<Value>) {
     match value {
         Value::Object(map) => {
             if let Some(facts) = map.get("facts").and_then(Value::as_array) {
                 for fact in facts {
-                    if fact.get("id").and_then(Value::as_str).is_some() {
+                    if is_campaign_fact(fact) {
                         catalog.push(fact.clone());
                     }
                 }
@@ -1949,14 +1960,20 @@ fn redact_facts(value: &Value, seat: &str, catalog: &[Value]) -> Value {
 }
 
 fn resolved_fact(fact: &Value, catalog: &[Value]) -> Option<Value> {
-    if fact.is_object() {
-        return Some(fact.clone());
-    }
-    let id = fact.as_str().filter(|id| !id.is_empty())?;
-    catalog
+    let id = fact
+        .as_str()
+        .or_else(|| fact.get("id").and_then(Value::as_str))
+        .filter(|id| !id.is_empty())?;
+    if let Some(record) = catalog
         .iter()
         .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
-        .cloned()
+    {
+        return Some(record.clone());
+    }
+    if is_campaign_fact(fact) {
+        return Some(fact.clone());
+    }
+    None
 }
 
 fn fact_visible(fact: &Value, seat: &str) -> bool {
@@ -3266,6 +3283,105 @@ mod tests {
         assert!(
             !projected["view"].to_string().contains("open-fact"),
             "{projected}"
+        );
+    }
+
+    #[test]
+    fn a_player_view_does_not_treat_procedure_fact_declarations_as_known() {
+        let declarations = json!([
+            {"id": "open-fact", "label": "Open", "type": "fact"},
+            {"id": "hidden-fact", "label": "Hidden", "type": "fact"}
+        ]);
+        let campaign = json!({
+            "procedure_state": {},
+            "runtime": {
+                "kind": "procedures",
+                "document": {
+                    "procedures": procedure_campaign()["document"]["procedures"].clone(),
+                    "facts": declarations.clone()
+                }
+            },
+            "facts": [
+                {"id": "open-fact", "text": "the lantern is lit", "known_by": ["ada"]},
+                {"id": "hidden-fact", "text": "the bell is under the dock", "kind": "gm_secret", "known_by": []}
+            ],
+            "session": {
+                "document": {
+                    "procedures": procedure_campaign()["document"]["procedures"].clone(),
+                    "facts": declarations.clone()
+                },
+                "facts": ["open-fact", "hidden-fact"]
+            },
+            "seats": ["ada", "bram"]
+        });
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "live-campaign",
+                "campaign": campaign,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "live-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let projected = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+        }));
+        assert_eq!(projected["code"], "PROJECTED", "{projected}");
+        assert_eq!(projected["view"]["session"]["facts"][0]["id"], "open-fact");
+        assert_eq!(
+            projected["view"]["session"]["facts"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1,
+            "{projected}"
+        );
+        assert!(
+            !projected["view"].to_string().contains("hidden-fact"),
+            "{projected}"
+        );
+        assert_eq!(
+            projected["state"]["campaigns"]["live-campaign"]["session"]["facts"],
+            json!(["open-fact", "hidden-fact"])
+        );
+        assert_eq!(
+            projected["state"]["campaigns"]["live-campaign"]["runtime"]["document"]["facts"],
+            declarations
+        );
+
+        let mut no_root = campaign.clone();
+        no_root.as_object_mut().unwrap().remove("facts");
+        let ada_decl = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "decl-campaign",
+                "campaign": no_root,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "decl-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let declared = call(json!({
+            "op": "project",
+            "state": state_of(&ada_decl),
+            "connection_id": "ada",
+        }));
+        assert_eq!(declared["code"], "PROJECTED", "{declared}");
+        assert_eq!(declared["view"]["session"]["facts"], json!([]));
+        assert!(
+            !declared["view"].to_string().contains("hidden-fact"),
+            "{declared}"
+        );
+        assert!(
+            !declared["view"].to_string().contains("open-fact"),
+            "{declared}"
         );
     }
 
