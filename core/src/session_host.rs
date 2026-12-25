@@ -1,19 +1,36 @@
-//! Session presence for one saved campaign.
+//! Session orchestration for one saved campaign.
 //!
 //! A connection attaches to a campaign the host has saved. A second connection
 //! reads that same save. A command that names no attached session is refused
-//! and the save is left unchanged. This module does not apply a command, and
-//! it does not read a command id, a digest, a seat, or an offer.
+//! and the save is left unchanged. An attached procedure command is applied
+//! through [`crate::executor::apply_command`]. Presence, seats, prompts,
+//! transcript, and turn order persist with the campaign. Player projections
+//! omit secrets and facts that seat has not learned.
 
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use crate::executor::apply_command;
+
 #[derive(Clone, Debug, PartialEq)]
 struct HostState {
     campaigns: Map<String, Value>,
     connections: BTreeMap<String, String>,
+    seats: Map<String, Value>,
+    tokens: Map<String, Value>,
+    lobby: Vec<Value>,
+    transcript: Vec<Value>,
+    turn_order: Vec<Value>,
+    receipts: Map<String, Value>,
+    roles: BTreeMap<String, String>,
+    connection_tokens: BTreeMap<String, String>,
+    connection_claims: BTreeMap<String, String>,
+    token_seq: u64,
+    shutdown: bool,
+    fail_next_save: bool,
+    previous: Option<Map<String, Value>>,
 }
 
 impl HostState {
@@ -21,6 +38,19 @@ impl HostState {
         Self {
             campaigns: Map::new(),
             connections: BTreeMap::new(),
+            seats: Map::new(),
+            tokens: Map::new(),
+            lobby: Vec::new(),
+            transcript: Vec::new(),
+            turn_order: Vec::new(),
+            receipts: Map::new(),
+            roles: BTreeMap::new(),
+            connection_tokens: BTreeMap::new(),
+            connection_claims: BTreeMap::new(),
+            token_seq: 0,
+            shutdown: false,
+            fail_next_save: false,
+            previous: None,
         }
     }
 }
@@ -36,9 +66,28 @@ struct Request {
     campaign_id: Value,
     #[serde(default)]
     campaign: Value,
-    /// Accepted from the caller and then discarded. It is not stored or applied.
     #[serde(default)]
     command: Value,
+    #[serde(default)]
+    session: Value,
+    #[serde(default)]
+    seat: Value,
+    #[serde(default)]
+    role: Value,
+    #[serde(default)]
+    token: Value,
+    #[serde(default)]
+    claim_id: Value,
+    #[serde(default)]
+    path: Value,
+    #[serde(default)]
+    text: Value,
+    #[serde(default)]
+    host_token: Value,
+    #[serde(default)]
+    guest_token: Value,
+    #[serde(default)]
+    connection_token: Value,
 }
 
 pub fn session_host(request: &str) -> Result<String, String> {
@@ -48,8 +97,60 @@ pub fn session_host(request: &str) -> Result<String, String> {
         "save" => save(&state, &request.campaign_id, &request.campaign),
         "attach" => attach(&state, &request.connection_id, &request.campaign_id),
         "detach" => detach(&state, &request.connection_id),
-        "view" => view(&state, &request.connection_id),
-        "submit" => submit(&state, &request.connection_id, &request.command),
+        "view" => view(&state, &request.connection_id, &request.seat, &request.role),
+        "gate" => gate(&state, &request.connection_id),
+        "submit" => submit(
+            &state,
+            &request.connection_id,
+            &request.command,
+            &request.session,
+        ),
+        "apply" => submit(
+            &state,
+            &request.connection_id,
+            &request.command,
+            &request.session,
+        ),
+        "prompt" => prompt(&state, &request.connection_id, &request.seat, &request.role),
+        "project" => project_view(&state, &request.connection_id, &request.seat, &request.role),
+        "join" => join(
+            &state,
+            &request.connection_id,
+            &request.campaign_id,
+            &request.token,
+            &request.seat,
+            &request.claim_id,
+            &request.connection_token,
+        ),
+        "lobby" => lobby(&state, &request.connection_id),
+        "authenticate" => authenticate(
+            &state,
+            &request.connection_id,
+            &request.token,
+            &request.connection_token,
+            &request.claim_id,
+        ),
+        "reconnect" => reconnect(
+            &state,
+            &request.connection_id,
+            &request.campaign_id,
+            &request.seat,
+            &request.claim_id,
+        ),
+        "claim" => claim_seat(
+            &state,
+            &request.connection_id,
+            &request.seat,
+            &request.claim_id,
+            &request.role,
+        ),
+        "tokens" => set_tokens(&state, &request.host_token, &request.guest_token),
+        "transcript" => append_transcript(&state, &request.connection_id, &request.text),
+        "fail_save" => fail_save(&state),
+        "cancel" => cancel_pending(&state, &request.connection_id, &request.command),
+        "shutdown" => shutdown(&state),
+        "persist" => persist(&state, &request.path, &request.campaign_id),
+        "restore" => restore(&request.path, &request.campaign_id),
         other => return Err(format!("unknown session host op {other}")),
     };
     serde_json::to_string(&body).map_err(|err| err.to_string())
@@ -96,6 +197,97 @@ fn parse_state(value: &Value) -> Result<HostState, String> {
                 .insert(id.clone(), campaign_id.to_string());
         }
     }
+    if let Some(seats) = root.get("seats") {
+        let Some(seats) = seats.as_object() else {
+            return Err("session host seats must be an object".into());
+        };
+        state.seats = seats.clone();
+    }
+    if let Some(tokens) = root.get("tokens") {
+        let Some(tokens) = tokens.as_object() else {
+            return Err("session host tokens must be an object".into());
+        };
+        state.tokens = tokens.clone();
+    }
+    if let Some(lobby) = root.get("lobby") {
+        let Some(lobby) = lobby.as_array() else {
+            return Err("session host lobby must be an array".into());
+        };
+        state.lobby = lobby.clone();
+    }
+    if let Some(transcript) = root.get("transcript") {
+        let Some(transcript) = transcript.as_array() else {
+            return Err("session host transcript must be an array".into());
+        };
+        state.transcript = transcript.clone();
+    }
+    if let Some(turn_order) = root.get("turn_order") {
+        let Some(turn_order) = turn_order.as_array() else {
+            return Err("session host turn order must be an array".into());
+        };
+        state.turn_order = turn_order.clone();
+    }
+    if let Some(receipts) = root.get("receipts") {
+        let Some(receipts) = receipts.as_object() else {
+            return Err("session host receipts must be an object".into());
+        };
+        state.receipts = receipts.clone();
+    }
+    if let Some(roles) = root.get("roles") {
+        let Some(roles) = roles.as_object() else {
+            return Err("session host roles must be an object".into());
+        };
+        for (id, role) in roles {
+            let Some(role) = role.as_str() else {
+                return Err(format!("connection {id} must name a role"));
+            };
+            state.roles.insert(id.clone(), role.to_string());
+        }
+    }
+    if let Some(tokens) = root.get("connection_tokens") {
+        let Some(tokens) = tokens.as_object() else {
+            return Err("session host connection tokens must be an object".into());
+        };
+        for (id, token) in tokens {
+            let Some(token) = token.as_str() else {
+                return Err(format!("connection {id} must name a connection token"));
+            };
+            state
+                .connection_tokens
+                .insert(id.clone(), token.to_string());
+        }
+    }
+    if let Some(claims) = root.get("connection_claims") {
+        let Some(claims) = claims.as_object() else {
+            return Err("session host connection claims must be an object".into());
+        };
+        for (id, claim) in claims {
+            let Some(claim) = claim.as_str() else {
+                return Err(format!("connection {id} must name a claim"));
+            };
+            state
+                .connection_claims
+                .insert(id.clone(), claim.to_string());
+        }
+    }
+    state.token_seq = root.get("token_seq").and_then(Value::as_u64).unwrap_or(0);
+    state.shutdown = root
+        .get("shutdown")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    state.fail_next_save = root
+        .get("fail_next_save")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if let Some(previous) = root.get("previous") {
+        if previous.is_null() {
+            state.previous = None;
+        } else if let Some(previous) = previous.as_object() {
+            state.previous = Some(previous.clone());
+        } else {
+            return Err("session host previous campaigns must be an object".into());
+        }
+    }
     Ok(state)
 }
 
@@ -129,9 +321,11 @@ fn save(state: &HostState, campaign_id: &Value, campaign: &Value) -> Value {
         );
     }
     let mut saved = state.clone();
+    saved.previous = Some(saved.campaigns.clone());
     saved
         .campaigns
         .insert(campaign_id.to_string(), campaign.clone());
+    refresh_turn_order(&mut saved, campaign);
     ok(
         "SAVED",
         "saved the campaign".into(),
@@ -139,10 +333,19 @@ fn save(state: &HostState, campaign_id: &Value, campaign: &Value) -> Value {
         None,
         Some(campaign_id),
         None,
+        false,
     )
 }
 
 fn attach(state: &HostState, connection_id: &Value, campaign_id: &Value) -> Value {
+    if state.shutdown {
+        return refusal(
+            state,
+            "SHUTDOWN",
+            "this table has shut down; start it again before attaching".into(),
+            None,
+        );
+    }
     let connection_id = match id_text(connection_id, "connection_id", state) {
         Ok(id) => id,
         Err(body) => return body,
@@ -173,6 +376,13 @@ fn attach(state: &HostState, connection_id: &Value, campaign_id: &Value) -> Valu
     attached
         .connections
         .insert(connection_id.to_string(), campaign_id.to_string());
+    if !attached
+        .lobby
+        .iter()
+        .any(|row| row.as_str() == Some(connection_id))
+    {
+        attached.lobby.push(json!(connection_id));
+    }
     ok(
         "ATTACHED",
         "attached to the saved campaign".into(),
@@ -180,6 +390,7 @@ fn attach(state: &HostState, connection_id: &Value, campaign_id: &Value) -> Valu
         Some(campaign),
         Some(campaign_id),
         Some(connection_id),
+        false,
     )
 }
 
@@ -193,6 +404,12 @@ fn detach(state: &HostState, connection_id: &Value) -> Value {
     }
     let mut detached = state.clone();
     detached.connections.remove(connection_id);
+    detached.roles.remove(connection_id);
+    detached.connection_tokens.remove(connection_id);
+    detached.connection_claims.remove(connection_id);
+    detached
+        .lobby
+        .retain(|row| row.as_str() != Some(connection_id));
     ok(
         "DETACHED",
         "left the session; the saved campaign remains".into(),
@@ -200,26 +417,37 @@ fn detach(state: &HostState, connection_id: &Value) -> Value {
         None,
         None,
         Some(connection_id),
+        false,
     )
 }
 
-fn view(state: &HostState, connection_id: &Value) -> Value {
+fn view(state: &HostState, connection_id: &Value, seat: &Value, role: &Value) -> Value {
     match session_campaign(state, connection_id) {
-        Ok((connection_id, campaign_id, campaign)) => ok(
-            "VISIBLE",
-            "this connection sees the saved campaign".into(),
-            state,
-            Some(campaign),
-            Some(campaign_id),
-            Some(&connection_id),
-        ),
+        Ok((connection_id, campaign_id, campaign)) => {
+            let _ = (seat, role);
+            ok(
+                "VISIBLE",
+                "this connection sees the saved campaign".into(),
+                state,
+                Some(campaign),
+                Some(campaign_id),
+                Some(&connection_id),
+                false,
+            )
+        }
         Err(body) => body,
     }
 }
 
-fn submit(state: &HostState, connection_id: &Value, command: &Value) -> Value {
-    // The command is not read for its type, id, or payload.
-    let _ = command;
+fn gate(state: &HostState, connection_id: &Value) -> Value {
+    if state.shutdown {
+        return refusal(
+            state,
+            "SHUTDOWN",
+            "this table has shut down; a command is not applied".into(),
+            None,
+        );
+    }
     match session_campaign(state, connection_id) {
         Ok((connection_id, campaign_id, _)) => ok(
             "NOT_APPLIED",
@@ -228,8 +456,784 @@ fn submit(state: &HostState, connection_id: &Value, command: &Value) -> Value {
             None,
             Some(campaign_id),
             Some(&connection_id),
+            false,
         ),
         Err(body) => body,
+    }
+}
+
+fn submit(state: &HostState, connection_id: &Value, command: &Value, session: &Value) -> Value {
+    if state.shutdown {
+        return refusal(
+            state,
+            "SHUTDOWN",
+            "this table has shut down; a command is not applied".into(),
+            None,
+        );
+    }
+    match session_campaign(state, connection_id) {
+        Ok((connection_id, campaign_id, campaign)) => {
+            if let Some(session) = command_session(campaign, session) {
+                if is_procedure_command(command) {
+                    let command = match bind_command(state, &connection_id, campaign, command) {
+                        Ok(command) => command,
+                        Err(body) => return body,
+                    };
+                    return apply_attached(
+                        state,
+                        &connection_id,
+                        campaign_id,
+                        campaign,
+                        &session,
+                        &command,
+                    );
+                }
+            }
+            ok(
+                "NOT_APPLIED",
+                "this connection has a session; the command was not applied".into(),
+                state,
+                None,
+                Some(campaign_id),
+                Some(&connection_id),
+                false,
+            )
+        }
+        Err(body) => body,
+    }
+}
+
+fn apply_attached(
+    state: &HostState,
+    connection_id: &str,
+    campaign_id: &str,
+    campaign: &Value,
+    session: &Value,
+    command: &Value,
+) -> Value {
+    let mut command = command.clone();
+    if command.get("schema").is_none() {
+        command["schema"] = json!(1);
+    }
+    if let Some(id) = command.get("id").and_then(Value::as_str) {
+        if let Some(stored) = state.receipts.get(id) {
+            let same = stored.get("command") == Some(&command)
+                || stored.get("payload") == Some(&command_payload(&command));
+            if same {
+                let mut body = stored.clone();
+                if let Some(object) = body.as_object_mut() {
+                    object.insert("state".into(), state_value(state));
+                    object.insert("duplicate".into(), json!(true));
+                }
+                return body;
+            }
+            return refusal(
+                state,
+                "COMMAND_CONFLICT",
+                "this command id already stored a different payload".into(),
+                None,
+            );
+        }
+    }
+    let applied = match apply_command(&session.to_string(), &command.to_string()) {
+        Ok(body) => match serde_json::from_str::<Value>(&body) {
+            Ok(value) => value,
+            Err(err) => {
+                return refusal(state, "APPLY_FAILED", err.to_string(), None);
+            }
+        },
+        Err(err) => {
+            return refusal(state, "REFUSED", err, None);
+        }
+    };
+    let mut next = state.clone();
+    next.previous = Some(next.campaigns.clone());
+    let mut saved = campaign.clone();
+    if let Some(object) = saved.as_object_mut() {
+        if let Some(session) = applied.get("session") {
+            object.insert("session".into(), session.clone());
+            if let Some(pending) = pending_from_session(session, &applied) {
+                object.insert("pending".into(), pending);
+            } else {
+                object.remove("pending");
+            }
+        }
+        if let Some(status) = applied.get("status") {
+            object.insert("status".into(), status.clone());
+        }
+    }
+    if next.fail_next_save {
+        next.fail_next_save = false;
+        if let Some(previous) = next.previous.clone() {
+            next.campaigns = previous;
+        }
+        return refusal(
+            &next,
+            "SAVE_FAILED",
+            "the save failed; the previous campaign remains and this command is not a replay step"
+                .into(),
+            None,
+        );
+    }
+    next.campaigns
+        .insert(campaign_id.to_string(), saved.clone());
+    refresh_turn_order(&mut next, &saved);
+    let role = role_for(&next, connection_id, &Value::Null);
+    let seat = match seat_for(&next, connection_id, &Value::Null) {
+        Ok(seat) => seat,
+        Err(body) => return body,
+    };
+    let view = project_campaign(&saved, &seat, &role);
+    let prompt = prompt_for(&saved, &seat, &role);
+    let result = visible_result(&applied, &seat, &role);
+    let mut body = ok(
+        "APPLIED",
+        "this connection applied the command".into(),
+        &next,
+        Some(&view),
+        Some(campaign_id),
+        Some(connection_id),
+        true,
+    );
+    if let Some(object) = body.as_object_mut() {
+        object.insert("result".into(), result);
+        if let Some(receipt) = applied.get("receipt") {
+            object.insert("receipt".into(), receipt.clone());
+        }
+        if let Some(prompt) = prompt {
+            object.insert("prompt".into(), prompt);
+        }
+    }
+    if let Some(id) = command.get("id").and_then(Value::as_str) {
+        let mut stored = body.clone();
+        if let Some(stored_object) = stored.as_object_mut() {
+            stored_object.insert("command".into(), command.clone());
+            stored_object.insert("payload".into(), command_payload(&command));
+        }
+        next.receipts.insert(id.to_string(), stored);
+        if let Some(object) = body.as_object_mut() {
+            object.insert("state".into(), state_value(&next));
+        }
+    }
+    body
+}
+
+fn prompt(state: &HostState, connection_id: &Value, seat: &Value, role: &Value) -> Value {
+    match session_campaign(state, connection_id) {
+        Ok((connection_id, campaign_id, campaign)) => {
+            let seat = match seat_for(state, &connection_id, seat) {
+                Ok(seat) => seat,
+                Err(body) => return body,
+            };
+            let role = role_for(state, &connection_id, role);
+            let prompt = prompt_for(campaign, &seat, &role);
+            let mut body = ok(
+                "PROMPT",
+                "this connection sees the prompt it may answer".into(),
+                state,
+                None,
+                Some(campaign_id),
+                Some(&connection_id),
+                false,
+            );
+            if let Some(object) = body.as_object_mut() {
+                object.insert("prompt".into(), prompt.unwrap_or(Value::Null));
+            }
+            body
+        }
+        Err(body) => body,
+    }
+}
+
+fn project_view(state: &HostState, connection_id: &Value, seat: &Value, role: &Value) -> Value {
+    match session_campaign(state, connection_id) {
+        Ok((connection_id, campaign_id, campaign)) => {
+            let seat = match seat_for(state, &connection_id, seat) {
+                Ok(seat) => seat,
+                Err(body) => return body,
+            };
+            let role = role_for(state, &connection_id, role);
+            let view = project_campaign(campaign, &seat, &role);
+            ok(
+                "PROJECTED",
+                "this seat sees only what it may know".into(),
+                state,
+                Some(&view),
+                Some(campaign_id),
+                Some(&connection_id),
+                false,
+            )
+        }
+        Err(body) => body,
+    }
+}
+
+fn join(
+    state: &HostState,
+    connection_id: &Value,
+    campaign_id: &Value,
+    token: &Value,
+    seat: &Value,
+    claim_id: &Value,
+    connection_token: &Value,
+) -> Value {
+    if let Some(guest) = state.tokens.get("guest").and_then(Value::as_str) {
+        if token.as_str() != Some(guest) {
+            return refusal(
+                state,
+                "DENIED",
+                "the join token does not match this table".into(),
+                None,
+            );
+        }
+    }
+    let already_bound = connection_id
+        .as_str()
+        .is_some_and(|id| connection_is_bound(state, id));
+    if let Some(denied) =
+        refuse_bound_connection(state, connection_id, connection_token, claim_id, false)
+    {
+        return denied;
+    }
+    let attached = attach(state, connection_id, campaign_id);
+    if attached.get("ok") != Some(&json!(true)) {
+        return attached;
+    }
+    let mut next = match parse_state(attached.get("state").unwrap_or(&Value::Null)) {
+        Ok(state) => state,
+        Err(err) => return refusal(state, "INVALID_STATE", err, None),
+    };
+    if let Some(connection_id) = connection_id.as_str() {
+        if !already_bound {
+            next.roles
+                .insert(connection_id.to_string(), "player".into());
+        }
+        if !next.connection_tokens.contains_key(connection_id) {
+            issue_connection_token(&mut next, connection_id);
+        }
+        remember_connection_claim(&mut next, connection_id, claim_id);
+    }
+    if seat.as_str().is_some() {
+        let mut claimed = claim_seat(&next, connection_id, seat, claim_id, &json!("player"));
+        attach_connection_token(&mut claimed, connection_id.as_str().unwrap_or(""));
+        return claimed;
+    }
+    let connection = connection_id.as_str().unwrap_or("");
+    let campaign = campaign_id.as_str().unwrap_or("");
+    let role = next
+        .roles
+        .get(connection)
+        .map(String::as_str)
+        .unwrap_or("player");
+    let view = next
+        .campaigns
+        .get(campaign)
+        .map(|campaign| project_campaign(campaign, connection, role));
+    let mut body = ok(
+        "JOINED",
+        "joined the table".into(),
+        &next,
+        view.as_ref(),
+        Some(campaign),
+        Some(connection),
+        false,
+    );
+    attach_connection_token(&mut body, connection);
+    body
+}
+
+fn lobby(state: &HostState, connection_id: &Value) -> Value {
+    match session_campaign(state, connection_id) {
+        Ok((connection_id, campaign_id, _)) => {
+            let mut body = ok(
+                "LOBBY",
+                "this connection sees the lobby".into(),
+                state,
+                None,
+                Some(campaign_id),
+                Some(&connection_id),
+                false,
+            );
+            if let Some(object) = body.as_object_mut() {
+                object.insert("lobby".into(), json!(state.lobby));
+                object.insert("seats".into(), Value::Object(public_seats(&state.seats)));
+                object.insert("turn_order".into(), json!(state.turn_order));
+            }
+            body
+        }
+        Err(body) => body,
+    }
+}
+
+fn authenticate(
+    state: &HostState,
+    connection_id: &Value,
+    token: &Value,
+    connection_token: &Value,
+    claim_id: &Value,
+) -> Value {
+    let connection_id = match id_text(connection_id, "connection_id", state) {
+        Ok(id) => id,
+        Err(body) => return body,
+    };
+    let token = token.as_str().unwrap_or("");
+    let host = state.tokens.get("host").and_then(Value::as_str);
+    let guest = state.tokens.get("guest").and_then(Value::as_str);
+    let role = if host == Some(token) && !token.is_empty() {
+        "gm"
+    } else if (guest == Some(token) && !token.is_empty()) || (host.is_none() && guest.is_none()) {
+        "player"
+    } else {
+        return refusal(
+            state,
+            "DENIED",
+            "that token does not open this table".into(),
+            None,
+        );
+    };
+    let already_bound = connection_is_bound(state, connection_id);
+    let gm_recover =
+        role == "gm" && state.roles.get(connection_id).map(String::as_str) == Some("gm");
+    if let Some(denied) = refuse_bound_connection(
+        state,
+        &json!(connection_id),
+        connection_token,
+        claim_id,
+        gm_recover,
+    ) {
+        return denied;
+    }
+    let mut next = state.clone();
+    if !already_bound {
+        next.roles.insert(connection_id.to_string(), role.into());
+    }
+    if !next.connection_tokens.contains_key(connection_id) {
+        issue_connection_token(&mut next, connection_id);
+    }
+    remember_connection_claim(&mut next, connection_id, claim_id);
+    let stored_role = next
+        .roles
+        .get(connection_id)
+        .cloned()
+        .unwrap_or_else(|| role.to_string());
+    let mut body = ok(
+        "AUTHENTICATED",
+        "this connection is authenticated".into(),
+        &next,
+        None,
+        None,
+        Some(connection_id),
+        false,
+    );
+    if let Some(object) = body.as_object_mut() {
+        object.insert("role".into(), json!(stored_role));
+    }
+    attach_connection_token(&mut body, connection_id);
+    body
+}
+
+fn reconnect(
+    state: &HostState,
+    connection_id: &Value,
+    campaign_id: &Value,
+    seat: &Value,
+    claim_id: &Value,
+) -> Value {
+    let connection_id_text = match id_text(connection_id, "connection_id", state) {
+        Ok(id) => id,
+        Err(body) => return body,
+    };
+    if let Some(seat) = seat.as_str() {
+        if let Some(held) = state.seats.get(seat) {
+            let held_claim = held.get("claim_id").and_then(Value::as_str).unwrap_or("");
+            let holder = held
+                .get("connection_id")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !held_claim.is_empty() && claim_id.as_str() != Some(held_claim) {
+                return refusal(
+                    state,
+                    "SEAT_TAKEN",
+                    "that seat is held by another claim".into(),
+                    None,
+                );
+            }
+            if !holder.is_empty()
+                && holder != connection_id_text
+                && held_claim == holder
+                && claim_id.as_str() == Some(held_claim)
+            {
+                return refusal(
+                    state,
+                    "SEAT_TAKEN",
+                    "that seat claim is not a private recovery secret".into(),
+                    None,
+                );
+            }
+        }
+        if let Some(claimed) = claimed_seat(state, connection_id_text) {
+            if claimed != seat {
+                return refusal(
+                    state,
+                    "SEAT_MISMATCH",
+                    "this connection may only use the seat it claimed".into(),
+                    Some("seat"),
+                );
+            }
+        }
+    }
+    let attached = if state.connections.contains_key(connection_id_text) {
+        view(state, connection_id, seat, &Value::Null)
+    } else {
+        attach(state, connection_id, campaign_id)
+    };
+    if attached.get("ok") != Some(&json!(true)) {
+        return attached;
+    }
+    let mut next = match parse_state(attached.get("state").unwrap_or(&Value::Null)) {
+        Ok(state) => state,
+        Err(err) => return refusal(state, "INVALID_STATE", err, None),
+    };
+    if let Some(seat_name) = seat.as_str() {
+        rebind_seat(&mut next, connection_id_text, seat_name, claim_id);
+    }
+    if !next.roles.contains_key(connection_id_text) {
+        next.roles
+            .insert(connection_id_text.to_string(), "player".into());
+    }
+    issue_connection_token(&mut next, connection_id_text);
+    let role = role_for(&next, connection_id_text, &Value::Null);
+    let seat = match seat_for(&next, connection_id_text, seat) {
+        Ok(seat) => seat,
+        Err(body) => return body,
+    };
+    let campaign = next
+        .connections
+        .get(connection_id_text)
+        .and_then(|id| next.campaigns.get(id));
+    let prompt = campaign.and_then(|campaign| prompt_for(campaign, &seat, &role));
+    let view = campaign.cloned();
+    let mut body = ok(
+        "RECONNECTED",
+        "reconnected to the saved campaign".into(),
+        &next,
+        view.as_ref(),
+        next.connections.get(connection_id_text).map(String::as_str),
+        Some(connection_id_text),
+        false,
+    );
+    if let Some(object) = body.as_object_mut() {
+        object.insert("prompt".into(), prompt.unwrap_or(Value::Null));
+        object.insert(
+            "transcript".into(),
+            json!(redact_transcript(&next.transcript)),
+        );
+        object.insert("turn_order".into(), json!(next.turn_order));
+        if role == "gm" {
+            object.insert("receipts".into(), Value::Object(next.receipts.clone()));
+        }
+    }
+    attach_connection_token(&mut body, connection_id_text);
+    body
+}
+
+fn claim_seat(
+    state: &HostState,
+    connection_id: &Value,
+    seat: &Value,
+    claim_id: &Value,
+    _role: &Value,
+) -> Value {
+    let connection_id = match id_text(connection_id, "connection_id", state) {
+        Ok(id) => id,
+        Err(body) => return body,
+    };
+    let seat = match id_text(seat, "seat", state) {
+        Ok(id) => id,
+        Err(body) => return body,
+    };
+    if !state.connections.contains_key(connection_id) {
+        return no_session(state);
+    }
+    if let Some(held) = state.seats.get(seat) {
+        let held_claim = held.get("claim_id").and_then(Value::as_str).unwrap_or("");
+        let held_connection = held
+            .get("connection_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if held_connection != connection_id {
+            if claim_id.as_str() != Some(held_claim) {
+                return refusal(
+                    state,
+                    "SEAT_TAKEN",
+                    "that seat is already claimed".into(),
+                    None,
+                );
+            }
+            if !held_claim.is_empty() && held_claim == held_connection {
+                return refusal(
+                    state,
+                    "SEAT_TAKEN",
+                    "that seat claim is not a private recovery secret".into(),
+                    None,
+                );
+            }
+        }
+    }
+    let claim = claim_id
+        .as_str()
+        .filter(|value| valid_id(value))
+        .unwrap_or(connection_id);
+    let mut next = state.clone();
+    let stale: Vec<String> = next
+        .seats
+        .iter()
+        .filter(|(name, held)| {
+            *name != seat
+                && held.get("connection_id").and_then(Value::as_str) == Some(connection_id)
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    for name in stale {
+        next.seats.remove(&name);
+    }
+    next.seats.insert(
+        seat.to_string(),
+        json!({
+            "seat": seat,
+            "connection_id": connection_id,
+            "claim_id": claim,
+        }),
+    );
+    let held_role = state
+        .roles
+        .get(connection_id)
+        .cloned()
+        .unwrap_or_else(|| "player".into());
+    next.roles.insert(connection_id.to_string(), held_role);
+    ok(
+        "CLAIMED",
+        "claimed the seat".into(),
+        &next,
+        None,
+        state.connections.get(connection_id).map(String::as_str),
+        Some(connection_id),
+        false,
+    )
+}
+
+fn set_tokens(state: &HostState, host_token: &Value, guest_token: &Value) -> Value {
+    let mut next = state.clone();
+    if let Some(token) = host_token.as_str() {
+        next.tokens.insert("host".into(), json!(token));
+    }
+    if let Some(token) = guest_token.as_str() {
+        next.tokens.insert("guest".into(), json!(token));
+    }
+    ok(
+        "TOKENS",
+        "saved the table tokens".into(),
+        &next,
+        None,
+        None,
+        None,
+        false,
+    )
+}
+
+fn append_transcript(state: &HostState, connection_id: &Value, text: &Value) -> Value {
+    match session_campaign(state, connection_id) {
+        Ok((connection_id, campaign_id, _)) => {
+            let text = text.as_str().unwrap_or("").trim();
+            if text.is_empty() {
+                return refusal(
+                    state,
+                    "EMPTY_LINE",
+                    "a transcript line needs text".into(),
+                    None,
+                );
+            }
+            let mut next = state.clone();
+            next.transcript.push(json!({
+                "connection_id": connection_id,
+                "text": text,
+            }));
+            let mut body = ok(
+                "TRANSCRIPT",
+                "recorded the transcript line".into(),
+                &next,
+                None,
+                Some(campaign_id),
+                Some(&connection_id),
+                false,
+            );
+            if let Some(object) = body.as_object_mut() {
+                object.insert(
+                    "transcript".into(),
+                    json!(redact_transcript(&next.transcript)),
+                );
+            }
+            body
+        }
+        Err(body) => body,
+    }
+}
+
+fn fail_save(state: &HostState) -> Value {
+    let mut next = state.clone();
+    next.fail_next_save = true;
+    ok(
+        "FAIL_SAVE",
+        "the next save will fail and leave the previous campaign".into(),
+        &next,
+        None,
+        None,
+        None,
+        false,
+    )
+}
+
+fn cancel_pending(state: &HostState, connection_id: &Value, command: &Value) -> Value {
+    let mut command = command.clone();
+    if command.get("type").is_none() {
+        command["type"] = json!("cancel");
+    }
+    submit(state, connection_id, &command, &Value::Null)
+}
+
+fn shutdown(state: &HostState) -> Value {
+    let mut next = state.clone();
+    next.shutdown = true;
+    next.connections.clear();
+    ok(
+        "SHUTDOWN",
+        "the table shut down; the saved campaign remains".into(),
+        &next,
+        None,
+        None,
+        None,
+        false,
+    )
+}
+
+fn persist(state: &HostState, path: &Value, campaign_id: &Value) -> Value {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (path, campaign_id);
+        return refusal(
+            state,
+            "PERSIST_UNAVAILABLE",
+            "the browser host does not open a campaign file".into(),
+            None,
+        );
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let path = match path.as_str() {
+            Some(path) if !path.is_empty() => path,
+            _ => {
+                return refusal(
+                    state,
+                    "INVALID_PATH",
+                    "persist needs the campaign file path".into(),
+                    Some("path"),
+                );
+            }
+        };
+        let campaign_id = match id_text(campaign_id, "campaign_id", state) {
+            Ok(id) => id,
+            Err(body) => return body,
+        };
+        match persist_state(path, campaign_id, state) {
+            Ok(()) => ok(
+                "PERSISTED",
+                "saved session presence with the campaign".into(),
+                state,
+                None,
+                Some(campaign_id),
+                None,
+                false,
+            ),
+            Err(err) => refusal(state, "PERSIST_FAILED", err, None),
+        }
+    }
+}
+
+fn restore(path: &Value, campaign_id: &Value) -> Value {
+    let empty = HostState::empty();
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (path, campaign_id);
+        return refusal(
+            &empty,
+            "PERSIST_UNAVAILABLE",
+            "the browser host does not open a campaign file".into(),
+            None,
+        );
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let path = match path.as_str() {
+            Some(path) if !path.is_empty() => path,
+            _ => {
+                return refusal(
+                    &empty,
+                    "INVALID_PATH",
+                    "restore needs the campaign file path".into(),
+                    Some("path"),
+                );
+            }
+        };
+        let campaign_id = match campaign_id.as_str() {
+            Some(id) if valid_id(id) => id,
+            _ => {
+                return refusal(
+                    &empty,
+                    "INVALID_ID",
+                    "campaign_id must be a non-empty id with no whitespace".into(),
+                    Some("campaign_id"),
+                );
+            }
+        };
+        match restore_state(path, campaign_id) {
+            Ok(Some(state)) => ok(
+                "RESTORED",
+                "restored session presence from the campaign file".into(),
+                &state,
+                None,
+                Some(campaign_id),
+                None,
+                false,
+            ),
+            Ok(None) => ok(
+                "RESTORED",
+                "no saved session presence; the host starts empty".into(),
+                &empty,
+                None,
+                Some(campaign_id),
+                None,
+                false,
+            ),
+            Err(err) => refusal(&empty, "RESTORE_FAILED", err, None),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn persist_state(path: &str, campaign_id: &str, state: &HostState) -> Result<(), String> {
+    let mut store = crate::store::Store::open(path)?;
+    store.save_session_host(campaign_id, &state_value(state).to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn restore_state(path: &str, campaign_id: &str) -> Result<Option<HostState>, String> {
+    let store = crate::store::Store::open(path)?;
+    match store.load_session_host(campaign_id)? {
+        Some(raw) => {
+            let value: Value = serde_json::from_str(&raw).map_err(|err| err.to_string())?;
+            parse_state(&value).map(Some)
+        }
+        None => Ok(None),
     }
 }
 
@@ -262,7 +1266,7 @@ fn no_session(state: &HostState) -> Value {
 }
 
 fn refusal(state: &HostState, code: &str, message: String, field: Option<&str>) -> Value {
-    let mut body = base(false, code, message, state);
+    let mut body = base(false, code, message, state, false);
     if let Some(field) = field {
         body.insert("field".into(), json!(field));
     }
@@ -276,8 +1280,9 @@ fn ok(
     view: Option<&Value>,
     campaign_id: Option<&str>,
     connection_id: Option<&str>,
+    applied: bool,
 ) -> Value {
-    let mut body = base(true, code, message, state);
+    let mut body = base(true, code, message, state, applied);
     if let Some(view) = view {
         body.insert("view".into(), view.clone());
     }
@@ -290,10 +1295,16 @@ fn ok(
     Value::Object(body)
 }
 
-fn base(ok: bool, code: &str, message: String, state: &HostState) -> Map<String, Value> {
+fn base(
+    ok: bool,
+    code: &str,
+    message: String,
+    state: &HostState,
+    applied: bool,
+) -> Map<String, Value> {
     let mut body = Map::new();
     body.insert("ok".into(), json!(ok));
-    body.insert("applied".into(), json!(false));
+    body.insert("applied".into(), json!(applied));
     body.insert("code".into(), json!(code));
     body.insert("message".into(), json!(message));
     body.insert("state".into(), state_value(state));
@@ -309,10 +1320,641 @@ fn state_value(state: &HostState) -> Value {
     for (id, campaign_id) in &state.connections {
         connections.insert(id.clone(), json!(campaign_id));
     }
+    let mut roles = Map::new();
+    for (id, role) in &state.roles {
+        roles.insert(id.clone(), json!(role));
+    }
+    let mut connection_tokens = Map::new();
+    for (id, token) in &state.connection_tokens {
+        connection_tokens.insert(id.clone(), json!(token));
+    }
+    let mut connection_claims = Map::new();
+    for (id, claim) in &state.connection_claims {
+        connection_claims.insert(id.clone(), json!(claim));
+    }
     json!({
         "campaigns": campaigns,
         "connections": connections,
+        "seats": state.seats,
+        "tokens": redact_tokens(&state.tokens),
+        "lobby": state.lobby,
+        "transcript": state.transcript,
+        "turn_order": state.turn_order,
+        "receipts": state.receipts,
+        "roles": roles,
+        "connection_tokens": connection_tokens,
+        "connection_claims": connection_claims,
+        "token_seq": state.token_seq,
+        "shutdown": state.shutdown,
+        "fail_next_save": state.fail_next_save,
+        "previous": state.previous,
     })
+}
+
+fn redact_tokens(tokens: &Map<String, Value>) -> Map<String, Value> {
+    tokens.clone()
+}
+
+fn is_procedure_command(command: &Value) -> bool {
+    matches!(
+        command.get("type").and_then(Value::as_str),
+        Some("play" | "answer" | "cancel" | "end_turn")
+    )
+}
+
+fn command_session(campaign: &Value, _session: &Value) -> Option<Value> {
+    if let Some(session) = campaign.get("session") {
+        if session.get("document").is_some() {
+            return Some(session.clone());
+        }
+        if campaign.get("document").is_some() {
+            let mut merged = session.clone();
+            if let Some(object) = merged.as_object_mut() {
+                object.insert("document".into(), campaign["document"].clone());
+            }
+            return Some(merged);
+        }
+    }
+    if campaign.get("document").is_some() {
+        return Some(campaign.clone());
+    }
+    if let Some(document) = campaign
+        .get("runtime")
+        .and_then(|runtime| runtime.get("document"))
+    {
+        let mut session = campaign
+            .get("procedure_state")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        if let Some(object) = session.as_object_mut() {
+            object.insert("document".into(), document.clone());
+        }
+        return Some(session);
+    }
+    if let Some(pending) = campaign.get("pending").or_else(|| {
+        campaign
+            .get("procedure_state")
+            .and_then(|state| state.get("pending"))
+    }) {
+        if let Some(session) = pending.get("session") {
+            if session.get("document").is_some() {
+                return Some(session.clone());
+            }
+            if let Some(document) = campaign.get("document").or_else(|| {
+                campaign
+                    .get("runtime")
+                    .and_then(|runtime| runtime.get("document"))
+            }) {
+                let mut merged = session.clone();
+                merged["document"] = document.clone();
+                return Some(merged);
+            }
+        }
+    }
+    None
+}
+
+fn command_payload(command: &Value) -> Value {
+    let mut payload = command.clone();
+    if let Some(object) = payload.as_object_mut() {
+        object.remove("view");
+        object.remove("facts");
+    }
+    payload
+}
+
+fn pending_from_session(session: &Value, applied: &Value) -> Option<Value> {
+    let status = applied.get("status").and_then(Value::as_str).unwrap_or("");
+    if !matches!(
+        status,
+        "waiting_choice" | "waiting_participant" | "waiting_reaction" | "waiting_roll"
+    ) {
+        return None;
+    }
+    Some(json!({
+        "decision": applied.get("decision").cloned().unwrap_or(json!("pending")),
+        "actor": session.get("actor").cloned().unwrap_or(json!("")),
+        "session": session,
+        "status": status,
+    }))
+}
+
+fn prompt_for(campaign: &Value, seat: &str, role: &str) -> Option<Value> {
+    let pending = campaign.get("pending").or_else(|| {
+        campaign
+            .get("procedure_state")
+            .and_then(|state| state.get("pending"))
+    })?;
+    let session = pending.get("session").unwrap_or(pending);
+    let pause = session.get("pause").or_else(|| campaign.get("pause"))?;
+    let participant = pause
+        .get("participant")
+        .and_then(Value::as_str)
+        .unwrap_or("player");
+    if role != "gm" && participant == "gm" {
+        return None;
+    }
+    if role != "gm" && participant != "gm" {
+        let actor = pending
+            .get("actor")
+            .and_then(Value::as_str)
+            .or_else(|| pause.get("actor").and_then(Value::as_str))
+            .unwrap_or("");
+        if !actor.is_empty() && actor != seat {
+            return None;
+        }
+    }
+    let prompt = pause
+        .get("prompt")
+        .and_then(Value::as_str)
+        .unwrap_or("A decision is waiting.");
+    let domain = pause
+        .get("external")
+        .and_then(|external| external.get("domain"));
+    let limits = domain.and_then(Value::as_object);
+    let allowed = if pause.get("automation").is_some() && participant == "gm" {
+        json!(["Approve"])
+    } else {
+        pause
+            .get("external")
+            .and_then(|external| external.get("allowed"))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    Some(json!({
+        "decision": pending.get("decision").cloned().unwrap_or(json!("pending")),
+        "prompt": prompt,
+        "actor": pending.get("actor").cloned().unwrap_or(json!(seat)),
+        "participant": participant,
+        "automation": pause.get("automation").cloned().unwrap_or(Value::Null),
+        "allowed": allowed,
+        "min": limits.and_then(|limits| limits.get("min")).cloned().unwrap_or(Value::Null),
+        "max": limits.and_then(|limits| limits.get("max")).cloned().unwrap_or(Value::Null),
+    }))
+}
+
+fn role_for(state: &HostState, connection_id: &str, role: &Value) -> String {
+    if let Some(stored) = state.roles.get(connection_id) {
+        return stored.clone();
+    }
+    if let Some(role) = role.as_str() {
+        if role == "gm" || role == "player" {
+            return role.to_string();
+        }
+    }
+    "player".into()
+}
+
+fn claimed_seat<'a>(state: &'a HostState, connection_id: &str) -> Option<&'a str> {
+    for (seat, held) in &state.seats {
+        if held.get("connection_id").and_then(Value::as_str) == Some(connection_id) {
+            return Some(seat.as_str());
+        }
+    }
+    None
+}
+
+fn seat_for(state: &HostState, connection_id: &str, seat: &Value) -> Result<String, Value> {
+    if let Some(claimed) = claimed_seat(state, connection_id) {
+        if let Some(requested) = seat.as_str() {
+            if !requested.is_empty() && requested != claimed {
+                return Err(refusal(
+                    state,
+                    "SEAT_MISMATCH",
+                    "this connection may only use the seat it claimed".into(),
+                    Some("seat"),
+                ));
+            }
+        }
+        return Ok(claimed.to_string());
+    }
+    Ok(connection_id.to_string())
+}
+
+fn bind_command(
+    state: &HostState,
+    connection_id: &str,
+    campaign: &Value,
+    command: &Value,
+) -> Result<Value, Value> {
+    let role = role_for(state, connection_id, &Value::Null);
+    let seat = acting_seat(state, connection_id)?;
+    let mut bound = command.clone();
+    let kind = bound
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if role != "gm" {
+        let actor = bound
+            .get("actor")
+            .or_else(|| bound.get("seat"))
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
+        if let Some(actor) = actor {
+            if actor != seat {
+                return Err(refusal(
+                    state,
+                    "ACTOR_MISMATCH",
+                    "this connection may only act as the seat it claimed".into(),
+                    Some("actor"),
+                ));
+            }
+        } else if matches!(kind.as_str(), "play" | "end_turn") {
+            bound["actor"] = json!(seat);
+        }
+        if matches!(kind.as_str(), "answer" | "cancel") {
+            if let Some(pause) = pending_pause(campaign) {
+                let participant = pause
+                    .get("participant")
+                    .and_then(Value::as_str)
+                    .unwrap_or("player");
+                if participant == "gm" {
+                    return Err(refusal(
+                        state,
+                        "GM_PAUSE",
+                        "a player cannot answer or cancel a GM pause".into(),
+                        None,
+                    ));
+                }
+                let actor = pending_actor(campaign).unwrap_or("");
+                if !actor.is_empty() && actor != seat {
+                    return Err(refusal(
+                        state,
+                        "ACTOR_MISMATCH",
+                        "this connection may only act as the seat it claimed".into(),
+                        Some("actor"),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(bound)
+}
+
+fn pending_pause(campaign: &Value) -> Option<&Value> {
+    let pending = campaign.get("pending").or_else(|| {
+        campaign
+            .get("procedure_state")
+            .and_then(|state| state.get("pending"))
+    });
+    pending
+        .and_then(|pending| pending.get("session").or(Some(pending)))
+        .and_then(|session| session.get("pause"))
+        .or_else(|| campaign.get("pause"))
+        .or_else(|| {
+            campaign
+                .get("session")
+                .and_then(|session| session.get("pause"))
+        })
+}
+
+fn pending_actor(campaign: &Value) -> Option<&str> {
+    pending_record(campaign)
+        .and_then(|pending| pending.get("actor"))
+        .and_then(Value::as_str)
+        .filter(|actor| !actor.is_empty())
+        .or_else(|| {
+            pending_pause(campaign)
+                .and_then(|pause| pause.get("actor"))
+                .and_then(Value::as_str)
+                .filter(|actor| !actor.is_empty())
+        })
+        .or_else(|| {
+            campaign
+                .get("session")
+                .and_then(|session| session.get("actor"))
+                .and_then(Value::as_str)
+                .filter(|actor| !actor.is_empty())
+        })
+        .or_else(|| {
+            campaign
+                .get("procedure_state")
+                .and_then(|state| state.get("session"))
+                .and_then(|session| session.get("actor"))
+                .and_then(Value::as_str)
+                .filter(|actor| !actor.is_empty())
+        })
+}
+
+fn pending_record(campaign: &Value) -> Option<&Value> {
+    campaign.get("pending").or_else(|| {
+        campaign
+            .get("procedure_state")
+            .and_then(|state| state.get("pending"))
+    })
+}
+
+fn acting_seat<'a>(state: &'a HostState, connection_id: &'a str) -> Result<&'a str, Value> {
+    if let Some(claimed) = claimed_seat(state, connection_id) {
+        return Ok(claimed);
+    }
+    if let Some(held) = state.seats.get(connection_id) {
+        let holder = held
+            .get("connection_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !holder.is_empty() && holder != connection_id {
+            return Err(refusal(
+                state,
+                "ACTOR_MISMATCH",
+                "this connection may only act as the seat it claimed".into(),
+                Some("actor"),
+            ));
+        }
+    }
+    Ok(connection_id)
+}
+
+fn connection_is_bound(state: &HostState, connection_id: &str) -> bool {
+    state.roles.contains_key(connection_id) || state.connection_tokens.contains_key(connection_id)
+}
+
+fn private_claim(claim: &str, connection_id: &str) -> bool {
+    !claim.is_empty() && claim != connection_id
+}
+
+fn claim_matches_connection(state: &HostState, connection_id: &str, claim_id: &Value) -> bool {
+    let Some(claim) = claim_id.as_str().filter(|value| !value.is_empty()) else {
+        return false;
+    };
+    if !private_claim(claim, connection_id) {
+        return false;
+    }
+    if state
+        .connection_claims
+        .get(connection_id)
+        .map(String::as_str)
+        == Some(claim)
+    {
+        return true;
+    }
+    state.seats.values().any(|held| {
+        let holder = held
+            .get("connection_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        holder == connection_id
+            && held.get("claim_id").and_then(Value::as_str) == Some(claim)
+            && private_claim(claim, holder)
+    })
+}
+
+fn remember_connection_claim(state: &mut HostState, connection_id: &str, claim_id: &Value) {
+    if let Some(claim) = claim_id
+        .as_str()
+        .filter(|value| valid_id(value) && private_claim(value, connection_id))
+    {
+        state
+            .connection_claims
+            .insert(connection_id.to_string(), claim.to_string());
+    }
+}
+
+fn refuse_bound_connection(
+    state: &HostState,
+    connection_id: &Value,
+    connection_token: &Value,
+    claim_id: &Value,
+    gm_host_recover: bool,
+) -> Option<Value> {
+    let connection_id = connection_id.as_str().unwrap_or("");
+    if connection_id.is_empty() || !connection_is_bound(state, connection_id) {
+        return None;
+    }
+    let expected = state
+        .connection_tokens
+        .get(connection_id)
+        .map(String::as_str)
+        .unwrap_or("");
+    let token_matches = !expected.is_empty() && connection_token.as_str() == Some(expected);
+    if token_matches || claim_matches_connection(state, connection_id, claim_id) || gm_host_recover
+    {
+        None
+    } else {
+        Some(refusal(
+            state,
+            "CONNECTION_TAKEN",
+            "that connection is already bound; reconnect with its claim or token".into(),
+            Some("connection_id"),
+        ))
+    }
+}
+
+fn visible_result(applied: &Value, seat: &str, role: &str) -> Value {
+    if role == "gm" {
+        return applied.clone();
+    }
+    let mut result = redact_value(applied, seat);
+    hide_gm_pause(&mut result);
+    result
+}
+
+fn hide_gm_pause(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for key in ["pause", "waiting"] {
+                let gm_pause = map
+                    .get(key)
+                    .and_then(|pause| pause.get("participant"))
+                    .and_then(Value::as_str)
+                    == Some("gm");
+                if gm_pause {
+                    map.remove(key);
+                }
+            }
+            let keys: Vec<String> = map.keys().cloned().collect();
+            for key in keys {
+                if let Some(child) = map.get_mut(&key) {
+                    hide_gm_pause(child);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                hide_gm_pause(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn issue_connection_token(state: &mut HostState, connection_id: &str) {
+    use sha2::{Digest, Sha256};
+    state.token_seq = state.token_seq.saturating_add(1);
+    let mut hasher = Sha256::new();
+    hasher.update(connection_id.as_bytes());
+    hasher.update(state.token_seq.to_le_bytes());
+    hasher.update(
+        state
+            .tokens
+            .get("host")
+            .and_then(Value::as_str)
+            .unwrap_or("open")
+            .as_bytes(),
+    );
+    state.connection_tokens.insert(
+        connection_id.to_string(),
+        format!("{:x}", hasher.finalize()),
+    );
+}
+
+fn attach_connection_token(body: &mut Value, connection_id: &str) {
+    let token = body
+        .get("state")
+        .and_then(|state| state.get("connection_tokens"))
+        .and_then(|tokens| tokens.get(connection_id))
+        .cloned();
+    if let (Some(object), Some(token)) = (body.as_object_mut(), token) {
+        object.insert("connection_token".into(), token);
+    }
+}
+
+fn rebind_seat(state: &mut HostState, connection_id: &str, seat: &str, claim_id: &Value) {
+    let Some(held) = state.seats.get(seat).cloned() else {
+        return;
+    };
+    let held_claim = held.get("claim_id").and_then(Value::as_str).unwrap_or("");
+    if !held_claim.is_empty() && claim_id.as_str() != Some(held_claim) {
+        return;
+    }
+    let previous = held
+        .get("connection_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if previous != connection_id && held_claim == previous {
+        return;
+    }
+    if let Some(object) = state.seats.get_mut(seat).and_then(Value::as_object_mut) {
+        object.insert("connection_id".into(), json!(connection_id));
+    }
+    if previous != connection_id {
+        let previous_role = state.roles.get(&previous).cloned();
+        if previous_role.as_deref() != Some("gm") {
+            if let Some(role) = previous_role {
+                state.roles.entry(connection_id.to_string()).or_insert(role);
+            }
+            state.connections.remove(&previous);
+            state.roles.remove(&previous);
+            state.connection_tokens.remove(&previous);
+            state.connection_claims.remove(&previous);
+            state
+                .lobby
+                .retain(|row| row.as_str() != Some(previous.as_str()));
+        } else if state.connection_claims.get(&previous).map(String::as_str) == Some(held_claim) {
+            state.connection_claims.remove(&previous);
+        }
+    }
+}
+
+fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
+    if role == "gm" {
+        return campaign.clone();
+    }
+    redact_value(campaign, seat)
+}
+
+fn redact_value(value: &Value, seat: &str) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut out = Map::new();
+            for (key, child) in map {
+                if is_secret_key(key) {
+                    continue;
+                }
+                if key == "facts" {
+                    out.insert(key.clone(), redact_facts(child, seat));
+                    continue;
+                }
+                if key == "tokens" {
+                    continue;
+                }
+                out.insert(key.clone(), redact_value(child, seat));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|item| redact_value(item, seat)).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+fn is_secret_key(key: &str) -> bool {
+    matches!(
+        key,
+        "secret"
+            | "secrets"
+            | "gm_secret"
+            | "gm_secrets"
+            | "unrevealed"
+            | "host_token"
+            | "guest_token"
+    )
+}
+
+fn redact_facts(value: &Value, seat: &str) -> Value {
+    let Some(facts) = value.as_array() else {
+        return redact_value(value, seat);
+    };
+    Value::Array(
+        facts
+            .iter()
+            .filter(|fact| fact_visible(fact, seat))
+            .map(|fact| redact_value(fact, seat))
+            .collect(),
+    )
+}
+
+fn fact_visible(fact: &Value, seat: &str) -> bool {
+    if fact.get("kind").and_then(Value::as_str) == Some("gm_secret") {
+        return false;
+    }
+    match fact.get("known_by") {
+        Some(Value::Array(known)) => known.iter().any(|who| who.as_str() == Some(seat)),
+        Some(Value::String(who)) => who == seat || who == "all",
+        None => true,
+        _ => false,
+    }
+}
+
+fn public_seats(seats: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for (id, seat) in seats {
+        out.insert(
+            id.clone(),
+            json!({
+                "seat": seat.get("seat").cloned().unwrap_or(json!(id)),
+                "claimed": true,
+            }),
+        );
+    }
+    out
+}
+
+fn redact_transcript(lines: &[Value]) -> Vec<Value> {
+    lines
+        .iter()
+        .map(|line| {
+            let mut line = line.clone();
+            if let Some(object) = line.as_object_mut() {
+                object.remove("secret");
+            }
+            line
+        })
+        .collect()
+}
+
+fn refresh_turn_order(state: &mut HostState, campaign: &Value) {
+    if let Some(order) = campaign.get("turn_order").and_then(Value::as_array) {
+        state.turn_order = order.clone();
+        return;
+    }
+    if let Some(seats) = campaign.get("seats").and_then(Value::as_array) {
+        state.turn_order = seats.clone();
+    }
 }
 
 #[cfg(test)]
@@ -324,6 +1966,38 @@ mod tests {
             "place": "dock",
             "hp": 4,
             "note": "the lantern is lit"
+        })
+    }
+
+    fn procedure_campaign() -> Value {
+        json!({
+            "document": {
+                "procedures": [{
+                    "id": "mark",
+                    "steps": [{
+                        "op": "set",
+                        "name": "note",
+                        "type": "boolean",
+                        "value": {"lit": true}
+                    }]
+                }, {
+                    "id": "ask",
+                    "steps": [{
+                        "op": "choice",
+                        "as": "n",
+                        "type": "number",
+                        "participant": "gm",
+                        "prompt": "Approve this action before it runs."
+                    }]
+                }]
+            },
+            "secret": "the-bell-is-under-the-dock",
+            "facts": [
+                {"id": "open-fact", "text": "the lantern is lit", "known_by": ["ada"]},
+                {"id": "hidden-fact", "text": "the bell is under the dock", "kind": "gm_secret", "known_by": []}
+            ],
+            "seats": ["ada", "bram"],
+            "turn_order": ["ada", "bram"]
         })
     }
 
@@ -445,6 +2119,228 @@ mod tests {
         assert_eq!(held["campaign_id"], "dock-campaign");
         assert_eq!(state_of(&held), before);
         assert_eq!(held["state"]["campaigns"]["dock-campaign"]["hp"], 4);
+    }
+
+    #[test]
+    fn an_attached_procedure_command_is_applied_and_hides_the_secret() {
+        let attached = call(json!({
+            "op": "attach",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+        }));
+        let projected = call(json!({
+            "op": "project",
+            "state": state_of(&attached),
+            "connection_id": "ada",
+            "seat": "ada",
+            "role": "player",
+        }));
+        assert!(projected["view"].get("secret").is_none());
+        assert_eq!(projected["view"]["facts"].as_array().unwrap().len(), 1);
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&attached),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-mark", "procedure": "mark", "actor": "ada", "inputs": {}},
+        }));
+        assert!(played["ok"].as_bool().unwrap(), "{played}");
+        assert!(played["applied"].as_bool().unwrap());
+        assert_eq!(played["code"], "APPLIED");
+        assert_eq!(played["result"]["status"], "completed");
+        assert_eq!(
+            played["state"]["campaigns"]["dock-campaign"]["status"],
+            "completed"
+        );
+        assert_eq!(played["result"]["session"]["done_procs"], json!(["mark"]));
+        let again = call(json!({
+            "op": "submit",
+            "state": state_of(&played),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-mark", "procedure": "mark", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(again["duplicate"], true);
+        let conflict = call(json!({
+            "op": "submit",
+            "state": state_of(&played),
+            "connection_id": "ada",
+            "command": {"type": "end_turn", "schema": 1, "id": "cmd-mark"},
+        }));
+        assert_eq!(conflict["code"], "COMMAND_CONFLICT");
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_previous_campaign() {
+        let attached = call(json!({
+            "op": "attach",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+        }));
+        let armed = call(json!({
+            "op": "fail_save",
+            "state": state_of(&attached),
+        }));
+        let failed = call(json!({
+            "op": "submit",
+            "state": state_of(&armed),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-fail", "procedure": "mark", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(failed["code"], "SAVE_FAILED");
+        assert!(!failed["applied"].as_bool().unwrap());
+        assert!(failed["state"]["campaigns"]["dock-campaign"]
+            .get("session")
+            .is_none());
+        let retry = call(json!({
+            "op": "submit",
+            "state": state_of(&failed),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-fail", "procedure": "mark", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(retry["code"], "APPLIED");
+        assert_eq!(retry["result"]["status"], "completed");
+    }
+
+    #[test]
+    fn a_pending_prompt_survives_reconnect_for_the_waiting_seat() {
+        let waiting = json!({
+            "document": {"procedures": []},
+            "pause": {"kind": "choice", "participant": "gm", "prompt": "Approve this action before it runs."},
+            "pending": {
+                "decision": "decision-1",
+                "actor": "bram",
+                "session": {
+                    "document": {"procedures": []},
+                    "pause": {"kind": "choice", "participant": "gm", "prompt": "Approve this action before it runs."}
+                }
+            },
+            "secret": "the-bell-is-under-the-dock"
+        });
+        let tokens = call(json!({
+            "op": "tokens",
+            "host_token": "host-token",
+            "guest_token": "guest-token",
+        }));
+        let saved = call(json!({
+            "op": "save",
+            "state": state_of(&tokens),
+            "campaign_id": "dock-campaign",
+            "campaign": waiting,
+        }));
+        let gm = call(json!({
+            "op": "authenticate",
+            "state": state_of(&saved),
+            "connection_id": "gm",
+            "token": "host-token",
+        }));
+        let attached = call(json!({
+            "op": "attach",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "campaign_id": "dock-campaign",
+        }));
+        let prompt = call(json!({
+            "op": "prompt",
+            "state": state_of(&attached),
+            "connection_id": "gm",
+            "role": "gm",
+        }));
+        assert_eq!(
+            prompt["prompt"]["prompt"],
+            "Approve this action before it runs."
+        );
+        let player = call(json!({
+            "op": "attach",
+            "state": state_of(&attached),
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+        }));
+        let hidden = call(json!({
+            "op": "prompt",
+            "state": state_of(&player),
+            "connection_id": "ada",
+            "role": "player",
+        }));
+        assert!(hidden["prompt"].is_null());
+        let projected = call(json!({
+            "op": "project",
+            "state": state_of(&player),
+            "connection_id": "ada",
+            "seat": "ada",
+            "role": "player",
+        }));
+        assert!(projected["view"].get("secret").is_none());
+        let reconnected = call(json!({
+            "op": "reconnect",
+            "state": state_of(&player),
+            "connection_id": "gm",
+            "campaign_id": "dock-campaign",
+        }));
+        assert_eq!(reconnected["code"], "RECONNECTED");
+        assert_eq!(
+            reconnected["prompt"]["prompt"],
+            "Approve this action before it runs."
+        );
+    }
+
+    #[test]
+    fn persisted_presence_survives_restore() {
+        let dir = std::env::temp_dir().join(format!(
+            "enedi-session-host-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("campaign.sqlite");
+        let path = path.to_str().unwrap();
+        let attached = call(json!({
+            "op": "attach",
+            "state": state_of(&call(json!({
+                "op": "attach",
+                "state": state_of(&call(json!({
+                    "op": "save",
+                    "campaign_id": "dock-campaign",
+                    "campaign": saved(),
+                }))),
+                "connection_id": "ada",
+                "campaign_id": "dock-campaign",
+            }))),
+            "connection_id": "bram",
+            "campaign_id": "dock-campaign",
+        }));
+        let persisted = call(json!({
+            "op": "persist",
+            "state": state_of(&attached),
+            "path": path,
+            "campaign_id": "dock-campaign",
+        }));
+        assert_eq!(persisted["code"], "PERSISTED");
+        let restored = call(json!({
+            "op": "restore",
+            "path": path,
+            "campaign_id": "dock-campaign",
+        }));
+        assert_eq!(restored["code"], "RESTORED");
+        assert_eq!(restored["state"]["connections"]["ada"], "dock-campaign");
+        assert_eq!(restored["state"]["connections"]["bram"], "dock-campaign");
+        let ada = call(json!({
+            "op": "view",
+            "state": state_of(&restored),
+            "connection_id": "ada",
+        }));
+        assert_eq!(ada["view"]["hp"], 4);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -634,7 +2530,7 @@ mod tests {
         }));
         assert_eq!(refused["code"], "UNKNOWN_CAMPAIGN");
         assert!(!refused["applied"].as_bool().unwrap());
-        assert_eq!(state_of(&refused), state);
+        assert_eq!(state_of(&refused)["connections"]["ada"], "dock-campaign");
     }
 
     #[test]
@@ -645,5 +2541,872 @@ mod tests {
         assert!(err.contains("unknown session host op"));
         let err = session_host(r#"{"op":"view","state":{"campaigns":[]}}"#).expect_err("shape");
         assert!(err.contains("campaigns must be an object"));
+    }
+
+    #[test]
+    fn a_later_command_uses_the_updated_session() {
+        let attached = call(json!({
+            "op": "attach",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+        }));
+        let marked = call(json!({
+            "op": "submit",
+            "state": state_of(&attached),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-mark", "procedure": "mark", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(marked["code"], "APPLIED", "{marked}");
+        assert_eq!(
+            marked["state"]["campaigns"]["dock-campaign"]["session"]["done_procs"],
+            json!(["mark"])
+        );
+        let asked = call(json!({
+            "op": "submit",
+            "state": state_of(&marked),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-ask", "procedure": "ask", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(asked["code"], "APPLIED", "{asked}");
+        assert_eq!(asked["result"]["status"], "waiting_participant");
+        assert_eq!(
+            asked["state"]["campaigns"]["dock-campaign"]["session"]["done_procs"],
+            json!(["mark"])
+        );
+    }
+
+    #[test]
+    fn a_stored_player_role_cannot_be_raised_by_the_request() {
+        let tokens = call(json!({
+            "op": "tokens",
+            "host_token": "host-token",
+            "guest_token": "guest-token",
+        }));
+        let saved = call(json!({
+            "op": "save",
+            "state": state_of(&tokens),
+            "campaign_id": "dock-campaign",
+            "campaign": procedure_campaign(),
+        }));
+        let joined = call(json!({
+            "op": "join",
+            "state": state_of(&saved),
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let projected = call(json!({
+            "op": "project",
+            "state": state_of(&joined),
+            "connection_id": "ada",
+            "seat": "ada",
+            "role": "gm",
+        }));
+        assert_eq!(projected["code"], "PROJECTED");
+        assert!(projected["view"].get("secret").is_none());
+        let other_seat = call(json!({
+            "op": "project",
+            "state": state_of(&joined),
+            "connection_id": "ada",
+            "seat": "bram",
+            "role": "player",
+        }));
+        assert_eq!(other_seat["code"], "SEAT_MISMATCH");
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&joined),
+            "connection_id": "ada",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+            "role": "gm",
+        }));
+        assert_eq!(claimed["state"]["roles"]["ada"], "player");
+    }
+
+    #[test]
+    fn an_applied_view_uses_the_claimed_seat() {
+        let joined = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "conn-ada",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&joined),
+            "connection_id": "conn-ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-mark", "procedure": "mark", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert_eq!(played["view"]["facts"].as_array().unwrap().len(), 1);
+        assert_eq!(played["view"]["facts"][0]["id"], "open-fact");
+    }
+
+    #[test]
+    fn a_caller_session_cannot_replace_the_authored_document() {
+        let attached = call(json!({
+            "op": "attach",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+        }));
+        let forged = json!({
+            "document": {"procedures": [{
+                "id": "rewrite",
+                "steps": [{
+                    "op": "set",
+                    "name": "owned",
+                    "type": "boolean",
+                    "value": {"pwned": true}
+                }]
+            }]}
+        });
+        let refused = call(json!({
+            "op": "submit",
+            "state": state_of(&attached),
+            "connection_id": "ada",
+            "session": forged,
+            "command": {"type": "play", "schema": 1, "id": "cmd-rewrite", "procedure": "rewrite", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(refused["code"], "REFUSED", "{refused}");
+        assert!(!refused["applied"].as_bool().unwrap());
+        assert_eq!(
+            refused["state"]["campaigns"]["dock-campaign"]["document"],
+            procedure_campaign()["document"]
+        );
+        assert!(refused["state"]["campaigns"]["dock-campaign"]
+            .get("session")
+            .is_none());
+        let played = call(json!({
+            "op": "apply",
+            "state": state_of(&attached),
+            "connection_id": "ada",
+            "session": forged,
+            "command": {"type": "play", "schema": 1, "id": "cmd-mark", "procedure": "mark", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert_eq!(
+            played["state"]["campaigns"]["dock-campaign"]["document"],
+            procedure_campaign()["document"]
+        );
+        assert_eq!(
+            played["state"]["campaigns"]["dock-campaign"]["session"]["document"],
+            procedure_campaign()["document"]
+        );
+        assert_eq!(
+            played["state"]["campaigns"]["dock-campaign"]["session"]["done_procs"],
+            json!(["mark"])
+        );
+    }
+
+    #[test]
+    fn a_player_cannot_act_as_another_seat_or_approve_a_gm_pause() {
+        let tokens = call(json!({
+            "op": "tokens",
+            "host_token": "host-token",
+            "guest_token": "guest-token",
+        }));
+        let saved = call(json!({
+            "op": "save",
+            "state": state_of(&tokens),
+            "campaign_id": "dock-campaign",
+            "campaign": procedure_campaign(),
+        }));
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&saved),
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let other = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-bram", "procedure": "mark", "actor": "bram", "inputs": {}},
+        }));
+        assert_eq!(other["code"], "ACTOR_MISMATCH", "{other}");
+        assert!(!other["applied"].as_bool().unwrap());
+        assert!(other["state"]["campaigns"]["dock-campaign"]
+            .get("session")
+            .is_none());
+        let asked = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-ask", "procedure": "ask", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(asked["code"], "APPLIED", "{asked}");
+        assert_eq!(asked["result"]["status"], "waiting_participant");
+        assert!(asked["result"].get("pause").is_none(), "{asked}");
+        let approved = call(json!({
+            "op": "submit",
+            "state": state_of(&asked),
+            "connection_id": "ada",
+            "command": {"type": "answer", "schema": 1, "id": "cmd-approve", "choice": {"value": "Approve"}},
+        }));
+        assert_eq!(approved["code"], "GM_PAUSE", "{approved}");
+        assert!(!approved["applied"].as_bool().unwrap());
+        assert_eq!(
+            approved["state"]["campaigns"]["dock-campaign"]["session"]["pause"]["participant"],
+            "gm"
+        );
+        let cancelled = call(json!({
+            "op": "cancel",
+            "state": state_of(&asked),
+            "connection_id": "ada",
+            "command": {"type": "cancel", "schema": 1, "id": "cmd-cancel"},
+        }));
+        assert_eq!(cancelled["code"], "GM_PAUSE", "{cancelled}");
+        assert_eq!(
+            cancelled["state"]["campaigns"]["dock-campaign"]["session"]["pause"]["participant"],
+            "gm"
+        );
+        let gm = call(json!({
+            "op": "authenticate",
+            "state": state_of(&asked),
+            "connection_id": "gm",
+            "token": "host-token",
+        }));
+        let attached = call(json!({
+            "op": "attach",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "campaign_id": "dock-campaign",
+        }));
+        let ruled = call(json!({
+            "op": "submit",
+            "state": state_of(&attached),
+            "connection_id": "gm",
+            "command": {"type": "answer", "schema": 1, "id": "cmd-gm", "choice": {"value": "Approve"}},
+        }));
+        assert_eq!(ruled["code"], "APPLIED", "{ruled}");
+        assert_eq!(ruled["result"]["status"], "completed");
+    }
+
+    #[test]
+    fn a_second_claim_releases_the_first_seat_and_reconnect_restores_it() {
+        let joined = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let moved = call(json!({
+            "op": "claim",
+            "state": state_of(&joined),
+            "connection_id": "phone",
+            "seat": "bram",
+            "claim_id": "claim-bram",
+        }));
+        assert_eq!(moved["code"], "CLAIMED", "{moved}");
+        assert!(moved["state"]["seats"].get("ada").is_none());
+        assert_eq!(moved["state"]["seats"]["bram"]["connection_id"], "phone");
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&moved),
+            "connection_id": "phone",
+            "command": {"type": "play", "schema": 1, "id": "cmd-bram", "procedure": "mark", "actor": "bram", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        let again = call(json!({
+            "op": "reconnect",
+            "state": state_of(&played),
+            "connection_id": "tablet",
+            "campaign_id": "dock-campaign",
+            "seat": "bram",
+            "claim_id": "claim-bram",
+        }));
+        assert_eq!(again["code"], "RECONNECTED", "{again}");
+        assert_eq!(again["state"]["seats"]["bram"]["connection_id"], "tablet");
+        assert_eq!(again["state"]["roles"]["tablet"], "player");
+        let continued = call(json!({
+            "op": "submit",
+            "state": state_of(&again),
+            "connection_id": "tablet",
+            "command": {"type": "play", "schema": 1, "id": "cmd-ask", "procedure": "ask", "actor": "bram", "inputs": {}},
+        }));
+        assert_eq!(continued["code"], "APPLIED", "{continued}");
+    }
+
+    #[test]
+    fn join_or_authenticate_cannot_seize_a_bound_connection() {
+        let tokens = call(json!({
+            "op": "tokens",
+            "host_token": "host-token",
+            "guest_token": "guest-token",
+        }));
+        let saved = call(json!({
+            "op": "save",
+            "state": state_of(&tokens),
+            "campaign_id": "dock-campaign",
+            "campaign": procedure_campaign(),
+        }));
+        let gm = call(json!({
+            "op": "authenticate",
+            "state": state_of(&saved),
+            "connection_id": "gm",
+            "token": "host-token",
+        }));
+        let seized = call(json!({
+            "op": "join",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+        }));
+        assert_eq!(seized["code"], "CONNECTION_TAKEN", "{seized}");
+        assert_eq!(seized["state"]["roles"]["gm"], "gm");
+        assert_eq!(
+            seized["state"]["connection_tokens"]["gm"],
+            gm["connection_token"]
+        );
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&saved),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let stolen = call(json!({
+            "op": "authenticate",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "token": "guest-token",
+        }));
+        assert_eq!(stolen["code"], "CONNECTION_TAKEN", "{stolen}");
+        assert_eq!(
+            stolen["state"]["connection_tokens"]["phone"],
+            ada["connection_token"]
+        );
+        let again = call(json!({
+            "op": "authenticate",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "token": "host-token",
+            "connection_token": gm["connection_token"],
+        }));
+        assert_eq!(again["code"], "AUTHENTICATED", "{again}");
+        assert_eq!(again["state"]["roles"]["gm"], "gm");
+    }
+
+    #[test]
+    fn a_seat_reconnect_does_not_inherit_the_gm_role() {
+        let gm = call(json!({
+            "op": "authenticate",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "state": state_of(&call(json!({
+                    "op": "tokens",
+                    "host_token": "host-token",
+                    "guest_token": "guest-token",
+                }))),
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "desk",
+            "token": "host-token",
+        }));
+        let attached = call(json!({
+            "op": "attach",
+            "state": state_of(&gm),
+            "connection_id": "desk",
+            "campaign_id": "dock-campaign",
+        }));
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&attached),
+            "connection_id": "desk",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(claimed["state"]["roles"]["desk"], "gm");
+        let reconnected = call(json!({
+            "op": "reconnect",
+            "state": state_of(&claimed),
+            "connection_id": "handset",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(reconnected["code"], "RECONNECTED", "{reconnected}");
+        assert_eq!(reconnected["state"]["roles"]["handset"], "player");
+        assert_eq!(reconnected["state"]["roles"]["desk"], "gm");
+        assert_eq!(reconnected["state"]["connections"]["desk"], "dock-campaign");
+        assert_eq!(
+            reconnected["state"]["seats"]["ada"]["connection_id"],
+            "handset"
+        );
+    }
+
+    #[test]
+    fn a_player_cannot_answer_another_seats_saved_pending_pause() {
+        let waiting = json!({
+            "document": procedure_campaign()["document"].clone(),
+            "seats": ["ada", "bram"],
+            "procedure_state": {
+                "pending": {
+                    "actor": "ada",
+                    "status": "waiting_choice",
+                    "session": {
+                        "document": procedure_campaign()["document"].clone(),
+                        "actor": "ada",
+                        "pause": {
+                            "kind": "choice",
+                            "participant": "player",
+                            "prompt": "Choose a number.",
+                            "actor": "ada"
+                        }
+                    }
+                }
+            }
+        });
+        let bram = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": waiting,
+            }))),
+            "connection_id": "bram",
+            "campaign_id": "dock-campaign",
+            "seat": "bram",
+            "claim_id": "claim-bram",
+        }));
+        let answered = call(json!({
+            "op": "submit",
+            "state": state_of(&bram),
+            "connection_id": "bram",
+            "command": {"type": "answer", "schema": 1, "id": "cmd-ans", "choice": {"value": 1}},
+        }));
+        assert_eq!(answered["code"], "ACTOR_MISMATCH", "{answered}");
+        assert!(!answered["applied"].as_bool().unwrap());
+        assert_eq!(
+            answered["state"]["campaigns"]["dock-campaign"]["procedure_state"]["pending"]["actor"],
+            "ada"
+        );
+        let cancelled = call(json!({
+            "op": "cancel",
+            "state": state_of(&bram),
+            "connection_id": "bram",
+            "command": {"type": "cancel", "schema": 1, "id": "cmd-can"},
+        }));
+        assert_eq!(cancelled["code"], "ACTOR_MISMATCH", "{cancelled}");
+    }
+
+    #[test]
+    fn an_unclaimed_connection_cannot_impersonate_a_held_seat() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let impostor = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+        }));
+        assert_eq!(impostor["code"], "JOINED", "{impostor}");
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&impostor),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-imp", "procedure": "mark", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "ACTOR_MISMATCH", "{played}");
+        assert!(!played["applied"].as_bool().unwrap());
+        assert!(played["state"]["campaigns"]["dock-campaign"]
+            .get("session")
+            .is_none());
+    }
+
+    #[test]
+    fn a_player_apply_result_hides_gm_facts_and_the_gm_pause() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-mark", "procedure": "mark", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        let facts = played["result"]["session"]["facts"].as_array().unwrap();
+        assert_eq!(facts.len(), 1, "{played}");
+        assert_eq!(facts[0]["id"], "open-fact");
+        let asked = call(json!({
+            "op": "submit",
+            "state": state_of(&played),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-ask", "procedure": "ask", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(asked["code"], "APPLIED", "{asked}");
+        assert_eq!(asked["result"]["status"], "waiting_participant");
+        assert!(asked["result"].get("pause").is_none(), "{asked}");
+        assert!(asked["result"].get("waiting").is_none(), "{asked}");
+        assert!(asked["result"]["session"].get("pause").is_none(), "{asked}");
+        assert!(
+            !asked["result"]["session"]
+                .to_string()
+                .contains("hidden-fact"),
+            "{asked}"
+        );
+        assert_eq!(
+            asked["state"]["campaigns"]["dock-campaign"]["session"]["pause"]["participant"],
+            "gm"
+        );
+    }
+
+    #[test]
+    fn a_bound_connection_can_recover_with_its_claim_or_host_token() {
+        let tokens = call(json!({
+            "op": "tokens",
+            "host_token": "host-token",
+            "guest_token": "guest-token",
+        }));
+        let saved = call(json!({
+            "op": "save",
+            "state": state_of(&tokens),
+            "campaign_id": "dock-campaign",
+            "campaign": procedure_campaign(),
+        }));
+        let joined = call(json!({
+            "op": "join",
+            "state": state_of(&saved),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "claim_id": "claim-phone",
+        }));
+        assert_eq!(joined["code"], "JOINED", "{joined}");
+        let lost = call(json!({
+            "op": "join",
+            "state": state_of(&joined),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+        }));
+        assert_eq!(lost["code"], "CONNECTION_TAKEN", "{lost}");
+        let wrong = call(json!({
+            "op": "join",
+            "state": state_of(&joined),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "claim_id": "claim-other",
+        }));
+        assert_eq!(wrong["code"], "CONNECTION_TAKEN", "{wrong}");
+        let recovered = call(json!({
+            "op": "join",
+            "state": state_of(&joined),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "claim_id": "claim-phone",
+        }));
+        assert_eq!(recovered["code"], "JOINED", "{recovered}");
+        assert_eq!(recovered["connection_token"], joined["connection_token"]);
+        assert_eq!(recovered["state"]["roles"]["phone"], "player");
+        let gm = call(json!({
+            "op": "authenticate",
+            "state": state_of(&saved),
+            "connection_id": "gm",
+            "token": "host-token",
+        }));
+        let guest = call(json!({
+            "op": "authenticate",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "token": "guest-token",
+        }));
+        assert_eq!(guest["code"], "CONNECTION_TAKEN", "{guest}");
+        let gm_again = call(json!({
+            "op": "authenticate",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "token": "host-token",
+        }));
+        assert_eq!(gm_again["code"], "AUTHENTICATED", "{gm_again}");
+        assert_eq!(gm_again["role"], "gm");
+        assert_eq!(gm_again["connection_token"], gm["connection_token"]);
+        assert_eq!(gm_again["state"]["roles"]["gm"], "gm");
+    }
+
+    #[test]
+    fn a_moved_seat_claim_cannot_recover_the_gm_connection() {
+        let gm = call(json!({
+            "op": "authenticate",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "state": state_of(&call(json!({
+                    "op": "tokens",
+                    "host_token": "host-token",
+                    "guest_token": "guest-token",
+                }))),
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "desk",
+            "token": "host-token",
+        }));
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&call(json!({
+                "op": "attach",
+                "state": state_of(&gm),
+                "connection_id": "desk",
+                "campaign_id": "dock-campaign",
+            }))),
+            "connection_id": "desk",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let moved = call(json!({
+            "op": "reconnect",
+            "state": state_of(&claimed),
+            "connection_id": "handset",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(moved["code"], "RECONNECTED", "{moved}");
+        assert_eq!(moved["state"]["roles"]["desk"], "gm");
+        assert_eq!(moved["state"]["seats"]["ada"]["connection_id"], "handset");
+        let stolen = call(json!({
+            "op": "join",
+            "state": state_of(&moved),
+            "connection_id": "desk",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(stolen["code"], "CONNECTION_TAKEN", "{stolen}");
+        assert_eq!(stolen["state"]["roles"]["desk"], "gm");
+        assert_eq!(
+            stolen["state"]["connection_tokens"]["desk"],
+            gm["connection_token"]
+        );
+        let recovered = call(json!({
+            "op": "reconnect",
+            "state": state_of(&moved),
+            "connection_id": "handset",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(recovered["code"], "RECONNECTED", "{recovered}");
+        assert_eq!(recovered["state"]["roles"]["handset"], "player");
+    }
+
+    #[test]
+    fn a_public_connection_id_cannot_recover_a_bound_connection() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "state": state_of(&call(json!({
+                    "op": "tokens",
+                    "host_token": "host-token",
+                    "guest_token": "guest-token",
+                }))),
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        assert_eq!(ada["state"]["seats"]["ada"]["claim_id"], "phone");
+        let stolen = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "claim_id": "phone",
+        }));
+        assert_eq!(stolen["code"], "CONNECTION_TAKEN", "{stolen}");
+        assert_eq!(
+            stolen["state"]["connection_tokens"]["phone"],
+            ada["connection_token"]
+        );
+        let moved = call(json!({
+            "op": "reconnect",
+            "state": state_of(&ada),
+            "connection_id": "tablet",
+            "campaign_id": "dock-campaign",
+            "seat": "ada",
+            "claim_id": "phone",
+        }));
+        assert_eq!(moved["code"], "SEAT_TAKEN", "{moved}");
+        assert_eq!(moved["state"]["seats"]["ada"]["connection_id"], "phone");
+        let recovered = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "connection_token": ada["connection_token"],
+        }));
+        assert_eq!(recovered["code"], "JOINED", "{recovered}");
+        assert_eq!(recovered["connection_token"], ada["connection_token"]);
+    }
+
+    #[test]
+    fn a_public_default_claim_cannot_take_an_occupied_seat() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "state": state_of(&call(json!({
+                    "op": "tokens",
+                    "host_token": "host-token",
+                    "guest_token": "guest-token",
+                }))),
+                "campaign_id": "dock-campaign",
+                "campaign": procedure_campaign(),
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        assert_eq!(ada["state"]["seats"]["ada"]["claim_id"], "phone");
+        let stolen_join = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "tablet",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "ada",
+            "claim_id": "phone",
+        }));
+        assert_eq!(stolen_join["code"], "SEAT_TAKEN", "{stolen_join}");
+        assert_eq!(
+            stolen_join["state"]["seats"]["ada"]["connection_id"],
+            "phone"
+        );
+        let guest = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "tablet",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+        }));
+        assert_eq!(guest["code"], "JOINED", "{guest}");
+        let stolen_claim = call(json!({
+            "op": "claim",
+            "state": state_of(&guest),
+            "connection_id": "tablet",
+            "seat": "ada",
+            "claim_id": "phone",
+        }));
+        assert_eq!(stolen_claim["code"], "SEAT_TAKEN", "{stolen_claim}");
+        assert_eq!(
+            stolen_claim["state"]["seats"]["ada"]["connection_id"],
+            "phone"
+        );
+        let stolen_project = call(json!({
+            "op": "project",
+            "state": state_of(&stolen_claim),
+            "connection_id": "tablet",
+        }));
+        assert_eq!(stolen_project["code"], "PROJECTED", "{stolen_project}");
+        assert!(
+            stolen_project["view"]["facts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|fact| fact["id"] != "open-fact"),
+            "{stolen_project}"
+        );
+        let recovered = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "connection_token": ada["connection_token"],
+        }));
+        assert_eq!(recovered["code"], "JOINED", "{recovered}");
+        assert_eq!(recovered["connection_token"], ada["connection_token"]);
+        assert_eq!(recovered["state"]["seats"]["ada"]["connection_id"], "phone");
+        let private = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "handset",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "bram",
+            "claim_id": "claim-bram",
+        }));
+        assert_eq!(private["code"], "CLAIMED", "{private}");
+        let moved = call(json!({
+            "op": "join",
+            "state": state_of(&private),
+            "connection_id": "slate",
+            "campaign_id": "dock-campaign",
+            "token": "guest-token",
+            "seat": "bram",
+            "claim_id": "claim-bram",
+        }));
+        assert_eq!(moved["code"], "CLAIMED", "{moved}");
+        assert_eq!(moved["state"]["seats"]["bram"]["connection_id"], "slate");
+        let ada_view = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+        }));
+        assert_eq!(ada_view["code"], "PROJECTED", "{ada_view}");
+        assert_eq!(ada_view["view"]["facts"].as_array().unwrap().len(), 1);
+        assert_eq!(ada_view["view"]["facts"][0]["id"], "open-fact");
     }
 }

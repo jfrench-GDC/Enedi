@@ -1,0 +1,24 @@
+{
+  "program": {
+    "version": 1,
+    "setup": [
+      ["aspects", ["or_else", ["field", "aspects"], ["list"]]],
+      ["named", ["trim", ["or_else", "$input.aspect", ""]]],
+      ["known", ["if", ["eq", "$named", ""], true, ["contains", "$aspects", "$named"]]],
+      ["ready", ["if", "$known", true, ["deny", "that aspect is not on this sheet"]]]
+    ],
+    "draws": [],
+    "resolve": [],
+    "report": {
+      "success": "$ready",
+      "natural": 0,
+      "total": ["length", "$aspects"],
+      "modifier": 0,
+      "difficulty": 0,
+      "margin": 0,
+      "dice": "$faces",
+      "level": "text",
+      "detail": {"aspects": "$aspects", "aspect": "$named"}
+    }
+  }
+}

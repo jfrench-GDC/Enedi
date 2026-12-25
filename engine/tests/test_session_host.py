@@ -1,7 +1,9 @@
 """A second connection reads one saved campaign. A command with no session does not.
 
-The Rust host is the presence gate. It does not apply the command.
-The live table, the CLI, and the GM desk ask that gate before they write a command.
+The Rust host is the presence gate and the procedure command path.
+The live table, the CLI, and the GM desk ask that host to apply an attached
+procedure command. Presence survives a restart. Prompt delivery stays on an
+attached connection. A refused command leaves the save unchanged.
 """
 
 import json
@@ -19,12 +21,12 @@ from unittest.mock import Mock
 from dmcore import gm_desk
 from dmcore.cli import _build
 from dmcore.dice import Roller
-from dmcore.engine import Engine
+from dmcore.engine import Engine, EngineError
 from dmcore.procedures import ProcedureError
 from dmcore.provider import ScriptedProvider
 from dmcore.scenario import load_scenario
 from dmcore.serve import TABLE_CONNECTION, App, NoSession, build_app, make_server
-from dmcore.session import Session
+from dmcore.session import Session, execute_action
 from dmcore.session_host import CLI_CONNECTION, SessionHost, open_cli_presence
 from dmcore.state import StateStore
 
@@ -336,6 +338,910 @@ class SessionHostTests(unittest.TestCase):
         played = app.commit_action(App.gm_act, {"op": "calendar", "share": True})
         self.assertTrue(played.get("message") or played.get("result"))
         self.assertTrue(app.gm_desk().data["calendar"].get("share"))
+
+    def test_presence_survives_a_restart_on_the_same_campaign_file(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        database = os.path.join(folder.name, "presence.sqlite")
+        store = StateStore(database)
+        self.addCleanup(store.close)
+        host = SessionHost(store=store, path=database, campaign_id="dock-campaign")
+        host.save("dock-campaign", _campaign())
+        host.attach("ada", "dock-campaign")
+        host.attach("bram", "dock-campaign")
+        store.close()
+
+        reopened = StateStore(database)
+        self.addCleanup(reopened.close)
+        restored = SessionHost(store=reopened, path=database, campaign_id="dock-campaign")
+        restored.restore("dock-campaign")
+        self.assertEqual(restored.state["connections"].get("ada"), "dock-campaign")
+        self.assertEqual(restored.state["connections"].get("bram"), "dock-campaign")
+        self.assertEqual(restored.view("ada")["view"]["hp"], 4)
+        self.assertEqual(restored.view("bram")["view"], restored.view("ada")["view"])
+
+    def test_the_live_table_restores_an_attached_connection_after_restart(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        database = os.path.join(folder.name, "live-restart.sqlite")
+        scenario = os.path.join(
+            os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml"
+        )
+        app = build_app(
+            scenario,
+            db=database,
+            campaign_id="live-restart",
+            provider=ScriptedProvider(["The fog stays where it is."]),
+            seed=1,
+            token="table-token",
+        )
+        attached = app.attach_connection("bram")
+        self.assertTrue(attached["ok"])
+        app.store.close()
+
+        restarted = build_app(
+            scenario,
+            db=database,
+            campaign_id="live-restart",
+            provider=ScriptedProvider(["The fog stays where it is."]),
+            seed=1,
+            token="table-token",
+        )
+        self.addCleanup(restarted.store.close)
+        self.assertEqual(
+            restarted.presence.state["connections"].get("bram"),
+            restarted.engine.campaign.id,
+        )
+        self.assertEqual(
+            restarted.presence.view("bram")["view"]["id"],
+            restarted.engine.campaign.id,
+        )
+
+    def test_an_attached_procedure_snapshot_is_still_only_gated_on_the_python_host(self):
+        host = SessionHost()
+        host.save("dock-campaign", {
+            "document": {"procedures": [{"id": "mark", "steps": []}]},
+            "hp": 4,
+        })
+        host.attach("ada", "dock-campaign")
+        held = host.submit(
+            "ada",
+            {"type": "play", "schema": 1, "id": "cmd-mark", "procedure": "mark"},
+        )
+        self.assertTrue(held["ok"])
+        self.assertFalse(held["applied"])
+        self.assertEqual(held["code"], "NOT_APPLIED")
+        self.assertEqual(host.state["campaigns"]["dock-campaign"]["hp"], 4)
+
+    def test_an_attached_procedure_command_is_applied_on_the_python_host(self):
+        host = SessionHost()
+        host.save("dock-campaign", {
+            "document": {
+                "procedures": [{
+                    "id": "mark",
+                    "steps": [{
+                        "op": "set",
+                        "name": "note",
+                        "type": "boolean",
+                        "value": {"lit": True},
+                    }],
+                }],
+            },
+            "secret": "the-bell-is-under-the-dock",
+            "facts": [
+                {"id": "open-fact", "text": "the lantern is lit", "known_by": ["ada"]},
+                {"id": "hidden-fact", "text": "the bell is under the dock", "kind": "gm_secret"},
+            ],
+            "hp": 4,
+        })
+        host.attach("ada", "dock-campaign")
+        host.mark_role("ada", "player")
+        held = host.apply(
+            "ada",
+            {"type": "play", "schema": 1, "id": "cmd-mark", "procedure": "mark",
+             "actor": "ada", "inputs": {}},
+        )
+        self.assertTrue(held["ok"], held)
+        self.assertTrue(held["applied"])
+        self.assertEqual(held["code"], "APPLIED")
+        self.assertEqual(held["result"]["status"], "completed")
+        self.assertNotIn("secret", held.get("result") or {})
+        self.assertNotIn("the-bell-is-under-the-dock", json.dumps(held.get("result") or {}))
+        self.assertNotIn("hidden-fact", json.dumps(held.get("view") or {}))
+        refused = host.apply(
+            "ada",
+            {"type": "play", "schema": 1, "id": "cmd-missing", "procedure": "no-such",
+             "actor": "ada", "inputs": {}},
+        )
+        self.assertFalse(refused["ok"])
+        self.assertFalse(refused["applied"])
+        self.assertEqual(host.state["campaigns"]["dock-campaign"]["status"], "completed")
+
+    def test_prompt_delivery_requires_a_session_and_hides_a_gm_pause_from_a_player(self):
+        from dmcore.session_host import deliver_prompt
+
+        waiting = {
+            "procedure_state": {
+                "pending": {
+                    "decision": "decision-1",
+                    "actor": "bram",
+                    "session": {
+                        "pause": {
+                            "kind": "choice",
+                            "participant": "gm",
+                            "prompt": "Approve this action before it runs.",
+                            "external": {"allowed": ["Approve"]},
+                        }
+                    },
+                }
+            },
+            "secret": "the-bell-is-under-the-dock",
+            "facts": [
+                {"id": "open-fact", "text": "the lantern is lit", "known_by": ["ada"]},
+                {"id": "hidden-fact", "text": "the bell is under the dock", "kind": "gm_secret"},
+            ],
+        }
+        host = SessionHost()
+        host.save("dock-campaign", waiting)
+        self.assertIsNone(deliver_prompt(host, "table", waiting, role="gm"))
+        host.attach("table", "dock-campaign")
+        host.attach("ada", "dock-campaign")
+        prompt = deliver_prompt(host, "table", waiting, role="gm")
+        self.assertEqual(prompt["prompt"], "Approve this action before it runs.")
+        self.assertIsNone(deliver_prompt(host, "ada", waiting, seat="ada", role="player"))
+        projected = host.project("ada", seat="ada", role="player")
+        self.assertNotIn("secret", projected["view"])
+        self.assertEqual(len(projected["view"]["facts"]), 1)
+        self.assertEqual(projected["view"]["facts"][0]["id"], "open-fact")
+
+    def test_the_live_table_cli_and_gm_desk_apply_a_procedure_command_on_the_native_host(self):
+        """A live procedure command is applied by the native host. A refusal writes nothing."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from dmcore import core_bridge, procedures, systems
+        from dmcore.scenario import Scenario
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        spend = procedures.construct("spend", "Spend", [
+            {"op": "set", "name": "note", "type": "boolean", "value": {"lit": True}},
+        ], cost=[{"resource": "light", "amount": 1}])
+        spend["player_action"] = True
+        ask = procedures.construct("ask", "Ask", [{
+            "op": "choice", "as": "n", "type": "number",
+            "participant": "gm", "prompt": "Approve this action before it runs.",
+            "external": {
+                "domain": {"type": "integer", "min": 1, "max": 6},
+                "audience": "gm", "timeout": "hold", "continuation": "resume",
+            },
+        }])
+        ask["player_action"] = True
+        book = procedures.document(
+            [spend, ask],
+            resources=[{"id": "light", "label": "Light", "initial": 1, "max": 2, "owner": "personal"}],
+        )
+        systems.save_profile({
+            "id": "host-apply", "name": "Host apply", "family": "blank",
+            "procedures": book, "procedures_intent": "replace",
+        })
+        secret = "the-bell-is-under-the-dock"
+        document = {
+            "id": "host-room", "title": "Host room", "ruleset": "host-apply",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "pc", "name": "Charles", "hp": 10}],
+            "facts": [
+                {"id": "open-fact", "text": "the lantern is lit", "known_by": ["pc"]},
+                {"id": "hidden-fact", "text": secret, "kind": "gm_secret", "known_by": []},
+            ],
+        }
+        scenario_path = os.path.join(folder.name, "host-room.yaml")
+        with open(scenario_path, "w", encoding="utf-8") as handle:
+            json.dump(document, handle)
+        app = build_app(
+            scenario_path,
+            db=os.path.join(folder.name, "live-apply.sqlite"),
+            campaign_id="live-apply",
+            provider=ScriptedProvider(["The hall stays quiet."]),
+            seed=1,
+            token="table-token",
+            manual=True,
+        )
+        self.addCleanup(app.store.close)
+        app.attach_connection("pc")
+        before = app.engine.campaign.state_signature()
+
+        def blocked_apply(*_args, **_kwargs):
+            raise AssertionError("the live table applied a procedure command in Python")
+
+        blocked = patch.object(core_bridge, "apply_command", side_effect=blocked_apply)
+        blocked.start()
+        self.addCleanup(blocked.stop)
+        refused = app.commit_action(
+            App.run_act, {"type": "kernel_action", "action": "spend", "command_id": "no-light"},
+        )
+        # Light starts at 1, so the first spend succeeds. Drain it, then refuse.
+        self.assertTrue(refused[0], refused)
+        after_spend = app.store.load_campaign(app.engine.campaign.id).state_signature()
+        self.assertNotEqual(after_spend, before)
+        refused = app.commit_action(
+            App.run_act, {"type": "kernel_action", "action": "spend", "command_id": "spent"},
+        )
+        self.assertFalse(refused[0])
+        self.assertEqual(
+            app.store.load_campaign(app.engine.campaign.id).state_signature(),
+            after_spend,
+        )
+        payload = json.dumps(app.state_payload())
+        self.assertNotIn(secret, payload)
+        self.assertNotIn("hidden-fact", payload)
+
+        waiting = app.commit_action(
+            App.run_act, {"type": "kernel_action", "action": "ask", "command_id": "ask-1"},
+        )
+        self.assertTrue(waiting[0], waiting)
+        prompt = gm_desk._desk_prompt(app, app.engine.campaign)
+        self.assertEqual(prompt["prompt"], "Approve this action before it runs.")
+        answered = app.commit_action(
+            App.gm_act,
+            {"op": "procedure_answer", "decision": prompt["decision"], "value": 2,
+             "command_id": "answer-1"},
+        )
+        self.assertTrue(answered.get("message") or answered.get("result"))
+
+        cli_store = StateStore(os.path.join(folder.name, "cli-apply.sqlite"))
+        self.addCleanup(cli_store.close)
+        scenario = Scenario.from_dict(document)
+        campaign = scenario.build_campaign("cli-apply", seed=1)
+        cli_store.create_campaign(campaign)
+        engine = Engine(campaign, store=cli_store, roller=Roller(seed=1))
+        presence = open_cli_presence(engine)
+        session = Session(
+            scenario, engine, manual=True,
+            presence=presence, connection_id=CLI_CONNECTION,
+        )
+        played = session.turn("@kernel_action spend")
+        self.assertFalse(played.rejections, played.rejections)
+        self.assertTrue(engine.campaign.procedure_state.get("done_procs"))
+        refused_cli = session.turn("@kernel_action spend")
+        self.assertTrue(refused_cli.rejections)
+        self.assertEqual(
+            cli_store.load_campaign(campaign.id).procedure_state.get("done_procs"),
+            engine.campaign.procedure_state.get("done_procs"),
+        )
+
+    def test_an_interrupted_command_stays_retryable_until_the_campaign_commit(self):
+        """A host receipt before the campaign commit is not a finished command."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from dmcore import procedures, systems
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        spend = procedures.construct("spend", "Spend", [
+            {"op": "set", "name": "note", "type": "boolean", "value": {"lit": True}},
+        ], cost=[{"resource": "light", "amount": 1}])
+        spend["player_action"] = True
+        ask = procedures.construct("ask", "Ask", [{
+            "op": "choice", "as": "n", "type": "number",
+            "participant": "gm", "prompt": "Approve this action before it runs.",
+            "external": {
+                "domain": {"type": "integer", "min": 1, "max": 6},
+                "audience": "gm", "timeout": "hold", "continuation": "resume",
+            },
+        }])
+        ask["player_action"] = True
+        hold = procedures.construct("hold", "Hold", [
+            {"op": "set", "name": "note", "type": "boolean", "value": {"lit": True}},
+        ])
+        hold["player_action"] = True
+        hold["automation_level"] = "adjudicated"
+        book = procedures.document(
+            [spend, ask, hold],
+            resources=[{"id": "light", "label": "Light", "initial": 2, "max": 2, "owner": "personal"}],
+        )
+        systems.save_profile({
+            "id": "host-retry", "name": "Host retry", "family": "blank",
+            "procedures": book, "procedures_intent": "replace",
+        })
+        document = {
+            "id": "retry-room", "title": "Retry room", "ruleset": "host-retry",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "pc", "name": "Charles", "hp": 10}],
+        }
+        scenario_path = os.path.join(folder.name, "retry-room.yaml")
+        with open(scenario_path, "w", encoding="utf-8") as handle:
+            json.dump(document, handle)
+        database = os.path.join(folder.name, "retry.sqlite")
+        app = build_app(
+            scenario_path,
+            db=database,
+            campaign_id="retry-table",
+            provider=ScriptedProvider(["The hall stays quiet."]),
+            seed=1,
+            token="table-token",
+            manual=True,
+        )
+        self.addCleanup(app.store.close)
+        before = app.store.load_campaign(app.engine.campaign.id).state_signature()
+        with patch.object(app.store, "create_campaign", side_effect=OSError("no space")):
+            with self.assertRaises(OSError):
+                app.commit_action(
+                    App.run_act,
+                    {"type": "kernel_action", "action": "spend", "command_id": "spend-1"},
+                )
+        self.assertEqual(
+            app.store.load_campaign(app.engine.campaign.id).state_signature(),
+            before,
+        )
+        self.assertNotIn("spend-1", app.presence.state.get("receipts") or {})
+
+        restarted = SessionHost(
+            store=app.store, path=database, campaign_id=app.engine.campaign.id,
+        )
+        restarted.restore(app.engine.campaign.id)
+        self.assertNotIn("spend-1", restarted.state.get("receipts") or {})
+
+        played = app.commit_action(
+            App.run_act,
+            {"type": "kernel_action", "action": "spend", "command_id": "spend-1"},
+        )
+        self.assertTrue(played[0], played)
+        after = app.store.load_campaign(app.engine.campaign.id).state_signature()
+        self.assertNotEqual(after, before)
+        self.assertIn("spend-1", app.presence.state.get("receipts") or {})
+        again = app.commit_action(
+            App.run_act,
+            {"type": "kernel_action", "action": "spend", "command_id": "spend-1"},
+        )
+        self.assertTrue(again[0], again)
+        self.assertEqual(
+            app.store.load_campaign(app.engine.campaign.id).state_signature(),
+            after,
+        )
+
+        waiting = app.commit_action(
+            App.run_act, {"type": "kernel_action", "action": "ask", "command_id": "ask-1"},
+        )
+        self.assertTrue(waiting[0], waiting)
+        prompt = gm_desk._desk_prompt(app, app.engine.campaign)
+        pending_before = deepcopy(app.engine.campaign.procedure_state)
+        with patch.object(app.store, "create_campaign", side_effect=OSError("no space")):
+            with self.assertRaises(OSError):
+                app.commit_action(
+                    App.gm_act,
+                    {"op": "procedure_answer", "decision": prompt["decision"], "value": 2,
+                     "command_id": "answer-1"},
+                )
+        self.assertEqual(app.engine.campaign.procedure_state, pending_before)
+        self.assertNotIn("answer-1", app.presence.state.get("receipts") or {})
+        answered = app.commit_action(
+            App.gm_act,
+            {"op": "procedure_answer", "decision": prompt["decision"], "value": 2,
+             "command_id": "answer-1"},
+        )
+        self.assertTrue(answered.get("message") or answered.get("result"))
+        self.assertIsNone(app.engine.campaign.procedure_state.get("pending"))
+        settled = deepcopy(app.engine.campaign.procedure_state)
+        again_answer = app.commit_action(
+            App.gm_act,
+            {"op": "procedure_answer", "decision": prompt["decision"], "value": 2,
+             "command_id": "answer-1"},
+        )
+        self.assertTrue(again_answer.get("message") or again_answer.get("result"))
+        self.assertEqual(app.engine.campaign.procedure_state, settled)
+
+        held = app.commit_action(
+            App.run_act, {"type": "kernel_action", "action": "hold", "command_id": "hold-1"},
+        )
+        self.assertTrue(held[0], held)
+        cancel_prompt = gm_desk._desk_prompt(app, app.engine.campaign)
+        cancel_before = deepcopy(app.engine.campaign.procedure_state)
+        with patch.object(app.store, "create_campaign", side_effect=OSError("no space")):
+            with self.assertRaises(OSError):
+                app.commit_action(
+                    App.gm_act,
+                    {"op": "procedure_cancel", "decision": cancel_prompt["decision"],
+                     "command_id": "cancel-1"},
+                )
+        self.assertEqual(app.engine.campaign.procedure_state, cancel_before)
+        self.assertNotIn("cancel-1", app.presence.state.get("receipts") or {})
+        cancelled = app.commit_action(
+            App.gm_act,
+            {"op": "procedure_cancel", "decision": cancel_prompt["decision"],
+             "command_id": "cancel-1"},
+        )
+        self.assertTrue(cancelled.get("message") or cancelled.get("result"))
+        self.assertIsNone(app.engine.campaign.procedure_state.get("pending"))
+        cancelled_state = deepcopy(app.engine.campaign.procedure_state)
+        again_cancel = app.commit_action(
+            App.gm_act,
+            {"op": "procedure_cancel", "decision": cancel_prompt["decision"],
+             "command_id": "cancel-1"},
+        )
+        self.assertTrue(again_cancel.get("message") or again_cancel.get("result"))
+        self.assertEqual(app.engine.campaign.procedure_state, cancelled_state)
+
+    def test_a_committed_answer_or_cancel_replays_the_wrapped_action_result(self):
+        """A live retry keeps the execute_action result, including a filled-in decision."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from dmcore import procedures, systems
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        ask = procedures.construct("ask", "Ask", [{
+            "op": "choice", "as": "n", "type": "number",
+            "participant": "gm", "prompt": "Approve this action before it runs.",
+            "external": {
+                "domain": {"type": "integer", "min": 1, "max": 6},
+                "audience": "gm", "timeout": "hold", "continuation": "resume",
+            },
+        }])
+        ask["player_action"] = True
+        hold = procedures.construct("hold", "Hold", [
+            {"op": "set", "name": "note", "type": "boolean", "value": {"lit": True}},
+        ])
+        hold["player_action"] = True
+        hold["automation_level"] = "adjudicated"
+        book = procedures.document(
+            [ask, hold],
+            resources=[{"id": "light", "label": "Light", "initial": 2, "max": 2, "owner": "personal"}],
+        )
+        systems.save_profile({
+            "id": "host-replay", "name": "Host replay", "family": "blank",
+            "procedures": book, "procedures_intent": "replace",
+        })
+        document = {
+            "id": "replay-room", "title": "Replay room", "ruleset": "host-replay",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "pc", "name": "Charles", "hp": 10}],
+        }
+        scenario_path = os.path.join(folder.name, "replay-room.yaml")
+        with open(scenario_path, "w", encoding="utf-8") as handle:
+            json.dump(document, handle)
+        app = build_app(
+            scenario_path,
+            db=os.path.join(folder.name, "replay.sqlite"),
+            campaign_id="replay-table",
+            provider=ScriptedProvider(["The hall stays quiet."]),
+            seed=1,
+            token="table-token",
+            manual=True,
+        )
+        self.addCleanup(app.store.close)
+
+        waiting = app.commit_action(
+            App.run_act, {"type": "kernel_action", "action": "ask", "command_id": "ask-fill"},
+        )
+        self.assertTrue(waiting[0], waiting)
+        answer_spec = {"type": "procedure_answer", "value": 2, "command_id": "answer-fill"}
+        answered = app.commit_action(
+            lambda draft: execute_action(answer_spec, draft.engine),
+        )
+        self.assertTrue(answered.get("ok"), answered)
+        self.assertEqual(answered.get("kind"), "kernel_action")
+        self.assertIsNone(app.engine.campaign.procedure_state.get("pending"))
+        settled = deepcopy(app.engine.campaign.procedure_state)
+        again = app.commit_action(
+            lambda draft: execute_action(answer_spec, draft.engine),
+        )
+        self.assertTrue(again.get("ok"), again)
+        self.assertTrue(again.get("duplicate"), again)
+        self.assertEqual(again.get("kind"), "kernel_action")
+        self.assertEqual(again.get("outcome"), answered.get("outcome"))
+        self.assertEqual(app.engine.campaign.procedure_state, settled)
+        with self.assertRaises(EngineError) as conflict:
+            app.commit_action(
+                lambda draft: execute_action(
+                    {"type": "procedure_answer", "value": 3, "command_id": "answer-fill"},
+                    draft.engine,
+                ),
+            )
+        self.assertIn("command payload conflict", str(conflict.exception))
+        self.assertEqual(app.engine.campaign.procedure_state, settled)
+
+        held = app.commit_action(
+            App.run_act, {"type": "kernel_action", "action": "hold", "command_id": "hold-fill"},
+        )
+        self.assertTrue(held[0], held)
+        cancel_spec = {"type": "procedure_cancel", "command_id": "cancel-fill"}
+        cancelled = app.commit_action(
+            lambda draft: execute_action(cancel_spec, draft.engine),
+        )
+        self.assertTrue(cancelled.get("ok"), cancelled)
+        self.assertEqual(cancelled.get("outcome", {}).get("id"), "cancelled")
+        self.assertIsNone(app.engine.campaign.procedure_state.get("pending"))
+        cancelled_state = deepcopy(app.engine.campaign.procedure_state)
+        again_cancel = app.commit_action(
+            lambda draft: execute_action(cancel_spec, draft.engine),
+        )
+        self.assertTrue(again_cancel.get("ok"), again_cancel)
+        self.assertTrue(again_cancel.get("duplicate"), again_cancel)
+        self.assertEqual(again_cancel.get("outcome"), cancelled.get("outcome"))
+        self.assertEqual(app.engine.campaign.procedure_state, cancelled_state)
+        with self.assertRaises(EngineError) as cancel_conflict:
+            app.commit_action(
+                lambda draft: execute_action(
+                    {"type": "procedure_cancel", "decision": "other-ticket",
+                     "command_id": "cancel-fill"},
+                    draft.engine,
+                ),
+            )
+        self.assertIn("command payload conflict", str(cancel_conflict.exception))
+        self.assertEqual(app.engine.campaign.procedure_state, cancelled_state)
+
+    def test_a_desk_answer_replays_when_execute_action_omits_the_decision(self):
+        """The same committed answer is one command on the desk and on execute_action."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from dmcore import gm_desk, procedures, systems
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        ask = procedures.construct("ask", "Ask", [{
+            "op": "choice", "as": "n", "type": "number",
+            "participant": "gm", "prompt": "Approve this action before it runs.",
+            "external": {
+                "domain": {"type": "integer", "min": 1, "max": 6},
+                "audience": "gm", "timeout": "hold", "continuation": "resume",
+            },
+        }])
+        ask["player_action"] = True
+        book = procedures.document(
+            [ask],
+            resources=[{"id": "light", "label": "Light", "initial": 2, "max": 2, "owner": "personal"}],
+        )
+        systems.save_profile({
+            "id": "host-cross", "name": "Host cross", "family": "blank",
+            "procedures": book, "procedures_intent": "replace",
+        })
+        document = {
+            "id": "cross-room", "title": "Cross room", "ruleset": "host-cross",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "pc", "name": "Charles", "hp": 10}],
+        }
+        scenario_path = os.path.join(folder.name, "cross-room.yaml")
+        with open(scenario_path, "w", encoding="utf-8") as handle:
+            json.dump(document, handle)
+        app = build_app(
+            scenario_path,
+            db=os.path.join(folder.name, "cross.sqlite"),
+            campaign_id="cross-table",
+            provider=ScriptedProvider(["The hall stays quiet."]),
+            seed=1,
+            token="table-token",
+            manual=True,
+        )
+        self.addCleanup(app.store.close)
+        waiting = app.commit_action(
+            App.run_act, {"type": "kernel_action", "action": "ask", "command_id": "ask-cross"},
+        )
+        self.assertTrue(waiting[0], waiting)
+        prompt = gm_desk._desk_prompt(app, app.engine.campaign)
+        answered = app.commit_action(
+            App.gm_act,
+            {"op": "procedure_answer", "decision": prompt["decision"], "value": 2,
+             "command_id": "answer-cross"},
+        )
+        self.assertTrue(answered.get("message") or answered.get("result"))
+        settled = deepcopy(app.engine.campaign.procedure_state)
+        replayed = app.commit_action(
+            lambda draft: execute_action(
+                {"type": "procedure_answer", "value": 2, "command_id": "answer-cross"},
+                draft.engine,
+            ),
+        )
+        self.assertTrue(replayed.get("ok"), replayed)
+        self.assertTrue(replayed.get("duplicate"), replayed)
+        self.assertEqual(app.engine.campaign.procedure_state, settled)
+        with self.assertRaises(EngineError) as conflict:
+            app.commit_action(
+                lambda draft: execute_action(
+                    {"type": "procedure_answer", "value": 4, "command_id": "answer-cross"},
+                    draft.engine,
+                ),
+            )
+        self.assertIn("command payload conflict", str(conflict.exception))
+        self.assertEqual(app.engine.campaign.procedure_state, settled)
+        with self.assertRaises(EngineError) as decision_conflict:
+            app.commit_action(
+                lambda draft: execute_action(
+                    {"type": "procedure_answer", "decision": "other-ticket",
+                     "value": 2, "command_id": "answer-cross"},
+                    draft.engine,
+                ),
+            )
+        self.assertIn("command payload conflict", str(decision_conflict.exception))
+        self.assertEqual(app.engine.campaign.procedure_state, settled)
+
+    def test_a_reused_command_id_from_a_different_actor_conflicts(self):
+        """Host replay keeps actor in the command identity on a live draft."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from dmcore import procedures, systems
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        spend = procedures.construct("spend", "Spend", [
+            {"op": "set", "name": "note", "type": "boolean", "value": {"lit": True}},
+        ], cost=[{"resource": "light", "amount": 1}])
+        spend["player_action"] = True
+        book = procedures.document(
+            [spend],
+            resources=[{"id": "light", "label": "Light", "initial": 2, "max": 2, "owner": "personal"}],
+        )
+        systems.save_profile({
+            "id": "host-actor", "name": "Host actor", "family": "blank",
+            "procedures": book, "procedures_intent": "replace",
+        })
+        document = {
+            "id": "actor-room", "title": "Actor room", "ruleset": "host-actor",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [
+                {"id": "pc", "name": "Charles", "hp": 10},
+                {"id": "ally", "name": "Ally", "hp": 10},
+            ],
+        }
+        scenario_path = os.path.join(folder.name, "actor-room.yaml")
+        with open(scenario_path, "w", encoding="utf-8") as handle:
+            json.dump(document, handle)
+        app = build_app(
+            scenario_path,
+            db=os.path.join(folder.name, "actor.sqlite"),
+            campaign_id="actor-table",
+            provider=ScriptedProvider(["The hall stays quiet."]),
+            seed=1,
+            token="table-token",
+            manual=True,
+        )
+        self.addCleanup(app.store.close)
+        played = app.commit_action(
+            lambda draft: execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "spend",
+                 "command_id": "spend-actor"},
+                draft.engine,
+            ),
+        )
+        self.assertTrue(played.get("ok"), played)
+        settled = deepcopy(app.engine.campaign.procedure_state)
+        replayed = app.commit_action(
+            lambda draft: execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "spend",
+                 "command_id": "spend-actor"},
+                draft.engine,
+            ),
+        )
+        self.assertTrue(replayed.get("ok"), replayed)
+        self.assertTrue(replayed.get("duplicate"), replayed)
+        self.assertEqual(app.engine.campaign.procedure_state, settled)
+        with self.assertRaises(EngineError) as conflict:
+            app.commit_action(
+                lambda draft: execute_action(
+                    {"type": "kernel_action", "actor": "ally", "action": "spend",
+                     "command_id": "spend-actor"},
+                    draft.engine,
+                ),
+            )
+        self.assertIn("command payload conflict", str(conflict.exception))
+        self.assertEqual(app.engine.campaign.procedure_state, settled)
+
+    def test_a_desk_answer_retry_keeps_the_stored_outcome_after_another_actor_pauses(self):
+        """A committed desk answer still replays after a later choice belongs to someone else."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from dmcore import gm_desk, procedures, systems
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        ask = procedures.construct("ask", "Ask", [{
+            "op": "choice", "as": "n", "type": "number",
+            "participant": "gm", "prompt": "Approve this action before it runs.",
+            "external": {
+                "domain": {"type": "integer", "min": 1, "max": 6},
+                "audience": "gm", "timeout": "hold", "continuation": "resume",
+            },
+        }])
+        ask["player_action"] = True
+        hold = procedures.construct("hold", "Hold", [
+            {"op": "set", "name": "note", "type": "boolean", "value": {"lit": True}},
+        ])
+        hold["player_action"] = True
+        hold["automation_level"] = "adjudicated"
+        book = procedures.document(
+            [ask, hold],
+            resources=[{"id": "light", "label": "Light", "initial": 2, "max": 2, "owner": "personal"}],
+        )
+        systems.save_profile({
+            "id": "host-desk-actor", "name": "Host desk actor", "family": "blank",
+            "procedures": book, "procedures_intent": "replace",
+        })
+        document = {
+            "id": "desk-actor-room", "title": "Desk actor room", "ruleset": "host-desk-actor",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [
+                {"id": "pc", "name": "Charles", "hp": 10},
+                {"id": "ally", "name": "Ally", "hp": 10},
+            ],
+        }
+        scenario_path = os.path.join(folder.name, "desk-actor-room.yaml")
+        with open(scenario_path, "w", encoding="utf-8") as handle:
+            json.dump(document, handle)
+        app = build_app(
+            scenario_path,
+            db=os.path.join(folder.name, "desk-actor.sqlite"),
+            campaign_id="desk-actor-table",
+            provider=ScriptedProvider(["The hall stays quiet."]),
+            seed=1,
+            token="table-token",
+            manual=True,
+        )
+        self.addCleanup(app.store.close)
+        waiting = app.commit_action(
+            lambda draft: execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "ask",
+                 "command_id": "ask-pc"},
+                draft.engine,
+            ),
+        )
+        self.assertTrue(waiting.get("ok"), waiting)
+        prompt = gm_desk._desk_prompt(app, app.engine.campaign)
+        answered = app.commit_action(
+            App.gm_act,
+            {"op": "procedure_answer", "decision": prompt["decision"], "value": 2,
+             "command_id": "answer-pc"},
+        )
+        self.assertTrue(answered.get("message") or answered.get("result"))
+        later = app.commit_action(
+            lambda draft: execute_action(
+                {"type": "kernel_action", "actor": "ally", "action": "ask",
+                 "command_id": "ask-ally"},
+                draft.engine,
+            ),
+        )
+        self.assertTrue(later.get("ok"), later)
+        pending = deepcopy(app.engine.campaign.procedure_state.get("pending"))
+        self.assertEqual(pending.get("actor"), "ally")
+        replayed = app.commit_action(
+            App.gm_act,
+            {"op": "procedure_answer", "decision": prompt["decision"], "value": 2,
+             "command_id": "answer-pc"},
+        )
+        self.assertTrue(replayed.get("message") or replayed.get("result"))
+        self.assertEqual(app.engine.campaign.procedure_state.get("pending"), pending)
+        ally_prompt = gm_desk._desk_prompt(app, app.engine.campaign)
+        answered_ally = app.commit_action(
+            App.gm_act,
+            {"op": "procedure_answer", "decision": ally_prompt["decision"], "value": 3,
+             "command_id": "answer-ally"},
+        )
+        self.assertTrue(answered_ally.get("message") or answered_ally.get("result"))
+        held = app.commit_action(
+            lambda draft: execute_action(
+                {"type": "kernel_action", "actor": "pc", "action": "hold",
+                 "command_id": "hold-pc"},
+                draft.engine,
+            ),
+        )
+        self.assertTrue(held.get("ok"), held)
+        cancel_prompt = gm_desk._desk_prompt(app, app.engine.campaign)
+        cancelled = app.commit_action(
+            App.gm_act,
+            {"op": "procedure_cancel", "decision": cancel_prompt["decision"],
+             "command_id": "cancel-pc"},
+        )
+        self.assertTrue(cancelled.get("message") or cancelled.get("result"))
+        later_hold = app.commit_action(
+            lambda draft: execute_action(
+                {"type": "kernel_action", "actor": "ally", "action": "hold",
+                 "command_id": "hold-ally"},
+                draft.engine,
+            ),
+        )
+        self.assertTrue(later_hold.get("ok"), later_hold)
+        later_pending = deepcopy(app.engine.campaign.procedure_state.get("pending"))
+        self.assertEqual(later_pending.get("actor"), "ally")
+        replayed_cancel = app.commit_action(
+            App.gm_act,
+            {"op": "procedure_cancel", "decision": cancel_prompt["decision"],
+             "command_id": "cancel-pc"},
+        )
+        self.assertTrue(replayed_cancel.get("message") or replayed_cancel.get("result"))
+        self.assertEqual(app.engine.campaign.procedure_state.get("pending"), later_pending)
+
+    def test_a_failed_cli_settlement_leaves_the_command_retryable(self):
+        """The CLI restores presence when the campaign commit fails after apply."""
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from dmcore import procedures, systems
+        from dmcore.scenario import Scenario
+        from dmcore.session_host import publish_cli_campaign
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        spend = procedures.construct("spend", "Spend", [
+            {"op": "set", "name": "note", "type": "boolean", "value": {"lit": True}},
+        ], cost=[{"resource": "light", "amount": 1}])
+        spend["player_action"] = True
+        book = procedures.document(
+            [spend],
+            resources=[{"id": "light", "label": "Light", "initial": 2, "max": 2, "owner": "personal"}],
+        )
+        systems.save_profile({
+            "id": "host-cli-retry", "name": "Host CLI retry", "family": "blank",
+            "procedures": book, "procedures_intent": "replace",
+        })
+        document = {
+            "id": "cli-retry-room", "title": "CLI retry room", "ruleset": "host-cli-retry",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "pc", "name": "Charles", "hp": 10}],
+        }
+        cli_store = StateStore(os.path.join(folder.name, "cli-retry.sqlite"))
+        self.addCleanup(cli_store.close)
+        scenario = Scenario.from_dict(document)
+        campaign = scenario.build_campaign("cli-retry", seed=1)
+        cli_store.create_campaign(campaign)
+        engine = Engine(campaign, store=cli_store, roller=Roller(seed=1))
+        presence = open_cli_presence(engine)
+        session = Session(
+            scenario, engine, manual=True,
+            presence=presence, connection_id=CLI_CONNECTION,
+        )
+        before = cli_store.load_campaign(campaign.id).state_signature()
+        spec = {
+            "type": "kernel_action", "actor": "pc", "action": "spend",
+            "command_id": "cli-spend-1",
+        }
+        with patch.object(cli_store, "commit_play_step", side_effect=OSError("no space")):
+            with self.assertRaises(OSError):
+                execute_action(spec, engine)
+        self.assertEqual(cli_store.load_campaign(campaign.id).state_signature(), before)
+        self.assertNotIn("cli-spend-1", presence.state.get("receipts") or {})
+        publish_cli_campaign(presence, engine)
+        restarted = SessionHost(
+            store=cli_store, path=cli_store.path, campaign_id=campaign.id,
+        )
+        restarted.restore(campaign.id)
+        self.assertNotIn("cli-spend-1", restarted.state.get("receipts") or {})
+        played = execute_action(spec, session.engine)
+        self.assertTrue(played.get("ok"), played)
+        self.assertNotEqual(cli_store.load_campaign(campaign.id).state_signature(), before)
+        publish_cli_campaign(presence, engine)
+        self.assertIn("cli-spend-1", presence.state.get("receipts") or {})
 
 
 def _post(opener, port: int, path: str, obj: dict) -> tuple[int, dict]:

@@ -1,0 +1,24 @@
+{
+  "effects": [{"apply": "concede"}],
+  "program": {
+    "version": 1,
+    "setup": [
+      ["out", ["eq", ["field", "taken_out"], true]],
+      ["ready", ["if", "$out", ["deny", "already taken out"], true]],
+      ["before", ["eq", "$input.before_roll", true]]
+    ],
+    "draws": [],
+    "resolve": [],
+    "report": {
+      "success": false,
+      "natural": 0,
+      "total": 0,
+      "modifier": 0,
+      "difficulty": 0,
+      "margin": 0,
+      "dice": "$faces",
+      "level": "concede",
+      "detail": {"conceded": "$ready", "taken_out": false, "before_roll": "$before", "narrate": "loser"}
+    }
+  }
+}

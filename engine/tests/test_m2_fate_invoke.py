@@ -84,7 +84,7 @@ class PythonFateInvoke(unittest.TestCase):
 
     def test_a_tie_adds_the_skill_and_plus_two_and_one_point_under_does_not(self):
         scene = _pair()
-        engine = Engine(scene.build_campaign("c"))
+        engine = Engine(scene.build_campaign("c", pinned_runtime={"kind": "legacy"}))
         engine.roller = FakeRoller([3, 2, 2, 1, 3, 2, 2, 1])
         tied = engine.system_check("ada", "Fight", dc=TARGET, invokes=1)
         self.assertEqual(tied.natural, _fudge([3, 2, 2, 1]))
@@ -115,7 +115,7 @@ class PythonFateInvoke(unittest.TestCase):
                 "fate_points": ADA_FATE, "aspects": [ADA_ASPECT],
             }],
         })
-        other = Engine(bound.build_campaign("cb"))
+        other = Engine(bound.build_campaign("cb", pinned_runtime={"kind": "legacy"}))
         other.roller = FakeRoller([3, 2, 2, 1])
         same = other.system_check("ada", "Fight", dc=TARGET, invokes=1)
         self.assertEqual(same.total, tied.total)

@@ -65,7 +65,9 @@ _MOVE_INTENT_RE = re.compile(
 # The bare-object fallback accepts only these "type" values, so prose that merely
 # contains braces is never mistaken for an engine action.
 KNOWN_ACTION_TYPES = frozenset({
-    "roll", "check", "attack", "damage", "heal", "roll_round", "use_ability",
+    "roll", "check", "opposed", "attack", "defence", "damage_bonus", "insanity",
+    "skill_tick", "chase", "stress", "absorb", "consequence", "concede", "taken_out",
+    "aspects", "damage", "heal", "roll_round", "use_ability",
     "depart", "remain", "look", "glance", "study", "recall", "examine", "read", "talk", "take", "set_dice",
     "accept_dice", "react", "resolve", "transfer", "objective", "move", "force_exit",
     "condition", "fact", "spend_face", "quilp_bargain", "extinguish", "relight",
