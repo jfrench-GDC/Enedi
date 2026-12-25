@@ -6,9 +6,12 @@ runs:
     - uses: actions/setup-python@v5
       with:
         python-version: "3.13"
-    - uses: dtolnay/rust-toolchain@stable
-      with:
-        components: rustfmt
+    - name: Install the pinned Rust toolchain
+      shell: bash
+      run: |
+        channel=$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+        rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
+        cargo --version
     - name: Build and install the checkout's Python extension
       shell: bash
       run: |
