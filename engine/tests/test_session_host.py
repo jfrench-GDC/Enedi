@@ -432,6 +432,9 @@ class SessionHostTests(unittest.TestCase):
                 {"id": "open-fact", "text": "the lantern is lit", "known_by": ["ada"]},
                 {"id": "hidden-fact", "text": "the bell is under the dock", "kind": "gm_secret"},
             ],
+            "entities": {
+                "ada": {"id": "ada", "kind": "pc", "name": "Ada"},
+            },
             "hp": 4,
         })
         host.attach("ada", "dock-campaign")

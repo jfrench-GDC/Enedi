@@ -250,3 +250,90 @@ fn a_live_snapshot_guest_keeps_the_public_join_view_on_the_native_table() {
     assert_eq!(claimed["code"], "SEAT_MISMATCH", "{claimed}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_campaign_with_no_party_list_refuses_player_submit_on_the_native_table() {
+    let dir = std::env::temp_dir().join(format!(
+        "enedi-bare-submit-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("table.sqlite");
+    let host = NativeHost::open(
+        path.to_str().unwrap(),
+        "bare-play",
+        json!({
+            "document": {
+                "procedures": [{
+                    "id": "mark",
+                    "steps": [{
+                        "op": "set",
+                        "name": "note",
+                        "type": "boolean",
+                        "value": {"lit": true}
+                    }]
+                }],
+                "zones": [
+                    {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner"},
+                    {"id": "opposition", "initial": ["tangled_mark"], "owner": "opposition", "visibility": "owner"}
+                ]
+            },
+            "procedure_state": {
+                "zones": {
+                    "opposition": ["tangled_mark"],
+                    "ada/hand": ["lantern_notes"]
+                }
+            }
+        }),
+    )
+    .unwrap();
+    host.request(json!({"op": "tokens", "host_token": "host-token", "guest_token": "guest-token"}))
+        .unwrap();
+    let guest = host
+        .client_request(json!({
+            "op": "join",
+            "connection_id": "tablet",
+            "token": "guest-token"
+        }))
+        .unwrap();
+    assert_eq!(guest["code"], "JOINED", "{guest}");
+    assert!(guest.get("view").is_some(), "{guest}");
+    let zones = &guest["view"]["procedure_state"]["zones"];
+    assert!(zones.get("opposition").is_none(), "{guest}");
+    assert!(zones.get("ada/hand").is_none(), "{guest}");
+    let played = host
+        .client_request(json!({
+            "op": "submit",
+            "connection_id": "tablet",
+            "connection_token": guest["connection_token"],
+            "command": {"type": "play", "schema": 1, "id": "cmd-bare-guest", "procedure": "mark", "actor": "tablet", "inputs": {}}
+        }))
+        .unwrap();
+    assert_eq!(played["code"], "ACTOR_MISMATCH", "{played}");
+    assert!(!played["applied"].as_bool().unwrap());
+    let opposition = host
+        .client_request(json!({
+            "op": "join",
+            "connection_id": "opposition",
+            "token": "guest-token"
+        }))
+        .unwrap();
+    assert_eq!(opposition["code"], "JOINED", "{opposition}");
+    let opposition_play = host
+        .client_request(json!({
+            "op": "submit",
+            "connection_id": "opposition",
+            "connection_token": opposition["connection_token"],
+            "command": {"type": "play", "schema": 1, "id": "cmd-bare-opp", "procedure": "mark", "actor": "opposition", "inputs": {}}
+        }))
+        .unwrap();
+    assert_eq!(
+        opposition_play["code"], "ACTOR_MISMATCH",
+        "{opposition_play}"
+    );
+    assert!(!opposition_play["applied"].as_bool().unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}

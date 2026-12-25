@@ -552,12 +552,14 @@ fn apply_attached(
     let mut saved = campaign.clone();
     if let Some(object) = saved.as_object_mut() {
         if let Some(session) = applied.get("session") {
-            object.insert("session".into(), session.clone());
-            if let Some(pending) = pending_from_session(session, &applied) {
+            let mut session = session.clone();
+            keep_party_session_seats(&mut session, campaign);
+            if let Some(pending) = pending_from_session(&session, &applied) {
                 object.insert("pending".into(), pending);
             } else {
                 object.remove("pending");
             }
+            object.insert("session".into(), session);
         }
         if let Some(status) = applied.get("status") {
             object.insert("status".into(), status.clone());
@@ -1571,12 +1573,10 @@ fn seat_label(value: &Value) -> Option<String> {
 }
 
 fn party_seats(campaign: &Value) -> Vec<String> {
-    for pointer in [
-        "/seats",
-        "/session/seats",
-        "/turn_order",
-        "/session/turn_order",
-    ] {
+    // `/session/seats` is not the allowlist. A play command can copy client
+    // `view.seats` onto the procedure session, and a successful apply persists
+    // that array. Authored seats, turn order, and party PCs stay the source.
+    for pointer in ["/seats", "/turn_order"] {
         if let Some(rows) = campaign.pointer(pointer).and_then(Value::as_array) {
             let names: Vec<String> = rows.iter().filter_map(seat_label).collect();
             if !names.is_empty() {
@@ -1585,6 +1585,37 @@ fn party_seats(campaign: &Value) -> Vec<String> {
         }
     }
     party_pcs(campaign)
+}
+
+fn restrict_view_seats(command: &mut Value, campaign: &Value) {
+    let party = party_seats(campaign);
+    let Some(view) = command.get_mut("view").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let Some(rows) = view.get("seats").and_then(Value::as_array) else {
+        return;
+    };
+    let kept: Vec<Value> = rows
+        .iter()
+        .filter(|row| seat_label(row).is_some_and(|id| party.iter().any(|name| name == &id)))
+        .cloned()
+        .collect();
+    view.insert("seats".into(), json!(kept));
+}
+
+fn keep_party_session_seats(session: &mut Value, campaign: &Value) {
+    let Some(object) = session.as_object_mut() else {
+        return;
+    };
+    if !object.contains_key("seats") {
+        return;
+    }
+    let party = party_seats(campaign);
+    if party.is_empty() {
+        object.remove("seats");
+        return;
+    }
+    object.insert("seats".into(), json!(party));
 }
 
 /// Live `campaign_snapshot()` dumps keep party PCs under `entities` and omit
@@ -1706,6 +1737,7 @@ fn bind_command(
         acting_seat(state, connection_id, campaign)?
     };
     let mut bound = command.clone();
+    restrict_view_seats(&mut bound, campaign);
     let kind = bound
         .get("type")
         .and_then(Value::as_str)
@@ -1817,9 +1849,19 @@ fn acting_seat<'a>(
     connection_id: &'a str,
     campaign: &Value,
 ) -> Result<&'a str, Value> {
+    let party = party_seats(campaign);
+    // No recognized party list means no player may act. An empty allowlist
+    // must not treat the connection id as a seat.
+    if party.is_empty() {
+        return Err(refusal(
+            state,
+            "ACTOR_MISMATCH",
+            "this connection may only act as the seat it claimed".into(),
+            Some("actor"),
+        ));
+    }
     if let Some(claimed) = claimed_seat(state, connection_id) {
-        let party = party_seats(campaign);
-        if !party.is_empty() && !party.iter().any(|name| name == claimed) {
+        if !party.iter().any(|name| name == claimed) {
             return Err(refusal(
                 state,
                 "ACTOR_MISMATCH",
@@ -1829,8 +1871,7 @@ fn acting_seat<'a>(
         }
         return Ok(claimed);
     }
-    let party = party_seats(campaign);
-    if !party.is_empty() && !party.iter().any(|name| name == connection_id) {
+    if !party.iter().any(|name| name == connection_id) {
         return Err(refusal(
             state,
             "ACTOR_MISMATCH",
@@ -4595,6 +4636,207 @@ mod tests {
         assert!(
             claimed["state"]["seats"].get("opposition").is_none(),
             "{claimed}"
+        );
+    }
+
+    #[test]
+    fn a_campaign_with_no_party_list_refuses_player_submit() {
+        let bare = json!({
+            "document": {
+                "procedures": [{
+                    "id": "mark",
+                    "steps": [{
+                        "op": "set",
+                        "name": "note",
+                        "type": "boolean",
+                        "value": {"lit": true}
+                    }]
+                }],
+                "zones": [
+                    {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner"},
+                    {"id": "opposition", "initial": ["tangled_mark"], "owner": "opposition", "visibility": "owner"}
+                ],
+                "cards": [
+                    {"id": "lantern_notes", "label": "Lantern Notes"},
+                    {"id": "tangled_mark", "label": "Tangled Mark"}
+                ]
+            },
+            "procedure_state": {
+                "zones": {
+                    "opposition": ["tangled_mark"],
+                    "ada/hand": ["lantern_notes"]
+                }
+            }
+        });
+        let saved = call(json!({
+            "op": "save",
+            "campaign_id": "bare-play",
+            "campaign": bare,
+        }));
+        let opposition = call(json!({
+            "op": "join",
+            "state": state_of(&saved),
+            "connection_id": "opposition",
+            "campaign_id": "bare-play",
+        }));
+        assert_eq!(opposition["code"], "JOINED", "{opposition}");
+        assert_public_live_piles(&opposition["view"], "bare opposition join");
+        let guest = call(json!({
+            "op": "join",
+            "state": state_of(&opposition),
+            "connection_id": "tablet",
+            "campaign_id": "bare-play",
+        }));
+        assert_eq!(guest["code"], "JOINED", "{guest}");
+        assert_public_live_piles(&guest["view"], "bare lobby guest join");
+        let before = state_of(&guest);
+        let opposition_play = call(json!({
+            "op": "submit",
+            "state": before.clone(),
+            "connection_id": "opposition",
+            "command": {"type": "play", "schema": 1, "id": "cmd-bare-opp", "procedure": "mark", "actor": "opposition", "inputs": {}},
+        }));
+        assert_eq!(
+            opposition_play["code"], "ACTOR_MISMATCH",
+            "{opposition_play}"
+        );
+        assert!(!opposition_play["applied"].as_bool().unwrap());
+        assert_eq!(
+            opposition_play["state"]["campaigns"]["bare-play"],
+            before["campaigns"]["bare-play"]
+        );
+        assert!(opposition_play.get("view").is_none(), "{opposition_play}");
+        assert!(opposition_play.get("result").is_none(), "{opposition_play}");
+        let guest_play = call(json!({
+            "op": "submit",
+            "state": state_of(&opposition_play),
+            "connection_id": "tablet",
+            "command": {"type": "play", "schema": 1, "id": "cmd-bare-guest", "procedure": "mark", "actor": "tablet", "inputs": {}},
+        }));
+        assert_eq!(guest_play["code"], "ACTOR_MISMATCH", "{guest_play}");
+        assert!(!guest_play["applied"].as_bool().unwrap());
+        assert_eq!(
+            guest_play["state"]["campaigns"]["bare-play"],
+            before["campaigns"]["bare-play"]
+        );
+        let mut gm_state = state_of(&guest_play);
+        gm_state["roles"]["gm"] = json!("gm");
+        let gm = call(json!({
+            "op": "attach",
+            "state": gm_state,
+            "connection_id": "gm",
+            "campaign_id": "bare-play",
+        }));
+        let gm_play = call(json!({
+            "op": "submit",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "command": {"type": "play", "schema": 1, "id": "cmd-bare-gm", "procedure": "mark", "actor": "gm", "inputs": {}},
+        }));
+        assert_eq!(gm_play["code"], "APPLIED", "{gm_play}");
+        assert!(gm_play["applied"].as_bool().unwrap());
+    }
+
+    #[test]
+    fn a_client_view_cannot_expand_party_seats_to_hidden_opposition() {
+        let mut snapshot = live_lantern_snapshot();
+        snapshot["runtime"]["document"]["procedures"] = json!([{
+            "id": "mark",
+            "player_action": true,
+            "steps": [{
+                "op": "set",
+                "name": "note",
+                "type": "boolean",
+                "value": {"lit": true}
+            }]
+        }]);
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "live-lantern",
+                "campaign": snapshot,
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "live-lantern",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "command": {
+                "type": "play",
+                "schema": 1,
+                "id": "cmd-poison-seats",
+                "procedure": "mark",
+                "actor": "ada",
+                "inputs": {},
+                "view": {
+                    "actor": "ada",
+                    "kind": "pc",
+                    "present": true,
+                    "alive": true,
+                    "ended": false,
+                    "procedures": [{
+                        "id": "mark",
+                        "player_action": true,
+                        "steps": [{
+                            "op": "set",
+                            "name": "note",
+                            "type": "boolean",
+                            "value": {"lit": true}
+                        }]
+                    }],
+                    "seats": ["ada", "bo", "opposition"]
+                }
+            },
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert_eq!(
+            played["state"]["campaigns"]["live-lantern"]["session"]["seats"],
+            json!(["ada", "bo"]),
+            "{played}"
+        );
+        let tablet = call(json!({
+            "op": "join",
+            "state": state_of(&played),
+            "connection_id": "tablet",
+            "campaign_id": "live-lantern",
+        }));
+        assert_eq!(tablet["code"], "JOINED", "{tablet}");
+        assert_public_live_piles(&tablet["view"], "guest join after poisoned seats");
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&tablet),
+            "connection_id": "tablet",
+            "seat": "opposition",
+            "claim_id": "claim-opp",
+        }));
+        assert_eq!(claimed["code"], "SEAT_MISMATCH", "{claimed}");
+        assert!(
+            claimed["state"]["seats"].get("opposition").is_none(),
+            "{claimed}"
+        );
+        let projected = call(json!({
+            "op": "project",
+            "state": state_of(&claimed),
+            "connection_id": "tablet",
+        }));
+        assert_eq!(projected["code"], "PROJECTED", "{projected}");
+        assert_public_live_piles(&projected["view"], "guest project after poisoned seats");
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&claimed),
+            "connection_id": "phone",
+        }));
+        assert_eq!(ada_project["code"], "PROJECTED", "{ada_project}");
+        assert_player_piles(
+            &ada_project["view"]["procedure_state"]["zones"],
+            json!(["lantern_notes"]),
+            "ada still sees her hand",
         );
     }
 }
