@@ -5,7 +5,8 @@
 //! and the save is left unchanged. An attached procedure command is applied
 //! through [`crate::executor::apply_command`]. Presence, seats, prompts,
 //! transcript, and turn order persist with the campaign. Player projections
-//! omit secrets and facts that seat has not learned.
+//! omit secrets, facts that seat has not learned, and piles that seat may
+//! not see.
 
 use std::collections::BTreeMap;
 
@@ -1749,6 +1750,7 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     let catalog = fact_catalog(campaign, applied);
     let mut result = redact_value(applied, seat, &catalog);
     hide_gm_pause(&mut result);
+    hide_piles(&mut result, campaign, seat);
     result
 }
 
@@ -1855,7 +1857,70 @@ fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
         return campaign.clone();
     }
     let catalog = fact_catalog(campaign, campaign);
-    redact_value(campaign, seat, &catalog)
+    let mut view = redact_value(campaign, seat, &catalog);
+    hide_piles(&mut view, campaign, seat);
+    view
+}
+
+fn find_pile_document(value: &Value) -> Option<Value> {
+    for pointer in [
+        "/document",
+        "/session/document",
+        "/runtime/document",
+        "/pending/session/document",
+        "/procedure_state/document",
+    ] {
+        if let Some(doc) = value.pointer(pointer) {
+            if doc.get("zones").and_then(Value::as_array).is_some() {
+                return Some(doc.clone());
+            }
+        }
+    }
+    None
+}
+
+fn pile_document(campaign: &Value, extra: &Value) -> Value {
+    find_pile_document(extra)
+        .or_else(|| find_pile_document(campaign))
+        .unwrap_or_else(|| json!({}))
+}
+
+/// Player apply results and campaign views keep only the piles that seat may
+/// see. The saved campaign still holds every stored key.
+fn hide_piles(value: &mut Value, campaign: &Value, seat: &str) {
+    let doc = pile_document(campaign, value);
+    hide_pile_maps(value, &doc, seat);
+}
+
+fn hide_pile_maps(value: &mut Value, doc: &Value, seat: &str) {
+    match value {
+        Value::Object(map) => {
+            if map.get("zones").is_some_and(Value::is_object) {
+                let projected = crate::piles::project_zones(
+                    doc,
+                    map.get("zones").unwrap_or(&Value::Null),
+                    seat,
+                    false,
+                );
+                map.insert("zones".into(), projected);
+            }
+            let keys: Vec<String> = map.keys().cloned().collect();
+            for key in keys {
+                if key == "zones" {
+                    continue;
+                }
+                if let Some(child) = map.get_mut(&key) {
+                    hide_pile_maps(child, doc, seat);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                hide_pile_maps(item, doc, seat);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Session facts are stored as ids after a Rust play. Visibility still lives on
@@ -3691,5 +3756,176 @@ mod tests {
         assert_eq!(ada_view["code"], "PROJECTED", "{ada_view}");
         assert_eq!(ada_view["view"]["facts"].as_array().unwrap().len(), 1);
         assert_eq!(ada_view["view"]["facts"][0]["id"], "open-fact");
+    }
+
+    fn lantern_campaign() -> Value {
+        json!({
+            "document": {
+                "version": 1,
+                "revision": "m2-lantern-card",
+                "procedures": [{
+                    "id": "interpret",
+                    "label": "Interpret the mark",
+                    "actor": "self",
+                    "steps": [
+                        {"op": "move", "card": "lantern_notes", "from": "hand", "to": "spent"},
+                        {"op": "adjust", "resource": "mark", "amount": {"lit": 1}}
+                    ],
+                    "inputs": [],
+                    "outputs": [],
+                    "available": {"calc": "eq", "of": [{"ref": "resource.mark"}, {"lit": 0}]},
+                    "player_action": true
+                }],
+                "resources": [{"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"}],
+                "zones": [
+                    {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner"},
+                    {"id": "spent", "initial": [], "owner": "personal", "visibility": "owner"},
+                    {"id": "opposition", "initial": ["tangled_mark"], "owner": "opposition", "visibility": "owner"}
+                ],
+                "cards": [
+                    {"id": "lantern_notes", "label": "Lantern Notes", "icons": {"scroll": 2, "tentacle": 1}},
+                    {"id": "tangled_mark", "label": "Tangled Mark", "icons": {"scroll": 1, "tentacle": 2}}
+                ]
+            },
+            "seats": ["ada", "bo"],
+            "turn_order": ["ada", "bo"],
+            "session": {
+                "document": {
+                    "version": 1,
+                    "revision": "m2-lantern-card",
+                    "procedures": [{
+                        "id": "interpret",
+                        "label": "Interpret the mark",
+                        "actor": "self",
+                        "steps": [
+                            {"op": "move", "card": "lantern_notes", "from": "hand", "to": "spent"},
+                            {"op": "adjust", "resource": "mark", "amount": {"lit": 1}}
+                        ],
+                        "inputs": [],
+                        "outputs": [],
+                        "available": {"calc": "eq", "of": [{"ref": "resource.mark"}, {"lit": 0}]},
+                        "player_action": true
+                    }],
+                    "resources": [{"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"}],
+                    "zones": [
+                        {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner"},
+                        {"id": "spent", "initial": [], "owner": "personal", "visibility": "owner"},
+                        {"id": "opposition", "initial": ["tangled_mark"], "owner": "opposition", "visibility": "owner"}
+                    ],
+                    "cards": [
+                        {"id": "lantern_notes", "label": "Lantern Notes", "icons": {"scroll": 2, "tentacle": 1}},
+                        {"id": "tangled_mark", "label": "Tangled Mark", "icons": {"scroll": 1, "tentacle": 2}}
+                    ]
+                },
+                "seats": ["ada", "bo"],
+                "zones": {
+                    "opposition": ["tangled_mark"],
+                    "ada/hand": ["lantern_notes"],
+                    "ada/spent": [],
+                    "bo/hand": ["lantern_notes"],
+                    "bo/spent": []
+                }
+            }
+        })
+    }
+
+    fn assert_player_piles(zones: &Value, own_hand: Value, label: &str) {
+        assert_eq!(zones["hand"], own_hand, "{label} {zones}");
+        assert!(zones.get("opposition").is_none(), "{label} {zones}");
+        assert!(zones.get("ada/hand").is_none(), "{label} {zones}");
+        assert!(zones.get("bo/hand").is_none(), "{label} {zones}");
+        assert!(zones.get("ada/spent").is_none(), "{label} {zones}");
+        assert!(zones.get("bo/spent").is_none(), "{label} {zones}");
+    }
+
+    #[test]
+    fn a_player_result_and_view_hide_another_seats_hand_and_hidden_opposition() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": lantern_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&bo),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-interpret", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert_player_piles(&played["result"]["zones"], json!([]), "ada result");
+        assert_eq!(played["result"]["zones"]["spent"], json!(["lantern_notes"]));
+        assert_player_piles(
+            &played["result"]["session"]["zones"],
+            json!([]),
+            "ada result session",
+        );
+        assert_player_piles(
+            &played["view"]["session"]["zones"],
+            json!([]),
+            "ada apply view",
+        );
+        let saved = &played["state"]["campaigns"]["lantern-campaign"]["session"]["zones"];
+        assert_eq!(saved["opposition"], json!(["tangled_mark"]), "{saved}");
+        assert_eq!(saved["bo/hand"], json!(["lantern_notes"]), "{saved}");
+        assert_eq!(saved["ada/spent"], json!(["lantern_notes"]), "{saved}");
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&played),
+            "connection_id": "bo",
+        }));
+        assert_player_piles(
+            &bo_project["view"]["session"]["zones"],
+            json!(["lantern_notes"]),
+            "bo project",
+        );
+        let mut gm_state = state_of(&played);
+        gm_state["roles"]["gm"] = json!("gm");
+        let gm = call(json!({
+            "op": "attach",
+            "state": gm_state,
+            "connection_id": "gm",
+            "campaign_id": "lantern-campaign",
+        }));
+        assert_eq!(
+            gm["view"]["session"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
+            "{gm}"
+        );
+        assert_eq!(
+            gm["view"]["session"]["zones"]["bo/hand"],
+            json!(["lantern_notes"]),
+            "{gm}"
+        );
+        let gm_project = call(json!({
+            "op": "project",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "role": "gm",
+        }));
+        assert_eq!(
+            gm_project["view"]["session"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
+            "{gm_project}"
+        );
+        assert_eq!(
+            gm_project["view"]["session"]["zones"]["bo/hand"],
+            json!(["lantern_notes"]),
+            "{gm_project}"
+        );
     }
 }
