@@ -1,0 +1,1171 @@
+//! AI provider adapters and the fenced-JSON action protocol.
+//!
+//! A model may propose narration and a list of engine actions. This module
+//! parses that proposal. It never writes campaign state. The session still
+//! sends every action through the engine, and a refused action leaves the
+//! campaign unchanged.
+//!
+//! Scripted and offline providers need no model. A missing local server
+//! degrades to the scripted provider when `auto_local` is set. A cancelled
+//! or failed call returns an error and no actions.
+
+use serde_json::{json, Map, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+/// Action types the Keeper may emit. A missing or unknown type is not an action.
+pub const KNOWN_ACTION_TYPES: &[&str] = &[
+    "roll",
+    "check",
+    "attack",
+    "damage",
+    "heal",
+    "roll_round",
+    "use_ability",
+    "depart",
+    "remain",
+    "look",
+    "glance",
+    "study",
+    "recall",
+    "examine",
+    "read",
+    "talk",
+    "take",
+    "set_dice",
+    "accept_dice",
+    "react",
+    "resolve",
+    "transfer",
+    "objective",
+    "move",
+    "force_exit",
+    "condition",
+    "fact",
+    "spend_face",
+    "quilp_bargain",
+    "extinguish",
+    "relight",
+    "advance_turn",
+    "propose",
+    "challenge",
+    "cite",
+    "revise",
+    "retrieve",
+    "seal",
+    "pass",
+];
+
+static CANCELLED: AtomicBool = AtomicBool::new(false);
+
+pub fn request_cancel() {
+    CANCELLED.store(true, Ordering::SeqCst);
+}
+
+pub fn clear_cancel() {
+    CANCELLED.store(false, Ordering::SeqCst);
+}
+
+pub fn is_cancelled() -> bool {
+    CANCELLED.load(Ordering::SeqCst)
+}
+
+pub fn known_action(kind: &str) -> bool {
+    KNOWN_ACTION_TYPES.contains(&kind)
+}
+
+/// Keep only actions the engine can be asked to run. Provider output is a
+/// proposal. Direct state fields are not actions.
+pub fn gate_actions(actions: &[Value]) -> Vec<Value> {
+    actions
+        .iter()
+        .filter_map(|action| {
+            let obj = action.as_object()?;
+            let kind = obj.get("type")?.as_str()?;
+            if !known_action(kind) {
+                return None;
+            }
+            if obj.contains_key("campaign")
+                || obj.contains_key("state")
+                || obj.contains_key("hp_set")
+                || obj.get("authoritative") == Some(&Value::Bool(true))
+            {
+                return None;
+            }
+            Some(action.clone())
+        })
+        .collect()
+}
+
+pub fn parse_actions(text: &str) -> (String, Vec<Value>) {
+    let raw = text;
+    let (actions, cut) = extract_actions(raw);
+    let body = match cut {
+        Some(index) => &raw[..index],
+        None => raw,
+    };
+    (clean_gm_text(body), gate_actions(&actions))
+}
+
+pub fn clean_gm_text(text: &str) -> String {
+    let mut body = strip_think(text);
+    body = remove_action_blobs(&body);
+    body = strip_emphasis(&body);
+    let mut cleaned = String::new();
+    for line in body.split('\n') {
+        cleaned.push_str(line.trim_end_matches([' ', '\t']));
+        cleaned.push('\n');
+    }
+    while cleaned.contains("\n\n\n") {
+        cleaned = cleaned.replace("\n\n\n", "\n\n");
+    }
+    cleaned.trim().to_string()
+}
+
+pub fn player_wants_to_look(text: &str) -> bool {
+    has_intent(
+        text,
+        &[
+            "look",
+            "looking",
+            "looked",
+            "peer",
+            "peering",
+            "peered",
+            "squint",
+            "squinting",
+            "squinted",
+            "scan",
+            "scanning",
+            "scanned",
+            "gaze",
+            "gazing",
+            "gazed",
+            "stare",
+            "staring",
+            "stared",
+            "search",
+            "searching",
+            "searched",
+        ],
+    )
+}
+
+pub fn player_wants_to_glance(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    low.contains("look around")
+        || low.contains("look about")
+        || has_intent(text, &["glance", "glanced", "glances", "glancing"])
+        || low.contains("see what")
+}
+
+pub fn player_wants_to_search(text: &str) -> bool {
+    has_intent(
+        text,
+        &[
+            "search",
+            "searching",
+            "searched",
+            "harder",
+            "carefully",
+            "hidden",
+            "peer",
+            "peering",
+            "peered",
+            "squint",
+            "squinting",
+            "squinted",
+        ],
+    ) || text.to_ascii_lowercase().contains("into the fog")
+        || text.to_ascii_lowercase().contains("make out")
+}
+
+pub fn player_wants_to_take(text: &str) -> bool {
+    has_intent(
+        text,
+        &[
+            "take", "takes", "taking", "took", "grab", "grabs", "grabbing", "grabbed", "pick",
+            "pocket", "snatch", "seize",
+        ],
+    ) || text.to_ascii_lowercase().contains("pick up")
+}
+
+pub fn player_wants_to_move(text: &str) -> bool {
+    has_intent(
+        text,
+        &[
+            "go",
+            "goes",
+            "going",
+            "got",
+            "move",
+            "moves",
+            "moved",
+            "moving",
+            "walk",
+            "walks",
+            "walked",
+            "walking",
+            "head",
+            "heads",
+            "headed",
+            "heading",
+            "enter",
+            "enters",
+            "entered",
+            "entering",
+            "approach",
+            "approaches",
+            "approached",
+            "approaching",
+            "climb",
+            "climbs",
+            "climbed",
+            "climbing",
+            "descend",
+            "descends",
+            "descended",
+            "descending",
+            "return",
+            "returns",
+            "returned",
+            "returning",
+            "come",
+            "comes",
+            "coming",
+            "step",
+            "steps",
+            "stepped",
+            "stepping",
+            "cross",
+            "crosses",
+            "crossed",
+            "crossing",
+            "leave",
+            "venture",
+            "ventures",
+            "ventured",
+            "venturing",
+            "sneak",
+            "sneaks",
+            "sneaked",
+            "sneaking",
+            "travel",
+            "travels",
+            "traveled",
+            "traveling",
+            "journey",
+            "journeys",
+            "journeyed",
+            "journeying",
+            "proceed",
+            "proceeds",
+            "proceeded",
+            "proceeding",
+            "advance",
+            "advances",
+            "advanced",
+            "advancing",
+            "upstairs",
+            "downstairs",
+            "toward",
+            "towards",
+        ],
+    ) || {
+        let low = text.to_ascii_lowercase();
+        low.contains("make my way")
+            || low.contains("make for")
+            || low.contains("go back")
+            || low.contains("return to")
+            || low.contains("back to")
+            || low.contains("over to")
+    }
+}
+
+pub fn text_names_item(text: &str, item_id: &str, item_name: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    let ident = item_id.replace('-', " ").trim().to_ascii_lowercase();
+    if !ident.is_empty() && low.contains(&ident) {
+        return true;
+    }
+    for word in item_name
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+    {
+        if word.len() >= 4 && has_intent(text, &[word]) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Assemble the GM prompt from authoritative context. History is already
+/// grounded by the caller. This function does not invent a fact.
+pub fn assemble_messages(
+    system: &str,
+    context: &str,
+    history: &[Value],
+    player_text: &str,
+    phase: &str,
+    decision_system: &str,
+) -> Vec<Value> {
+    let mut msgs = Vec::new();
+    if phase == "decide" && !decision_system.is_empty() {
+        msgs.push(json!({
+            "role": "system",
+            "content": format!("{decision_system}\n\nGAME STATE\n{context}"),
+        }));
+        let window = history.len().saturating_sub(3);
+        for item in &history[window..] {
+            msgs.push(item.clone());
+        }
+    } else {
+        msgs.push(json!({"role": "system", "content": system}));
+        msgs.push(json!({
+            "role": "system",
+            "content": format!("GAME STATE\n{context}"),
+        }));
+        let window = history.len().saturating_sub(8);
+        for item in &history[window..] {
+            msgs.push(item.clone());
+        }
+    }
+    msgs.push(json!({"role": "user", "content": player_text}));
+    msgs
+}
+
+/// Drop sentences that name a forbidden phrase. Speech and narration share
+/// this ceiling. The function does not add a fact.
+///
+/// A phrase matches on word boundaries. Spaces and hyphens inside the phrase
+/// are interchangeable, so `harbour-chart` and `Harbour Chart` are the same
+/// name. A single ordinary word such as `iron` is not banned by this matcher
+/// unless the caller listed that exact phrase.
+pub fn ground_speech(text: &str, forbidden: &[String]) -> String {
+    if text.trim().is_empty() {
+        return text.to_string();
+    }
+    let phrases: Vec<String> = forbidden
+        .iter()
+        .map(|phrase| phrase.trim().to_string())
+        .filter(|phrase| !phrase.is_empty())
+        .collect();
+    let mut out_lines = Vec::new();
+    for line in text.split('\n') {
+        let mut kept = Vec::new();
+        for sentence in split_sentences(line) {
+            if sentence.trim().is_empty() {
+                continue;
+            }
+            if phrases
+                .iter()
+                .any(|phrase| phrase_in_sentence(&sentence, phrase))
+            {
+                continue;
+            }
+            kept.push(sentence);
+        }
+        let joined = kept.join("");
+        let collapsed = collapse_spaces(&joined);
+        out_lines.push(collapsed.trim().to_string());
+    }
+    let mut text = out_lines.join("\n");
+    while text.contains("\n\n\n") {
+        text = text.replace("\n\n\n", "\n\n");
+    }
+    text.trim().to_string()
+}
+
+fn collapse_spaces(text: &str) -> String {
+    let mut out = String::new();
+    let mut gap = 0;
+    for ch in text.chars() {
+        if ch == ' ' || ch == '\t' {
+            gap += 1;
+            continue;
+        }
+        if gap > 0 {
+            out.push(' ');
+            gap = 0;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn phrase_parts(phrase: &str) -> Vec<String> {
+    phrase
+        .to_ascii_lowercase()
+        .split(|c: char| c.is_whitespace() || c == '-')
+        .filter(|part| !part.is_empty())
+        .map(|part| part.to_string())
+        .collect()
+}
+
+fn phrase_in_sentence(sentence: &str, phrase: &str) -> bool {
+    let parts = phrase_parts(phrase);
+    if parts.is_empty() {
+        return false;
+    }
+    let hay = sentence.to_ascii_lowercase();
+    let bytes = hay.as_bytes();
+    let mut start = 0;
+    while start < hay.len() {
+        if !hay.is_char_boundary(start) {
+            start += 1;
+            continue;
+        }
+        if let Some(end) = match_phrase_at(&hay, start, &parts) {
+            let before = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+            let after = end == hay.len() || !bytes[end].is_ascii_alphanumeric();
+            if before && after {
+                return true;
+            }
+        }
+        start += 1;
+    }
+    false
+}
+
+fn match_phrase_at(hay: &str, start: usize, parts: &[String]) -> Option<usize> {
+    if !hay[start..].starts_with(&parts[0]) {
+        return None;
+    }
+    let mut at = start + parts[0].len();
+    for part in &parts[1..] {
+        let rest = hay.get(at..)?;
+        let sep = rest
+            .chars()
+            .take_while(|c| c.is_whitespace() || *c == '-')
+            .map(char::len_utf8)
+            .sum::<usize>();
+        if sep == 0 {
+            return None;
+        }
+        at += sep;
+        if !hay.get(at..)?.starts_with(part) {
+            return None;
+        }
+        at += part.len();
+    }
+    Some(at)
+}
+
+pub fn scripted_chat(queue: &mut Vec<Value>, fallback: &str, raw: &str) -> Value {
+    if is_cancelled() {
+        return response("", &[], raw, Some("cancelled"));
+    }
+    if queue.is_empty() {
+        return response(fallback, &[], "", None);
+    }
+    let item = queue.remove(0);
+    match item {
+        Value::String(text) => {
+            let (narration, actions) = parse_actions(&text);
+            json!({
+                "narration": narration,
+                "actions": actions,
+                "raw": text,
+                "error": Value::Null,
+            })
+        }
+        Value::Object(map) => {
+            if map.contains_key("narration") || map.contains_key("actions") {
+                let narration = map
+                    .get("narration")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let actions = map
+                    .get("actions")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                json!({
+                    "narration": narration,
+                    "actions": gate_actions(&actions),
+                    "raw": Value::Object(map).to_string(),
+                    "error": Value::Null,
+                })
+            } else {
+                response(fallback, &[], "", None)
+            }
+        }
+        _ => response(fallback, &[], "", None),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn http_chat(request: &Value) -> Value {
+    if is_cancelled() {
+        return response("", &[], "", Some("cancelled"));
+    }
+    let kind = request
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("ollama");
+    let retries = request
+        .get("retries")
+        .and_then(Value::as_u64)
+        .unwrap_or(2)
+        .min(5) as u32;
+    let mut last_error = String::from("provider failed");
+    for attempt in 0..=retries {
+        if is_cancelled() {
+            return response("", &[], "", Some("cancelled"));
+        }
+        match http_once(kind, request) {
+            Ok(content) => {
+                let (narration, actions) = parse_actions(&content);
+                return json!({
+                    "narration": narration,
+                    "actions": actions,
+                    "raw": content,
+                    "error": Value::Null,
+                    "attempts": attempt + 1,
+                });
+            }
+            Err(error) => {
+                last_error = error;
+            }
+        }
+    }
+    json!({
+        "narration": "",
+        "actions": [],
+        "raw": "",
+        "error": last_error,
+        "attempts": retries + 1,
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn provider_available(base_url: &str) -> bool {
+    let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
+    ureq::get(&url)
+        .timeout(Duration::from_secs(3))
+        .call()
+        .is_ok()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn build_provider(request: &Value) -> Value {
+    let name = request
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("auto")
+        .to_ascii_lowercase();
+    let auto_local = request
+        .get("auto_local")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let ollama_url = request
+        .get("ollama_url")
+        .and_then(Value::as_str)
+        .unwrap_or("http://localhost:11434");
+    let model = request
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("qwen3:8b");
+    match name.as_str() {
+        "scripted" | "offline" => json!({"ok": true, "name": "scripted", "offline": true}),
+        "ollama" | "local" => {
+            if provider_available(ollama_url) {
+                json!({"ok": true, "name": "ollama", "model": model, "base_url": ollama_url})
+            } else if auto_local {
+                json!({"ok": true, "name": "scripted", "offline": true, "degraded": true})
+            } else {
+                json!({"ok": false, "error": format!("Ollama not reachable at {ollama_url}")})
+            }
+        }
+        "openai" => json!({
+            "ok": true,
+            "name": "openai",
+            "model": request.get("model").and_then(Value::as_str).unwrap_or("gpt-4o-mini"),
+        }),
+        "routed" | "split" => {
+            if provider_available(ollama_url) {
+                json!({"ok": true, "name": "routed", "model": model, "base_url": ollama_url})
+            } else if auto_local {
+                json!({"ok": true, "name": "scripted", "offline": true, "degraded": true})
+            } else {
+                json!({"ok": false, "error": "routed provider needs a reachable decider and narrator"})
+            }
+        }
+        "auto" => {
+            if provider_available(ollama_url) {
+                json!({"ok": true, "name": "ollama", "model": model, "base_url": ollama_url})
+            } else {
+                json!({"ok": true, "name": "scripted", "offline": true, "degraded": true})
+            }
+        }
+        other => json!({"ok": false, "error": format!("unknown provider: {other:?}")}),
+    }
+}
+
+pub fn parse_report(text: &str) -> String {
+    let (narration, actions) = parse_actions(text);
+    json!({"narration": narration, "actions": actions}).to_string()
+}
+
+pub fn gate_report(actions_json: &str) -> String {
+    let parsed: Value = serde_json::from_str(actions_json).unwrap_or(Value::Array(vec![]));
+    let actions = parsed.as_array().cloned().unwrap_or_default();
+    json!({"actions": gate_actions(&actions)}).to_string()
+}
+
+pub fn assemble_report(request: &str) -> String {
+    let value: Value = serde_json::from_str(request).unwrap_or(json!({}));
+    let history = value
+        .get("history")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let msgs = assemble_messages(
+        value.get("system").and_then(Value::as_str).unwrap_or(""),
+        value.get("context").and_then(Value::as_str).unwrap_or(""),
+        &history,
+        value
+            .get("player_text")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        value
+            .get("phase")
+            .and_then(Value::as_str)
+            .unwrap_or("narrate"),
+        value
+            .get("decision_system")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    );
+    json!({"messages": msgs}).to_string()
+}
+
+pub fn ground_report(request: &str) -> String {
+    let value: Value = serde_json::from_str(request).unwrap_or(json!({}));
+    let text = value.get("text").and_then(Value::as_str).unwrap_or("");
+    let forbidden = value
+        .get("forbidden")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    json!({"text": ground_speech(text, &forbidden)}).to_string()
+}
+
+pub fn intent_report(request: &str) -> String {
+    let value: Value = serde_json::from_str(request).unwrap_or(json!({}));
+    let text = value.get("text").and_then(Value::as_str).unwrap_or("");
+    json!({
+        "look": player_wants_to_look(text),
+        "glance": player_wants_to_glance(text),
+        "search": player_wants_to_search(text),
+        "take": player_wants_to_take(text),
+        "move": player_wants_to_move(text),
+        "names_item": text_names_item(
+            text,
+            value.get("item_id").and_then(Value::as_str).unwrap_or(""),
+            value.get("item_name").and_then(Value::as_str).unwrap_or(""),
+        ),
+    })
+    .to_string()
+}
+
+fn response(narration: &str, actions: &[Value], raw: &str, error: Option<&str>) -> Value {
+    json!({
+        "narration": narration,
+        "actions": actions,
+        "raw": raw,
+        "error": error,
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn http_once(kind: &str, request: &Value) -> Result<String, String> {
+    let timeout = request
+        .get("timeout")
+        .and_then(Value::as_f64)
+        .unwrap_or(60.0);
+    let messages = request
+        .get("messages")
+        .cloned()
+        .unwrap_or(Value::Array(vec![]));
+    let system = request.get("system").and_then(Value::as_str);
+    let model = request
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("qwen3:8b");
+    let mut msgs = messages.as_array().cloned().unwrap_or_default();
+    if let Some(system) = system {
+        msgs.insert(0, json!({"role": "system", "content": system}));
+    }
+    if kind == "openai" {
+        let base = request
+            .get("base_url")
+            .and_then(Value::as_str)
+            .unwrap_or("https://api.openai.com/v1")
+            .trim_end_matches('/');
+        let url = if base.ends_with("/v1") {
+            format!("{base}/chat/completions")
+        } else {
+            format!("{base}/v1/chat/completions")
+        };
+        let payload = json!({
+            "model": model,
+            "messages": msgs,
+        });
+        let mut call = ureq::post(&url)
+            .timeout(Duration::from_secs_f64(timeout.max(1.0)))
+            .set("Content-Type", "application/json");
+        if let Some(key) = request.get("api_key").and_then(Value::as_str) {
+            if !key.is_empty() {
+                call = call.set("Authorization", &format!("Bearer {key}"));
+            }
+        }
+        let body = call
+            .send_string(&payload.to_string())
+            .map_err(|e| e.to_string())?
+            .into_string()
+            .map_err(|e| e.to_string())?;
+        let data: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let content = data
+            .pointer("/choices/0/message/content")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        return Ok(content);
+    }
+    let base = request
+        .get("base_url")
+        .and_then(Value::as_str)
+        .unwrap_or("http://localhost:11434")
+        .trim_end_matches('/');
+    let mut payload = Map::new();
+    payload.insert("model".into(), json!(model));
+    payload.insert("messages".into(), json!(msgs));
+    payload.insert("stream".into(), json!(false));
+    payload.insert(
+        "options".into(),
+        json!({"temperature": request.get("temperature").and_then(Value::as_f64).unwrap_or(0.7)}),
+    );
+    payload.insert(
+        "think".into(),
+        json!(request
+            .get("think")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)),
+    );
+    if let Some(fmt) = request.get("format") {
+        payload.insert("format".into(), fmt.clone());
+    }
+    let body = ureq::post(&format!("{base}/api/chat"))
+        .timeout(Duration::from_secs_f64(timeout.max(1.0)))
+        .set("Content-Type", "application/json")
+        .send_string(&Value::Object(payload).to_string())
+        .map_err(|e| e.to_string())?
+        .into_string()
+        .map_err(|e| e.to_string())?;
+    let data: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    if let Some(error) = data.get("error").and_then(Value::as_str) {
+        return Err(error.to_string());
+    }
+    let content = data
+        .pointer("/message/content")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let thinking = data
+        .pointer("/message/thinking")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if content.trim().is_empty() && !thinking.trim().is_empty() {
+        Ok(thinking.to_string())
+    } else {
+        Ok(content.to_string())
+    }
+}
+
+fn strip_think(text: &str) -> String {
+    let mut body = text.to_string();
+    loop {
+        let low = body.to_ascii_lowercase();
+        let Some(start) = low.find("<think>") else {
+            break;
+        };
+        if let Some(rel) = low[start + 7..].find("</think>") {
+            let end = start + 7 + rel + 8;
+            body.replace_range(start..end, "");
+        } else {
+            break;
+        }
+    }
+    let low = body.to_ascii_lowercase();
+    if let Some(index) = low.rfind("</think>") {
+        body = body[index + 8..].to_string();
+    }
+    body.replace("<think>", "")
+        .replace("</think>", "")
+        .replace("<THINK>", "")
+        .replace("</THINK>", "")
+}
+
+fn strip_emphasis(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '*' {
+            let mut j = i;
+            while j < chars.len() && chars[j] == '*' {
+                j += 1;
+            }
+            if let Some(close) = chars[j..].iter().position(|c| *c == '*') {
+                let inner: String = chars[j..j + close].iter().collect();
+                if !inner.is_empty() && !inner.contains('*') {
+                    out.push_str(&inner);
+                    let mut k = j + close;
+                    while k < chars.len() && chars[k] == '*' {
+                        k += 1;
+                    }
+                    i = k;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn brace_end(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if start >= bytes.len() || bytes[start] != b'{' {
+        return None;
+    }
+    let mut depth = 0;
+    let mut in_str = false;
+    let mut esc = false;
+    for (i, ch) in bytes.iter().enumerate().skip(start) {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if *ch == b'\\' {
+                esc = true;
+            } else if *ch == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        if *ch == b'"' {
+            in_str = true;
+        } else if *ch == b'{' {
+            depth += 1;
+        } else if *ch == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i + 1);
+            }
+        }
+    }
+    None
+}
+
+fn extract_actions(text: &str) -> (Vec<Value>, Option<usize>) {
+    let mut actions = Vec::new();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+
+    let mut i = 0;
+    while let Some(rel) = find_fence(text, i) {
+        let fence_at = rel;
+        let after = fence_at + fence_len(text, fence_at);
+        if let Some(brace) = text[after..].find('{').map(|n| after + n) {
+            if let Some(end) = brace_end(text, brace) {
+                if let Some(close) = text[end..].find("```").map(|n| end + n) {
+                    take_actions(&text[brace..end], &mut actions);
+                    spans.push((fence_at, close + 3));
+                    i = close + 3;
+                    continue;
+                }
+            }
+        }
+        i = after;
+    }
+
+    let mut i = 0;
+    while let Some(rel) = text[i..].find("\"actions\"") {
+        let k = i + rel;
+        if spans.iter().any(|(s, e)| *s <= k && k < *e) {
+            i = k + 9;
+            continue;
+        }
+        if let Some(start) = text[..k].rfind('{') {
+            if let Some(end) = brace_end(text, start) {
+                if end > k && !spans.iter().any(|(s, e)| *s <= start && start < *e) {
+                    take_actions(&text[start..end], &mut actions);
+                    spans.push((start, end));
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        i = k + 9;
+    }
+
+    if spans.is_empty() {
+        let mut i = 0;
+        while let Some(rel) = text[i..].find('{') {
+            let brace = i + rel;
+            let Some(end) = brace_end(text, brace) else {
+                break;
+            };
+            if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&text[brace..end]) {
+                if obj
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(known_action)
+                {
+                    actions.push(Value::Object(obj));
+                    spans.push((brace, end));
+                    i = end;
+                    continue;
+                }
+            }
+            i = brace + 1;
+        }
+    }
+
+    let cut = spans.iter().map(|(s, _)| *s).min();
+    (actions, cut)
+}
+
+fn take_actions(blob: &str, actions: &mut Vec<Value>) {
+    let Ok(Value::Object(block)) = serde_json::from_str::<Value>(blob) else {
+        return;
+    };
+    let Some(Value::Array(raw)) = block.get("actions") else {
+        return;
+    };
+    for action in raw {
+        if let Some(kind) = action.get("type").and_then(Value::as_str) {
+            if known_action(kind) {
+                actions.push(action.clone());
+            }
+        }
+    }
+}
+
+fn remove_action_blobs(text: &str) -> String {
+    let (_, _) = extract_actions(text);
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while let Some(fence_at) = find_fence(text, i) {
+        let after = fence_at + fence_len(text, fence_at);
+        if let Some(brace) = text[after..].find('{').map(|n| after + n) {
+            if let Some(end) = brace_end(text, brace) {
+                if let Some(close) = text[end..].find("```").map(|n| end + n) {
+                    spans.push((fence_at, close + 3));
+                    i = close + 3;
+                    continue;
+                }
+            }
+        }
+        i = after;
+    }
+    let mut i = 0;
+    while let Some(rel) = text[i..].find("\"actions\"") {
+        let k = i + rel;
+        if spans.iter().any(|(s, e)| *s <= k && k < *e) {
+            i = k + 9;
+            continue;
+        }
+        if let Some(start) = text[..k].rfind('{') {
+            if let Some(end) = brace_end(text, start) {
+                if end > k && !spans.iter().any(|(s, e)| *s <= start && start < *e) {
+                    spans.push((start, end));
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        i = k + 9;
+    }
+    if spans.is_empty() {
+        return text.to_string();
+    }
+    spans.sort_unstable();
+    let mut out = String::new();
+    let mut cursor = 0;
+    for (start, end) in spans {
+        if start < cursor {
+            continue;
+        }
+        out.push_str(&text[cursor..start]);
+        cursor = end;
+    }
+    out.push_str(&text[cursor..]);
+    out
+}
+
+fn find_fence(text: &str, from: usize) -> Option<usize> {
+    text[from..].find("```").map(|n| from + n)
+}
+
+fn fence_len(text: &str, at: usize) -> usize {
+    let rest = &text[at + 3..];
+    let trimmed = rest.trim_start();
+    let skipped = rest.len() - trimmed.len();
+    if trimmed.to_ascii_lowercase().starts_with("json") {
+        3 + skipped + 4
+    } else {
+        3 + skipped
+    }
+}
+
+fn has_intent(text: &str, words: &[&str]) -> bool {
+    let low = text.to_ascii_lowercase();
+    for word in words {
+        let mut start = 0;
+        while let Some(rel) = low[start..].find(word) {
+            let at = start + rel;
+            let before = at == 0 || !low.as_bytes()[at - 1].is_ascii_alphanumeric();
+            let end = at + word.len();
+            let after = end == low.len() || !low.as_bytes()[end].is_ascii_alphanumeric();
+            if before && after {
+                return true;
+            }
+            start = at + 1;
+        }
+    }
+    false
+}
+
+fn split_sentences(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    for ch in line.chars() {
+        current.push(ch);
+        if matches!(ch, '.' | '!' | '?') {
+            out.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_keeps_the_scene_and_drops_the_guess() {
+        let raw = "a private draft of the whole dock</think>\n\nYou stand on the dock. The barrel is there.\n\n```json\n{\"actions\": [{\"type\": \"look\", \"actor\": \"pc\"}]}\n```\n\nThe fog does not part. You see everything.";
+        let (narration, actions) = parse_actions(raw);
+        assert_eq!(actions[0]["type"], "look");
+        assert!(narration.contains("barrel"));
+        assert!(!narration.contains("does not part"));
+        assert!(!narration.contains("```"));
+        assert!(!narration.to_ascii_lowercase().contains("think"));
+    }
+
+    #[test]
+    fn a_typeless_action_is_not_an_action() {
+        let (narration, actions) = parse_actions(
+            "He waits.\n{\"actions\": [{}, {\"type\": null}, {\"dc\": 12}, {\"type\": \"talk\", \"topic\": \"knife\"}]}",
+        );
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0]["type"], "talk");
+        assert!(narration.contains("waits"));
+    }
+
+    #[test]
+    fn provider_output_cannot_author_state() {
+        let gated = gate_actions(&[
+            json!({"type": "look", "actor": "pc"}),
+            json!({"type": "look", "campaign": {"hp": 0}}),
+            json!({"hp": 0, "authoritative": true}),
+            json!({"type": "invent_world"}),
+        ]);
+        assert_eq!(gated.len(), 1);
+        assert_eq!(gated[0]["type"], "look");
+        assert!(gated[0].get("campaign").is_none());
+    }
+
+    #[test]
+    fn cancelled_scripted_chat_returns_no_actions() {
+        clear_cancel();
+        request_cancel();
+        let mut queue = vec![json!("You take the ring.")];
+        let reply = scripted_chat(&mut queue, "fallback", "");
+        assert_eq!(reply["error"], "cancelled");
+        assert_eq!(reply["actions"].as_array().unwrap().len(), 0);
+        clear_cancel();
+        assert_eq!(queue.len(), 1);
+    }
+
+    #[test]
+    fn assemble_messages_puts_game_state_before_the_player_line() {
+        let msgs = assemble_messages(
+            "You are the GM.",
+            "Current location: Dock",
+            &[json!({"role": "assistant", "content": "The fog holds."})],
+            "I look around.",
+            "narrate",
+            "",
+        );
+        assert_eq!(msgs[1]["content"], "GAME STATE\nCurrent location: Dock");
+        assert_eq!(msgs.last().unwrap()["content"], "I look around.");
+    }
+
+    #[test]
+    fn ground_speech_drops_a_forbidden_name() {
+        let said = ground_speech(
+            "The barrel is sealed. The Harbour Chart is under it.",
+            &["Harbour Chart".into()],
+        );
+        assert!(said.contains("barrel"));
+        assert!(!said.contains("Harbour Chart"));
+        let kept = ground_speech("The iron die comes up blank.", &["Harbour Chart".into()]);
+        assert_eq!(kept, "The iron die comes up blank.");
+        let hyphen = ground_speech("The harbour-chart is folded.", &["Harbour Chart".into()]);
+        assert!(!hyphen.contains("harbour-chart"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn missing_ollama_degrades_to_scripted_when_auto_local() {
+        let report = build_provider(&json!({
+            "name": "ollama",
+            "ollama_url": "http://127.0.0.1:9",
+            "auto_local": true,
+        }));
+        assert_eq!(report["name"], "scripted");
+        assert_eq!(report["offline"], true);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn http_retries_then_reports_provider_failure() {
+        clear_cancel();
+        let reply = http_chat(&json!({
+            "kind": "ollama",
+            "base_url": "http://127.0.0.1:9",
+            "model": "none",
+            "messages": [{"role": "user", "content": "hello"}],
+            "retries": 1,
+            "timeout": 1.0,
+        }));
+        assert!(!reply["error"].as_str().unwrap().is_empty());
+        assert_eq!(reply["actions"].as_array().unwrap().len(), 0);
+        assert_eq!(reply["attempts"], 2);
+    }
+}

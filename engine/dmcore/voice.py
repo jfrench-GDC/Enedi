@@ -14,6 +14,7 @@ model (about 650 MB) into the user cache on Windows, macOS, and Linux, unless
 from __future__ import annotations
 
 import array
+import json
 import os
 import shutil
 import sys
@@ -23,6 +24,17 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+
+
+def _voice(op: str, **fields):
+    try:
+        import enedi_core
+    except ImportError:
+        return None
+    call = getattr(enedi_core, "voice_call", None)
+    if not callable(call):
+        return None
+    return json.loads(call(json.dumps({"op": op, **fields})))
 
 MODEL_NAME = "Parakeet Unified English 0.6B"
 MODEL_DIRNAME = "sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming"
@@ -56,6 +68,9 @@ def cache_dir() -> Path:
 
 def default_cache(platform: str, home: Path, env: dict[str, str]) -> Path:
     """Platform cache for the weights. Same model on Windows and macOS."""
+    report = _voice("default_cache", platform=platform, home=str(home), env=dict(env))
+    if report is not None and report.get("path"):
+        return Path(report["path"])
     folder = Path("DungeonMaster") / "parakeet" / MODEL_DIRNAME
     if platform == "win32":
         root = env.get("LOCALAPPDATA") or env.get("APPDATA")
@@ -70,11 +85,19 @@ def default_cache(platform: str, home: Path, env: dict[str, str]) -> Path:
 
 def model_ready(directory: str | Path) -> bool:
     directory = Path(directory)
+    report = _voice("model_ready", dir=str(directory))
+    if report is not None:
+        return bool(report.get("ready"))
     return all((directory / name).is_file() and (directory / name).stat().st_size > 0 for name in MODEL_FILES)
 
 
 def install_archive(archive: str | Path, dest: str | Path) -> None:
     """Copy the four model files out of a sherpa-onnx tar.bz2."""
+    report = _voice("install_archive", archive=str(archive), dest=str(dest))
+    if report is not None:
+        if not report.get("ok"):
+            raise VoiceError(str(report.get("error") or "archive install failed"))
+        return
     archive = Path(archive)
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
@@ -135,6 +158,19 @@ class ParakeetTranscriber:
     def status(self) -> dict:
         """What the desk shows before it offers the microphone."""
         ffmpeg = shutil.which("ffmpeg") or ""
+        report = _voice(
+            "status",
+            dir=str(self.directory()),
+            ffmpeg=ffmpeg,
+            decode_injected=self._decode is not None,
+            fetch=self.fetch,
+        )
+        if report is not None:
+            if self._decode is None and _sherpa() is None and ffmpeg:
+                report = dict(report)
+                report["ok"] = False
+                report["detail"] = "Dictation isn't installed in this copy of Enedi."
+            return report
         detail = f"{MODEL_NAME} is ready."
         ready = True
         if self._decode is None:
@@ -167,10 +203,15 @@ class ParakeetTranscriber:
 
     def transcribe_bytes(self, raw: bytes, content_type: str = "") -> dict:
         """Return ``{"ok": True, "text": ...}`` or ``{"ok": False, "error": ...}``."""
-        if not raw:
-            return {"ok": False, "error": "the recording was empty"}
-        if len(raw) > MAX_AUDIO_BYTES:
-            return {"ok": False, "error": "that recording is too long (5 minutes max)"}
+        import base64
+        refused = _voice("refuse_clip", data_b64=base64.b64encode(raw or b"").decode("ascii"))
+        if refused is not None and not refused.get("ok"):
+            return {"ok": False, "error": refused.get("error")}
+        if refused is None:
+            if not raw:
+                return {"ok": False, "error": "the recording was empty"}
+            if len(raw) > MAX_AUDIO_BYTES:
+                return {"ok": False, "error": "that recording is too long (5 minutes max)"}
         suffix = _suffix(content_type)
         started = time.monotonic()
         try:
@@ -189,6 +230,11 @@ class ParakeetTranscriber:
             return {"ok": False, "error": f"Parakeet could not transcribe that: {exc}"}
 
         elapsed = round((time.monotonic() - started) * 1000)
+        finished = _voice("finish", text=text or "")
+        if finished is not None:
+            if not finished.get("ok"):
+                return {"ok": False, "error": finished.get("error")}
+            return {"ok": True, "text": finished.get("text"), "ms": elapsed}
         text = (text or "").strip()
         if not text:
             return {"ok": False, "error": "Parakeet heard nothing in that recording"}

@@ -20,6 +20,17 @@ from typing import Any
 from .filelock import exclusive
 from .scenario import Scenario, _as_list, load_scenario
 
+
+def _assist_gate(kind: str, ops) -> dict | None:
+    try:
+        import enedi_core
+    except ImportError:
+        return None
+    call = getattr(enedi_core, "assist_call", None)
+    if not callable(call):
+        return None
+    return json.loads(call(json.dumps({"op": "gate_ops", "kind": kind, "ops": ops or []})))
+
 try:
     import yaml  # type: ignore
     _HAVE_YAML = True
@@ -354,6 +365,14 @@ def apply_scenario_ops(
     Never writes when ops are malformed or ``check_document`` reports hard issues.
     Layout keys are stripped the same way as a normal editor save.
     """
+    gated = _assist_gate("scenario", ops)
+    if gated is not None and not gated.get("ok"):
+        return {
+            "ok": False,
+            "issues": list(gated.get("issues") or []),
+            "warnings": [],
+            "document": dict(document or {}),
+        }
     if document is None:
         if not path:
             return {

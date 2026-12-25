@@ -2,6 +2,7 @@
 //! executor walks a campaign procedure. A check's margin is [`resolution`].
 #[cfg(not(target_arch = "wasm32"))]
 pub mod archive;
+pub mod assist;
 mod catalogues;
 pub mod checks;
 mod compiler;
@@ -13,12 +14,14 @@ pub mod graph_mirror;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_store;
 pub mod kernel;
+pub mod media;
 pub mod migration;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mirror;
 pub mod model;
 pub mod offers;
 pub mod pack;
+pub mod provider;
 #[cfg(feature = "python")]
 mod python_persist;
 pub mod rehearsal;
@@ -30,6 +33,7 @@ pub mod sheet;
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
+pub mod voice;
 pub use compiler::{compile, Report};
 use model::Ruleset;
 pub use model::AUTHORING_FORMAT;
@@ -499,6 +503,71 @@ mod python {
     fn host_session(request: &str) -> PyResult<String> {
         crate::session_host::session_host(request).map_err(PyValueError::new_err)
     }
+    #[pyfunction]
+    fn parse_provider_actions(text: &str) -> String {
+        crate::provider::parse_report(text)
+    }
+    #[pyfunction]
+    fn clean_gm_text(text: &str) -> String {
+        crate::provider::clean_gm_text(text)
+    }
+    #[pyfunction]
+    fn gate_provider_actions(actions: &str) -> String {
+        crate::provider::gate_report(actions)
+    }
+    #[pyfunction]
+    fn assemble_gm_messages(request: &str) -> String {
+        crate::provider::assemble_report(request)
+    }
+    #[pyfunction]
+    fn ground_speech(request: &str) -> String {
+        crate::provider::ground_report(request)
+    }
+    #[pyfunction]
+    fn player_intents(request: &str) -> String {
+        crate::provider::intent_report(request)
+    }
+    #[pyfunction]
+    fn provider_cancel() {
+        crate::provider::request_cancel();
+    }
+    #[pyfunction]
+    fn provider_clear_cancel() {
+        crate::provider::clear_cancel();
+    }
+    #[pyfunction]
+    fn provider_cancelled() -> bool {
+        crate::provider::is_cancelled()
+    }
+    #[pyfunction]
+    fn provider_http_chat(py: Python<'_>, request: &str) -> String {
+        let request = request.to_owned();
+        py.detach(move || {
+            let value: Value = serde_json::from_str(&request).unwrap_or(json!({}));
+            crate::provider::http_chat(&value).to_string()
+        })
+    }
+    #[pyfunction]
+    fn provider_build(py: Python<'_>, request: &str) -> String {
+        let request = request.to_owned();
+        py.detach(move || {
+            let value: Value = serde_json::from_str(&request).unwrap_or(json!({}));
+            crate::provider::build_provider(&value).to_string()
+        })
+    }
+    #[pyfunction]
+    fn media_call(request: &str) -> String {
+        crate::media::media_report(request)
+    }
+    #[pyfunction]
+    fn voice_call(py: Python<'_>, request: &str) -> String {
+        let request = request.to_owned();
+        py.detach(move || crate::voice::voice_report(&request))
+    }
+    #[pyfunction]
+    fn assist_call(request: &str) -> String {
+        crate::assist::assist_report(request)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
@@ -558,6 +627,20 @@ mod python {
         m.add_class::<crate::python_persist::NativeArchive>()?;
         m.add_class::<crate::python_persist::NativeGraphMirror>()?;
         m.add_function(wrap_pyfunction!(host_session, m)?)?;
+        m.add_function(wrap_pyfunction!(parse_provider_actions, m)?)?;
+        m.add_function(wrap_pyfunction!(clean_gm_text, m)?)?;
+        m.add_function(wrap_pyfunction!(gate_provider_actions, m)?)?;
+        m.add_function(wrap_pyfunction!(assemble_gm_messages, m)?)?;
+        m.add_function(wrap_pyfunction!(ground_speech, m)?)?;
+        m.add_function(wrap_pyfunction!(player_intents, m)?)?;
+        m.add_function(wrap_pyfunction!(provider_cancel, m)?)?;
+        m.add_function(wrap_pyfunction!(provider_clear_cancel, m)?)?;
+        m.add_function(wrap_pyfunction!(provider_cancelled, m)?)?;
+        m.add_function(wrap_pyfunction!(provider_http_chat, m)?)?;
+        m.add_function(wrap_pyfunction!(provider_build, m)?)?;
+        m.add_function(wrap_pyfunction!(media_call, m)?)?;
+        m.add_function(wrap_pyfunction!(voice_call, m)?)?;
+        m.add_function(wrap_pyfunction!(assist_call, m)?)?;
         Ok(())
     }
 }

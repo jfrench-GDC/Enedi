@@ -25,6 +25,14 @@ import urllib.request
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
+
+def _core():
+    try:
+        import enedi_core
+    except ImportError:
+        return None
+    return enedi_core
+
 # The fenced JSON action protocol. A model may append this block to its narration.
 # Models also leak the block without fences, and some wrap a draft in <think>.
 _FENCE_RE = re.compile(r"```(?:json)?\s*", re.IGNORECASE)
@@ -101,33 +109,94 @@ class Provider(ABC):
         Thinking tags, fences, and bare ``{"actions": ...}`` objects never survive.
         """
         raw = text or ""
+        core = _core()
+        parse = getattr(core, "parse_provider_actions", None) if core else None
+        if callable(parse):
+            report = json.loads(parse(raw))
+            return str(report.get("narration") or ""), list(report.get("actions") or [])
         actions, cut = _extract_actions(raw)
         body = raw[:cut] if cut is not None else raw
         return clean_gm_text(body), actions
 
 
+def _intent(text: str, key: str, fallback) -> bool:
+    core = _core()
+    call = getattr(core, "player_intents", None) if core else None
+    if callable(call):
+        report = json.loads(call(json.dumps({"text": text or ""})))
+        return bool(report.get(key))
+    return fallback(text)
+
+
+def gate_actions(actions: list) -> list:
+    """Drop provider proposals that are not engine actions or that try to write state."""
+    core = _core()
+    call = getattr(core, "gate_provider_actions", None) if core else None
+    if callable(call):
+        report = json.loads(call(json.dumps(list(actions or []))))
+        return list(report.get("actions") or [])
+    kept = []
+    for action in actions or []:
+        if not isinstance(action, dict):
+            continue
+        kind = action.get("type")
+        if not isinstance(kind, str) or kind not in KNOWN_ACTION_TYPES:
+            continue
+        if action.get("campaign") or action.get("state") or action.get("authoritative") is True:
+            continue
+        kept.append(action)
+    return kept
+
+
+def cancel_provider() -> None:
+    core = _core()
+    call = getattr(core, "provider_cancel", None) if core else None
+    if callable(call):
+        call()
+
+
+def clear_provider_cancel() -> None:
+    core = _core()
+    call = getattr(core, "provider_clear_cancel", None) if core else None
+    if callable(call):
+        call()
+
+
+def provider_cancelled() -> bool:
+    core = _core()
+    call = getattr(core, "provider_cancelled", None) if core else None
+    return bool(call()) if callable(call) else False
+
+
 def player_wants_to_look(text: str) -> bool:
     """True when the player is trying to see, not merely talking about seeing."""
-    return bool(_LOOK_INTENT_RE.search(text or ""))
+    return _intent(text, "look", lambda t: bool(_LOOK_INTENT_RE.search(t or "")))
 
 
 def player_wants_to_glance(text: str) -> bool:
     """True when the player is looking around, not searching for what is hidden."""
-    return bool(_GLANCE_INTENT_RE.search(text or ""))
+    return _intent(text, "glance", lambda t: bool(_GLANCE_INTENT_RE.search(t or "")))
 
 
 def player_wants_to_search(text: str) -> bool:
     """True when the player is trying to find what a casual look would miss."""
-    return bool(_SEARCH_INTENT_RE.search(text or ""))
+    return _intent(text, "search", lambda t: bool(_SEARCH_INTENT_RE.search(t or "")))
 
 
 def player_wants_to_take(text: str) -> bool:
     """True when the player is trying to pick something up."""
-    return bool(_TAKE_INTENT_RE.search(text or ""))
+    return _intent(text, "take", lambda t: bool(_TAKE_INTENT_RE.search(t or "")))
 
 
 def text_names_item(text: str, item_id: str, item_name: str) -> bool:
     """Whether the player's words name this object or place."""
+    core = _core()
+    call = getattr(core, "player_intents", None) if core else None
+    if callable(call):
+        report = json.loads(call(json.dumps({
+            "text": text or "", "item_id": item_id or "", "item_name": item_name or "",
+        })))
+        return bool(report.get("names_item"))
     low = (text or "").lower()
     if not low:
         return False
@@ -148,11 +217,15 @@ def player_wants_to_move(text: str) -> bool:
     with a named reachable exit to inject the move, so the world cannot be stalled
     by a silent narration.
     """
-    return bool(_MOVE_INTENT_RE.search(text or ""))
+    return _intent(text, "move", lambda t: bool(_MOVE_INTENT_RE.search(t or "")))
 
 
 def clean_gm_text(text: str) -> str:
     """Prose a player can read: no thinking, no action protocol, no *emphasis*."""
+    core = _core()
+    clean = getattr(core, "clean_gm_text", None) if core else None
+    if callable(clean):
+        return str(clean(text or ""))
     body = _strip_think(text or "")
     body = _remove_action_blobs(body)
     body = _EMPH_RE.sub(r"\1", body)
@@ -338,6 +411,8 @@ class ScriptedProvider(Provider):
         self.fallback_narration = fallback_narration
 
     def chat(self, messages, *, system=None, **kwargs) -> ProviderResponse:
+        if provider_cancelled():
+            return ProviderResponse(narration="", actions=[], raw="", error="cancelled")
         if self._queue:
             item = self._queue[0]
             self._queue = self._queue[1:]
@@ -375,6 +450,29 @@ class _HttpProvider(Provider):
             return json.loads(resp.read().decode("utf-8"))
 
     def chat(self, messages, *, system=None, **kwargs) -> ProviderResponse:
+        core = _core()
+        http = getattr(core, "provider_http_chat", None) if core else None
+        if callable(http):
+            kind = "openai" if self.name == "openai" else "ollama"
+            report = json.loads(http(json.dumps({
+                "kind": kind,
+                "base_url": self.base_url,
+                "model": self.model,
+                "api_key": self.api_key or "",
+                "timeout": self.timeout,
+                "messages": messages,
+                "system": system,
+                "temperature": kwargs.get("temperature", 0.7),
+                "think": kwargs.get("think", False),
+                "format": kwargs.get("format"),
+                "retries": kwargs.get("retries", 2),
+            })))
+            return ProviderResponse(
+                narration=str(report.get("narration") or ""),
+                actions=list(report.get("actions") or []),
+                raw=str(report.get("raw") or ""),
+                error=report.get("error"),
+            )
         msgs = messages
         if system:
             msgs = [{"role": "system", "content": system}, *messages]
@@ -549,6 +647,19 @@ def build_provider(name: str | None = None, *, model: str | None = None,
     decider decides the engine actions, the narrator narrates the resolved result.
     """
     name = (name or os.environ.get("DM_PROVIDER", "auto")).lower()
+    core = _core()
+    build = getattr(core, "provider_build", None) if core else None
+    if callable(build) and name in ("auto", "ollama", "local", "scripted", "offline"):
+        report = json.loads(build(json.dumps({
+            "name": name,
+            "model": model,
+            "auto_local": auto_local,
+            "ollama_url": os.environ.get("DM_OLLAMA_URL", "http://localhost:11434"),
+        })))
+        if report.get("name") == "scripted":
+            return ScriptedProvider()
+        if report.get("ok") is False:
+            raise RuntimeError(str(report.get("error") or "provider unavailable"))
     if name in ("routed", "split"):
         dec = OllamaProvider.if_available(
             model=decider_model
