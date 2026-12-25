@@ -16,7 +16,7 @@ from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
-from dmcore.state import StateStore
+from dmcore.state import StateStore, _spec_digest
 
 from tests._util import FakeRoller
 
@@ -48,11 +48,11 @@ class Wave2SeatedRoute(unittest.TestCase):
     def setUp(self):
         self.store = StateStore(enable_mirror=False)
 
-    def _open(self, campaign, ruleset, party, seed=7, runtime=None):
+    def _open(self, campaign, ruleset, party, seed=7, runtime=None, locations=None):
         scene = {
             "id": campaign, "title": "Hall", "ruleset": ruleset,
             "starting_location": "hall",
-            "locations": [{"id": "hall", "name": "Hall"}],
+            "locations": locations or [{"id": "hall", "name": "Hall"}],
             "party": party,
         }
         built = Scenario.from_dict(scene).build_campaign(
@@ -330,3 +330,652 @@ class Wave2SeatedRoute(unittest.TestCase):
         self.assertTrue(kept["result"]["success"])
         # The historical seated check still leaves the spend to the table host.
         self.assertEqual(historical._resolve("ada").data["fate_points"], 1)
+
+    @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+    def test_unpinned_opposed_keeps_the_recorded_family_and_refuses_self_by_name(self):
+        fate = self._open("fate-opposed-legacy", "fate", _party_fate(), runtime={"kind": "legacy"})
+        before = fate.campaign.state_signature()
+        with self.assertRaises(EngineError) as refused:
+            execute_action(
+                {"type": "opposed", "actor": "ada", "ability": "Fight", "target": "bo"},
+                fate,
+            )
+        self.assertIn("opposed", str(refused.exception).lower())
+        self.assertEqual(fate.campaign.state_signature(), before)
+
+        ember = self._open(
+            "ember-opposed-legacy", "ember-lite", _party_ember(), runtime={"kind": "legacy"},
+        )
+        before = ember.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            execute_action(
+                {"type": "opposed", "actor": "ada", "ability": "WIS", "target": "bo"},
+                ember,
+            )
+        self.assertEqual(ember.campaign.state_signature(), before)
+
+        engine = self._open("coc-self-name", "coc7", _party_coc(ada=65, bo=55))
+        before = engine.campaign.state_signature()
+        with core_bridge.python_gameplay_disabled():
+            with self.assertRaises(EngineError) as named:
+                execute_action(
+                    {"type": "opposed", "actor": "Ada", "ability": "Spot Hidden",
+                     "target": "ada", "command_id": "opposed-name"},
+                    engine,
+                )
+            self.assertIn("another actor", str(named.exception).lower())
+            with self.assertRaises(EngineError) as cased:
+                execute_action(
+                    {"type": "opposed", "actor": "ada", "ability": "Spot Hidden",
+                     "target": "ADA", "command_id": "opposed-case"},
+                    engine,
+                )
+            self.assertIn("another actor", str(cased.exception).lower())
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine.roller.history, [])
+
+    @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+    def test_ember_attack_hits_misses_and_leaves_a_refusal_unchanged(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "ac": 12, "to_hit": 2, "damage": "1d4",
+             "abilities": {"STR": 4, "WIS": 3}},
+            {"id": "bo", "name": "Bo", "hp": 10, "ac": 14, "to_hit": 0, "damage": "1d4",
+             "abilities": {"STR": 1, "WIS": 0}},
+        ]
+        engine = self._open("ember-attack", "ember-lite", party)
+        self.assertIn("attack", engine.campaign.runtime["spec"]["actions"])
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller([12, 3])
+            hit = execute_action(
+                {"type": "attack", "actor": "ada", "target": "bo", "command_id": "ember-hit"},
+                engine,
+            )
+            self.assertTrue(hit["result"]["hit"])
+            self.assertEqual(hit["result"]["damage"], 3)
+            self.assertEqual(engine._resolve("bo").hp, 7)
+            self.assertEqual(engine._resolve("ada").hp, 10)
+
+            engine.roller = FakeRoller([1])
+            missed = execute_action(
+                {"type": "attack", "actor": "ada", "target": "bo", "command_id": "ember-miss"},
+                engine,
+            )
+            self.assertFalse(missed["result"]["hit"])
+            self.assertEqual(engine._resolve("bo").hp, 7)
+
+            before = engine.campaign.state_signature()
+            with self.assertRaises(EngineError):
+                execute_action(
+                    {"type": "attack", "actor": "ada", "target": "missing",
+                     "command_id": "ember-absent"},
+                    engine,
+                )
+            self.assertEqual(engine.campaign.state_signature(), before)
+
+            retry = execute_action(
+                {"type": "attack", "actor": "ada", "target": "bo", "command_id": "ember-hit"},
+                engine,
+            )
+            self.assertTrue(retry["duplicate"])
+            self.assertEqual(engine._resolve("bo").hp, 7)
+
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+        restored = self._reload(engine)
+        self.assertEqual(restored._resolve("bo").hp, 7)
+        self.assertEqual(restored._resolve("ada").hp, 10)
+
+        historical = self._open(
+            "ember-attack-legacy", "ember-lite", party, runtime={"kind": "legacy"},
+        )
+        historical.roller = FakeRoller([12, 3])
+        old = execute_action(
+            {"type": "attack", "actor": "ada", "target": "bo"},
+            historical,
+        )
+        self.assertTrue(old["result"]["hit"])
+        self.assertEqual(historical._resolve("bo").hp, 7)
+
+    @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+    def test_brp_defence_bonus_insanity_ticks_and_chase(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "mov": 2, "sanity": 60,
+             "skills": {"Fighting": 65, "Spot Hidden": 40},
+             "characteristics": {"STR": 60, "SIZ": 70}},
+            {"id": "bo", "name": "Bo", "hp": 10, "mov": 1, "sanity": 50,
+             "skills": {"Fighting": 40, "Spot Hidden": 55},
+             "characteristics": {"STR": 40, "SIZ": 50}},
+        ]
+        locations = [
+            {"id": "hall", "name": "Hall", "exits": ["yard"]},
+            {"id": "yard", "name": "Yard", "exits": ["hall", "gate"]},
+            {"id": "gate", "name": "Gate", "exits": ["yard"]},
+        ]
+        engine = self._open("coc-combat", "coc7", party, locations=locations)
+        with core_bridge.python_gameplay_disabled():
+            engine.roller = FakeRoller([2, 0, 4, 0])
+            dodged = execute_action(
+                {"type": "defence", "actor": "ada", "target": "bo", "ability": "Fighting",
+                 "mode": "dodge", "command_id": "coc-dodge"},
+                engine,
+            )
+            self.assertEqual(dodged["result"]["defence"], "attacker")
+            self.assertEqual(engine._resolve("bo").data["skills"]["Fighting"], 40)
+
+            before = engine.campaign.state_signature()
+            with self.assertRaises(EngineError):
+                execute_action(
+                    {"type": "defence", "actor": "ada", "target": "bo", "ability": "Fighting",
+                     "mode": "shrug", "command_id": "coc-bad-mode"},
+                    engine,
+                )
+            self.assertEqual(engine.campaign.state_signature(), before)
+
+            bonus = execute_action(
+                {"type": "damage_bonus", "actor": "ada", "command_id": "coc-db"},
+                engine,
+            )
+            self.assertEqual(bonus["result"]["formula"], "1d4")
+            self.assertEqual(engine._resolve("ada").data["damage_bonus"], "1d4")
+            self.assertEqual(engine._resolve("bo").data.get("damage_bonus"), None)
+
+            steady = execute_action(
+                {"type": "insanity", "actor": "ada", "loss": 4, "command_id": "coc-steady"},
+                engine,
+            )
+            self.assertFalse(steady["result"]["temporary"])
+            bout = execute_action(
+                {"type": "insanity", "actor": "ada", "loss": 5, "day_loss": 12,
+                 "command_id": "coc-bout"},
+                engine,
+            )
+            self.assertTrue(bout["result"]["temporary"])
+            self.assertTrue(bout["result"]["indefinite"])
+            self.assertIn("temporary_insanity", engine._resolve("ada").data["conditions"])
+            self.assertNotIn("temporary_insanity", engine._resolve("bo").data.get("conditions") or [])
+
+            engine.roller = FakeRoller([40, 7])
+            held = execute_action(
+                {"type": "skill_tick", "actor": "ada", "ability": "Spot Hidden",
+                 "command_id": "coc-hold"},
+                engine,
+            )
+            self.assertFalse(held["result"]["success"])
+            self.assertEqual(engine._resolve("ada").data["skills"]["Spot Hidden"], 40)
+
+            engine.roller = FakeRoller([46, 7])
+            grown = execute_action(
+                {"type": "skill_tick", "actor": "ada", "ability": "Spot Hidden",
+                 "command_id": "coc-tick"},
+                engine,
+            )
+            self.assertTrue(grown["result"]["success"])
+            self.assertEqual(grown["result"]["gain"], 7)
+            self.assertEqual(engine._resolve("ada").data["skills"]["Spot Hidden"], 47)
+            self.assertEqual(engine._resolve("bo").data["skills"]["Spot Hidden"], 55)
+
+            moved = execute_action(
+                {"type": "chase", "actor": "ada", "target": "yard", "command_id": "coc-chase"},
+                engine,
+            )
+            self.assertEqual(moved["result"]["target"], "yard")
+            self.assertEqual(engine._resolve("ada").data["location"], "yard")
+            self.assertNotEqual(engine._resolve("bo").data.get("location"), "yard")
+
+            before = engine.campaign.state_signature()
+            with self.assertRaises(EngineError):
+                execute_action(
+                    {"type": "chase", "actor": "bo", "target": "gate",
+                     "command_id": "coc-chase-skip"},
+                    engine,
+                )
+            self.assertEqual(engine.campaign.state_signature(), before)
+            self.assertEqual(engine._resolve("ada").data["location"], "yard")
+            self.assertNotEqual(engine._resolve("bo").data.get("location"), "gate")
+
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+        restored = self._reload(engine)
+        self.assertEqual(restored._resolve("ada").data["skills"]["Spot Hidden"], 47)
+        self.assertEqual(restored._resolve("ada").data["damage_bonus"], "1d4")
+        self.assertEqual(restored._resolve("ada").data["location"], "yard")
+
+        renamed = self._open(
+            "coc-renamed-tick", "coc7",
+            [{"id": "ada", "name": "Ada", "hp": 10, "skills": {"Notice": 40}},
+             {"id": "bo", "name": "Bo", "hp": 10, "skills": {"Notice": 55}}],
+        )
+        renamed.roller = FakeRoller([46, 3])
+        ticked = execute_action(
+            {"type": "skill_tick", "actor": "ada", "ability": "Notice",
+             "command_id": "coc-renamed"},
+            renamed,
+        )
+        self.assertEqual(ticked["result"]["gain"], 3)
+        self.assertEqual(renamed._resolve("ada").data["skills"]["Notice"], 43)
+
+        historical = self._open(
+            "coc-combat-legacy", "coc7", party, runtime={"kind": "legacy"},
+        )
+        historical.roller = FakeRoller([2, 0, 4, 0])
+        old = execute_action(
+            {"type": "defence", "actor": "ada", "target": "bo", "ability": "Fighting",
+             "mode": "fight_back"},
+            historical,
+        )
+        self.assertEqual(old["result"]["defence"], "attacker")
+
+    @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+    def test_fate_stress_absorb_consequence_concede_taken_out_and_aspects(self):
+        for ruleset in ("fate", "contextbound"):
+            engine = self._open(f"{ruleset}-stress", ruleset, _party_fate())
+            with core_bridge.python_gameplay_disabled():
+                absorbed = execute_action(
+                    {"type": "stress", "actor": "ada", "amount": 2,
+                     "command_id": f"{ruleset}-stress"},
+                    engine,
+                )
+                self.assertEqual(absorbed["result"]["box"], 2)
+                self.assertEqual(engine._resolve("ada").data["physical_stress"], [1])
+                self.assertEqual(engine._resolve("bo").data["physical_stress"], [1, 2])
+
+                before = engine.campaign.state_signature()
+                with self.assertRaises(EngineError):
+                    execute_action(
+                        {"type": "stress", "actor": "ada", "amount": 2,
+                         "command_id": f"{ruleset}-stress-miss"},
+                        engine,
+                    )
+                self.assertEqual(engine.campaign.state_signature(), before)
+
+                written = execute_action(
+                    {"type": "consequence", "actor": "ada", "severity": "mild",
+                     "aspect": "Bruised Ribs", "command_id": f"{ruleset}-mild"},
+                    engine,
+                )
+                self.assertEqual(written["result"]["aspect"], "Bruised Ribs")
+                self.assertEqual(engine._resolve("ada").data["consequences"]["mild"], "Bruised Ribs")
+                self.assertEqual(engine._resolve("ada").data["aspects"], ["Quick"])
+
+                before = engine.campaign.state_signature()
+                with self.assertRaises(EngineError):
+                    execute_action(
+                        {"type": "consequence", "actor": "ada", "severity": "mild",
+                         "aspect": "Again", "command_id": f"{ruleset}-mild-again"},
+                        engine,
+                    )
+                self.assertEqual(engine.campaign.state_signature(), before)
+
+                hit = execute_action(
+                    {"type": "absorb", "actor": "bo", "shifts": 2,
+                     "command_id": f"{ruleset}-absorb"},
+                    engine,
+                )
+                self.assertFalse(hit["result"]["taken_out"])
+                self.assertEqual(engine._resolve("bo").data["physical_stress"], [1])
+
+                conceded = execute_action(
+                    {"type": "concede", "actor": "ada", "command_id": f"{ruleset}-concede"},
+                    engine,
+                )
+                self.assertTrue(conceded["result"]["conceded"])
+                self.assertTrue(engine._resolve("ada").data["conceded"])
+
+                out = execute_action(
+                    {"type": "taken_out", "actor": "bo", "shifts": 3,
+                     "command_id": f"{ruleset}-out"},
+                    engine,
+                )
+                self.assertTrue(out["result"]["taken_out"])
+                before = engine.campaign.state_signature()
+                with self.assertRaises(EngineError):
+                    execute_action(
+                        {"type": "concede", "actor": "bo",
+                         "command_id": f"{ruleset}-concede-late"},
+                        engine,
+                    )
+                self.assertEqual(engine.campaign.state_signature(), before)
+
+                text = execute_action(
+                    {"type": "aspects", "actor": "ada", "aspect": "Quick",
+                     "command_id": f"{ruleset}-aspect"},
+                    engine,
+                )
+                self.assertEqual(text["result"]["aspects"], ["Quick"])
+                before = engine.campaign.state_signature()
+                with self.assertRaises(EngineError):
+                    execute_action(
+                        {"type": "aspects", "actor": "ada", "aspect": "Steady",
+                         "command_id": f"{ruleset}-wrong-aspect"},
+                        engine,
+                    )
+                self.assertEqual(engine.campaign.state_signature(), before)
+
+                engine.roller = FakeRoller([2, 2, 2, 2])
+                invoked = execute_action(
+                    {"type": "check", "actor": "ada", "ability": "Fight",
+                     "purpose": "invoke", "dc": 4, "invokes": 1, "aspect": "Quick",
+                     "command_id": f"{ruleset}-invoke-aspect"},
+                    engine,
+                )
+                self.assertTrue(invoked["result"]["success"])
+                self.assertEqual(engine._resolve("ada").data["aspects"], ["Quick"])
+
+                replayed = replay_playthrough(self.store, engine.campaign.id)
+                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+            restored = self._reload(engine)
+            self.assertEqual(restored._resolve("ada").data["physical_stress"], [1])
+            self.assertEqual(restored._resolve("ada").data["consequences"]["mild"], "Bruised Ribs")
+            self.assertEqual(restored._resolve("bo").data["taken_out"], True)
+
+        historical = self._open(
+            "fate-stress-legacy", "fate", _party_fate(), runtime={"kind": "legacy"},
+        )
+        kept = execute_action(
+            {"type": "stress", "actor": "ada", "amount": 2},
+            historical,
+        )
+        self.assertEqual(kept["result"]["box"], 2)
+        self.assertEqual(historical._resolve("ada").data["physical_stress"], [1])
+
+    def _old_check_pin(self, ruleset):
+        pin = copy.deepcopy(systems.check_snapshot(ruleset))
+        pin["spec"].pop("actions", None)
+        pin["digest"] = _spec_digest(pin["spec"])
+        return pin
+
+    @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+    def test_absorb_marks_a_used_consequence_and_refuses_a_second_use(self):
+        engine = self._open("fate-absorb-slot", "fate", _party_fate())
+        with core_bridge.python_gameplay_disabled():
+            first = execute_action(
+                {"type": "absorb", "actor": "ada", "shifts": 4, "use_stress": False,
+                 "command_id": "absorb-first"},
+                engine,
+            )
+            self.assertTrue(first["result"]["mild"])
+            self.assertTrue(first["result"]["moderate"])
+            held = engine._resolve("ada").data["consequences"]
+            self.assertIs(held["mild"], True)
+            self.assertIs(held["moderate"], True)
+            written = execute_action(
+                {"type": "consequence", "actor": "ada", "severity": "mild",
+                 "aspect": "Bruised Ribs", "command_id": "absorb-name"},
+                engine,
+            )
+            self.assertEqual(written["result"]["aspect"], "Bruised Ribs")
+            before = engine.campaign.state_signature()
+            second = execute_action(
+                {"type": "absorb", "actor": "ada", "shifts": 2, "use_stress": False,
+                 "command_id": "absorb-second"},
+                engine,
+            )
+            self.assertFalse(second["result"]["mild"])
+            self.assertFalse(second["result"]["moderate"])
+            self.assertTrue(second["result"]["severe"])
+            self.assertEqual(engine._resolve("ada").data["consequences"]["mild"], "Bruised Ribs")
+            self.assertIs(engine._resolve("ada").data["consequences"]["severe"], True)
+            self.assertNotEqual(engine.campaign.state_signature(), before)
+            replayed = replay_playthrough(self.store, engine.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        restored = self._reload(engine)
+        self.assertEqual(restored._resolve("ada").data["consequences"]["mild"], "Bruised Ribs")
+        self.assertIs(restored._resolve("ada").data["consequences"]["severe"], True)
+
+    @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+    def test_an_old_check_pin_without_actions_keeps_the_catalog_leftovers(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "mov": 2, "sanity": 60,
+             "skills": {"Fighting": 65, "Spot Hidden": 40},
+             "characteristics": {"STR": 60, "SIZ": 70}},
+            {"id": "bo", "name": "Bo", "hp": 10, "mov": 1, "sanity": 50,
+             "skills": {"Fighting": 40, "Spot Hidden": 55},
+             "characteristics": {"STR": 40, "SIZ": 50}},
+        ]
+        pin = self._old_check_pin("coc7")
+        engine = self._open("coc-old-pin", "coc7", party, runtime=pin)
+        self.assertIsNone((engine._check_spec or {}).get("actions"))
+        engine.roller = FakeRoller([2, 0, 4, 0])
+        dodged = execute_action(
+            {"type": "defence", "actor": "ada", "target": "bo", "ability": "Fighting",
+             "mode": "dodge", "command_id": "old-dodge"},
+            engine,
+        )
+        self.assertEqual(dodged["result"]["defence"], "attacker")
+        bonus = execute_action(
+            {"type": "damage_bonus", "actor": "ada", "command_id": "old-db"},
+            engine,
+        )
+        self.assertEqual(bonus["result"]["formula"], "1d4")
+        self.assertEqual(engine.campaign.runtime["digest"], pin["digest"])
+        self.assertNotIn("actions", engine.campaign.runtime["spec"])
+        ember_pin = self._old_check_pin("ember-lite")
+        ember = self._open(
+            "ember-old-pin", "ember-lite",
+            [{"id": "ada", "name": "Ada", "hp": 10, "ac": 12, "to_hit": 2, "damage": "1d4",
+              "abilities": {"STR": 4}},
+             {"id": "bo", "name": "Bo", "hp": 10, "ac": 14, "to_hit": 0, "damage": "1d4",
+              "abilities": {"STR": 1}}],
+            runtime=ember_pin,
+        )
+        ember.roller = FakeRoller([12, 3])
+        hit = execute_action(
+            {"type": "attack", "actor": "ada", "target": "bo", "command_id": "old-atk"},
+            ember,
+        )
+        self.assertTrue(hit["result"]["hit"])
+        self.assertEqual(ember.campaign.runtime["digest"], ember_pin["digest"])
+
+    @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+    def test_stress_and_absorb_refuse_a_track_that_is_not_stress(self):
+        engine = self._open("fate-track", "fate", _party_fate())
+        engine._resolve("ada").data["loot"] = [1, 2]
+        before = engine.campaign.state_signature()
+        with core_bridge.python_gameplay_disabled():
+            with self.assertRaises(EngineError) as refused:
+                execute_action(
+                    {"type": "stress", "actor": "ada", "amount": 1, "track": "loot",
+                     "command_id": "bad-stress-track"},
+                    engine,
+                )
+            self.assertIn("stress track", str(refused.exception))
+            with self.assertRaises(EngineError):
+                execute_action(
+                    {"type": "absorb", "actor": "ada", "shifts": 1, "track": "fate_points",
+                     "command_id": "bad-absorb-track"},
+                    engine,
+                )
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine._resolve("ada").data["loot"], [1, 2])
+        self.assertEqual(engine._resolve("ada").data["fate_points"], 1)
+        self.assertEqual(engine._resolve("ada").data["physical_stress"], [1, 2])
+        self.assertEqual(engine._resolve("bo").data["physical_stress"], [1, 2])
+
+    @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+    def test_a_missing_ac_matches_the_catalog_attack(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "to_hit": 0, "damage": "1d4",
+             "abilities": {"STR": 4}},
+            {"id": "bo", "name": "Bo", "hp": 10, "abilities": {"STR": 1}},
+        ]
+        pinned = self._open("ember-missing-ac", "ember-lite", party)
+        pinned._resolve("bo").data.pop("ac", None)
+        pinned.roller = FakeRoller([5, 2])
+        with core_bridge.python_gameplay_disabled():
+            hit = execute_action(
+                {"type": "attack", "actor": "ada", "target": "bo",
+                 "command_id": "missing-ac"},
+                pinned,
+            )
+        self.assertEqual(hit["result"]["ac"], 0)
+        self.assertTrue(hit["result"]["hit"])
+        self.assertEqual(pinned._resolve("bo").hp, 8)
+        catalog = self._open(
+            "ember-missing-ac-legacy", "ember-lite", party, runtime={"kind": "legacy"},
+        )
+        catalog._resolve("bo").data.pop("ac", None)
+        catalog.roller = FakeRoller([5, 2])
+        old = execute_action(
+            {"type": "attack", "actor": "ada", "target": "bo"},
+            catalog,
+        )
+        self.assertEqual(old["result"]["ac"], 0)
+        self.assertTrue(old["result"]["hit"])
+        self.assertEqual(catalog._resolve("bo").hp, 8)
+
+    @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+    def test_a_refused_invoke_leaves_fate_points_unspent(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "fate_points": 3,
+             "skills": {"Fight": 2}, "aspects": ["Quick"], "physical_stress": [1, 2]},
+        ]
+        engine = self._open("fate-refuse-spend", "fate", party)
+        engine.roller = FakeRoller([2, 2, 2, 2])
+        with core_bridge.python_gameplay_disabled():
+            spent = execute_action(
+                {"type": "check", "actor": "ada", "ability": "Fight",
+                 "purpose": "invoke", "dc": 0, "invokes": 1, "aspect": "Quick",
+                 "command_id": "spend-two"},
+                engine,
+            )
+            self.assertTrue(spent["result"]["success"])
+            self.assertEqual(engine._resolve("ada").data.get("fate_points"), 2)
+            before = engine.campaign.state_signature()
+            rolled = list(engine.roller.history)
+            with self.assertRaises(EngineError):
+                execute_action(
+                    {"type": "check", "actor": "ada", "ability": "Fight",
+                     "purpose": "invoke", "dc": 0, "invokes": 1, "aspect": "Missing",
+                     "command_id": "bad-aspect"},
+                    engine,
+                )
+            with self.assertRaises(EngineError):
+                execute_action(
+                    {"type": "check", "actor": "ada", "ability": "NoSuch",
+                     "purpose": "invoke", "dc": 0, "invokes": 1,
+                     "command_id": "bad-ability"},
+                    engine,
+                )
+            self.assertEqual(engine.campaign.state_signature(), before)
+            self.assertEqual(engine.roller.history, rolled)
+            self.assertEqual(engine._resolve("ada").data.get("fate_points"), 2)
+        bare = Scenario.from_dict({
+            "id": "fate-refuse-nostore", "title": "Hall", "ruleset": "fate",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": party,
+        }).build_campaign("fate-refuse-nostore", seed=7)
+        lone = Engine(bare, roller=FakeRoller([2, 2, 2, 2]))
+        with self.assertRaises(EngineError):
+            execute_action(
+                {"type": "check", "actor": "ada", "ability": "Fight",
+                 "purpose": "invoke", "dc": 0, "invokes": 1, "aspect": "Missing"},
+                lone,
+            )
+        self.assertEqual(lone._resolve("ada").data.get("fate_points"), 3)
+        fixture = Engine(
+            Scenario.from_dict({
+                "id": "fate-fixture-points", "title": "Hall", "ruleset": "fate",
+                "starting_location": "hall",
+                "locations": [{"id": "hall", "name": "Hall"}],
+                "party": party,
+            }).build_campaign("fate-fixture-points", seed=7),
+            roller=FakeRoller([3, 2, 2, 1]),
+        )
+        fixture.system_check("ada", "Fight", dc=1, invokes=1)
+        self.assertEqual(fixture._resolve("ada").data.get("fate_points"), 3)
+
+    @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+    def test_a_cased_skill_tick_writes_the_existing_skill(self):
+        engine = self._open(
+            "coc-cased-tick", "coc7",
+            [{"id": "ada", "name": "Ada", "hp": 10, "skills": {"Spot Hidden": 40}},
+             {"id": "bo", "name": "Bo", "hp": 10, "skills": {"Spot Hidden": 55}}],
+        )
+        engine.roller = FakeRoller([46, 7])
+        with core_bridge.python_gameplay_disabled():
+            grown = execute_action(
+                {"type": "skill_tick", "actor": "ada", "ability": "spot hidden",
+                 "command_id": "cased-tick"},
+                engine,
+            )
+        self.assertTrue(grown["result"]["success"])
+        self.assertEqual(grown["result"]["gain"], 7)
+        skills = engine._resolve("ada").data["skills"]
+        self.assertEqual(skills["Spot Hidden"], 47)
+        self.assertNotIn("spot hidden", skills)
+        self.assertEqual(engine._resolve("bo").data["skills"]["Spot Hidden"], 55)
+
+    @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+    def test_chase_movement_resets_when_the_round_ends(self):
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "mov": 1, "ac": 12, "to_hit": 0,
+             "damage": "1d4", "skills": {"Fighting": 40},
+             "characteristics": {"STR": 40, "SIZ": 50}},
+            {"id": "bo", "name": "Bo", "hp": 10, "mov": 1, "ac": 12,
+             "skills": {"Fighting": 40},
+             "characteristics": {"STR": 40, "SIZ": 50}},
+        ]
+        locations = [
+            {"id": "hall", "name": "Hall", "exits": ["yard"]},
+            {"id": "yard", "name": "Yard", "exits": ["hall"]},
+        ]
+        engine = self._open("coc-chase-reset", "coc7", party, locations=locations)
+        with core_bridge.python_gameplay_disabled():
+            moved = execute_action(
+                {"type": "chase", "actor": "ada", "target": "yard",
+                 "command_id": "chase-out"},
+                engine,
+            )
+            self.assertEqual(moved["result"]["chase_left"], 0)
+            before = engine.campaign.state_signature()
+            with self.assertRaises(EngineError) as refused:
+                execute_action(
+                    {"type": "chase", "actor": "ada", "target": "hall",
+                     "command_id": "chase-spent"},
+                    engine,
+                )
+            self.assertIn("no movement left", str(refused.exception))
+            self.assertEqual(engine.campaign.state_signature(), before)
+            engine._advance_round(engine._resolve("ada"))
+            back = execute_action(
+                {"type": "chase", "actor": "ada", "target": "hall",
+                 "command_id": "chase-back"},
+                engine,
+            )
+            self.assertEqual(back["result"]["target"], "hall")
+            self.assertEqual(engine._resolve("ada").data["location"], "hall")
+            self.assertNotEqual(engine._resolve("bo").data.get("location"), "hall")
+
+    def test_unpinned_leftover_input_refuses_as_an_engine_error(self):
+        fate = self._open(
+            "fate-legacy-bad", "fate", _party_fate(), runtime={"kind": "legacy"},
+        )
+        before = fate.campaign.state_signature()
+        for spec in (
+            {"type": "consequence", "actor": "ada", "severity": "extreme",
+             "aspect": "Nope"},
+            {"type": "stress", "actor": "ada", "amount": "nope"},
+            {"type": "absorb", "actor": "ada", "shifts": "nope"},
+            {"type": "taken_out", "actor": "ada", "shifts": "nope"},
+        ):
+            with self.assertRaises(EngineError):
+                execute_action(spec, fate)
+        self.assertEqual(fate.campaign.state_signature(), before)
+        coc = self._open(
+            "coc-legacy-bad", "coc7",
+            [{"id": "ada", "name": "Ada", "hp": 10, "sanity": 50,
+              "skills": {"Fighting": 40},
+              "characteristics": {"STR": 40, "SIZ": 50}}],
+            runtime={"kind": "legacy"},
+        )
+        before = coc.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            execute_action(
+                {"type": "insanity", "actor": "ada", "loss": "nope"},
+                coc,
+            )
+        self.assertEqual(coc.campaign.state_signature(), before)

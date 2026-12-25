@@ -271,6 +271,31 @@ impl Frame<'_> {
                     name.as_str().ok_or("Expected a field name")?
                 )))
             }
+            ("other_field", [source]) => {
+                let sheet = self
+                    .data
+                    .get("opposition")
+                    .filter(|value| value.is_object())
+                    .ok_or("This action needs the other sheet")?;
+                Ok(sheet[source.as_str().ok_or("Expected a sheet key")?].clone())
+            }
+            ("index_of", [values, key]) => Ok(json!(list(values)?
+                .iter()
+                .position(|value| value == key)
+                .map(|index| index as i64)
+                .unwrap_or(-1))),
+            ("without_first", [values, key]) => {
+                let mut kept = Vec::new();
+                let mut removed = false;
+                for value in list(values)? {
+                    if !removed && value == key {
+                        removed = true;
+                        continue;
+                    }
+                    kept.push(value.clone());
+                }
+                Ok(Value::Array(kept))
+            }
             ("require", [val]) if val.is_null() => Err(format!(
                 "{} has no rating for {}",
                 self.data["name"].as_str().unwrap_or("Actor"),
@@ -489,5 +514,36 @@ mod tests {
         request["opposition"] = json!({"skills": {"Notice": 40}});
         request["inputs"]["ability"] = json!("Missing");
         assert!(evaluate(&request.to_string()).is_err());
+    }
+
+    #[test]
+    fn other_field_and_list_ops_read_authored_values() {
+        let program = json!({
+            "version": 1,
+            "setup": [
+                ["ac", ["other_field", "ac"]],
+                ["boxes", ["without_first", ["list", 1, 2, 2], 2]],
+                ["at", ["index_of", ["list", "hall", "yard"], "yard"]]
+            ],
+            "draws": [],
+            "resolve": [],
+            "report": {
+                "success": true, "natural": 1, "total": "$ac", "modifier": 0, "margin": "$at",
+                "level": "ok", "detail": {"boxes": "$boxes"}, "dice": "$faces"
+            }
+        });
+        let request = json!({
+            "program": program,
+            "rules": {},
+            "sheet": {},
+            "opposition": {"ac": 13},
+            "name": "Ada",
+            "inputs": {},
+            "faces": []
+        });
+        let report: Value = serde_json::from_str(&evaluate(&request.to_string()).unwrap()).unwrap();
+        assert_eq!(report["total"], 13);
+        assert_eq!(report["margin"], 1);
+        assert_eq!(report["detail"]["boxes"], json!([1, 2]));
     }
 }
