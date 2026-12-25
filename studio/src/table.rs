@@ -193,6 +193,19 @@ pub struct Launch {
     pub lan: bool,
 }
 
+/// Arguments for the native table host. Studio still starts the Python desks
+/// until those desks speak this host. The token is not an argument.
+pub fn native_host_args(database: &str, campaign_id: &str, bind: &str) -> Vec<String> {
+    vec![
+        "--db".to_string(),
+        database.to_string(),
+        "--campaign".to_string(),
+        campaign_id.to_string(),
+        "--bind".to_string(),
+        bind.to_string(),
+    ]
+}
+
 /// Arguments for `dmcore.serve`. The token travels in `DM_TABLE_TOKEN`, never on the command line.
 pub fn serve_args(file: &str, port: u16, launch: &Launch) -> Vec<String> {
     let mut args = vec![
@@ -1153,6 +1166,19 @@ mod live_tests {
             },
         );
         assert_eq!(host(&lan).as_deref(), Some("0.0.0.0"));
+        let native = native_host_args("studio.sqlite", "table", "127.0.0.1:0");
+        assert_eq!(
+            native,
+            vec![
+                "--db",
+                "studio.sqlite",
+                "--campaign",
+                "table",
+                "--bind",
+                "127.0.0.1:0",
+            ]
+        );
+        assert!(!native.iter().any(|arg| arg == "--token" || arg == "token"));
     }
 
     #[test]

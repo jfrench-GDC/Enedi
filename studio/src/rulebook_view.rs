@@ -84,13 +84,20 @@ fn connections_page(s: &Studio, k: &Kit) -> El {
         .key("book-connections")
         .child(crate::paper::label(k, "Connected procedures"));
     let rows = crate::procedure_ui::rows(s);
-    if rows.is_empty() {
+    let linked: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            let id = row.get("id").and_then(|value| value.as_str()).unwrap_or("");
+            crate::procedure_ui::author::procedure_on_chapter(s, id)
+        })
+        .collect();
+    if linked.is_empty() {
         page = page.child(shell::prose(
             k,
             "No procedures are bound to this chapter yet.",
         ));
     }
-    for row in rows.iter().take(12) {
+    for row in linked {
         let id = row
             .get("id")
             .and_then(|value| value.as_str())
@@ -109,6 +116,7 @@ fn connections_page(s: &Studio, k: &Kit) -> El {
             move |studio| studio.open_named_procedure(&open),
         ));
     }
+    page = page.child(crate::procedure_ui::author::binding_report(s, k, "book"));
     page.child(crate::paper::command(
         k,
         "Open in Engine",

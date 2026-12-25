@@ -17,7 +17,19 @@ use std::time::Duration;
 pub const KNOWN_ACTION_TYPES: &[&str] = &[
     "roll",
     "check",
+    "opposed",
     "attack",
+    "defence",
+    "damage_bonus",
+    "insanity",
+    "skill_tick",
+    "chase",
+    "stress",
+    "absorb",
+    "consequence",
+    "concede",
+    "taken_out",
+    "aspects",
     "damage",
     "heal",
     "roll_round",
@@ -1079,6 +1091,31 @@ mod tests {
         assert!(!narration.contains("does not part"));
         assert!(!narration.contains("```"));
         assert!(!narration.to_ascii_lowercase().contains("think"));
+    }
+
+    #[test]
+    fn catalog_action_types_from_main_survive_parse_and_gate() {
+        let raw = "The contest starts.\n```json\n{\"actions\": [{\"type\": \"opposed\", \"actor\": \"pc\", \"target\": \"halven\", \"ability\": \"Spot Hidden\"}, {\"type\": \"defence\", \"actor\": \"pc\", \"ability\": \"Dodge\"}, {\"type\": \"stress\", \"actor\": \"pc\"}]}\n```";
+        let (narration, actions) = parse_actions(raw);
+        assert_eq!(
+            actions
+                .iter()
+                .map(|action| action["type"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["opposed", "defence", "stress"]
+        );
+        assert!(narration.contains("contest starts"));
+        let kept = gate_actions(&actions);
+        assert_eq!(kept.len(), 3);
+        assert!(known_action("damage_bonus"));
+        assert!(known_action("insanity"));
+        assert!(known_action("skill_tick"));
+        assert!(known_action("chase"));
+        assert!(known_action("absorb"));
+        assert!(known_action("consequence"));
+        assert!(known_action("concede"));
+        assert!(known_action("taken_out"));
+        assert!(known_action("aspects"));
     }
 
     #[test]

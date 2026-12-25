@@ -1,0 +1,22 @@
+{
+  "effects": [{"apply": "taken_out"}],
+  "program": {
+    "version": 1,
+    "setup": [
+      ["remain", ["max", 0, ["int", ["or_else", "$input.shifts", 0]]]]
+    ],
+    "draws": [],
+    "resolve": [],
+    "report": {
+      "success": false,
+      "natural": 0,
+      "total": "$remain",
+      "modifier": 0,
+      "difficulty": 0,
+      "margin": ["sub", 0, "$remain"],
+      "dice": "$faces",
+      "level": "taken-out",
+      "detail": {"taken_out": true, "remaining": "$remain", "narrate": "attacker"}
+    }
+  }
+}

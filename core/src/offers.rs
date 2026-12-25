@@ -70,10 +70,14 @@ fn layout_hides_actions(view: &Value) -> bool {
 
 fn resource_rows(view: &Value) -> Vec<Value> {
     let actor = text(view.get("actor"));
+    let gm = view.get("kind").and_then(Value::as_str) == Some("gm");
     view.get("resources")
         .and_then(Value::as_object)
         .map(|rows| {
             rows.iter()
+                .filter(|(_, meta)| {
+                    gm || meta.get("visibility").and_then(Value::as_str) != Some("gm")
+                })
                 .map(|(rid, meta)| {
                     json!({
                         "id": rid,
@@ -91,7 +95,9 @@ fn track_rows(view: &Value) -> Vec<Value> {
     let Some(rows) = view.get("tracks").and_then(Value::as_object) else {
         return Vec::new();
     };
+    let gm = view.get("kind").and_then(Value::as_str) == Some("gm");
     rows.iter()
+        .filter(|(_, meta)| gm || meta.get("visibility").and_then(Value::as_str) != Some("gm"))
         .map(|(tid, meta)| {
             let current = track_value(view, tid);
             let maximum = meta.get("max").and_then(i64_of).unwrap_or(0);
@@ -489,27 +495,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             return Err("Private action".into());
         }
         if op == "roll" {
-            let instrument = step.get("instrument").and_then(Value::as_str);
-            if matches!(instrument, Some("family" | "storyteller")) {
-                return Err("Unsupported roll instrument".into());
-            }
-            if let Some(id) = step.get("instrument") {
-                crate::executor::live_instrument(
-                    view,
-                    id.as_str().ok_or("Invalid roll instrument")?,
-                    step,
-                )?;
-            } else if truthy(step.get("again")) || truthy(step.get("explode")) {
-                let sides = step.get("sides").and_then(Value::as_i64).unwrap_or(10);
-                let threshold = if truthy(step.get("again")) {
-                    step.get("again").and_then(Value::as_i64).unwrap_or(0)
-                } else {
-                    sides
-                };
-                if !(2..=sides).contains(&threshold) {
-                    return Err("Check the explosion threshold".into());
-                }
-            }
+            check_roll(view, step)?;
         }
         if op == "branch" {
             check_nested(view, row, path, bindings, step.get("then"))?;
@@ -726,6 +712,11 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 .ok_or_else(|| "Call needs safe input bindings".to_string())?;
             check_path(view, &called, &next, &json!({}))?;
         } else if op == "condition" {
+            match step.get("target") {
+                None | Some(Value::Null) => {}
+                Some(target) if target == "self" => {}
+                _ => return Err("Choose a self action".into()),
+            }
         } else if op == "emit" {
             let fact = step
                 .get("payload")
@@ -747,6 +738,98 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             }
         } else if !matches!(op, "roll" | "read" | "compare" | "set" | "commit") {
             return Err("This step needs another table adapter".into());
+        }
+    }
+    Ok(())
+}
+
+fn check_roll(view: &Value, step: &Value) -> Result<(), String> {
+    match step.get("instrument") {
+        Some(Value::String(name)) if name == "family" => check_family_roll(step),
+        Some(Value::String(name)) if name == "storyteller" => check_storyteller_roll(step),
+        Some(value) => crate::executor::live_instrument(
+            view,
+            value.as_str().ok_or("Invalid roll instrument")?,
+            step,
+        )
+        .map(|_| ()),
+        None if truthy(step.get("again")) || truthy(step.get("explode")) => {
+            let sides = step.get("sides").and_then(Value::as_i64).unwrap_or(10);
+            let threshold = if truthy(step.get("again")) {
+                step.get("again").and_then(Value::as_i64).unwrap_or(0)
+            } else {
+                sides
+            };
+            if !(2..=sides).contains(&threshold) {
+                return Err("Check the explosion threshold".into());
+            }
+            Ok(())
+        }
+        None => Ok(()),
+    }
+}
+
+fn check_family_roll(step: &Value) -> Result<(), String> {
+    let family = step
+        .get("family")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .ok_or("Unsupported roll instrument")?;
+    let call = step
+        .get("call")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .ok_or("Unsupported roll instrument")?;
+    if !crate::catalogues::known(family, call) {
+        return Err(format!("missing reference {family}.{call}"));
+    }
+    if step.get("with").is_some_and(|value| !value.is_object()) {
+        return Err("Unsupported roll instrument".into());
+    }
+    // Family calls ignore these keys. Offering them would draw and then grade
+    // a different rule from the one the author wrote.
+    const IGNORED: &[&str] = &[
+        "difficulty",
+        "again",
+        "cancel_ones",
+        "botch",
+        "marginal_at",
+        "complete_at",
+        "exceptional_at",
+        "success_at",
+        "modifiers",
+        "extra",
+        "keep",
+        "keep_n",
+        "explode",
+    ];
+    if IGNORED.iter().any(|key| step.get(*key).is_some()) {
+        return Err("Unsupported roll instrument".into());
+    }
+    if step.get("against").is_some() {
+        let named = step.get("with").and_then(Value::as_object);
+        let bound = named.is_some_and(|params| {
+            ["dc", "difficulty", "ac", "target"]
+                .iter()
+                .any(|key| params.contains_key(*key))
+        });
+        if !bound {
+            return Err("ignored argument against".into());
+        }
+    }
+    Ok(())
+}
+
+fn check_storyteller_roll(step: &Value) -> Result<(), String> {
+    if truthy(step.get("explode")) {
+        return Err("Unsupported roll instrument".into());
+    }
+    if let Some(again) = step.get("again") {
+        if !matches!(again, Value::Null | Value::Bool(false)) && again != &json!(0) {
+            let threshold = again.as_i64().ok_or("Check the explosion threshold")?;
+            if !(2..=10).contains(&threshold) {
+                return Err("Check the explosion threshold".into());
+            }
         }
     }
     Ok(())
@@ -1195,5 +1278,107 @@ mod tests {
             });
             assert_eq!(action_blocked(&view, "search").unwrap(), "");
         }
+    }
+
+    fn roll_seat(step: Value) -> Value {
+        json!({
+            "actor": "ada",
+            "kind": "pc",
+            "present": true,
+            "alive": true,
+            "ended": false,
+            "procedures": [{
+                "id": "cast",
+                "label": "Cast",
+                "player_action": true,
+                "steps": [step]
+            }]
+        })
+    }
+
+    #[test]
+    fn a_known_family_or_storyteller_roll_is_offered() {
+        let family = roll_seat(json!({
+            "op": "roll", "as": "die", "count": {"lit": 1}, "sides": 20,
+            "instrument": "family", "family": "ember", "call": "check",
+            "with": {"modifier": {"lit": 1}, "dc": {"lit": 12}}
+        }));
+        assert_eq!(action_blocked(&family, "cast").unwrap(), "");
+
+        let story = roll_seat(json!({
+            "op": "roll", "as": "check", "count": {"lit": 3}, "sides": 10,
+            "instrument": "storyteller", "difficulty": {"lit": 6}, "again": 10
+        }));
+        assert_eq!(action_blocked(&story, "cast").unwrap(), "");
+    }
+
+    #[test]
+    fn a_repeat_or_exploding_numeric_roll_is_still_offered() {
+        let again = roll_seat(json!({
+            "op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "again": 5
+        }));
+        assert_eq!(action_blocked(&again, "cast").unwrap(), "");
+
+        let explode = roll_seat(json!({
+            "op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "explode": true
+        }));
+        assert_eq!(action_blocked(&explode, "cast").unwrap(), "");
+    }
+
+    #[test]
+    fn an_unknown_family_call_or_a_private_family_roll_stays_blocked() {
+        let unknown = roll_seat(json!({
+            "op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6,
+            "instrument": "family", "family": "ember", "call": "not-a-call"
+        }));
+        assert_ne!(action_blocked(&unknown, "cast").unwrap(), "");
+
+        let ignored = roll_seat(json!({
+            "op": "roll", "as": "die", "count": {"lit": 1}, "sides": 20,
+            "instrument": "family", "family": "ember", "call": "check",
+            "explode": true,
+            "with": {"modifier": {"lit": 0}, "dc": {"lit": 10}}
+        }));
+        assert_ne!(action_blocked(&ignored, "cast").unwrap(), "");
+
+        let secret = roll_seat(json!({
+            "op": "roll", "as": "die", "count": {"lit": 1}, "sides": 20,
+            "instrument": "family", "family": "ember", "call": "check",
+            "visibility": "gm",
+            "with": {"modifier": {"lit": 0}, "dc": {"lit": 10}}
+        }));
+        assert_ne!(action_blocked(&secret, "cast").unwrap(), "");
+    }
+
+    #[test]
+    fn a_condition_aimed_at_another_seat_is_not_offered() {
+        let view = json!({
+            "actor": "ada",
+            "kind": "pc",
+            "present": true,
+            "alive": true,
+            "ended": false,
+            "location": "hall",
+            "seats": [
+                {"id": "ada", "name": "Ada", "kind": "pc", "location": "hall", "alive": true, "hidden": false},
+                {"id": "bo", "name": "Bo", "kind": "pc", "location": "hall", "alive": true, "hidden": false}
+            ],
+            "procedures": [{
+                "id": "hex",
+                "label": "Hex",
+                "player_action": true,
+                "steps": [{"op": "condition", "id": "sprain", "target": "bo"}]
+            }]
+        });
+        assert_ne!(action_blocked(&view, "hex").unwrap(), "");
+        let offered: Value = serde_json::from_str(&offers(&view.to_string()).unwrap()).unwrap();
+        let hex = offered["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "hex")
+            .unwrap();
+        assert_eq!(hex["target"], "self");
+        assert!(hex["targets"].as_array().unwrap().is_empty());
     }
 }

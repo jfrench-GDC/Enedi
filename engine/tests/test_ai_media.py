@@ -97,6 +97,25 @@ class TestProviderBoundary(unittest.TestCase):
         self.assertEqual(before, signature(eng.campaign))
         self.assertIn("already gone", narration)
 
+    def test_catalog_action_types_from_main_survive_the_provider_gate(self):
+        raw = (
+            "The contest starts.\n"
+            "```json\n"
+            '{"actions": ['
+            '{"type": "opposed", "actor": "pc", "target": "halven", "ability": "Spot Hidden"},'
+            '{"type": "defence", "actor": "pc", "ability": "Dodge"},'
+            '{"type": "stress", "actor": "pc"}'
+            "]}\n"
+            "```"
+        )
+        narration, actions = Provider.parse_actions(raw)
+        self.assertEqual([a.get("type") for a in actions], ["opposed", "defence", "stress"])
+        self.assertEqual(
+            [a.get("type") for a in gate_actions(actions)],
+            ["opposed", "defence", "stress"],
+        )
+        self.assertIn("contest starts", narration)
+
     def test_provider_failure_leaves_the_campaign_unchanged(self):
         sc, eng, _ = make_campaign()
         before = signature(eng.campaign)
