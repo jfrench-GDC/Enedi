@@ -161,6 +161,32 @@ fn a_lobby_guest_keeps_the_public_join_view_on_the_native_table() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn an_unclaimed_party_connection_id_keeps_the_public_join_view_on_the_native_table() {
+    let (dir, host) = temp_host();
+    let impostor = host
+        .client_request(json!({
+            "op": "join",
+            "connection_id": "bo",
+            "token": "guest-token"
+        }))
+        .unwrap();
+    assert_eq!(impostor["code"], "JOINED", "{impostor}");
+    assert_public_guest_view(&impostor, "unclaimed party connection");
+    let token = impostor["connection_token"].as_str().unwrap();
+    let played = host
+        .client_request(json!({
+            "op": "submit",
+            "connection_id": "bo",
+            "connection_token": token,
+            "command": {"type": "play", "schema": 1, "id": "cmd-open-bo", "procedure": "interpret", "actor": "bo", "inputs": {}}
+        }))
+        .unwrap();
+    assert_eq!(played["code"], "ACTOR_MISMATCH", "{played}");
+    assert!(!played["applied"].as_bool().unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn assert_public_live_guest_view(body: &serde_json::Value, label: &str) {
     assert!(
         body.get("view").is_some(),

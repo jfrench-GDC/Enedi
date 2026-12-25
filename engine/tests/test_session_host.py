@@ -438,6 +438,7 @@ class SessionHostTests(unittest.TestCase):
             "hp": 4,
         })
         host.attach("ada", "dock-campaign")
+        host.claim("ada", "ada", "claim-ada")
         host.mark_role("ada", "player")
         held = host.apply(
             "ada",
@@ -493,6 +494,7 @@ class SessionHostTests(unittest.TestCase):
         self.assertIsNone(deliver_prompt(host, "table", waiting, role="gm"))
         host.attach("table", "dock-campaign")
         host.attach("ada", "dock-campaign")
+        host.claim("ada", "ada", "claim-ada")
         prompt = deliver_prompt(host, "table", waiting, role="gm")
         self.assertEqual(prompt["prompt"], "Approve this action before it runs.")
         self.assertIsNone(deliver_prompt(host, "ada", waiting, seat="ada", role="player"))

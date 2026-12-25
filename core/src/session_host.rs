@@ -1670,29 +1670,14 @@ fn push_party_pc(row: &Value, fallback_id: Option<&str>, names: &mut Vec<String>
     names.push(id.to_string());
 }
 
-fn held_by_other(state: &HostState, seat: &str, connection_id: &str) -> bool {
-    state.seats.get(seat).is_some_and(|held| {
-        held.get("connection_id")
-            .and_then(Value::as_str)
-            .is_some_and(|holder| !holder.is_empty() && holder != connection_id)
-    })
-}
-
 fn bound_player_seat(state: &HostState, connection_id: &str, campaign: &Value) -> Option<String> {
     let party = party_seats(campaign);
-    if let Some(claimed) = claimed_seat(state, connection_id) {
-        if party.iter().any(|name| name == claimed) {
-            return Some(claimed.to_string());
-        }
-        return None;
+    let claimed = claimed_seat(state, connection_id)?;
+    if party.iter().any(|name| name == claimed) {
+        Some(claimed.to_string())
+    } else {
+        None
     }
-    if !party.iter().any(|name| name == connection_id) {
-        return None;
-    }
-    if held_by_other(state, connection_id, connection_id) {
-        return None;
-    }
-    Some(connection_id.to_string())
 }
 
 fn seat_for(
@@ -1889,33 +1874,16 @@ fn acting_seat<'a>(
         ));
     }
     if let Some(claimed) = claimed_seat(state, connection_id) {
-        if !party.iter().any(|name| name == claimed) {
-            return Err(refusal(
-                state,
-                "ACTOR_MISMATCH",
-                "this connection may only act as the seat it claimed".into(),
-                Some("actor"),
-            ));
+        if party.iter().any(|name| name == claimed) {
+            return Ok(claimed);
         }
-        return Ok(claimed);
     }
-    if !party.iter().any(|name| name == connection_id) {
-        return Err(refusal(
-            state,
-            "ACTOR_MISMATCH",
-            "this connection may only act as the seat it claimed".into(),
-            Some("actor"),
-        ));
-    }
-    if held_by_other(state, connection_id, connection_id) {
-        return Err(refusal(
-            state,
-            "ACTOR_MISMATCH",
-            "this connection may only act as the seat it claimed".into(),
-            Some("actor"),
-        ));
-    }
-    Ok(connection_id)
+    Err(refusal(
+        state,
+        "ACTOR_MISMATCH",
+        "this connection may only act as the seat it claimed".into(),
+        Some("actor"),
+    ))
 }
 
 fn connection_is_bound(state: &HostState, connection_id: &str) -> bool {
@@ -2851,6 +2819,16 @@ mod tests {
         body.get("state").cloned().unwrap_or(Value::Null)
     }
 
+    fn claim_attached(attached: &Value, connection_id: &str, seat: &str) -> Value {
+        call(json!({
+            "op": "claim",
+            "state": state_of(attached),
+            "connection_id": connection_id,
+            "seat": seat,
+            "claim_id": format!("claim-{seat}"),
+        }))
+    }
+
     #[test]
     fn a_second_connection_sees_the_same_saved_campaign() {
         let saved = saved();
@@ -2974,6 +2952,7 @@ mod tests {
             "connection_id": "ada",
             "campaign_id": "dock-campaign",
         }));
+        let attached = claim_attached(&attached, "ada", "ada");
         let projected = call(json!({
             "op": "project",
             "state": state_of(&attached),
@@ -3026,6 +3005,7 @@ mod tests {
             "connection_id": "ada",
             "campaign_id": "dock-campaign",
         }));
+        let attached = claim_attached(&attached, "ada", "ada");
         let armed = call(json!({
             "op": "fail_save",
             "state": state_of(&attached),
@@ -3105,6 +3085,7 @@ mod tests {
             "connection_id": "ada",
             "campaign_id": "dock-campaign",
         }));
+        let player = claim_attached(&player, "ada", "ada");
         let hidden = call(json!({
             "op": "prompt",
             "state": state_of(&player),
@@ -3396,6 +3377,7 @@ mod tests {
             "connection_id": "ada",
             "campaign_id": "dock-campaign",
         }));
+        let attached = claim_attached(&attached, "ada", "ada");
         let marked = call(json!({
             "op": "submit",
             "state": state_of(&attached),
@@ -3508,6 +3490,7 @@ mod tests {
             "connection_id": "ada",
             "campaign_id": "dock-campaign",
         }));
+        let attached = claim_attached(&attached, "ada", "ada");
         let forged = json!({
             "document": {"procedures": [{
                 "id": "rewrite",
@@ -3894,6 +3877,76 @@ mod tests {
         assert!(played["state"]["campaigns"]["dock-campaign"]
             .get("session")
             .is_none());
+    }
+
+    #[test]
+    fn an_unclaimed_connection_id_cannot_bind_an_open_party_seat() {
+        let saved = call(json!({
+            "op": "save",
+            "campaign_id": "lantern-campaign",
+            "campaign": lantern_campaign(),
+        }));
+        let impostor = call(json!({
+            "op": "join",
+            "state": state_of(&saved),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+        }));
+        assert_eq!(impostor["code"], "JOINED", "{impostor}");
+        assert!(impostor["state"]["seats"].get("bo").is_none(), "{impostor}");
+        assert_ne!(
+            impostor["view"]["session"]["zones"]["hand"],
+            json!(["lantern_notes"]),
+            "{impostor}"
+        );
+        assert!(
+            impostor["view"]["session"]["zones"]
+                .get("opposition")
+                .is_none(),
+            "{impostor}"
+        );
+        let projected = call(json!({
+            "op": "project",
+            "state": state_of(&impostor),
+            "connection_id": "bo",
+        }));
+        assert_eq!(projected["code"], "PROJECTED", "{projected}");
+        assert_ne!(
+            projected["view"]["session"]["zones"]["hand"],
+            json!(["lantern_notes"]),
+            "{projected}"
+        );
+        let before = impostor["state"]["campaigns"]["lantern-campaign"].clone();
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&impostor),
+            "connection_id": "bo",
+            "command": {"type": "play", "schema": 1, "id": "cmd-open-bo", "procedure": "interpret", "actor": "bo", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "ACTOR_MISMATCH", "{played}");
+        assert!(!played["applied"].as_bool().unwrap());
+        assert_eq!(
+            played["state"]["campaigns"]["lantern-campaign"], before,
+            "{played}"
+        );
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&impostor),
+            "connection_id": "bo",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        assert_eq!(claimed["code"], "CLAIMED", "{claimed}");
+        let held = call(json!({
+            "op": "project",
+            "state": state_of(&claimed),
+            "connection_id": "bo",
+        }));
+        assert_eq!(
+            held["view"]["session"]["zones"]["hand"],
+            json!(["lantern_notes"]),
+            "{held}"
+        );
     }
 
     #[test]
@@ -5025,10 +5078,24 @@ mod tests {
             "campaign_id": "live-lantern",
         }));
         assert_eq!(bo["code"], "JOINED", "{bo}");
+        assert_public_live_piles(&bo["view"], "unclaimed party connection");
+        let claimed_bo = call(json!({
+            "op": "claim",
+            "state": state_of(&bo),
+            "connection_id": "bo",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        assert_eq!(claimed_bo["code"], "CLAIMED", "{claimed_bo}");
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&claimed_bo),
+            "connection_id": "bo",
+        }));
         assert_player_piles(
-            &bo["view"]["procedure_state"]["zones"],
+            &bo_project["view"]["procedure_state"]["zones"],
             json!(["lantern_notes"]),
-            "unclaimed party pc",
+            "claimed bo project",
         );
         let mut gm_state = state_of(&ada);
         gm_state["roles"]["gm"] = json!("gm");
