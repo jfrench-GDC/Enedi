@@ -1622,7 +1622,12 @@ fn platform_reply(host: &mut Host, reply: Result<String, String>, shop: bool) ->
         if let Some(store) = crate::platform::objects::ObjectStore::from_providers(&providers(host))
         {
             upload_local_objects(host, &store);
-            rewrite_s3_urls(&mut result, &store, now_secs());
+            rewrite_s3_urls(
+                &mut result,
+                &store,
+                host.config.signing_secret.as_bytes(),
+                now_secs(),
+            );
         } else {
             rewrite_object_urls(&mut result, &object_origin(host));
         }
@@ -1700,31 +1705,48 @@ pub fn s3_expires_seconds(expires: i64, now: i64) -> i64 {
     }
 }
 
-fn rewrite_s3_urls(value: &mut Value, store: &crate::platform::objects::ObjectStore, now: i64) {
+fn signed_object_grant(secret: &[u8], url: &str, now: i64) -> Option<(String, String, i64)> {
+    let query = url.split_once('?')?.1;
+    let mut method = String::new();
+    let mut expires = 0i64;
+    for pair in query.split('&') {
+        if let Some((name, value)) = pair.split_once('=') {
+            match name {
+                "method" => method = value.to_ascii_uppercase(),
+                "expires" => expires = value.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+    }
+    if method != "GET" && method != "PUT" {
+        return None;
+    }
+    let key = verify_object_url_for(secret, url, now, &method).ok()?;
+    Some((method, key, expires))
+}
+
+fn rewrite_s3_urls(
+    value: &mut Value,
+    store: &crate::platform::objects::ObjectStore,
+    secret: &[u8],
+    now: i64,
+) {
     match value {
         Value::String(text) => {
-            if let Some(rest) = text.strip_prefix("https://packages.test/") {
-                let (key, query) = rest.split_once('?').unwrap_or((rest, ""));
-                let method = query
-                    .split('&')
-                    .find_map(|pair| pair.strip_prefix("method="))
-                    .unwrap_or("GET");
-                let expires = query
-                    .split('&')
-                    .find_map(|pair| pair.strip_prefix("expires="))
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(900);
-                *text = store.presign(method, key, s3_expires_seconds(expires, now));
+            if text.starts_with("https://packages.test/") {
+                if let Some((method, key, expires)) = signed_object_grant(secret, text, now) {
+                    *text = store.presign(&method, &key, s3_expires_seconds(expires, now));
+                }
             }
         }
         Value::Array(items) => {
             for item in items {
-                rewrite_s3_urls(item, store, now);
+                rewrite_s3_urls(item, store, secret, now);
             }
         }
         Value::Object(map) => {
             for child in map.values_mut() {
-                rewrite_s3_urls(child, store, now);
+                rewrite_s3_urls(child, store, secret, now);
             }
         }
         _ => {}
@@ -2151,6 +2173,55 @@ mod tests {
     fn s3_presign_uses_remaining_seconds_not_the_absolute_expiry() {
         assert_eq!(s3_expires_seconds(1_767_000_600, 1_767_000_000), 600);
         assert_eq!(s3_expires_seconds(900, 1_767_000_000), 900);
+    }
+
+    #[test]
+    fn s3_rewrite_signs_only_authorized_package_urls() {
+        let secret = b"enedi-local-signing-secret";
+        let now = 1_767_000_000;
+        let store = crate::platform::objects::ObjectStore {
+            endpoint: "https://s3.example".into(),
+            bucket: "shop".into(),
+            region: "us-east-1".into(),
+            access_key: "AKIAEXAMPLE".into(),
+            secret_key: "s3-secret".into(),
+        };
+        let victim = "submissions/seller-2/victim/package.zip";
+        let forged_put = format!("https://packages.test/{victim}?method=PUT");
+        let forged_delete = format!("https://packages.test/{victim}?method=DELETE");
+        let signed_get = crate::platform::sign_object_url(secret, victim, now + 900);
+        let tampered_put = signed_get.replace("method=GET", "method=PUT");
+        let signed_put = crate::platform::sign_object_url_for(
+            secret,
+            "submissions/seller-1/own/package.zip",
+            now + 1800,
+            "PUT",
+        );
+        let mut result = json!({
+            "title": forged_put,
+            "item_id": forged_delete,
+            "url": signed_get,
+            "tampered": tampered_put,
+            "upload_url": signed_put,
+        });
+        rewrite_s3_urls(&mut result, &store, secret, now);
+        assert_eq!(result["title"], forged_put, "{result}");
+        assert_eq!(result["item_id"], forged_delete, "{result}");
+        assert_eq!(result["tampered"], tampered_put, "{result}");
+        let download = result["url"].as_str().unwrap();
+        assert!(
+            download.starts_with("https://s3.example/shop/"),
+            "{download}"
+        );
+        assert!(download.contains(victim), "{download}");
+        assert!(download.contains("X-Amz-Signature="), "{download}");
+        assert!(!download.contains("method=PUT"), "{download}");
+        let upload = result["upload_url"].as_str().unwrap();
+        assert!(
+            upload.contains("submissions/seller-1/own/package.zip"),
+            "{upload}"
+        );
+        assert!(upload.contains("X-Amz-Signature="), "{upload}");
     }
 
     fn start_body(item_id: &str, title: &str) -> String {
