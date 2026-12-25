@@ -49,7 +49,10 @@ pub fn view(s: &Studio) -> CompilerView {
     if book.family != "blank" || book.built_in || book.kernels.is_some() {
         return CompilerView::Unavailable;
     }
-    let procedures = s.mechanic("procedures").unwrap_or_else(|| json!({}));
+    let mut procedures = s.mechanic("procedures").unwrap_or_else(|| json!({}));
+    if let Some(object) = procedures.as_object_mut() {
+        crate::procedure_ui::author::apply_sheet(s, object);
+    }
     let source = authored_source(book, &procedures);
     ready_bundle(&compile_bundle(&source))
 }
@@ -123,7 +126,7 @@ fn fault_key(page: &str, fault: &Fault) -> String {
     format!("{page}-compiler-{}", fault.code)
 }
 
-/// Procedure document plus the character, kit, world, engine values, book advice, and screen layout.
+/// Procedure document plus the character, kit, world, engine values, book chapters, and screen layout.
 fn authored_source(book: &Book, procedures: &Value) -> Value {
     let advice: Vec<Value> = book
         .advice
@@ -140,6 +143,16 @@ fn authored_source(book: &Book, procedures: &Value) -> Value {
             rules.insert(key.clone(), value.clone());
         }
     }
+    let mut authored_book = Map::new();
+    authored_book.insert("advice".into(), json!(advice));
+    for chapter in &book.chapters {
+        let entries = chapter
+            .entries
+            .iter()
+            .map(|entry| json!({"id": entry.id}))
+            .collect::<Vec<_>>();
+        authored_book.insert(chapter.id.clone(), json!(entries));
+    }
     let mut source = json!({
         "family": "blank",
         "sheet": "written",
@@ -150,7 +163,7 @@ fn authored_source(book: &Book, procedures: &Value) -> Value {
         "kit": kit,
         "world": book.world,
         "rules": rules,
-        "book": {"advice": advice},
+        "book": authored_book,
     });
     if let Some(layout) = layout_from_screens(&book.screens) {
         source["layout"] = layout;

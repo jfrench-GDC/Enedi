@@ -411,6 +411,42 @@
             "null"
           ],
           "x-enedi-role": "executable"
+        },
+        "visibility": {
+          "description": "Who may see this balance. Absent keeps the current seat view.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Visibility"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-enedi-role": "executable"
+        },
+        "missing": {
+          "description": "What a missing sheet value does. Absent leaves the starting value.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MissingPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-enedi-role": "executable"
+        },
+        "read": {
+          "description": "Whether the sheet seeds once or is read at execution.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReadWhen"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-enedi-role": "executable"
         }
       },
       "additionalProperties": false,
@@ -438,6 +474,28 @@
       "required": [
         "source",
         "field"
+      ]
+    },
+    "Visibility": {
+      "type": "string",
+      "enum": [
+        "owner",
+        "gm",
+        "public"
+      ]
+    },
+    "MissingPolicy": {
+      "type": "string",
+      "enum": [
+        "optional",
+        "required"
+      ]
+    },
+    "ReadWhen": {
+      "type": "string",
+      "enum": [
+        "seed",
+        "execution"
       ]
     },
     "Die": {
@@ -559,14 +617,6 @@
         "owner",
         "visibility",
         "capacity"
-      ]
-    },
-    "Visibility": {
-      "type": "string",
-      "enum": [
-        "owner",
-        "gm",
-        "public"
       ]
     },
     "Deck": {

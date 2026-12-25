@@ -1,0 +1,33 @@
+{
+  "defaults": {"gain_min": 1, "gain_max": 10},
+  "effects": [{"when": "improved", "apply": "skill_gain"}],
+  "program": {
+    "version": 1,
+    "sources": ["skills"],
+    "setup": [
+      ["skill", ["require", ["rating", "$input.ability"]]]
+    ],
+    "draws": [
+      {"count": 1, "sides": 100},
+      {"count": 1, "sides": 10}
+    ],
+    "resolve": [
+      ["face", ["at", "$faces", 0]],
+      ["gain_face", ["at", "$faces", 1]],
+      ["improved", ["gt", "$face", "$skill"]],
+      ["gain", ["if", "$improved", ["min", "$rule.gain_max", ["max", "$rule.gain_min", "$gain_face"]], 0]],
+      ["margin", ["sub", "$face", "$skill"]]
+    ],
+    "report": {
+      "success": "$improved",
+      "natural": "$face",
+      "total": "$face",
+      "modifier": 0,
+      "difficulty": "$skill",
+      "margin": "$margin",
+      "dice": "$faces",
+      "level": ["if", "$improved", "gain", "hold"],
+      "detail": {"skill": "$skill", "gain": "$gain", "improved": "$improved", "ability": "$input.ability"}
+    }
+  }
+}

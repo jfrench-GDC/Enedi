@@ -112,6 +112,64 @@ fn play_reports_a_boolean_success_on_the_receipt() {
 }
 
 #[test]
+fn named_object_facts_satisfy_an_available_fact_guard() {
+    let session = session(json!({
+        "document": {
+            "facts": [{"id": "harbour-mark", "label": "Harbour mark", "type": "fact"}],
+            "procedures": [{
+                "id": "recall",
+                "available": {"fact": "harbour-mark"},
+                "outputs": [{"name": "ok", "type": "boolean"}],
+                "steps": [{
+                    "op": "set",
+                    "name": "ok",
+                    "type": "boolean",
+                    "value": {"lit": true}
+                }]
+            }]
+        },
+        "facts": [{"id": "harbour-mark", "label": "Harbour mark", "type": "fact"}]
+    }));
+    let out = submit(
+        &session,
+        r#"{"type":"play","procedure":"recall","actor":"pc","inputs":{}}"#,
+    )
+    .expect("a named fact satisfies the guard");
+    let body: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(body["status"], "completed", "{body}");
+    assert_eq!(body["outputs"]["ok"], true, "{body}");
+
+    let missing = session_without_fact();
+    let refused = submit(
+        &missing,
+        r#"{"type":"play","procedure":"recall","actor":"pc","inputs":{}}"#,
+    )
+    .expect("missing fact is a refusal, not a crash");
+    let refused: serde_json::Value = serde_json::from_str(&refused).unwrap();
+    assert_eq!(refused["status"], "refused", "{refused}");
+}
+
+fn session_without_fact() -> String {
+    session(json!({
+        "document": {
+            "facts": [{"id": "harbour-mark", "label": "Harbour mark", "type": "fact"}],
+            "procedures": [{
+                "id": "recall",
+                "available": {"fact": "harbour-mark"},
+                "outputs": [{"name": "ok", "type": "boolean"}],
+                "steps": [{
+                    "op": "set",
+                    "name": "ok",
+                    "type": "boolean",
+                    "value": {"lit": true}
+                }]
+            }]
+        },
+        "facts": []
+    }))
+}
+
+#[test]
 fn play_refuses_a_fact_the_scenario_does_not_hold() {
     let session = session(json!({
         "document": {
