@@ -568,6 +568,32 @@ def ensure_executor(engine, *, persist: bool = True) -> str:
     return pinned
 
 
+def _rust_apply(engine, session, command, *, roller=None, drawn=None) -> dict:
+    """Apply a rust-pinned command. A live session host owns that apply."""
+    host = getattr(engine, "session_host", None)
+    connection_id = getattr(engine, "session_connection_id", None)
+    if host is not None and connection_id:
+        from .session_host import SessionHost
+
+        if isinstance(host, SessionHost):
+            applied = host.apply_procedure(
+                str(connection_id),
+                command,
+                session,
+                roller=roller,
+                drawn=drawn,
+                role=str(getattr(engine, "session_role", "player") or "player"),
+            )
+            if applied.get("duplicate") or applied.get("session") or applied.get("status"):
+                return applied
+            raise ProcedureError(
+                str(applied.get("message") or applied.get("code") or "REFUSED")
+            )
+    return core_bridge.apply_command(
+        core_bridge.RUST, session, command, roller=roller, drawn=drawn,
+    )
+
+
 def _command_session(engine, runner) -> dict:
     """The runner snapshot plus the command identities already applied."""
     session = runner.to_dict()
@@ -673,7 +699,11 @@ def _apply_turn(engine, command_id=None) -> dict:
         command["id"] = str(command_id)
     session_in = _command_session(engine, runner)
     try:
-        ticked = core_bridge.apply_command(executor, session_in, command)
+        ticked = (
+            _rust_apply(engine, session_in, command)
+            if executor == core_bridge.RUST
+            else core_bridge.apply_command(executor, session_in, command)
+        )
     except ProcedureError as exc:
         raise EngineError(str(exc)) from exc
     if ticked.get("duplicate"):
@@ -811,8 +841,8 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
         fact.id for fact in engine.campaign.facts if actor in (fact.known_by or [])
     )
     try:
-        result = core_bridge.apply_command(
-            core_bridge.RUST, session, command, roller=engine.roller,
+        result = _rust_apply(
+            engine, session, command, roller=engine.roller,
         )
     except ProcedureError as exc:
         raise EngineError(str(exc)) from exc
@@ -860,6 +890,22 @@ def _command_id(value) -> str | None:
     return None
 
 
+def _replay_host_settled(engine, command_id, spec):
+    """A committed host receipt returns the desk outcome after the choice closed."""
+    host = getattr(engine, "session_host", None)
+    replay = getattr(host, "replay_settled", None)
+    if not command_id or not callable(replay):
+        return None
+    return replay(str(command_id), spec)
+
+
+def _remember_host_settled(engine, command_id, spec, result) -> None:
+    host = getattr(engine, "session_host", None)
+    remember = getattr(host, "remember_settled", None)
+    if command_id and callable(remember):
+        remember(str(command_id), spec, result)
+
+
 def cancel(engine, decision, command_id=None, *, record=True):
     """Decline an open hold. A choice that already started stays until it is answered."""
     from .engine import EngineError
@@ -873,6 +919,12 @@ def cancel(engine, decision, command_id=None, *, record=True):
         prior = replay_seated(engine, spec)
         if prior is not None:
             return prior
+    prior = _replay_host_settled(engine, command_id, spec)
+    if prior is not None:
+        return prior
+    from .session import _hold_host_state, _restore_host_state
+
+    held_host = _hold_host_state(engine)
     try:
         pending = engine.campaign.procedure_state.get("pending")
         if not pending or pending["decision"] != decision:
@@ -883,6 +935,10 @@ def cancel(engine, decision, command_id=None, *, record=True):
         with atomic_play(engine):
             result = _resume(engine, pending, {"option": "cancel"}, command_id=command_id)
             if record:
+                stored = dict(spec)
+                if pending.get("actor"):
+                    stored["actor"] = pending["actor"]
+                _remember_host_settled(engine, command_id, stored, result)
                 from .session import _command_identity, _commit_play_step
 
                 logged = {"type": "procedure_cancel", "actor": pending.get("actor")}
@@ -897,7 +953,11 @@ def cancel(engine, decision, command_id=None, *, record=True):
                 )
             return result
     except EngineError as exc:
+        _restore_host_state(engine, held_host)
         _keep_refusal(engine, spec, command_id, exc, record=record)
+        raise
+    except Exception:
+        _restore_host_state(engine, held_host)
         raise
 
 
@@ -918,6 +978,12 @@ def answer(engine, decision, value, command_id=None, *, record=True):
         prior = replay_seated(engine, spec)
         if prior is not None:
             return prior
+    prior = _replay_host_settled(engine, command_id, spec)
+    if prior is not None:
+        return prior
+    from .session import _hold_host_state, _restore_host_state
+
+    held_host = _hold_host_state(engine)
     try:
         pending = engine.campaign.procedure_state.get("pending")
         if not pending or pending["decision"] != decision:
@@ -938,6 +1004,10 @@ def answer(engine, decision, value, command_id=None, *, record=True):
             else:
                 result = _resume(engine, pending, {"value": value}, command_id=command_id)
             if record:
+                stored = dict(spec)
+                if pending.get("actor"):
+                    stored["actor"] = pending["actor"]
+                _remember_host_settled(engine, command_id, stored, result)
                 from .session import _command_identity, _commit_play_step
 
                 logged = {"type": "procedure_answer", "value": value, "actor": pending.get("actor")}
@@ -952,7 +1022,11 @@ def answer(engine, decision, value, command_id=None, *, record=True):
                 )
             return result
     except EngineError as exc:
+        _restore_host_state(engine, held_host)
         _keep_refusal(engine, spec, command_id, exc, record=record)
+        raise
+    except Exception:
+        _restore_host_state(engine, held_host)
         raise
 
 
@@ -996,8 +1070,14 @@ def _resume(engine, pending, choice, command_id=None):
         if command_id:
             command["id"] = str(command_id)
         try:
-            result = core_bridge.apply_command(
-                executor, session, command, roller=engine.roller, drawn=runner.draws,
+            result = (
+                _rust_apply(
+                    engine, session, command, roller=engine.roller, drawn=runner.draws,
+                )
+                if executor == core_bridge.RUST
+                else core_bridge.apply_command(
+                    executor, session, command, roller=engine.roller, drawn=runner.draws,
+                )
             )
         except ProcedureError as exc:
             from .engine import EngineError
