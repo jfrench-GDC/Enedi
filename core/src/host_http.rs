@@ -199,8 +199,7 @@ impl Host {
                 if file_written {
                     self.recover_previous_file(previous);
                 }
-                let restored = restore_table_maps(previous);
-                let _ = crate::platform::neon::save_state(&mut client, &restored);
+                let _ = crate::platform::neon::save_state(&mut client, previous);
                 return Err(err);
             }
         }
@@ -306,20 +305,6 @@ fn remove_rejected_live_file(state_path: &str) -> bool {
 fn read_state_file(path: &str) -> Option<Value> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
-}
-
-fn restore_table_maps(previous: &Value) -> Value {
-    let mut state = if previous.is_object() {
-        previous.clone()
-    } else {
-        json!({})
-    };
-    for key in ["submissions", "checks", "reports", "posts"] {
-        if !state.get(key).map(Value::is_object).unwrap_or(false) {
-            state[key] = json!({});
-        }
-    }
-    state
 }
 
 fn persist_temp_path(state_path: &str) -> String {

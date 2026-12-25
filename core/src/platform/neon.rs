@@ -55,30 +55,55 @@ pub fn load_state(client: &mut Client) -> Result<Value, String> {
         &mut state,
         "submissions",
         rows_by_id(client, "select * from shop_submissions", "id"),
-    );
+    )?;
     overlay_table(
         &mut state,
         "checks",
         rows_by_id(client, "select * from shop_checks", "submission_id"),
-    );
+    )?;
     overlay_table(
         &mut state,
         "reports",
         rows_by_id(client, "select * from shop_reports", "id"),
-    );
-    overlay_table(&mut state, "catalog", catalog(client));
-    overlay_table(&mut state, "social_accounts", social_accounts(client));
-    overlay_table(&mut state, "posts", posts(client));
-    overlay_table(&mut state, "tokens", secrets(client));
+    )?;
+    overlay_table(&mut state, "catalog", catalog(client))?;
+    overlay_table(&mut state, "social_accounts", social_accounts(client))?;
+    overlay_table(&mut state, "posts", posts(client))?;
+    overlay_table(&mut state, "tokens", secrets(client))?;
     Ok(state)
 }
 
-fn overlay_table(state: &mut Value, key: &str, loaded: Result<Value, String>) {
-    if let Ok(value) = loaded {
-        if !state.is_object() {
-            *state = json!({});
+fn overlay_table(
+    state: &mut Value,
+    key: &str,
+    loaded: Result<Value, String>,
+) -> Result<(), String> {
+    let value = loaded?;
+    if !state.is_object() {
+        *state = json!({});
+    }
+    state[key] = value;
+    Ok(())
+}
+
+pub fn load_reports(client: &mut Client) -> Result<Value, String> {
+    rows_by_id(client, "select * from shop_reports", "id")
+}
+
+pub fn merge_unseen_reports(state: &mut Value, live: &Value) {
+    let Some(live_reports) = live.as_object() else {
+        return;
+    };
+    if !state.is_object() {
+        *state = json!({});
+    }
+    if !state["reports"].is_object() {
+        state["reports"] = json!({});
+    }
+    for (id, report) in live_reports {
+        if state["reports"].get(id).is_none() {
+            state["reports"][id] = report.clone();
         }
-        state[key] = value;
     }
 }
 
@@ -182,6 +207,12 @@ fn secrets(client: &mut Client) -> Result<Value, String> {
 }
 
 pub fn save_state(client: &mut Client, state: &Value) -> Result<(), String> {
+    let mut owned = state.clone();
+    if owned.get("reports").and_then(Value::as_object).is_some() {
+        let live = load_reports(client)?;
+        merge_unseen_reports(&mut owned, &live);
+    }
+    let state = &owned;
     if let Some(submissions) = state.get("submissions").and_then(Value::as_object) {
         for (id, row) in submissions {
             upsert_submission(client, id, row)?;
@@ -205,15 +236,11 @@ pub fn save_state(client: &mut Client, state: &Value) -> Result<(), String> {
         )?;
     }
     if let Some(reports) = state.get("reports").and_then(Value::as_object) {
+        // Players insert reports through the Data API. The host may update a
+        // report it already loaded, but it must not delete a row it never saw.
         for (id, row) in reports {
             upsert_report(client, id, row)?;
         }
-        delete_missing_ids(
-            client,
-            "delete from shop_reports where not (id::text = any($1::text[]))",
-            "delete from shop_reports",
-            reports.keys().cloned().collect(),
-        )?;
     }
     if let Some(posts) = state.get("posts").and_then(Value::as_object) {
         for post in posts.values() {
@@ -642,6 +669,11 @@ mod tests {
         connect(&url).ok()
     }
 
+    fn db_guard() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
     #[test]
     fn a_snapshot_query_error_is_not_an_empty_store() {
         let Some(mut client) = local_client() else {
@@ -659,6 +691,7 @@ mod tests {
 
     #[test]
     fn a_rolled_back_save_does_not_reload_a_rejected_submission() {
+        let _guard = db_guard();
         let Some(mut client) = local_client() else {
             return;
         };
@@ -785,6 +818,174 @@ mod tests {
         let _ = client.batch_execute(
             "delete from shop_submissions where id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
              delete from social_posts where platform = 'discord' and external_id = 'rejected';",
+        );
+    }
+
+    fn ensure_shop_tables(client: &mut Client) {
+        client
+            .batch_execute(
+                "create table if not exists shop_submissions (
+                    id uuid primary key,
+                    owner_id text not null,
+                    owner_name text not null default '',
+                    kind text not null,
+                    item_id text not null,
+                    title text not null,
+                    summary text not null default '',
+                    credits jsonb not null default '{}',
+                    declarations jsonb not null default '{}',
+                    version integer not null default 1,
+                    status text not null default 'draft',
+                    risk text not null default '',
+                    package_key text not null default '',
+                    package_sha256 text not null default '',
+                    package_bytes bigint not null default 0,
+                    cover_key text not null default '',
+                    files jsonb not null default '[]',
+                    review_note text not null default '',
+                    updated_at timestamptz not null default now()
+                 );
+                 create table if not exists shop_checks (
+                    submission_id uuid primary key,
+                    flags jsonb not null default '[]',
+                    duplicates jsonb not null default '[]',
+                    ai jsonb not null default '{}',
+                    seller jsonb not null default '{}',
+                    fingerprint jsonb not null default '{}',
+                    ran_at timestamptz not null default now()
+                 );
+                 create table if not exists shop_reports (
+                    id uuid primary key,
+                    submission_id uuid,
+                    reporter_id text,
+                    reason text,
+                    details text,
+                    status text,
+                    resolution text
+                 );
+                 create table if not exists social_posts (
+                    id uuid primary key default gen_random_uuid(),
+                    platform text not null,
+                    external_id text not null,
+                    author text not null default '',
+                    text text not null default '',
+                    url text not null default '',
+                    media_url text not null default '',
+                    posted_at timestamptz not null default now(),
+                    updated_at timestamptz not null default now(),
+                    unique (platform, external_id)
+                 );
+                 create table if not exists platform_secrets (
+                    key text primary key,
+                    value text not null,
+                    updated_at timestamptz not null default now()
+                 );
+                 create table if not exists social_accounts (
+                    platform text primary key,
+                    source_id text,
+                    last_error text,
+                    last_synced_at timestamptz
+                 );
+                 create table if not exists catalog_fingerprints (
+                    item_key text primary key,
+                    title text,
+                    fingerprint jsonb
+                 );",
+            )
+            .expect("shop tables");
+    }
+
+    #[test]
+    fn a_player_report_survives_the_next_host_save() {
+        let _guard = db_guard();
+        let Some(mut client) = local_client() else {
+            return;
+        };
+        ensure_shop_tables(&mut client);
+        client
+            .batch_execute(
+                "delete from shop_reports where id = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff';
+                 delete from shop_submissions where id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+                 insert into shop_submissions (id, owner_id, kind, item_id, title, status)
+                 values ('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 'seller-1', 'scenario', 'fog-chapel', 'Fog chapel', 'approved');
+                 insert into shop_reports (id, submission_id, reporter_id, reason, details, status, resolution)
+                 values ('bbbbbbbb-cccc-dddd-eeee-ffffffffffff', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 'player-1', 'other', 'spam', 'open', '');",
+            )
+            .expect("player report");
+        let mut stale = load_state(&mut client).expect("load before stale save");
+        stale["reports"] = json!({});
+        save_state(&mut client, &stale).expect("host save");
+        let rows = client
+            .query(
+                "select id::text as id from shop_reports where id = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff'",
+                &[],
+            )
+            .expect("report row");
+        let loaded = load_state(&mut client).expect("reload");
+        let _ = client.batch_execute(
+            "delete from shop_reports where id = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff';
+             delete from shop_submissions where id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';",
+        );
+        assert!(
+            !rows.is_empty(),
+            "a player report inserted through the Data API must survive the next host save"
+        );
+        assert!(
+            loaded["reports"]
+                .get("bbbbbbbb-cccc-dddd-eeee-ffffffffffff")
+                .is_some(),
+            "the next load must still see the player report: {loaded}"
+        );
+    }
+
+    #[test]
+    fn a_failed_table_read_is_not_an_empty_shop() {
+        let _guard = db_guard();
+        let Some(mut client) = local_client() else {
+            return;
+        };
+        ensure_shop_tables(&mut client);
+        client
+            .batch_execute(
+                "insert into shop_submissions (id, owner_id, kind, item_id, title, status)
+                 values ('cccccccc-dddd-eeee-ffff-000000000001', 'seller-1', 'scenario', 'fog-chapel', 'Fog chapel', 'draft')
+                 on conflict (id) do nothing;",
+            )
+            .expect("live submission");
+        client.batch_execute("begin").expect("begin");
+        client
+            .batch_execute("alter table shop_submissions rename to shop_submissions_hidden")
+            .expect("hide submissions");
+        let loaded = load_state(&mut client);
+        let _ = client.batch_execute("rollback");
+        let still = client
+            .query(
+                "select id::text as id from shop_submissions where id = 'cccccccc-dddd-eeee-ffff-000000000001'",
+                &[],
+            )
+            .expect("submission row");
+        let empty_previous = json!({});
+        save_state(&mut client, &empty_previous).expect("save without table maps");
+        let after_empty = client
+            .query(
+                "select id::text as id from shop_submissions where id = 'cccccccc-dddd-eeee-ffff-000000000001'",
+                &[],
+            )
+            .expect("submission after empty save");
+        let _ = client.batch_execute(
+            "delete from shop_submissions where id = 'cccccccc-dddd-eeee-ffff-000000000001';",
+        );
+        assert!(
+            loaded.is_err(),
+            "a failed submissions query must not look like an empty shop: {loaded:?}"
+        );
+        assert!(
+            !still.is_empty(),
+            "hiding the table for the failed read must not drop the live row"
+        );
+        assert!(
+            !after_empty.is_empty(),
+            "a save whose previous maps were never loaded must not delete live submissions"
         );
     }
 
