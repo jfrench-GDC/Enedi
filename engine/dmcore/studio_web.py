@@ -219,6 +219,23 @@ def _seller_account(sub: str, token: str) -> dict:
     return account
 
 
+_LOCAL_ACCOUNT_KEYS = frozenset({"approved", "rejected", "reports", "created_at"})
+
+
+def _store_seller_account(accounts: dict, sub: str, token: str) -> None:
+    fresh = _seller_account(sub, token)
+    current = accounts.get(sub)
+    if not isinstance(current, dict):
+        accounts[sub] = fresh
+        return
+    merged = dict(current)
+    for key, value in fresh.items():
+        if key in _LOCAL_ACCOUNT_KEYS and key in current:
+            continue
+        merged[key] = value
+    accounts[sub] = merged
+
+
 def _schedule_headers(headers: dict) -> dict:
     cleaned = {key.lower(): value for key, value in headers.items()}
     want = (os.environ.get("DM_PLATFORM_SCHEDULE_SECRET") or "").strip()
@@ -259,7 +276,7 @@ def _rust_platform(kind: str, method: str, url: str, headers: dict, data: bytes 
     sub = _verified_sub(token, issuer, secret, jwks_url)
     if sub:
         accounts = state.setdefault("accounts", {})
-        accounts.setdefault(sub, _seller_account(sub, token))
+        _store_seller_account(accounts, sub, token)
     path = urlsplit(url).path or "/"
     if kind == "shop" and path.startswith("/shop/"):
         path = path[5:]

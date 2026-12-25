@@ -346,6 +346,73 @@ class TestStudioWeb(unittest.TestCase):
             self.assertIsNot(account.get("email_verified"), True)
             self.assertFalse(saved.get("submissions"))
 
+    def test_relay_refreshes_a_seller_after_email_verification(self) -> None:
+        shop = studio_web.PLATFORM["DM_PLATFORM_SHOP"]
+        self.get(f"/play?k={TOKEN}")
+        secret = "relay-test-secret"
+
+        def token_for(verified: bool) -> str:
+            claims = {
+                "sub": "later-verified", "iss": "https://auth.test",
+                "exp": int(time.time()) + 600,
+            }
+            if verified:
+                claims["email_verified"] = True
+            payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+            header = base64.urlsafe_b64encode(b'{"alg":"HS256","typ":"JWT"}').rstrip(b"=").decode()
+            signing = f"{header}.{payload}"
+            sig = base64.urlsafe_b64encode(
+                hmac.new(secret.encode(), signing.encode(), hashlib.sha256).digest()
+            ).rstrip(b"=").decode()
+            return f"{signing}.{sig}"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = os.path.join(tmp, "platform-host.json")
+            env = {
+                "DM_PLATFORM_STATE": state,
+                "DM_PLATFORM_LIVE": "0",
+                "DM_PLATFORM_SIGNING_SECRET": secret,
+                "DM_PLATFORM_ISSUER": "https://auth.test",
+            }
+            with patch.dict(os.environ, env):
+                code, listed = self.post("/api/platform", {
+                    "method": "POST",
+                    "url": f"{shop}/covers",
+                    "headers": [["Authorization", f"Bearer {token_for(False)}"]],
+                    "body": base64.b64encode(b'{"ids":[]}').decode(),
+                })
+                self.assertEqual(code, 200)
+                self.assertEqual(listed["status"], 200)
+                saved = json.loads(Path(state).read_text())
+                self.assertIsNot(
+                    saved["accounts"]["later-verified"].get("email_verified"), True)
+
+                start = {
+                    "kind": "scenario",
+                    "item_id": "fog-chapel",
+                    "title": "Fog chapel",
+                    "package": {
+                        "bytes": 12,
+                        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    },
+                    "declarations": {
+                        "owns_rights": True, "ai_use": "none",
+                        "credits_sources": True, "accepts_terms": True,
+                    },
+                }
+                code, started = self.post("/api/platform", {
+                    "method": "POST",
+                    "url": f"{shop}/submit/start",
+                    "headers": [["Authorization", f"Bearer {token_for(True)}"]],
+                    "body": base64.b64encode(json.dumps(start).encode()).decode(),
+                })
+            self.assertEqual(code, 200)
+            self.assertEqual(started["status"], 200)
+            body = json.loads(base64.b64decode(started["body"]))
+            self.assertIn("upload_url", body)
+            saved = json.loads(Path(state).read_text())
+            self.assertIs(saved["accounts"]["later-verified"].get("email_verified"), True)
+
     def test_object_route_refuses_the_compiled_signing_secret(self) -> None:
         self.get(f"/play?k={TOKEN}")
         key = "submissions/seller-1/x/package.zip"

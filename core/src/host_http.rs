@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -462,6 +462,9 @@ const MAX_OBJECT_BODY: usize = 100 * 1024 * 1024;
 const MAX_JSON_BODY: usize = 16 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
+const BODY_DEADLINE: Duration = Duration::from_secs(60);
+const MAX_PROXY_RESPONSE: usize = MAX_OBJECT_BODY + 1024 * 1024;
 
 static OPEN_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 
@@ -492,6 +495,12 @@ pub fn serve(listener: TcpListener, host: Arc<Mutex<Host>>) -> std::io::Result<(
     for stream in listener.incoming() {
         let stream = stream?;
         if !claim_connection() {
+            let mut busy = stream;
+            let _ = busy.set_write_timeout(Some(WRITE_TIMEOUT));
+            let _ = write_response(
+                &mut busy,
+                &json_response(503, json!({"error": "The host is busy."}), vec![]),
+            );
             continue;
         }
         let host = Arc::clone(&host);
@@ -504,9 +513,9 @@ pub fn serve(listener: TcpListener, host: Arc<Mutex<Host>>) -> std::io::Result<(
 }
 
 pub fn handle_client(mut stream: TcpStream, host: Arc<Mutex<Host>>) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(READ_TIMEOUT))?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
-    let mut request = match read_request_head(&mut stream)? {
+    let started = Instant::now();
+    let mut request = match read_request_head(&mut stream, started + REQUEST_DEADLINE)? {
         RequestHead::Ready(request) => request,
         RequestHead::Refuse(response) => return write_response(&mut stream, &response),
     };
@@ -529,7 +538,7 @@ pub fn handle_client(mut stream: TcpStream, host: Arc<Mutex<Host>>) -> std::io::
             );
         }
     }
-    if let Err(response) = read_request_body(&mut stream, &mut request) {
+    if let Err(response) = read_request_body(&mut stream, &mut request, started + BODY_DEADLINE) {
         return write_response(&mut stream, &response);
     }
     let upstream = {
@@ -567,7 +576,18 @@ fn proxy_table(
     };
     let mut out = format!("{} {}{} HTTP/1.1\r\n", request.method, request.path, query);
     for (name, value) in &request.headers {
-        if name == "host" || name == "content-length" {
+        if matches!(
+            name.as_str(),
+            "host"
+                | "content-length"
+                | "connection"
+                | "keep-alive"
+                | "proxy-connection"
+                | "transfer-encoding"
+                | "upgrade"
+                | "te"
+                | "trailer"
+        ) {
             continue;
         }
         out.push_str(&format!("{name}: {value}\r\n"));
@@ -578,12 +598,156 @@ fn proxy_table(
         .cloned()
         .unwrap_or_else(|| target.addr.clone());
     out.push_str(&format!("Host: {host_header}\r\n"));
+    out.push_str("Connection: close\r\n");
     out.push_str(&format!("Content-Length: {}\r\n\r\n", request.body.len()));
     remote.write_all(out.as_bytes())?;
     remote.write_all(&request.body)?;
-    let mut buf = Vec::new();
-    remote.read_to_end(&mut buf)?;
+    let buf = read_upstream_response(&mut remote)?;
     stream.write_all(&buf)
+}
+
+fn read_upstream_response(remote: &mut UpstreamStream) -> std::io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 8192];
+    loop {
+        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+        if buf.len() > 1_000_000 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "The table upstream sent headers that are too large.",
+            ));
+        }
+        let n = remote.read(&mut tmp)?;
+        if n == 0 {
+            return Ok(buf);
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if buf.len() > MAX_PROXY_RESPONSE {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "The table upstream sent a response that is too large.",
+            ));
+        }
+    }
+    let header_end = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| i + 4)
+        .unwrap_or(buf.len());
+    let headers = String::from_utf8_lossy(&buf[..header_end]).to_ascii_lowercase();
+    if headers
+        .lines()
+        .any(|line| line.starts_with("transfer-encoding:") && line.contains("chunked"))
+    {
+        read_chunked_body(remote, &mut buf)?;
+        return Ok(buf);
+    }
+    if let Some(length) = headers.lines().find_map(|line| {
+        line.strip_prefix("content-length:")
+            .and_then(|value| value.trim().parse::<usize>().ok())
+    }) {
+        let want = header_end.saturating_add(length);
+        while buf.len() < want {
+            let n = remote.read(&mut tmp)?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if buf.len() > MAX_PROXY_RESPONSE {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "The table upstream sent a response that is too large.",
+                ));
+            }
+        }
+        buf.truncate(want.min(buf.len()));
+        return Ok(buf);
+    }
+    loop {
+        let n = remote.read(&mut tmp)?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if buf.len() > MAX_PROXY_RESPONSE {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "The table upstream sent a response that is too large.",
+            ));
+        }
+    }
+    Ok(buf)
+}
+
+fn fill_upstream(
+    remote: &mut UpstreamStream,
+    buf: &mut Vec<u8>,
+    want: usize,
+) -> std::io::Result<()> {
+    let mut tmp = [0u8; 8192];
+    while buf.len() < want {
+        let n = remote.read(&mut tmp)?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if buf.len() > MAX_PROXY_RESPONSE {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "The table upstream sent a response that is too large.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn read_chunked_body(remote: &mut UpstreamStream, buf: &mut Vec<u8>) -> std::io::Result<()> {
+    let header_end = buf
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| i + 4)
+        .unwrap_or(buf.len());
+    let mut pos = header_end;
+    loop {
+        loop {
+            if buf[pos..].windows(2).any(|w| w == b"\r\n") {
+                break;
+            }
+            let before = buf.len();
+            fill_upstream(remote, buf, before + 1)?;
+            if buf.len() == before {
+                return Ok(());
+            }
+        }
+        let line_end = pos
+            + buf[pos..]
+                .windows(2)
+                .position(|w| w == b"\r\n")
+                .unwrap_or(0);
+        let size_text = std::str::from_utf8(&buf[pos..line_end]).unwrap_or("");
+        let size = usize::from_str_radix(size_text.split(';').next().unwrap_or("").trim(), 16)
+            .map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "The table upstream sent a bad chunk size.",
+                )
+            })?;
+        pos = line_end + 2;
+        if size == 0 {
+            fill_upstream(remote, buf, pos + 2)?;
+            if buf.len() >= pos + 2 {
+                buf.truncate(pos + 2);
+            }
+            return Ok(());
+        }
+        fill_upstream(remote, buf, pos + size + 2)?;
+        if buf.len() < pos + size + 2 {
+            return Ok(());
+        }
+        pos += size + 2;
+    }
 }
 
 struct UpstreamTarget {
@@ -594,7 +758,7 @@ struct UpstreamTarget {
 
 enum UpstreamStream {
     Plain(TcpStream),
-    Tls(native_tls::TlsStream<TcpStream>),
+    Tls(Box<native_tls::TlsStream<TcpStream>>),
 }
 
 impl Read for UpstreamStream {
@@ -669,7 +833,7 @@ fn connect_upstream(target: &UpstreamTarget) -> std::io::Result<UpstreamStream> 
     let tls = connector
         .connect(&target.hostname, tcp)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string()))?;
-    Ok(UpstreamStream::Tls(tls))
+    Ok(UpstreamStream::Tls(Box::new(tls)))
 }
 
 fn tls_error(err: native_tls::Error) -> std::io::Error {
@@ -768,10 +932,22 @@ fn body_limit(path: &str, method: &str) -> usize {
     }
 }
 
-fn read_request_head(stream: &mut TcpStream) -> std::io::Result<RequestHead> {
+fn set_read_deadline(stream: &TcpStream, deadline: Instant) -> std::io::Result<()> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "The request took too long.",
+        ));
+    }
+    stream.set_read_timeout(Some(remaining.min(READ_TIMEOUT)))
+}
+
+fn read_request_head(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<RequestHead> {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 1024];
     loop {
+        set_read_deadline(stream, deadline)?;
         let n = stream.read(&mut tmp)?;
         if n == 0 {
             break;
@@ -828,6 +1004,7 @@ fn read_request_head(stream: &mut TcpStream) -> std::io::Result<RequestHead> {
 fn read_request_body(
     stream: &mut TcpStream,
     request: &mut HttpRequest,
+    deadline: Instant,
 ) -> Result<(), HttpResponse> {
     let length = request
         .headers
@@ -836,6 +1013,13 @@ fn read_request_body(
         .unwrap_or(0);
     let mut tmp = [0u8; 1024];
     while request.body.len() < length {
+        if set_read_deadline(stream, deadline).is_err() {
+            return Err(json_response(
+                400,
+                json!({"error": "The request body was incomplete."}),
+                vec![],
+            ));
+        }
         let n = stream.read(&mut tmp).map_err(|_| {
             json_response(
                 400,
@@ -1528,7 +1712,7 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpStream;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     fn start(config: HostConfig) -> (u16, Arc<Mutex<Host>>) {
         let listener = listen(bind_host(config.lan), 0).unwrap();
@@ -1999,6 +2183,77 @@ mod tests {
         assert!(
             !buf.contains("UPSTREAM"),
             "plaintext HTTPS downgrade must not succeed: {buf}"
+        );
+    }
+
+    fn start_keepalive_upstream() -> u16 {
+        let listener = listen("127.0.0.1", 0).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for incoming in listener.incoming() {
+                let Ok(mut stream) = incoming else {
+                    continue;
+                };
+                thread::spawn(move || {
+                    let mut buf = vec![0u8; 8192];
+                    let _ = stream.read(&mut buf);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: keep-alive\r\n\r\nKEEPALIVE-BODY!!",
+                    );
+                    thread::sleep(Duration::from_secs(30));
+                });
+            }
+        });
+        thread::sleep(Duration::from_millis(20));
+        port
+    }
+
+    #[test]
+    fn a_keepalive_table_upstream_still_returns_the_complete_response() {
+        let upstream = start_keepalive_upstream();
+        let (port, _) = start(HostConfig {
+            table_upstream: format!("127.0.0.1:{upstream}"),
+            ..HostConfig::default()
+        });
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        stream
+            .write_all(b"GET /library HTTP/1.1\r\nHost: table.example:9000\r\n\r\n")
+            .unwrap();
+        let mut buf = String::new();
+        let _ = stream.read_to_string(&mut buf);
+        assert!(
+            buf.contains("KEEPALIVE-BODY!!"),
+            "a keep-alive table upstream must still deliver the complete response: {buf}"
+        );
+    }
+
+    #[test]
+    fn a_dripping_client_does_not_hold_a_connection_slot() {
+        let (port, _) = start(HostConfig::default());
+        let mut drip = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        drip.set_write_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        drip.write_all(b"G").unwrap();
+        let started = Instant::now();
+        let mut closed = false;
+        while started.elapsed() < Duration::from_secs(12) {
+            thread::sleep(Duration::from_millis(400));
+            if drip.write_all(b"E").is_err() {
+                closed = true;
+                break;
+            }
+        }
+        assert!(
+            closed,
+            "a client that drips header bytes must lose its slot when the request deadline passes"
+        );
+        let reply = call(port, "GET /api/join HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(
+            reply.contains("HTTP/1.1"),
+            "the host must still answer after a dripping client is dropped: {reply}"
         );
     }
 
