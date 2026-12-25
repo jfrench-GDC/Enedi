@@ -21,6 +21,9 @@ pub mod model;
 pub mod native_host;
 pub mod offers;
 pub mod pack;
+pub mod pack_harvest;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pack_launch;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod platform;
 #[cfg(feature = "python")]
@@ -143,6 +146,34 @@ mod python {
     #[pyfunction]
     fn classify_pack_path(rel: &str) -> String {
         pack::classify_path(rel)
+    }
+    #[pyfunction]
+    fn create_scenario_file(
+        scenarios_dir: &str,
+        scenario_id: &str,
+        title: &str,
+        ruleset: &str,
+        rulesets_dir: &str,
+    ) -> String {
+        crate::pack_launch::create_scenario(
+            scenarios_dir,
+            scenario_id,
+            title,
+            ruleset,
+            rulesets_dir,
+        )
+    }
+    #[pyfunction]
+    fn scan_pack(request: &str) -> String {
+        crate::pack_launch::scan_pack(request)
+    }
+    #[pyfunction]
+    fn save_pack_queue(request: &str) -> String {
+        crate::pack_launch::save_queue(request)
+    }
+    #[pyfunction]
+    fn commit_pack(request: &str) -> String {
+        crate::pack_launch::commit_pack(request)
     }
     #[pyfunction]
     fn round_trip(source: &str) -> PyResult<String> {
@@ -529,6 +560,10 @@ mod python {
         m.add_function(wrap_pyfunction!(export_scenario, m)?)?;
         m.add_function(wrap_pyfunction!(extract_pdf_text, m)?)?;
         m.add_function(wrap_pyfunction!(classify_pack_path, m)?)?;
+        m.add_function(wrap_pyfunction!(create_scenario_file, m)?)?;
+        m.add_function(wrap_pyfunction!(scan_pack, m)?)?;
+        m.add_function(wrap_pyfunction!(save_pack_queue, m)?)?;
+        m.add_function(wrap_pyfunction!(commit_pack, m)?)?;
         m.add_function(wrap_pyfunction!(round_trip, m)?)?;
         m.add_function(wrap_pyfunction!(start, m)?)?;
         m.add_function(wrap_pyfunction!(resume, m)?)?;

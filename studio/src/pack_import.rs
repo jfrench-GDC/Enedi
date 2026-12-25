@@ -852,4 +852,41 @@ mod tests {
         let art = path.with_extension("").with_file_name(format!("{id}.art"));
         let _ = std::fs::remove_dir_all(art);
     }
+
+    #[test]
+    fn local_pack_scan_and_commit_reload_on_the_shelf() {
+        let root = std::env::temp_dir().join(format!("enedi-studio-pack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Maps")).unwrap();
+        std::fs::write(root.join("Maps").join("keep.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(root.join("brief.txt"), "Lantern Ferry").unwrap();
+        let scanned = crate::catalog::pack_scan(&serde_json::json!({
+            "local_path": root,
+            "ruleset": "ember-lite",
+            "provider": "scripted",
+        }))
+        .expect("pack_scan");
+        assert_eq!(scanned["ok"], true, "{scanned}");
+        let ruleset = crate::hold::rulesets_dir().join("ember-lite.json");
+        let before = std::fs::read(&ruleset).ok();
+        let committed = crate::catalog::pack_commit(&serde_json::json!({
+            "session": scanned["session"],
+            "queue": scanned["queue"],
+        }))
+        .expect("pack_commit");
+        if let Some(bytes) = before {
+            let _ = std::fs::write(&ruleset, bytes);
+        }
+        assert_eq!(committed["ok"], true, "{committed}");
+        let file = committed["file"].as_str().unwrap_or("");
+        let path = crate::hold::scenarios_dir().join(file);
+        let scene = crate::catalog::read_scenario(&path).expect("reload committed scenario");
+        assert!(!scene.starting.is_empty());
+        let stem = path.file_stem().unwrap().to_string_lossy();
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(crate::hold::scenarios_dir().join(format!("{stem}.art")));
+        let _ =
+            std::fs::remove_dir_all(crate::hold::scenarios_dir().join(format!("{stem}.locations")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

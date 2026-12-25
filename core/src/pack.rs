@@ -4,6 +4,9 @@
 //! title, a place, or a character. Classification names the review action for
 //! a pack path. A scenario written from a pack is accepted only when
 //! [`crate::content::import_scenario`] accepts it.
+//!
+//! Native Studio scan, commit, and blank-scenario create live in
+//! [`crate::pack_launch`].
 
 use crate::compiler::Diagnostic;
 use serde_json::json;
