@@ -77,7 +77,9 @@ fn seed_account(state: &mut Value, session: &Session) {
     if !accounts.is_object() {
         *accounts = json!({});
     }
-    if accounts.get(&session.user_id).is_some() {
+    if let Some(existing) = accounts.get_mut(&session.user_id) {
+        existing["name"] = json!(session.name);
+        existing["admin"] = json!(session.is_admin_role());
         return;
     }
     accounts[&session.user_id] = json!({
@@ -344,7 +346,24 @@ mod tests {
         }
     }
 
-    fn with_state(name: &str) -> PathBuf {
+    fn test_lock() -> &'static Mutex<()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        &LOCK
+    }
+
+    struct StateGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        state: PathBuf,
+    }
+
+    impl StateGuard {
+        fn path(&self) -> &PathBuf {
+            &self.state
+        }
+    }
+
+    fn with_state(name: &str) -> StateGuard {
+        let guard = test_lock().lock().unwrap_or_else(|err| err.into_inner());
         let dir = std::env::temp_dir().join(format!(
             "enedi-native-platform-{}-{}-{name}",
             std::process::id(),
@@ -358,12 +377,16 @@ mod tests {
             std::env::remove_var("DM_PLATFORM_SHOP");
             std::env::remove_var("DM_PLATFORM_SYNC");
         }
-        state
+        StateGuard {
+            _lock: guard,
+            state,
+        }
     }
 
     #[test]
     fn studio_shop_and_sync_run_on_the_rust_path() {
-        let state = with_state("ok");
+        let guard = with_state("ok");
+        let state = guard.path();
         assert!(!shop_uses_http());
         assert!(!sync_uses_http());
 
@@ -398,7 +421,7 @@ mod tests {
         let body = sync(&admin).expect("native sync");
         assert!(body.contains("report"));
         assert!(!body.contains("enedi-local-signing-secret"));
-        let saved = fs::read_to_string(&state).unwrap();
+        let saved = fs::read_to_string(state).unwrap();
         assert!(!saved.contains("enedi-local-signing-secret"));
         let (listings, mine, _, _) = listings(&seller, false).unwrap();
         assert!(mine.iter().any(|row| row["item_id"] == "fog-chapel"));
@@ -408,9 +431,10 @@ mod tests {
 
     #[test]
     fn a_refused_shop_call_leaves_moderation_state() {
-        let state = with_state("refuse");
+        let guard = with_state("refuse");
+        let state = guard.path();
         fs::write(
-            &state,
+            state,
             json!({
                 "accounts": {
                     "seller-native": {
@@ -445,7 +469,7 @@ mod tests {
             err.contains("banned") || err.contains("verified") || err.contains("refused"),
             "{err}"
         );
-        let saved: Value = serde_json::from_str(&fs::read_to_string(&state).unwrap()).unwrap();
+        let saved: Value = serde_json::from_str(&fs::read_to_string(state).unwrap()).unwrap();
         assert_eq!(saved["accounts"]["seller-native"]["banned"], true);
         assert_eq!(saved["accounts"]["seller-native"]["email_verified"], false);
         assert_eq!(saved["accounts"]["seller-native"]["approved"], 3);
@@ -453,9 +477,42 @@ mod tests {
     }
 
     #[test]
+    fn a_later_admin_role_is_written_onto_an_existing_account() {
+        let guard = with_state("role");
+        let state = guard.path();
+        fs::write(
+            state,
+            json!({
+                "accounts": {
+                    "seller-native": {
+                        "name": "Ada",
+                        "email_verified": true,
+                        "banned": false,
+                        "admin": false,
+                        "created_at": "2024-02-02T00:00:00Z",
+                        "approved": 1,
+                        "rejected": 0,
+                        "reports": 0
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let admin = session("seller-native", true);
+        let body = sync(&admin).expect("admin sync after role change");
+        assert!(body.contains("report"), "{body}");
+        let saved: Value = serde_json::from_str(&fs::read_to_string(state).unwrap()).unwrap();
+        assert_eq!(saved["accounts"]["seller-native"]["admin"], true);
+        assert_eq!(saved["accounts"]["seller-native"]["approved"], 1);
+        let _ = fs::remove_dir_all(state.parent().unwrap());
+    }
+
+    #[test]
     fn corrupt_platform_state_is_not_replaced() {
-        let state = with_state("corrupt");
-        fs::write(&state, "{not json").unwrap();
+        let guard = with_state("corrupt");
+        let state = guard.path();
+        fs::write(state, "{not json").unwrap();
         let seller = session("seller-native", false);
         let err = shop_post(
             &seller,
@@ -464,12 +521,13 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("unreadable"), "{err}");
-        assert_eq!(fs::read_to_string(&state).unwrap(), "{not json");
+        assert_eq!(fs::read_to_string(state).unwrap(), "{not json");
         let _ = fs::remove_dir_all(state.parent().unwrap());
     }
 
     #[test]
     fn http_object_urls_are_not_treated_as_local() {
+        let _guard = test_lock().lock().unwrap_or_else(|err| err.into_inner());
         unsafe {
             std::env::set_var("DM_PLATFORM_SHOP", "http://127.0.0.1:9");
         }

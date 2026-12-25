@@ -169,6 +169,9 @@ pub fn verify_session(
     let signing = format!("{header}.{payload}");
     match alg {
         "HS256" => {
+            if jwks.is_some() {
+                return Err("Invalid session.".into());
+            }
             let expected = hmac_sha256(hmac_secret, signing.as_bytes());
             let got = b64url_decode(sig).ok_or_else(|| "Invalid session.".to_string())?;
             if got.as_slice() != expected {
@@ -201,8 +204,10 @@ fn claims_from_payload(payload: &str, now: i64, issuer: &str) -> Result<TokenCla
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "Invalid session.".to_string())?
         .to_string();
-    let exp = value.get("exp").and_then(|v| v.as_i64()).unwrap_or(0);
-    if exp > 0 && now >= exp {
+    let Some(exp) = value.get("exp").and_then(|v| v.as_i64()) else {
+        return Err("Invalid session.".into());
+    };
+    if exp <= 0 || now >= exp {
         return Err("Session expired.".into());
     }
     let iss = value

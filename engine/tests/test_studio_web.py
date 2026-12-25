@@ -5,12 +5,15 @@ from __future__ import annotations
 import base64
 import email.message
 import gzip
+import hashlib
+import hmac
 import http.cookiejar
 import io
 import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -223,7 +226,11 @@ class TestStudioWeb(unittest.TestCase):
         self.get(f"/play?k={TOKEN}")
         with tempfile.TemporaryDirectory() as tmp:
             state = os.path.join(tmp, "platform-host.json")
-            with patch.dict(os.environ, {"DM_PLATFORM_STATE": state, "DM_PLATFORM_LIVE": "0"}):
+            with patch.dict(os.environ, {
+                "DM_PLATFORM_STATE": state,
+                "DM_PLATFORM_LIVE": "0",
+                "DM_PLATFORM_SIGNING_SECRET": "relay-test-secret",
+            }):
                 code, reply = self.post("/api/platform", {
                     "method": "POST",
                     "url": f"{shop}/submit/start",
@@ -233,6 +240,86 @@ class TestStudioWeb(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(reply["status"], 401)
         self.assertFalse(os.path.exists(state) and json.loads(Path(state).read_text()).get("submissions"))
+
+    def test_relay_refuses_a_forged_trigger_and_an_unverified_shop_identity(self) -> None:
+        shop = studio_web.PLATFORM["DM_PLATFORM_SHOP"]
+        sync = studio_web.PLATFORM["DM_PLATFORM_SYNC"]
+        self.get(f"/play?k={TOKEN}")
+        secret = "relay-test-secret"
+        with tempfile.TemporaryDirectory() as tmp:
+            state = os.path.join(tmp, "platform-host.json")
+            Path(state).write_text(json.dumps({
+                "accounts": {
+                    "admin-1": {
+                        "name": "Admin", "email_verified": True, "banned": False, "admin": True,
+                    }
+                },
+                "social_accounts": {
+                    "bluesky": {"platform": "bluesky", "handle": "enedi.bsky.social", "enabled": True}
+                },
+                "posts": {},
+            }), encoding="utf-8")
+            env = {
+                "DM_PLATFORM_STATE": state,
+                "DM_PLATFORM_LIVE": "0",
+                "DM_PLATFORM_SIGNING_SECRET": secret,
+                "DM_PLATFORM_SCHEDULE_SECRET": "schedule-secret",
+                "DM_PLATFORM_ISSUER": "https://auth.test",
+            }
+            with patch.dict(os.environ, env):
+                code, forged = self.post("/api/platform", {
+                    "method": "POST",
+                    "url": sync,
+                    "headers": [["x-neon-trigger-invocation-id", "tick-forged"]],
+                    "body": base64.b64encode(b"{}").decode(),
+                })
+                self.assertEqual(code, 200)
+                self.assertEqual(forged["status"], 401)
+                saved = json.loads(Path(state).read_text())
+                self.assertEqual(saved.get("posts") or {}, {})
+
+                payload = base64.urlsafe_b64encode(json.dumps({
+                    "sub": "forged-seller", "iss": "https://auth.test", "exp": int(time.time()) + 600,
+                }).encode()).rstrip(b"=").decode()
+                header = base64.urlsafe_b64encode(b'{"alg":"HS256","typ":"JWT"}').rstrip(b"=").decode()
+                unsigned = f"{header}.{payload}.forged"
+                code, refused = self.post("/api/platform", {
+                    "method": "POST",
+                    "url": f"{shop}/submit/start",
+                    "headers": [["Authorization", f"Bearer {unsigned}"]],
+                    "body": base64.b64encode(b'{"kind":"scenario"}').decode(),
+                })
+                self.assertEqual(code, 200)
+                self.assertEqual(refused["status"], 401)
+                saved = json.loads(Path(state).read_text())
+                self.assertNotIn("forged-seller", saved.get("accounts") or {})
+
+            with patch.dict(os.environ, {
+                "DM_PLATFORM_STATE": state,
+                "DM_PLATFORM_LIVE": "0",
+            }, clear=False):
+                os.environ.pop("DM_PLATFORM_SIGNING_SECRET", None)
+                code, denied = self.post("/api/platform", {
+                    "method": "POST",
+                    "url": f"{shop}/submit/start",
+                    "headers": [["Authorization", "Bearer not-a-session"]],
+                    "body": base64.b64encode(b'{"kind":"scenario"}').decode(),
+                })
+                self.assertEqual(code, 403)
+                self.assertIn("DM_PLATFORM_SIGNING_SECRET", denied.get("error", ""))
+
+    def test_object_route_refuses_the_compiled_signing_secret(self) -> None:
+        self.get(f"/play?k={TOKEN}")
+        key = "submissions/seller-1/x/package.zip"
+        expires = int(time.time()) + 600
+        payload = f"GET:{key}:{expires}".encode()
+        sig = hmac.new(b"enedi-local-signing-secret", payload, hashlib.sha256).hexdigest()
+        with patch.dict(os.environ, {"DM_PLATFORM_LIVE": "0"}):
+            os.environ.pop("DM_PLATFORM_SIGNING_SECRET", None)
+            code, _, body = self.get(
+                f"/api/object/{key}?expires={expires}&method=GET&sig={sig}")
+            self.assertEqual(code, 403)
+            self.assertIn(b"DM_PLATFORM_SIGNING_SECRET", body)
 
 
 class TestRoleScopedLaunch(unittest.TestCase):

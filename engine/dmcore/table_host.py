@@ -71,10 +71,11 @@ def join_url(
     return str(url)
 
 
-def join_bases(host_header: str, lan_ips: list[str]) -> list[str]:
+def join_bases(host_header: str, lan_ips: list[str], port: int = 0) -> list[str]:
     body = _call({
         "op": "join_bases",
         "host_header": host_header or "",
+        "port": int(port or 0),
         "lan_ips": list(lan_ips),
     })
     bases = body.get("bases")

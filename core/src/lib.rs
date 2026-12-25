@@ -517,6 +517,24 @@ mod python {
         crate::platform::verify_object_url_for(secret, url, now, method)
             .map_err(PyValueError::new_err)
     }
+    #[pyfunction(name = "verify_session")]
+    fn host_verify_session(
+        token: &str,
+        now: i64,
+        issuer: &str,
+        secret: &[u8],
+        jwks_json: Option<&str>,
+    ) -> PyResult<String> {
+        let jwks = match jwks_json {
+            Some(raw) if !raw.is_empty() => Some(
+                serde_json::from_str(raw).map_err(|err| PyValueError::new_err(err.to_string()))?,
+            ),
+            _ => None,
+        };
+        let claims = crate::platform::verify_session(token, now, issuer, secret, jwks.as_ref())
+            .map_err(PyValueError::new_err)?;
+        Ok(json!({"sub": claims.sub, "exp": claims.exp, "iss": claims.iss}).to_string())
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
@@ -579,6 +597,7 @@ mod python {
         m.add_function(wrap_pyfunction!(host_platform, m)?)?;
         m.add_function(wrap_pyfunction!(host_table, m)?)?;
         m.add_function(wrap_pyfunction!(host_verify_object, m)?)?;
+        m.add_function(wrap_pyfunction!(host_verify_session, m)?)?;
         Ok(())
     }
 }

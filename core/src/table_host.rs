@@ -124,6 +124,24 @@ fn collect_interface_ips(ips: &mut Vec<String>) {
         }
         libc::freeifaddrs(ifap);
     }
+    #[cfg(windows)]
+    collect_windows_interface_ips(ips);
+}
+
+#[cfg(windows)]
+fn collect_windows_interface_ips(ips: &mut Vec<String>) {
+    use std::net::ToSocketAddrs;
+    // Windows has no getifaddrs. Resolve the host name so LAN play still sees
+    // the addresses this machine publishes, in addition to the default route.
+    let host = std::env::var("COMPUTERNAME").unwrap_or_default();
+    if host.is_empty() {
+        return;
+    }
+    if let Ok(addrs) = (host.as_str(), 0).to_socket_addrs() {
+        for addr in addrs {
+            push_lan_ip(ips, addr.ip());
+        }
+    }
 }
 
 fn push_lan_ip(ips: &mut Vec<String>, ip: IpAddr) {
@@ -325,6 +343,23 @@ mod tests {
                 assert!(ips.contains(&ip), "{ip} missing from {ips:?}");
             }
         }
+    }
+
+    #[test]
+    fn join_bases_keep_the_listen_port_when_the_host_header_omits_it() {
+        let bases = join_bases("table.local", 8765, &["192.168.4.20".into()]);
+        assert!(
+            bases.iter().any(|base| base == "http://127.0.0.1:8765"),
+            "{bases:?}"
+        );
+        assert!(
+            bases.iter().any(|base| base == "http://192.168.4.20:8765"),
+            "{bases:?}"
+        );
+        assert!(
+            !bases.iter().any(|base| base.contains(":8000")),
+            "{bases:?}"
+        );
     }
 
     #[test]

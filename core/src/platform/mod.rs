@@ -241,7 +241,7 @@ fn jwks_of(providers: &Value) -> Option<Value> {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(url) = providers.get("jwks_url").and_then(Value::as_str) {
         if !url.is_empty() {
-            return fetch::fetch_jwks(url).ok();
+            return Some(fetch::fetch_jwks(url).unwrap_or_else(|_| json!({"keys": []})));
         }
     }
     None
@@ -314,8 +314,22 @@ fn shop_call(state: &PlatformState, request: &Request, now: i64) -> Value {
     }
 }
 
+fn schedule_attested(request: &Request) -> bool {
+    let trigger = header(&request.headers, "x-neon-trigger-invocation-id");
+    if trigger.is_empty() {
+        return false;
+    }
+    let want = request
+        .providers
+        .get("schedule_secret")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let got = header(&request.headers, "x-enedi-schedule-secret");
+    !want.is_empty() && got == want
+}
+
 fn sync_caller(state: &PlatformState, request: &Request, now: i64) -> Result<String, HttpError> {
-    if !header(&request.headers, "x-neon-trigger-invocation-id").is_empty() {
+    if schedule_attested(request) {
         return Ok("schedule".into());
     }
     let auth = header(&request.headers, "authorization");
@@ -404,6 +418,7 @@ fn sync_call(state: &PlatformState, request: &Request, now: i64) -> Value {
                         row["source_id"] = source.clone();
                     }
                 }
+                remember_learned_tokens(&mut next, &learned);
                 report.insert(platform, json!({"ok": true, "posts": posts.len()}));
             }
             Err(social::SyncSkip(message)) => {
@@ -421,6 +436,18 @@ fn sync_call(state: &PlatformState, request: &Request, now: i64) -> Value {
     let mut next = commit(next);
     log_line(&mut next, &format!("socialsync {caller} {report:?}"));
     ok(next, 200, body)
+}
+
+fn remember_learned_tokens(state: &mut PlatformState, learned: &Value) {
+    for key in ["instagram_token", "tiktok_refresh_token"] {
+        if let Some(value) = learned.get(key).and_then(Value::as_str) {
+            if !value.is_empty() {
+                state
+                    .tokens
+                    .insert(key.to_string(), json!({ "value": value }));
+            }
+        }
+    }
 }
 
 fn restore(state: &PlatformState) -> Value {
@@ -642,6 +669,7 @@ mod tests {
         json!({
             "signing_secret": SECRET,
             "issuer": ISS,
+            "schedule_secret": "schedule-secret",
             "accounts": {
                 "seller-1": {
                     "name": "Ada",
@@ -1245,14 +1273,20 @@ mod tests {
 
         let synced = call(json!({
             "op": "sync", "method": "POST", "now": NOW, "providers": providers(),
-            "headers": {"x-neon-trigger-invocation-id": "tick-1"},
+            "headers": {
+                "x-neon-trigger-invocation-id": "tick-1",
+                "x-enedi-schedule-secret": "schedule-secret"
+            },
             "state": installed["state"],
             "body": {}
         }));
         assert_eq!(synced["result"]["report"]["bluesky"]["ok"], true);
         let duplicate = call(json!({
             "op": "sync", "method": "POST", "now": NOW, "providers": providers(),
-            "headers": {"x-neon-trigger-invocation-id": "tick-1"},
+            "headers": {
+                "x-neon-trigger-invocation-id": "tick-1",
+                "x-enedi-schedule-secret": "schedule-secret"
+            },
             "state": synced["state"],
             "body": {}
         }));
@@ -1266,6 +1300,16 @@ mod tests {
         assert_eq!(unsigned_sync["ok"], false);
         assert_eq!(
             unsigned_sync["state"]["posts"].as_object().unwrap().len(),
+            1
+        );
+        let forged_trigger = call(json!({
+            "op": "sync", "method": "POST", "now": NOW, "providers": providers(),
+            "headers": {"x-neon-trigger-invocation-id": "tick-forged"},
+            "state": synced["state"], "body": {}
+        }));
+        assert_eq!(forged_trigger["ok"], false);
+        assert_eq!(
+            forged_trigger["state"]["posts"].as_object().unwrap().len(),
             1
         );
 
@@ -1685,6 +1729,55 @@ mod tests {
         }));
         assert_eq!(refused["ok"], false);
         assert_eq!(refused["state"]["submissions"], json!({}));
+        let hmac = sign_token(SECRET.as_bytes(), "seller-1", ISS, NOW + 600);
+        let forged = call(json!({
+            "op": "shop", "route": "/submit/start", "method": "POST", "now": NOW,
+            "headers": {"authorization": format!("Bearer {hmac}")},
+            "providers": providers,
+            "body": {
+                "kind": "scenario", "item_id": "fog-chapel", "title": "Fog",
+                "package": {"bytes": 12, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                "declarations": declared()
+            }
+        }));
+        assert_eq!(forged["ok"], false, "{forged}");
+        assert_eq!(forged["state"]["submissions"], json!({}));
+    }
+
+    #[test]
+    fn a_session_without_exp_is_refused() {
+        let header = sign::b64url_encode(br#"{"alg":"HS256","typ":"JWT"}"#);
+        let payload = sign::b64url_encode(
+            json!({"sub": "seller-1", "iss": ISS})
+                .to_string()
+                .as_bytes(),
+        );
+        let signing = format!("{header}.{payload}");
+        let sig = sign::b64url_encode(&sign::hmac_sha256(SECRET.as_bytes(), signing.as_bytes()));
+        let token = format!("{signing}.{sig}");
+        let started = call(json!({
+            "op": "shop", "route": "/submit/start", "method": "POST", "now": NOW,
+            "headers": {"authorization": format!("Bearer {token}")},
+            "providers": providers(),
+            "body": {
+                "kind": "scenario", "item_id": "fog-chapel", "title": "Fog",
+                "package": {"bytes": 12, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                "declarations": declared()
+            }
+        }));
+        assert_eq!(started["ok"], false, "{started}");
+        assert_eq!(started["state"]["submissions"], json!({}));
+    }
+
+    #[test]
+    fn learned_social_tokens_are_stored_for_reload() {
+        let mut state = PlatformState::default();
+        remember_learned_tokens(
+            &mut state,
+            &json!({"instagram_token": "ig-next", "tiktok_refresh_token": "tt-next"}),
+        );
+        assert_eq!(state.tokens["instagram_token"]["value"], "ig-next");
+        assert_eq!(state.tokens["tiktok_refresh_token"]["value"], "tt-next");
     }
 
     #[test]

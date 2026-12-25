@@ -56,6 +56,9 @@ class TestTableHost(unittest.TestCase):
             "lan_ips": ["192.168.4.20"],
         })))
         self.assertEqual(url["join_url"], f"http://192.168.4.20:8765/join?k={TOKEN}")
+        bases = table_host.join_bases("table.local", ["192.168.4.20"], 8765)
+        self.assertIn("http://192.168.4.20:8765", bases)
+        self.assertNotIn("http://192.168.4.20:8000", bases)
         event = json.loads(enedi_core.table_host(json.dumps({"op": "stream_event", "revision": 4})))
         self.assertIn('"state_revision":4', event["event"])
         self.assertNotIn("token", event["event"])

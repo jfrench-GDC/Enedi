@@ -601,6 +601,7 @@ class App:
         self.last_callout: dict | None = None
         # Monotonic table revision for remote /api/state polling (ETag).
         self.state_revision = 1
+        self.listen_port = 0
         self.transcriber = transcriber or get_transcriber()
         self.index_html = self._load_index()
         self.gm_html = self._load_gm()
@@ -3431,7 +3432,7 @@ class App:
             "running_title": self.scenario.title,
             "provider": getattr(self.provider, "name", ""),
             "token": self.token,
-            "bases": _join_bases(host),
+            "bases": _join_bases(host, getattr(self, "listen_port", 0)),
             "join_url": self.join_url(host),
             "public_url": self.public_url,
             "scenarios": scenarios,
@@ -3599,9 +3600,10 @@ def _port_from_host(host_header: str) -> int:
     return int(port)
 
 
-def _join_bases(host_header: str) -> list[str]:
+def _join_bases(host_header: str, port: int = 0) -> list[str]:
     """Origins a phone on this LAN can open. The token is added by the library page."""
-    return table_host.join_bases(host_header, lan_ips())
+    listen = int(port or 0) or _port_from_host(host_header)
+    return table_host.join_bases(host_header, lan_ips(), listen)
 
 
 # --------------------------------------------------------------------------- #
@@ -4826,7 +4828,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             # Keep the terminal readable: one line per request, no timestamps.
             sys.stderr.write("  %s\n" % (fmt % args))
 
-    return ThreadingHTTPServer((host, port), Handler)
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    app.listen_port = int(httpd.server_address[1])
+    return httpd
 
 
 # --------------------------------------------------------------------------- #

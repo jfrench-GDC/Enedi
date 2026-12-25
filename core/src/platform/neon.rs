@@ -6,8 +6,29 @@
 use postgres::{Client, NoTls};
 use serde_json::{json, Map, Value};
 
+const HOST_STATE_KEY: &str = "enedi_host_state";
+
+pub fn tls_required(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    if lower.contains("sslmode=disable") {
+        return false;
+    }
+    lower.contains("sslmode=require")
+        || lower.contains("sslmode=verify-ca")
+        || lower.contains("sslmode=verify-full")
+        || lower.contains("neon.tech")
+}
+
 pub fn connect(url: &str) -> Result<Client, String> {
-    Client::connect(url, NoTls).map_err(|err| err.to_string())
+    if tls_required(url) {
+        let connector = native_tls::TlsConnector::builder()
+            .build()
+            .map_err(|err| err.to_string())?;
+        let tls = postgres_native_tls::MakeTlsConnector::new(connector);
+        Client::connect(url, tls).map_err(|err| err.to_string())
+    } else {
+        Client::connect(url, NoTls).map_err(|err| err.to_string())
+    }
 }
 
 pub fn seller_profile(client: &mut Client, uid: &str) -> Result<Option<Value>, String> {
@@ -32,15 +53,53 @@ pub fn is_admin(client: &mut Client, uid: &str) -> Result<bool, String> {
 }
 
 pub fn load_state(client: &mut Client) -> Result<Value, String> {
-    let mut state = json!({});
-    state["submissions"] = rows_by_id(client, "select * from shop_submissions", "id")?;
-    state["checks"] = rows_by_id(client, "select * from shop_checks", "submission_id")?;
-    state["reports"] = rows_by_id(client, "select * from shop_reports", "id")?;
-    state["catalog"] = catalog(client)?;
-    state["social_accounts"] = social_accounts(client)?;
-    state["posts"] = posts(client)?;
-    state["tokens"] = secrets(client)?;
+    let mut state = load_snapshot(client)?.unwrap_or_else(|| json!({}));
+    overlay_table(
+        &mut state,
+        "submissions",
+        rows_by_id(client, "select * from shop_submissions", "id"),
+    );
+    overlay_table(
+        &mut state,
+        "checks",
+        rows_by_id(client, "select * from shop_checks", "submission_id"),
+    );
+    overlay_table(
+        &mut state,
+        "reports",
+        rows_by_id(client, "select * from shop_reports", "id"),
+    );
+    overlay_table(&mut state, "catalog", catalog(client));
+    overlay_table(&mut state, "social_accounts", social_accounts(client));
+    overlay_table(&mut state, "posts", posts(client));
+    overlay_table(&mut state, "tokens", secrets(client));
     Ok(state)
+}
+
+fn overlay_table(state: &mut Value, key: &str, loaded: Result<Value, String>) {
+    if let Ok(value) = loaded {
+        if !state.is_object() {
+            *state = json!({});
+        }
+        state[key] = value;
+    }
+}
+
+fn load_snapshot(client: &mut Client) -> Result<Option<Value>, String> {
+    let rows = match client.query(
+        "select value from platform_secrets where key = $1",
+        &[&HOST_STATE_KEY],
+    ) {
+        Ok(rows) => rows,
+        Err(_) => return Ok(None),
+    };
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    let raw: String = row.get("value");
+    serde_json::from_str(&raw)
+        .map(Some)
+        .map_err(|err| err.to_string())
 }
 
 fn rows_by_id(client: &mut Client, sql: &str, key: &str) -> Result<Value, String> {
@@ -51,7 +110,9 @@ fn rows_by_id(client: &mut Client, sql: &str, key: &str) -> Result<Value, String
         if let Some(id) = value.get(key).and_then(Value::as_str) {
             out.insert(id.to_string(), value);
         } else if let Some(id) = value.get(key) {
-            out.insert(id.to_string().trim_matches('"').to_string(), value);
+            if !id.is_null() {
+                out.insert(id.to_string().trim_matches('"').to_string(), value);
+            }
         }
     }
     Ok(Value::Object(out))
@@ -111,6 +172,9 @@ fn secrets(client: &mut Client) -> Result<Value, String> {
     let mut out = Map::new();
     for row in rows {
         let key: String = row.get("key");
+        if key == HOST_STATE_KEY {
+            continue;
+        }
         out.insert(
             key,
             json!({
@@ -127,6 +191,16 @@ pub fn save_state(client: &mut Client, state: &Value) -> Result<(), String> {
             upsert_submission(client, id, row)?;
         }
     }
+    if let Some(checks) = state.get("checks").and_then(Value::as_object) {
+        for (id, row) in checks {
+            upsert_check(client, id, row)?;
+        }
+    }
+    if let Some(reports) = state.get("reports").and_then(Value::as_object) {
+        for (id, row) in reports {
+            upsert_report(client, id, row)?;
+        }
+    }
     if let Some(posts) = state.get("posts").and_then(Value::as_object) {
         for post in posts.values() {
             upsert_post(client, post)?;
@@ -134,6 +208,9 @@ pub fn save_state(client: &mut Client, state: &Value) -> Result<(), String> {
     }
     if let Some(tokens) = state.get("tokens").and_then(Value::as_object) {
         for (key, token) in tokens {
+            if key == HOST_STATE_KEY {
+                continue;
+            }
             if let Some(value) = token.get("value").and_then(Value::as_str) {
                 client
                     .execute(
@@ -164,7 +241,51 @@ pub fn save_state(client: &mut Client, state: &Value) -> Result<(), String> {
                 .map_err(|err| err.to_string())?;
         }
     }
+    let snapshot = state.to_string();
+    client
+        .execute(
+            "insert into platform_secrets (key, value) values ($1, $2)
+             on conflict (key) do update set value = excluded.value, updated_at = now()",
+            &[&HOST_STATE_KEY, &snapshot],
+        )
+        .map_err(|err| err.to_string())?;
     Ok(())
+}
+
+pub fn merge_loaded_state(live: &Value, loaded: &Value) -> Value {
+    let mut next = if live.is_object() {
+        live.clone()
+    } else {
+        json!({})
+    };
+    let Some(object) = loaded.as_object() else {
+        return next;
+    };
+    for (key, value) in object {
+        if key == "accounts" {
+            if !next["accounts"].is_object() {
+                next["accounts"] = json!({});
+            }
+            if let Some(accounts) = value.as_object() {
+                for (id, account) in accounts {
+                    next["accounts"][id] = account.clone();
+                }
+            }
+            continue;
+        }
+        if value.is_null() {
+            continue;
+        }
+        if let (Some(existing), Some(incoming)) =
+            (next.get(key).and_then(Value::as_object), value.as_object())
+        {
+            if incoming.is_empty() && !existing.is_empty() {
+                continue;
+            }
+        }
+        next[key] = value.clone();
+    }
+    next
 }
 
 fn upsert_submission(client: &mut Client, id: &str, row: &Value) -> Result<(), String> {
@@ -236,6 +357,54 @@ fn upsert_submission(client: &mut Client, id: &str, row: &Value) -> Result<(), S
     Ok(())
 }
 
+fn upsert_check(client: &mut Client, id: &str, row: &Value) -> Result<(), String> {
+    let flags = row.get("flags").cloned().unwrap_or(json!([]));
+    let duplicates = row.get("duplicates").cloned().unwrap_or(json!([]));
+    let ai = row.get("ai").cloned().unwrap_or(json!({}));
+    let seller = row.get("seller").cloned().unwrap_or(json!({}));
+    let fingerprint = row.get("fingerprint").cloned().unwrap_or(json!({}));
+    let submission = row
+        .get("submission_id")
+        .and_then(Value::as_str)
+        .unwrap_or(id);
+    client
+        .execute(
+            "insert into shop_checks (submission_id, flags, duplicates, ai, seller, fingerprint)
+             values ($1::uuid, $2, $3, $4, $5, $6)
+             on conflict (submission_id) do update set
+               flags = excluded.flags, duplicates = excluded.duplicates, ai = excluded.ai,
+               seller = excluded.seller, fingerprint = excluded.fingerprint, ran_at = now()",
+            &[&submission, &flags, &duplicates, &ai, &seller, &fingerprint],
+        )
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+fn upsert_report(client: &mut Client, id: &str, row: &Value) -> Result<(), String> {
+    let submission = row
+        .get("submission_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if submission.is_empty() {
+        return Ok(());
+    }
+    let reporter = row.get("reporter_id").and_then(Value::as_str).unwrap_or("");
+    let reason = row.get("reason").and_then(Value::as_str).unwrap_or("other");
+    let details = row.get("details").and_then(Value::as_str).unwrap_or("");
+    let status = row.get("status").and_then(Value::as_str).unwrap_or("open");
+    let resolution = row.get("resolution").and_then(Value::as_str).unwrap_or("");
+    client
+        .execute(
+            "insert into shop_reports (id, submission_id, reporter_id, reason, details, status, resolution)
+             values ($1::uuid, $2::uuid, $3, $4, $5, $6, $7)
+             on conflict (id) do update set
+               status = excluded.status, resolution = excluded.resolution, details = excluded.details",
+            &[&id, &submission, &reporter, &reason, &details, &status, &resolution],
+        )
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
 fn upsert_post(client: &mut Client, post: &Value) -> Result<(), String> {
     let platform = post.get("platform").and_then(Value::as_str).unwrap_or("");
     let external = post
@@ -266,12 +435,15 @@ fn upsert_post(client: &mut Client, post: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn row_json(row: &postgres::Row) -> Value {
+pub fn row_json(row: &postgres::Row) -> Value {
     let mut out = Map::new();
     for (i, column) in row.columns().iter().enumerate() {
         let name = column.name().to_string();
         let value = if let Ok(v) = row.try_get::<_, Option<String>>(i) {
             v.map(Value::String).unwrap_or(Value::Null)
+        } else if let Ok(v) = row.try_get::<_, Option<uuid::Uuid>>(i) {
+            v.map(|id| Value::String(id.to_string()))
+                .unwrap_or(Value::Null)
         } else if let Ok(v) = row.try_get::<_, Option<bool>>(i) {
             v.map(Value::Bool).unwrap_or(Value::Null)
         } else if let Ok(v) = row.try_get::<_, Option<i32>>(i) {
@@ -280,10 +452,91 @@ fn row_json(row: &postgres::Row) -> Value {
             v.map(|n| json!(n)).unwrap_or(Value::Null)
         } else if let Ok(v) = row.try_get::<_, Option<Value>>(i) {
             v.unwrap_or(Value::Null)
+        } else if let Ok(v) = row.try_get::<_, Option<std::time::SystemTime>>(i) {
+            v.map(|stamp| {
+                let secs = stamp
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                Value::String(secs.to_string())
+            })
+            .unwrap_or(Value::Null)
         } else {
             Value::Null
         };
         out.insert(name, value);
     }
     Value::Object(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neon_urls_require_tls() {
+        assert!(tls_required(
+            "postgresql://enedi:secret@ep-example.neon.tech/neondb"
+        ));
+        assert!(tls_required(
+            "postgresql://enedi:secret@db.example/neondb?sslmode=require"
+        ));
+        assert!(!tls_required(
+            "postgresql://ubuntu@localhost/postgres?sslmode=disable"
+        ));
+    }
+
+    #[test]
+    fn a_partial_database_snapshot_does_not_drop_live_keys() {
+        let live = json!({
+            "entitlements": {"buyer-1:fog-chapel": {"item": "fog-chapel"}},
+            "installed": {"fog-chapel": {"sha256": "abc"}},
+            "receipts": {"tick-1": {"ok": true}},
+            "objects": {"cover.png": "YQ=="},
+            "checks": {"sub-1": {"flags": []}},
+            "reports": {"rep-1": {"status": "open"}},
+            "accounts": {"seller-1": {"admin": false}}
+        });
+        let loaded = json!({
+            "submissions": {},
+            "posts": {},
+            "tokens": {},
+            "social_accounts": {},
+            "accounts": {"seller-1": {"admin": true, "name": "Ada"}}
+        });
+        let merged = merge_loaded_state(&live, &loaded);
+        assert_eq!(
+            merged["entitlements"]["buyer-1:fog-chapel"]["item"],
+            "fog-chapel"
+        );
+        assert_eq!(merged["installed"]["fog-chapel"]["sha256"], "abc");
+        assert_eq!(merged["receipts"]["tick-1"]["ok"], true);
+        assert_eq!(merged["objects"]["cover.png"], "YQ==");
+        assert_eq!(merged["checks"]["sub-1"]["flags"], json!([]));
+        assert_eq!(merged["reports"]["rep-1"]["status"], "open");
+        assert_eq!(merged["accounts"]["seller-1"]["admin"], true);
+    }
+
+    #[test]
+    fn uuid_columns_reload_as_text() {
+        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
+        });
+        let Ok(mut client) = connect(&url) else {
+            return;
+        };
+        client
+            .batch_execute(
+                "create temp table uuid_probe (id uuid primary key, title text);
+                 insert into uuid_probe (id, title)
+                 values ('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 'Fog chapel');",
+            )
+            .expect("uuid probe table");
+        let rows = client
+            .query("select * from uuid_probe", &[])
+            .expect("uuid probe rows");
+        let value = row_json(&rows[0]);
+        assert_eq!(value["id"], "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        assert_eq!(value["title"], "Fog chapel");
+    }
 }

@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -127,16 +128,63 @@ def _save_platform_state(state: dict) -> None:
     path.write_text(json.dumps(state), encoding="utf-8")
 
 
-def _jwt_sub(token: str) -> str:
-    parts = token.split(".")
-    if len(parts) != 3:
-        return ""
-    padded = parts[1] + "=" * (-len(parts[1]) % 4)
+_COMPILED_SIGNING_SECRET = "enedi-local-signing-secret"
+
+
+def _signing_secret() -> str:
+    secret = (os.environ.get("DM_PLATFORM_SIGNING_SECRET") or "").strip()
+    if not secret or secret == _COMPILED_SIGNING_SECRET:
+        raise Refused("Set DM_PLATFORM_SIGNING_SECRET before using the shop relay.")
+    return secret
+
+
+def _jwks_url() -> str:
+    given = (os.environ.get("NEON_AUTH_JWKS_URL") or "").strip()
+    if given:
+        return given
+    if os.environ.get("DM_PLATFORM_LIVE") == "1":
+        auth_base = os.environ.get("DM_PLATFORM_AUTH") or PLATFORM["DM_PLATFORM_AUTH"]
+        return f"{auth_base.rstrip('/')}/.well-known/jwks.json"
+    return ""
+
+
+def _fetch_jwks(url: str) -> dict:
     try:
-        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
-    except (ValueError, json.JSONDecodeError):
+        with urllib.request.urlopen(url, timeout=10) as reply:
+            body = json.loads(reply.read().decode("utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError, urllib.error.URLError):
+        return {"keys": []}
+    if isinstance(body, dict) and isinstance(body.get("keys"), list):
+        return body
+    return {"keys": []}
+
+
+def _verified_sub(token: str, issuer: str, secret: str, jwks_url: str) -> str:
+    if not token:
         return ""
-    return str(payload.get("sub") or "")
+    try:
+        import enedi_core
+    except ImportError:
+        return ""
+    verify = getattr(enedi_core, "verify_session", None)
+    if not callable(verify):
+        return ""
+    jwks_json = json.dumps(_fetch_jwks(jwks_url)) if jwks_url else None
+    try:
+        claims = json.loads(verify(token, int(time.time()), issuer, secret.encode("utf-8"), jwks_json))
+    except Exception:
+        return ""
+    return str(claims.get("sub") or "")
+
+
+def _schedule_headers(headers: dict) -> dict:
+    cleaned = {key.lower(): value for key, value in headers.items()}
+    want = (os.environ.get("DM_PLATFORM_SCHEDULE_SECRET") or "").strip()
+    got = cleaned.get("x-enedi-schedule-secret") or ""
+    if not want or got != want:
+        cleaned.pop("x-neon-trigger-invocation-id", None)
+        cleaned.pop("x-enedi-schedule-secret", None)
+    return cleaned
 
 
 def _rewrite_objects(value, origin: str):
@@ -158,10 +206,15 @@ def _rust_platform(kind: str, method: str, url: str, headers: dict, data: bytes 
     service = getattr(enedi_core, "platform_service", None)
     if not callable(service):
         raise Refused("The Rust platform host is not installed.")
+    secret = _signing_secret()
     state = _load_platform_state()
     auth = headers.get("Authorization") or headers.get("authorization") or ""
     token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-    sub = _jwt_sub(token)
+    auth_base = PLATFORM["DM_PLATFORM_AUTH"]
+    issuer = os.environ.get("DM_PLATFORM_ISSUER") or "{0.scheme}://{0.netloc}".format(
+        urlsplit(os.environ.get("DM_PLATFORM_AUTH") or auth_base))
+    jwks_url = _jwks_url()
+    sub = _verified_sub(token, issuer, secret, jwks_url)
     if sub:
         accounts = state.setdefault("accounts", {})
         accounts.setdefault(sub, {
@@ -180,24 +233,23 @@ def _rust_platform(kind: str, method: str, url: str, headers: dict, data: bytes 
             body = json.loads(data.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             body = {}
-    auth_base = PLATFORM["DM_PLATFORM_AUTH"]
-    issuer = "{0.scheme}://{0.netloc}".format(urlsplit(os.environ.get("DM_PLATFORM_AUTH") or auth_base))
+    providers = {
+        "signing_secret": secret,
+        "issuer": issuer,
+        "live": os.environ.get("DM_PLATFORM_LIVE") == "1",
+        "schedule_secret": (os.environ.get("DM_PLATFORM_SCHEDULE_SECRET") or "").strip(),
+    }
+    if jwks_url:
+        providers["jwks_url"] = jwks_url
     request = {
         "op": "shop" if kind == "shop" else "sync",
         "route": path if kind == "shop" else "",
         "method": method,
-        "now": int(__import__("time").time()),
-        "headers": {key.lower(): value for key, value in headers.items()},
+        "now": int(time.time()),
+        "headers": _schedule_headers(headers),
         "body": body,
         "state": state,
-        "providers": {
-            "signing_secret": os.environ.get("DM_PLATFORM_SIGNING_SECRET")
-            or "enedi-local-signing-secret",
-            "issuer": os.environ.get("DM_PLATFORM_ISSUER") or issuer,
-            "jwks_url": (os.environ.get("NEON_AUTH_JWKS_URL")
-                         or f"{(os.environ.get('DM_PLATFORM_AUTH') or auth_base).rstrip('/')}/.well-known/jwks.json"),
-            "live": os.environ.get("DM_PLATFORM_LIVE") == "1",
-        },
+        "providers": providers,
     }
     reply = json.loads(service(json.dumps(request)))
     if reply.get("ok") and isinstance(reply.get("state"), dict):
@@ -226,8 +278,7 @@ def object_request(method: str, path: str, query: str, body: bytes) -> tuple[int
         import enedi_core
     except ImportError as err:
         raise Refused("The Rust platform host is not installed.") from err
-    secret = (os.environ.get("DM_PLATFORM_SIGNING_SECRET")
-              or "enedi-local-signing-secret").encode("utf-8")
+    secret = _signing_secret().encode("utf-8")
     key = path.removeprefix("/api/object/")
     url = f"https://packages.test/{key}?{query}"
     want = "PUT" if method in ("PUT", "POST") else "GET"
@@ -235,7 +286,7 @@ def object_request(method: str, path: str, query: str, body: bytes) -> tuple[int
     if not callable(verify):
         raise Refused("The Rust platform host is not installed.")
     try:
-        verify(secret, url, int(__import__("time").time()), want)
+        verify(secret, url, int(time.time()), want)
     except Exception:
         return 403, b'{"error":"The download link is unsigned."}', "application/json; charset=utf-8"
     state = _load_platform_state()
@@ -245,7 +296,7 @@ def object_request(method: str, path: str, query: str, body: bytes) -> tuple[int
             "op": "shop",
             "route": "/upload",
             "method": "PUT",
-            "now": int(__import__("time").time()),
+            "now": int(time.time()),
             "state": state,
             "providers": {"signing_secret": secret.decode("utf-8")},
             "body": {"key": key, "bytes_b64": base64.b64encode(body).decode("ascii")},

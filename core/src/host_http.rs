@@ -34,6 +34,8 @@ pub struct HostConfig {
     pub live: bool,
     pub database_url: String,
     pub state_path: String,
+    pub table_upstream: String,
+    pub schedule_secret: String,
 }
 
 impl Default for HostConfig {
@@ -51,6 +53,8 @@ impl Default for HostConfig {
             live: false,
             database_url: String::new(),
             state_path: String::new(),
+            table_upstream: String::new(),
+            schedule_secret: String::new(),
         }
     }
 }
@@ -71,22 +75,24 @@ impl Host {
     }
 
     fn load_persisted(&mut self) {
+        let mut file_state = json!({});
+        if !self.config.state_path.is_empty() {
+            if let Ok(text) = std::fs::read_to_string(&self.config.state_path) {
+                if let Ok(state) = serde_json::from_str(&text) {
+                    file_state = state;
+                }
+            }
+        }
         if !self.config.database_url.is_empty() {
             if let Ok(mut client) = crate::platform::neon::connect(&self.config.database_url) {
                 if let Ok(state) = crate::platform::neon::load_state(&mut client) {
-                    self.platform_state = state;
+                    self.platform_state =
+                        crate::platform::neon::merge_loaded_state(&file_state, &state);
                     return;
                 }
             }
         }
-        if self.config.state_path.is_empty() {
-            return;
-        }
-        if let Ok(text) = std::fs::read_to_string(&self.config.state_path) {
-            if let Ok(state) = serde_json::from_str(&text) {
-                self.platform_state = state;
-            }
-        }
+        self.platform_state = file_state;
     }
 
     fn persist(&self) {
@@ -113,6 +119,14 @@ pub fn resolve_table_token(configured: &str, lan: bool) -> String {
     }
 }
 
+pub fn resolve_guest_token(configured: &str, lan: bool) -> String {
+    if lan && (configured.is_empty() || configured == "host-token") {
+        random_secret()
+    } else {
+        configured.to_string()
+    }
+}
+
 pub fn resolve_signing_secret(configured: &str, lan: bool) -> Result<String, String> {
     if configured.is_empty() {
         if lan {
@@ -130,15 +144,7 @@ pub fn resolve_signing_secret(configured: &str, lan: bool) -> Result<String, Str
 
 pub fn random_secret() -> String {
     let mut bytes = [0u8; 16];
-    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
-        let _ = std::io::Read::read_exact(&mut file, &mut bytes);
-    } else {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(1);
-        bytes[..16].copy_from_slice(&nanos.to_le_bytes()[..16]);
-    }
+    getrandom::getrandom(&mut bytes).expect("the host needs an OS random source");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -159,11 +165,64 @@ pub fn serve(listener: TcpListener, host: Arc<Mutex<Host>>) -> std::io::Result<(
 
 pub fn handle_client(mut stream: TcpStream, host: Arc<Mutex<Host>>) -> std::io::Result<()> {
     let request = read_request(&mut stream)?;
-    let response = {
-        let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
-        dispatch(&mut host, &request)
+    let upstream = {
+        let host = host.lock().unwrap_or_else(|err| err.into_inner());
+        host.config.table_upstream.clone()
     };
+    if !upstream.is_empty() && is_table_route(&request.path) {
+        return proxy_table(&mut stream, &upstream, &request);
+    }
+    let response = dispatch_shared(&host, &request);
     write_response(&mut stream, &response)
+}
+
+fn is_table_route(path: &str) -> bool {
+    !(path.starts_with("/object/")
+        || path == "/socialsync"
+        || path == "/api/join"
+        || is_shop_route(path))
+}
+
+fn proxy_table(
+    stream: &mut TcpStream,
+    upstream: &str,
+    request: &HttpRequest,
+) -> std::io::Result<()> {
+    let target = upstream
+        .trim_end_matches('/')
+        .trim_start_matches("http://")
+        .trim_start_matches("https://");
+    let mut remote = TcpStream::connect(target)?;
+    let query = if request.query.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", request.query)
+    };
+    let mut out = format!("{} {}{} HTTP/1.1\r\n", request.method, request.path, query);
+    for (name, value) in &request.headers {
+        if name == "host" || name == "content-length" {
+            continue;
+        }
+        out.push_str(&format!("{name}: {value}\r\n"));
+    }
+    out.push_str(&format!("Host: {target}\r\n"));
+    out.push_str(&format!("Content-Length: {}\r\n\r\n", request.body.len()));
+    remote.write_all(out.as_bytes())?;
+    remote.write_all(&request.body)?;
+    let mut buf = Vec::new();
+    remote.read_to_end(&mut buf)?;
+    stream.write_all(&buf)
+}
+
+fn dispatch_shared(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> HttpResponse {
+    if request.path == "/socialsync" || (request.path == "/" && request.method == "POST") {
+        return social_unlocked(host, request);
+    }
+    if is_shop_route(&request.path) {
+        return shop_unlocked(host, request);
+    }
+    let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
+    dispatch(&mut host, request)
 }
 
 struct HttpRequest {
@@ -469,9 +528,28 @@ fn providers(host: &Host) -> Value {
         "signing_secret": host.config.signing_secret,
         "issuer": host.config.issuer,
         "live": host.config.live,
+        "schedule_secret": host.config.schedule_secret,
     });
     if !host.config.jwks_url.is_empty() {
         providers["jwks_url"] = json!(host.config.jwks_url);
+    }
+    let mut secrets = serde_json::Map::new();
+    for key in [
+        "X_BEARER_TOKEN",
+        "DISCORD_BOT_TOKEN",
+        "INSTAGRAM_TOKEN",
+        "TIKTOK_CLIENT_KEY",
+        "TIKTOK_CLIENT_SECRET",
+        "TIKTOK_REFRESH_TOKEN",
+    ] {
+        if let Ok(value) = std::env::var(key) {
+            if !value.is_empty() {
+                secrets.insert(key.into(), json!(value));
+            }
+        }
+    }
+    if !secrets.is_empty() {
+        providers["secrets"] = Value::Object(secrets);
     }
     if let (Ok(bucket), Ok(access), Ok(secret)) = (
         std::env::var("SHOP_BUCKET").or_else(|_| std::env::var("AWS_S3_BUCKET")),
@@ -517,10 +595,12 @@ fn attach_account(host: &mut Host, request: &HttpRequest) {
         return;
     };
     let providers = providers(host);
-    let jwks = providers
-        .get("jwks_url")
-        .and_then(Value::as_str)
-        .and_then(|url| crate::platform::fetch::fetch_jwks(url).ok());
+    let jwks = match providers.get("jwks_url").and_then(Value::as_str) {
+        Some(url) if !url.is_empty() => {
+            Some(crate::platform::fetch::fetch_jwks(url).unwrap_or_else(|_| json!({"keys": []})))
+        }
+        _ => None,
+    };
     let Ok(claims) = crate::platform::verify_session(
         token,
         now_secs(),
@@ -534,11 +614,8 @@ fn attach_account(host: &mut Host, request: &HttpRequest) {
         return;
     };
     if let Ok(state) = crate::platform::neon::load_state(&mut client) {
-        if let Some(object) = state.as_object() {
-            for (key, value) in object {
-                host.platform_state[key] = value.clone();
-            }
-        }
+        host.platform_state =
+            crate::platform::neon::merge_loaded_state(&host.platform_state, &state);
     }
     if let Ok(Some(profile)) = crate::platform::neon::seller_profile(&mut client, &claims.sub) {
         if !host.platform_state.is_object() {
@@ -587,8 +664,13 @@ fn social(host: &mut Host, request: &HttpRequest) -> HttpResponse {
     if let Some(auth) = request.headers.get("authorization") {
         headers.insert("authorization".into(), json!(auth));
     }
-    if let Some(trigger) = request.headers.get("x-neon-trigger-invocation-id") {
-        headers.insert("x-neon-trigger-invocation-id".into(), json!(trigger));
+    if schedule_header_ok(host, request) {
+        if let Some(trigger) = request.headers.get("x-neon-trigger-invocation-id") {
+            headers.insert("x-neon-trigger-invocation-id".into(), json!(trigger));
+        }
+        if let Some(secret) = request.headers.get("x-enedi-schedule-secret") {
+            headers.insert("x-enedi-schedule-secret".into(), json!(secret));
+        }
     }
     let reply = platform::platform_service(
         &json!({
@@ -603,6 +685,51 @@ fn social(host: &mut Host, request: &HttpRequest) -> HttpResponse {
         .to_string(),
     );
     platform_reply(host, reply, false)
+}
+
+fn schedule_header_ok(host: &Host, request: &HttpRequest) -> bool {
+    if host.config.schedule_secret.is_empty() {
+        return false;
+    }
+    request
+        .headers
+        .get("x-enedi-schedule-secret")
+        .map(String::as_str)
+        == Some(host.config.schedule_secret.as_str())
+}
+
+fn shop_unlocked(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> HttpResponse {
+    let mut local = {
+        let host = host.lock().unwrap_or_else(|err| err.into_inner());
+        Host {
+            config: host.config.clone(),
+            platform_state: host.platform_state.clone(),
+        }
+    };
+    let response = shop(&mut local, request);
+    if response.status < 400 {
+        let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
+        host.platform_state = local.platform_state;
+        host.persist();
+    }
+    response
+}
+
+fn social_unlocked(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> HttpResponse {
+    let mut local = {
+        let host = host.lock().unwrap_or_else(|err| err.into_inner());
+        Host {
+            config: host.config.clone(),
+            platform_state: host.platform_state.clone(),
+        }
+    };
+    let response = social(&mut local, request);
+    if response.status < 400 {
+        let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
+        host.platform_state = local.platform_state;
+        host.persist();
+    }
+    response
 }
 
 fn platform_reply(host: &mut Host, reply: Result<String, String>, shop: bool) -> HttpResponse {
@@ -623,7 +750,8 @@ fn platform_reply(host: &mut Host, reply: Result<String, String>, shop: bool) ->
         let mut result = value.get("result").cloned().unwrap_or(json!({}));
         if let Some(store) = crate::platform::objects::ObjectStore::from_providers(&providers(host))
         {
-            rewrite_s3_urls(&mut result, &store);
+            upload_local_objects(host, &store);
+            rewrite_s3_urls(&mut result, &store, now_secs());
         } else {
             rewrite_object_urls(&mut result, &object_origin(host));
         }
@@ -667,7 +795,41 @@ fn rewrite_object_urls(value: &mut Value, origin: &str) {
     }
 }
 
-fn rewrite_s3_urls(value: &mut Value, store: &crate::platform::objects::ObjectStore) {
+fn upload_local_objects(host: &Host, store: &crate::platform::objects::ObjectStore) {
+    let Some(objects) = host
+        .platform_state
+        .get("objects")
+        .and_then(Value::as_object)
+    else {
+        return;
+    };
+    for (key, value) in objects {
+        let Some(encoded) = value.as_str() else {
+            continue;
+        };
+        let Some(bytes) = b64_decode(encoded) else {
+            continue;
+        };
+        let content_type = if key.ends_with(".png") {
+            "image/png"
+        } else if key.ends_with(".jpg") || key.ends_with(".jpeg") {
+            "image/jpeg"
+        } else {
+            "application/zip"
+        };
+        let _ = store.put(key, &bytes, content_type);
+    }
+}
+
+pub fn s3_expires_seconds(expires: i64, now: i64) -> i64 {
+    if expires > 1_000_000_000 {
+        (expires - now).max(1)
+    } else {
+        expires.max(1)
+    }
+}
+
+fn rewrite_s3_urls(value: &mut Value, store: &crate::platform::objects::ObjectStore, now: i64) {
     match value {
         Value::String(text) => {
             if let Some(rest) = text.strip_prefix("https://packages.test/") {
@@ -681,17 +843,17 @@ fn rewrite_s3_urls(value: &mut Value, store: &crate::platform::objects::ObjectSt
                     .find_map(|pair| pair.strip_prefix("expires="))
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(900);
-                *text = store.presign(method, key, expires);
+                *text = store.presign(method, key, s3_expires_seconds(expires, now));
             }
         }
         Value::Array(items) => {
             for item in items {
-                rewrite_s3_urls(item, store);
+                rewrite_s3_urls(item, store, now);
             }
         }
         Value::Object(map) => {
             for child in map.values_mut() {
-                rewrite_s3_urls(child, store);
+                rewrite_s3_urls(child, store, now);
             }
         }
         _ => {}
@@ -1046,5 +1208,55 @@ mod tests {
         assert!(resolve_signing_secret("", true).is_err());
         let local = resolve_signing_secret("", false).unwrap();
         assert_ne!(local, "enedi-local-signing-secret");
+        let guest = resolve_guest_token("", true);
+        assert_ne!(guest, "");
+        assert_ne!(guest, "host-token");
+        assert_eq!(resolve_guest_token("printed-guest", true), "printed-guest");
+    }
+
+    #[test]
+    fn a_client_trigger_header_does_not_run_social_sync() {
+        let (port, host) = start(HostConfig {
+            schedule_secret: "schedule-secret".into(),
+            ..HostConfig::default()
+        });
+        {
+            let mut host = host.lock().unwrap();
+            host.platform_state = json!({
+                "accounts": {
+                    "admin-1": {
+                        "name": "Admin",
+                        "email_verified": true,
+                        "banned": false,
+                        "admin": true
+                    }
+                },
+                "social_accounts": {
+                    "bluesky": {"platform": "bluesky", "handle": "enedi.bsky.social", "enabled": true}
+                },
+                "posts": {}
+            });
+        }
+        let before = host.lock().unwrap().platform_state.clone();
+        let forged = call(
+            port,
+            "POST /socialsync HTTP/1.1\r\nHost: 127.0.0.1\r\nx-neon-trigger-invocation-id: tick-forged\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+        );
+        assert!(forged.contains("401"), "{forged}");
+        assert_eq!(host.lock().unwrap().platform_state, before);
+        let attested = call(
+            port,
+            "POST /socialsync HTTP/1.1\r\nHost: 127.0.0.1\r\nx-neon-trigger-invocation-id: tick-ok\r\nx-enedi-schedule-secret: schedule-secret\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+        );
+        assert!(
+            attested.contains("200") || attested.contains("report"),
+            "{attested}"
+        );
+    }
+
+    #[test]
+    fn s3_presign_uses_remaining_seconds_not_the_absolute_expiry() {
+        assert_eq!(s3_expires_seconds(1_767_000_600, 1_767_000_000), 600);
+        assert_eq!(s3_expires_seconds(900, 1_767_000_000), 900);
     }
 }
