@@ -10,7 +10,7 @@
 | pytest | Engine suite from `engine/` on the Studio workflow (`--engine`); Rules core file list including `core/tests` (`--rules`) |
 | Golden procedure tapes | `python tools/agent_ci.py --tapes` (`--check` and `--executor rust` from `engine/`) |
 | Acceptance, contrast, screenshot diff, Playwright, axe fixture | `.github/workflows/quality.yml` |
-| Shop and social-sync function tests | Quality workflow `platform-functions` (`npm test` in each function folder) |
+| Shop and social-sync function tests | Quality workflow `platform-functions` (`npm test` in each function folder). Rust service logic is `cargo test --locked --manifest-path core/Cargo.toml --lib platform`. Native join, LAN and stream are `cargo test --locked --manifest-path core/Cargo.toml --lib table_host` and `--lib host_http` |
 | Design-system token check and lab fixtures | Quality workflow `design-system` (`design/system/build.py --check`, `node --test design/system/lab.test.js`) |
 
 ## Use locally, not a required check yet

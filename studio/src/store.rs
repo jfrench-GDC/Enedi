@@ -949,6 +949,10 @@ pub fn install_ruleset(
 // ---- Requests -------------------------------------------------------------------
 
 fn shop_post(session: &Session, route: &str, body: &Value, slow: bool) -> Result<Value, String> {
+    #[cfg(feature = "native")]
+    if !crate::native_platform::shop_uses_http() {
+        return crate::native_platform::shop_post(session, route, body);
+    }
     let token = platform::bearer(Some(session)).map_err(Fail::text)?;
     let agent = if slow {
         platform::slow_agent()
@@ -969,6 +973,12 @@ fn shop_post(session: &Session, route: &str, body: &Value, slow: bool) -> Result
 }
 
 fn fetch_bytes(url: &str, limit: usize) -> Result<Vec<u8>, String> {
+    #[cfg(feature = "native")]
+    if !crate::native_platform::shop_uses_http()
+        && crate::native_platform::is_native_object_url(url)
+    {
+        return crate::native_platform::fetch_signed(url, limit);
+    }
     let response = match platform::slow_agent().get(url).call() {
         Ok(response) => response,
         Err(ureq::Error::Status(code, _)) => return Err(format!("The download failed ({code}).")),
@@ -994,6 +1004,30 @@ struct Loaded {
 }
 
 fn load(session: &Session, admin: bool) -> Result<Loaded, String> {
+    #[cfg(feature = "native")]
+    if !crate::native_platform::shop_uses_http() {
+        let (listings, mine, queue, reports) = crate::native_platform::listings(session, admin)?;
+        return Ok(Loaded {
+            listings: listings
+                .into_iter()
+                .filter_map(|row| serde_json::from_value(row).ok())
+                .collect(),
+            mine: mine
+                .into_iter()
+                .filter_map(|row| serde_json::from_value(row).ok())
+                .collect(),
+            queue: queue.map(|rows| {
+                rows.into_iter()
+                    .filter_map(|row| serde_json::from_value(row).ok())
+                    .collect()
+            }),
+            reports: reports.map(|rows| {
+                rows.into_iter()
+                    .filter_map(|row| serde_json::from_value(row).ok())
+                    .collect()
+            }),
+        });
+    }
     let token = platform::bearer(Some(session)).map_err(Fail::text)?;
     let listings = platform::rows(
         &token,
@@ -1065,16 +1099,31 @@ fn submit(session: &Session, draft: Value, package: Package) -> Result<String, S
         .get("upload_url")
         .and_then(Value::as_str)
         .ok_or("The store gave no upload link.")?;
-    match platform::slow_agent()
-        .put(url)
-        .set("Content-Type", "application/zip")
-        .send_bytes(&package.bytes)
-    {
-        Ok(_) => {}
-        Err(ureq::Error::Status(code, _)) => {
-            return Err(format!("The upload was refused ({code})."));
+    let native_upload = {
+        #[cfg(feature = "native")]
+        {
+            crate::native_platform::is_native_object_url(url)
         }
-        Err(ureq::Error::Transport(_)) => return Err(Fail::Offline.text()),
+        #[cfg(not(feature = "native"))]
+        {
+            false
+        }
+    };
+    if native_upload {
+        #[cfg(feature = "native")]
+        crate::native_platform::put_signed(url, &package.bytes)?;
+    } else {
+        match platform::slow_agent()
+            .put(url)
+            .set("Content-Type", "application/zip")
+            .send_bytes(&package.bytes)
+        {
+            Ok(_) => {}
+            Err(ureq::Error::Status(code, _)) => {
+                return Err(format!("The upload was refused ({code})."));
+            }
+            Err(ureq::Error::Transport(_)) => return Err(Fail::Offline.text()),
+        }
     }
     shop_post(session, "/submit/finish", &json!({ "id": id }), true)?;
     Ok(id)
@@ -2024,10 +2073,14 @@ mod tests {
     }
 
     /// Full round trip against the live store. Needs a verified admin test account:
-    /// DM_LIVE_EMAIL, DM_LIVE_PASSWORD_FILE, and DM_CONTENT pointing at scratch content.
+    /// DM_LIVE_EMAIL, DM_LIVE_PASSWORD_FILE, DM_PLATFORM_SHOP, and DM_CONTENT pointing at scratch content.
     #[test]
     #[ignore]
     fn live_submit_review_and_install() {
+        assert!(
+            std::env::var("DM_PLATFORM_SHOP").is_ok_and(|url| !url.is_empty()),
+            "live store needs DM_PLATFORM_SHOP"
+        );
         let email = std::env::var("DM_LIVE_EMAIL").expect("DM_LIVE_EMAIL");
         let password = std::fs::read_to_string(
             std::env::var("DM_LIVE_PASSWORD_FILE").expect("DM_LIVE_PASSWORD_FILE"),

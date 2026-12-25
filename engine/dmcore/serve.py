@@ -80,6 +80,7 @@ from .seats import CLAIM_COOKIE, SEAT_COOKIE, SeatRegistry, campaign_sidecar
 from .procedures import ProcedureError
 from .session import Session, execute_action, replay_seated
 from .session_host import SessionHost, bind_engine_session
+from . import table_host
 from .state import StateStore
 from .portraits import (
     content_type as portrait_content_type,
@@ -605,6 +606,7 @@ class App:
         self.last_callout: dict | None = None
         # Monotonic table revision for remote /api/state polling (ETag).
         self.state_revision = 1
+        self.listen_port = 0
         self.transcriber = transcriber or get_transcriber()
         self.index_html = self._load_index()
         self.gm_html = self._load_gm()
@@ -791,13 +793,14 @@ class App:
 
     def join_url(self, host_header: str = "") -> str:
         """Absolute URL for the QR / phone lobby."""
-        token = self.guest_token or self.token
-        if self.public_url:
-            return f"{self.public_url}/join?k={token}"
-        bases = _join_bases(host_header)
-        # Prefer a LAN IP when available so phones on Wi-Fi can open the QR.
-        base = next((b for b in bases if "127.0.0.1" not in b), bases[0])
-        return f"{base}/join?k={token}"
+        return table_host.join_url(
+            public_url=self.public_url or "",
+            host_header=host_header,
+            port=_port_from_host(host_header),
+            token=self.token,
+            guest_token=self.guest_token or "",
+            lan_ips=lan_ips(),
+        )
 
     def bump_state_revision(self) -> int:
         """Advance the table revision so remote pollers refetch /api/state."""
@@ -3463,7 +3466,7 @@ class App:
             "running_title": self.scenario.title,
             "provider": getattr(self.provider, "name", ""),
             "token": self.token,
-            "bases": _join_bases(host),
+            "bases": _join_bases(host, getattr(self, "listen_port", 0)),
             "join_url": self.join_url(host),
             "public_url": self.public_url,
             "scenarios": scenarios,
@@ -3618,24 +3621,23 @@ def pack_request(body: dict) -> dict:
     raise ValueError("Pack import needs a scan or a commit.")
 
 
-def _join_bases(host_header: str) -> list[str]:
-    """Origins a phone on this LAN can open. The token is added by the library page."""
+def _port_from_host(host_header: str) -> int:
     host = (host_header or "127.0.0.1").split(",")[0].strip()
     port = "8000"
     if host.startswith("["):
-        # [::1]:8000
         if "]" in host and host.endswith("]") is False and ":" in host.split("]", 1)[-1]:
             port = host.rsplit(":", 1)[-1]
     elif ":" in host:
         port = host.rsplit(":", 1)[-1]
     if not port.isdigit():
-        port = "8000"
-    bases = [f"http://127.0.0.1:{port}"]
-    for ip in lan_ips():
-        url = f"http://{ip}:{port}"
-        if url not in bases:
-            bases.append(url)
-    return bases
+        return 8000
+    return int(port)
+
+
+def _join_bases(host_header: str, port: int = 0) -> list[str]:
+    """Origins a phone on this LAN can open. The token is added by the library page."""
+    listen = int(port or 0) or _port_from_host(host_header)
+    return table_host.join_bases(host_header, lan_ips(), listen)
 
 
 # --------------------------------------------------------------------------- #
@@ -3678,22 +3680,12 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             return self._auth_role() is not None
 
         def _revision_headers(self, revision: int) -> dict[str, str]:
-            tag = f'"{int(revision)}"'
-            return {"ETag": tag, "X-State-Revision": str(int(revision))}
+            return table_host.revision_headers(revision)[0]
 
         def _if_none_match(self, revision: int) -> bool:
             """True when If-None-Match matches this table revision (skip body)."""
             raw = (self.headers.get("If-None-Match") or "").strip()
-            if not raw or raw == "*":
-                return False
-            want = f'"{int(revision)}"'
-            for part in raw.split(","):
-                token = part.strip()
-                if token.startswith("W/"):
-                    token = token[2:].strip()
-                if token == want:
-                    return True
-            return False
+            return table_host.revision_headers(revision, raw)[1]
 
         def _seat_claim(self, view: App = app) -> tuple[str | None, str | None]:
             jar = self._cookies()
@@ -3852,7 +3844,8 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 return
             if route == "platform":
                 try:
-                    self._json(200, studio_web.relay(body))
+                    origin = f"http://{self.headers.get('Host') or '127.0.0.1'}"
+                    self._json(200, studio_web.relay(body, origin))
                 except studio_web.Refused as exc:
                     self._json(403, {"error": str(exc)})
                 except OSError:
@@ -3924,6 +3917,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 return
             studio_web = paths.studio_web_dir()
             if studio_web is not None and self._send_studio_file(studio_web, parsed.path):
+                return
+            if parsed.path.startswith("/api/object/"):
+                self._platform_object("GET")
                 return
             if parsed.path == "/api/protocol":
                 # Keep these numbers with core/src/protocol.rs.
@@ -4096,6 +4092,19 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     return
                 self._json(200, rulesets_payload())
                 return
+            if parsed.path == "/api/stream":
+                if not self._token_ok():
+                    self._json(403, {"error": "unauthorized"})
+                    return
+                revision = int(getattr(app, "state_revision", 1) or 1)
+                event = table_host.stream_event(revision)
+                self._send(
+                    200,
+                    event.encode("utf-8"),
+                    "text/event-stream",
+                    self._revision_headers(revision),
+                )
+                return
             if parsed.path == "/api/state":
                 if not self._token_ok():
                     self._json(403, {"error": "unauthorized"})
@@ -4207,7 +4216,49 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 return
             self._json(404, {"error": "not found"})
 
+        def _platform_object(self, method: str) -> None:
+            parsed = urlparse(self.path)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                self._json(400, {"error": "The request body was incomplete."})
+                return
+            if length < 0:
+                self._json(400, {"error": "The request body was incomplete."})
+                return
+            if method != "GET":
+                if length > studio_web.MAX_OBJECT_BYTES:
+                    self._json(413, {"error": "That request is too large."})
+                    return
+                try:
+                    refused = studio_web.object_signature_refusal(
+                        method, parsed.path, parsed.query)
+                except studio_web.Refused as exc:
+                    self._json(403, {"error": str(exc)})
+                    return
+                if refused is not None:
+                    status, payload, mime = refused
+                    self._send(status, payload, mime)
+                    return
+            body = self.rfile.read(length) if length > 0 and method != "GET" else b""
+            try:
+                status, payload, mime = studio_web.object_request(
+                    method, parsed.path, parsed.query, body)
+            except studio_web.Refused as exc:
+                self._json(403, {"error": str(exc)})
+                return
+            self._send(status, payload, mime)
+
+        def do_PUT(self) -> None:  # noqa: N802
+            if urlparse(self.path).path.startswith("/api/object/"):
+                self._platform_object("PUT")
+                return
+            self._json(404, {"error": "not found"})
+
         def do_POST(self) -> None:  # noqa: N802
+            if urlparse(self.path).path.startswith("/api/object/"):
+                self._platform_object("PUT")
+                return
             if not self._token_ok():
                 self._json(403, {"error": "unauthorized"})
                 return
@@ -4854,31 +4905,16 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             # Keep the terminal readable: one line per request, no timestamps.
             sys.stderr.write("  %s\n" % (fmt % args))
 
-    return ThreadingHTTPServer((host, port), Handler)
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    app.listen_port = int(httpd.server_address[1])
+    return httpd
 
 
 # --------------------------------------------------------------------------- #
 # Entry point
 # --------------------------------------------------------------------------- #
 def lan_ips() -> list[str]:
-    ips = set()
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            s.connect(("8.8.8.8", 80))  # no packets sent; picks the default route
-            ips.add(s.getsockname()[0])
-        finally:
-            s.close()
-    except OSError:
-        pass
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = info[4][0]
-            if not ip.startswith("127."):
-                ips.add(ip)
-    except OSError:
-        pass
-    return sorted(ips)
+    return table_host.lan_ips()
 
 
 def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "solo",
@@ -5008,17 +5044,17 @@ def main(argv: list[str] | None = None) -> int:
         print("  [!] No local model reachable — using the scripted GM. "
               "Start Ollama for the real GM.")
     print("\nPlayers join (scan QR on GM screen, or open):")
-    if app.public_url or app.guest_token:
-        print(f"  {app.join_url(f'127.0.0.1:{port}')}")
-    elif args.host in ("0.0.0.0", ""):
-        ips = lan_ips()
-        if ips:
-            for ip in ips:
-                print(f"  http://{ip}:{port}/join?k={token}")
-        else:
-            print(f"  http://<this-PC's-LAN-IP>:{port}/join?k={token}")
-    else:
-        print(f"  http://127.0.0.1:{port}/join?k={token}")
+    lan = args.host in ("0.0.0.0", "")
+    links = table_host.join_links(
+        public_url=app.public_url or "",
+        port=port,
+        token=token,
+        guest_token=app.guest_token or "",
+        lan=lan,
+        lan_ips=lan_ips(),
+    )
+    for link in links:
+        print(f"  {link}")
     print(f"\n  http://127.0.0.1:{port}/app?k={token}     (Studio — start here)")
     print(f"  http://127.0.0.1:{port}/gm?k={token}      (GM master screen + QR)")
     print(f"  http://127.0.0.1:{port}/?k={token}        (desk / seated play)")
