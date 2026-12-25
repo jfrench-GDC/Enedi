@@ -1,7 +1,8 @@
 """A second connection reads one saved campaign. A command with no session does not.
 
-The Rust host is the presence gate. It does not apply the command.
+The Rust host is the presence gate. The live table still applies an attached command.
 The live table, the CLI, and the GM desk ask that gate before they write a command.
+Presence survives a restart. Prompt delivery stays on an attached connection.
 """
 
 import json
@@ -336,6 +337,117 @@ class SessionHostTests(unittest.TestCase):
         played = app.commit_action(App.gm_act, {"op": "calendar", "share": True})
         self.assertTrue(played.get("message") or played.get("result"))
         self.assertTrue(app.gm_desk().data["calendar"].get("share"))
+
+    def test_presence_survives_a_restart_on_the_same_campaign_file(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        database = os.path.join(folder.name, "presence.sqlite")
+        store = StateStore(database)
+        self.addCleanup(store.close)
+        host = SessionHost(store=store, path=database, campaign_id="dock-campaign")
+        host.save("dock-campaign", _campaign())
+        host.attach("ada", "dock-campaign")
+        host.attach("bram", "dock-campaign")
+        store.close()
+
+        reopened = StateStore(database)
+        self.addCleanup(reopened.close)
+        restored = SessionHost(store=reopened, path=database, campaign_id="dock-campaign")
+        restored.restore("dock-campaign")
+        self.assertEqual(restored.state["connections"].get("ada"), "dock-campaign")
+        self.assertEqual(restored.state["connections"].get("bram"), "dock-campaign")
+        self.assertEqual(restored.view("ada")["view"]["hp"], 4)
+        self.assertEqual(restored.view("bram")["view"], restored.view("ada")["view"])
+
+    def test_the_live_table_restores_an_attached_connection_after_restart(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        database = os.path.join(folder.name, "live-restart.sqlite")
+        scenario = os.path.join(
+            os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml"
+        )
+        app = build_app(
+            scenario,
+            db=database,
+            campaign_id="live-restart",
+            provider=ScriptedProvider(["The fog stays where it is."]),
+            seed=1,
+            token="table-token",
+        )
+        attached = app.attach_connection("bram")
+        self.assertTrue(attached["ok"])
+        app.store.close()
+
+        restarted = build_app(
+            scenario,
+            db=database,
+            campaign_id="live-restart",
+            provider=ScriptedProvider(["The fog stays where it is."]),
+            seed=1,
+            token="table-token",
+        )
+        self.addCleanup(restarted.store.close)
+        self.assertEqual(
+            restarted.presence.state["connections"].get("bram"),
+            restarted.engine.campaign.id,
+        )
+        self.assertEqual(
+            restarted.presence.view("bram")["view"]["id"],
+            restarted.engine.campaign.id,
+        )
+
+    def test_an_attached_procedure_snapshot_is_still_only_gated_on_the_python_host(self):
+        host = SessionHost()
+        host.save("dock-campaign", {
+            "document": {"procedures": [{"id": "mark", "steps": []}]},
+            "hp": 4,
+        })
+        host.attach("ada", "dock-campaign")
+        held = host.submit(
+            "ada",
+            {"type": "play", "schema": 1, "id": "cmd-mark", "procedure": "mark"},
+        )
+        self.assertTrue(held["ok"])
+        self.assertFalse(held["applied"])
+        self.assertEqual(held["code"], "NOT_APPLIED")
+        self.assertEqual(host.state["campaigns"]["dock-campaign"]["hp"], 4)
+
+    def test_prompt_delivery_requires_a_session_and_hides_a_gm_pause_from_a_player(self):
+        from dmcore.session_host import deliver_prompt
+
+        waiting = {
+            "procedure_state": {
+                "pending": {
+                    "decision": "decision-1",
+                    "actor": "bram",
+                    "session": {
+                        "pause": {
+                            "kind": "choice",
+                            "participant": "gm",
+                            "prompt": "Approve this action before it runs.",
+                            "external": {"allowed": ["Approve"]},
+                        }
+                    },
+                }
+            },
+            "secret": "the-bell-is-under-the-dock",
+            "facts": [
+                {"id": "open-fact", "text": "the lantern is lit", "known_by": ["ada"]},
+                {"id": "hidden-fact", "text": "the bell is under the dock", "kind": "gm_secret"},
+            ],
+        }
+        host = SessionHost()
+        host.save("dock-campaign", waiting)
+        self.assertIsNone(deliver_prompt(host, "table", waiting, role="gm"))
+        host.attach("table", "dock-campaign")
+        host.attach("ada", "dock-campaign")
+        prompt = deliver_prompt(host, "table", waiting, role="gm")
+        self.assertEqual(prompt["prompt"], "Approve this action before it runs.")
+        self.assertIsNone(deliver_prompt(host, "ada", waiting, seat="ada", role="player"))
+        projected = host.project("ada", seat="ada", role="player")
+        self.assertNotIn("secret", projected["view"])
+        self.assertEqual(len(projected["view"]["facts"]), 1)
+        self.assertEqual(projected["view"]["facts"][0]["id"], "open-fact")
 
 
 def _post(opener, port: int, path: str, obj: dict) -> tuple[int, dict]:

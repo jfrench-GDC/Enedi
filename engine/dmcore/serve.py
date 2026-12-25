@@ -585,7 +585,12 @@ class App:
         self.deterministic = bool(deterministic)
         self.public_url = (public_url or "").rstrip("/") or None
         self.session = Session(scenario, engine, provider=provider, manual=manual)
-        self.presence = SessionHost()
+        self.presence = SessionHost(
+            store=store,
+            path=getattr(store, "path", None),
+            campaign_id=str(engine.campaign.id),
+        )
+        self.presence.restore(str(engine.campaign.id))
         self.transcript: list[dict] = []
         self.last_gate: dict | None = None
         self.last_theater: dict | None = None
