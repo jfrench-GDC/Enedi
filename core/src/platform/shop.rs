@@ -106,29 +106,46 @@ pub fn start(
         .max()
         .unwrap_or(0)
         + 1;
-    let id = body
+    let generated = uuid_from(&format!("{owner}:{kind}:{item_id}:{version}:{hash}"));
+    let requested = body
         .get("id")
         .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| uuid_from(&format!("{owner}:{kind}:{item_id}:{version}:{hash}")));
-    if let Some(existing) = state.submissions.get(&id) {
-        if existing.get("status").and_then(Value::as_str) == Some("draft")
-            && existing.get("package_sha256").and_then(Value::as_str) == Some(hash.as_str())
-        {
-            let key = existing
-                .get("package_key")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            return Ok((
-                state.clone(),
-                json!({
-                    "id": id,
-                    "version": existing.get("version"),
-                    "upload_url": sign_object_url(secret, key, now + 1800),
-                }),
-            ));
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let id = if let Some(requested) = requested {
+        if requested.len() != 36 || !requested.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+            return Err(HttpError::new(400, "Missing submission id."));
         }
-    }
+        match state.submissions.get(requested) {
+            Some(existing) => {
+                if existing.get("owner_id").and_then(Value::as_str) != Some(owner) {
+                    return Err(HttpError::new(403, "Not your submission."));
+                }
+                if existing.get("status").and_then(Value::as_str) == Some("draft")
+                    && existing.get("package_sha256").and_then(Value::as_str) == Some(hash.as_str())
+                {
+                    let key = existing
+                        .get("package_key")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    return Ok((
+                        state.clone(),
+                        json!({
+                            "id": requested,
+                            "version": existing.get("version"),
+                            "upload_url": sign_object_url(secret, key, now + 1800),
+                        }),
+                    ));
+                }
+                return Err(HttpError::new(409, "That submission cannot be replaced."));
+            }
+            None => {
+                return Err(HttpError::new(404, "Submission not found."));
+            }
+        }
+    } else {
+        generated
+    };
     let mut next = state.clone();
     let key = format!("submissions/{owner}/{id}/package.zip");
     next.submissions.insert(
@@ -260,9 +277,13 @@ fn run_checks(
         .cloned()
         .unwrap_or(json!({"error": "No AI reviewer is configured."}));
     let ai = if let Some(reply) = ai.get("reply") {
-        let mut parsed = parse_ai_reply(reply);
-        parsed["model"] = ai.get("model").cloned().unwrap_or(json!("test"));
-        parsed
+        match parse_ai_reply(reply) {
+            Ok(mut parsed) => {
+                parsed["model"] = ai.get("model").cloned().unwrap_or(json!("test"));
+                parsed
+            }
+            Err(err) => json!({"error": err}),
+        }
     } else {
         ai
     };
@@ -557,6 +578,17 @@ pub fn review(
         current["status"] = json!(to);
         current["review_note"] = json!(note);
         current["reviewed_by"] = who.get("id").cloned().unwrap_or(json!(""));
+    }
+    if to == "removed" {
+        for report in next.reports.values_mut() {
+            if report.get("submission_id").and_then(Value::as_str) == Some(id)
+                && report.get("status").and_then(Value::as_str) == Some("open")
+            {
+                report["status"] = json!("resolved");
+                report["resolution"] = json!(note);
+                report["resolved_by"] = who.get("id").cloned().unwrap_or(json!(""));
+            }
+        }
     }
     event(
         &mut next,

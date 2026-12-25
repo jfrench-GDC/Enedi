@@ -1118,6 +1118,11 @@ fn write(
 }
 
 fn sync(session: Session) -> Result<String, String> {
+    #[cfg(feature = "native")]
+    if !crate::native_platform::sync_uses_http() {
+        let body = crate::native_platform::sync(&session)?;
+        return Ok(sync_summary(&body));
+    }
     let token = bearer(Some(&session)).map_err(Fail::text)?;
     let reply = send(
         agent()

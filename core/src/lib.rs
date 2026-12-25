@@ -11,6 +11,8 @@ pub mod executor;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod graph_mirror;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod host_http;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod host_store;
 pub mod kernel;
 pub mod migration;
@@ -31,6 +33,8 @@ pub mod sheet;
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod table_host;
 pub use compiler::{compile, Report};
 use model::Ruleset;
 pub use model::AUTHORING_FORMAT;
@@ -500,6 +504,14 @@ mod python {
     fn host_session(request: &str) -> PyResult<String> {
         crate::session_host::session_host(request).map_err(PyValueError::new_err)
     }
+    #[pyfunction(name = "platform_service")]
+    fn host_platform(request: &str) -> PyResult<String> {
+        crate::platform::platform_service(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction(name = "table_host")]
+    fn host_table(request: &str) -> PyResult<String> {
+        crate::table_host::table_host(request).map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
@@ -559,6 +571,8 @@ mod python {
         m.add_class::<crate::python_persist::NativeArchive>()?;
         m.add_class::<crate::python_persist::NativeGraphMirror>()?;
         m.add_function(wrap_pyfunction!(host_session, m)?)?;
+        m.add_function(wrap_pyfunction!(host_platform, m)?)?;
+        m.add_function(wrap_pyfunction!(host_table, m)?)?;
         Ok(())
     }
 }

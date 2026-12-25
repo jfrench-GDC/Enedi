@@ -21,20 +21,108 @@ fn clip(text: &str, n: usize) -> String {
 }
 
 fn iso(value: &str) -> String {
-    if value.is_empty() {
-        return "1970-01-01T00:00:00.000Z".into();
+    if let Some(stamp) = parse_iso(value) {
+        return stamp;
     }
-    if value.ends_with('Z') && value.contains('T') {
-        if value.contains('.') {
-            value.to_string()
-        } else {
-            format!("{}.000Z", value.trim_end_matches('Z'))
+    now_iso()
+}
+
+fn now_iso() -> String {
+    let ms = {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0)
         }
-    } else if let Ok(secs) = value.parse::<i64>() {
-        unix_iso(secs)
-    } else {
-        value.to_string()
+        #[cfg(target_arch = "wasm32")]
+        {
+            0i64
+        }
+    };
+    unix_iso_ms(ms)
+}
+
+fn parse_iso(value: &str) -> Option<String> {
+    if value.is_empty() {
+        return None;
     }
+    if let Ok(number) = value.parse::<i64>() {
+        let ms = if number > 10_000_000_000 {
+            number
+        } else {
+            number * 1000
+        };
+        return Some(unix_iso_ms(ms));
+    }
+    let date = value.get(..10)?;
+    let mut parts = date.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    let rest = value.get(10..).unwrap_or("");
+    let rest = rest.strip_prefix('T').or_else(|| rest.strip_prefix(' '))?;
+    let (time, offset_ms) = split_offset(rest)?;
+    let mut time_parts = time.split(':');
+    let hour: i64 = time_parts.next()?.parse().ok()?;
+    let minute: i64 = time_parts.next().unwrap_or("0").parse().ok()?;
+    let second_text = time_parts.next().unwrap_or("0");
+    let (second, milli) = if let Some((whole, frac)) = second_text.split_once('.') {
+        let mut frac = frac
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .collect::<String>();
+        while frac.len() < 3 {
+            frac.push('0');
+        }
+        (whole.parse::<i64>().ok()?, frac[..3].parse::<i64>().ok()?)
+    } else {
+        (second_text.parse::<i64>().ok()?, 0)
+    };
+    let days = days_from_civil(year, month, day);
+    let ms = (((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + milli - offset_ms;
+    Some(unix_iso_ms(ms))
+}
+
+fn split_offset(rest: &str) -> Option<(&str, i64)> {
+    if let Some(time) = rest.strip_suffix('Z') {
+        return Some((time, 0));
+    }
+    let at = rest.rfind(['+', '-']).filter(|at| *at > 0)?;
+    let sign = if rest.as_bytes()[at] == b'+' { 1 } else { -1 };
+    let zone = &rest[at + 1..];
+    let digits: String = zone.chars().filter(|c| c.is_ascii_digit()).collect();
+    let (hour, minute): (i64, i64) = if digits.len() >= 4 {
+        (digits[..2].parse().ok()?, digits[2..4].parse().ok()?)
+    } else if let Some((hour, minute)) = zone.split_once(':') {
+        (hour.parse().ok()?, minute.parse().ok()?)
+    } else {
+        (zone.parse().ok()?, 0)
+    };
+    Some((&rest[..at], sign * (hour * 60 + minute) * 60 * 1000))
+}
+
+fn unix_iso_ms(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let milli = ms.rem_euclid(1000);
+    let days = secs.div_euclid(86400);
+    let tod = secs.rem_euclid(86400);
+    let (year, month, day) = civil_from_days(days);
+    let hour = tod / 3600;
+    let min = (tod % 3600) / 60;
+    let sec = tod % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{min:02}:{sec:02}.{milli:03}Z")
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
 }
 
 fn unix_iso(secs: i64) -> String {
@@ -166,12 +254,33 @@ fn xml_attr(block: &str, tag: &str, attr: &str) -> String {
 }
 
 fn decode_xml(s: &str) -> String {
-    s.replace("&lt;", "<")
+    let named = s
+        .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
+        .replace("&apos;", "'");
+    let mut out = String::new();
+    let mut rest = named.as_str();
+    while let Some(at) = rest.find("&#") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 2..];
+        if let Some(end) = after.find(';') {
+            if after[..end].chars().all(|c| c.is_ascii_digit()) {
+                if let Ok(code) = after[..end].parse::<u32>() {
+                    if let Some(ch) = char::from_u32(code) {
+                        out.push(ch);
+                        rest = &after[end + 1..];
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push_str("&#");
+        rest = after;
+    }
+    out.push_str(rest);
+    out.replace("&amp;", "&")
 }
 
 pub fn parse_youtube(xml: &str) -> Vec<Value> {

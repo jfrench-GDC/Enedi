@@ -193,6 +193,17 @@ pub struct Launch {
     pub lan: bool,
 }
 
+fn table_bind_host(lan: bool) -> &'static str {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        enedi_core::table_host::bind_host(lan)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        if lan { "0.0.0.0" } else { "127.0.0.1" }
+    }
+}
+
 /// Arguments for `dmcore.serve`. The token travels in `DM_TABLE_TOKEN`, never on the command line.
 pub fn serve_args(file: &str, port: u16, launch: &Launch) -> Vec<String> {
     let mut args = vec![
@@ -204,7 +215,7 @@ pub fn serve_args(file: &str, port: u16, launch: &Launch) -> Vec<String> {
             .to_string_lossy()
             .into_owned(),
         "--host".to_string(),
-        if launch.lan { "0.0.0.0" } else { "127.0.0.1" }.to_string(),
+        table_bind_host(launch.lan).to_string(),
         "--port".to_string(),
         port.to_string(),
         "--force".to_string(),

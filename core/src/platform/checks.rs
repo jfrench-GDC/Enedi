@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read};
 
 use serde_json::{json, Value};
+use unicode_normalization::UnicodeNormalization;
 
 use super::sign::sha256_hex;
 
@@ -235,7 +236,7 @@ fn fnv(text: &str, seed: u32) -> u32 {
 
 pub fn words(text: &str) -> Vec<String> {
     let mut folded = String::new();
-    for ch in text.to_lowercase().chars() {
+    for ch in text.to_lowercase().nfkd() {
         if ch.is_ascii_alphanumeric() || ch.is_whitespace() {
             folded.push(ch);
         } else {
@@ -325,7 +326,8 @@ pub fn similarity(a: Option<&[u32]>, b: Option<&[u32]>) -> f64 {
 
 fn decode_image(file: &PackageFile) -> Option<(u32, u32, Vec<u8>)> {
     if file.ext == "png" {
-        let decoder = png::Decoder::new(Cursor::new(&file.data));
+        let mut decoder = png::Decoder::new(Cursor::new(&file.data));
+        decoder.set_transformations(png::Transformations::normalize_to_color8());
         let mut reader = decoder.read_info().ok()?;
         let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
         let info = reader.next_frame(&mut buf).ok()?;
@@ -579,11 +581,11 @@ pub fn seller_flags(seller: &Value, now_ms: i64) -> Value {
     let created = seller
         .get("created_at")
         .and_then(Value::as_str)
-        .and_then(parse_rfc3339_ms)
-        .unwrap_or(now_ms);
-    let days = ((now_ms - created) / DAY_MS).max(0);
+        .and_then(parse_rfc3339_ms);
+    let days = created.map(|created| ((now_ms - created) / DAY_MS).max(0));
     let mut flags = Vec::new();
-    if days < 14 {
+    if days.is_some_and(|days| days < 14) {
+        let days = days.unwrap_or(0);
         flags.push(json!({
             "level": "medium",
             "code": "new_account",
@@ -671,7 +673,7 @@ pub fn duplicate_flags(dupes: &[Value]) -> Vec<Value> {
     flags
 }
 
-pub fn parse_ai_reply(content: &Value) -> Value {
+pub fn parse_ai_reply(content: &Value) -> Result<Value, String> {
     let text = if let Some(items) = content.as_array() {
         items
             .iter()
@@ -681,21 +683,36 @@ pub fn parse_ai_reply(content: &Value) -> Value {
     } else {
         content.as_str().unwrap_or("").to_string()
     };
-    let start = text.find('{').unwrap_or(0);
-    let end = text.rfind('}').map(|i| i + 1).unwrap_or(text.len());
-    let raw: Value = serde_json::from_str(&text[start..end]).unwrap_or(json!({}));
+    let start = text
+        .find('{')
+        .ok_or_else(|| "AI reply is not JSON.".to_string())?;
+    let end = text
+        .rfind('}')
+        .map(|i| i + 1)
+        .ok_or_else(|| "AI reply is not JSON.".to_string())?;
+    if start >= end {
+        return Err("AI reply is not JSON.".into());
+    }
+    let raw: Value =
+        serde_json::from_str(&text[start..end]).map_err(|_| "AI reply is not JSON.".to_string())?;
     let one_of = |v: Option<&str>, set: &[&str], default: &str| {
         v.filter(|item| set.contains(item))
             .unwrap_or(default)
             .to_string()
     };
-    let quality = raw
-        .get("quality")
-        .and_then(Value::as_f64)
-        .unwrap_or(3.0)
-        .round()
-        .clamp(1.0, 5.0) as i64;
-    json!({
+    let quality = match raw.get("quality") {
+        Some(value) => {
+            let number = value
+                .as_f64()
+                .or_else(|| value.as_i64().map(|n| n as f64))
+                .or_else(|| value.as_u64().map(|n| n as f64))
+                .unwrap_or(0.0);
+            let number = if number == 0.0 { 3.0 } else { number };
+            number.round().clamp(1.0, 5.0) as i64
+        }
+        None => 3,
+    };
+    Ok(json!({
         "summary": raw.get("summary").and_then(Value::as_str).unwrap_or("").chars().take(800).collect::<String>(),
         "originality": one_of(raw.get("originality").and_then(Value::as_str), &["original", "derivative", "likely_copied", "unclear"], "unclear"),
         "known_ip": raw.get("known_ip").and_then(Value::as_array).cloned().unwrap_or_default().into_iter().map(|v| json!(v.as_str().unwrap_or(&v.to_string()))).take(10).collect::<Vec<_>>(),
@@ -703,7 +720,7 @@ pub fn parse_ai_reply(content: &Value) -> Value {
         "quality": quality,
         "red_flags": raw.get("red_flags").and_then(Value::as_array).cloned().unwrap_or_default().into_iter().map(|v| json!(v.as_str().unwrap_or(&v.to_string()))).take(8).collect::<Vec<_>>(),
         "recommendation": one_of(raw.get("recommendation").and_then(Value::as_str), &["approve", "review", "reject"], "review"),
-    })
+    }))
 }
 
 pub fn ai_flags(ai: &Value, declarations: &Value) -> Vec<Value> {
@@ -801,13 +818,55 @@ pub fn risk_of(flags: &[Value]) -> &'static str {
 }
 
 fn parse_rfc3339_ms(text: &str) -> Option<i64> {
-    // Tests pass ISO dates. A missing parser falls back to "now".
     let date = text.get(..10)?;
     let mut parts = date.split('-');
     let year: i64 = parts.next()?.parse().ok()?;
     let month: i64 = parts.next()?.parse().ok()?;
     let day: i64 = parts.next()?.parse().ok()?;
-    Some(days_from_civil(year, month, day) * DAY_MS)
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let mut ms = days_from_civil(year, month, day) * DAY_MS;
+    let rest = text.get(10..).unwrap_or("");
+    if rest.is_empty() {
+        return Some(ms);
+    }
+    let rest = rest.strip_prefix('T').or_else(|| rest.strip_prefix(' '))?;
+    let time = rest.split(['Z', '+', '-']).next().unwrap_or(rest);
+    let mut time_parts = time.split(':');
+    let hour: i64 = time_parts.next()?.parse().ok()?;
+    let minute: i64 = time_parts.next().unwrap_or("0").parse().ok()?;
+    let second_text = time_parts.next().unwrap_or("0");
+    let second: i64 = second_text.split('.').next()?.parse().ok()?;
+    if hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    ms += ((hour * 60 + minute) * 60 + second) * 1000;
+    if let Some(offset) = rest.find(['+', '-']).filter(|at| *at > 0) {
+        let sign = if rest.as_bytes()[offset] == b'+' {
+            1
+        } else {
+            -1
+        };
+        let zone = rest[offset + 1..].trim_end_matches('Z');
+        let digits: String = zone.chars().filter(|c| c.is_ascii_digit()).collect();
+        let (zh, zm) = if digits.len() >= 4 {
+            (
+                digits[..2].parse::<i64>().ok()?,
+                digits[2..4].parse::<i64>().ok()?,
+            )
+        } else if zone.contains(':') {
+            let mut parts = zone.split(':');
+            (
+                parts.next()?.parse().ok()?,
+                parts.next().unwrap_or("0").parse().ok()?,
+            )
+        } else {
+            (zone.parse().ok()?, 0)
+        };
+        ms -= sign * ((zh * 60 + zm) * 60 * 1000);
+    }
+    Some(ms)
 }
 
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {

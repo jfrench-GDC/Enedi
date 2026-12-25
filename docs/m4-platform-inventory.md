@@ -1,14 +1,14 @@
 # M4 platform inventory
 
-M4 moves accounts, permissions, catalogue publication, package delivery, ownership, entitlement checks, shop and social-sync service logic to Rust. The deployed HTTP edge is still the Node functions below. Compatible request shapes and signed request contracts stay the ones those functions already accept. Requirement 53 stays open: packaging, listings, ownership, version updates, pinning, rollback and upgrades are not closed by this inventory.
+M4 moves accounts, permissions, catalogue publication, package delivery, ownership, entitlement checks, shop and social-sync service logic to Rust. Compatible request shapes and signed request contracts stay the ones the Node functions already accept. Requirement 53 stays open: packaging, listings, ownership, version updates, pinning, rollback and upgrades are not closed by this inventory.
 
-Join links, LAN play, streaming, and the deployed Node shop and social-sync HTTP functions are not replaced.
+Join links, LAN play and streaming now have a native owner in `core/src/table_host.rs` and `core/src/host_http.rs`. The Python table still applies gameplay. Studio posts shop and social-sync calls to the in-process Rust path unless `DM_PLATFORM_SHOP` or `DM_PLATFORM_SYNC` names an HTTP host. The deployed Node functions stay available. M4 is not signed off.
 
 ## Shop
 
 | Path | Current role |
 | --- | --- |
-| `platform/functions/shop/index.mjs` | Deployed HTTP handler. POST routes: `/submit/start`, `/submit/finish`, `/submit/withdraw`, `/download`, `/covers`, `/admin/review`, `/admin/recheck`. Caller is a Neon Auth JWT. Banned accounts are refused. |
+| `platform/functions/shop/index.mjs` | Deployed HTTP handler. POST routes: `/submit/start`, `/submit/finish`, `/submit/withdraw`, `/download`, `/covers`, `/admin/review`, `/admin/recheck`. Caller is a Neon Auth JWT. Banned accounts are refused. `/submit/start` never takes a client-chosen id. |
 | `platform/functions/shop/checks.mjs` | Declarations, credits, zip reading, fingerprints, duplicate detection, seller flags, AI flags and risk. |
 | `platform/functions/shop/checks.test.mjs` | Node tests for those checks. |
 | `platform/functions/shop/fingerprint-catalog.mjs` | Loads built-in catalogue fingerprints into `catalog_fingerprints`. |
@@ -18,9 +18,13 @@ Join links, LAN play, streaming, and the deployed Node shop and social-sync HTTP
 | `platform/accounts_store.sql` | `shop_submissions`, `shop_checks`, `shop_events`, `shop_reports`, `catalog_fingerprints`, `shop_listings`, `seller_profile`, admin user functions. |
 | `platform/schema.sql` | Shared platform tables, including `shop_releases`. |
 
-Rust owner: `core/src/platform`. Routes keep the Node bodies and status meanings. Download and cover links stay time-limited signed URLs. A duplicate `/submit/finish` returns the stored pending result and does not write a second submitted event. A rejected or unsigned request writes nothing. A failed install leaves the previous edition in place. Restoration reloads the last committed catalogue, entitlements and installs.
+Rust owner: `core/src/platform`. Routes keep the Node bodies and status meanings. Download and cover links stay time-limited signed URLs. A duplicate `/submit/finish` returns the stored pending result and does not write a second submitted event. A rejected or unsigned request writes nothing. A seller cannot take over another seller's submission or obtain a write URL for that package. A failed install leaves the previous edition in place. Restoration reloads the last committed catalogue, entitlements and installs.
 
 Signed request contract: `Authorization: Bearer <jwt>` with `sub`, `exp` and `iss`. Object URLs carry `expires` and `sig`.
+
+Studio default path: `studio/src/native_platform.rs` calls `platform_service` in process, stores package bytes beside Studio data, and uploads or downloads through the signed object URL. Set `DM_PLATFORM_SHOP` to post to an HTTP host instead.
+
+`enedi_host` serves the same shop routes, signed PUT/GET object URLs, and social-sync POST.
 
 ## Social sync
 
@@ -34,10 +38,22 @@ Signed request contract: `Authorization: Bearer <jwt>` with `sub`, `exp` and `is
 | `platform/functions/socialsync/.gitignore` | Ignores the function bundle output. |
 | `platform/schema.sql` | `social_accounts`, `social_posts`, `platform_secrets`, and the `socialsync` role. |
 
-Rust owner: `core/src/platform`. An unsigned sync is refused and writes nothing. A duplicate trigger id returns the stored report. Provider tokens and signing secrets stay out of player payloads and logs.
+Rust owner: `core/src/platform`. An unsigned sync is refused and writes nothing. A duplicate trigger id returns the stored report. Provider tokens and signing secrets stay out of player payloads and logs. Save and reload keep the stored tokens.
 
 Signed request contract: `x-neon-trigger-invocation-id`, or `Authorization: Bearer <jwt>` for a platform admin.
 
+Studio default path: `studio/src/native_platform.rs` runs the same sync op. Set `DM_PLATFORM_SYNC` to post to an HTTP host instead.
+
+## Join links, LAN play and streaming
+
+| Path | Current role |
+| --- | --- |
+| `core/src/table_host.rs` | Join URL, LAN addresses, bind address, `/api/state` revision headers, `/api/stream` event. |
+| `core/src/host_http.rs` | Native HTTP host for `/join`, `/api/state`, `/api/stream`, shop routes, signed objects and social sync. |
+| `core/src/bin/enedi_host.rs` | Prints join links and serves that host. |
+| `engine/dmcore/table_host.py` | Python adapter. The live table asks Rust for join, LAN and stream contracts. |
+| `engine/dmcore/serve.py` | Still applies gameplay. Join URLs, LAN bind advertisement, revision headers and `/api/stream` come from the Rust host when the wheel exports `table_host`. |
+
 ## Remaining callers
 
-The Node functions still serve the deployed shop and social-sync endpoints. Studio still posts to those URLs. They are not deleted in this change. A Rust HTTP host for those functions is still required before the Node callers can be removed. Production Neon JWKS verification stays on that Node edge until then; Rust tests use HMAC tokens with the same claims.
+The Node functions still serve the deployed shop and social-sync endpoints. Production Neon JWKS verification stays on that Node edge; Rust tests and the native host use HMAC tokens with the same claims. Live social-network fetch still uses injected test providers. The Python table still owns gameplay, lobby, reconnect and shutdown. Session orchestration and the two-client restart proof stay open. M4 is not signed off.

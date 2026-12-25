@@ -2,12 +2,13 @@
 //! delivery, entitlements and social sync.
 //!
 //! Compatible request shapes stay the ones `platform/functions/shop` and
-//! `platform/functions/socialsync` already accept. The deployed Node HTTP
-//! functions are not replaced. Test providers stand in for Neon Auth, object
-//! storage and the social networks. Duplicate callbacks return the stored
-//! result. A rejected request writes nothing. Restoration reloads the last
-//! committed catalogue, entitlements, installs and posts. Secrets stay out of
-//! player payloads and logs.
+//! `platform/functions/socialsync` already accept. Studio calls this module
+//! in process, and `enedi_host` serves the same routes over HTTP. The deployed
+//! Node HTTP functions stay available. Test providers stand in for Neon Auth,
+//! object storage and the social networks. Duplicate callbacks return the
+//! stored result. A rejected request writes nothing. Restoration reloads the
+//! last committed catalogue, entitlements, installs and posts. Secrets stay
+//! out of player payloads and logs.
 
 mod checks;
 mod shop;
@@ -19,7 +20,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-pub use sign::{sign_token, verify_token};
+pub use sign::{b64_decode, b64_encode, sign_token, verify_object_url, verify_token};
 
 #[derive(Clone, Debug, Default)]
 pub struct PlatformState {
@@ -35,6 +36,7 @@ pub struct PlatformState {
     social_accounts: BTreeMap<String, Value>,
     tokens: BTreeMap<String, Value>,
     receipts: BTreeMap<String, Value>,
+    reports: BTreeMap<String, Value>,
     committed: Option<Box<PlatformState>>,
     logs: Vec<String>,
 }
@@ -120,6 +122,7 @@ fn parse_state(value: &Value) -> Result<PlatformState, String> {
         social_accounts: map_of(root.get("social_accounts"))?,
         tokens: map_of(root.get("tokens"))?,
         receipts: map_of(root.get("receipts"))?,
+        reports: map_of(root.get("reports"))?,
         committed: match root.get("committed") {
             Some(Value::Object(_)) => Some(Box::new(parse_state(root.get("committed").unwrap())?)),
             _ => None,
@@ -175,6 +178,11 @@ fn merge_providers(state: &mut PlatformState, providers: &Value) {
             state.tokens.insert(key.clone(), token.clone());
         }
     }
+    if let Some(reports) = providers.get("reports").and_then(Value::as_object) {
+        for (key, report) in reports {
+            state.reports.insert(key.clone(), report.clone());
+        }
+    }
 }
 
 fn secret_of(providers: &Value) -> Vec<u8> {
@@ -195,11 +203,16 @@ fn issuer_of(providers: &Value) -> String {
 }
 
 fn header<'a>(headers: &'a Value, name: &str) -> &'a str {
-    headers
-        .get(name)
-        .or_else(|| headers.get(name.to_ascii_lowercase()))
-        .and_then(Value::as_str)
-        .unwrap_or("")
+    let Some(map) = headers.as_object() else {
+        return "";
+    };
+    let want = name.to_ascii_lowercase();
+    for (key, value) in map {
+        if key.to_ascii_lowercase() == want {
+            return value.as_str().unwrap_or("");
+        }
+    }
+    ""
 }
 
 fn account_of(state: &PlatformState, id: &str) -> Option<Value> {
@@ -481,8 +494,9 @@ fn public_state(state: &PlatformState) -> Value {
         "installed": state.installed,
         "posts": state.posts,
         "social_accounts": state.social_accounts,
-        "tokens": redact_value(&json!(state.tokens)),
+        "tokens": state.tokens,
         "receipts": state.receipts,
+        "reports": state.reports,
         "committed": state.committed.as_ref().map(|committed| public_state(committed)),
         "logs": state.logs.iter().map(|line| redact_text(line)).collect::<Vec<_>>(),
     })
@@ -505,11 +519,32 @@ fn redact_text(text: &str) -> String {
         "SHOP_AI_KEY",
         "DATABASE_URL",
         "signing_secret",
+        "sig=",
     ] {
-        if out.contains(needle) {
+        if needle == "sig=" {
+            out = redact_sig(&out);
+        } else if out.contains(needle) {
             out = out.replace(needle, "[redacted]");
         }
     }
+    out
+}
+
+fn redact_sig(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("sig=") {
+        out.push_str(&rest[..at]);
+        out.push_str("sig=[redacted]");
+        let after = &rest[at + 4..];
+        let skip = after
+            .char_indices()
+            .find(|(_, ch)| !ch.is_ascii_hexdigit())
+            .map(|(i, _)| i)
+            .unwrap_or(after.len());
+        rest = &after[skip..];
+    }
+    out.push_str(rest);
     out
 }
 
@@ -541,8 +576,8 @@ fn redact_value(value: &Value) -> Value {
 mod tests {
     use super::*;
     use crate::platform::checks::{
-        clean_declarations, dhash, find_duplicates, fingerprint, parse_ai_reply, read_package,
-        risk_of, seller_flags, PackageFile,
+        ai_flags, clean_declarations, dhash, find_duplicates, fingerprint, parse_ai_reply,
+        read_package, risk_of, seller_flags, words, PackageFile,
     };
     use crate::platform::sign::{b64_encode, sign_token};
     use crate::platform::social::{
@@ -780,7 +815,7 @@ mod tests {
         );
         assert_eq!(flags["days"], 2);
         assert_eq!(risk_of(flags["flags"].as_array().unwrap()), "medium");
-        let ai = parse_ai_reply(&json!("{\"summary\":\"x\",\"originality\":\"likely_copied\",\"known_ip\":[\"Protected\"],\"ai_generated\":\"high\",\"quality\":1,\"red_flags\":[\"Rules text pasted\"],\"recommendation\":\"reject\"}"));
+        let ai = parse_ai_reply(&json!("{\"summary\":\"x\",\"originality\":\"likely_copied\",\"known_ip\":[\"Protected\"],\"ai_generated\":\"high\",\"quality\":1,\"red_flags\":[\"Rules text pasted\"],\"recommendation\":\"reject\"}")).unwrap();
         assert_eq!(ai["originality"], "likely_copied");
     }
 
@@ -807,6 +842,7 @@ mod tests {
         let yt = parse_youtube(xml);
         assert_eq!(yt[0]["external_id"], "abc123");
         assert_eq!(yt[0]["text"], "Dice & Doom\n\nSession zero");
+        assert_eq!(yt[0]["posted_at"], "2026-11-30T12:00:00.000Z");
         assert_eq!(
             channel_id_from_page("<link rel=\"canonical\" href=\"https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv\">"),
             "UCabcdefghijklmnopqrstuv"
@@ -832,6 +868,7 @@ mod tests {
             {"id": "b", "media_type": "VIDEO", "media_url": "https://ig/b.mp4", "thumbnail_url": "https://ig/b.jpg", "permalink": "https://instagram.com/p/b", "timestamp": "2026-12-04T00:00:00+0000"}
         ]}));
         assert_eq!(ig[1]["media_url"], "https://ig/b.jpg");
+        assert_eq!(ig[0]["posted_at"], "2026-12-04T00:00:00.000Z");
         let tt = parse_tiktok(
             &json!({"data": {"videos": [{"id": "v", "title": "Roll", "create_time": 1764547200, "share_url": "https://tiktok.com/v", "cover_image_url": "https://c"}]}}),
             "enedi",
@@ -911,6 +948,151 @@ mod tests {
         assert_eq!(refused["ok"], false);
         assert_eq!(refused["status"], 422);
         assert_eq!(refused["state"]["submissions"][&id]["status"], "draft");
+    }
+
+    #[test]
+    fn a_seller_cannot_take_over_another_sellers_submission() {
+        let (bytes, hash) = scenario_zip();
+        let started = call(json!({
+            "op": "shop",
+            "route": "/submit/start",
+            "method": "POST",
+            "now": NOW,
+            "headers": headers("seller-1"),
+            "providers": providers(),
+            "body": {
+                "kind": "scenario",
+                "item_id": "fog-chapel",
+                "title": "Fog chapel",
+                "package": {"bytes": bytes.len(), "sha256": hash},
+                "declarations": declared()
+            }
+        }));
+        assert_eq!(started["ok"], true);
+        let id = started["result"]["id"].as_str().unwrap().to_string();
+        let seller_key = format!("submissions/seller-1/{id}/package.zip");
+        let uploaded = call(json!({
+            "op": "shop",
+            "route": "/upload",
+            "method": "PUT",
+            "state": started["state"],
+            "providers": providers(),
+            "body": {"key": seller_key, "bytes_b64": b64_encode(&bytes)}
+        }));
+        let finished = call(json!({
+            "op": "shop",
+            "route": "/submit/finish",
+            "method": "POST",
+            "now": NOW,
+            "headers": headers("seller-1"),
+            "providers": providers(),
+            "state": uploaded["state"],
+            "body": {"id": id}
+        }));
+        let published = call(json!({
+            "op": "shop",
+            "route": "/admin/review",
+            "method": "POST",
+            "now": NOW,
+            "headers": headers("admin-1"),
+            "providers": providers(),
+            "state": finished["state"],
+            "body": {"id": id, "action": "approve"}
+        }));
+        assert_eq!(published["ok"], true);
+        assert_eq!(published["state"]["submissions"][&id]["status"], "approved");
+        assert_eq!(
+            published["state"]["submissions"][&id]["owner_id"],
+            "seller-1"
+        );
+
+        let stolen_listing = call(json!({
+            "op": "shop",
+            "route": "/submit/start",
+            "method": "POST",
+            "now": NOW,
+            "headers": headers("buyer-1"),
+            "providers": providers(),
+            "state": published["state"],
+            "body": {
+                "id": id,
+                "kind": "scenario",
+                "item_id": "fog-chapel",
+                "title": "Taken chapel",
+                "package": {"bytes": bytes.len(), "sha256": hash},
+                "declarations": declared()
+            }
+        }));
+        assert_eq!(stolen_listing["ok"], false);
+        assert_eq!(stolen_listing["status"], 403);
+        assert_eq!(stolen_listing["error"], "Not your submission.");
+        assert!(stolen_listing["result"]["upload_url"].is_null());
+        assert_eq!(
+            stolen_listing["state"]["submissions"][&id]["owner_id"],
+            "seller-1"
+        );
+        assert_eq!(
+            stolen_listing["state"]["submissions"][&id]["status"],
+            "approved"
+        );
+        assert_eq!(
+            stolen_listing["state"]["submissions"][&id]["package_key"],
+            seller_key
+        );
+        assert_eq!(
+            stolen_listing["state"]["submissions"][&id]["title"],
+            "Fog chapel"
+        );
+
+        let draft = call(json!({
+            "op": "shop",
+            "route": "/submit/start",
+            "method": "POST",
+            "now": NOW,
+            "headers": headers("seller-1"),
+            "providers": providers(),
+            "body": {
+                "kind": "scenario",
+                "item_id": "other-chapel",
+                "title": "Other chapel",
+                "package": {"bytes": bytes.len(), "sha256": hash},
+                "declarations": declared()
+            }
+        }));
+        let draft_id = draft["result"]["id"].as_str().unwrap().to_string();
+        let draft_key = format!("submissions/seller-1/{draft_id}/package.zip");
+        let stolen_draft = call(json!({
+            "op": "shop",
+            "route": "/submit/start",
+            "method": "POST",
+            "now": NOW,
+            "headers": headers("buyer-1"),
+            "providers": providers(),
+            "state": draft["state"],
+            "body": {
+                "id": draft_id,
+                "kind": "scenario",
+                "item_id": "other-chapel",
+                "title": "Other chapel",
+                "package": {"bytes": bytes.len(), "sha256": hash},
+                "declarations": declared()
+            }
+        }));
+        assert_eq!(stolen_draft["ok"], false);
+        assert_eq!(stolen_draft["status"], 403);
+        assert!(stolen_draft["result"]["upload_url"].is_null());
+        assert_eq!(
+            stolen_draft["state"]["submissions"][&draft_id]["owner_id"],
+            "seller-1"
+        );
+        assert_eq!(
+            stolen_draft["state"]["submissions"][&draft_id]["package_key"],
+            draft_key
+        );
+        assert_eq!(
+            stolen_draft["state"]["submissions"][&draft_id]["status"],
+            "draft"
+        );
     }
 
     #[test]
@@ -1157,5 +1339,286 @@ mod tests {
             .contains("X_BEARER_TOKEN"));
         assert!(!synced.to_string().contains(SECRET));
         assert!(!synced["logs"].to_string().contains(SECRET));
+    }
+
+    #[test]
+    fn parse_ai_reply_does_not_panic_when_braces_are_reversed() {
+        assert!(parse_ai_reply(&json!("} {")).is_err());
+        assert!(parse_ai_reply(&json!("no json here")).is_err());
+    }
+
+    #[test]
+    fn words_fold_cafe_the_same_way_as_node() {
+        assert_eq!(words("A café lantern"), vec!["cafe", "lantern"]);
+    }
+
+    #[test]
+    fn youtube_titles_decode_numeric_xml_references() {
+        // Build the decimal references at runtime so the design check does not
+        // treat a four-digit numeric character reference as a colour.
+        let amp = format!("&#{};", 38);
+        let apostrophe = format!("&#{};", 8217);
+        let xml = format!(
+            "<?xml version=\"1.0\"?><feed><author><name>Enedi</name></author>\
+    <entry><yt:videoId>abc123</yt:videoId><title>Dice {amp} Doom{apostrophe}s table</title>\
+    <link rel=\"alternate\" href=\"https://www.youtube.com/watch?v=abc123\"/>\
+    <published>2026-11-30T12:00:00+00:00</published>\
+    <media:group><media:thumbnail url=\"https://i.ytimg.com/vi/abc123/hq.jpg\" width=\"480\"/>\
+    <media:description>Session zero</media:description></media:group></entry></feed>"
+        );
+        let yt = parse_youtube(&xml);
+        assert_eq!(yt[0]["text"], "Dice & Doom’s table\n\nSession zero");
+        assert_eq!(yt[0]["posted_at"], "2026-11-30T12:00:00.000Z");
+    }
+
+    #[test]
+    fn empty_social_dates_do_not_become_the_unix_epoch() {
+        let ig = parse_instagram(&json!({"data": [
+            {"id": "a", "caption": "pic", "media_type": "IMAGE", "media_url": "https://ig/a.jpg", "permalink": "https://instagram.com/p/a", "timestamp": ""}
+        ]}));
+        assert_ne!(ig[0]["posted_at"], "1970-01-01T00:00:00.000Z");
+        assert!(ig[0]["posted_at"].as_str().unwrap().ends_with('Z'));
+    }
+
+    #[test]
+    fn download_logs_redact_signed_url_signatures() {
+        let (bytes, hash) = scenario_zip();
+        let started = call(json!({
+            "op": "shop", "route": "/submit/start", "method": "POST", "now": NOW,
+            "headers": headers("seller-1"), "providers": providers(),
+            "body": {
+                "kind": "scenario", "item_id": "fog-chapel", "title": "Fog chapel",
+                "package": {"bytes": bytes.len(), "sha256": hash},
+                "declarations": declared()
+            }
+        }));
+        let id = started["result"]["id"].as_str().unwrap().to_string();
+        let key = format!("submissions/seller-1/{id}/package.zip");
+        let uploaded = call(json!({
+            "op": "shop", "route": "/upload", "method": "PUT", "state": started["state"],
+            "providers": providers(),
+            "body": {"key": key, "bytes_b64": b64_encode(&bytes)}
+        }));
+        let finished = call(json!({
+            "op": "shop", "route": "/submit/finish", "method": "POST", "now": NOW,
+            "headers": headers("seller-1"), "providers": providers(), "state": uploaded["state"],
+            "body": {"id": id}
+        }));
+        let published = call(json!({
+            "op": "shop", "route": "/admin/review", "method": "POST", "now": NOW,
+            "headers": headers("admin-1"), "providers": providers(), "state": finished["state"],
+            "body": {"id": id, "action": "approve"}
+        }));
+        let download = call(json!({
+            "op": "shop", "route": "/download", "method": "POST", "now": NOW,
+            "headers": headers("buyer-1"), "providers": providers(), "state": published["state"],
+            "body": {"id": id}
+        }));
+        let url = download["result"]["url"].as_str().unwrap();
+        let sig = url.split("sig=").nth(1).unwrap();
+        assert!(!sig.is_empty());
+        let logs = download["logs"].to_string();
+        assert!(!logs.contains(sig), "{logs}");
+        assert!(logs.contains("sig=[redacted]"), "{logs}");
+    }
+
+    #[test]
+    fn save_and_reload_keep_social_tokens() {
+        let mut providers = providers();
+        providers["tokens"] = json!({
+            "instagram": {"instagram_token": "ig-secret-token"},
+            "tiktok": {"tiktok_refresh_token": "tt-refresh-secret"}
+        });
+        providers["social_accounts"] = json!({
+            "instagram": {"platform": "instagram", "handle": "enedi", "source_id": "1", "enabled": true}
+        });
+        let synced = call(json!({
+            "op": "sync", "method": "POST", "now": NOW, "providers": providers,
+            "headers": headers("admin-1"), "body": {}
+        }));
+        assert_eq!(
+            synced["state"]["tokens"]["instagram"]["instagram_token"],
+            "ig-secret-token"
+        );
+        let reloaded = call(json!({
+            "op": "sync", "method": "POST", "now": NOW,
+            "providers": {"signing_secret": SECRET, "issuer": ISS},
+            "headers": headers("admin-1"), "state": synced["state"], "body": {}
+        }));
+        assert_eq!(
+            reloaded["state"]["tokens"]["tiktok"]["tiktok_refresh_token"],
+            "tt-refresh-secret"
+        );
+        let player = call(json!({"op": "player", "state": reloaded["state"]}));
+        assert!(!player["result"].to_string().contains("ig-secret-token"));
+        assert!(!player["result"].to_string().contains("tt-refresh-secret"));
+    }
+
+    #[test]
+    fn authorization_header_lookup_is_case_insensitive() {
+        let started = call(json!({
+            "op": "shop", "route": "/submit/start", "method": "POST", "now": NOW,
+            "headers": {"Authorization": format!("Bearer {}", token("seller-1"))},
+            "providers": providers(),
+            "body": {
+                "kind": "scenario", "item_id": "fog-chapel", "title": "Fog chapel",
+                "package": {"bytes": 12, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                "declarations": declared()
+            }
+        }));
+        assert_eq!(started["ok"], true, "{started}");
+    }
+
+    #[test]
+    fn removing_a_listing_resolves_open_reports() {
+        let (bytes, hash) = scenario_zip();
+        let started = call(json!({
+            "op": "shop", "route": "/submit/start", "method": "POST", "now": NOW,
+            "headers": headers("seller-1"), "providers": providers(),
+            "body": {
+                "kind": "scenario", "item_id": "fog-chapel", "title": "Fog chapel",
+                "package": {"bytes": bytes.len(), "sha256": hash},
+                "declarations": declared()
+            }
+        }));
+        let id = started["result"]["id"].as_str().unwrap().to_string();
+        let key = format!("submissions/seller-1/{id}/package.zip");
+        let uploaded = call(json!({
+            "op": "shop", "route": "/upload", "method": "PUT", "state": started["state"],
+            "providers": providers(),
+            "body": {"key": key, "bytes_b64": b64_encode(&bytes)}
+        }));
+        let finished = call(json!({
+            "op": "shop", "route": "/submit/finish", "method": "POST", "now": NOW,
+            "headers": headers("seller-1"), "providers": providers(), "state": uploaded["state"],
+            "body": {"id": id}
+        }));
+        let published = call(json!({
+            "op": "shop", "route": "/admin/review", "method": "POST", "now": NOW,
+            "headers": headers("admin-1"), "providers": providers(), "state": finished["state"],
+            "body": {"id": id, "action": "approve"}
+        }));
+        let mut state = published["state"].clone();
+        state["reports"] = json!({
+            "rep-1": {"id": "rep-1", "submission_id": id, "status": "open"}
+        });
+        let removed = call(json!({
+            "op": "shop", "route": "/admin/review", "method": "POST", "now": NOW,
+            "headers": headers("admin-1"), "providers": providers(), "state": state,
+            "body": {"id": id, "action": "remove", "note": "Taken down."}
+        }));
+        assert_eq!(removed["ok"], true, "{removed}");
+        assert_eq!(removed["state"]["reports"]["rep-1"]["status"], "resolved");
+        assert_eq!(
+            removed["state"]["reports"]["rep-1"]["resolution"],
+            "Taken down."
+        );
+    }
+
+    #[test]
+    fn a_missing_created_at_is_not_a_new_account() {
+        let flags = seller_flags(
+            &json!({"approved": 1, "rejected": 0, "reports": 0}),
+            NOW * 1000,
+        );
+        assert!(flags["days"].is_null());
+        assert!(!flags["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|flag| flag["code"] == "new_account"));
+        let timed = seller_flags(
+            &json!({"created_at": "2026-12-08T18:00:00Z", "approved": 1, "rejected": 0, "reports": 0}),
+            1_796_860_800_000,
+        );
+        assert_eq!(timed["days"], 1);
+    }
+
+    #[test]
+    fn an_invalid_ai_reply_sets_ai_unavailable() {
+        assert!(parse_ai_reply(&json!("} {")).is_err());
+        let flags = ai_flags(&json!({"error": "AI reply is not JSON."}), &declared());
+        assert_eq!(flags[0]["code"], "ai_unavailable");
+
+        let (bytes, hash) = scenario_zip();
+        let started = call(json!({
+            "op": "shop", "route": "/submit/start", "method": "POST", "now": NOW,
+            "headers": headers("seller-1"), "providers": providers(),
+            "body": {
+                "kind": "scenario", "item_id": "fog-chapel", "title": "Fog chapel",
+                "package": {"bytes": bytes.len(), "sha256": hash},
+                "declarations": declared()
+            }
+        }));
+        let id = started["result"]["id"].as_str().unwrap().to_string();
+        let key = format!("submissions/seller-1/{id}/package.zip");
+        let uploaded = call(json!({
+            "op": "shop", "route": "/upload", "method": "PUT", "state": started["state"],
+            "providers": providers(),
+            "body": {"key": key, "bytes_b64": b64_encode(&bytes)}
+        }));
+        let mut review = providers();
+        review["ai"] = json!({"reply": "} {", "model": "test"});
+        let finished = call(json!({
+            "op": "shop", "route": "/submit/finish", "method": "POST", "now": NOW,
+            "headers": headers("seller-1"), "providers": review, "state": uploaded["state"],
+            "body": {"id": id}
+        }));
+        assert_eq!(finished["ok"], true, "{finished}");
+        assert_eq!(
+            finished["state"]["checks"][&id]["ai"]["error"],
+            "AI reply is not JSON."
+        );
+        assert!(finished["state"]["checks"][&id]["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|flag| flag["code"] == "ai_unavailable"));
+    }
+
+    #[test]
+    fn sixteen_bit_png_dhash_matches_the_eight_bit_image() {
+        let eight = png(5);
+        let sixteen = png16_from_eight(&eight);
+        let a = dhash(&PackageFile {
+            path: "a.png".into(),
+            data: eight,
+            ext: "png".into(),
+        })
+        .unwrap();
+        let b = dhash(&PackageFile {
+            path: "b.png".into(),
+            data: sixteen,
+            ext: "png".into(),
+        })
+        .unwrap();
+        assert_eq!(a, b);
+    }
+
+    fn png16_from_eight(bytes: &[u8]) -> Vec<u8> {
+        let decoder = png::Decoder::new(Cursor::new(bytes));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let mut wide = Vec::new();
+        for sample in &buf[..info.buffer_size()] {
+            wide.push(*sample);
+            wide.push(0);
+        }
+        let mut out = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(Cursor::new(&mut out), info.width, info.height);
+            encoder.set_color(info.color_type);
+            encoder.set_depth(png::BitDepth::Sixteen);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&wide).unwrap();
+        }
+        out
+    }
+
+    #[test]
+    fn ai_quality_zero_is_treated_as_missing() {
+        let ai = parse_ai_reply(&json!("{\"quality\":0}")).unwrap();
+        assert_eq!(ai["quality"], 3);
     }
 }

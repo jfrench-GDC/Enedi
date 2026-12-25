@@ -80,6 +80,7 @@ from .seats import CLAIM_COOKIE, SEAT_COOKIE, SeatRegistry, campaign_sidecar
 from .procedures import ProcedureError
 from .session import Session, execute_action, replay_seated
 from .session_host import SessionHost
+from . import table_host
 from .state import StateStore
 from .portraits import (
     content_type as portrait_content_type,
@@ -778,6 +779,16 @@ class App:
     def join_url(self, host_header: str = "") -> str:
         """Absolute URL for the QR / phone lobby."""
         token = self.guest_token or self.token
+        native = table_host.join_url(
+            public_url=self.public_url or "",
+            host_header=host_header,
+            port=_port_from_host(host_header),
+            token=self.token,
+            guest_token=self.guest_token or "",
+            lan_ips=lan_ips(),
+        )
+        if native:
+            return native
         if self.public_url:
             return f"{self.public_url}/join?k={token}"
         bases = _join_bases(host_header)
@@ -3584,8 +3595,24 @@ def pack_request(body: dict) -> dict:
     raise ValueError("Pack import needs a scan or a commit.")
 
 
+def _port_from_host(host_header: str) -> int:
+    host = (host_header or "127.0.0.1").split(",")[0].strip()
+    port = "8000"
+    if host.startswith("["):
+        if "]" in host and host.endswith("]") is False and ":" in host.split("]", 1)[-1]:
+            port = host.rsplit(":", 1)[-1]
+    elif ":" in host:
+        port = host.rsplit(":", 1)[-1]
+    if not port.isdigit():
+        return 8000
+    return int(port)
+
+
 def _join_bases(host_header: str) -> list[str]:
     """Origins a phone on this LAN can open. The token is added by the library page."""
+    native = table_host.join_bases(host_header, lan_ips())
+    if native:
+        return native
     host = (host_header or "127.0.0.1").split(",")[0].strip()
     port = "8000"
     if host.startswith("["):
@@ -3644,12 +3671,18 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             return self._auth_role() is not None
 
         def _revision_headers(self, revision: int) -> dict[str, str]:
+            native = table_host.revision_headers(revision)
+            if native is not None:
+                return native[0]
             tag = f'"{int(revision)}"'
             return {"ETag": tag, "X-State-Revision": str(int(revision))}
 
         def _if_none_match(self, revision: int) -> bool:
             """True when If-None-Match matches this table revision (skip body)."""
             raw = (self.headers.get("If-None-Match") or "").strip()
+            native = table_host.revision_headers(revision, raw)
+            if native is not None:
+                return native[1]
             if not raw or raw == "*":
                 return False
             want = f'"{int(revision)}"'
@@ -4039,6 +4072,25 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     self._json(403, {"error": "unauthorized"})
                     return
                 self._json(200, rulesets_payload())
+                return
+            if parsed.path == "/api/stream":
+                if not self._token_ok():
+                    self._json(403, {"error": "unauthorized"})
+                    return
+                revision = int(getattr(app, "state_revision", 1) or 1)
+                event = table_host.stream_event(revision)
+                if not event:
+                    event = (
+                        "event: state\ndata: "
+                        + json.dumps({"state_revision": revision})
+                        + "\n\n"
+                    )
+                self._send(
+                    200,
+                    event.encode("utf-8"),
+                    "text/event-stream",
+                    self._revision_headers(revision),
+                )
                 return
             if parsed.path == "/api/state":
                 if not self._token_ok():
@@ -4805,6 +4857,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
 # Entry point
 # --------------------------------------------------------------------------- #
 def lan_ips() -> list[str]:
+    native = table_host.lan_ips()
+    if native is not None:
+        return native
     ips = set()
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -4952,9 +5007,21 @@ def main(argv: list[str] | None = None) -> int:
         print("  [!] No local model reachable — using the scripted GM. "
               "Start Ollama for the real GM.")
     print("\nPlayers join (scan QR on GM screen, or open):")
-    if app.public_url or app.guest_token:
+    lan = args.host in ("0.0.0.0", "")
+    links = table_host.join_links(
+        public_url=app.public_url or "",
+        port=port,
+        token=token,
+        guest_token=app.guest_token or "",
+        lan=lan,
+        lan_ips=lan_ips(),
+    )
+    if links:
+        for link in links:
+            print(f"  {link}")
+    elif app.public_url or app.guest_token:
         print(f"  {app.join_url(f'127.0.0.1:{port}')}")
-    elif args.host in ("0.0.0.0", ""):
+    elif lan:
         ips = lan_ips()
         if ips:
             for ip in ips:
