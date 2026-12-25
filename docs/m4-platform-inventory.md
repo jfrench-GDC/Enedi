@@ -2,13 +2,13 @@
 
 M4 moves accounts, permissions, catalogue publication, package delivery, ownership, entitlement checks, shop and social-sync service logic to Rust. Compatible request shapes and signed request contracts stay the ones the Node functions already accept. Requirement 53 stays open: packaging, listings, ownership, version updates, pinning, rollback and upgrades are not closed by this inventory.
 
-Join links, LAN play and streaming now have a native owner in `core/src/table_host.rs` and `core/src/host_http.rs`. The Python table still applies gameplay. Studio posts shop and social-sync calls to the in-process Rust path unless `DM_PLATFORM_SHOP` or `DM_PLATFORM_SYNC` names an HTTP host. The deployed Node functions stay available. M4 is not signed off.
+Join links, LAN play and streaming now have a native owner in `core/src/table_host.rs` and `core/src/host_http.rs`. The Python table still applies gameplay. Studio posts shop and social-sync calls to the in-process Rust path unless `DM_PLATFORM_SHOP` or `DM_PLATFORM_SYNC` names an HTTP host. Browser Studio relays those calls through the table to the same Rust owner. The Node HTTP handlers return 410. M4 is not signed off.
 
 ## Shop
 
 | Path | Current role |
 | --- | --- |
-| `platform/functions/shop/index.mjs` | Deployed HTTP handler. POST routes: `/submit/start`, `/submit/finish`, `/submit/withdraw`, `/download`, `/covers`, `/admin/review`, `/admin/recheck`. Caller is a Neon Auth JWT. Banned accounts are refused. `/submit/start` never takes a client-chosen id. |
+| `platform/functions/shop/index.mjs` | Retired HTTP handler. It returns 410. The Rust host keeps the POST routes, Neon Auth JWT caller, banned-account refusal, and `/submit/start` owner check. |
 | `platform/functions/shop/checks.mjs` | Declarations, credits, zip reading, fingerprints, duplicate detection, seller flags, AI flags and risk. |
 | `platform/functions/shop/checks.test.mjs` | Node tests for those checks. |
 | `platform/functions/shop/fingerprint-catalog.mjs` | Loads built-in catalogue fingerprints into `catalog_fingerprints`. |
@@ -30,7 +30,7 @@ Studio default path: `studio/src/native_platform.rs` calls `platform_service` in
 
 | Path | Current role |
 | --- | --- |
-| `platform/functions/socialsync/index.mjs` | Deployed HTTP handler. POST only. Authorises a Neon schedule trigger header or an admin JWT, then upserts `social_posts`. |
+| `platform/functions/socialsync/index.mjs` | Retired HTTP handler. It returns 410. The Rust host keeps the schedule header, admin JWT, and `social_posts` upsert. |
 | `platform/functions/socialsync/sources.mjs` | Per-platform fetch and parse for X, Bluesky, Discord, YouTube, Instagram and TikTok. Token refresh writes `platform_secrets`. |
 | `platform/functions/socialsync/sources.test.mjs` | Node parser and skip tests. |
 | `platform/functions/socialsync/package.json` | Node dependencies and scripts. |
@@ -52,8 +52,8 @@ Studio default path: `studio/src/native_platform.rs` runs the same sync op. Set 
 | `core/src/host_http.rs` | Native HTTP host for `/join`, `/api/state`, `/api/stream`, shop routes, signed objects and social sync. |
 | `core/src/bin/enedi_host.rs` | Prints join links and serves that host. |
 | `engine/dmcore/table_host.py` | Python adapter. The live table asks Rust for join, LAN and stream contracts. |
-| `engine/dmcore/serve.py` | Still applies gameplay. Join URLs, LAN bind advertisement, revision headers and `/api/stream` come from the Rust host when the wheel exports `table_host`. |
+| `engine/dmcore/serve.py` | Still applies gameplay. Join URLs, LAN bind advertisement, revision headers and `/api/stream` come from the Rust host. The table fails closed if that export is missing. |
 
 ## Remaining callers
 
-The Node functions still serve the deployed shop and social-sync endpoints. Production Neon JWKS verification stays on that Node edge; Rust tests and the native host use HMAC tokens with the same claims. Live social-network fetch still uses injected test providers. The Python table still owns gameplay, lobby, reconnect and shutdown. Session orchestration and the two-client restart proof stay open. M4 is not signed off.
+The Python table still owns gameplay, lobby, reconnect and shutdown. Session orchestration and the two-client restart proof stay open. A live Neon deploy of `enedi_host` with `DATABASE_URL`, object-storage keys and the production JWKS is still an operator step. M4 is not signed off.

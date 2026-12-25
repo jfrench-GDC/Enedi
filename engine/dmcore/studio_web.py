@@ -85,9 +85,188 @@ class _Unfollowed(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_Unfollowed)
 
 
-def relay(envelope: dict) -> dict:
+def _shop_or_sync(url: str) -> str:
+    """Return ``shop`` or ``sync`` when ``url`` is a shop or social-sync address."""
+    try:
+        target = urlsplit(url)
+    except ValueError:
+        return ""
+    shop = urlsplit(os.environ.get("DM_PLATFORM_SHOP") or PLATFORM["DM_PLATFORM_SHOP"])
+    sync = urlsplit(os.environ.get("DM_PLATFORM_SYNC") or PLATFORM["DM_PLATFORM_SYNC"])
+    host = (target.scheme, target.netloc.lower())
+    if host == (shop.scheme, shop.netloc.lower()):
+        return "shop"
+    if host == (sync.scheme, sync.netloc.lower()):
+        return "sync"
+    return ""
+
+
+def _state_path() -> Path:
+    given = os.environ.get("DM_PLATFORM_STATE")
+    if given:
+        return Path(given)
+    return Path.home() / ".enedi" / "platform-host.json"
+
+
+def _load_platform_state() -> dict:
+    path = _state_path()
+    if not path.is_file():
+        return {}
+    try:
+        body = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as err:
+        raise Refused("The store's saved state is unreadable.") from err
+    if not isinstance(body, dict):
+        raise Refused("The store's saved state is unreadable.")
+    return body
+
+
+def _save_platform_state(state: dict) -> None:
+    path = _state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+
+def _jwt_sub(token: str) -> str:
+    parts = token.split(".")
+    if len(parts) != 3:
+        return ""
+    padded = parts[1] + "=" * (-len(parts[1]) % 4)
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+    except (ValueError, json.JSONDecodeError):
+        return ""
+    return str(payload.get("sub") or "")
+
+
+def _rewrite_objects(value, origin: str):
+    if isinstance(value, str) and value.startswith("https://packages.test/") and origin:
+        return origin.rstrip("/") + "/api/object/" + value[len("https://packages.test/"):]
+    if isinstance(value, list):
+        return [_rewrite_objects(item, origin) for item in value]
+    if isinstance(value, dict):
+        return {key: _rewrite_objects(child, origin) for key, child in value.items()}
+    return value
+
+
+def _rust_platform(kind: str, method: str, url: str, headers: dict, data: bytes | None,
+                   origin: str) -> dict:
+    try:
+        import enedi_core
+    except ImportError as err:
+        raise Refused("The Rust platform host is not installed.") from err
+    service = getattr(enedi_core, "platform_service", None)
+    if not callable(service):
+        raise Refused("The Rust platform host is not installed.")
+    state = _load_platform_state()
+    auth = headers.get("Authorization") or headers.get("authorization") or ""
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    sub = _jwt_sub(token)
+    if sub:
+        accounts = state.setdefault("accounts", {})
+        accounts.setdefault(sub, {
+            "name": sub,
+            "email_verified": True,
+            "banned": False,
+            "admin": False,
+            "created_at": "2026-01-01T00:00:00Z",
+        })
+    path = urlsplit(url).path or "/"
+    if kind == "shop" and path.startswith("/shop/"):
+        path = path[5:]
+    body = {}
+    if data:
+        try:
+            body = json.loads(data.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            body = {}
+    auth_base = PLATFORM["DM_PLATFORM_AUTH"]
+    issuer = "{0.scheme}://{0.netloc}".format(urlsplit(os.environ.get("DM_PLATFORM_AUTH") or auth_base))
+    request = {
+        "op": "shop" if kind == "shop" else "sync",
+        "route": path if kind == "shop" else "",
+        "method": method,
+        "now": int(__import__("time").time()),
+        "headers": {key.lower(): value for key, value in headers.items()},
+        "body": body,
+        "state": state,
+        "providers": {
+            "signing_secret": os.environ.get("DM_PLATFORM_SIGNING_SECRET")
+            or "enedi-local-signing-secret",
+            "issuer": os.environ.get("DM_PLATFORM_ISSUER") or issuer,
+            "jwks_url": (os.environ.get("NEON_AUTH_JWKS_URL")
+                         or f"{(os.environ.get('DM_PLATFORM_AUTH') or auth_base).rstrip('/')}/.well-known/jwks.json"),
+            "live": os.environ.get("DM_PLATFORM_LIVE") == "1",
+        },
+    }
+    reply = json.loads(service(json.dumps(request)))
+    if reply.get("ok") and isinstance(reply.get("state"), dict):
+        _save_platform_state(reply["state"])
+    status = int(reply.get("status") or (200 if reply.get("ok") else 400))
+    if reply.get("ok"):
+        payload = _rewrite_objects(reply.get("result") or {}, origin)
+    elif kind == "shop":
+        payload = {"error": reply.get("error") or "The store refused that"}
+    else:
+        payload = {
+            "error": reply.get("error") or "unauthorized",
+            "reason": reply.get("reason") or "",
+        }
+    raw = json.dumps(payload).encode("utf-8")
+    return {
+        "status": status,
+        "headers": [["Content-Type", "application/json; charset=utf-8"]],
+        "body": base64.b64encode(raw).decode("ascii"),
+    }
+
+
+def object_request(method: str, path: str, query: str, body: bytes) -> tuple[int, bytes, str]:
+    """Serve a signed package URL on the table that owns the Rust shop."""
+    try:
+        import enedi_core
+    except ImportError as err:
+        raise Refused("The Rust platform host is not installed.") from err
+    secret = (os.environ.get("DM_PLATFORM_SIGNING_SECRET")
+              or "enedi-local-signing-secret").encode("utf-8")
+    key = path.removeprefix("/api/object/")
+    url = f"https://packages.test/{key}?{query}"
+    want = "PUT" if method in ("PUT", "POST") else "GET"
+    verify = getattr(enedi_core, "verify_object_url_for", None)
+    if not callable(verify):
+        raise Refused("The Rust platform host is not installed.")
+    try:
+        verify(secret, url, int(__import__("time").time()), want)
+    except Exception:
+        return 403, b'{"error":"The download link is unsigned."}', "application/json; charset=utf-8"
+    state = _load_platform_state()
+    if want == "PUT":
+        service = enedi_core.platform_service
+        reply = json.loads(service(json.dumps({
+            "op": "shop",
+            "route": "/upload",
+            "method": "PUT",
+            "now": int(__import__("time").time()),
+            "state": state,
+            "providers": {"signing_secret": secret.decode("utf-8")},
+            "body": {"key": key, "bytes_b64": base64.b64encode(body).decode("ascii")},
+        })))
+        if reply.get("ok") and isinstance(reply.get("state"), dict):
+            _save_platform_state(reply["state"])
+            return 200, b'{"stored":true}', "application/json; charset=utf-8"
+        return int(reply.get("status") or 400), json.dumps({
+            "error": reply.get("error") or "The upload was refused.",
+        }).encode("utf-8"), "application/json; charset=utf-8"
+    stored = ((state.get("objects") or {}).get(key))
+    if not isinstance(stored, str):
+        return 404, b'{"error":"Not available."}', "application/json; charset=utf-8"
+    return 200, base64.b64decode(stored), "application/zip"
+
+
+def relay(envelope: dict, origin: str = "") -> dict:
     """Forward one platform request: ``{method, url, headers: [[k, v]], body: base64|None}``.
 
+    Shop and social-sync calls run on the Rust owner. Other platform addresses
+    still relay to Neon Auth and the Data API.
     Returns ``{status, headers: [[k, v]], body: base64}`` for any upstream status,
     raises :class:`Refused` for a target off the platform and ``OSError`` when the
     platform cannot be reached.
@@ -106,6 +285,9 @@ def relay(envelope: dict) -> dict:
             headers[pair[0]] = pair[1]
     raw = envelope.get("body")
     data = base64.b64decode(raw) if isinstance(raw, str) and raw else None
+    kind = _shop_or_sync(url)
+    if kind:
+        return _rust_platform(kind, method, url, headers, data, origin)
     request = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         reply = _OPENER.open(request, timeout=SCRIPT_TIMEOUT)

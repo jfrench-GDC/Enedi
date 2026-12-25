@@ -1,8 +1,8 @@
 //! Signed request contracts used by the shop and social-sync services.
 //!
-//! Production Neon Auth JWTs stay on the deployed Node edge until a Rust HTTP
-//! host exists. Tests use HMAC-SHA256 tokens with the same `sub` / `exp` /
-//! `iss` claims, plus time-limited download URLs signed the same way.
+//! Production Neon Auth JWTs are EdDSA and verify against the JWKS. Tests use
+//! HMAC-SHA256 tokens with the same `sub` / `exp` / `iss` claims, plus
+//! time-limited download URLs signed the same way.
 
 use sha2::{Digest, Sha256};
 
@@ -143,18 +143,55 @@ pub fn verify_token(
     now: i64,
     issuer: &str,
 ) -> Result<TokenClaims, String> {
+    verify_session(token, now, issuer, secret, None)
+}
+
+pub fn verify_session(
+    token: &str,
+    now: i64,
+    issuer: &str,
+    hmac_secret: &[u8],
+    jwks: Option<&serde_json::Value>,
+) -> Result<TokenClaims, String> {
     let mut parts = token.split('.');
     let (Some(header), Some(payload), Some(sig), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
         return Err("Invalid session.".into());
     };
+    let header_raw = b64url_decode(header).ok_or_else(|| "Invalid session.".to_string())?;
+    let header_json: serde_json::Value =
+        serde_json::from_slice(&header_raw).map_err(|_| "Invalid session.".to_string())?;
+    let alg = header_json
+        .get("alg")
+        .and_then(|v| v.as_str())
+        .unwrap_or("HS256");
     let signing = format!("{header}.{payload}");
-    let expected = hmac_sha256(secret, signing.as_bytes());
-    let got = b64url_decode(sig).ok_or_else(|| "Invalid session.".to_string())?;
-    if got.as_slice() != expected {
-        return Err("Invalid session.".into());
+    match alg {
+        "HS256" => {
+            let expected = hmac_sha256(hmac_secret, signing.as_bytes());
+            let got = b64url_decode(sig).ok_or_else(|| "Invalid session.".to_string())?;
+            if got.as_slice() != expected {
+                return Err("Invalid session.".into());
+            }
+        }
+        "EdDSA" => {
+            let Some(jwks) = jwks else {
+                return Err("Invalid session.".into());
+            };
+            verify_eddsa(
+                jwks,
+                header_json.get("kid").and_then(|v| v.as_str()),
+                &signing,
+                sig,
+            )?;
+        }
+        _ => return Err("Invalid session.".into()),
     }
+    claims_from_payload(payload, now, issuer)
+}
+
+fn claims_from_payload(payload: &str, now: i64, issuer: &str) -> Result<TokenClaims, String> {
     let raw = b64url_decode(payload).ok_or_else(|| "Invalid session.".to_string())?;
     let value: serde_json::Value =
         serde_json::from_slice(&raw).map_err(|_| "Invalid session.".to_string())?;
@@ -179,6 +216,89 @@ pub fn verify_token(
     Ok(TokenClaims { sub, exp, iss })
 }
 
+fn verify_eddsa(
+    jwks: &serde_json::Value,
+    kid: Option<&str>,
+    signing: &str,
+    sig: &str,
+) -> Result<(), String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (jwks, kid, signing, sig);
+        Err("Invalid session.".into())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+        let keys = jwks
+            .get("keys")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| "Invalid session.".to_string())?;
+        let key = keys
+            .iter()
+            .find(|key| {
+                let alg_ok = key.get("alg").and_then(|v| v.as_str()).unwrap_or("EdDSA") == "EdDSA"
+                    || key.get("crv").and_then(|v| v.as_str()) == Some("Ed25519");
+                let kid_ok = kid
+                    .map(|want| key.get("kid").and_then(|v| v.as_str()) == Some(want))
+                    .unwrap_or(true);
+                alg_ok && kid_ok
+            })
+            .ok_or_else(|| "Invalid session.".to_string())?;
+        let x = key
+            .get("x")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "Invalid session.".to_string())?;
+        let public = b64url_decode(x).ok_or_else(|| "Invalid session.".to_string())?;
+        let public: [u8; 32] = public
+            .try_into()
+            .map_err(|_| "Invalid session.".to_string())?;
+        let verifying =
+            VerifyingKey::from_bytes(&public).map_err(|_| "Invalid session.".to_string())?;
+        let sig_bytes = b64url_decode(sig).ok_or_else(|| "Invalid session.".to_string())?;
+        let sig_bytes: [u8; 64] = sig_bytes
+            .try_into()
+            .map_err(|_| "Invalid session.".to_string())?;
+        verifying
+            .verify(signing.as_bytes(), &Signature::from_bytes(&sig_bytes))
+            .map_err(|_| "Invalid session.".to_string())
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub fn sign_eddsa_token(
+    secret: &[u8; 32],
+    kid: &str,
+    sub: &str,
+    iss: &str,
+    exp: i64,
+) -> (String, serde_json::Value) {
+    use ed25519_dalek::{Signer, SigningKey};
+    let signing_key = SigningKey::from_bytes(secret);
+    let header = b64url_encode(
+        serde_json::json!({"alg":"EdDSA","typ":"JWT","kid": kid})
+            .to_string()
+            .as_bytes(),
+    );
+    let payload = b64url_encode(
+        serde_json::json!({"sub": sub, "iss": iss, "exp": exp})
+            .to_string()
+            .as_bytes(),
+    );
+    let signing = format!("{header}.{payload}");
+    let sig = b64url_encode(&signing_key.sign(signing.as_bytes()).to_bytes());
+    let jwks = serde_json::json!({
+        "keys": [{
+            "alg": "EdDSA",
+            "crv": "Ed25519",
+            "kty": "OKP",
+            "kid": kid,
+            "x": b64url_encode(signing_key.verifying_key().as_bytes()),
+        }]
+    });
+    (format!("{signing}.{sig}"), jwks)
+}
+
 pub fn bearer_token(header: &str) -> Option<&str> {
     let header = header.trim();
     let lower = header.to_ascii_lowercase();
@@ -189,12 +309,26 @@ pub fn bearer_token(header: &str) -> Option<&str> {
 }
 
 pub fn sign_object_url(secret: &[u8], key: &str, expires_at: i64) -> String {
-    let payload = format!("{key}:{expires_at}");
+    sign_object_url_for(secret, key, expires_at, "GET")
+}
+
+pub fn sign_object_url_for(secret: &[u8], key: &str, expires_at: i64, method: &str) -> String {
+    let method = method.to_ascii_uppercase();
+    let payload = format!("{method}:{key}:{expires_at}");
     let sig = hex_encode(&hmac_sha256(secret, payload.as_bytes()));
-    format!("https://packages.test/{key}?expires={expires_at}&sig={sig}")
+    format!("https://packages.test/{key}?expires={expires_at}&method={method}&sig={sig}")
 }
 
 pub fn verify_object_url(secret: &[u8], url: &str, now: i64) -> Result<String, String> {
+    verify_object_url_for(secret, url, now, "GET")
+}
+
+pub fn verify_object_url_for(
+    secret: &[u8],
+    url: &str,
+    now: i64,
+    method: &str,
+) -> Result<String, String> {
     let Some((_, query)) = url.split_once('?') else {
         return Err("The download link is unsigned.".into());
     };
@@ -203,26 +337,33 @@ pub fn verify_object_url(secret: &[u8], url: &str, now: i64) -> Result<String, S
         key = path.rsplit('/').next().unwrap_or("").to_string();
         if let Some(rest) = path.strip_prefix("https://packages.test/") {
             key = rest.to_string();
+        } else if let Some((_, rest)) = path.split_once("/object/") {
+            key = rest.to_string();
         }
     }
     let mut expires = 0i64;
     let mut sig = String::new();
+    let mut signed_method = String::new();
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
             match k {
                 "expires" => expires = v.parse().unwrap_or(0),
                 "sig" => sig = v.to_string(),
+                "method" => signed_method = v.to_ascii_uppercase(),
                 _ => {}
             }
         }
     }
-    if key.is_empty() || sig.is_empty() {
+    if key.is_empty() || sig.is_empty() || signed_method.is_empty() {
+        return Err("The download link is unsigned.".into());
+    }
+    if signed_method != method.to_ascii_uppercase() {
         return Err("The download link is unsigned.".into());
     }
     if now >= expires {
         return Err("The download link has expired.".into());
     }
-    let payload = format!("{key}:{expires}");
+    let payload = format!("{signed_method}:{key}:{expires}");
     let expected = hex_encode(&hmac_sha256(secret, payload.as_bytes()));
     if expected != sig {
         return Err("The download link is unsigned.".into());

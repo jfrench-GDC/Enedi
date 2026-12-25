@@ -919,7 +919,25 @@ fn fetch(session: Option<Session>) -> Result<Fetched, String> {
         featured: rows(&token, "featured_scenarios?select=*&order=rank.asc,created_at.asc&limit=30")
             .map_err(Fail::text)?,
         accounts: rows(&token, "social_accounts?select=*&order=platform.asc").map_err(Fail::text)?,
-        social: rows(&token, "social_posts?select=*&order=posted_at.desc&limit=40").map_err(Fail::text)?,
+        social: {
+            #[cfg(feature = "native")]
+            {
+                if !crate::native_platform::sync_uses_http() {
+                    crate::native_platform::social_posts()?
+                        .into_iter()
+                        .filter_map(|row| serde_json::from_value(row).ok())
+                        .collect()
+                } else {
+                    rows(&token, "social_posts?select=*&order=posted_at.desc&limit=40")
+                        .map_err(Fail::text)?
+                }
+            }
+            #[cfg(not(feature = "native"))]
+            {
+                rows(&token, "social_posts?select=*&order=posted_at.desc&limit=40")
+                    .map_err(Fail::text)?
+            }
+        },
         fetched_at: now_secs(),
     };
     Ok(Fetched {

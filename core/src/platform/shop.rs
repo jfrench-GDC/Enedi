@@ -7,7 +7,7 @@ use super::checks::{
     ai_flags, clean_credits, clean_declarations, duplicate_flags, find_duplicates, fingerprint,
     parse_ai_reply, read_package, risk_of, seller_flags, Rejected, MAX_PACKAGE_BYTES,
 };
-use super::sign::{b64_decode, sha256_hex, sign_object_url};
+use super::sign::{b64_decode, sha256_hex, sign_object_url, sign_object_url_for};
 use super::{account_of, HttpError, PlatformState};
 
 const KINDS: &[&str] = &["scenario", "ruleset"];
@@ -133,7 +133,7 @@ pub fn start(
                         json!({
                             "id": requested,
                             "version": existing.get("version"),
-                            "upload_url": sign_object_url(secret, key, now + 1800),
+                            "upload_url": sign_object_url_for(secret, key, now + 1800, "PUT"),
                         }),
                     ));
                 }
@@ -176,7 +176,7 @@ pub fn start(
         json!({
             "id": id,
             "version": version,
-            "upload_url": sign_object_url(secret, &key, now + 1800),
+            "upload_url": sign_object_url_for(secret, &key, now + 1800, "PUT"),
         }),
     ))
 }
@@ -655,7 +655,7 @@ pub fn install(
         .unwrap_or_else(|| body.get("id").and_then(Value::as_str).unwrap_or(""));
     let previous = state.installed.get(listing_key).cloned();
     let url = info.get("url").and_then(Value::as_str).unwrap_or("");
-    let key = super::sign::verify_object_url(secret, url, now)
+    let key = super::sign::verify_object_url_for(secret, url, now, "GET")
         .map_err(|message| HttpError::new(403, message))?;
     let bytes = object_bytes(state, &key).ok_or_else(|| HttpError::new(404, "Not available."))?;
     let expected = info.get("sha256").and_then(Value::as_str).unwrap_or("");

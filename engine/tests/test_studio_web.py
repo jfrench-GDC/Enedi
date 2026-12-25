@@ -218,6 +218,22 @@ class TestStudioWeb(unittest.TestCase):
         self.assertEqual(request.get_header("Cookie"), "a=b")
         self.assertIsNone(request.get_header("Host"))
 
+    def test_shop_and_sync_relay_run_on_the_rust_owner(self) -> None:
+        shop = studio_web.PLATFORM["DM_PLATFORM_SHOP"]
+        self.get(f"/play?k={TOKEN}")
+        with tempfile.TemporaryDirectory() as tmp:
+            state = os.path.join(tmp, "platform-host.json")
+            with patch.dict(os.environ, {"DM_PLATFORM_STATE": state, "DM_PLATFORM_LIVE": "0"}):
+                code, reply = self.post("/api/platform", {
+                    "method": "POST",
+                    "url": f"{shop}/submit/start",
+                    "headers": [["Authorization", "Bearer not-a-session"]],
+                    "body": base64.b64encode(b'{"kind":"scenario"}').decode(),
+                })
+        self.assertEqual(code, 200)
+        self.assertEqual(reply["status"], 401)
+        self.assertFalse(os.path.exists(state) and json.loads(Path(state).read_text()).get("submissions"))
+
 
 class TestRoleScopedLaunch(unittest.TestCase):
     """Host credential alone may switch scenarios from /play when invites are scoped."""

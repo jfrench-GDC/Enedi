@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
-use crate::platform::{self, b64_decode, b64_encode, verify_object_url};
+use crate::platform::{self, b64_decode, b64_encode, verify_object_url_for};
 use crate::table_host::{
     bind_host, cookie_token, if_none_match, join_links, join_url, revision_headers, stream_event,
     token_role,
@@ -30,6 +30,10 @@ pub struct HostConfig {
     pub signing_secret: String,
     pub issuer: String,
     pub revision: i64,
+    pub jwks_url: String,
+    pub live: bool,
+    pub database_url: String,
+    pub state_path: String,
 }
 
 impl Default for HostConfig {
@@ -43,6 +47,10 @@ impl Default for HostConfig {
             signing_secret: "enedi-local-signing-secret".into(),
             issuer: "https://auth.test".into(),
             revision: 1,
+            jwks_url: String::new(),
+            live: false,
+            database_url: String::new(),
+            state_path: String::new(),
         }
     }
 }
@@ -54,11 +62,84 @@ pub struct Host {
 
 impl Host {
     pub fn new(config: HostConfig) -> Self {
-        Self {
+        let mut host = Self {
             config,
             platform_state: json!({}),
+        };
+        host.load_persisted();
+        host
+    }
+
+    fn load_persisted(&mut self) {
+        if !self.config.database_url.is_empty() {
+            if let Ok(mut client) = crate::platform::neon::connect(&self.config.database_url) {
+                if let Ok(state) = crate::platform::neon::load_state(&mut client) {
+                    self.platform_state = state;
+                    return;
+                }
+            }
+        }
+        if self.config.state_path.is_empty() {
+            return;
+        }
+        if let Ok(text) = std::fs::read_to_string(&self.config.state_path) {
+            if let Ok(state) = serde_json::from_str(&text) {
+                self.platform_state = state;
+            }
         }
     }
+
+    fn persist(&self) {
+        if !self.config.database_url.is_empty() {
+            if let Ok(mut client) = crate::platform::neon::connect(&self.config.database_url) {
+                let _ = crate::platform::neon::save_state(&mut client, &self.platform_state);
+            }
+        }
+        if self.config.state_path.is_empty() {
+            return;
+        }
+        if let Some(parent) = std::path::Path::new(&self.config.state_path).parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&self.config.state_path, self.platform_state.to_string());
+    }
+}
+
+pub fn resolve_table_token(configured: &str, lan: bool) -> String {
+    if configured.is_empty() || (lan && configured == "host-token") {
+        random_secret()
+    } else {
+        configured.to_string()
+    }
+}
+
+pub fn resolve_signing_secret(configured: &str, lan: bool) -> Result<String, String> {
+    if configured.is_empty() {
+        if lan {
+            return Err(
+                "Set DM_PLATFORM_SIGNING_SECRET before binding the host on the LAN.".into(),
+            );
+        }
+        return Ok(random_secret());
+    }
+    if lan && configured == "enedi-local-signing-secret" {
+        return Err("Set DM_PLATFORM_SIGNING_SECRET before binding the host on the LAN.".into());
+    }
+    Ok(configured.to_string())
+}
+
+pub fn random_secret() -> String {
+    let mut bytes = [0u8; 16];
+    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+        let _ = std::io::Read::read_exact(&mut file, &mut bytes);
+    } else {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(1);
+        bytes[..16].copy_from_slice(&nanos.to_le_bytes()[..16]);
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub fn listen(host: &str, port: u16) -> std::io::Result<TcpListener> {
@@ -200,6 +281,9 @@ fn dispatch(host: &mut Host, request: &HttpRequest) -> HttpResponse {
         return stream(host, request);
     }
     if request.path == "/api/join" {
+        if !authorised(host, request) {
+            return json_response(403, json!({"error": "unauthorized"}), vec![]);
+        }
         return json_response(
             200,
             json!({
@@ -381,13 +465,97 @@ fn stream(host: &Host, request: &HttpRequest) -> HttpResponse {
 }
 
 fn providers(host: &Host) -> Value {
-    json!({
+    let mut providers = json!({
         "signing_secret": host.config.signing_secret,
         "issuer": host.config.issuer,
-    })
+        "live": host.config.live,
+    });
+    if !host.config.jwks_url.is_empty() {
+        providers["jwks_url"] = json!(host.config.jwks_url);
+    }
+    if let (Ok(bucket), Ok(access), Ok(secret)) = (
+        std::env::var("SHOP_BUCKET").or_else(|_| std::env::var("AWS_S3_BUCKET")),
+        std::env::var("AWS_ACCESS_KEY_ID"),
+        std::env::var("AWS_SECRET_ACCESS_KEY"),
+    ) {
+        providers["s3"] = json!({
+            "bucket": bucket,
+            "access_key": access,
+            "secret_key": secret,
+            "endpoint": std::env::var("AWS_ENDPOINT_URL_S3")
+                .or_else(|_| std::env::var("AWS_ENDPOINT_URL"))
+                .unwrap_or_else(|_| "https://s3.amazonaws.com".into()),
+            "region": std::env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".into()),
+        });
+    }
+    providers
+}
+
+fn object_origin(host: &Host) -> String {
+    if !host.config.public_url.is_empty() {
+        return host.config.public_url.trim_end_matches('/').to_string();
+    }
+    if host.config.lan {
+        if let Some(ip) = crate::table_host::lan_ips().into_iter().next() {
+            return format!("http://{ip}:{}", host.config.port);
+        }
+    }
+    format!("http://127.0.0.1:{}", host.config.port)
+}
+
+fn attach_account(host: &mut Host, request: &HttpRequest) {
+    if host.config.database_url.is_empty() {
+        return;
+    }
+    let Some(auth) = request.headers.get("authorization") else {
+        return;
+    };
+    let Some(token) = auth
+        .strip_prefix("Bearer ")
+        .or_else(|| auth.strip_prefix("bearer "))
+    else {
+        return;
+    };
+    let providers = providers(host);
+    let jwks = providers
+        .get("jwks_url")
+        .and_then(Value::as_str)
+        .and_then(|url| crate::platform::fetch::fetch_jwks(url).ok());
+    let Ok(claims) = crate::platform::verify_session(
+        token,
+        now_secs(),
+        &host.config.issuer,
+        host.config.signing_secret.as_bytes(),
+        jwks.as_ref(),
+    ) else {
+        return;
+    };
+    let Ok(mut client) = crate::platform::neon::connect(&host.config.database_url) else {
+        return;
+    };
+    if let Ok(state) = crate::platform::neon::load_state(&mut client) {
+        if let Some(object) = state.as_object() {
+            for (key, value) in object {
+                host.platform_state[key] = value.clone();
+            }
+        }
+    }
+    if let Ok(Some(profile)) = crate::platform::neon::seller_profile(&mut client, &claims.sub) {
+        if !host.platform_state.is_object() {
+            host.platform_state = json!({});
+        }
+        if !host.platform_state["accounts"].is_object() {
+            host.platform_state["accounts"] = json!({});
+        }
+        host.platform_state["accounts"][&claims.sub] = profile;
+        if crate::platform::neon::is_admin(&mut client, &claims.sub).unwrap_or(false) {
+            host.platform_state["accounts"][&claims.sub]["admin"] = json!(true);
+        }
+    }
 }
 
 fn shop(host: &mut Host, request: &HttpRequest) -> HttpResponse {
+    attach_account(host, request);
     let body: Value = serde_json::from_slice(&request.body).unwrap_or(json!({}));
     let mut headers = serde_json::Map::new();
     if let Some(auth) = request.headers.get("authorization") {
@@ -410,6 +578,7 @@ fn shop(host: &mut Host, request: &HttpRequest) -> HttpResponse {
 }
 
 fn social(host: &mut Host, request: &HttpRequest) -> HttpResponse {
+    attach_account(host, request);
     if request.method != "POST" {
         return json_response(405, json!({"error": "POST only"}), vec![]);
     }
@@ -445,13 +614,19 @@ fn platform_reply(host: &mut Host, reply: Result<String, String>, shop: bool) ->
         );
     };
     let value: Value = serde_json::from_str(&raw).unwrap_or(json!({}));
-    if let Some(state) = value.get("state") {
-        host.platform_state = state.clone();
-    }
     let status = value.get("status").and_then(Value::as_u64).unwrap_or(500) as u16;
     if value.get("ok").and_then(Value::as_bool) == Some(true) {
+        if let Some(state) = value.get("state") {
+            host.platform_state = state.clone();
+            host.persist();
+        }
         let mut result = value.get("result").cloned().unwrap_or(json!({}));
-        rewrite_object_urls(&mut result, host.config.port);
+        if let Some(store) = crate::platform::objects::ObjectStore::from_providers(&providers(host))
+        {
+            rewrite_s3_urls(&mut result, &store);
+        } else {
+            rewrite_object_urls(&mut result, &object_origin(host));
+        }
         json_response(status, result, vec![])
     } else if shop {
         json_response(
@@ -471,21 +646,52 @@ fn platform_reply(host: &mut Host, reply: Result<String, String>, shop: bool) ->
     }
 }
 
-fn rewrite_object_urls(value: &mut Value, port: u16) {
+fn rewrite_object_urls(value: &mut Value, origin: &str) {
     match value {
         Value::String(text) => {
             if let Some(rest) = text.strip_prefix("https://packages.test/") {
-                *text = format!("http://127.0.0.1:{port}/object/{rest}");
+                *text = format!("{origin}/object/{rest}");
             }
         }
         Value::Array(items) => {
             for item in items {
-                rewrite_object_urls(item, port);
+                rewrite_object_urls(item, origin);
             }
         }
         Value::Object(map) => {
             for child in map.values_mut() {
-                rewrite_object_urls(child, port);
+                rewrite_object_urls(child, origin);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn rewrite_s3_urls(value: &mut Value, store: &crate::platform::objects::ObjectStore) {
+    match value {
+        Value::String(text) => {
+            if let Some(rest) = text.strip_prefix("https://packages.test/") {
+                let (key, query) = rest.split_once('?').unwrap_or((rest, ""));
+                let method = query
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix("method="))
+                    .unwrap_or("GET");
+                let expires = query
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix("expires="))
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(900);
+                *text = store.presign(method, key, expires);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                rewrite_s3_urls(item, store);
+            }
+        }
+        Value::Object(map) => {
+            for child in map.values_mut() {
+                rewrite_s3_urls(child, store);
             }
         }
         _ => {}
@@ -495,7 +701,19 @@ fn rewrite_object_urls(value: &mut Value, port: u16) {
 fn object(host: &mut Host, request: &HttpRequest) -> HttpResponse {
     let key = request.path.trim_start_matches("/object/");
     let url = format!("https://packages.test/{key}?{}", request.query);
-    if verify_object_url(host.config.signing_secret.as_bytes(), &url, now_secs()).is_err() {
+    let method = if request.method == "PUT" || request.method == "POST" {
+        "PUT"
+    } else {
+        "GET"
+    };
+    if verify_object_url_for(
+        host.config.signing_secret.as_bytes(),
+        &url,
+        now_secs(),
+        method,
+    )
+    .is_err()
+    {
         return json_response(
             403,
             json!({"error": "The download link is unsigned."}),
@@ -515,6 +733,17 @@ fn object(host: &mut Host, request: &HttpRequest) -> HttpResponse {
             })
             .to_string(),
         );
+        if let Ok(raw) = &reply {
+            if let Ok(value) = serde_json::from_str::<Value>(raw) {
+                if value.get("ok").and_then(Value::as_bool) == Some(true) {
+                    if let Some(store) =
+                        crate::platform::objects::ObjectStore::from_providers(&providers(host))
+                    {
+                        let _ = store.put(key, &request.body, "application/zip");
+                    }
+                }
+            }
+        }
         return platform_reply(host, reply, true);
     }
     if request.method != "GET" {
@@ -525,7 +754,11 @@ fn object(host: &mut Host, request: &HttpRequest) -> HttpResponse {
         .get("objects")
         .and_then(|objects| objects.get(key))
         .and_then(Value::as_str)
-        .and_then(b64_decode);
+        .and_then(b64_decode)
+        .or_else(|| {
+            crate::platform::objects::ObjectStore::from_providers(&providers(host))
+                .and_then(|store| store.get(key).ok())
+        });
     match stored {
         Some(bytes) => HttpResponse {
             status: 200,
@@ -684,5 +917,134 @@ mod tests {
         assert!(started.contains("upload_url"), "{started}");
         assert!(started.contains("/object/"));
         assert!(!started.contains("enedi-local-signing-secret"));
+    }
+
+    #[test]
+    fn unauthenticated_join_does_not_disclose_tokens() {
+        let (port, host) = start(HostConfig {
+            token: "host-token".into(),
+            guest_token: "guest-invite".into(),
+            ..HostConfig::default()
+        });
+        let before = host.lock().unwrap().platform_state.clone();
+        let denied = call(port, "GET /api/join HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(denied.contains("403"), "{denied}");
+        assert!(!denied.contains("guest-invite"), "{denied}");
+        assert!(!denied.contains("host-token"), "{denied}");
+        assert_eq!(host.lock().unwrap().platform_state, before);
+        let allowed = call(
+            port,
+            "GET /api/join HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: dm_token=host-token\r\n\r\n",
+        );
+        assert!(allowed.contains("guest-invite"), "{allowed}");
+    }
+
+    #[test]
+    fn a_download_signature_cannot_replace_an_object() {
+        let (port, host) = start(HostConfig::default());
+        let now = now_secs();
+        let key = "submissions/seller-1/x/package.zip";
+        {
+            let mut host = host.lock().unwrap();
+            host.platform_state = json!({
+                "objects": { key: b64_encode(b"original-bytes") }
+            });
+        }
+        let download =
+            crate::platform::sign_object_url(b"enedi-local-signing-secret", key, now + 600);
+        let query = download.split_once('?').unwrap().1;
+        let put = call(
+            port,
+            &format!(
+                "PUT /object/{key}?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 8\r\n\r\nreplaced"
+            ),
+        );
+        assert!(put.contains("403"), "{put}");
+        let stored = host.lock().unwrap().platform_state["objects"][key]
+            .as_str()
+            .and_then(b64_decode)
+            .unwrap();
+        assert_eq!(stored, b"original-bytes");
+        let upload = crate::platform::sign_object_url_for(
+            b"enedi-local-signing-secret",
+            key,
+            now + 600,
+            "PUT",
+        );
+        let query = upload.split_once('?').unwrap().1;
+        let written = call(
+            port,
+            &format!(
+                "PUT /object/{key}?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 8\r\n\r\nreplaced"
+            ),
+        );
+        assert!(
+            written.contains("200") || written.contains("stored"),
+            "{written}"
+        );
+    }
+
+    #[test]
+    fn lan_object_links_use_a_reachable_host() {
+        let (port, host) = start(HostConfig {
+            lan: true,
+            public_url: "https://table.example".into(),
+            ..HostConfig::default()
+        });
+        {
+            let mut host = host.lock().unwrap();
+            host.platform_state = json!({
+                "accounts": {
+                    "seller-1": {
+                        "name": "Ada",
+                        "email_verified": true,
+                        "banned": false,
+                        "admin": false
+                    }
+                }
+            });
+        }
+        let now = now_secs();
+        let token = sign_token(
+            b"enedi-local-signing-secret",
+            "seller-1",
+            "https://auth.test",
+            now + 600,
+        );
+        let body = json!({
+            "kind": "scenario",
+            "item_id": "fog-chapel",
+            "title": "Fog chapel",
+            "package": {"bytes": 12, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+            "declarations": {"owns_rights": true, "ai_use": "none", "credits_sources": true, "accepts_terms": true}
+        })
+        .to_string();
+        let started = call(
+            port,
+            &format!(
+                "POST /submit/start HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert!(
+            started.contains("https://table.example/object/"),
+            "{started}"
+        );
+        assert!(!started.contains("http://127.0.0.1:"), "{started}");
+    }
+
+    #[test]
+    fn lan_defaults_are_not_the_compiled_secrets() {
+        let token = resolve_table_token("", true);
+        assert_ne!(token, "host-token");
+        assert_ne!(token, "");
+        assert_eq!(
+            resolve_table_token("printed-invite", true),
+            "printed-invite"
+        );
+        assert!(resolve_signing_secret("enedi-local-signing-secret", true).is_err());
+        assert!(resolve_signing_secret("", true).is_err());
+        let local = resolve_signing_secret("", false).unwrap();
+        assert_ne!(local, "enedi-local-signing-secret");
     }
 }

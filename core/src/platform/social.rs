@@ -1,6 +1,6 @@
 //! Social-sync parsers and fetch planning. Parsers match
 //! `platform/functions/socialsync/sources.mjs`. Fetch uses injected test
-//! providers; live network stays on the deployed Node function.
+//! providers. When `live` is set, `fetch` calls the same URLs those sources use.
 
 use serde_json::{json, Value};
 
@@ -512,6 +512,10 @@ pub fn fetch_posts(
         .trim();
     let secrets = providers.get("secrets").cloned().unwrap_or(json!({}));
     let feeds = providers.get("feeds").cloned().unwrap_or(json!({}));
+    #[cfg(not(target_arch = "wasm32"))]
+    if providers.get("live").and_then(Value::as_bool) == Some(true) {
+        return super::fetch::live_fetch(platform, account, providers);
+    }
     match platform {
         "bluesky" => {
             let actor = if source_id.is_empty() {

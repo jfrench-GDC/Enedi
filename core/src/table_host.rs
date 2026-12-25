@@ -99,9 +99,31 @@ pub fn lan_ips() -> Vec<String> {
             }
         }
     }
+    collect_interface_ips(&mut ips);
     ips.sort();
     ips.dedup();
     ips
+}
+
+fn collect_interface_ips(ips: &mut Vec<String>) {
+    #[cfg(unix)]
+    unsafe {
+        let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut ifap) != 0 {
+            return;
+        }
+        let mut current = ifap;
+        while !current.is_null() {
+            let iface = &*current;
+            if !iface.ifa_addr.is_null() && (*iface.ifa_addr).sa_family as i32 == libc::AF_INET {
+                let addr = &*(iface.ifa_addr as *const libc::sockaddr_in);
+                let ip = Ipv4Addr::from(u32::from_be(addr.sin_addr.s_addr));
+                push_lan_ip(ips, IpAddr::V4(ip));
+            }
+            current = iface.ifa_next;
+        }
+        libc::freeifaddrs(ifap);
+    }
 }
 
 fn push_lan_ip(ips: &mut Vec<String>, ip: IpAddr) {
@@ -289,6 +311,20 @@ mod tests {
     fn lan_bind_listens_on_every_interface() {
         assert_eq!(bind_host(true), "0.0.0.0");
         assert_eq!(bind_host(false), "127.0.0.1");
+    }
+
+    #[test]
+    fn lan_ips_include_interface_addresses() {
+        let ips = lan_ips();
+        assert!(ips.iter().all(|ip| !ip.starts_with("127.")));
+        #[cfg(unix)]
+        {
+            let mut collected = Vec::new();
+            collect_interface_ips(&mut collected);
+            for ip in collected {
+                assert!(ips.contains(&ip), "{ip} missing from {ips:?}");
+            }
+        }
     }
 
     #[test]

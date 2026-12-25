@@ -3,14 +3,21 @@
 //!
 //! Compatible request shapes stay the ones `platform/functions/shop` and
 //! `platform/functions/socialsync` already accept. Studio calls this module
-//! in process, and `enedi_host` serves the same routes over HTTP. The deployed
-//! Node HTTP functions stay available. Test providers stand in for Neon Auth,
-//! object storage and the social networks. Duplicate callbacks return the
+//! in process, and `enedi_host` serves the same routes over HTTP. Production
+//! Neon Auth JWTs are verified against the JWKS. Live social fetch, object
+//! storage and Postgres run on this host when those providers are configured.
+//! Test providers stand in for those edges. Duplicate callbacks return the
 //! stored result. A rejected request writes nothing. Restoration reloads the
 //! last committed catalogue, entitlements, installs and posts. Secrets stay
 //! out of player payloads and logs.
 
 mod checks;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod fetch;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod neon;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod objects;
 mod shop;
 mod sign;
 mod social;
@@ -20,7 +27,10 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-pub use sign::{b64_decode, b64_encode, sign_token, verify_object_url, verify_token};
+pub use sign::{
+    b64_decode, b64_encode, sign_object_url, sign_object_url_for, sign_token, verify_object_url,
+    verify_object_url_for, verify_session, verify_token,
+};
 
 #[derive(Clone, Debug, Default)]
 pub struct PlatformState {
@@ -222,18 +232,38 @@ fn account_of(state: &PlatformState, id: &str) -> Option<Value> {
     })
 }
 
-fn shop_caller(state: &PlatformState, request: &Request, now: i64) -> Result<Value, HttpError> {
+fn jwks_of(providers: &Value) -> Option<Value> {
+    if let Some(jwks) = providers.get("jwks") {
+        if jwks.get("keys").is_some() {
+            return Some(jwks.clone());
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(url) = providers.get("jwks_url").and_then(Value::as_str) {
+        if !url.is_empty() {
+            return fetch::fetch_jwks(url).ok();
+        }
+    }
+    None
+}
+
+fn verify_caller(request: &Request, now: i64) -> Result<sign::TokenClaims, String> {
     let auth = header(&request.headers, "authorization");
     let Some(token) = sign::bearer_token(auth) else {
-        return Err(HttpError::new(401, "Sign in to use the store."));
+        return Err("Sign in to use the store.".into());
     };
-    let claims = sign::verify_token(
-        &secret_of(&request.providers),
+    let jwks = jwks_of(&request.providers);
+    sign::verify_session(
         token,
         now,
         &issuer_of(&request.providers),
+        &secret_of(&request.providers),
+        jwks.as_ref(),
     )
-    .map_err(|message| HttpError::new(401, message))?;
+}
+
+fn shop_caller(state: &PlatformState, request: &Request, now: i64) -> Result<Value, HttpError> {
+    let claims = verify_caller(request, now).map_err(|message| HttpError::new(401, message))?;
     let Some(profile) = account_of(state, &claims.sub) else {
         return Err(HttpError::new(401, "Account not found."));
     };
@@ -292,12 +322,16 @@ fn sync_caller(state: &PlatformState, request: &Request, now: i64) -> Result<Str
     let Some(token) = sign::bearer_token(auth) else {
         return Err(HttpError::new(401, "sign in as a platform admin"));
     };
-    let claims = sign::verify_token(
-        &secret_of(&request.providers),
-        token,
-        now,
-        &issuer_of(&request.providers),
-    )
+    let claims = {
+        let jwks = jwks_of(&request.providers);
+        sign::verify_session(
+            token,
+            now,
+            &issuer_of(&request.providers),
+            &secret_of(&request.providers),
+            jwks.as_ref(),
+        )
+    }
     .map_err(|message| HttpError::new(401, message))?;
     let admin = account_of(state, &claims.sub)
         .and_then(|account| account.get("admin").and_then(Value::as_bool))
@@ -579,7 +613,9 @@ mod tests {
         ai_flags, clean_declarations, dhash, find_duplicates, fingerprint, parse_ai_reply,
         read_package, risk_of, seller_flags, words, PackageFile,
     };
-    use crate::platform::sign::{b64_encode, sign_token};
+    use crate::platform::sign::{
+        b64_encode, sign_object_url, sign_object_url_for, sign_token, verify_object_url_for,
+    };
     use crate::platform::social::{
         channel_id_from_page, parse_bluesky, parse_discord, parse_instagram, parse_tiktok, parse_x,
         parse_youtube,
@@ -1620,5 +1656,46 @@ mod tests {
     fn ai_quality_zero_is_treated_as_missing() {
         let ai = parse_ai_reply(&json!("{\"quality\":0}")).unwrap();
         assert_eq!(ai["quality"], 3);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn neon_eddsa_sessions_verify_against_the_jwks() {
+        let secret = [7u8; 32];
+        let (token, jwks) =
+            sign::sign_eddsa_token(&secret, "kid-1", "seller-1", "https://auth.test", NOW + 600);
+        let mut providers = providers();
+        providers["jwks"] = jwks;
+        let started = call(json!({
+            "op": "shop", "route": "/submit/start", "method": "POST", "now": NOW,
+            "headers": {"authorization": format!("Bearer {token}")},
+            "providers": providers,
+            "body": {
+                "kind": "scenario", "item_id": "fog-chapel", "title": "Fog",
+                "package": {"bytes": 12, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                "declarations": declared()
+            }
+        }));
+        assert_eq!(started["ok"], true, "{started}");
+        let refused = call(json!({
+            "op": "shop", "route": "/submit/start", "method": "POST", "now": NOW,
+            "headers": {"authorization": "Bearer not-a-session"},
+            "providers": providers,
+            "body": {"kind": "scenario", "item_id": "fog-chapel", "title": "Fog"}
+        }));
+        assert_eq!(refused["ok"], false);
+        assert_eq!(refused["state"]["submissions"], json!({}));
+    }
+
+    #[test]
+    fn download_signatures_do_not_authorize_uploads() {
+        let secret = b"test-signing-secret";
+        let download = sign_object_url(secret, "pkg.zip", NOW + 60);
+        assert!(verify_object_url_for(secret, &download, NOW, "PUT").is_err());
+        let upload = sign_object_url_for(secret, "pkg.zip", NOW + 60, "PUT");
+        assert_eq!(
+            verify_object_url_for(secret, &upload, NOW, "PUT").unwrap(),
+            "pkg.zip"
+        );
     }
 }

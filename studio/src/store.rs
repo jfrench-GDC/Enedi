@@ -974,7 +974,9 @@ fn shop_post(session: &Session, route: &str, body: &Value, slow: bool) -> Result
 
 fn fetch_bytes(url: &str, limit: usize) -> Result<Vec<u8>, String> {
     #[cfg(feature = "native")]
-    if crate::native_platform::is_native_object_url(url) {
+    if !crate::native_platform::shop_uses_http()
+        && crate::native_platform::is_native_object_url(url)
+    {
         return crate::native_platform::fetch_signed(url, limit);
     }
     let response = match platform::slow_agent().get(url).call() {
@@ -1002,6 +1004,30 @@ struct Loaded {
 }
 
 fn load(session: &Session, admin: bool) -> Result<Loaded, String> {
+    #[cfg(feature = "native")]
+    if !crate::native_platform::shop_uses_http() {
+        let (listings, mine, queue, reports) = crate::native_platform::listings(session, admin)?;
+        return Ok(Loaded {
+            listings: listings
+                .into_iter()
+                .filter_map(|row| serde_json::from_value(row).ok())
+                .collect(),
+            mine: mine
+                .into_iter()
+                .filter_map(|row| serde_json::from_value(row).ok())
+                .collect(),
+            queue: queue.map(|rows| {
+                rows.into_iter()
+                    .filter_map(|row| serde_json::from_value(row).ok())
+                    .collect()
+            }),
+            reports: reports.map(|rows| {
+                rows.into_iter()
+                    .filter_map(|row| serde_json::from_value(row).ok())
+                    .collect()
+            }),
+        });
+    }
     let token = platform::bearer(Some(session)).map_err(Fail::text)?;
     let listings = platform::rows(
         &token,
