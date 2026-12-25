@@ -191,10 +191,12 @@ pub fn player_state() -> Option<serde_json::Value> {
 }
 
 pub fn apply_player_state(state: serde_json::Value) {
-    player_begin_mutation();
-    PLAYER.with(|desk| desk.borrow_mut().state = Some(state));
+    PLAYER.with(|desk| {
+        let mut desk = desk.borrow_mut();
+        desk.sync.apply_local_update();
+        desk.state = Some(state);
+    });
     render_player();
-    player_end_mutation();
 }
 
 pub fn player_error_public(message: &str) {
@@ -455,7 +457,7 @@ async fn load_gm() {
             let fp = crate::gm::refresh_fingerprint(&state, seats.as_ref());
             let changed = GM.with(|desk| {
                 let mut desk = desk.borrow_mut();
-                desk.sync.apply_poll(poll_id);
+                desk.sync.settle_poll(poll_id);
                 let changed = desk.last_fp != fp;
                 desk.state = Some(state);
                 desk.seats = seats;
@@ -473,6 +475,7 @@ async fn load_gm() {
             if !may_apply {
                 return;
             }
+            GM.with(|desk| desk.borrow_mut().sync.settle_poll(poll_id));
             gm_error(&crate::desk_load::load_failure_message(
                 err.status,
                 &err.message,
@@ -888,12 +891,13 @@ async fn load_player() {
                 .map(|el| el.class_list().contains("desk"))
                 .unwrap_or(false);
             if party_len > 1 && !seated && !desk {
+                PLAYER.with(|desk| desk.borrow_mut().sync.settle_poll(poll_id));
                 let _ = bind::window().location().replace("/join");
                 return;
             }
             PLAYER.with(|desk| {
                 let mut desk = desk.borrow_mut();
-                desk.sync.apply_poll(poll_id);
+                desk.sync.settle_poll(poll_id);
                 desk.state = Some(state);
             });
             render_player();
@@ -903,6 +907,7 @@ async fn load_player() {
             if !may_apply {
                 return;
             }
+            PLAYER.with(|desk| desk.borrow_mut().sync.settle_poll(poll_id));
             if err.status == 403 && err.message.to_lowercase().contains("seat") {
                 let _ = bind::window().location().replace("/join");
                 return;

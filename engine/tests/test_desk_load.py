@@ -37,6 +37,22 @@ class TestDeskLoad(unittest.TestCase):
             load_gm,
         )
 
+    def test_character_updates_keep_an_active_desk_lock(self) -> None:
+        desk = DESK.read_text(encoding="utf-8")
+        apply = desk.split("pub fn apply_player_state(", 1)[1].split("pub fn player_error_public", 1)[0]
+        self.assertIn("apply_local_update", apply)
+        self.assertNotIn("player_end_mutation", apply)
+        self.assertNotIn("player_begin_mutation", apply)
+
+    def test_a_failed_newer_poll_settles_before_an_older_poll_can_apply(self) -> None:
+        desk = DESK.read_text(encoding="utf-8")
+        load_player = desk.split("async fn load_player()", 1)[1].split("fn render_player()", 1)[0]
+        load_gm = desk.split("async fn load_gm()", 1)[1].split("fn render_gm()", 1)[0]
+        player_err = load_player.split("Err(err) => {", 1)[1]
+        gm_err = load_gm.split("Err(err) => {", 1)[1]
+        self.assertIn("settle_poll", player_err)
+        self.assertIn("settle_poll", gm_err)
+
     def test_theater_animation_cancels_the_previous_loop(self) -> None:
         desk = DESK.read_text(encoding="utf-8")
         paint = desk.split("fn paint_theater(", 1)[1].split("fn bind_rail()", 1)[0]

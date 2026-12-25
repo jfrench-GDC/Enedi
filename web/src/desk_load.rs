@@ -59,7 +59,15 @@ impl DeskSync {
     }
 
     pub fn apply_poll(&mut self, poll_id: u64) {
-        self.applied_poll = poll_id;
+        self.settle_poll(poll_id);
+    }
+
+    /// Record that this poll finished, including a failed `/api/state`.
+    /// An older poll must not write after a newer poll has already settled.
+    pub fn settle_poll(&mut self, poll_id: u64) {
+        if poll_id > self.applied_poll {
+            self.applied_poll = poll_id;
+        }
     }
 
     pub fn begin_mutation(&mut self) {
@@ -69,6 +77,13 @@ impl DeskSync {
 
     pub fn end_mutation(&mut self) {
         self.busy = false;
+    }
+
+    /// Character checks and choices write state without taking or releasing
+    /// the desk lock. A turn, chip, look, or reload that is still in flight
+    /// keeps `busy`.
+    pub fn apply_local_update(&mut self) {
+        self.mutation += 1;
     }
 }
 
@@ -147,5 +162,33 @@ mod tests {
             PLAYER_OFFLINE
         );
         assert_eq!(load_failure_message(0, "", GM_OFFLINE), GM_OFFLINE);
+    }
+
+    #[test]
+    fn a_character_update_does_not_clear_an_active_desk_lock() {
+        let mut desk = DeskSync::default();
+        desk.begin_mutation();
+        desk.apply_local_update();
+        assert!(
+            desk.busy,
+            "a character check or choice must not unlock a turn, chip, look, or reload that is still in flight"
+        );
+        assert!(
+            !desk.may_apply_poll(1, 0),
+            "the in-flight request must still discard a poll after the character update"
+        );
+    }
+
+    #[test]
+    fn a_failed_newer_poll_blocks_an_older_poll() {
+        let mut desk = DeskSync::default();
+        let (first, first_started) = desk.start_poll();
+        let (second, second_started) = desk.start_poll();
+        assert!(desk.may_apply_poll(second, second_started));
+        desk.settle_poll(second);
+        assert!(
+            !desk.may_apply_poll(first, first_started),
+            "an earlier poll must not write after a newer poll has already failed"
+        );
     }
 }
