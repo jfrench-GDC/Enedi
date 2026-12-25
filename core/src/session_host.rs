@@ -1892,6 +1892,15 @@ fn hide_piles(value: &mut Value, campaign: &Value, seat: &str) {
     hide_pile_maps(value, &doc, seat);
 }
 
+fn declared_zone_ids(doc: &Value) -> Vec<String> {
+    doc.get("zones")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|zone| zone.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect()
+}
+
 fn hide_pile_maps(value: &mut Value, doc: &Value, seat: &str) {
     match value {
         Value::Object(map) => {
@@ -1902,7 +1911,18 @@ fn hide_pile_maps(value: &mut Value, doc: &Value, seat: &str) {
                     seat,
                     false,
                 );
-                map.insert("zones".into(), projected);
+                // Keep only zones the document declares for this seat.
+                // An undeclared pile stays off the player result and view.
+                let declared = declared_zone_ids(doc);
+                let mut kept = serde_json::Map::new();
+                if let Some(rows) = projected.as_object() {
+                    for id in declared {
+                        if let Some(cards) = rows.get(&id) {
+                            kept.insert(id, cards.clone());
+                        }
+                    }
+                }
+                map.insert("zones".into(), Value::Object(kept));
             }
             let keys: Vec<String> = map.keys().cloned().collect();
             for key in keys {
@@ -3925,6 +3945,112 @@ mod tests {
         assert_eq!(
             gm_project["view"]["session"]["zones"]["bo/hand"],
             json!(["lantern_notes"]),
+            "{gm_project}"
+        );
+    }
+
+    #[test]
+    fn missing_pile_metadata_hides_undeclared_piles_from_player_results_and_views() {
+        let bare = json!({
+            "seats": ["ada", "bo"],
+            "session": {
+                "seats": ["ada", "bo"],
+                "zones": {
+                    "opposition": ["tangled_mark"],
+                    "ada/hand": ["lantern_notes"],
+                    "ada/spent": [],
+                    "bo/hand": ["lantern_notes"],
+                    "bo/spent": []
+                }
+            }
+        });
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "bare-campaign",
+                "campaign": bare,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "bare-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let projected = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+        }));
+        assert_eq!(projected["code"], "PROJECTED", "{projected}");
+        assert_eq!(
+            projected["view"]["session"]["zones"],
+            json!({}),
+            "{projected}"
+        );
+        assert_eq!(
+            projected["state"]["campaigns"]["bare-campaign"]["session"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
+            "{projected}"
+        );
+
+        let mut partial = lantern_campaign();
+        let zones = partial["document"]["zones"].as_array().unwrap().clone();
+        partial["document"]["zones"] = json!(zones
+            .into_iter()
+            .filter(|zone| zone["id"] != "opposition")
+            .collect::<Vec<_>>());
+        partial["session"]["document"] = partial["document"].clone();
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "partial-campaign",
+                "campaign": partial,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "partial-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-partial", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert_player_piles(&played["result"]["zones"], json!([]), "partial result");
+        assert!(
+            played["result"]["zones"].get("opposition").is_none(),
+            "{played}"
+        );
+        assert_player_piles(
+            &played["view"]["session"]["zones"],
+            json!([]),
+            "partial view",
+        );
+        assert_eq!(
+            played["state"]["campaigns"]["partial-campaign"]["session"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
+            "{played}"
+        );
+        let mut gm_state = state_of(&played);
+        gm_state["roles"]["gm"] = json!("gm");
+        let gm = call(json!({
+            "op": "attach",
+            "state": gm_state,
+            "connection_id": "gm",
+            "campaign_id": "partial-campaign",
+        }));
+        let gm_project = call(json!({
+            "op": "project",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "role": "gm",
+        }));
+        assert_eq!(
+            gm_project["view"]["session"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
             "{gm_project}"
         );
     }
