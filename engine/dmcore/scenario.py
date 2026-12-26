@@ -844,6 +844,11 @@ class Scenario:
                     check=None if pool_host else check_snapshot(self.ruleset))
             elif runtime["kind"] in ("builtin", "authored"):
                 check_pin = check_snapshot(self.ruleset)
+                if check_pin is not None:
+                    from .wave3_play import catalog_procedure_pin
+                    seated = catalog_procedure_pin(self.ruleset)
+                    if seated is not None:
+                        check_pin = dict(check_pin, procedures=seated)
         protocol = kernels.quorum_protocol_for(self.ruleset, snapshot["spec"] if snapshot else None)
         if runtime.get("kind") == "procedures":
             if pinned_runtime is not None:

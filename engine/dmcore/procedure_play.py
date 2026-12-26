@@ -84,7 +84,7 @@ def _resolve_sheet(entity, binding):
     from . import blank_play
 
     if kind in ("field", "track"):
-        raise procedures.ProcedureError("Custom sheet fields require the Rust executor")
+        return _sheet_number(entity, kind, str(name))
     if kind == "modifier":
         return blank_play.acting_modifier(entity, str(name))
     if kind == "skill":
@@ -104,6 +104,48 @@ def _resolve_sheet(entity, binding):
     if kind == "retrieve_bonus":
         return blank_play.acting_retrieve_bonus(entity) if name is True else None
     return None
+
+
+def _sheet_number(entity, kind, name):
+    """Read one custom sheet field or track. A missing key leaves the initial."""
+    data = getattr(entity, "data", None)
+    if not isinstance(data, dict) or not name:
+        return None
+    table = data.get("fields" if kind == "field" else "tracks")
+    if not isinstance(table, dict) or name not in table:
+        return None
+    value = table[name]
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise core_bridge.SheetBindingError("Sheet value is not a whole number")
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError) as exc:
+        raise core_bridge.SheetBindingError("Sheet value is not a whole number") from exc
+
+
+def _other_seats(engine, actor):
+    """Other living, visible, co-located player seats."""
+    from .engine import Engine
+
+    here_ent = engine.campaign.entities.get(actor)
+    if here_ent is None:
+        return []
+    here = Engine._actor_here(engine, here_ent)
+    if not here:
+        return []
+    seats = []
+    for seat in engine.campaign.entities.values():
+        if (
+            seat.id != actor
+            and seat.kind == "pc"
+            and seat.alive()
+            and not seat.data.get("hidden")
+            and Engine._actor_here(engine, seat) == here
+        ):
+            seats.append({"id": seat.id, "name": seat.name, "kind": "pc"})
+    return seats
 
 
 def _check_path(runner, row, path=(), bindings=None, actor=None):
@@ -149,8 +191,17 @@ def _check_path(runner, row, path=(), bindings=None, actor=None):
                     raise ValueError("Call needs safe input bindings")
                 _check_path(runner, runner.procedures[step["procedure"]], path + (row["id"],), inputs, actor)
             elif op in ("adjust", "advance"):
-                if step.get("target") not in (None, "self", "party"):
-                    raise ValueError("Choose a self action")
+                target = step.get("target")
+                if target not in (None, "self", "party"):
+                    resource = runner.resources.get(step.get("resource")) or {}
+                    if (
+                        op != "adjust"
+                        or target != "other"
+                        or step.get("track")
+                        or resource.get("owner", "personal") != "personal"
+                        or resource.get("other_write") is not True
+                    ):
+                        raise ValueError("Choose a self action")
                 if step.get("track") and step["track"] not in runner.tracks_meta:
                     raise ValueError("Missing track")
                 if not step.get("track") and step.get("resource") not in runner.resources:
@@ -410,8 +461,42 @@ def action_opposes(doc, proc_id) -> bool:
     return False
 
 
+def _walk_names_another(doc, node, seen) -> bool:
+    """True when a step, or a helper it calls, aims at another seat."""
+    if isinstance(node, dict):
+        if "lit" in node:
+            return False
+        op = node.get("op")
+        if op == "strike":
+            return True
+        if op == "adjust" and node.get("target") == "other":
+            return True
+        ref = node.get("ref")
+        if isinstance(ref, str) and ref.startswith("aim.resource."):
+            return True
+        if op == "call":
+            helper_id = node.get("procedure")
+            if isinstance(helper_id, str) and helper_id not in seen:
+                seen.add(helper_id)
+                for row in doc.get("procedures") or []:
+                    if isinstance(row, dict) and row.get("id") == helper_id:
+                        if _walk_names_another(doc, row.get("steps"), seen):
+                            return True
+                        break
+        return any(_walk_names_another(doc, value, seen) for value in node.values())
+    if isinstance(node, list):
+        return any(_walk_names_another(doc, item, seen) for item in node)
+    return False
+
+
 def _names_another(doc, proc_id) -> bool:
-    return action_strikes(doc, proc_id) or action_opposes(doc, proc_id)
+    """True when this procedure, or a helper it calls, aims at another seat."""
+    if not isinstance(doc, dict) or not isinstance(proc_id, str):
+        return False
+    for row in doc.get("procedures") or []:
+        if isinstance(row, dict) and row.get("id") == proc_id:
+            return _walk_names_another(doc, row.get("steps"), {proc_id})
+    return False
 
 
 def _seed_party_piles(engine, runner) -> None:
@@ -540,7 +625,8 @@ def _panel_actions(engine, runner, pc, pending, cancel):
     ] + [
         {"id": row["id"], "label": row["label"], "cost": _cost(row),
          "target": "other" if _names_another(runner.doc, row["id"]) else "self",
-         "targets": [], "blocked": _blocked(engine, runner, pc.id, row)}
+         "targets": _other_seats(engine, pc.id) if _names_another(runner.doc, row["id"]) else [],
+         "blocked": _blocked(engine, runner, pc.id, row)}
         for row in runner.procedures.values() if row.get("player_action") is True
     ]
     if not any(row["id"] == END_TURN_ACTION for row in actions):
@@ -560,9 +646,25 @@ def _executor_pin(state) -> str:
         if current not in core_bridge.EXECUTORS:
             raise EngineError(f"EXECUTOR_INCOMPATIBLE: {current}")
         return current
-    if isinstance(state, dict) and any(state.get(key) for key in _PLAYED):
+    if isinstance(state, dict) and _unpinned_play(state):
         return core_bridge.PYTHON
     return core_bridge.for_new_campaign()
+
+
+def _unpinned_play(state) -> bool:
+    """True when an older save already played without an executor pin.
+
+    A parked waiting_roll on a new campaign is not that history. Other pending
+    decisions and seated values still keep an unpinned save on Python.
+    """
+    for key in _PLAYED:
+        value = state.get(key)
+        if not value:
+            continue
+        if key == "pending" and isinstance(value, dict) and value.get("kind") == "waiting_roll":
+            continue
+        return True
+    return False
 
 
 def _campaign_executor(engine) -> str:
@@ -844,8 +946,15 @@ def perform(engine, actor, name, command_id=None, target=None):
             raise EngineError("no target")
         if target == actor:
             raise EngineError("Choose another actor")
+        if not any(seat["id"] == target for seat in _other_seats(engine, actor)):
+            raise EngineError("No available target")
         runner.aim = str(target)
-        runner.ensure_actor(str(target))
+        try:
+            runner.ensure_actor(str(target))
+        except ProcedureError as exc:
+            raise EngineError(str(exc)) from exc
+        except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+            raise EngineError("Check the action bindings in Studio") from exc
     try:
         result = runner.start(name, _inputs(runner, row, actor), actor=actor)
     except ProcedureError as exc:

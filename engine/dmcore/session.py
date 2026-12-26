@@ -759,15 +759,18 @@ def atomic_play(engine: Engine):
     store = getattr(engine, "store", None)
     with getattr(store, "_writer", nullcontext()):
         campaign = getattr(engine, "campaign", None)
-        if store is None or campaign is None or getattr(store, "_tx_depth", 0):
+        if campaign is None or getattr(store, "_tx_depth", 0):
             yield
             return
         snapshot = deepcopy(campaign)
         roller = getattr(engine, "roller", None)
         roller_state = roller.capture() if hasattr(roller, "capture") else None
         try:
-            with store.transaction():
+            if store is None:
                 yield
+            else:
+                with store.transaction():
+                    yield
         except Exception:
             _restore_campaign(campaign, snapshot)
             if roller_state is not None and hasattr(roller, "restore"):

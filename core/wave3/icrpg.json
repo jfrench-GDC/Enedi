@@ -1,0 +1,1351 @@
+{
+  "version": 1,
+  "revision": "m2-icrpg-wave3",
+  "procedures": [
+    {
+      "id": "hard",
+      "label": "Hard attempt",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "set",
+          "name": "need",
+          "type": "number",
+          "value": {
+            "calc": "add",
+            "of": [
+              {
+                "ref": "value.target"
+              },
+              {
+                "lit": 3
+              }
+            ]
+          }
+        },
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 20,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "natural",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "calc": "add",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "ref": "resource.stat"
+              }
+            ]
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "ref": "need"
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "lit": 20
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "success",
+              "type": "boolean",
+              "value": {
+                "lit": true,
+                "type": "boolean"
+              }
+            }
+          ]
+        },
+        {
+          "op": "adjust",
+          "resource": "ultimate",
+          "set": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "lit": 20
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "ultimate",
+              "set": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "easy",
+      "label": "Easy attempt",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "set",
+          "name": "need",
+          "type": "number",
+          "value": {
+            "calc": "add",
+            "of": [
+              {
+                "ref": "value.target"
+              },
+              {
+                "lit": -3
+              }
+            ]
+          }
+        },
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 20,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "natural",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "calc": "add",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "ref": "resource.stat"
+              }
+            ]
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "ref": "need"
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "lit": 20
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "success",
+              "type": "boolean",
+              "value": {
+                "lit": true,
+                "type": "boolean"
+              }
+            }
+          ]
+        },
+        {
+          "op": "adjust",
+          "resource": "ultimate",
+          "set": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "lit": 20
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "ultimate",
+              "set": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "effort_d4",
+      "label": "Effort d4",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 4,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "resource.ultimate"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "roll",
+              "as": "ultimate",
+              "count": {
+                "lit": 1
+              },
+              "sides": 12,
+              "mode": "sum"
+            },
+            {
+              "op": "set",
+              "name": "total",
+              "type": "number",
+              "value": {
+                "calc": "add",
+                "of": [
+                  {
+                    "ref": "total"
+                  },
+                  {
+                    "read": "ultimate",
+                    "reading": "sum"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "op": "adjust",
+          "resource": "effort",
+          "set": {
+            "ref": "total"
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "ultimate",
+          "set": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "mark",
+          "amount": {
+            "lit": 1
+          }
+        },
+        {
+          "op": "set",
+          "name": "effort",
+          "type": "number",
+          "value": {
+            "ref": "resource.effort"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "effort",
+          "type": "number"
+        }
+      ],
+      "available": {
+        "calc": "eq",
+        "of": [
+          {
+            "ref": "resource.effort_die"
+          },
+          {
+            "lit": 4
+          }
+        ]
+      },
+      "player_action": true
+    },
+    {
+      "id": "effort_d6",
+      "label": "Effort d6",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "resource.ultimate"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "roll",
+              "as": "ultimate",
+              "count": {
+                "lit": 1
+              },
+              "sides": 12,
+              "mode": "sum"
+            },
+            {
+              "op": "set",
+              "name": "total",
+              "type": "number",
+              "value": {
+                "calc": "add",
+                "of": [
+                  {
+                    "ref": "total"
+                  },
+                  {
+                    "read": "ultimate",
+                    "reading": "sum"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "op": "adjust",
+          "resource": "effort",
+          "set": {
+            "ref": "total"
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "ultimate",
+          "set": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "mark",
+          "amount": {
+            "lit": 1
+          }
+        },
+        {
+          "op": "set",
+          "name": "effort",
+          "type": "number",
+          "value": {
+            "ref": "resource.effort"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "effort",
+          "type": "number"
+        }
+      ],
+      "available": {
+        "calc": "eq",
+        "of": [
+          {
+            "ref": "resource.effort_die"
+          },
+          {
+            "lit": 6
+          }
+        ]
+      },
+      "player_action": true
+    },
+    {
+      "id": "effort_d8",
+      "label": "Effort d8",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 8,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "resource.ultimate"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "roll",
+              "as": "ultimate",
+              "count": {
+                "lit": 1
+              },
+              "sides": 12,
+              "mode": "sum"
+            },
+            {
+              "op": "set",
+              "name": "total",
+              "type": "number",
+              "value": {
+                "calc": "add",
+                "of": [
+                  {
+                    "ref": "total"
+                  },
+                  {
+                    "read": "ultimate",
+                    "reading": "sum"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "op": "adjust",
+          "resource": "effort",
+          "set": {
+            "ref": "total"
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "ultimate",
+          "set": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "mark",
+          "amount": {
+            "lit": 1
+          }
+        },
+        {
+          "op": "set",
+          "name": "effort",
+          "type": "number",
+          "value": {
+            "ref": "resource.effort"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "effort",
+          "type": "number"
+        }
+      ],
+      "available": {
+        "calc": "eq",
+        "of": [
+          {
+            "ref": "resource.effort_die"
+          },
+          {
+            "lit": 8
+          }
+        ]
+      },
+      "player_action": true
+    },
+    {
+      "id": "effort_d10",
+      "label": "Effort d10",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 10,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "resource.ultimate"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "roll",
+              "as": "ultimate",
+              "count": {
+                "lit": 1
+              },
+              "sides": 12,
+              "mode": "sum"
+            },
+            {
+              "op": "set",
+              "name": "total",
+              "type": "number",
+              "value": {
+                "calc": "add",
+                "of": [
+                  {
+                    "ref": "total"
+                  },
+                  {
+                    "read": "ultimate",
+                    "reading": "sum"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "op": "adjust",
+          "resource": "effort",
+          "set": {
+            "ref": "total"
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "ultimate",
+          "set": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "mark",
+          "amount": {
+            "lit": 1
+          }
+        },
+        {
+          "op": "set",
+          "name": "effort",
+          "type": "number",
+          "value": {
+            "ref": "resource.effort"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "effort",
+          "type": "number"
+        }
+      ],
+      "available": {
+        "calc": "eq",
+        "of": [
+          {
+            "ref": "resource.effort_die"
+          },
+          {
+            "lit": 10
+          }
+        ]
+      },
+      "player_action": true
+    },
+    {
+      "id": "effort_d12",
+      "label": "Effort d12",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 12,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "resource.ultimate"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "roll",
+              "as": "ultimate",
+              "count": {
+                "lit": 1
+              },
+              "sides": 12,
+              "mode": "sum"
+            },
+            {
+              "op": "set",
+              "name": "total",
+              "type": "number",
+              "value": {
+                "calc": "add",
+                "of": [
+                  {
+                    "ref": "total"
+                  },
+                  {
+                    "read": "ultimate",
+                    "reading": "sum"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "op": "adjust",
+          "resource": "effort",
+          "set": {
+            "ref": "total"
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "ultimate",
+          "set": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "mark",
+          "amount": {
+            "lit": 1
+          }
+        },
+        {
+          "op": "set",
+          "name": "effort",
+          "type": "number",
+          "value": {
+            "ref": "resource.effort"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "effort",
+          "type": "number"
+        }
+      ],
+      "available": {
+        "calc": "eq",
+        "of": [
+          {
+            "ref": "resource.effort_die"
+          },
+          {
+            "lit": 12
+          }
+        ]
+      },
+      "player_action": true
+    },
+    {
+      "id": "wear",
+      "label": "Wear",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "set",
+          "name": "loss",
+          "type": "number",
+          "value": {
+            "calc": "sub",
+            "of": [
+              {
+                "lit": 0
+              },
+              {
+                "ref": "resource.effort"
+              }
+            ]
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "hp",
+          "target": "other",
+          "amount": {
+            "ref": "loss"
+          }
+        },
+        {
+          "op": "set",
+          "name": "dealt",
+          "type": "number",
+          "value": {
+            "ref": "resource.effort"
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "effort",
+          "set": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "dealt",
+          "type": "number"
+        }
+      ],
+      "available": {
+        "calc": "gte",
+        "of": [
+          {
+            "ref": "resource.effort"
+          },
+          {
+            "lit": 1
+          }
+        ]
+      },
+      "player_action": true
+    },
+    {
+      "id": "dying",
+      "label": "Dying",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "rounds",
+          "set": {
+            "ref": "total"
+          }
+        },
+        {
+          "op": "set",
+          "name": "rounds",
+          "type": "number",
+          "value": {
+            "ref": "resource.rounds"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "rounds",
+          "type": "number"
+        }
+      ],
+      "available": {
+        "calc": "eq",
+        "of": [
+          {
+            "ref": "resource.hp"
+          },
+          {
+            "lit": 0
+          }
+        ]
+      },
+      "player_action": true
+    },
+    {
+      "id": "timer",
+      "label": "Timer",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 4,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "timer",
+          "set": {
+            "ref": "total"
+          }
+        },
+        {
+          "op": "set",
+          "name": "timer",
+          "type": "number",
+          "value": {
+            "ref": "resource.timer"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "timer",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "tick",
+      "label": "Tick a timer",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "adjust",
+          "resource": "timer",
+          "amount": {
+            "lit": -1
+          }
+        },
+        {
+          "op": "set",
+          "name": "timer",
+          "type": "number",
+          "value": {
+            "ref": "resource.timer"
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "resource.timer"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "timer",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        }
+      ],
+      "available": {
+        "calc": "gte",
+        "of": [
+          {
+            "ref": "resource.timer"
+          },
+          {
+            "lit": 1
+          }
+        ]
+      },
+      "player_action": true
+    },
+    {
+      "id": "milestone",
+      "label": "Award a milestone",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "adjust",
+          "resource": "milestones",
+          "amount": {
+            "lit": 1
+          }
+        },
+        {
+          "op": "set",
+          "name": "milestones",
+          "type": "number",
+          "value": {
+            "ref": "resource.milestones"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "milestones",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    }
+  ],
+  "resources": [
+    {
+      "id": "stat",
+      "label": "DEX",
+      "min": -5,
+      "max": 20,
+      "initial": 0,
+      "owner": "personal",
+      "sheet": {
+        "stat": "DEX"
+      }
+    },
+    {
+      "id": "effort_die",
+      "label": "Effort die",
+      "min": 4,
+      "max": 12,
+      "initial": 6,
+      "owner": "personal",
+      "sheet": {
+        "field": "effort_die"
+      }
+    },
+    {
+      "id": "ultimate",
+      "label": "Ultimate",
+      "min": 0,
+      "max": 1,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "mark",
+      "label": "Mark",
+      "min": 0,
+      "max": 9,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "effort",
+      "label": "Effort",
+      "min": 0,
+      "max": 20,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "rounds",
+      "label": "Dying rounds",
+      "min": 0,
+      "max": 6,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "timer",
+      "label": "Timer",
+      "min": 0,
+      "max": 4,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "milestones",
+      "label": "Milestones",
+      "min": 0,
+      "max": 20,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "hp",
+      "label": "Hit points",
+      "min": 0,
+      "max": 99,
+      "initial": 10,
+      "owner": "personal",
+      "other_write": true
+    }
+  ],
+  "values": [
+    {
+      "id": "target",
+      "label": "Room target",
+      "type": "number",
+      "initial": 12
+    }
+  ]
+}
