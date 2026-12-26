@@ -625,7 +625,19 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
             return Err("Choose another actor".into());
         }
         let view = command.get("view").ok_or("No available target")?;
-        crate::offers::require_target(view, actor, aim)?;
+        if session_owned
+            .pointer("/document/procedures")
+            .and_then(Value::as_array)
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row.get("id").and_then(Value::as_str) == Some(procedure))
+            })
+            .is_some_and(|row| crate::offers::strike_use(&session_owned["document"], row))
+        {
+            crate::offers::require_strike_target(view, actor, aim)?;
+        } else {
+            crate::offers::require_target(view, actor, aim)?;
+        }
         session_owned["aim"] = json!(aim);
     } else if let Some(target) = command.get("target") {
         if !target.is_null() {
@@ -3089,7 +3101,9 @@ impl Runner {
         let Some(drawn) = self.draw_faces("strike", 1, i64::from(rule.sides))? else {
             return Ok("wait");
         };
-        let hit = rule.hits(drawn.first().copied().unwrap_or(0), ac)?;
+        let natural = drawn.first().copied().unwrap_or(0);
+        let penalty = self.amount("omen", &actor);
+        let hit = rule.hits_after_penalty(natural, ac, penalty)?;
         let pool = self
             .pool
             .get_mut(&actor)

@@ -495,7 +495,7 @@ def _offer_view(engine, runner, actor, pending) -> dict:
         "seats": [
             {"id": seat.id, "name": seat.name, "kind": seat.kind, "alive": bool(seat.alive()),
              "location": Engine._actor_here(engine, seat), "hidden": bool(seat.data.get("hidden"))}
-            for seat in engine.campaign.entities.values() if seat.kind == "pc"
+            for seat in engine.campaign.entities.values() if seat.kind in ("pc", "enemy")
         ],
         "present": entity is not None,
         "alive": bool(entity and entity.alive()),
@@ -695,26 +695,26 @@ def _state_patch(session, receipt, executor) -> dict:
         if session.get("cards") is not None:
             state["cards"] = session["cards"]
         state["done_procs"] = list(dict.fromkeys(session["done_procs"]))
-        if session.get("dice"):
+        if session.get("dice") is not None:
             state["dice"] = session["dice"]
-        if session.get("pool"):
+        if session.get("pool") is not None:
             state["pool"] = session["pool"]
-        if session.get("blows"):
+        if session.get("blows") is not None:
             state["blows"] = session["blows"]
-        if session.get("wounds"):
+        if session.get("wounds") is not None:
             state["wounds"] = session["wounds"]
     else:
         state = {key: patch.get(key) for key in _STATE_KEYS if key != "cards"}
         if patch.get("cards") is not None:
             state["cards"] = patch["cards"]
         state["done_procs"] = list(patch.get("done_procs") or [])
-        if patch.get("dice"):
+        if patch.get("dice") is not None:
             state["dice"] = patch["dice"]
-        if patch.get("pool"):
+        if patch.get("pool") is not None:
             state["pool"] = patch["pool"]
-        if patch.get("blows"):
+        if patch.get("blows") is not None:
             state["blows"] = patch["blows"]
-        if patch.get("wounds"):
+        if patch.get("wounds") is not None:
             state["wounds"] = patch["wounds"]
     state["executor"] = executor
     return state
@@ -855,19 +855,26 @@ def perform(engine, actor, name, command_id=None, target=None):
     return _settle(engine, runner, row, actor, result, executor)
 
 
-def _play_rust(engine, runner, actor, name, row, command_id, target=None):
+def _play_rust(engine, runner, actor, name, row, command_id, target=None, keep_seat=False):
     """Submit the action. Rust accepts or refuses it; Python does not decide."""
     from .engine import EngineError
 
     pending = engine.campaign.procedure_state.get("pending")
     runner.ensure_actor(actor)
     _seed_party_piles(engine, runner)
+    view = _offer_view(engine, runner, actor, pending)
+    if keep_seat:
+        # A round that started while the actor lived still finishes its clock
+        # after a lethal toll. Catalog `_tick_clock` does not re-check life.
+        view["present"] = True
+        view["alive"] = True
+        view["ended"] = False
     command = {
         "schema": core_bridge.COMMAND_SCHEMA,
         "type": "play",
         "procedure": name if isinstance(name, str) else "",
         "actor": actor,
-        "view": _offer_view(engine, runner, actor, pending),
+        "view": view,
         "inputs": _bound_inputs(runner, row, actor),
         "listeners": runner.listeners,
         "break_after_pay": bool(runner.break_after_pay),
@@ -1220,7 +1227,8 @@ def _settle(engine, runner, row, actor, result, executor, command=None):
             raise EngineError("Missing scenario fact")
     success = result["outputs"].get("success")
     public = {"kind": "kernel_action", "action": name, "actor": actor, "label": row["label"],
-              "roll": receipt.get("exploded_total", _numeric_total(drawn[0][1])) if drawn else None}
+              "roll": receipt.get("exploded_total", _numeric_total(drawn[0][1])) if drawn else None,
+              "outputs": dict(result.get("outputs") or {})}
     if resolution.get("id") in ("success", "failure", "resolved"):
         public["outcome"] = {"id": resolution["id"], "label": resolution.get("label") or "Resolved"}
         if "hit" in resolution:

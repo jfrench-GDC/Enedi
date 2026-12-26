@@ -1761,12 +1761,123 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
     Ok(plan)
 }
 
+fn procedure_document(source: &Value) -> bool {
+    source.get("format").is_none()
+        && source.get("version").and_then(Value::as_i64) == Some(1)
+        && source.get("procedures").and_then(Value::as_array).is_some()
+}
+
+fn host_ops() -> &'static [&'static str] {
+    &[
+        "roll",
+        "read",
+        "compare",
+        "set",
+        "adjust",
+        "condition",
+        "choice",
+        "wait",
+        "call",
+        "repeat",
+        "branch",
+        "commit",
+        "cancel",
+        "draw",
+        "shuffle",
+        "move",
+        "place",
+        "amend",
+        "face",
+        "pool",
+        "react",
+        "strike",
+        "reveal",
+        "search",
+        "exchange",
+        "exhaust",
+        "ready",
+        "token_draw",
+        "token_transfer",
+        "token_face",
+        "token_return",
+        "effect",
+        "emit",
+        "end",
+        "advance",
+        "unlock",
+        "target",
+        "reroll",
+    ]
+}
+
+fn walk_host_ops(node: &Value, path: &str, faults: &mut Vec<Fault>) {
+    match node {
+        Value::Object(map) if !map.contains_key("lit") => {
+            if let Some(op) = map.get("op").and_then(Value::as_str) {
+                if !host_ops().contains(&op) {
+                    faults.push(fault(
+                        path,
+                        "NOT_EXECUTABLE",
+                        format!("this step is not on the host plan: {op}"),
+                    ));
+                }
+            }
+            for (key, child) in map {
+                walk_host_ops(child, &format!("{path}/{key}"), faults);
+            }
+        }
+        Value::Array(rows) => {
+            for (index, child) in rows.iter().enumerate() {
+                walk_host_ops(child, &format!("{path}/{index}"), faults);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn lower_procedure_document(source: &Value) -> Value {
+    let mut faults = Vec::new();
+    let procedures = source
+        .get("procedures")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if procedures.is_empty() {
+        faults.push(fault(
+            "/procedures",
+            "INVALID",
+            "a ruleset needs a procedure",
+        ));
+    }
+    for (index, procedure) in procedures.iter().enumerate() {
+        walk_host_ops(procedure, &format!("/procedures/{index}"), &mut faults);
+    }
+    if !faults.is_empty() {
+        return json!({
+            "ok": false,
+            "plan": Value::Null,
+            "ruleset": source,
+            "diagnostics": faults,
+        });
+    }
+    json!({
+        "ok": true,
+        "diagnostics": [],
+        "ruleset": source,
+        "plan": source,
+    })
+}
+
 /// The plan the installed host stores and plays.
 ///
 /// Identities stay qualified by their authoring owner. A missing or unknown
 /// format is refused before a plan is published. `migration::import_checks`
-/// is not called.
+/// is not called. A version-1 procedure document, including pool, face, and
+/// strike steps, lowers onto the same host plan the executor already runs.
 pub fn host_plan(source: &Value) -> Value {
+    if procedure_document(source) {
+        return lower_procedure_document(source);
+    }
     let format_message = match source.get("format") {
         Some(value) if value.as_str() == Some(AUTHORING_FORMAT) => None,
         None => Some(format!("missing format; expected {AUTHORING_FORMAT}")),
@@ -2201,6 +2312,37 @@ mod tests {
             .as_array()
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn face_procedures_lower_onto_the_host_plan() {
+        let saved = json!({
+            "version": 1,
+            "revision": "routes-4",
+            "resources": [{"id": "face_points", "min": 0, "max": 9, "initial": 1, "owner": "personal"}],
+            "procedures": [
+                {"id": "open_pool", "label": "Open the pool", "player_action": true,
+                 "steps": [{"op": "pool"}]},
+                {"id": "change_face", "label": "Change a face", "player_action": true,
+                 "steps": [{"op": "face", "resource": "face_points", "die": "iron",
+                            "index": 0, "attribute": "Might"}]},
+                {"id": "strike_might", "label": "Strike with Might", "player_action": true,
+                 "steps": [{"op": "strike", "attribute": "Might", "damage": 1, "ac": 10,
+                            "cost": 1, "sides": 20, "auto_hit": 20, "auto_miss": 1}]}
+            ],
+            "dice": [{"id": "iron", "cap": 1, "faces": [{}, {}, {}, {}]}]
+        });
+        let lowered = host_plan(&saved);
+        assert_eq!(lowered["ok"], json!(true), "{lowered}");
+        let ops: Vec<&str> = lowered["plan"]["procedures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|row| row["steps"].as_array().unwrap())
+            .filter_map(|step| step["op"].as_str())
+            .collect();
+        assert_eq!(ops, vec!["pool", "face", "strike"]);
+        assert_eq!(lowered["plan"]["dice"][0]["id"], "iron");
     }
 
     #[test]

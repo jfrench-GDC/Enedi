@@ -2681,6 +2681,17 @@ class Engine:
 
     @_phased("react")
     def react(self, actor: str, reaction_id: str) -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "react", {"actor": actor, "reaction": reaction_id})
+        if routed is not None:
+            pending = routed.get("pending_attack")
+            if routed.get("resolved"):
+                landed = dict(routed.get("resolution") or {})
+                landed["resolved"] = True
+                if routed.get("auto_resolved"):
+                    landed["auto_resolved"] = True
+                return landed
+            return pending if isinstance(pending, dict) else routed
         """Spend one reaction, then roll the player's action die against the blow.
 
         The enemy d20 is already on the table and does not roll again. The cost
@@ -2806,6 +2817,10 @@ class Engine:
 
     @_phased("resolve_pending")
     def resolve_pending(self, actor: str) -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "resolve", {"actor": actor})
+        if routed is not None:
+            return routed
         """Commit the staged attack: hit/miss against the final AC, then damage.
 
         The damage die is rolled only now, so a successful dodge produces no damage
@@ -2922,6 +2937,12 @@ class Engine:
     @_phased("roll_round")
     def roll_round(self, actor: str = "pc", purpose: str | None = None,
                    tick_clock: bool = True) -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "roll_round", {
+            "actor": actor, "purpose": purpose, "tick_clock": tick_clock,
+        })
+        if routed is not None:
+            return routed["pool"]
         """Dicebound: roll the actor's dice into a fresh attribute-point pool.
 
         Each die lands on one face; the face's attribute-points are summed into the
@@ -3182,6 +3203,12 @@ class Engine:
 
     @_phased("equip")
     def equip(self, actor: str, item: str, replace: str | None = None) -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "equip", {
+            "actor": actor, "item": item, "replace": replace,
+        })
+        if routed is not None:
+            return routed
         """Ready an item into one of the two hands. It becomes active next round.
 
         Equipping — or swapping one hand item out for another — costs a round: the
@@ -3295,6 +3322,13 @@ class Engine:
     @_phased("use_ability")
     def use_ability(self, actor: str, item: str, ability: str, target: str | None = None,
                     purpose: str | None = None, spend: dict | None = None):
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "use_ability", {
+            "actor": actor, "item": item, "ability": ability, "target": target,
+            "purpose": purpose, "spend": spend,
+        })
+        if routed is not None:
+            return routed
         """Play a card: spend its ability's dice-cost from the actor's pool and apply
         the effect. **Validates before mutating**, so a rejected play (not in hand, no
         such ability, or unaffordable) leaves the world unchanged — the same boundary as
@@ -3491,6 +3525,12 @@ class Engine:
     @_phased("strike")
     def strike(self, actor: str, target: str, attribute: str | None = None,
                purpose: str | None = None) -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "strike", {
+            "actor": actor, "target": target, "attribute": attribute, "purpose": purpose,
+        })
+        if routed is not None:
+            return routed
         """A bare-fisted attack: 1 Brawn or 1 Finesse, no bonus, no critical.
 
         The fallback when no weapon is in hand. It costs one attribute-point from the
@@ -3572,6 +3612,13 @@ class Engine:
     def improvise(self, actor: str, item: str, ability: str | None = None,
                   target: str | None = None, purpose: str | None = None,
                   spend: dict | None = None) -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "improvise", {
+            "actor": actor, "item": item, "ability": ability, "target": target,
+            "purpose": purpose, "spend": spend,
+        })
+        if routed is not None:
+            return routed
         """Grab an object in the room and use it this round — a quick action (D-019).
 
         A bottle, a glass, a chair: improvised things are *not* pack items. They are
@@ -5458,6 +5505,10 @@ class Engine:
 
     @_phased("study_mark")
     def study_mark(self, actor: str = "pc", feature: str = "barrel") -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "study", {"actor": actor, "feature": feature})
+        if routed is not None:
+            return routed
         """Spend 1 Vision to read a mark the glance does not show.
 
         Success writes the mark into the scene. Failure still spends the Vision
@@ -5536,6 +5587,10 @@ class Engine:
 
     @_phased("recall_mark")
     def recall_mark(self, actor: str = "pc", feature: str = "barrel") -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "recall", {"actor": actor, "feature": feature})
+        if routed is not None:
+            return routed
         """Spend 1 Insight, once the mark has been seen, and write the journal clue.
 
         No second roll. The authored journal passage is the memory. A second
@@ -7001,6 +7056,12 @@ class Engine:
 
     def spend_face_point(self, actor: str, die: "int | str", face: int,
                          attribute: str) -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "spend_face", {
+            "actor": actor, "die": die, "face": face, "attribute": attribute,
+        })
+        if routed is not None:
+            return routed
         """Spend one unspent face-point to raise a pip or fill a blank face.
 
         Respects the per-face cap. Cracked (emptied) faces may be rebuilt.
@@ -7120,6 +7181,10 @@ class Engine:
         return out
 
     def complete_quilp_bargain(self, actor: str = "pc") -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "quilp_bargain", {"actor": actor})
+        if routed is not None:
+            return routed
         """Hand Quilp the red-seal scrap; unlock the third die.
 
         Quilp must be present. The scrap leaves the pack. No Coins of Fate.

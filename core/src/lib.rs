@@ -202,6 +202,11 @@ mod python {
         Ok(document::compile_bundle(&value).to_string())
     }
     #[pyfunction]
+    fn host_plan(source: &str) -> PyResult<String> {
+        let value: Value = decode(source)?;
+        Ok(document::host_plan(&value).to_string())
+    }
+    #[pyfunction]
     fn margin(total: i64, against: i64) -> PyResult<i64> {
         resolution::margin(total, against).map_err(PyValueError::new_err)
     }
@@ -588,6 +593,7 @@ mod python {
         m.add_function(wrap_pyfunction!(weighted_faces, m)?)?;
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(compile_bundle, m)?)?;
+        m.add_function(wrap_pyfunction!(host_plan, m)?)?;
         m.add_function(wrap_pyfunction!(margin, m)?)?;
         m.add_function(wrap_pyfunction!(succeeds, m)?)?;
         m.add_function(wrap_pyfunction!(can_afford, m)?)?;

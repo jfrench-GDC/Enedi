@@ -87,12 +87,19 @@ def compile_bundle(document: dict) -> dict:
 
 
 def host_plan(document: dict) -> dict:
-    """Lower a saved ``authoring_v2`` document to the plan the host installs.
+    """Lower a saved document to the plan the host installs.
 
-    The Rust compiler report carries that plan. The procedure-only importer is
-    not this path. A missing or unknown format is the same ``UNKNOWN_FORMAT``
-    diagnostic as ``compile_authoring``.
+    An ``authoring_v2`` document keeps the compiler host plan. A version-1
+    procedure document, including pool, face, and strike steps, lowers onto
+    the plan the executor already runs. A missing or unknown format is the
+    same ``UNKNOWN_FORMAT`` diagnostic as ``compile_authoring``.
     """
+    try:
+        from enedi_core import host_plan as lower
+    except ImportError:
+        lower = None
+    if callable(lower):
+        return _call(lower, json.dumps(document, allow_nan=False))
     report = compile_authoring(document)
     diagnostics = list(report.get("diagnostics") or [])
     ruleset = report.get("plan")
