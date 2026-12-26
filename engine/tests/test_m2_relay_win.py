@@ -83,7 +83,7 @@ class PythonRelayWin(unittest.TestCase):
         self.assertEqual(runtime["kind"], "declarative")
         self.assertEqual(runtime["spec"]["host"], kernels.PROTOCOL_HOST)
         self.assertIn(
-            "Engine.quorum_move still locks a catalog Frame through pulse close",
+            "new Quorum and Relay Compact campaigns lock a Frame through pulse close in Rust",
             NATIVE_STILL,
         )
 

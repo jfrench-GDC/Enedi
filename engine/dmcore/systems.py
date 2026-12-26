@@ -761,6 +761,7 @@ PROFILES = {
     "quorum": {
         **_BASE,
         "check_program": "absorb",
+        "frame_program": "frame-v1",
         "id": "quorum",
         "name": "Quorum",
         "family": "quorum",
@@ -1374,6 +1375,11 @@ def check_snapshot(ruleset: str) -> dict | None:
         actions[name] = pinned
     if actions:
         spec["actions"] = actions
+    binding = base.get("frame_program")
+    if binding is not None:
+        from .frame_play import catalogue_program
+
+        spec["frame"] = catalogue_program(binding, base.get("kernels"))
     return {"kind": "checks", "executor": "rust", "spec": spec, "digest": _spec_digest(spec)}
 
 

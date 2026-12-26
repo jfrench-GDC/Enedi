@@ -502,6 +502,8 @@ class Engine:
         runtime = campaign.runtime or {}
         checks = runtime if runtime.get("kind") == "checks" else runtime.get("check")
         self._check_spec = deepcopy(checks["spec"]) if checks else None
+        self._frame_pinned = self._check_spec is not None and "frame" in self._check_spec
+        self._frame_program = self._check_spec.get("frame") if self._frame_pinned else None
         self._kernel_executor = runtime.get("executor") if runtime.get("kind") == "declarative" else None
         self.procedure_doc = ((campaign.runtime or {}).get("document")
                               if (campaign.runtime or {}).get("kind") == "procedures" else None)
@@ -650,7 +652,8 @@ class Engine:
         actor = resume.get("actor") or pending.get("actor")
         self._resume_check = resume
         try:
-            result = self.quorum_move(actor, "retrieve")
+            result = self.quorum_move(actor, resume.get("frame_move", "retrieve"),
+                                      **resume.get("move_inputs", {}))
         finally:
             self._resume_check = None
         self._clear_parked_roll()
@@ -8300,6 +8303,12 @@ class Engine:
 
     def order_quorum_actions(self, actions: list[dict]) -> list[dict]:
         """Sort authored protocol moves within a batch, preserving other action slots."""
+        if self._frame_pinned:
+            from .frame_play import project
+
+            order = project(type="order", program=self._frame_program,
+                            moves=[spec.get("type") for spec in actions])["order"]
+            return [actions[i] for i in order]
         if self.runtime_host != kernels.PROTOCOL_HOST:
             return actions
         from .engines import quorum
@@ -8308,11 +8317,17 @@ class Engine:
                                          protocol=self._quorum_protocol))
         return [next(ordered) if move else spec for spec, move in zip(actions, is_move)]
 
-    def quorum_snapshot(self) -> dict:
+    def quorum_snapshot(self, actor: str | None = None) -> dict:
         """Public Quorum block for serve / desk."""
         from . import engines as _eng
         if not self.supports_quorum or self._quorum_meta() is None:
             return {}
+        if self._frame_pinned:
+            from .frame_play import project, snapshot
+
+            view = project(type="inspect", actor=actor, **snapshot(self))
+            view["desk"] = _eng.quorum.desk_find_cues(view["frame"], view["ledger"])
+            return view
         state = self._quorum_state()
         frame = list(state.get("frame") or [])
         ledger = list(state.get("ledger") or [])
@@ -8346,7 +8361,21 @@ class Engine:
         Moves: propose, challenge, cite, revise, retrieve, seal, pass.
         Advances the Pulse when every PC has acted this Pulse.
         """
-        from . import engines as _eng
+        from . import core_bridge, engines as _eng
+
+        if self._frame_pinned:
+            from . import frame_play
+
+            try:
+                return frame_play.move(self, self._resolve(actor),
+                                       str(move or kwargs.get("type") or "").strip().lower(), kwargs)
+            except core_bridge.ProcedureError as exc:
+                raise EngineError(str(exc)) from exc
+
+        try:
+            core_bridge.require_python_gameplay("legacy Frame move")
+        except core_bridge.ProcedureError as exc:
+            raise EngineError(str(exc)) from exc
         protocol = self._quorum_protocol
         if protocol is None:
             raise EngineError("Quorum moves require the Quorum ruleset")

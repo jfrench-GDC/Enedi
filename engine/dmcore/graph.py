@@ -265,12 +265,19 @@ def sync_quorum(campaign) -> None:
         )
         _link(campaign, "__quorum__", nid, "ledger_of")
 
-    digest = None
-    try:
-        from .engines import quorum as quorum_mod
-        digest = quorum_mod.frame_digest(state.get("frame") or [])
-    except Exception:
-        digest = str((state.get("seals") or {}) and next(iter((state.get("seals") or {}).values()), "")) or ""
+    runtime = campaign.runtime or {}
+    check = runtime if runtime.get("kind") == "checks" else runtime.get("check") or {}
+    if "frame" in (check.get("spec") or {}):
+        from .frame_play import project
+
+        digest = project(type="digest", frame=state["frame"])["digest"]
+    else:
+        try:
+            from .engines import quorum as quorum_mod
+
+            digest = quorum_mod.frame_digest(state.get("frame") or [])
+        except Exception:
+            digest = str((state.get("seals") or {}) and next(iter((state.get("seals") or {}).values()), "")) or ""
 
     if digest:
         did = f"qdigest:{digest}"

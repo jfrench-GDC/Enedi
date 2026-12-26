@@ -1101,11 +1101,23 @@ class Scenario:
             if "__quorum__" in c.entities:
                 raise ValueError("__quorum__ is reserved for the Quorum protocol")
             cfg = self.raw.get("quorum") if isinstance(self.raw.get("quorum"), dict) else {}
-            seed_ledger = [{"id": f.id, "text": f.text, "source": "seed"} for f in c.facts]
+            check = check_pin or (snapshot or {}).get("check") or {}
+            frame = (check.get("spec") or {}).get("frame")
+            seats = {e.id for e in c.entities.values() if e.kind == "pc"}
+            seed_ledger = [
+                {"id": f.id, "text": f.text, "source": "seed"} for f in c.facts
+                if frame is None or (f.kind == "world" and
+                                     (not f.known_by or seats.issubset(f.known_by)))
+            ]
+            # A built-in scenario may set its limit; Relay pins the profile limit.
+            max_drift = None if snapshot else int(cfg.get("max_drift") or protocol.drift_gte)
+            if frame is not None:
+                max_drift = frame["drift_gte"]
+                if frame["scenario_drift"]:
+                    max_drift = int(cfg.get("max_drift") or max_drift)
             state = quorum_mod.empty_state(
                 ticks=int(cfg.get("ticks") or quorum_mod.DEFAULT_TICKS),
-                # Built-in scenarios set their own limit; authored hosts pin it in lose.drift_gte.
-                max_drift=int(cfg.get("max_drift") or protocol.drift_gte) if not snapshot else None,
+                max_drift=max_drift,
                 opacity=int(cfg.get("opacity") or quorum_mod.DEFAULT_OPACITY),
                 ledger=seed_ledger,
                 cache=cfg.get("cache") if isinstance(cfg.get("cache"), list) else [],

@@ -113,11 +113,11 @@ class PythonQuorumDrift(unittest.TestCase):
             NATIVE_STILL,
         )
         self.assertIn(
-            "Engine.quorum_move still seals a catalog Frame digest",
+            "new Quorum and Relay Compact campaigns pin Frame play to Rust",
             NATIVE_STILL,
         )
         self.assertIn(
-            "Engine.quorum_move still recounts catalog Frame drift",
+            "new Quorum and Relay Compact campaigns recount Frame drift in Rust",
             NATIVE_STILL,
         )
 

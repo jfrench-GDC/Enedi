@@ -8,6 +8,7 @@ mod compiler;
 pub mod content;
 pub mod document;
 pub mod executor;
+pub mod frame;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod graph_mirror;
 #[cfg(not(target_arch = "wasm32"))]
@@ -272,6 +273,10 @@ mod python {
     #[pyfunction]
     fn resolve_check(request: &str) -> PyResult<String> {
         checks::evaluate(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn project_frame(request: &str) -> PyResult<String> {
+        frame::project(request).map_err(PyValueError::new_err)
     }
     #[pyfunction]
     fn seat_offers(view: &str) -> PyResult<String> {
@@ -616,6 +621,7 @@ mod python {
         m.add_function(wrap_pyfunction!(complete_command, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_kernel, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_check, m)?)?;
+        m.add_function(wrap_pyfunction!(project_frame, m)?)?;
         m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
         m.add_function(wrap_pyfunction!(compare_state, m)?)?;
         m.add_function(wrap_pyfunction!(fingerprint, m)?)?;

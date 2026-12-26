@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "roles": ["composer", "critic", "scout"],
+  "default_role": "composer",
+  "challenge_delay": 1,
+  "tick_cost": 1,
+  "peek_drift": 2,
+  "text_limit": 500,
+  "scenario_drift": true,
+  "ordered_batch": false,
+  "min_seals": "all",
+  "max_open_challenges": null,
+  "ticks_lte": 0,
+  "drift_gte": 3,
+  "moves": [
+    {"id": "cite", "op": "add_cites", "cost": 0, "discounts": {}},
+    {"id": "challenge", "op": "open_challenge", "cost": 1, "discounts": {"critic": 1}, "used_field": "quorum_free_challenge"},
+    {"id": "revise", "op": "amend_warrant", "cost": 0, "discounts": {}},
+    {"id": "propose", "op": "insert_warrant", "cost": 1, "discounts": {"composer": 1}, "used_field": "quorum_free_propose_used"},
+    {"id": "retrieve", "op": "reveal_fact", "cost": 1, "discounts": {}},
+    {"id": "seal", "op": "seal_frame", "cost": 0, "discounts": {}},
+    {"id": "pass", "op": "wait", "cost": 0, "discounts": {}}
+  ]
+}

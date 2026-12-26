@@ -271,6 +271,11 @@ pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
     let command: Value = serde_json::from_str(command).map_err(|e| e.to_string())?;
     let session_value: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
     require_schema(&command)?;
+    if command["type"] == "frame_move" {
+        // The catalogue host settles this result with its existing seated
+        // command identity and replay transaction, not a procedure session.
+        return crate::frame::apply(&session_value, &command).map(|body| body.to_string());
+    }
     if let Some(prior) = matching_command(&session_value, &command)? {
         return Ok(duplicate_body(&session_value, prior).to_string());
     }

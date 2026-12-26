@@ -105,7 +105,7 @@ class PythonRelaySeal(unittest.TestCase):
             NATIVE_STILL,
         )
         self.assertIn(
-            "Engine.quorum_move still seals a catalog Frame digest",
+            "new Quorum and Relay Compact campaigns pin Frame play to Rust",
             NATIVE_STILL,
         )
 

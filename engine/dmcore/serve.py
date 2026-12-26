@@ -1600,7 +1600,7 @@ class App:
             "last_attack": self.last_attack,
             "callout": self.last_callout,
             "last_turn_ms": self.last_turn_ms,
-            "quorum": self.engine.quorum_snapshot() if self.engine.supports_quorum else None,
+            "quorum": self.engine.quorum_snapshot(pc.id) if self.engine.supports_quorum else None,
             "shown": gm_desk.public_show(self),
         }
         sound = self.gm_desk().data.get("sound") or {}
