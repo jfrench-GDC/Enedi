@@ -5694,6 +5694,7 @@ impl Studio {
         let Some(desk) = self.desk.as_ref() else {
             return;
         };
+        let body = crate::commands::stamp(path, &body);
         crate::table::kick(
             desk.port,
             desk.token(),
@@ -6200,7 +6201,13 @@ impl Studio {
                     self.show_flash(message);
                 }
                 if let Some(err) = note.error {
+                    if note.acted {
+                        let dropped = err.contains("did not answer") || err.contains("stopped");
+                        crate::commands::settle_last(!dropped);
+                    }
                     self.status = err;
+                } else if note.acted {
+                    crate::commands::settle_last(true);
                 }
                 true
             }

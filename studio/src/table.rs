@@ -513,6 +513,8 @@ pub struct DeskNote {
     /// The GM world, read alongside the state on the GM face.
     pub gm: Option<Value>,
     pub message: Option<String>,
+    /// True when this note is the reply to a desk action, not a plain refresh.
+    pub acted: bool,
 }
 
 /// A scenario document fetched or saved for the in-play editor.
@@ -742,7 +744,8 @@ async fn drain() {
                     .unwrap_or_else(|err| err.into_inner()) = Some(action);
             }
         }
-        let note = run_job(&job).await;
+        let mut note = run_job(&job).await;
+        note.acted = job.action.is_some();
         *inbox()
             .inflight
             .lock()
@@ -793,6 +796,8 @@ async fn run_job(job: &Job) -> DeskNote {
     if let Some((path, body)) = &job.action {
         match ask(job.port, &job.token, job.gm, "POST", path, Some(body)).await {
             Ok(value) => {
+                #[cfg(target_arch = "wasm32")]
+                crate::commands::settle_last(true);
                 if job.editor == 0
                     && value.get("system").is_some()
                     && value.get("transcript").is_some()
@@ -826,6 +831,8 @@ async fn run_job(job: &Job) -> DeskNote {
                 }
             }
             Err(err) => {
+                #[cfg(target_arch = "wasm32")]
+                crate::commands::settle_last(true);
                 if job.editor == 2 && job.generation == inbox().generation.load(Ordering::SeqCst) {
                     *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) =
                         Some(EditorNote {
@@ -1400,6 +1407,18 @@ mod live_tests {
     #[test]
     fn studio_starts_the_native_host_for_a_catalog_table() {
         crate::native_table::tests::studio_starts_the_native_host_for_a_catalog_table();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn studio_catalog_table_keeps_play_across_a_restart() {
+        crate::native_table::tests::studio_catalog_table_keeps_play_across_a_restart();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn studio_join_link_serves_the_desk_without_the_account_overlay() {
+        crate::native_table::tests::studio_join_link_serves_the_desk_without_the_account_overlay();
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -143,6 +143,9 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
         ("POST", "/api/seats/release") => {
             with_session(host, http, |session| release_seat(host, session, http))
         }
+        ("POST", "/api/gm/fail-save") => {
+            with_session(host, http, |session| fail_next_save(host, session, http))
+        }
         ("POST", "/api/act") | ("POST", "/api/gm/act") => with_session(host, http, |session| {
             if host.has_catalog() {
                 catalog_reply(host, session, http)
@@ -559,6 +562,43 @@ fn run_act(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Desk
     }
 }
 
+fn fail_next_save(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    if session.role != "gm" {
+        return json_reply(
+            403,
+            json!({"error": "the GM desk is for the host"}),
+            session.cookies.clone(),
+        );
+    }
+    if std::env::var("ENEDI_HOST_TEST_HOOKS").ok().as_deref() != Some("1") {
+        return json_reply(
+            404,
+            json!({"error": "that table hook is off"}),
+            session.cookies.clone(),
+        );
+    }
+    match host.client_request(json!({
+        "op": "fail_save",
+        "connection_id": session.connection_id,
+        "connection_token": session.connection_token,
+    })) {
+        Ok(reply) if reply.get("ok") == Some(&json!(true)) => {
+            match desk_state(host, session, http) {
+                Ok(state) => json_reply(200, state, session.cookies.clone()),
+                Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
+            }
+        }
+        Ok(reply) => json_reply(
+            400,
+            json!({
+                "error": reply.get("message").and_then(Value::as_str).unwrap_or("fail_save refused"),
+            }),
+            session.cookies.clone(),
+        ),
+        Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
+    }
+}
+
 fn run_turn(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
     let body = parse_body(http);
     let text = body
@@ -702,6 +742,9 @@ fn desk_state(
         {
             state["prompt"] = prompt.clone();
             state["procedure_prompt"] = prompt;
+        }
+        if std::env::var("ENEDI_HOST_TEST_HOOKS").ok().as_deref() == Some("1") {
+            state["test_hooks"] = json!(true);
         }
     }
     if !seated && session.role != "gm" {

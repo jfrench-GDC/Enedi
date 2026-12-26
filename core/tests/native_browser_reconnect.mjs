@@ -71,6 +71,7 @@ function startHost(reset) {
       ...process.env,
       ENEDI_HOST_TOKEN: "host-token",
       ENEDI_GUEST_TOKEN: "guest-token",
+      ENEDI_HOST_TEST_HOOKS: "1",
       DM_STUDIO_WEB: web,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -121,6 +122,9 @@ async function openDesk(page, path) {
   if (text.includes("Sign in to play")) {
     throw new Error("the Studio sign-in overlay still covers the desk");
   }
+  if ((await page.getByText("Sign in to play").count()) > 0) {
+    throw new Error("the join-link desk still exposes the sign-in overlay");
+  }
 }
 
 async function clickNamed(page, name) {
@@ -136,6 +140,62 @@ async function claim(page, seat) {
   const text = await page.locator("body").innerText();
   if (text.includes("Choose a seat.") || text.includes(`Play as ${seat}`)) {
     throw new Error(`${seat} is still choosing a seat`);
+  }
+}
+
+async function claimWithKeyboard(page, seat) {
+  await page.locator("canvas[data-rune-canvas]").focus();
+  for (let step = 0; step < 8; step++) {
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(60);
+  }
+  await page.keyboard.press("Space");
+  await page.getByRole("button", { name: "Mark", exact: true }).waitFor({ timeout: 15000 });
+  const text = await page.locator("body").innerText();
+  if (text.includes("Choose a seat.") || text.includes(`Play as ${seat}`)) {
+    throw new Error(`${seat} could not claim a seat from the keyboard`);
+  }
+}
+
+async function assertJoinContrast(page) {
+  const shot = await page.screenshot({ type: "png" });
+  const box = await page.getByRole("button", { name: "Play as ada", exact: true }).boundingBox();
+  if (!box) throw new Error("Play as ada is missing for the contrast check");
+  const pixels = await page.evaluate(async ({ box, shotB64 }) => {
+    const img = new Image();
+    img.src = "data:image/png;base64," + shotB64;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    const data = ctx.getImageData(Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height)).data;
+    return Array.from(data);
+  }, { box, shotB64: shot.toString("base64") });
+  const counts = new Map();
+  const parsed = [];
+  for (let i = 0; i < pixels.length; i += 4) {
+    const p = [pixels[i], pixels[i + 1], pixels[i + 2]];
+    parsed.push(p);
+    const key = p.join(",");
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const bg = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0].split(",").map(Number);
+  const channel = (v) => {
+    v = v / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = (p) => 0.2126 * channel(p[0]) + 0.7152 * channel(p[1]) + 0.0722 * channel(p[2]);
+  const contrast = (fg, back) => {
+    const lighter = Math.max(lum(fg), lum(back));
+    const darker = Math.min(lum(fg), lum(back));
+    return (lighter + 0.05) / (darker + 0.05);
+  };
+  const bright = parsed.reduce((best, p) => (lum(p) > lum(best) ? p : best), parsed[0]);
+  const ratio = contrast(bright, bg);
+  if (ratio < 4.5) {
+    throw new Error(`Play as ada contrast ${ratio.toFixed(2)} is under 4.5:1`);
   }
 }
 
@@ -197,19 +257,21 @@ try {
   const ada = await adaCtx.newPage();
   const bram = await bramCtx.newPage();
   const gm = await gmCtx.newPage();
-  let markCommand = "";
-  ada.on("response", async (response) => {
-    if (response.request().method() === "POST" && response.url().includes("/api/act")) {
+  const markCommands = [];
+  ada.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/api/act")) {
       try {
-        const body = await response.json();
-        if (body.command_id) markCommand = body.command_id;
+        const body = JSON.parse(request.postData() || "{}");
+        if (body.action === "mark" && body.command_id) markCommands.push(body.command_id);
       } catch {
-        // A refused act has no stored command id.
+        // A malformed act is caught by the later desk assertions.
       }
     }
   });
 
-  await claim(ada, "ada");
+  await openDesk(ada, "/join?k=guest-token");
+  await assertJoinContrast(ada);
+  await claimWithKeyboard(ada, "ada");
   await claim(bram, "bram");
   await openDesk(gm, "/gm?k=host-token");
 
@@ -238,42 +300,28 @@ try {
   if (!JSON.stringify(noted.body.transcript || []).includes("Ada lights the lantern.")) {
     throw new Error(`transcript missing before restart ${JSON.stringify(noted.body.transcript)}`);
   }
+  const marked = ada.waitForResponse(
+    (response) => response.url().includes("/api/act") && response.request().method() === "POST",
+    { timeout: 15000 },
+  );
   await clickNamed(ada, "Mark");
-  await ada.waitForTimeout(800);
-  if (!markCommand) throw new Error("Mark did not send a command id");
+  const markReply = await marked;
+  if (!markReply.ok()) throw new Error(`Mark refused ${markReply.status()}`);
+  if (!markCommands.length) throw new Error("Mark did not send a command id");
 
-  const failedSave = await gm.evaluate(async () => {
-    const auth = await fetch("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ op: "authenticate", connection_id: "gm", token: "host-token" }),
-    }).then((r) => r.json());
-    await fetch("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        op: "attach",
-        connection_id: "gm",
-        connection_token: auth.connection_token,
-        campaign_id: "dock",
-      }),
-    });
-    return fetch("/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        op: "fail_save",
-        connection_id: "gm",
-        connection_token: auth.connection_token,
-      }),
-    }).then((r) => r.json());
-  });
-  if (failedSave.ok === false) throw new Error(`fail_save refused ${JSON.stringify(failedSave)}`);
+  const failed = gm.waitForResponse(
+    (response) => response.url().includes("/api/gm/fail-save") && response.request().method() === "POST",
+    { timeout: 15000 },
+  );
+  await clickNamed(gm, "Fail the next save");
+  const failedSave = await failed;
+  if (!failedSave.ok()) throw new Error(`fail_save refused ${failedSave.status()}`);
 
   const refusedAsk = await ask(bram);
   if (refusedAsk.status === 200 && !refusedAsk.body?.error) {
     throw new Error(`failed save still applied Ask ${JSON.stringify(refusedAsk)}`);
   }
+  await bram.waitForTimeout(400);
   const afterFail = await gmWorld(gm);
   if (afterFail.body?.procedure_prompt) {
     throw new Error(`failed save left a pending decision ${JSON.stringify(afterFail.body.procedure_prompt)}`);
@@ -330,6 +378,7 @@ try {
     null,
     { timeout: 15000 },
   );
+  await ada.getByRole("button", { name: "NARRATIVE" }).click({ force: true });
   await gm.getByText("Approve this action before it runs.").waitFor({ timeout: 15000 });
 
   const adaAfter = await pageState(ada);
@@ -350,20 +399,32 @@ try {
   if (JSON.stringify(order) !== JSON.stringify(["ada", "bram"])) {
     throw new Error(`turn order ${JSON.stringify(order)}`);
   }
-  const replay = await ada.evaluate(async (commandId) => {
-    const response = await fetch("/api/act", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({
-        type: "kernel_action",
-        action: "mark",
-        command_id: commandId,
-      }),
-    });
-    return { status: response.status, body: await response.json() };
-  }, markCommand);
-  if (replay.status !== 200) throw new Error(`idempotent replay failed ${JSON.stringify(replay)}`);
+  await clickNamed(gm, "Resolve with 4");
+  await gm.waitForFunction(
+    async () => {
+      const world = await fetch("/api/gm/world", { credentials: "same-origin" }).then((response) =>
+        response.json(),
+      );
+      return !world.procedure_prompt;
+    },
+    null,
+    { timeout: 15000 },
+  );
+  await ada.waitForFunction(
+    () => !document.body.innerText.includes("Waiting for the acting player"),
+    null,
+    { timeout: 15000 },
+  );
+  const replayed = ada.waitForResponse(
+    (response) => response.url().includes("/api/act") && response.request().method() === "POST",
+    { timeout: 15000 },
+  );
+  await clickNamed(ada, "Mark");
+  const replay = await replayed;
+  if (!replay.ok()) throw new Error(`idempotent replay failed ${replay.status()}`);
+  if (markCommands.length < 2 || markCommands[0] !== markCommands[1]) {
+    throw new Error(`Mark replay used a new command id ${JSON.stringify(markCommands)}`);
+  }
   console.log("browser reconnect proof passed");
 } finally {
   await stopHost(host);

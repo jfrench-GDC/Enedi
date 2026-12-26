@@ -155,6 +155,28 @@ pub fn store(key: &str, value: Option<&str>) -> Result<(), String> {
     .map_err(js_error)
 }
 
+/// The page's `sessionStorage`: command ids that must survive a reload of this tab.
+#[cfg(target_arch = "wasm32")]
+pub fn session_stored(key: &str) -> Option<String> {
+    web_sys::window()?
+        .session_storage()
+        .ok()??
+        .get_item(key)
+        .ok()?
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn session_store(key: &str, value: Option<&str>) -> Result<(), String> {
+    let storage = web_sys::window()
+        .and_then(|window| window.session_storage().ok().flatten())
+        .ok_or("This browser keeps no session storage for the page.")?;
+    match value {
+        Some(value) => storage.set_item(key, value),
+        None => storage.remove_item(key),
+    }
+    .map_err(js_error)
+}
+
 /// Leave this page for another table's address.
 #[cfg(target_arch = "wasm32")]
 pub fn go_to(url: &str) -> Result<(), String> {

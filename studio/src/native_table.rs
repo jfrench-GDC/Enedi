@@ -1150,6 +1150,7 @@ pub mod tests {
         let bin = host_bin();
         assert!(bin.is_file(), "build enedi_host before this Studio test");
         unsafe { std::env::set_var("ENEDI_HOST", &bin) };
+        unsafe { std::env::set_var("ENEDI_CATALOG_SEED", "23") };
         let python = crate::hold::python_command();
         unsafe { std::env::set_var("DM_PYTHON", python.get_program()) };
         let root = temp_root("studio-native-catalog");
@@ -1227,25 +1228,191 @@ pub mod tests {
             Some(&json!({"target": "nobody", "attribute": "Brawn"})),
         );
         assert!(refused.is_err(), "{refused:?}");
-        let round =
-            desk_http(port, &token, true, "POST", "/api/round", Some(&json!({}))).expect("round");
-        if let Some(foe) = round["enemies"].as_array().and_then(|rows| {
-            rows.iter()
-                .find(|row| row["name"] == "Red Townsman")
-                .cloned()
-        }) {
-            let struck = desk_http(
-                port,
-                &token,
-                true,
-                "POST",
-                "/api/strike",
-                Some(&json!({"target": foe["id"], "attribute": "Brawn"})),
-            )
-            .expect("strike");
+        let foe = townsman_after_rounds(port, &token);
+        let before = foe_hp(&foe);
+        let struck = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/strike",
+            Some(&json!({"target": foe["id"], "attribute": "Brawn"})),
+        )
+        .expect("strike the Red Townsman");
+        assert!(
+            struck["pc"]["pending_attack"].is_object()
+                || struck["last_attack"].is_object()
+                || foe_hp_of(&struck, "Red Townsman").is_some_and(|hp| hp < before),
+            "{struck}"
+        );
+        drop(desk);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn held_lantern(state: &Value) -> bool {
+        let hands = state["pc"]["hands"].as_array().cloned().unwrap_or_default();
+        let inventory = state["pc"]["inventory"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        hands
+            .iter()
+            .chain(inventory.iter())
+            .any(|entry| entry["id"] == "lantern" || entry.as_str() == Some("lantern"))
+    }
+
+    fn foe_hp(foe: &Value) -> i64 {
+        foe["hp"]
+            .as_i64()
+            .or_else(|| foe["hit_points"].as_i64())
+            .unwrap_or(0)
+    }
+
+    fn foe_hp_of(state: &Value, name: &str) -> Option<i64> {
+        state["enemies"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["name"] == name).map(foe_hp))
+    }
+
+    fn townsman_after_rounds(port: u16, token: &str) -> Value {
+        for _ in 0..8 {
+            let round = desk_http(port, token, true, "POST", "/api/round", Some(&json!({})))
+                .expect("round");
+            if let Some(foe) = round["enemies"].as_array().and_then(|rows| {
+                rows.iter()
+                    .find(|row| row["name"] == "Red Townsman")
+                    .cloned()
+            }) {
+                return foe;
+            }
+        }
+        panic!("Red Townsman did not appear after eight rounds");
+    }
+
+    pub fn studio_catalog_table_keeps_play_across_a_restart() {
+        let bin = host_bin();
+        assert!(bin.is_file(), "build enedi_host before this Studio test");
+        unsafe { std::env::set_var("ENEDI_HOST", &bin) };
+        unsafe { std::env::set_var("ENEDI_CATALOG_SEED", "23") };
+        let python = crate::hold::python_command();
+        unsafe { std::env::set_var("DM_PYTHON", python.get_program()) };
+        let root = temp_root("studio-native-catalog-restart");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("table.sqlite");
+        let scenario = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
+        assert!(scenario.is_file(), "{}", scenario.display());
+        let desk = start(
+            scenario.to_str().unwrap(),
+            "minster-requiem",
+            &launch(),
+            true,
+            db.to_str().unwrap(),
+        )
+        .expect("catalog table starts on the native host");
+        let token = desk.token().to_string();
+        let port = desk.port;
+        desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/seats/claim",
+            Some(&json!({"seat": "pc"})),
+        )
+        .expect("claim pc");
+        desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/character",
+            Some(&json!({"skip": true, "hp": 15, "sanity": 10})),
+        )
+        .expect("keep dice");
+        desk_http(port, &token, true, "POST", "/api/glance", Some(&json!({}))).expect("glance");
+        let taken = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/take",
+            Some(&json!({"item": "lantern"})),
+        )
+        .expect("take");
+        assert!(held_lantern(&taken), "{taken}");
+        let foe = townsman_after_rounds(port, &token);
+        let struck = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/strike",
+            Some(&json!({"target": foe["id"], "attribute": "Brawn"})),
+        )
+        .expect("strike");
+        let wounded = foe_hp_of(&struck, "Red Townsman").unwrap_or_else(|| foe_hp(&foe));
+        drop(desk);
+
+        let resumed = start(
+            scenario.to_str().unwrap(),
+            "minster-requiem",
+            &launch(),
+            false,
+            db.to_str().unwrap(),
+        )
+        .expect("catalog table restarts without reset");
+        let token = resumed.token().to_string();
+        let port = resumed.port;
+        let _ = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/seats/claim",
+            Some(&json!({"seat": "pc"})),
+        );
+        let state =
+            desk_http(port, &token, true, "GET", "/api/state", None).expect("state after restart");
+        assert!(held_lantern(&state), "{state}");
+        let after = foe_hp_of(&state, "Red Townsman")
+            .unwrap_or_else(|| panic!("Red Townsman missing after restart: {state}"));
+        assert_eq!(after, wounded, "{state}");
+        drop(resumed);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    pub fn studio_join_link_serves_the_desk_without_the_account_overlay() {
+        let bin = host_bin();
+        assert!(bin.is_file(), "build enedi_host before this Studio test");
+        unsafe { std::env::set_var("ENEDI_HOST", &bin) };
+        let root = temp_root("studio-native-join-overlay");
+        let (scenario, db) = write_dock(&root);
+        let desk = start(
+            scenario.to_str().unwrap(),
+            "dock",
+            &launch(),
+            true,
+            db.to_str().unwrap(),
+        )
+        .expect("native host");
+        let invite = project(desk.port, true).unwrap()["join_url"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let path = invite
+            .split_once("/join")
+            .map(|(_, rest)| format!("/join{rest}"))
+            .unwrap_or_default();
+        let page = get_page(desk.port, &path);
+        assert!(page.contains("HTTP/1.1 200"), "{page}");
+        assert!(
+            !page.contains("Sign in to play"),
+            "the join page HTML still carries the account overlay: {page}"
+        );
+        if studio_web_dir().is_some() {
             assert!(
-                struck["pc"]["pending_attack"].is_object() || struck["last_attack"].is_object(),
-                "{struck}"
+                page.contains("Loading Enedi") || page.contains("app.js"),
+                "{page}"
             );
         }
         drop(desk);
