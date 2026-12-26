@@ -1,0 +1,928 @@
+//! Studio launch and management of the native procedure-table host.
+//!
+//! Play starts `enedi_host`. Tokens travel in the environment, never on the
+//! command line. Join, authentication, lobby, saved sessions, cancellation,
+//! and shutdown stay on that host. A player payload is the host projection.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::table::{Desk, Launch};
+
+static CANCEL: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone)]
+pub struct NativeSeat {
+    pub connection_id: String,
+    pub connection_token: String,
+    pub role: String,
+    pub campaign_id: String,
+    pub join_url: String,
+}
+
+fn seats() -> &'static Mutex<BTreeMap<(u16, bool), NativeSeat>> {
+    static SEATS: OnceLock<Mutex<BTreeMap<(u16, bool), NativeSeat>>> = OnceLock::new();
+    SEATS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+pub fn seat_for(port: u16, gm: bool) -> Option<NativeSeat> {
+    seats()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .get(&(port, gm))
+        .cloned()
+}
+
+pub fn remember(port: u16, seat: NativeSeat) {
+    let gm = seat.role == "gm";
+    seats()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .insert((port, gm), seat);
+}
+
+pub fn forget(port: u16, gm: bool) {
+    seats()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .remove(&(port, gm));
+}
+
+pub fn forget_port(port: u16) {
+    seats()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .retain(|(held, _), _| *held != port);
+}
+
+pub fn cancel_start() {
+    CANCEL.store(true, Ordering::SeqCst);
+}
+
+pub fn host_binary() -> Result<PathBuf, String> {
+    if let Ok(path) = std::env::var("ENEDI_HOST") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Ok(path);
+        }
+        return Err("ENEDI_HOST does not name the native host binary.".into());
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for name in ["enedi_host", "enedi_host.exe"] {
+                let beside = dir.join(name);
+                if beside.is_file() {
+                    return Ok(beside);
+                }
+            }
+        }
+    }
+    let root = crate::hold::source_tree();
+    for rel in [
+        "core/target/debug/enedi_host",
+        "core/target/release/enedi_host",
+        "target/debug/enedi_host",
+        "target/release/enedi_host",
+    ] {
+        let path = root.join(rel);
+        if path.is_file() {
+            return Ok(path);
+        }
+        let path = root.join("..").join(rel);
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    Err("The native host binary is missing. Build enedi_host before starting a table.".into())
+}
+
+pub fn native_host_args(
+    database: &str,
+    campaign_id: &str,
+    bind: &str,
+    seed: Option<&str>,
+    reset: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        "--db".to_string(),
+        database.to_string(),
+        "--campaign".to_string(),
+        campaign_id.to_string(),
+        "--bind".to_string(),
+        bind.to_string(),
+    ];
+    if let Some(seed) = seed {
+        args.push("--seed".into());
+        args.push(seed.to_string());
+    }
+    if reset {
+        args.push("--reset".into());
+    }
+    args
+}
+
+pub fn start(
+    file: &str,
+    scenario_id: &str,
+    launch: &Launch,
+    fresh: bool,
+    database: &str,
+) -> Result<Desk, String> {
+    CANCEL.store(false, Ordering::SeqCst);
+    let scenario = crate::hold::scenarios_dir().join(file);
+    if !scenario.is_file() && !Path::new(file).is_file() {
+        return Err(format!("{file} is not in the scenario folder."));
+    }
+    let scenario_path = if scenario.is_file() {
+        scenario
+    } else {
+        PathBuf::from(file)
+    };
+    let campaign_id = if scenario_id.is_empty() {
+        "table".to_string()
+    } else {
+        scenario_id.to_string()
+    };
+    prepare_campaign(database, &campaign_id, &scenario_path, fresh)?;
+    let (host_token, guest_token) = if fresh {
+        (
+            crate::table::private_token()?,
+            crate::table::private_token()?,
+        )
+    } else if let Some(tokens) = saved_table_tokens(database, &campaign_id) {
+        tokens
+    } else {
+        (
+            crate::table::private_token()?,
+            crate::table::private_token()?,
+        )
+    };
+    let bind = format!("{}:0", enedi_core::table_host::bind_host(launch.lan));
+    let binary = host_binary()?;
+    let seed = seed_path(database, &campaign_id);
+    let mut command = Command::new(&binary);
+    command
+        .args(native_host_args(
+            database,
+            &campaign_id,
+            &bind,
+            seed.to_str(),
+            fresh,
+        ))
+        .env("ENEDI_HOST_TOKEN", &host_token)
+        .env("ENEDI_GUEST_TOKEN", &guest_token)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|err| format!("The native host did not start: {err}"))?;
+    let log = std::sync::Arc::new(Mutex::new(String::new()));
+    if let Some(stderr) = child.stderr.take() {
+        let log = std::sync::Arc::clone(&log);
+        thread::spawn(move || {
+            let mut stderr = stderr;
+            let mut buf = String::new();
+            let _ = stderr.read_to_string(&mut buf);
+            if let Ok(mut slot) = log.lock() {
+                *slot = buf;
+            }
+        });
+    }
+    let addr = wait_for_host(&mut child, &log)?;
+    let port = addr.port();
+    let auth = post(
+        port,
+        &json!({
+            "op": "authenticate",
+            "connection_id": "studio-gm",
+            "token": host_token,
+        }),
+    )?;
+    if auth.get("ok") != Some(&json!(true)) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(auth
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("The native host refused the Studio connection.")
+            .to_string());
+    }
+    let connection_token = auth
+        .get("connection_token")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let attached = post(
+        port,
+        &json!({
+            "op": "attach",
+            "connection_id": "studio-gm",
+            "connection_token": connection_token,
+            "campaign_id": campaign_id,
+        }),
+    )?;
+    if attached.get("ok") != Some(&json!(true)) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(attached
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("The native host did not attach the saved campaign.")
+            .to_string());
+    }
+    let join_url = guest_invite(port, launch.lan, &guest_token);
+    remember(
+        port,
+        NativeSeat {
+            connection_id: "studio-gm".into(),
+            connection_token,
+            role: "gm".into(),
+            campaign_id: campaign_id.clone(),
+            join_url,
+        },
+    );
+    Ok(Desk::native(
+        campaign_id,
+        port,
+        host_token,
+        child,
+        launch.clone(),
+        log,
+    ))
+}
+
+pub fn join(invite: &str) -> Result<Desk, String> {
+    let (port, token) = crate::table::parse_local_invite(invite)?;
+    let connection_id = format!(
+        "guest-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0)
+    );
+    let joined = post(
+        port,
+        &json!({
+            "op": "join",
+            "connection_id": connection_id,
+            "token": token,
+        }),
+    )?;
+    if joined.get("ok") != Some(&json!(true)) {
+        return Err(joined
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("That link is not a Studio guest invite.")
+            .to_string());
+    }
+    let connection_token = joined
+        .get("connection_token")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if connection_token.is_empty() {
+        return Err("The native host did not bind this guest connection.".into());
+    }
+    let campaign_id = joined
+        .get("campaign_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    remember(
+        port,
+        NativeSeat {
+            connection_id,
+            connection_token: connection_token.clone(),
+            role: "player".into(),
+            campaign_id: campaign_id.clone(),
+            join_url: invite.to_string(),
+        },
+    );
+    Ok(Desk::guest_native(campaign_id, port, connection_token))
+}
+
+pub fn looks_native(port: u16) -> bool {
+    seat_for(port, true).is_some() || seat_for(port, false).is_some()
+}
+
+pub fn project(port: u16, gm: bool) -> Result<Value, String> {
+    let seat =
+        seat_for(port, gm).ok_or_else(|| "This desk is not on the native host.".to_string())?;
+    let projected = post(
+        port,
+        &json!({
+            "op": "project",
+            "connection_id": seat.connection_id,
+            "connection_token": seat.connection_token,
+        }),
+    )?;
+    if projected.get("ok") != Some(&json!(true)) {
+        return Err(projected
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("The native host refused this view.")
+            .to_string());
+    }
+    let lobby = post(
+        port,
+        &json!({
+            "op": "lobby",
+            "connection_id": seat.connection_id,
+            "connection_token": seat.connection_token,
+        }),
+    )
+    .unwrap_or(json!({}));
+    Ok(desk_state(&seat, &projected, &lobby))
+}
+
+pub fn act(port: u16, gm: bool, path: &str, body: &Value) -> Result<Value, String> {
+    let seat =
+        seat_for(port, gm).ok_or_else(|| "This desk is not on the native host.".to_string())?;
+    let request = match path {
+        "/api/seats/claim" => json!({
+            "op": "claim",
+            "connection_id": seat.connection_id,
+            "connection_token": seat.connection_token,
+            "seat": body.get("seat").or_else(|| body.get("id")).cloned().unwrap_or(Value::Null),
+            "claim_id": body.get("claim_id").cloned().unwrap_or(json!(seat.connection_id)),
+        }),
+        "/api/cancel" | "/api/decision/cancel" => json!({
+            "op": "cancel",
+            "connection_id": seat.connection_id,
+            "connection_token": seat.connection_token,
+            "command": body,
+        }),
+        "/api/shutdown" => json!({
+            "op": "shutdown",
+            "connection_id": seat.connection_id,
+            "connection_token": seat.connection_token,
+        }),
+        _ if body.get("type").and_then(Value::as_str) == Some("play")
+            || body.get("procedure").is_some() =>
+        {
+            json!({
+                "op": "submit",
+                "connection_id": seat.connection_id,
+                "connection_token": seat.connection_token,
+                "command": body,
+            })
+        }
+        _ => {
+            return Err(
+                "This table is on the native host. That catalog action is not on this host yet."
+                    .into(),
+            );
+        }
+    };
+    let reply = post(port, &request)?;
+    if reply.get("ok") != Some(&json!(true)) {
+        return Err(reply
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("The native host refused that action.")
+            .to_string());
+    }
+    project(port, seat.role == "gm")
+}
+
+pub fn shutdown_host(port: u16, child: &mut Child) {
+    if let Some(seat) = seat_for(port, true) {
+        if seat.role == "gm" {
+            let _ = post(
+                port,
+                &json!({
+                    "op": "shutdown",
+                    "connection_id": seat.connection_id,
+                    "connection_token": seat.connection_token,
+                }),
+            );
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    forget_port(port);
+}
+
+fn desk_state(seat: &NativeSeat, projected: &Value, lobby: &Value) -> Value {
+    let mut state = projected.get("view").cloned().unwrap_or_else(|| json!({}));
+    if let Some(object) = state.as_object_mut() {
+        object.insert("campaign_id".into(), json!(seat.campaign_id));
+        object.insert("join_url".into(), json!(seat.join_url));
+        object.insert(
+            "access".into(),
+            json!(if seat.role == "gm" { "gm" } else { "guest" }),
+        );
+        if let Some(rows) = lobby.get("lobby") {
+            object.insert("lobby".into(), rows.clone());
+        }
+        if let Some(rows) = lobby.get("seats") {
+            object.insert("claimed_seats".into(), rows.clone());
+        }
+        if let Some(order) = lobby.get("turn_order") {
+            object.insert("turn_order".into(), order.clone());
+        }
+        object.remove("tokens");
+        object.remove("connection_tokens");
+        object.remove("host_token");
+        object.remove("guest_token");
+        if seat.role != "gm" {
+            object.remove("secret");
+        }
+    }
+    state
+}
+
+fn prepare_campaign(
+    database: &str,
+    campaign_id: &str,
+    scenario: &Path,
+    fresh: bool,
+) -> Result<(), String> {
+    let campaign = campaign_from_scenario(scenario, campaign_id)?;
+    let seed = seed_path(database, campaign_id);
+    if let Some(parent) = seed.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    std::fs::write(&seed, campaign.to_string()).map_err(|err| err.to_string())?;
+    let mut store = enedi_core::store::Store::open(database).map_err(|err| err.to_string())?;
+    let saved = store.load_snapshot(campaign_id).ok();
+    if fresh || saved.is_none() {
+        store
+            .save_snapshot(&campaign)
+            .map_err(|err| err.to_string())?;
+    }
+    if fresh {
+        store
+            .clear_session_host(campaign_id)
+            .map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+fn seed_path(database: &str, campaign_id: &str) -> PathBuf {
+    PathBuf::from(format!("{database}.{campaign_id}.seed.json"))
+}
+
+fn saved_table_tokens(database: &str, campaign_id: &str) -> Option<(String, String)> {
+    let store = enedi_core::store::Store::open(database).ok()?;
+    let raw = store.load_session_host(campaign_id).ok()??;
+    let state: Value = serde_json::from_str(&raw).ok()?;
+    let host = state
+        .pointer("/tokens/host")
+        .and_then(Value::as_str)
+        .filter(|token| !token.is_empty())?
+        .to_string();
+    let guest = state
+        .pointer("/tokens/guest")
+        .and_then(Value::as_str)
+        .filter(|token| !token.is_empty())?
+        .to_string();
+    Some((host, guest))
+}
+
+fn campaign_from_scenario(path: &Path, campaign_id: &str) -> Result<Value, String> {
+    let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&text)
+        .map_err(|err| format!("The scenario could not be read: {err}"))?;
+    let title = yaml
+        .get("title")
+        .and_then(serde_yaml::Value::as_str)
+        .unwrap_or(campaign_id);
+    let facts = yaml_facts(yaml.get("facts"));
+    let seats = yaml_seats(yaml.get("party"));
+    let document = procedure_document(&yaml);
+    Ok(json!({
+        "id": campaign_id,
+        "scenario_id": campaign_id,
+        "title": title,
+        "status": "active",
+        "current_location": yaml.get("starting_location").and_then(serde_yaml::Value::as_str),
+        "facts": facts,
+        "seats": seats,
+        "turn_order": seats,
+        "document": document,
+        "secret": yaml.get("secret").map(|value| yaml_to_json(value)),
+    }))
+}
+
+fn yaml_facts(value: Option<&serde_yaml::Value>) -> Value {
+    let Some(serde_yaml::Value::Sequence(rows)) = value else {
+        return json!([]);
+    };
+    let facts: Vec<Value> = rows
+        .iter()
+        .filter_map(|row| {
+            let id = row.get("id").and_then(serde_yaml::Value::as_str)?;
+            let text = row
+                .get("text")
+                .and_then(serde_yaml::Value::as_str)
+                .unwrap_or("");
+            let gm_only = row
+                .get("gm_only")
+                .and_then(serde_yaml::Value::as_bool)
+                .unwrap_or(false)
+                || row.get("kind").and_then(serde_yaml::Value::as_str) == Some("gm_secret");
+            let known = row
+                .get("known_by")
+                .map(|value| yaml_to_json(value))
+                .unwrap_or(json!([]));
+            Some(json!({
+                "id": id,
+                "text": text,
+                "kind": if gm_only { "gm_secret" } else { "world" },
+                "known_by": known,
+            }))
+        })
+        .collect();
+    json!(facts)
+}
+
+fn yaml_seats(value: Option<&serde_yaml::Value>) -> Vec<String> {
+    let Some(serde_yaml::Value::Sequence(rows)) = value else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| {
+            row.get("id")
+                .and_then(serde_yaml::Value::as_str)
+                .or_else(|| row.get("name").and_then(serde_yaml::Value::as_str))
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+fn yaml_to_json(value: &serde_yaml::Value) -> Value {
+    serde_json::to_value(value).unwrap_or(Value::Null)
+}
+
+fn procedure_document(yaml: &serde_yaml::Value) -> Value {
+    if let Some(document) = yaml_procedures(yaml.get("procedures")) {
+        return document;
+    }
+    if let Some(document) = yaml
+        .get("document")
+        .and_then(|document| yaml_procedures(document.get("procedures")))
+    {
+        return document;
+    }
+    if let Some(ruleset) = yaml.get("ruleset").and_then(serde_yaml::Value::as_str) {
+        if let Some(document) = ruleset_procedures(ruleset) {
+            return document;
+        }
+    }
+    json!({"procedures": []})
+}
+
+fn yaml_procedures(value: Option<&serde_yaml::Value>) -> Option<Value> {
+    let value = value?;
+    let json = yaml_to_json(value);
+    if json.get("procedures").and_then(Value::as_array).is_some() {
+        return Some(json);
+    }
+    json.as_array()
+        .filter(|rows| !rows.is_empty())
+        .map(|rows| json!({"procedures": rows}))
+}
+
+fn ruleset_procedures(ruleset: &str) -> Option<Value> {
+    if ruleset.is_empty() || ruleset.contains('/') || ruleset.contains('\\') {
+        return None;
+    }
+    let path = crate::hold::rulesets_dir().join(format!("{ruleset}.json"));
+    let text = std::fs::read_to_string(path).ok()?;
+    let book: Value = serde_json::from_str(&text).ok()?;
+    let procedures = book.get("procedures")?;
+    if procedures
+        .get("procedures")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| !rows.is_empty())
+    {
+        return Some(procedures.clone());
+    }
+    procedures
+        .as_array()
+        .filter(|rows| !rows.is_empty())
+        .map(|rows| json!({"procedures": rows}))
+}
+
+pub fn hosts_scenario(file: &str) -> bool {
+    let scenario = crate::hold::scenarios_dir().join(file);
+    let path = if scenario.is_file() {
+        scenario
+    } else if Path::new(file).is_file() {
+        PathBuf::from(file)
+    } else {
+        return false;
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(yaml) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
+        return false;
+    };
+    procedure_document(&yaml)
+        .get("procedures")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| !rows.is_empty())
+}
+
+fn guest_invite(port: u16, lan: bool, guest_token: &str) -> String {
+    let host = if lan {
+        enedi_core::table_host::lan_ips()
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "127.0.0.1".into())
+    } else {
+        "127.0.0.1".into()
+    };
+    format!("http://{host}:{port}/join?k={guest_token}")
+}
+
+fn wait_for_host(
+    child: &mut Child,
+    log: &std::sync::Arc<Mutex<String>>,
+) -> Result<std::net::SocketAddr, String> {
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "The native host did not open a status line.".to_string())?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if tx.send(line.clone()).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if CANCEL.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("The native host start was cancelled.".into());
+        }
+        if let Some(status) = child.try_wait().map_err(|err| err.to_string())? {
+            let detail = log
+                .lock()
+                .ok()
+                .and_then(|text| {
+                    text.lines()
+                        .rev()
+                        .find(|line| !line.trim().is_empty())
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| format!("the native host stopped ({status})"));
+            return Err(detail);
+        }
+        if let Ok(line) = rx.recv_timeout(Duration::from_millis(50)) {
+            if line.starts_with("enedi-host ") {
+                let addr = line.trim().trim_start_matches("enedi-host ");
+                return addr
+                    .parse()
+                    .map_err(|_| "The native host printed an unreadable address.".to_string());
+            }
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("The native host did not open a port.".into());
+        }
+    }
+}
+
+pub fn post(port: u16, body: &Value) -> Result<Value, String> {
+    let payload = body.to_string();
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .map_err(|err| format!("The native host did not answer: {err}"))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .map_err(|err| err.to_string())?;
+    let request = format!(
+        "POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        payload.len()
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|err| err.to_string())?;
+    let mut reply = String::new();
+    stream
+        .read_to_string(&mut reply)
+        .map_err(|err| err.to_string())?;
+    let payload = reply.split("\r\n\r\n").nth(1).unwrap_or("");
+    serde_json::from_str(payload)
+        .map_err(|err| format!("The native host reply was not JSON: {err}"))
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::table::Launch;
+
+    fn host_bin() -> PathBuf {
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let debug = manifest.join("../core/target/debug/enedi_host");
+        if debug.is_file() {
+            return debug;
+        }
+        manifest.join("../core/target/release/enedi_host")
+    }
+
+    fn launch() -> Launch {
+        Launch {
+            provider: "scripted".into(),
+            model: String::new(),
+            decider: String::new(),
+            ollama_url: String::new(),
+            api_url: String::new(),
+            api_key: String::new(),
+            manual: true,
+            lan: false,
+        }
+    }
+
+    #[test]
+    pub fn a_procedure_scenario_uses_the_native_host_and_a_catalog_scenario_does_not() {
+        let root = std::env::temp_dir().join(format!(
+            "studio-native-route-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let procedure = root.join("dock.yaml");
+        std::fs::write(
+            &procedure,
+            "id: dock\ntitle: Dock\nprocedures:\n- id: mark\n  steps: []\n",
+        )
+        .unwrap();
+        assert!(hosts_scenario(procedure.to_str().unwrap()));
+        let catalog = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
+        if catalog.is_file() {
+            assert!(!hosts_scenario(catalog.to_str().unwrap()));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    pub fn studio_launches_the_native_host_and_keeps_player_secrets_out() {
+        let bin = host_bin();
+        assert!(
+            bin.is_file(),
+            "build enedi_host before this Studio test: {}",
+            bin.display()
+        );
+        // The test process owns this variable for the duration of the launch.
+        unsafe { std::env::set_var("ENEDI_HOST", &bin) };
+        let root = std::env::temp_dir().join(format!(
+            "studio-native-host-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let scenario = root.join("dock.yaml");
+        std::fs::write(
+            &scenario,
+            "id: dock\ntitle: Dock\nstarting_location: dock\nsecret: the-bell-is-under-the-dock\nfacts:\n- id: open-fact\n  text: the lantern is lit\n  known_by: [ada]\n- id: hidden-fact\n  text: the bell is under the dock\n  kind: gm_secret\nparty:\n- id: ada\n- id: bram\nprocedures:\n- id: mark\n  steps:\n  - op: set\n    name: note\n    type: boolean\n    value: {lit: true}\n- id: ask\n  steps:\n  - op: choice\n    as: n\n    type: number\n    participant: gm\n    prompt: Approve this action before it runs.\n",
+        )
+        .unwrap();
+        let db = root.join("table.sqlite");
+        let desk = start(
+            scenario.to_str().unwrap(),
+            "dock",
+            &launch(),
+            true,
+            db.to_str().unwrap(),
+        )
+        .expect("native host");
+        assert!(desk.is_native());
+        let gm = project(desk.port, true).expect("gm view");
+        assert_eq!(gm["secret"], "the-bell-is-under-the-dock");
+        let invite = gm["join_url"].as_str().expect("join url").to_string();
+        assert!(invite.contains("/join?k="));
+        assert!(!invite.contains(desk.token()));
+
+        let guest = join(&invite).expect("guest join");
+        let claimed = post(
+            guest.port,
+            &json!({
+                "op": "claim",
+                "connection_id": seat_for(guest.port, false).unwrap().connection_id,
+                "connection_token": seat_for(guest.port, false).unwrap().connection_token,
+                "seat": "ada",
+                "claim_id": "claim-ada",
+            }),
+        )
+        .unwrap();
+        assert_eq!(claimed["ok"], true, "{claimed}");
+        let player = project(guest.port, false).expect("player view");
+        let player_text = player.to_string();
+        assert!(
+            !player_text.contains("the-bell-is-under-the-dock"),
+            "{player}"
+        );
+        assert!(
+            !player_text.contains("the bell is under the dock"),
+            "{player}"
+        );
+        assert!(player_text.contains("the lantern is lit"), "{player}");
+        assert!(player.get("secret").is_none());
+        assert!(!player_text.contains(desk.token()));
+
+        let lobby = post(
+            desk.port,
+            &json!({
+                "op": "lobby",
+                "connection_id": "studio-gm",
+                "connection_token": seat_for(desk.port, true).unwrap().connection_token,
+            }),
+        )
+        .unwrap();
+        assert_eq!(lobby["code"], "LOBBY", "{lobby}");
+        assert!(!lobby.to_string().contains(desk.token()));
+
+        let asked = post(
+            guest.port,
+            &json!({
+                "op": "submit",
+                "connection_id": seat_for(guest.port, false).unwrap().connection_id,
+                "connection_token": seat_for(guest.port, false).unwrap().connection_token,
+                "command": {
+                    "type": "play",
+                    "schema": 1,
+                    "id": "cmd-ask",
+                    "procedure": "ask",
+                    "actor": "ada",
+                    "inputs": {}
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(asked["ok"], true, "{asked}");
+        let player_cancel = act(
+            guest.port,
+            false,
+            "/api/cancel",
+            &json!({"type": "cancel", "schema": 1, "id": "cmd-cancel-player"}),
+        );
+        assert!(
+            player_cancel
+                .as_ref()
+                .err()
+                .is_some_and(|err| err.contains("GM pause")),
+            "{player_cancel:?}"
+        );
+        let cancelled = act(
+            desk.port,
+            true,
+            "/api/cancel",
+            &json!({"type": "cancel", "schema": 1, "id": "cmd-cancel"}),
+        );
+        assert!(cancelled.is_ok(), "{cancelled:?}");
+
+        drop(guest);
+        drop(desk);
+
+        let resumed = start(
+            scenario.to_str().unwrap(),
+            "dock",
+            &launch(),
+            false,
+            db.to_str().unwrap(),
+        )
+        .expect("saved session");
+        let lobby = post(
+            resumed.port,
+            &json!({
+                "op": "lobby",
+                "connection_id": "studio-gm",
+                "connection_token": seat_for(resumed.port, true).unwrap().connection_token,
+            }),
+        )
+        .unwrap();
+        assert_eq!(lobby["seats"]["ada"]["claimed"], true, "{lobby}");
+        drop(resumed);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

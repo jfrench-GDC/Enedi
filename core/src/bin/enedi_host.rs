@@ -11,27 +11,29 @@ fn main() {
     let mut path = String::from("enedi-host.sqlite");
     let mut campaign_id = String::from("table");
     let mut bind = String::from("127.0.0.1:0");
+    let mut seed = String::new();
+    let mut reset = false;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--db" => path = args.next().unwrap_or(path),
             "--campaign" => campaign_id = args.next().unwrap_or(campaign_id),
             "--bind" => bind = args.next().unwrap_or(bind),
+            "--seed" => seed = args.next().unwrap_or(seed),
+            "--reset" => reset = true,
             other => {
                 eprintln!("unknown argument {other}");
                 std::process::exit(2);
             }
         }
     }
-    let host = NativeHost::open(
-        &path,
-        &campaign_id,
-        json!({
-            "document": {"procedures": []},
-            "id": campaign_id,
-        }),
-    )
-    .unwrap_or_else(|err| {
+    if reset {
+        if let Ok(mut store) = enedi_core::store::Store::open(&path) {
+            let _ = store.clear_session_host(&campaign_id);
+        }
+    }
+    let campaign = seed_campaign(&seed, &campaign_id);
+    let host = NativeHost::open(&path, &campaign_id, campaign).unwrap_or_else(|err| {
         eprintln!("{err}");
         std::process::exit(1);
     });
@@ -55,7 +57,24 @@ fn main() {
     });
     let addr = listener.local_addr().expect("bound address");
     println!("enedi-host {addr}");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
     serve_forever(host, listener);
+}
+
+fn seed_campaign(seed: &str, campaign_id: &str) -> serde_json::Value {
+    if !seed.is_empty() {
+        if let Ok(text) = std::fs::read_to_string(seed) {
+            if let Ok(value) = serde_json::from_str(&text) {
+                return value;
+            }
+        }
+        eprintln!("the campaign seed could not be read");
+        std::process::exit(1);
+    }
+    json!({
+        "document": {"procedures": []},
+        "id": campaign_id,
+    })
 }
 
 fn required_token(name: &str) -> String {

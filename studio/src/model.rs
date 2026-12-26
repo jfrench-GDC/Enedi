@@ -4731,6 +4731,13 @@ impl Studio {
                     self.reveal_desk();
                     return;
                 }
+                if reuse && self.desk.as_ref().is_some_and(|desk| desk.is_native()) {
+                    self.desk = None;
+                    crate::table::start_in_background(&file, &id, &launch, fresh);
+                    self.starting_table = Some((face, title.clone()));
+                    self.status = format!("Starting {title}…");
+                    return;
+                }
                 if reuse {
                     if let Err(err) = self.desk.as_mut().unwrap().switch(&file, &id, fresh) {
                         self.status = err;

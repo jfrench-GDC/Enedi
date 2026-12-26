@@ -585,3 +585,58 @@ fn the_http_host_reads_the_body_hides_secrets_and_refuses_a_player_shutdown() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn an_authored_seed_keeps_the_secret_when_the_snapshot_omits_it() {
+    let dir = std::env::temp_dir().join(format!(
+        "enedi-native-seed-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("table.sqlite");
+    let path = path.to_str().unwrap();
+    let mut store = enedi_core::store::Store::open(path).unwrap();
+    store
+        .save_snapshot(&json!({
+            "id": "dock-campaign",
+            "scenario_id": "dock-campaign",
+            "status": "active",
+            "facts": [
+                {"id": "open-fact", "kind": "world", "text": "the lantern is lit", "known_by": ["ada"]}
+            ]
+        }))
+        .unwrap();
+    drop(store);
+
+    let host = NativeHost::open(path, "dock-campaign", procedure_campaign()).unwrap();
+    host.request(json!({"op": "tokens", "host_token": "host-token", "guest_token": "guest-token"}))
+        .unwrap();
+    let auth = host
+        .request(json!({
+            "op": "authenticate",
+            "connection_id": "gm",
+            "token": "host-token"
+        }))
+        .unwrap();
+    host.request(json!({
+        "op": "attach",
+        "connection_id": "gm",
+        "campaign_id": "dock-campaign"
+    }))
+    .unwrap();
+    let view = host
+        .client_request(json!({
+            "op": "project",
+            "connection_id": "gm",
+            "connection_token": auth["connection_token"]
+        }))
+        .unwrap();
+    assert_eq!(
+        view["view"]["secret"], "the-bell-is-under-the-dock",
+        "{view}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -24,6 +24,8 @@ pub struct Desk {
     log: Option<Arc<Mutex<String>>>,
     /// A browser page opened at the table's GM address; the server's GM cookie grants the role.
     gm_page: bool,
+    /// Studio started or joined the native host, not `dmcore.serve`.
+    native: bool,
 }
 
 impl Desk {
@@ -39,6 +41,43 @@ impl Desk {
 
     pub fn is_guest(&self) -> bool {
         self.host.is_none() && !self.gm_page
+    }
+
+    pub fn is_native(&self) -> bool {
+        self.native
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn native(
+        scenario_id: String,
+        port: u16,
+        token: String,
+        child: Child,
+        launch: Launch,
+        log: Arc<Mutex<String>>,
+    ) -> Self {
+        Self {
+            scenario_id,
+            port,
+            token,
+            host: Some((child, launch)),
+            log: Some(log),
+            gm_page: false,
+            native: true,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn guest_native(scenario_id: String, port: u16, token: String) -> Self {
+        Self {
+            scenario_id,
+            port,
+            token,
+            host: None,
+            log: None,
+            gm_page: false,
+            native: true,
+        }
     }
 
     pub fn is_gm_page(&self) -> bool {
@@ -61,6 +100,9 @@ impl Desk {
     }
 
     pub fn switch(&mut self, file: &str, scenario_id: &str, fresh: bool) -> Result<(), String> {
+        if self.native {
+            return Err("Start the native table again to change campaigns.".into());
+        }
         let body = serde_json::json!({ "file": file, "fresh": fresh });
         #[cfg(not(target_arch = "wasm32"))]
         request(
@@ -81,6 +123,21 @@ impl Desk {
 
 impl Drop for Desk {
     fn drop(&mut self) {
+        if self.native {
+            if let Some((child, _)) = self.host.as_mut() {
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::native_table::shutdown_host(self.port, child);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            } else {
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::native_table::forget(self.port, false);
+            }
+            return;
+        }
         if let Some((child, _)) = self.host.as_mut() {
             let _ = child.kill();
             let _ = child.wait();
@@ -105,7 +162,7 @@ fn private_host(host: &str) -> bool {
     )
 }
 
-fn parse_local_invite(invite: &str) -> Result<(u16, &str), String> {
+pub(crate) fn parse_local_invite(invite: &str) -> Result<(u16, &str), String> {
     let error =
         || "Paste a Studio guest invite from this LAN (http://ip:port/join?k=…).".to_string();
     let rest = invite.trim().strip_prefix("http://").ok_or_else(error)?;
@@ -140,6 +197,7 @@ pub fn page() -> Desk {
             crate::net::page_path().as_str(),
             "/gm" | "/edit" | "/app" | "/studio" | "/rules"
         ),
+        native: false,
     }
 }
 
@@ -154,6 +212,12 @@ pub fn running_file() -> Option<String> {
 }
 
 pub fn join_local(invite: &str) -> Result<Desk, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Ok(desk) = crate::native_table::join(invite) {
+            return Ok(desk);
+        }
+    }
     let (port, token) = parse_local_invite(invite)?;
     let roster = request_with_timeout(
         port,
@@ -176,6 +240,7 @@ pub fn join_local(invite: &str) -> Result<Desk, String> {
         host: None,
         log: None,
         gm_page: false,
+        native: false,
     })
 }
 
@@ -204,17 +269,23 @@ fn table_bind_host(lan: bool) -> &'static str {
     }
 }
 
-/// Arguments for the native table host. Studio still starts the Python desks
-/// until those desks speak this host. The token is not an argument.
+/// Arguments for the native table host. The token is not an argument.
 pub fn native_host_args(database: &str, campaign_id: &str, bind: &str) -> Vec<String> {
-    vec![
-        "--db".to_string(),
-        database.to_string(),
-        "--campaign".to_string(),
-        campaign_id.to_string(),
-        "--bind".to_string(),
-        bind.to_string(),
-    ]
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::native_table::native_host_args(database, campaign_id, bind, None, false)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        vec![
+            "--db".to_string(),
+            database.to_string(),
+            "--campaign".to_string(),
+            campaign_id.to_string(),
+            "--bind".to_string(),
+            bind.to_string(),
+        ]
+    }
 }
 
 /// Arguments for `dmcore.serve`. The token travels in `DM_TABLE_TOKEN`, never on the command line.
@@ -255,7 +326,47 @@ pub fn serve_args(file: &str, port: u16, launch: &Launch) -> Vec<String> {
     args
 }
 
+static CANCEL_START: AtomicBool = AtomicBool::new(false);
+
+pub fn cancel_start() {
+    CANCEL_START.store(true, Ordering::SeqCst);
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::native_table::cancel_start();
+}
+
+fn start_cancelled() -> bool {
+    CANCEL_START.load(Ordering::SeqCst)
+}
+
 pub fn start(file: &str, scenario_id: &str, launch: &Launch, fresh: bool) -> Result<Desk, String> {
+    CANCEL_START.store(false, Ordering::SeqCst);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if crate::native_table::hosts_scenario(file) {
+            return crate::native_table::start(
+                file,
+                scenario_id,
+                launch,
+                fresh,
+                crate::hold::data_root()
+                    .join("studio.sqlite")
+                    .to_string_lossy()
+                    .as_ref(),
+            );
+        }
+        return start_in(
+            file,
+            scenario_id,
+            launch,
+            fresh,
+            crate::hold::data_root()
+                .join("studio.sqlite")
+                .to_string_lossy()
+                .as_ref(),
+            None,
+        );
+    }
+    #[cfg(target_arch = "wasm32")]
     start_in(
         file,
         scenario_id,
@@ -301,7 +412,7 @@ pub fn take_started() -> Option<Result<Desk, String>> {
         .take()
 }
 
-fn private_token() -> Result<String, String> {
+pub(crate) fn private_token() -> Result<String, String> {
     let mut secret = [0u8; 24];
     getrandom::fill(&mut secret)
         .map_err(|err| format!("Could not generate a private table token: {err}"))?;
@@ -369,6 +480,11 @@ fn start_in(
         .parse()
         .map_err(|_| format!("Bad port {port}"))?;
     loop {
+        if start_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("The table start was cancelled.".into());
+        }
         if let Some(status) = child.try_wait().map_err(|err| err.to_string())? {
             let detail = log
                 .lock()
@@ -390,6 +506,7 @@ fn start_in(
                 host: Some((child, launch.clone())),
                 log: Some(log),
                 gm_page: false,
+                native: false,
             });
         }
         if Instant::now() >= deadline {
@@ -653,6 +770,10 @@ async fn drain() {
 }
 
 async fn run_job(job: &Job) -> DeskNote {
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::native_table::looks_native(job.port) {
+        return native_job(job);
+    }
     if job.editor == 1 {
         let document = call(job.port, &job.token, job.gm, "GET", "/api/scenario", None).await;
         let audio = call(job.port, &job.token, job.gm, "GET", "/api/audio", None).await;
@@ -753,6 +874,37 @@ async fn run_job(job: &Job) -> DeskNote {
         },
     };
     with_world(job, note).await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn native_job(job: &Job) -> DeskNote {
+    if job.editor != 0 {
+        return DeskNote {
+            error: Some("The native host does not open the live scenario editor.".into()),
+            ..DeskNote::default()
+        };
+    }
+    if let Some((path, body)) = &job.action {
+        let parsed = serde_json::from_str(body).unwrap_or(Value::Null);
+        if let Err(error) = crate::native_table::act(job.port, job.gm, path, &parsed) {
+            return DeskNote {
+                error: Some(error),
+                state: crate::native_table::project(job.port, job.gm).ok(),
+                ..DeskNote::default()
+            };
+        }
+    }
+    match crate::native_table::project(job.port, job.gm) {
+        Ok(state) => DeskNote {
+            state: Some(state.clone()),
+            gm: job.gm.then_some(state),
+            ..DeskNote::default()
+        },
+        Err(error) => DeskNote {
+            error: Some(error),
+            ..DeskNote::default()
+        },
+    }
 }
 
 /// The GM face reads the whole world beside the table state.
@@ -1190,6 +1342,18 @@ mod live_tests {
             ]
         );
         assert!(!native.iter().any(|arg| arg == "--token" || arg == "token"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_procedure_scenario_uses_the_native_host_and_a_catalog_scenario_does_not() {
+        crate::native_table::tests::a_procedure_scenario_uses_the_native_host_and_a_catalog_scenario_does_not();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn studio_launches_the_native_host_and_keeps_player_secrets_out() {
+        crate::native_table::tests::studio_launches_the_native_host_and_keeps_player_secrets_out();
     }
 
     #[test]

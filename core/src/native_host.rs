@@ -37,7 +37,16 @@ impl NativeHost {
             .and_then(|campaigns| campaigns.get(campaign_id))
             .is_some();
         if !already {
-            let campaign = lift_campaign(saved_campaign(path, campaign_id).unwrap_or(campaign));
+            // A Studio seed carries the authored campaign, including secrets the
+            // catalog snapshot does not store. An empty host stub still loads
+            // the saved snapshot when one exists.
+            let stored = saved_campaign(path, campaign_id);
+            let campaign = if campaign_carries_session(&campaign) {
+                campaign
+            } else {
+                stored.unwrap_or(campaign)
+            };
+            let campaign = lift_campaign(campaign);
             let saved = call(json!({
                 "op": "save",
                 "state": state,
@@ -120,6 +129,23 @@ impl NativeHost {
 fn saved_campaign(path: &str, campaign_id: &str) -> Option<Value> {
     let store = Store::open(path).ok()?;
     store.load_snapshot(campaign_id).ok()
+}
+
+fn campaign_carries_session(campaign: &Value) -> bool {
+    campaign.get("title").is_some()
+        || campaign.get("secret").is_some()
+        || campaign
+            .get("seats")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| !rows.is_empty())
+        || campaign
+            .get("facts")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| !rows.is_empty())
+        || campaign
+            .pointer("/document/procedures")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| !rows.is_empty())
 }
 
 fn lift_campaign(mut campaign: Value) -> Value {
@@ -461,7 +487,7 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Value, String> {
     let Some(header_end) = header_end else {
         return Ok(json!({"op": "lobby", "connection_id": "table"}));
     };
-    let headers = String::from_utf8_lossy(&buf[..header_end]);
+    let headers = String::from_utf8_lossy(&buf[..header_end]).into_owned();
     let length = content_length(&headers).unwrap_or(0);
     if length > 1_000_000 {
         return Err("the request is too large".into());
@@ -484,11 +510,42 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Value, String> {
         let end = (header_end + length).min(buf.len());
         String::from_utf8_lossy(&buf[header_end..end]).to_string()
     };
+    if let Some(join) = join_request(&headers) {
+        return Ok(join);
+    }
     if body.trim().is_empty() {
         Ok(json!({"op": "lobby", "connection_id": "table"}))
     } else {
         serde_json::from_str(body.trim()).map_err(|err| err.to_string())
     }
+}
+
+/// A guest invite is `GET /join?k=`. The token stays in the query, not a log line.
+fn join_request(headers: &str) -> Option<Value> {
+    let line = headers.lines().next()?;
+    let mut parts = line.split_whitespace();
+    let method = parts.next()?;
+    let target = parts.next()?;
+    if !method.eq_ignore_ascii_case("GET") {
+        return None;
+    }
+    let (path, query) = target.split_once('?')?;
+    if path != "/join" {
+        return None;
+    }
+    let token = query.split('&').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        (name == "k" && !value.is_empty()).then_some(value)
+    })?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    Some(json!({
+        "op": "join",
+        "connection_id": format!("guest-{stamp}"),
+        "token": token,
+    }))
 }
 
 fn content_length(headers: &str) -> Option<usize> {

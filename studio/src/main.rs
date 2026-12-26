@@ -37,6 +37,8 @@ mod login;
 mod model;
 #[cfg(feature = "native")]
 mod native_platform;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_table;
 mod net;
 mod news;
 mod odds;
@@ -189,6 +191,12 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
         && s.desk_recording.is_some()
     {
         s.cancel_recording();
+        return true;
+    }
+    if matches!(&ev.key, rune::Key::Escape) && s.starting_table.is_some() {
+        crate::table::cancel_start();
+        s.starting_table = None;
+        s.status = "The table start was cancelled.".into();
         return true;
     }
     if find::on_key(s, ev, tx) || find::on_slash(s, ev, tx) {
