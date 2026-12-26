@@ -134,6 +134,7 @@ pub fn frames(gate: &Value) -> &'static [&'static str] {
                 D20_FRAMES
             }
         }
+        "protocol" => &[],
         _ => D20_FRAMES,
     }
 }
@@ -275,6 +276,17 @@ pub fn math_html(gate: &Value) -> String {
                 .unwrap_or("regular"))
         );
     }
+    if mode == "protocol" {
+        let note = gate
+            .get("note")
+            .and_then(|v| v.as_str())
+            .filter(|text| !text.is_empty())
+            .unwrap_or("The move resolved.");
+        return format!(
+            "<div class=\"gate\"><span class=\"pill\">{outcome}</span> {}</div>",
+            esc(note)
+        );
+    }
     let d20 = json_text(gate.get("d20").unwrap_or(&Value::Null));
     let total = json_text(gate.get("total").unwrap_or(&Value::Null));
     let target = json_text(
@@ -365,5 +377,29 @@ mod tests {
             !theater_tick_applies(2, 3),
             "a leaked tumble from an earlier gate must not write the later theater"
         );
+    }
+
+    #[test]
+    fn protocol_theater_does_not_invent_a_d20_line() {
+        let gate = json!({
+            "mode": "protocol",
+            "action": "Lodge",
+            "outcome": "success",
+            "natural": null,
+            "total": null,
+            "target": null,
+            "note": "digest a546d8c8b9a2; Pulse closed"
+        });
+        let html = math_html(&gate);
+        assert!(
+            !html.contains("d20"),
+            "a protocol move has no d20 faces: {html}"
+        );
+        assert!(html.contains("digest a546d8c8b9a2"), "{html}");
+        assert!(
+            frames(&gate).is_empty(),
+            "protocol theater must not tumble d20 faces"
+        );
+        assert_eq!(theater_face(&gate), "◇");
     }
 }

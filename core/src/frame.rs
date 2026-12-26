@@ -431,7 +431,7 @@ impl<'a> Table<'a> {
                     .unwrap_or_default()
                     .trim();
                 if prose.is_empty() {
-                    return Err("propose needs warrant text".into());
+                    return Err("the warrant needs text".into());
                 }
                 let cites = args.citations()?;
                 let gap = args.gap.unwrap_or(false);

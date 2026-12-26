@@ -9,7 +9,9 @@ from dmcore import core_bridge, engines, kernels, systems
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.scenario import Scenario
+from dmcore.provider import build_provider
 from dmcore.quorum_intent import quorum_actions_from_text
+from dmcore.serve import build_app, player_turn_uses_session
 from dmcore.session import Session, execute_action
 from dmcore.state import StateStore, pin_declarative_runtime
 from tests._util import FakeRoller
@@ -288,6 +290,70 @@ def test_a_renamed_move_plays_from_the_authored_protocol(tmp_path, monkeypatch):
         f"I revise warrant {shipped._quorum_state()['frame'][0]['id']}: Carrier still holds",
         shipped, "ada",
     )[0]["type"] == "revise"
+
+
+def test_an_unedited_lodge_line_does_not_write_stub_warrant_text(tmp_path, monkeypatch):
+    profile = _renamed_protocol(tmp_path, monkeypatch)
+    engine = Engine(
+        Scenario.from_dict(scene(profile["id"])).build_campaign("stub-lodge"),
+        roller=FakeRoller([]),
+    )
+    stub = "I lodge a warrant on the Frame with cites from the Ledger"
+    assert quorum_actions_from_text(stub, engine, "ada") == []
+    assert quorum_actions_from_text("I lodge a warrant: ", engine, "ada") == []
+    played = quorum_actions_from_text(
+        "I lodge a warrant: Carrier holds at 19.2 kHz", engine, "ada",
+    )
+    assert played[0]["type"] == "lodge"
+    assert played[0]["text"] == "Carrier holds at 19.2 kHz"
+    session = Session(Scenario.from_dict(scene(profile["id"])), engine, manual=True)
+    refused = session.turn(stub, actor="ada")
+    assert refused.rejections
+    assert "warrant needs text" in refused.rejections[0]["reason"]
+    assert engine._quorum_state()["frame"] == []
+    lodged = session.turn("I lodge a warrant: Carrier holds at 19.2 kHz", actor="ada")
+    assert not lodged.rejections
+    assert engine._quorum_state()["frame"][0]["text"] == "Carrier holds at 19.2 kHz"
+
+
+def test_a_manual_player_lodge_line_reaches_the_frame(tmp_path, monkeypatch):
+    profile = _renamed_protocol(tmp_path, monkeypatch)
+    path = tmp_path / "lodge.yaml"
+    doc = scene(profile["id"])
+    doc["party"] = [
+        {"id": "pc", "name": "Relay One", "hp": 10, "role": "composer", "attention": 5},
+        {"id": "ada", "name": "Ada", "hp": 10, "role": "composer", "attention": 5},
+    ]
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    app = build_app(
+        str(path), db=str(tmp_path / "manual.db"), campaign_id="manual-lodge",
+        provider=build_provider("scripted"), seed=0, validate=True, force=True,
+        manual=True,
+    )
+    try:
+        assert player_turn_uses_session(
+            app, "I lodge a warrant: Carrier holds at 19.2 kHz", gm_screen=False,
+        )
+        assert not player_turn_uses_session(app, "The relay hums.", gm_screen=False)
+        assert not player_turn_uses_session(app, "@damage pc 1", gm_screen=False)
+        chat = app.player_message("The relay hums.")
+        assert chat["quorum"]["frame"] == []
+        refused = app.turn("I lodge a warrant: ")
+        assert refused["quorum"]["frame"] == []
+        assert any(
+            "warrant needs text" in str(row.get("text") or "").lower()
+            for row in refused.get("transcript") or []
+        )
+        state = app.turn("I lodge a warrant: Carrier holds at 19.2 kHz")
+        assert state["quorum"]["frame"][0]["text"] == "Carrier holds at 19.2 kHz"
+        assert state["quorum"]["frame"][0]["cites"] == [SEED]
+        assert any(
+            row.get("role") == "player"
+            and row.get("text") == "I lodge a warrant: Carrier holds at 19.2 kHz"
+            for row in state.get("transcript") or []
+        )
+    finally:
+        app.store.close()
 
 
 def test_a_renamed_protocol_without_a_frame_pin_stays_on_python(tmp_path, monkeypatch):

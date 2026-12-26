@@ -22,6 +22,7 @@ const NARRATIVE_KINDS: &[&str] = &[
     "advance_turn",
     "objective",
     "victory",
+    "rejection",
 ];
 
 pub fn visible_entry(entry: &Value) -> bool {
@@ -354,5 +355,21 @@ mod tests {
         assert!(html.contains("I look around."));
         assert!(html.contains("The lantern gutters."));
         assert!(!html.contains("A roll."));
+    }
+
+    #[test]
+    fn narrative_shows_a_refused_warrant() {
+        let state = json!({
+            "transcript": [
+                {"role": "player", "text": "I lodge a warrant:"},
+                {"role": "system", "text": "The warrant needs text.", "meta": {"kind": "rejection"}}
+            ]
+        });
+        let html = scene_html(&state, "narrative");
+        assert!(html.contains("I lodge a warrant:"), "{html}");
+        assert!(
+            html.contains("The warrant needs text."),
+            "a refused Lodge must stay visible in the narrative: {html}"
+        );
     }
 }
