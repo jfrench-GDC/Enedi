@@ -11,6 +11,8 @@ const MATH: &[(&str, &str)] = &[
     ("sub", "Subtract"),
     ("mul", "Multiply"),
     ("div", "Divide"),
+    ("half", "Half"),
+    ("cap", "Cap at"),
     ("min", "Lowest"),
     ("max", "Highest"),
 ];
@@ -35,6 +37,8 @@ const ROLL_RESULTS: &[(&str, &str)] = &[
     ("count", "Number of faces"),
     ("successes", "Scored total"),
     ("margin", "Margin"),
+    ("faces", "Each face"),
+    ("hit", "Hit faces"),
     ("width", "Matching set size"),
     ("height", "Matching set face"),
 ];
@@ -49,6 +53,7 @@ const ADD: &[(&str, &str)] = &[
     ("compare", "Compare values"),
     ("set", "Store a value"),
     ("adjust", "Change a resource"),
+    ("advance", "Advance a track"),
     ("branch", "Add a branch"),
     ("commit", "Commit changes"),
 ];
@@ -552,9 +557,29 @@ impl<'a> Editor<'a> {
                         let left = if kind == "number" && !old.is_null() && old_calc.is_empty() {
                             if old.is_object() { old.clone() } else { literal("number", old.as_i64().unwrap_or(default)) }
                         } else { literal("number", default) };
-                        let mut result = json!({"calc":op, "of":[left, literal("number", if op == "div" {1} else {0})]});
+                        let mut result = if op == "half" {
+                            json!({"calc":"half", "of":[left], "round":"floor"})
+                        } else {
+                            json!({"calc":op, "of":[left, literal("number", if op == "div" {1} else {0})]})
+                        };
                         if !old_calc.is_empty() && same && old["of"].is_array() {
                             result["of"] = old["of"].clone();
+                        }
+                        if op == "half" {
+                            let first = result["of"]
+                                .as_array()
+                                .and_then(|rows| rows.first())
+                                .cloned()
+                                .unwrap_or(left);
+                            result["of"] = json!([first]);
+                            result["round"] = json!(old["round"].as_str().unwrap_or("floor"));
+                        } else if result["of"].as_array().is_none_or(|rows| rows.len() < 2) {
+                            let first = result["of"]
+                                .as_array()
+                                .and_then(|rows| rows.first())
+                                .cloned()
+                                .unwrap_or(left);
+                            result["of"] = json!([first, literal("number", if op == "div" {1} else {0})]);
                         }
                         if op == "div" { result["round"] = json!("floor"); }
                         result
@@ -658,7 +683,10 @@ impl<'a> Editor<'a> {
                         "all" => ("all", "boolean", true, 1),
                         "any" => ("any", "boolean", true, 1),
                         "add" | "sub" | "mul" | "min" | "max" => ("of", "number", true, 2),
-                        "div" | "eq" | "gt" | "lt" | "gte" | "lte" => ("of", "number", false, 2),
+                        "half" => ("of", "number", false, 1),
+                        "cap" | "div" | "eq" | "gt" | "lt" | "gte" | "lte" => {
+                            ("of", "number", false, 2)
+                        }
                         _ => return panel.child(shell::prose(
                             self.k,
                             "This expression is preserved. Choose a supported form to replace it.",
@@ -726,7 +754,7 @@ impl<'a> Editor<'a> {
                         },
                     ));
                 }
-                if op == "div" {
+                if matches!(op, "div" | "half") {
                     let place = site.clone();
                     panel = panel.child(chooser(
                         self.s,
@@ -993,14 +1021,13 @@ impl Editor<'_> {
                 ));
                 if step.get("instrument").is_none() {
                     let mode = step["mode"].as_str().unwrap_or("sum");
-                    let mut modes = choices(&[
+                    let modes = choices(&[
                         ("sum", "Sum"),
                         ("highest", "Highest face"),
                         ("lowest", "Lowest face"),
+                        ("successes", "Count successes"),
+                        ("pool", "Dice pool"),
                     ]);
-                    if mode == "successes" {
-                        modes.push(("successes".into(), "Count successes".into()));
-                    }
                     let place = site.clone();
                     panel = panel.child(chooser(
                         self.s,
@@ -1009,8 +1036,101 @@ impl Editor<'_> {
                         "Score dice by",
                         &modes,
                         mode,
-                        move |s, mode| place.field(s, "mode", json!(mode)),
+                        move |s, next| {
+                            place.edit(s, |node| {
+                                node["mode"] = json!(next);
+                                if next == "successes" {
+                                    if node.get("success_at").is_none() {
+                                        node["success_at"] = literal("number", 6);
+                                    }
+                                } else if let Some(row) = node.as_object_mut() {
+                                    row.remove("success_at");
+                                    row.remove("cancel_ones");
+                                    row.remove("botch");
+                                }
+                            })
+                        },
                     ));
+                    if mode == "successes" {
+                        let threshold = step
+                            .get("success_at")
+                            .cloned()
+                            .unwrap_or_else(|| literal("number", 6));
+                        panel = panel.child(self.expression(
+                            site,
+                            "success_at",
+                            "Success on",
+                            &threshold,
+                            known,
+                            "number",
+                            6,
+                        ));
+                        let place = site.clone();
+                        panel = panel.child(pickers::switch(
+                            self.k,
+                            "Ones cancel successes",
+                            &site.key("cancel-ones"),
+                            step["cancel_ones"] == true,
+                            move |s| {
+                                place.edit(s, |node| {
+                                    node["cancel_ones"] = json!(node["cancel_ones"] != true);
+                                })
+                            },
+                        ));
+                        let place = site.clone();
+                        panel = panel.child(pickers::switch(
+                            self.k,
+                            "A pool of ones with no success is a botch",
+                            &site.key("botch"),
+                            step["botch"] == true,
+                            move |s| {
+                                place.edit(s, |node| {
+                                    node["botch"] = json!(node["botch"] != true);
+                                })
+                            },
+                        ));
+                    }
+                    let keep = step["keep"].as_str().unwrap_or("");
+                    let place = site.clone();
+                    panel = panel.child(chooser(
+                        self.s,
+                        self.k,
+                        &site.key("keep"),
+                        "Keep faces",
+                        &choices(&[
+                            ("", "Every face"),
+                            ("highest", "Highest faces"),
+                            ("lowest", "Lowest faces"),
+                        ]),
+                        keep,
+                        move |s, next| {
+                            place.edit(s, |node| {
+                                if next.is_empty() {
+                                    if let Some(row) = node.as_object_mut() {
+                                        row.remove("keep");
+                                        row.remove("keep_n");
+                                    }
+                                } else {
+                                    node["keep"] = json!(next);
+                                    if node.get("keep_n").is_none() {
+                                        node["keep_n"] = json!(1);
+                                    }
+                                }
+                            })
+                        },
+                    ));
+                    if matches!(keep, "highest" | "lowest") {
+                        let place = site.clone();
+                        panel = panel.child(pickers::number(
+                            self.k,
+                            self.s,
+                            &site.key("keep-n"),
+                            "Faces to keep",
+                            step["keep_n"].as_i64().unwrap_or(1),
+                            1..=100,
+                            move |s, n| place.field(s, "keep_n", json!(n)),
+                        ));
+                    }
                 }
                 if let Some(against) = step.get("against") {
                     panel = panel.child(self.expression(
@@ -1113,6 +1233,38 @@ impl Editor<'_> {
             }
             "adjust" if step.get("track").is_none() => {
                 panel = panel.child(self.adjust(site, step, known))
+            }
+            "advance" => {
+                let current = through(step, "track");
+                let tracks: Vec<_> = self
+                    .definitions("tracks")
+                    .map(|row| (pid(row), label_of(row)))
+                    .collect();
+                let place = site.clone();
+                panel = panel.child(chooser(
+                    self.s,
+                    self.k,
+                    &site.key("track"),
+                    "Track",
+                    &tracks,
+                    current,
+                    move |s, id| place.field(s, "track", json!(id)),
+                ));
+                if tracks.is_empty() {
+                    panel = panel.child(shell::prose(
+                        self.k,
+                        "Create a track in Engine values, then choose it here.",
+                    ));
+                }
+                panel = panel.child(self.expression(
+                    site,
+                    "amount",
+                    "Advance by",
+                    &step["amount"],
+                    known,
+                    "number",
+                    1,
+                ));
             }
             "branch" => {
                 panel = panel.child(self.expression(
@@ -1252,6 +1404,7 @@ fn starter(op: &str, name: &str, resource: Option<&str>, capture: Option<&str>) 
         "adjust" => {
             json!({"op":"adjust", "resource":resource.unwrap_or(""), "amount":literal("number",0)})
         }
+        "advance" => json!({"op":"advance", "track":"", "amount":literal("number",1)}),
         "branch" => json!({"op":"branch", "when":literal("boolean",0), "then":[], "else":[]}),
         "commit" => json!({"op":"commit"}),
         _ => return None,
@@ -1276,6 +1429,7 @@ pub(super) fn add_controls(s: &Studio, k: &Kit, proc: &Value) -> El {
     let editor = Editor::new(s, k, proc, false);
     let site = Site::new(s, proc, String::new());
     let resource = editor.definitions("resources").next().map(pid);
+    let track = editor.definitions("tracks").next().map(pid);
     let earlier = editor.captures_before(usize::MAX);
     let first_roll = earlier
         .iter()
@@ -1294,7 +1448,12 @@ pub(super) fn add_controls(s: &Studio, k: &Kit, proc: &Value) -> El {
         &operations,
         "",
         move |s, op| {
-            if let Some(step) = starter(op, &name, resource.as_deref(), first_roll.as_deref()) {
+            if let Some(mut step) = starter(op, &name, resource.as_deref(), first_roll.as_deref()) {
+                if op == "advance" {
+                    if let Some(id) = track.as_deref() {
+                        step["track"] = json!(id);
+                    }
+                }
                 add_step(s, step);
             }
         },

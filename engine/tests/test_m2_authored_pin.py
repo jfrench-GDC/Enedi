@@ -179,3 +179,60 @@ class AuthoredPinSeat(unittest.TestCase):
         found = procedures.diagnose(over)
         self.assertTrue(any("at most 3" in row["message"] for row in found), found)
         self.assertEqual(procedures.diagnose(POOL), [])
+
+    def test_authored_successes_half_and_cap_change_play(self):
+        document = {
+            "version": 1,
+            "revision": "studio-1",
+            "resources": [
+                {"id": "mark", "label": "Mark", "min": 0, "max": 4, "initial": 0, "owner": "personal"},
+                {"id": "hope", "label": "Hope", "min": 0, "max": 4, "initial": 2, "owner": "personal"},
+            ],
+            "procedures": [{
+                "id": "score",
+                "label": "Score",
+                "player_action": True,
+                "steps": [
+                    {"op": "roll", "as": "die", "count": {"lit": 3}, "sides": 10,
+                     "mode": "successes", "success_at": {"lit": 6}, "keep": "highest", "keep_n": 2},
+                    {"op": "set", "name": "hits", "type": "number",
+                     "value": {"read": "die", "reading": "successes"}},
+                    {"op": "set", "name": "half", "type": "number",
+                     "value": {"calc": "half", "of": [{"ref": "hits"}], "round": "floor"}},
+                    {"op": "set", "name": "capped", "type": "number",
+                     "value": {"calc": "cap", "of": [{"ref": "half"}, {"lit": 2}]}},
+                    {"op": "adjust", "resource": "mark", "set": {"ref": "capped"}},
+                ],
+                "outputs": [{"name": "hits", "type": "number"}, {"name": "capped", "type": "number"}],
+            }],
+        }
+        self._save("wave-house", procedures=deepcopy(document), procedures_intent="replace")
+        reopened = project(systems.profile_for("wave-house", book=True), {})
+        saved = reopened["mechanics"]["procedures"]["procedures"][0]["steps"][0]
+        self.assertEqual(saved["mode"], "successes")
+        self.assertEqual(saved["success_at"]["lit"], 6)
+        self.assertEqual(saved["keep"], "highest")
+        with core_bridge.python_gameplay_disabled():
+            engine, built = self._open("wave-house", "wave-seat", [8, 3, 7])
+            self.assertEqual(built.runtime["kind"], "procedures")
+            played = execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "score", "command_id": "score-1"},
+                engine,
+            )
+            self.assertEqual(played["outcome"]["id"], "resolved")
+            self.assertEqual(engine.campaign.procedure_state["values"]['["ada", "mark"]'], 1)
+            self.assertEqual(engine.campaign.procedure_state["values"]['["ada", "hope"]'], 2)
+            restored = Engine(self.store.load_campaign("wave-seat"), store=self.store)
+            self.assertEqual(restored.campaign.procedure_state["values"]['["ada", "mark"]'], 1)
+        changed = deepcopy(document)
+        changed["procedures"][0]["steps"][0]["success_at"] = {"lit": 9}
+        self._save("wave-house", procedures=changed, procedures_intent="replace")
+        with core_bridge.python_gameplay_disabled():
+            later, _built = self._open("wave-house", "wave-later", [8, 3, 7])
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "score", "command_id": "score-2"},
+                later,
+            )
+            self.assertEqual(later.campaign.procedure_state["values"]['["ada", "mark"]'], 0)
+            self.assertEqual(later.campaign.procedure_state["values"]['["ada", "hope"]'], 2)
+        self.assertEqual(systems.profile_for("dicebound")["check_program"], "addition")

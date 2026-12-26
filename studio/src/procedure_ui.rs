@@ -3146,7 +3146,21 @@ fn step_sentence(step: &Value) -> String {
             } else {
                 String::new()
             };
-            format!("Roll {count}d{sides}{dc}{extra}{tail}")
+            let scored = match step["mode"].as_str() {
+                Some("highest") => ", highest face",
+                Some("lowest") => ", lowest face",
+                Some("successes") => ", count successes",
+                Some("pool") => ", dice pool",
+                _ => "",
+            };
+            let kept = match (step["keep"].as_str(), step["keep_n"].as_i64()) {
+                (Some("highest"), Some(n)) => format!(", keep highest {n}"),
+                (Some("lowest"), Some(n)) => format!(", keep lowest {n}"),
+                (Some("highest"), None) => ", keep highest".into(),
+                (Some("lowest"), None) => ", keep lowest".into(),
+                _ => String::new(),
+            };
+            format!("Roll {count}d{sides}{dc}{scored}{kept}{extra}{tail}")
         }
         "set" => format!(
             "Set {}",

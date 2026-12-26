@@ -4076,6 +4076,18 @@ mod tests {
         assert_eq!(doc["zones"][0]["visibility"], "owner");
         assert_eq!(doc["cards"][0]["label"], "Sealed warrant");
         assert!(doc["zones"][0]["id"].as_str().is_some());
+        rt.state.set_draft("@engine.piles.add-card", "Open warrant");
+        click(&mut rt, "@engine.piles.add-card-add");
+        settle(&mut rt);
+        click(&mut rt, "pile-select-cards-sealed-warrant");
+        settle(&mut rt);
+        click(&mut rt, "pile-card-gap");
+        settle(&mut rt);
+        click(&mut rt, "pile-card-cite-open-warrant");
+        settle(&mut rt);
+        let cited = rt.state.mechanic("procedures").expect("procedures");
+        assert_eq!(cited["cards"][0]["gap"], true);
+        assert_eq!(cited["cards"][0]["cites"][0], "open-warrant");
         let neighbour = rt.state.mechanic("reactions_per_round");
         rt.state.set_mechanic("pinned_check", {
             let mut next = check.clone();
@@ -4133,6 +4145,168 @@ mod tests {
         assert_eq!(saved["dice"][0]["faces"][0]["Brawn"], 2);
         assert_eq!(saved["dice"][0]["faces"][0]["Insight"], 1);
         assert_eq!(rt.state.mechanic("reactions_per_round"), neighbour);
+    }
+
+    #[test]
+    fn blank_book_authors_wave3_expressions() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Wave House");
+        rt.state.write_ruleset();
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-1");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/1/value/form");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/1/value/form/gt");
+        settle(&mut rt);
+        click(
+            &mut rt,
+            "w3-wave-house-check-1/steps/1/value/of/1/number/stepper/increment",
+        );
+        settle(&mut rt);
+        let success = rt.state.mechanic("procedures").unwrap()["procedures"][0]["steps"][1].clone();
+        assert_eq!(success["value"]["calc"], "gt");
+        assert_eq!(success["value"]["of"][1]["lit"], 1);
+        click(&mut rt, "engine-step-0");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/mode");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/mode/highest");
+        settle(&mut rt);
+        click(
+            &mut rt,
+            "w3-wave-house-check-1/steps/0/count/number/stepper/increment",
+        );
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/mode");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/mode/successes");
+        settle(&mut rt);
+        click(
+            &mut rt,
+            "w3-wave-house-check-1/steps/0/success_at/number/stepper/increment",
+        );
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/keep");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/keep/highest");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/mode");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/mode/pool");
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.mechanic("procedures").unwrap()["procedures"][0]["steps"][0]["mode"],
+            "pool"
+        );
+        click(&mut rt, "w3-wave-house-check-1/steps/0/mode");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/mode/successes");
+        settle(&mut rt);
+        click(
+            &mut rt,
+            "w3-wave-house-check-1/steps/0/success_at/number/stepper/increment",
+        );
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/cancel-ones");
+        settle(&mut rt);
+        let roll = rt.state.mechanic("procedures").unwrap()["procedures"][0]["steps"][0].clone();
+        assert_eq!(roll["mode"], "successes");
+        assert_eq!(roll["count"]["lit"], 2);
+        assert_eq!(roll["success_at"]["lit"], 7);
+        assert_eq!(roll["keep"], "highest");
+        assert_eq!(roll["keep_n"], 1);
+        assert_eq!(roll["cancel_ones"], true);
+        click(&mut rt, "w3-wave-house-check-1/add-step");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/add-step/compare");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-2");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/2/left/form");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/2/left/form/read");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/2/left/reading");
+        settle(&mut rt);
+        click(
+            &mut rt,
+            "w3-wave-house-check-1/steps/2/left/reading/highest",
+        );
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/2/lower-wins");
+        settle(&mut rt);
+        let compare = rt.state.mechanic("procedures").unwrap()["procedures"][0]["steps"][2].clone();
+        assert_eq!(compare["op"], "compare");
+        assert_eq!(compare["left"]["read"], "roll");
+        assert_eq!(compare["left"]["reading"], "highest");
+        assert_eq!(compare["lower_wins"], true);
+        click(&mut rt, "w3-wave-house-check-1/add-step");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/add-step/set");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-3");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/3/value/form");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/3/value/form/add");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/3/value/form");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/3/value/form/half");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/3/value/form");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/3/value/form/cap");
+        settle(&mut rt);
+        let stored = rt.state.mechanic("procedures").unwrap()["procedures"][0]["steps"][3].clone();
+        assert_eq!(stored["op"], "set");
+        assert_eq!(stored["value"]["calc"], "cap");
+        assert_eq!(stored["value"]["of"].as_array().map(Vec::len), Some(2));
+        click(&mut rt, "engine-tab-authority");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/add-availability");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/available/form");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/available/form/gte");
+        settle(&mut rt);
+        let available =
+            rt.state.mechanic("procedures").unwrap()["procedures"][0]["available"].clone();
+        assert_eq!(available["calc"], "gte");
+        let neighbour = rt.state.mechanic("reactions_per_round");
+        let reopened = save_book(&rt.state.open_book_doc().unwrap().clone());
+        let saved = &reopened["book"]["mechanics"]["procedures"]["procedures"][0];
+        assert_eq!(saved["steps"][0]["mode"], "successes");
+        assert_eq!(saved["steps"][0]["count"]["lit"], 2);
+        assert_eq!(saved["steps"][0]["success_at"]["lit"], 7);
+        assert_eq!(saved["steps"][0]["keep"], "highest");
+        assert_eq!(saved["steps"][0]["cancel_ones"], true);
+        assert_eq!(saved["steps"][1]["value"]["calc"], "gt");
+        assert_eq!(saved["steps"][1]["value"]["of"][1]["lit"], 1);
+        assert_eq!(saved["steps"][2]["left"]["reading"], "highest");
+        assert_eq!(saved["steps"][3]["value"]["calc"], "cap");
+        assert_eq!(saved["available"]["calc"], "gte");
+        assert_eq!(rt.state.mechanic("reactions_per_round"), neighbour);
+        match crate::compiler_status::view(&rt.state) {
+            crate::compiler_status::CompilerView::Ready { procedures, .. } => {
+                assert!(procedures >= 1);
+            }
+            crate::compiler_status::CompilerView::Faults(faults) => {
+                panic!("a Wave 3 procedure document must stay ready: {faults:?}");
+            }
+            crate::compiler_status::CompilerView::Unavailable => {
+                panic!("Wave 3 publication was unavailable");
+            }
+        }
+        assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
     }
 
     /// `cargo test shoot_m2_studio_authoring -- --ignored`.
@@ -4201,6 +4375,47 @@ mod tests {
         wide.invalidate();
         settle(&mut wide);
         paint_studio(&mut wide, 1680, 1000, "/tmp/enedi-m2-studio-dice.png");
+    }
+
+    /// `cargo test shoot_m2_wave3 -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_m2_wave3() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Wave House");
+        rt.state.write_ruleset();
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-0");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/mode");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/mode/successes");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/keep");
+        settle(&mut rt);
+        click(&mut rt, "w3-wave-house-check-1/steps/0/keep/highest");
+        settle(&mut rt);
+        let mut wide = Runtime::new(
+            rt.state,
+            view,
+            (1680.0, 1000.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        paint_studio(&mut wide, 1680, 1000, "/tmp/enedi-m2-studio-wave3.png");
+        wide.state.draft_mut("@engine.step").text = "1".into();
+        wide.invalidate();
+        settle(&mut wide);
+        paint_studio(&mut wide, 1680, 1000, "/tmp/enedi-m2-studio-wave3-set.png");
     }
 
     #[test]
