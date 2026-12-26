@@ -49,9 +49,17 @@ pub fn face_key(gate: &Value) -> String {
     .to_string()
 }
 
+/// A live table serialises a missing roll as JSON null. That is not a gate.
+fn live_gate(value: Option<&Value>) -> Option<Value> {
+    match value {
+        Some(Value::Object(_)) => value.cloned(),
+        _ => None,
+    }
+}
+
 pub fn pick_theater(state: &Value) -> Option<Value> {
-    let theater = state.get("last_theater").cloned();
-    let gate = state.get("last_gate").cloned();
+    let theater = live_gate(state.get("last_theater"));
+    let gate = live_gate(state.get("last_gate"));
     match (theater, gate) {
         (None, gate) => gate,
         (theater, None) => theater,
@@ -306,6 +314,26 @@ pub fn omen_brief(omen: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn json_null_rolls_are_not_a_theater() {
+        let state = json!({
+            "last_theater": null,
+            "last_gate": null
+        });
+        assert!(
+            pick_theater(&state).is_none(),
+            "a fresh table with JSON null rolls must not open the theater"
+        );
+        let missing = json!({});
+        assert!(pick_theater(&missing).is_none());
+        let gate_only = json!({
+            "last_theater": null,
+            "last_gate": {"d20": 18, "outcome": "success", "action": "search"}
+        });
+        let picked = pick_theater(&gate_only).expect("a real gate still opens");
+        assert_eq!(picked["d20"], 18);
+    }
 
     #[test]
     fn a_fresh_gate_wins_over_a_stale_theater() {

@@ -349,10 +349,31 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
             )
         })
         .collect::<String>();
-    (
-        readouts,
-        format!("<div class=\"seen\"><div class=\"who\">Actions</div><div class=\"hand\">{actions}</div></div>"),
-    )
+    let play = if actions.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"seen\"><div class=\"who\">Actions</div><div class=\"hand\">{actions}</div></div>")
+    };
+    (readouts, play)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn empty_authored_actions_do_not_paint_a_blank_heading() {
+        let state = json!({
+            "authored": {"actions": [], "resources": []},
+            "seated": true
+        });
+        let (_resources, actions) = authored_play(&state, true);
+        assert!(
+            actions.is_empty(),
+            "an empty authored action list must not leave an Actions heading: {actions}"
+        );
+    }
 }
 
 pub fn chip(label: &str, spec: &Value, disabled: bool) -> String {

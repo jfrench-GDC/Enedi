@@ -280,6 +280,19 @@
     flex: 1; min-height: 0; overflow: auto; width: 100%;
     display: flex; flex-direction: column; align-items: center; gap: var(--space-06);
   }
+  /* Story chips shrink-wrap unless the block takes the reading column. */
+  #hand .seen,
+  #hand .uiblock,
+  #hand .stage {
+    width: min(100%, 40rem);
+  }
+  #hand .plays {
+    display: flex; flex-direction: row; flex-wrap: wrap;
+    gap: var(--space-04);
+  }
+  #hand .plays .skill {
+    width: auto; min-width: 7.5rem; flex: 0 0 auto;
+  }
   .uiblock { display: flex; flex-direction: column; gap: var(--space-05); width: min(100%, 40rem); }
   .stage { display: flex; flex-direction: column; gap: var(--space-05); }
 
@@ -998,7 +1011,10 @@
     border: var(--border-width) solid var(--border-interactive);
   }
   .composer .voice.recording { background: var(--support-error); color: #fffaf2; border-color: transparent; }
-  .composer .note { grid-column: 1 / -1; color: var(--text-secondary); margin: 0; }
+  .composer .note {
+    grid-column: 1 / -1; color: var(--text-secondary); margin: 0;
+    white-space: normal; overflow-wrap: anywhere;
+  }
   .sheet .ct { font: 650 1.2rem var(--font-serif); }
   .sheet textarea {
     width: 100%; resize: none; min-height: 88px;
@@ -1833,7 +1849,7 @@
       position: relative; inset: auto; display: flex;
       grid-column: 1; grid-row: 1; align-self: stretch; min-height: 0;
       overflow: hidden; background: transparent; border: 0;
-      padding-bottom: 18px;
+      padding-bottom: 28px;
     }
     html:not(.phone) #rail {
       display: flex; flex-direction: row; align-items: stretch;
@@ -1886,7 +1902,7 @@
     position: relative; inset: auto; display: flex;
     grid-column: 1; grid-row: 1; align-self: stretch; min-height: 0;
     overflow: hidden; background: transparent; border: 0;
-    padding-bottom: 18px;
+    padding-bottom: 28px;
   }
   html.desk #rail {
     display: flex; flex-direction: row; align-items: stretch;
