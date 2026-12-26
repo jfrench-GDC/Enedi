@@ -705,6 +705,27 @@ fn import_zones(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
         let mut opening = cards.len();
         let mut starts = BTreeMap::new();
         if let Some(starts_row) = row.get("starts") {
+            if let Some(map) = starts_row.as_object() {
+                for held in map.values() {
+                    if let Some(list) = held.as_array() {
+                        for card in list {
+                            let name = if card.is_string() {
+                                card.as_str().unwrap_or("").to_string()
+                            } else {
+                                card.get("id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string()
+                            };
+                            if !name.is_empty() && !cards.iter().any(|known| known == &name) {
+                                cards.push(name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(starts_row) = row.get("starts") {
             if row["owner"] != "personal" {
                 return Err(format!(
                     "{path}/starts: choose starting cards for each actor on a personal pile"

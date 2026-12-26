@@ -4407,7 +4407,12 @@ def _try_authored(payload: dict) -> dict:
                           if row["id"] == key[1]), key[1])
             changes.append(f"{label} · {mutation['before']} → {mutation['after']}")
     for zone, cards in (session.get("zones") or {}).items():
-        before = next((len(z.get("initial") or []) for z in doc.get("zones") or [] if z["id"] == zone), 0)
+        zone_id = str(zone).rsplit("/", 1)[-1].rsplit(".zone.", 1)[-1]
+        before = next((len(z.get("initial") or []) for z in doc.get("zones") or [] if z["id"] == zone_id), 0)
+        starts = next((z.get("starts") or {} for z in doc.get("zones") or [] if z["id"] == zone_id), {})
+        owner = str(zone).split("/", 1)[0].split(".zone.", 1)[0]
+        if isinstance(starts, dict) and owner in starts:
+            before = len(starts.get(owner) or [])
         if before != len(cards):
             changes.append(f"{zone} · {before} → {len(cards)} cards")
     for event in full.get("events") or []:
@@ -4426,6 +4431,7 @@ def _try_authored(payload: dict) -> dict:
             "events": (result.get("events") or [])[:8],
             "trace": (session.get("trace") or [])[-12:],
             "pool": pool_counts(full.get("values")),
+            "zones": session.get("zones") or {},
         },
     }
     if fixture:
