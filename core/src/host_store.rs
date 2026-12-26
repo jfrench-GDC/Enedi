@@ -447,6 +447,7 @@ impl Store {
             )
             .map_err(|err| err.to_string())?;
             if crash_after == Some("session") {
+                hold_crash_if_asked("session");
                 return Err("crash after session write".into());
             }
             Ok(())
@@ -491,12 +492,14 @@ impl Store {
         self.with_write(|conn| {
             let seq = append_host_action(conn, action)?;
             if crash_after == Some("receipt") {
+                hold_crash_if_asked("receipt");
                 return Err("crash after receipt write".into());
             }
             if let Some(identity) = identity {
                 remember_seated_on(conn, identity)?;
             }
             if crash_after == Some("identity") {
+                hold_crash_if_asked("identity");
                 return Err("crash after identity write".into());
             }
             Ok(seq)
@@ -522,16 +525,19 @@ impl Store {
         self.with_write(|conn| {
             write_snapshot(conn, campaign, &updated)?;
             if crash_after == Some("campaign") {
+                hold_crash_if_asked("campaign");
                 return Err("crash after campaign write".into());
             }
             let seq = append_host_action(conn, action)?;
             if crash_after == Some("receipt") {
+                hold_crash_if_asked("receipt");
                 return Err("crash after receipt write".into());
             }
             if let Some(identity) = identity {
                 remember_seated_on(conn, identity)?;
             }
             if crash_after == Some("identity") {
+                hold_crash_if_asked("identity");
                 return Err("crash after identity write".into());
             }
             Ok(seq)
@@ -676,12 +682,14 @@ impl Store {
                 return Err("waiting interruption is missing from the action log".into());
             }
             if crash_after == Some("waiting") {
+                hold_crash_if_asked("waiting");
                 return Err("crash after waiting write".into());
             }
             if let Some(identity) = identity {
                 remember_seated_on(conn, identity)?;
             }
             if crash_after == Some("identity") {
+                hold_crash_if_asked("identity");
                 return Err("crash after identity write".into());
             }
             Ok(())
@@ -1824,6 +1832,19 @@ fn json_to_sql(value: &Value) -> rusqlite::types::Value {
         }
         Value::String(text) => rusqlite::types::Value::Text(text.clone()),
         other => rusqlite::types::Value::Text(other.to_string()),
+    }
+}
+
+/// Hold an open write so a parent process can kill this one. Tests set
+/// `ENEDI_CRASH_HOLD` to a marker path. Production never sets that variable.
+fn hold_crash_if_asked(boundary: &str) {
+    if let Ok(path) = std::env::var("ENEDI_CRASH_HOLD") {
+        if !path.is_empty() {
+            let _ = std::fs::write(&path, boundary);
+            loop {
+                std::thread::sleep(Duration::from_secs(3600));
+            }
+        }
     }
 }
 

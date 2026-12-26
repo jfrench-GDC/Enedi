@@ -7,8 +7,12 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import sqlite3
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -540,6 +544,44 @@ class M3RemainingGaps(unittest.TestCase):
                     StateStore.restore_from_backup(
                         backup_dir, copy_path, enable_mirror=False,
                     )
+
+    def test_backup_and_restore_probe_the_mnestic_sidecar(self):
+        """28. Backup and restore probe the Mnestic sidecar with the native SQLite check."""
+        from dmcore.mnestic_store import mnestic_available
+        from dmcore.state import mirror_sidecar_path
+
+        if not mnestic_available():
+            self.skipTest("mnestic is not installed")
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "live.sqlite")
+            backup_dir = os.path.join(folder, "backup")
+            copy_path = os.path.join(folder, "copy.sqlite")
+            store = StateStore(path)
+            self.addCleanup(store.close)
+            self.assertTrue(store.mirror.ok)
+            store.save(_played())
+            sidecar = mirror_sidecar_path(path)
+            self.assertTrue(sidecar and os.path.isfile(sidecar))
+            meta = store.backup(backup_dir)
+            self.assertTrue(meta["mnestic"] and os.path.isfile(meta["mnestic"]))
+            probed = json.loads(__import__("enedi_core").store_probe_sqlite(meta["mnestic"]))
+            self.assertEqual(probed["integrity"], "ok")
+            restored = StateStore.restore_from_backup(backup_dir, copy_path)
+            self.addCleanup(restored.close)
+            self.assertEqual(restored.load_campaign("played").entities["pc"].hp, 10)
+            restored_sidecar = mirror_sidecar_path(copy_path)
+            self.assertTrue(restored_sidecar and os.path.isfile(restored_sidecar))
+            probed_dest = json.loads(
+                __import__("enedi_core").store_probe_sqlite(restored_sidecar)
+            )
+            self.assertEqual(probed_dest["integrity"], "ok")
+            with open(meta["mnestic"], "r+b") as handle:
+                handle.seek(0)
+                handle.write(b"CORRUPT")
+            with self.assertRaisesRegex(RuntimeError, "Backup integrity check failed"):
+                StateStore.restore_from_backup(
+                    backup_dir, os.path.join(folder, "corrupt-copy.sqlite"),
+                )
 
     def test_archive_refuses_a_future_schema_without_changing_the_file(self):
         from pathlib import Path
@@ -1217,6 +1259,82 @@ class M3RemainingGaps(unittest.TestCase):
                 store.load_action_log("parked-room")[-1]["receipt"].get("status"),
                 "waiting_roll",
             )
+
+    def test_a_killed_process_crash_leaves_the_previous_campaign(self):
+        """A killed writer cannot commit a partial campaign, receipt, or identity."""
+        from dmcore.dice import Roller
+        from dmcore.engine import Engine
+        from dmcore.session import execute_action
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "killed.sqlite")
+            marker = os.path.join(folder, "crash-hold")
+            store = StateStore(path, enable_mirror=False)
+            campaign = _played()
+            store.create_campaign(campaign, transcript="Ada waits.")
+            store.close()
+            child = r"""
+import os
+from dmcore.dice import Roller
+from dmcore.engine import Engine
+from dmcore.session import execute_action
+from dmcore.state import StateStore
+
+path = os.environ["ENEDI_KILL_DB"]
+store = StateStore(path, enable_mirror=False)
+store.crash_after = "identity"
+engine = Engine(store.load_campaign("played"), store=store, roller=Roller(seed=3))
+execute_action(
+    {"type": "heal", "target": "pc", "amount": 1, "command_id": "kill-1"},
+    engine,
+)
+"""
+            env = os.environ.copy()
+            env["ENEDI_CRASH_HOLD"] = marker
+            env["ENEDI_KILL_DB"] = path
+            engine_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+            env["PYTHONPATH"] = engine_root + os.pathsep + env.get("PYTHONPATH", "")
+            proc = subprocess.Popen(
+                [sys.executable, "-c", child],
+                cwd=engine_root,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            self.addCleanup(lambda: proc.poll() is None and proc.kill())
+            deadline = time.time() + 20
+            while time.time() < deadline and not os.path.exists(marker):
+                if proc.poll() is not None:
+                    _out, err = proc.communicate()
+                    self.fail(f"writer exited before the crash hold: {err.decode()}")
+                time.sleep(0.05)
+            self.assertTrue(os.path.exists(marker), "writer never reached the identity crash hold")
+            self.assertEqual(open(marker, encoding="utf-8").read(), "identity")
+            os.kill(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=10)
+            self.assertEqual(proc.returncode, -signal.SIGKILL)
+
+            recovered = StateStore(path, enable_mirror=False)
+            self.addCleanup(recovered.close)
+            self.assertEqual(recovered.load_campaign("played").entities["pc"].hp, 10)
+            self.assertEqual(recovered.load_action_log("played"), [])
+            self.assertIsNone(recovered.seated_command("played", "kill-1"))
+            engine = Engine(
+                recovered.load_campaign("played"), store=recovered, roller=Roller(seed=3),
+            )
+            played = execute_action(
+                {"type": "heal", "target": "pc", "amount": 1, "command_id": "kill-1"},
+                engine,
+            )
+            self.assertTrue(played.get("ok", True))
+            self.assertEqual(recovered.load_campaign("played").entities["pc"].hp, 11)
+            self.assertIsNotNone(recovered.seated_command("played", "kill-1"))
+            retry = execute_action(
+                {"type": "heal", "target": "pc", "amount": 1, "command_id": "kill-1"},
+                engine,
+            )
+            self.assertTrue(retry.get("duplicate"))
+            self.assertEqual(recovered.load_campaign("played").entities["pc"].hp, 11)
 
     def test_a_crash_while_saving_session_host_keeps_the_previous_presence(self):
         """A crash after the session_host write leaves the last committed presence."""

@@ -222,6 +222,8 @@ class SessionHost:
                 native.save_session_host(str(campaign_id), self.to_json(), hook)
             except Exception as exc:
                 if "crash after" in str(exc):
+                    from .state import _hold_crash_if_asked
+                    _hold_crash_if_asked(hook or "session")
                     raise OSError(str(exc)) from exc
                 raise
             return {"ok": True, "code": "PERSISTED", "state": self.state}

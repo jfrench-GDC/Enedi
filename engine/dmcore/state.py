@@ -504,6 +504,20 @@ def _native_sqlite_probe(path: str) -> "dict | None":
     return body
 
 
+def _hold_crash_if_asked(boundary: str) -> None:
+    """Hold an open write so a parent process can kill this one.
+
+    Tests set ``ENEDI_CRASH_HOLD`` to a marker path. Production never sets it.
+    """
+    path = os.environ.get("ENEDI_CRASH_HOLD")
+    if not path:
+        return
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(boundary)
+    while True:
+        time.sleep(3600)
+
+
 def _assert_sqlite_integrity(path: str) -> None:
     """Refuse a backup or restore whose SQLite file fails ``PRAGMA integrity_check``."""
     probed = _native_sqlite_probe(path)
@@ -593,6 +607,8 @@ def backup_campaign_files(
             mnestic_out = mnestic_dest
         else:
             mnestic_dest = None
+    if mnestic_out:
+        _assert_sqlite_integrity(mnestic_out)
 
     meta = {
         "sqlite": dest_sqlite,
@@ -629,7 +645,9 @@ def restore_campaign_files(backup_dir: str, dest_sqlite: str) -> dict:
         _remove_sqlite_tree(dest_mirror)
     mnestic_out = None
     if os.path.exists(src_mirror) and dest_mirror:
+        _assert_sqlite_integrity(src_mirror)
         _copy_sqlite_tree(src_mirror, dest_mirror)
+        _assert_sqlite_integrity(dest_mirror)
         mnestic_out = dest_mirror
     return {"sqlite": dest_sqlite, "mnestic": mnestic_out}
 
@@ -1349,6 +1367,7 @@ class StateStore:
                 )
                 self._upsert_entities(c)
                 if getattr(self, "crash_after", None) == "campaign":
+                    _hold_crash_if_asked("campaign")
                     raise OSError("crash after campaign write")
                 if transcript is not None:
                     self._write_transcript(c.id, transcript)
@@ -1411,6 +1430,7 @@ class StateStore:
                                   (json.dumps(c.roller_state), c.id))
             self._upsert_entities(c)
             if getattr(self, "crash_after", None) == "campaign":
+                _hold_crash_if_asked("campaign")
                 raise OSError("crash after campaign write")
             if transcript is not None:
                 self._write_transcript(c.id, transcript)
@@ -1775,6 +1795,7 @@ class StateStore:
         with self.transaction():
             self.save(campaign)
             if crash_after == "campaign":
+                _hold_crash_if_asked("campaign")
                 raise OSError("crash after campaign write")
             return self.commit_play_step(
                 campaign.id, spec, ok=ok, error=error, chooser=chooser,
@@ -1835,6 +1856,7 @@ class StateStore:
                     if "UNIQUE" in message or "constraint" in message.lower():
                         raise sqlite3.IntegrityError(message) from exc
                     if "crash after" in message:
+                        _hold_crash_if_asked(hook or "receipt")
                         raise OSError(message) from exc
                     raise
                 self._remember_procedure_archive(campaign_id)
@@ -1844,10 +1866,12 @@ class StateStore:
                 state=state, receipt=receipt,
             )
             if hook == "receipt":
+                _hold_crash_if_asked("receipt")
                 raise OSError("crash after receipt write")
             if command_id and digest and result is not None:
                 self.remember_seated_command(campaign_id, command_id, kind, digest, result)
             if hook == "identity":
+                _hold_crash_if_asked("identity")
                 raise OSError("crash after identity write")
             self._remember_procedure_archive(campaign_id)
             return seq
@@ -1913,6 +1937,7 @@ class StateStore:
                 )
             except Exception as exc:
                 if "crash after" in str(exc):
+                    _hold_crash_if_asked(hook or "waiting")
                     raise OSError(str(exc)) from exc
                 raise
             return
