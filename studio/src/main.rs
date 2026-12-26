@@ -3360,6 +3360,8 @@ mod tests {
 
         let live = play_pile_game(&authored);
         assert_eq!(live["played"], true, "{live}");
+        assert_eq!(live["margin"], 1, "{live}");
+        assert_eq!(live["reuse_margin"], live["margin"], "{live}");
         assert_eq!(live["reloaded"], serde_json::json!(["card-1"]), "{live}");
         assert_ne!(live["high"], live["low"], "{live}");
     }
