@@ -4996,6 +4996,214 @@ def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "s
     return app
 
 
+def _catalog_bind(seat: str, gm: bool) -> None:
+    """The native host already authenticated this seat. Bind it for the builtin."""
+    _request_ctx.connection_id = TABLE_CONNECTION
+    _request_ctx.seat = seat or None
+    _request_ctx.gm = bool(gm)
+    _request_ctx.command = None
+
+
+def _catalog_state(app: App, seat: str, gm: bool) -> dict:
+    _catalog_bind(seat, gm)
+    if not seat and not gm:
+        party = app._party_pcs()
+        return {
+            "ok": True,
+            "campaign_id": app.engine.campaign.id,
+            "scenario": app.scenario.title,
+            "scenario_id": app.scenario.id,
+            "seated": False,
+            "seat": None,
+            "party": app._public_party(),
+            "seats": [
+                {"id": row["id"], "name": row["name"], "open": row["open"],
+                 "filled": row["filled"], "label": row["name"]}
+                for row in app._public_party()
+            ],
+            "status": app.engine.campaign.status,
+        }
+    if not seat and gm and app._party_pcs():
+        _request_ctx.seat = app._party_pcs()[0].id
+    payload = app.state_payload()
+    if gm:
+        payload["party_sheets"] = [app._pc_sheet_public(e) for e in app._party_pcs()]
+    return payload
+
+
+def catalog_dispatch(app: App, request: dict) -> tuple[int, dict]:
+    """One catalogue desk request. Python builtins decide the outcome."""
+    method = str(request.get("method") or "GET").upper()
+    path = str(request.get("path") or "")
+    seat = str(request.get("seat") or "")
+    gm = bool(request.get("gm"))
+    body = request.get("body") if isinstance(request.get("body"), dict) else {}
+    _catalog_bind(seat, gm)
+    if method == "GET" and path == "/api/state":
+        return 200, _catalog_state(app, seat, gm)
+    if method == "GET" and path == "/api/gm/world":
+        if not gm:
+            return 403, {"error": "the GM screen is for the host"}
+        return 200, gm_desk.world(app)
+    if method != "POST":
+        return 400, {"error": "that catalog action is not on this host"}
+    if not seat and not gm:
+        return 400, {"error": "claim a seat at /join before playing"}
+    if not seat and gm and app._party_pcs():
+        _request_ctx.seat = app._party_pcs()[0].id
+
+    def refused(err, state=None):
+        payload = state if isinstance(state, dict) else app.state_payload()
+        return 400, {"error": err or "act failed", "state": payload}
+
+    if path == "/api/glance":
+        ok, err = app.commit_action(App.glance)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/look":
+        ok, err = app.commit_action(App.look)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/take":
+        item = str(body.get("item") or "").strip()
+        if not item:
+            return 400, {"error": "an item is required"}
+        ok, err = app.commit_action(App.take, item)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/strike":
+        target = str(body.get("target") or "").strip()
+        if not target:
+            return 400, {"error": "a target is required"}
+        attribute = str(body.get("attribute") or "").strip() or None
+        ok, err = app.commit_action(App.strike, target, attribute)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/character":
+        hp = body.get("hp")
+        sanity = body.get("sanity")
+        if body.get("skip"):
+            ok, err = app.commit_action(App.keep_dice, hp, sanity)
+        else:
+            dice = body.get("dice")
+            if not isinstance(dice, list):
+                return 400, {"error": "dice are required"}
+            ok, err = app.commit_action(App.forge_dice, dice, hp, sanity)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/round":
+        return 200, app.commit_action(App.roll_round)
+    if path == "/api/equip":
+        item = str(body.get("item") or "").strip()
+        if not item:
+            return 400, {"error": "an item is required"}
+        ok, err = app.commit_action(App.equip, item)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/unequip":
+        item = str(body.get("item") or "").strip()
+        if not item:
+            return 400, {"error": "an item is required"}
+        ok, err = app.commit_action(App.unequip, item)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/examine":
+        feature = str(body.get("feature") or "").strip()
+        if not feature:
+            return 400, {"error": "a place is required"}
+        ok, err = app.commit_action(App.examine, feature)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/study":
+        feature = str(body.get("feature") or "barrel").strip() or "barrel"
+        ok, err = app.commit_action(App.study, feature)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/recall":
+        feature = str(body.get("feature") or "barrel").strip() or "barrel"
+        ok, err = app.commit_action(App.recall, feature)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/talk":
+        topic = str(body.get("topic") or "").strip()
+        if not topic:
+            return 400, {"error": "a topic is required"}
+        ability = str(body.get("ability") or "").strip() or None
+        ok, err = app.commit_action(App.talk, topic, ability)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/move":
+        location = str(body.get("location") or "").strip()
+        if not location:
+            return 400, {"error": "a location is required"}
+        ok, err = app.commit_action(App.move, location)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/react":
+        reaction = str(body.get("reaction") or "").strip()
+        if not reaction:
+            return 400, {"error": "a reaction is required"}
+        ok, err = app.commit_action(App.react, reaction)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/resolve":
+        ok, err = app.commit_action(App.resolve_attack)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/journal/review":
+        entry_id = str(body.get("id") or "").strip()
+        if not entry_id:
+            return 400, {"error": "an entry is required"}
+        ok, err = app.commit_action(App.review_journal, entry_id)
+        return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/upgrade":
+        die = body.get("die")
+        face = body.get("face")
+        attribute = str(body.get("attribute") or "").strip()
+        if die is None or face is None or not attribute:
+            return 400, {"error": "die, face, and attribute are required"}
+        try:
+            state = app.commit_action(
+                App._logged_engine_result, Engine.spend_face_point, die, int(face), attribute)
+        except EngineError as err:
+            return refused(str(err))
+        return 200, state
+    if path in ("/api/act", "/api/gm/act"):
+        ok, err, payload = app.commit_action(
+            App.run_act, body, player_only=not gm)
+        return (200, payload) if ok else refused(err, payload)
+    if path == "/api/turn":
+        text = str(body.get("text") or "").strip()
+        if not text:
+            return 400, {"error": "say what you do"}
+        action = App.player_message if app.session.manual else App.turn
+        return 200, app.commit_action(action, text)
+    return 400, {
+        "error": "This table is on the native host. That catalog action is not on this host yet.",
+        "state": app.state_payload() if seat or gm else {},
+    }
+
+
+def catalog_worker_main(args) -> int:
+    """JSON lines on stdin. Python builtins apply catalogue play. No HTTP."""
+    if args.db != ":memory:":
+        os.makedirs(os.path.dirname(os.path.abspath(args.db)) or ".", exist_ok=True)
+    try:
+        app = build_app(
+            args.scenario, db=args.db, campaign_id=args.campaign,
+            provider=build_provider("scripted"), seed=args.seed, reset=args.reset,
+            token="catalog-worker", manual=True, validate=True, force=args.force,
+        )
+    except (OSError, ValueError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print("enedi-catalog-worker ready", flush=True)
+    try:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                request = json.loads(line)
+            except json.JSONDecodeError:
+                print(json.dumps({"status": 400, "body": {"error": "bad worker request"}}), flush=True)
+                continue
+            if request.get("op") == "shutdown":
+                break
+            with app.lock:
+                status, body = catalog_dispatch(app, request)
+            print(json.dumps({"status": status, "body": body}, ensure_ascii=False, default=str), flush=True)
+    finally:
+        app.store.close()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="dmcore.serve",
@@ -5027,7 +5235,14 @@ def main(argv: list[str] | None = None) -> int:
                    help="public base URL for WWW join/QR links "
                         "(e.g. https://table.example.com)")
     p.add_argument("--force", action="store_true", help="run despite scenario warnings")
+    p.add_argument(
+        "--catalog-worker",
+        action="store_true",
+        help="apply catalogue builtins for the native host; do not serve HTTP",
+    )
     args = p.parse_args(argv)
+    if args.catalog_worker:
+        return catalog_worker_main(args)
     if args.public_url and args.host == "127.0.0.1":
         p.error("--public-url needs a reachable bind address (try --host 0.0.0.0).")
     if args.host not in ("127.0.0.1", "0.0.0.0", "::", "::1"):

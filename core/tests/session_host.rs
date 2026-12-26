@@ -771,6 +771,10 @@ fn the_native_host_serves_the_desk_contract_without_secrets() {
     assert!(claimed.contains("\"seated\":true"), "{claimed}");
     assert!(claimed.contains("the lantern is lit"), "{claimed}");
     assert!(!claimed.contains("the bell is under the dock"), "{claimed}");
+    assert!(
+        !claimed.contains("Actor unavailable"),
+        "a seated player can use the authored Mark action: {claimed}"
+    );
     cookies = cookie_jar(&claimed);
     let play = r#"{"type":"kernel_action","action":"mark","command_id":"cmd-mark"}"#;
     let played = exchange(

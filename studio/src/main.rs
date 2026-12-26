@@ -372,13 +372,15 @@ fn start_state() -> Studio {
 }
 
 /// In the browser, Studio opens at the desk of the table that served the page
-/// (`/gm` opens the GM face), behind the same sign-in as the desktop app. The
-/// first-run sheet is skipped: it picks the GM for tables this computer starts,
-/// and the page's table already has the GM its host chose.
+/// (`/gm` opens the GM face). A join link is enough to play: the table token
+/// already authenticated this page, so the Studio account gate stays off.
+/// The first-run sheet is skipped: it picks the GM for tables this computer
+/// starts, and the page's table already has the GM its host chose.
 #[cfg(target_arch = "wasm32")]
 fn start_state() -> Studio {
     let mut s = Studio::sample();
     s.welcome = None;
+    s.platform.gate = false;
     let mut desk = crate::table::page();
     let gm = desk.is_gm_page();
     let running = crate::table::running_file().and_then(|file| {

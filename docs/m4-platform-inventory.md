@@ -51,10 +51,10 @@ Studio default path: `studio/src/native_platform.rs` runs the same sync op. Set 
 | `core/src/table_host.rs` | Join URL, LAN addresses, bind address, `/api/state` revision headers, `/api/stream` event. |
 | `core/src/host_http.rs` | Native HTTP host for `/join`, `/api/state`, `/api/stream`, shop routes, signed objects and social sync. |
 | `core/src/bin/enedi_platform_host.rs` | Prints join links and serves that host. |
-| `core/src/bin/enedi_host.rs` | Native procedure-table host. `--db`, `--campaign` and `--bind` stay the session-host CLI. The host serves the wasm desk, join cookies, `/api/state`, seats, and procedure `/api/act`. |
+| `core/src/bin/enedi_host.rs` | Native table host. `--db`, `--campaign` and `--bind` stay the session-host CLI. `--scenario` starts the catalogue worker. The host serves the wasm desk, join cookies, `/api/state`, seats, and procedure `/api/act`. |
 | `engine/dmcore/table_host.py` | Python adapter. The live table asks Rust for join, LAN and stream contracts. |
 | `engine/dmcore/serve.py` | Still applies gameplay. Join URLs, LAN bind advertisement, revision headers and `/api/stream` come from the Rust host. The table fails closed if that export is missing. |
 
 ## Remaining callers
 
-The Python table still owns catalog gameplay pages. Studio starts `enedi_host` for a procedure table and `dmcore.serve` for a catalog table. The native host serves the procedure desk, lobby, reconnect and shutdown. Two browser pages reconnect across a native-host restart. The macOS pack copies `enedi_host` beside Studio. A catalog command stays on the Python host. A live Neon deploy of `enedi_platform_host` with `DATABASE_URL`, object-storage keys and the production JWKS is still an operator step. M4 is not signed off.
+Studio starts `enedi_host` for a procedure table and for a catalogue table. The native host serves the desk, lobby, reconnect and shutdown. A catalogue command still asks a Python worker to apply the builtins. Two browser pages claim seats, play, and reconnect across a native-host restart. The macOS pack copies `enedi_host` beside Studio. A live Neon deploy of `enedi_platform_host` with `DATABASE_URL`, object-storage keys and the production JWKS is still an operator step. M4 is not signed off. Requirements 26 and 53 stay partial and open.

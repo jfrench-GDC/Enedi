@@ -1,7 +1,9 @@
-//! Browser desk contract for the native procedure-table host.
+//! Browser desk contract for the native table host.
 //!
 //! Join cookies, `/api/state`, seats, and procedure `/api/act` stay the
-//! shapes the wasm desk already uses. Secrets stay out of player payloads.
+//! shapes the wasm desk already uses. A catalogue table asks the Python
+//! worker for glance, take, strike, and the other builtins. Secrets stay
+//! out of player payloads.
 
 use std::fs;
 use std::io::Read;
@@ -112,9 +114,13 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
         ("GET", "/api/library") => {
             with_session(host, http, |session| library_payload(host, session))
         }
-        ("GET", "/api/gm/world") => {
-            with_session(host, http, |session| gm_world(host, session, http))
-        }
+        ("GET", "/api/gm/world") => with_session(host, http, |session| {
+            if host.has_catalog() {
+                catalog_reply(host, session, http)
+            } else {
+                gm_world(host, session, http)
+            }
+        }),
         ("GET", path) if path.starts_with("/api/studio/") => {
             with_session(host, http, |session| studio_read(session, path))
         }
@@ -137,13 +143,26 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
         ("POST", "/api/seats/release") => {
             with_session(host, http, |session| release_seat(host, session, http))
         }
-        ("POST", "/api/act") | ("POST", "/api/gm/act") => {
-            with_session(host, http, |session| run_act(host, session, http))
-        }
-        ("POST", "/api/turn") => with_session(host, http, |session| run_turn(host, session, http)),
+        ("POST", "/api/act") | ("POST", "/api/gm/act") => with_session(host, http, |session| {
+            if host.has_catalog() {
+                catalog_reply(host, session, http)
+            } else {
+                run_act(host, session, http)
+            }
+        }),
+        ("POST", "/api/turn") => with_session(host, http, |session| {
+            if host.has_catalog() {
+                catalog_reply(host, session, http)
+            } else {
+                run_turn(host, session, http)
+            }
+        }),
         ("GET", "/api/stream") => with_session(host, http, |session| stream_payload(host, session)),
         ("GET", "/api/turn-status") => json_reply(200, json!({"pending": false}), Vec::new()),
         _ => with_session(host, http, |session| {
+            if host.has_catalog() && http.path.starts_with("/api/") {
+                return catalog_reply(host, session, http);
+            }
             let state = desk_state(host, session, http).unwrap_or(json!({}));
             json_reply(
                 400,
@@ -347,10 +366,70 @@ fn session_from_reply(
 }
 
 fn state_payload(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    if host.has_catalog() {
+        return catalog_state(host, session, http);
+    }
     match desk_state(host, session, http) {
         Ok(state) => json_reply(200, state, session.cookies.clone()),
         Err(message) => json_reply(403, json!({"error": message}), session.cookies.clone()),
     }
+}
+
+fn catalog_reply(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    match catalog_call(host, session, http) {
+        Ok((status, mut body)) => {
+            overlay_catalog_session(host, session, http, &mut body);
+            json_reply(status, body, session.cookies.clone())
+        }
+        Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
+    }
+}
+
+fn catalog_state(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    catalog_reply(host, session, http)
+}
+
+fn catalog_call(
+    host: &NativeHost,
+    session: &DeskSession,
+    http: &HttpMessage,
+) -> Result<(u16, Value), String> {
+    let body = if http.body.trim().is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(&http.body).unwrap_or(json!({}))
+    };
+    host.catalog_request(json!({
+        "method": http.method,
+        "path": http.path,
+        "seat": session.seat,
+        "gm": session.role == "gm",
+        "body": body,
+    }))
+}
+
+fn overlay_catalog_session(
+    host: &NativeHost,
+    session: &DeskSession,
+    http: &HttpMessage,
+    body: &mut Value,
+) {
+    let snapshot = host.snapshot();
+    let campaign = campaign_of(&snapshot, &host.campaign_id);
+    let party = roster(&snapshot, campaign);
+    if body.get("seats").is_none() && session.seat.is_empty() && session.role != "gm" {
+        body["seats"] = json!(party);
+    }
+    if session.role == "gm" {
+        body["join_url"] = json!(join_url(host, http));
+        body["access"] = json!("gm");
+    } else {
+        body["access"] = json!("guest");
+    }
+    if session.seat.is_empty() {
+        body["seated"] = json!(false);
+    }
+    strip_secrets(body, session.role == "gm");
 }
 
 fn seats_payload(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
@@ -442,6 +521,11 @@ fn run_act(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Desk
             session.cookies.clone(),
         );
     };
+    let command_id = command
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let submitted = host.client_request(json!({
         "op": "submit",
         "connection_id": session.connection_id,
@@ -451,7 +535,12 @@ fn run_act(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Desk
     match submitted {
         Ok(reply) if reply.get("ok") == Some(&json!(true)) => {
             match desk_state(host, session, http) {
-                Ok(state) => json_reply(200, state, session.cookies.clone()),
+                Ok(mut state) => {
+                    if !command_id.is_empty() {
+                        state["command_id"] = json!(command_id);
+                    }
+                    json_reply(200, state, session.cookies.clone())
+                }
                 Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
             }
         }
@@ -547,12 +636,13 @@ fn desk_state(
         .get("current_location")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let facts = visible_facts(&view);
-    let authored = authored_panel(campaign, &session.seat, &session.role);
-    let transcript = snapshot
-        .get("transcript")
-        .cloned()
-        .unwrap_or_else(|| json!([]));
+    let facts = if session.role == "gm" {
+        view.get("facts").cloned().unwrap_or_else(|| json!([]))
+    } else {
+        json!(visible_facts(&view))
+    };
+    let authored = authored_panel(campaign, &view, &session.seat, &session.role);
+    let transcript = desk_transcript(&snapshot);
     let mut state = json!({
         "ok": true,
         "campaign_id": host.campaign_id,
@@ -600,6 +690,19 @@ fn desk_state(
         if let Some(pending) = campaign.get("pending").cloned() {
             state["pending"] = pending;
         }
+        let prompted = host.client_request(json!({
+            "op": "prompt",
+            "connection_id": session.connection_id,
+            "connection_token": session.connection_token,
+        }))?;
+        if let Some(prompt) = prompted
+            .get("prompt")
+            .cloned()
+            .filter(|value| !value.is_null())
+        {
+            state["prompt"] = prompt.clone();
+            state["procedure_prompt"] = prompt;
+        }
     }
     if !seated && session.role != "gm" {
         state["seats"] = json!(party);
@@ -608,7 +711,7 @@ fn desk_state(
     Ok(state)
 }
 
-fn authored_panel(campaign: &Value, seat: &str, role: &str) -> Value {
+fn authored_panel(campaign: &Value, projected: &Value, seat: &str, role: &str) -> Value {
     let document = campaign
         .get("document")
         .cloned()
@@ -629,17 +732,26 @@ fn authored_panel(campaign: &Value, seat: &str, role: &str) -> Value {
             }
         }
     }
+    let seats: Vec<Value> = party_ids(campaign)
+        .into_iter()
+        .map(|id| json!({"id": id, "name": id, "kind": "pc", "alive": true, "present": true}))
+        .collect();
+    let pending = projected
+        .get("pending")
+        .cloned()
+        .or_else(|| campaign.get("pending").cloned())
+        .unwrap_or(Value::Null);
     let view = json!({
         "actor": seat,
-        "kind": if role == "gm" { "gm" } else { "player" },
-        "present": true,
+        "kind": if role == "gm" { "gm" } else { "pc" },
+        "present": !seat.is_empty(),
         "alive": true,
         "ended": false,
-        "pending": campaign.get("pending").cloned().unwrap_or(Value::Null),
+        "pending": pending,
         "procedures": procedures,
         "resources": document.get("resources").cloned().unwrap_or(json!({})),
         "tracks": document.get("tracks").cloned().unwrap_or(json!({})),
-        "seats": campaign.get("seats").cloned().unwrap_or(json!([])),
+        "seats": seats,
     });
     offers(&view.to_string())
         .ok()
@@ -755,6 +867,28 @@ fn party_ids(campaign: &Value) -> Vec<String> {
         }
     }
     Vec::new()
+}
+
+fn desk_transcript(snapshot: &Value) -> Value {
+    let rows = snapshot
+        .get("transcript")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    json!(rows
+        .into_iter()
+        .map(|mut line| {
+            if line
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
+            {
+                line["role"] = json!("player");
+            }
+            line
+        })
+        .collect::<Vec<_>>())
 }
 
 fn visible_facts(view: &Value) -> Vec<Value> {

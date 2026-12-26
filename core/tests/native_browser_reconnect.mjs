@@ -49,6 +49,12 @@ writeFileSync(
               type: "number",
               participant: "gm",
               prompt: "Approve this action before it runs.",
+              external: {
+                domain: { type: "integer", min: 1, max: 100 },
+                audience: "gm",
+                timeout: "hold",
+                continuation: "resume",
+              },
             },
           ],
         },
@@ -84,36 +90,26 @@ function startHost(reset) {
   });
 }
 
-async function json(page, path, body) {
-  return page.evaluate(
-    async ({ path, body }) => {
-      const response = await fetch(path, {
-        method: body ? "POST" : "GET",
-        headers: body ? { "Content-Type": "application/json" } : undefined,
-        body: body ? JSON.stringify(body) : undefined,
-        credentials: "same-origin",
-      });
-      const text = await response.text();
-      let parsed = null;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        parsed = { text };
-      }
-      return { status: response.status, body: parsed };
-    },
-    { path, body },
-  );
+async function pageState(page) {
+  return page.evaluate(async () => {
+    const response = await fetch("/api/state", { credentials: "same-origin" });
+    return { status: response.status, body: await response.json() };
+  });
 }
 
-async function openDesk(page) {
+async function waitDesk(page) {
+  await page.waitForFunction(() => !document.querySelector("#status"), null, { timeout: 30000 });
+  await page.waitForTimeout(400);
+}
+
+async function openDesk(page, path) {
   const wasm = page.waitForResponse(
     (response) => response.url().includes("app_bg.wasm") && response.ok(),
     { timeout: 30000 },
   );
-  await page.goto(`http://127.0.0.1:${port}/join?k=guest-token`, { waitUntil: "domcontentloaded" });
+  await page.goto(`http://127.0.0.1:${port}${path}`, { waitUntil: "domcontentloaded" });
   await wasm;
-  await page.waitForFunction(() => !document.querySelector("#status"), null, { timeout: 30000 });
+  await waitDesk(page);
   const html = await page.content();
   if (html.includes("Join the table") && html.includes("Pick an open seat")) {
     throw new Error("the player page is still the thin join page");
@@ -121,14 +117,45 @@ async function openDesk(page) {
   if (!html.includes("app.js")) {
     throw new Error("the player page did not load the wasm desk");
   }
+  const text = await page.locator("body").innerText();
+  if (text.includes("Sign in to play")) {
+    throw new Error("the Studio sign-in overlay still covers the desk");
+  }
+}
+
+async function clickNamed(page, name) {
+  const button = page.getByRole("button", { name, exact: true });
+  await button.first().waitFor({ timeout: 15000 });
+  await button.first().click({ force: true });
 }
 
 async function claim(page, seat) {
-  await openDesk(page);
-  const claimed = await json(page, "/api/seats/claim", { seat });
-  if (claimed.status !== 200 || claimed.body.seat !== seat) {
-    throw new Error(`claim ${seat} failed ${JSON.stringify(claimed)}`);
+  await openDesk(page, "/join?k=guest-token");
+  await clickNamed(page, `Play as ${seat}`);
+  await page.getByRole("button", { name: "Mark", exact: true }).waitFor({ timeout: 15000 });
+  const text = await page.locator("body").innerText();
+  if (text.includes("Choose a seat.") || text.includes(`Play as ${seat}`)) {
+    throw new Error(`${seat} is still choosing a seat`);
   }
+}
+
+async function say(page, line) {
+  const box = page.getByRole("textbox", { name: "Talk, look, act…" });
+  await box.waitFor({ timeout: 10000 });
+  const rect = await box.evaluate((el) => {
+    const bounds = el.getBoundingClientRect();
+    return { x: bounds.x + Math.max(bounds.width / 2, 8), y: bounds.y + Math.max(bounds.height / 2, 8) };
+  });
+  const sent = page.waitForResponse(
+    (response) => response.url().includes("/api/turn") && response.request().method() === "POST",
+    { timeout: 15000 },
+  );
+  await page.mouse.click(rect.x, rect.y);
+  await page.waitForTimeout(200);
+  await page.keyboard.type(line, { delay: 10 });
+  await clickNamed(page, "Send");
+  const reply = await sent;
+  if (!reply.ok()) throw new Error(`transcript refused ${reply.status()}`);
 }
 
 async function stopHost(child) {
@@ -140,18 +167,39 @@ async function stopHost(child) {
 const browser = await chromium.launch();
 let host = await startHost(true);
 try {
-  const adaCtx = await browser.newContext();
-  const bramCtx = await browser.newContext();
-  const gmCtx = await browser.newContext();
+  const view = { viewport: { width: 1280, height: 1200 } };
+  const adaCtx = await browser.newContext(view);
+  const bramCtx = await browser.newContext(view);
+  const gmCtx = await browser.newContext(view);
   const ada = await adaCtx.newPage();
   const bram = await bramCtx.newPage();
   const gm = await gmCtx.newPage();
+  let markCommand = "";
+  ada.on("response", async (response) => {
+    if (response.request().method() === "POST" && response.url().includes("/api/act")) {
+      try {
+        const body = await response.json();
+        if (body.command_id) markCommand = body.command_id;
+      } catch {
+        // A refused act has no stored command id.
+      }
+    }
+  });
+
   await claim(ada, "ada");
   await claim(bram, "bram");
-  await gm.goto(`http://127.0.0.1:${port}/gm?k=host-token`, { waitUntil: "domcontentloaded" });
-  await gm.waitForFunction(() => !document.querySelector("#status"), null, { timeout: 30000 });
-  const adaState = await json(ada, "/api/state");
-  const bramState = await json(bram, "/api/state");
+  await openDesk(gm, "/gm?k=host-token");
+
+  const adaText = await ada.locator("body").innerText();
+  const bramText = await bram.locator("body").innerText();
+  if (adaText.includes("the-bell-is-under-the-dock") || adaText.includes("the bell is under the dock")) {
+    throw new Error("ada saw the secret");
+  }
+  if (bramText.includes("the lantern is lit") || bramText.includes("the-bell-is-under-the-dock")) {
+    throw new Error("bram saw a fact that is not hers");
+  }
+  const adaState = await pageState(ada);
+  const bramState = await pageState(bram);
   if (!JSON.stringify(adaState.body).includes("the lantern is lit")) {
     throw new Error(`ada missing open fact: ${JSON.stringify(adaState.body)}`);
   }
@@ -161,20 +209,15 @@ try {
   if (JSON.stringify(adaState.body).includes("the-bell-is-under-the-dock")) {
     throw new Error("ada saw the secret");
   }
-  const noted = await json(ada, "/api/turn", { text: "Ada lights the lantern." });
-  if (noted.status !== 200) throw new Error(`transcript failed ${JSON.stringify(noted)}`);
-  const played = await json(ada, "/api/act", {
-    type: "kernel_action",
-    action: "mark",
-    command_id: "cmd-mark",
-  });
-  if (played.status !== 200) throw new Error(`play failed ${JSON.stringify(played)}`);
-  const replay = await json(ada, "/api/act", {
-    type: "kernel_action",
-    action: "mark",
-    command_id: "cmd-mark",
-  });
-  if (replay.status !== 200) throw new Error(`replay failed ${JSON.stringify(replay)}`);
+
+  await say(ada, "Ada lights the lantern.");
+  const noted = await pageState(ada);
+  if (!JSON.stringify(noted.body.transcript || []).includes("Ada lights the lantern.")) {
+    throw new Error(`transcript missing before restart ${JSON.stringify(noted.body.transcript)}`);
+  }
+  await clickNamed(ada, "Mark");
+  await ada.waitForTimeout(800);
+  if (!markCommand) throw new Error("Mark did not send a command id");
 
   const failedSave = await gm.evaluate(async () => {
     const auth = await fetch("/", {
@@ -203,35 +246,52 @@ try {
     }).then((r) => r.json());
   });
   if (failedSave.ok === false) throw new Error(`fail_save refused ${JSON.stringify(failedSave)}`);
-  const failed = await json(bram, "/api/act", {
-    type: "kernel_action",
-    action: "ask",
-    command_id: "cmd-ask",
-  });
-  if (failed.status === 200) throw new Error("failed save applied");
-  const asked = await json(bram, "/api/act", {
-    type: "kernel_action",
-    action: "ask",
-    command_id: "cmd-ask",
-  });
-  if (asked.status !== 200) throw new Error(`ask failed ${JSON.stringify(asked)}`);
-  const waiting = await json(gm, "/api/state");
-  if (!JSON.stringify(waiting.body).includes("Approve this action before it runs.")) {
-    throw new Error(`pending decision missing before restart ${JSON.stringify(waiting.body)}`);
+
+  await clickNamed(bram, "Ask");
+  await bram.waitForTimeout(800);
+  const afterFail = await gm.locator("body").innerText();
+  if (afterFail.includes("Approve this action before it runs.")) {
+    throw new Error("failed save left a pending decision");
   }
+
+  await clickNamed(bram, "Ask");
+  await gm.getByText("Approve this action before it runs.").waitFor({ timeout: 15000 });
 
   await stopHost(host);
   host = await startHost(false);
 
-  await ada.reload();
-  await bram.reload();
-  await gm.reload();
-  await ada.waitForFunction(() => !document.querySelector("#status"), null, { timeout: 30000 });
-  await bram.waitForFunction(() => !document.querySelector("#status"), null, { timeout: 30000 });
-  await gm.waitForFunction(() => !document.querySelector("#status"), null, { timeout: 30000 });
-  const adaAfter = await json(ada, "/api/state");
-  const bramAfter = await json(bram, "/api/state");
-  const gmAfter = await json(gm, "/api/state");
+  async function reloadDesk(page) {
+    const wasm = page.waitForResponse(
+      (response) => response.url().includes("app_bg.wasm") && response.ok(),
+      { timeout: 30000 },
+    );
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await wasm.catch(() => {});
+    await waitDesk(page);
+  }
+  await reloadDesk(ada);
+  await reloadDesk(bram);
+  await reloadDesk(gm);
+
+  const adaAfterText = await ada.locator("body").innerText();
+  const bramAfterText = await bram.locator("body").innerText();
+  if (!adaAfterText.includes("Release my seat") || adaAfterText.includes("Choose a seat.")) {
+    throw new Error(`ada lost her seat after restart: ${adaAfterText.slice(0, 400)}`);
+  }
+  if (!bramAfterText.includes("Release my seat") || bramAfterText.includes("Choose a seat.")) {
+    throw new Error(`bram lost his seat after restart: ${bramAfterText.slice(0, 400)}`);
+  }
+  await ada.getByRole("button", { name: "Mark", exact: true }).waitFor({ timeout: 15000 });
+  await ada.getByRole("button", { name: "LOG" }).click({ force: true });
+  await ada.waitForFunction(
+    () => document.body.innerText.includes("Ada lights the lantern."),
+    null,
+    { timeout: 15000 },
+  );
+  await gm.getByText("Approve this action before it runs.").waitFor({ timeout: 15000 });
+
+  const adaAfter = await pageState(ada);
+  const bramAfter = await pageState(bram);
   if (adaAfter.body.seat !== "ada" || bramAfter.body.seat !== "bram") {
     throw new Error(`seats after restart ${adaAfter.body.seat} ${bramAfter.body.seat}`);
   }
@@ -244,22 +304,24 @@ try {
   if (JSON.stringify(adaAfter.body).includes("the-bell-is-under-the-dock")) {
     throw new Error("ada saw the secret after restart");
   }
-  if (!JSON.stringify(adaAfter.body.transcript || []).includes("Ada lights the lantern.")) {
-    throw new Error(`transcript missing after restart ${JSON.stringify(adaAfter.body.transcript)}`);
-  }
   const order = adaAfter.body.turn_order || [];
   if (JSON.stringify(order) !== JSON.stringify(["ada", "bram"])) {
     throw new Error(`turn order ${JSON.stringify(order)}`);
   }
-  if (!JSON.stringify(gmAfter.body).includes("Approve this action before it runs.")) {
-    throw new Error(`pending decision missing after restart ${JSON.stringify(gmAfter.body)}`);
-  }
-  const again = await json(ada, "/api/act", {
-    type: "kernel_action",
-    action: "mark",
-    command_id: "cmd-mark",
-  });
-  if (again.status !== 200) throw new Error(`idempotent replay failed ${JSON.stringify(again)}`);
+  const replay = await ada.evaluate(async (commandId) => {
+    const response = await fetch("/api/act", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({
+        type: "kernel_action",
+        action: "mark",
+        command_id: commandId,
+      }),
+    });
+    return { status: response.status, body: await response.json() };
+  }, markCommand);
+  if (replay.status !== 200) throw new Error(`idempotent replay failed ${JSON.stringify(replay)}`);
   console.log("browser reconnect proof passed");
 } finally {
   await stopHost(host);

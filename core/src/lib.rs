@@ -3,6 +3,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod archive;
 pub mod assist;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod catalog_worker;
 mod catalogues;
 pub mod checks;
 mod compiler;

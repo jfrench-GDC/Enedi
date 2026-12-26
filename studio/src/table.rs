@@ -342,19 +342,7 @@ pub fn start(file: &str, scenario_id: &str, launch: &Launch, fresh: bool) -> Res
     CANCEL_START.store(false, Ordering::SeqCst);
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if crate::native_table::hosts_scenario(file) {
-            return crate::native_table::start(
-                file,
-                scenario_id,
-                launch,
-                fresh,
-                crate::hold::data_root()
-                    .join("studio.sqlite")
-                    .to_string_lossy()
-                    .as_ref(),
-            );
-        }
-        return start_in(
+        return crate::native_table::start(
             file,
             scenario_id,
             launch,
@@ -363,7 +351,6 @@ pub fn start(file: &str, scenario_id: &str, launch: &Launch, fresh: bool) -> Res
                 .join("studio.sqlite")
                 .to_string_lossy()
                 .as_ref(),
-            None,
         );
     }
     #[cfg(target_arch = "wasm32")]
@@ -884,6 +871,63 @@ fn native_job(job: &Job) -> DeskNote {
             ..DeskNote::default()
         };
     }
+    let http_state =
+        crate::native_table::desk_http(job.port, &job.token, job.gm, "GET", "/api/state", None);
+    if http_state.is_ok() {
+        if let Some((path, body)) = &job.action {
+            let parsed = serde_json::from_str(body).unwrap_or(Value::Null);
+            match crate::native_table::desk_http(
+                job.port,
+                &job.token,
+                job.gm,
+                "POST",
+                path,
+                Some(&parsed),
+            ) {
+                Ok(state) if state.get("system").is_some() || state.get("pc").is_some() => {
+                    return DeskNote {
+                        state: Some(state.clone()),
+                        gm: job.gm.then_some(state),
+                        ..DeskNote::default()
+                    };
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    return DeskNote {
+                        error: Some(error),
+                        state: crate::native_table::desk_http(
+                            job.port,
+                            &job.token,
+                            job.gm,
+                            "GET",
+                            "/api/state",
+                            None,
+                        )
+                        .ok(),
+                        ..DeskNote::default()
+                    };
+                }
+            }
+        }
+        return match crate::native_table::desk_http(
+            job.port,
+            &job.token,
+            job.gm,
+            "GET",
+            "/api/state",
+            None,
+        ) {
+            Ok(state) => DeskNote {
+                state: Some(state.clone()),
+                gm: job.gm.then_some(state),
+                ..DeskNote::default()
+            },
+            Err(error) => DeskNote {
+                error: Some(error),
+                ..DeskNote::default()
+            },
+        };
+    }
     if let Some((path, body)) = &job.action {
         let parsed = serde_json::from_str(body).unwrap_or(Value::Null);
         if let Err(error) =
@@ -1350,6 +1394,12 @@ mod live_tests {
     #[test]
     fn a_procedure_scenario_uses_the_native_host_and_a_catalog_scenario_does_not() {
         crate::native_table::tests::a_procedure_scenario_uses_the_native_host_and_a_catalog_scenario_does_not();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn studio_starts_the_native_host_for_a_catalog_table() {
+        crate::native_table::tests::studio_starts_the_native_host_for_a_catalog_table();
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -1,4 +1,4 @@
-//! Studio launch and management of the native procedure-table host.
+//! Studio launch and management of the native table host.
 //!
 //! Play starts `enedi_host`. Tokens travel in the environment, never on the
 //! command line. Join, authentication, lobby, saved sessions, cancellation,
@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::table::{Desk, Launch};
 
@@ -27,6 +27,7 @@ pub struct NativeSeat {
     pub role: String,
     pub campaign_id: String,
     pub join_url: String,
+    pub table_token: String,
 }
 
 fn seats() -> &'static Mutex<BTreeMap<(u16, String), NativeSeat>> {
@@ -154,6 +155,22 @@ pub fn native_host_args(
     args
 }
 
+pub fn native_host_args_for(
+    database: &str,
+    campaign_id: &str,
+    bind: &str,
+    seed: Option<&str>,
+    scenario: Option<&str>,
+    reset: bool,
+) -> Vec<String> {
+    let mut args = native_host_args(database, campaign_id, bind, seed, reset);
+    if let Some(scenario) = scenario {
+        args.push("--scenario".into());
+        args.push(scenario.to_string());
+    }
+    args
+}
+
 pub fn start(
     file: &str,
     scenario_id: &str,
@@ -193,19 +210,28 @@ pub fn start(
     let bind = format!("{}:0", enedi_core::table_host::bind_host(launch.lan));
     let binary = host_binary()?;
     let seed = seed_path(database, &campaign_id);
+    let catalog = !hosts_scenario(scenario_path.to_str().unwrap_or(file));
+    let scenario_arg = catalog.then(|| scenario_path.to_string_lossy().into_owned());
     let mut command = Command::new(&binary);
     command
-        .args(native_host_args(
+        .args(native_host_args_for(
             database,
             &campaign_id,
             &bind,
             seed.to_str(),
+            scenario_arg.as_deref(),
             fresh,
         ))
         .env("ENEDI_HOST_TOKEN", &host_token)
         .env("ENEDI_GUEST_TOKEN", &guest_token)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if catalog {
+        let python = crate::hold::python_command();
+        command.env("DM_PYTHON", python.get_program());
+        command.env("DM_ENGINE_DIR", crate::hold::engine_root());
+        command.env("DM_CONTENT", crate::hold::content_root());
+    }
     if let Some(web) = studio_web_dir() {
         command.env("DM_STUDIO_WEB", web);
     }
@@ -275,6 +301,7 @@ pub fn start(
             role: "gm".into(),
             campaign_id: campaign_id.clone(),
             join_url,
+            table_token: host_token.clone(),
         },
     );
     Ok(Desk::native(
@@ -332,6 +359,7 @@ pub fn join(invite: &str) -> Result<Desk, String> {
             role: "player".into(),
             campaign_id: campaign_id.clone(),
             join_url: invite.to_string(),
+            table_token: token.to_string(),
         },
     );
     Ok(Desk::guest_native(campaign_id, port, connection_token))
@@ -406,7 +434,7 @@ pub fn reconnect_guest(
         }),
     )?;
     if joined.get("ok") == Some(&json!(true)) {
-        return remember_guest(port, connection_id, &joined, seat);
+        return remember_guest(port, connection_id, &joined, seat, guest_token);
     }
     let recovered = post(
         port,
@@ -426,7 +454,7 @@ pub fn reconnect_guest(
             .unwrap_or("That seat could not reconnect.")
             .to_string());
     }
-    remember_guest(port, connection_id, &recovered, seat)
+    remember_guest(port, connection_id, &recovered, seat, guest_token)
 }
 
 fn remember_guest(
@@ -434,6 +462,7 @@ fn remember_guest(
     connection_id: &str,
     reply: &Value,
     _seat: &str,
+    table_token: &str,
 ) -> Result<Desk, String> {
     let connection_token = reply
         .get("connection_token")
@@ -458,6 +487,7 @@ fn remember_guest(
             role: "player".into(),
             campaign_id: campaign_id.clone(),
             join_url: String::new(),
+            table_token: table_token.to_string(),
         },
     );
     Ok(Desk::guest_native(campaign_id, port, connection_token))
@@ -528,9 +558,13 @@ fn act_seat(seat: NativeSeat, port: u16, path: &str, body: &Value) -> Result<Val
             "command": body,
         }),
         _ => {
-            return Err(
-                "This table is on the native host. That catalog action is not on this host yet."
-                    .into(),
+            return desk_http(
+                port,
+                &seat.connection_token,
+                seat.role == "gm",
+                "POST",
+                path,
+                Some(body),
             );
         }
     };
@@ -543,6 +577,125 @@ fn act_seat(seat: NativeSeat, port: u16, path: &str, body: &Value) -> Result<Val
             .to_string());
     }
     project_seat(seat, port)
+}
+
+fn cookie_jars() -> &'static Mutex<BTreeMap<(u16, String), String>> {
+    static JARS: OnceLock<Mutex<BTreeMap<(u16, String), String>>> = OnceLock::new();
+    JARS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+fn desk_cookie_token(port: u16, token: &str) -> String {
+    seat_for_token(port, token)
+        .map(|seat| seat.table_token)
+        .filter(|table| !table.is_empty())
+        .unwrap_or_else(|| token.to_string())
+}
+
+fn stored_cookie(port: u16, token: &str, gm: bool) -> String {
+    let table = desk_cookie_token(port, token);
+    let held = cookie_jars()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .get(&(port, token.to_string()))
+        .cloned()
+        .unwrap_or_default();
+    if held.is_empty() {
+        let mut cookie = if gm {
+            format!("dm_token={table}; dm_gm=1")
+        } else {
+            format!("dm_token={table}")
+        };
+        if let Some(seat) = seat_for_token(port, token) {
+            cookie.push_str(&format!(
+                "; enedi_conn={}; enedi_token={}",
+                seat.connection_id, seat.connection_token
+            ));
+        }
+        cookie
+    } else {
+        held
+    }
+}
+
+fn remember_cookies(port: u16, token: &str, reply: &str) {
+    let mut jar = stored_cookie(port, token, false);
+    for line in reply.lines() {
+        let Some(pair) = line
+            .strip_prefix("Set-Cookie: ")
+            .or_else(|| line.strip_prefix("set-cookie: "))
+        else {
+            continue;
+        };
+        let Some((name, rest)) = pair.split_once('=') else {
+            continue;
+        };
+        let value = rest.split(';').next().unwrap_or("");
+        let key = format!("{name}=");
+        if let Some(start) = jar.find(&key) {
+            let end = jar[start..]
+                .find(';')
+                .map(|offset| start + offset)
+                .unwrap_or(jar.len());
+            jar.replace_range(start..end, &format!("{name}={value}"));
+        } else if jar.is_empty() {
+            jar = format!("{name}={value}");
+        } else {
+            jar.push_str(&format!("; {name}={value}"));
+        }
+    }
+    cookie_jars()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .insert((port, token.to_string()), jar);
+}
+
+pub fn desk_http(
+    port: u16,
+    token: &str,
+    gm: bool,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Value, String> {
+    let payload = body.map(Value::to_string).unwrap_or_default();
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .map_err(|err| format!("The native host did not answer: {err}"))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .map_err(|err| err.to_string())?;
+    let cookie = stored_cookie(port, token, gm);
+    let request = if payload.is_empty() {
+        format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
+        )
+    } else {
+        format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        )
+    };
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|err| err.to_string())?;
+    let mut reply = String::new();
+    stream
+        .read_to_string(&mut reply)
+        .map_err(|err| err.to_string())?;
+    remember_cookies(port, token, &reply);
+    let body = reply
+        .split("\r\n\r\n")
+        .nth(1)
+        .ok_or_else(|| "The native host sent an unreadable reply.".to_string())?;
+    let value: Value = serde_json::from_str(body.trim()).unwrap_or(json!({"error": body}));
+    if reply.starts_with("HTTP/1.1 200") {
+        Ok(value)
+    } else {
+        Err(value
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("The native host refused that action.")
+            .to_string())
+    }
 }
 
 pub fn shutdown_host(port: u16, child: &mut Child) {
@@ -980,7 +1133,122 @@ pub mod tests {
         let catalog = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
         if catalog.is_file() {
             assert!(!hosts_scenario(catalog.to_str().unwrap()));
+            let args = native_host_args_for(
+                "studio.sqlite",
+                "minster-requiem",
+                "127.0.0.1:0",
+                Some("seed.json"),
+                catalog.to_str(),
+                true,
+            );
+            assert!(args.iter().any(|arg| arg == "--scenario"), "{args:?}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    pub fn studio_starts_the_native_host_for_a_catalog_table() {
+        let bin = host_bin();
+        assert!(bin.is_file(), "build enedi_host before this Studio test");
+        unsafe { std::env::set_var("ENEDI_HOST", &bin) };
+        let python = crate::hold::python_command();
+        unsafe { std::env::set_var("DM_PYTHON", python.get_program()) };
+        let root = temp_root("studio-native-catalog");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("table.sqlite");
+        let scenario = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
+        assert!(scenario.is_file(), "{}", scenario.display());
+        let desk = start(
+            scenario.to_str().unwrap(),
+            "minster-requiem",
+            &launch(),
+            true,
+            db.to_str().unwrap(),
+        )
+        .expect("catalog table starts on the native host");
+        assert!(desk.is_native());
+        let token = desk.token().to_string();
+        let port = desk.port;
+        let claimed = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/seats/claim",
+            Some(&json!({"seat": "pc"})),
+        )
+        .expect("claim pc");
+        assert_eq!(claimed["seat"], "pc", "{claimed}");
+        let kept = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/character",
+            Some(&json!({"skip": true, "hp": 15, "sanity": 10})),
+        )
+        .expect("keep dice");
+        assert_eq!(kept["pc"]["id"], "pc", "{kept}");
+        let glanced =
+            desk_http(port, &token, true, "POST", "/api/glance", Some(&json!({}))).expect("glance");
+        assert!(
+            glanced["ground"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == "lantern"),
+            "{glanced}"
+        );
+        let taken = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/take",
+            Some(&json!({"item": "lantern"})),
+        )
+        .expect("take");
+        assert!(
+            taken["pc"]["hands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == "lantern")
+                || taken["pc"]["inventory"].as_array().is_some_and(|rows| rows
+                    .iter()
+                    .any(|entry| entry["id"] == "lantern" || entry.as_str() == Some("lantern"))),
+            "{taken}"
+        );
+        let refused = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/strike",
+            Some(&json!({"target": "nobody", "attribute": "Brawn"})),
+        );
+        assert!(refused.is_err(), "{refused:?}");
+        let round =
+            desk_http(port, &token, true, "POST", "/api/round", Some(&json!({}))).expect("round");
+        if let Some(foe) = round["enemies"].as_array().and_then(|rows| {
+            rows.iter()
+                .find(|row| row["name"] == "Red Townsman")
+                .cloned()
+        }) {
+            let struck = desk_http(
+                port,
+                &token,
+                true,
+                "POST",
+                "/api/strike",
+                Some(&json!({"target": foe["id"], "attribute": "Brawn"})),
+            )
+            .expect("strike");
+            assert!(
+                struck["pc"]["pending_attack"].is_object() || struck["last_attack"].is_object(),
+                "{struck}"
+            );
+        }
+        drop(desk);
         let _ = std::fs::remove_dir_all(&root);
     }
 

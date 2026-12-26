@@ -1,7 +1,8 @@
 //! Native table host. Two clients talk to one saved campaign.
 //!
 //! The host restores session presence from the campaign file, applies attached
-//! procedure commands, and projects each seat. It does not start Python.
+//! procedure commands, and projects each seat. A catalogue table asks a Python
+//! worker to apply glance, take, strike, and the other builtins.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -10,6 +11,7 @@ use std::thread;
 
 use serde_json::{json, Value};
 
+use crate::catalog_worker::CatalogWorker;
 use crate::session_host::session_host;
 use crate::store::Store;
 
@@ -17,6 +19,7 @@ pub struct NativeHost {
     pub path: String,
     pub campaign_id: String,
     state: Mutex<Value>,
+    catalog: Mutex<Option<CatalogWorker>>,
 }
 
 impl NativeHost {
@@ -75,7 +78,37 @@ impl NativeHost {
             path: path.to_string(),
             campaign_id: campaign_id.to_string(),
             state: Mutex::new(state),
+            catalog: Mutex::new(None),
         })
+    }
+
+    pub fn start_catalog(
+        &self,
+        scenario: &str,
+        reset: bool,
+        seed: Option<&str>,
+    ) -> Result<(), String> {
+        let worker = CatalogWorker::start(
+            std::path::Path::new(scenario),
+            &self.path,
+            &self.campaign_id,
+            reset,
+            seed,
+        )?;
+        *self.catalog.lock().map_err(|err| err.to_string())? = Some(worker);
+        Ok(())
+    }
+
+    pub fn has_catalog(&self) -> bool {
+        self.catalog.lock().ok().is_some_and(|slot| slot.is_some())
+    }
+
+    pub fn catalog_request(&self, body: Value) -> Result<(u16, Value), String> {
+        let slot = self.catalog.lock().map_err(|err| err.to_string())?;
+        let Some(worker) = slot.as_ref() else {
+            return Err("this table is not a catalogue campaign".into());
+        };
+        worker.request(body)
     }
 
     pub fn has_table_tokens(&self) -> bool {
