@@ -139,6 +139,29 @@ async function claim(page, seat) {
   }
 }
 
+async function gmWorld(page) {
+  return page.evaluate(async () => {
+    const response = await fetch("/api/gm/world", { credentials: "same-origin" });
+    return { status: response.status, body: await response.json() };
+  });
+}
+
+async function ask(page) {
+  const sent = page.waitForResponse(
+    (response) => response.url().includes("/api/act") && response.request().method() === "POST",
+    { timeout: 15000 },
+  );
+  await clickNamed(page, "Ask");
+  const reply = await sent;
+  let body = null;
+  try {
+    body = await reply.json();
+  } catch {
+    body = null;
+  }
+  return { status: reply.status(), body };
+}
+
 async function say(page, line) {
   const box = page.getByRole("textbox", { name: "Talk, look, act…" });
   await box.waitFor({ timeout: 10000 });
@@ -247,14 +270,33 @@ try {
   });
   if (failedSave.ok === false) throw new Error(`fail_save refused ${JSON.stringify(failedSave)}`);
 
-  await clickNamed(bram, "Ask");
-  await bram.waitForTimeout(800);
-  const afterFail = await gm.locator("body").innerText();
-  if (afterFail.includes("Approve this action before it runs.")) {
+  const refusedAsk = await ask(bram);
+  if (refusedAsk.status === 200 && !refusedAsk.body?.error) {
+    throw new Error(`failed save still applied Ask ${JSON.stringify(refusedAsk)}`);
+  }
+  const afterFail = await gmWorld(gm);
+  if (afterFail.body?.procedure_prompt) {
+    throw new Error(`failed save left a pending decision ${JSON.stringify(afterFail.body.procedure_prompt)}`);
+  }
+  const afterFailText = await gm.locator("body").innerText();
+  if (afterFailText.includes("Approve this action before it runs.")) {
     throw new Error("failed save left a pending decision");
   }
 
-  await clickNamed(bram, "Ask");
+  const asked = await ask(bram);
+  if (asked.status !== 200) {
+    throw new Error(`Ask refused ${JSON.stringify(asked)}`);
+  }
+  await gm.waitForFunction(
+    async () => {
+      const world = await fetch("/api/gm/world", { credentials: "same-origin" }).then((response) =>
+        response.json(),
+      );
+      return Boolean(world.procedure_prompt);
+    },
+    null,
+    { timeout: 15000 },
+  );
   await gm.getByText("Approve this action before it runs.").waitFor({ timeout: 15000 });
 
   await stopHost(host);
