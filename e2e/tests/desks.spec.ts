@@ -76,6 +76,7 @@ test("the GM desk offers Advance", async ({ page }) => {
   await page.goto("/gm.html");
   await expect(page.getByRole("heading", { name: "DungeonMaster" })).toBeAttached();
   await expect(page.locator("#commit")).toHaveText("Advance");
+  await expect(page.getByRole("button", { name: "End turn" })).toBeVisible();
 });
 
 test("the GM copy join control is wired", async ({ page }) => {
@@ -149,44 +150,17 @@ test("the browser reuses a player id, a GM id, and every outstanding id", async 
 
     await page.goto(`${table.base}/gm?k=${table.token}`);
     await commandsReady(page);
+    const endTurn = page.getByRole("button", { name: "End turn" });
+    await expect(endTurn).toBeVisible();
     dropFirst.add("gm:end_turn");
-    const gmFirst = await page.evaluate(async () => {
-      const desk = window as unknown as {
-        DMCommands: {
-          stamp: (path: string, body: Record<string, unknown>) => { command_id: string };
-        };
-      };
-      const stamped = desk.DMCommands.stamp("/api/gm/act", { op: "end_turn" });
-      try {
-        await fetch("/api/gm/act", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(stamped),
-        });
-      } catch (_) {
-        /* the first GM submit is dropped so the id stays outstanding */
-      }
-      return stamped.command_id;
-    });
+    await endTurn.click();
     await expect.poll(() => seen["/api/gm/act"].length).toBe(1);
-    expect(seen["/api/gm/act"][0]).toBe(gmFirst);
+    const gmFirst = seen["/api/gm/act"][0];
+    expect(gmFirst).toBeTruthy();
+    await expect(page.locator("#error")).toContainText("Can't reach the table.");
     expect(await pendingIds(page)).toEqual(expect.arrayContaining([playerGain, gmFirst]));
-    const gmRetry = await page.evaluate(async () => {
-      const desk = window as unknown as {
-        DMCommands: {
-          stamp: (path: string, body: Record<string, unknown>) => { command_id: string };
-        };
-      };
-      const stamped = desk.DMCommands.stamp("/api/gm/act", { op: "end_turn" });
-      const response = await fetch("/api/gm/act", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(stamped),
-      });
-      if (response.ok) desk.DMCommands.settle("/api/gm/act", stamped);
-      return stamped.command_id;
-    });
-    expect(gmRetry).toBe(gmFirst);
+    await expect(endTurn).toBeEnabled();
+    await endTurn.click();
     await expect.poll(() => seen["/api/gm/act"].length).toBe(2);
     expect(seen["/api/gm/act"][1]).toBe(gmFirst);
     await expect.poll(async () => await pendingIds(page)).toEqual([playerGain]);

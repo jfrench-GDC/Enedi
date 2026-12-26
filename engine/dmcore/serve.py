@@ -4487,6 +4487,17 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             "seats": app.seats.roster(app.engine.campaign),
                         })
                         return
+                    if path == "/api/session/detach":
+                        own_seat, _ = self._seat_claim()
+                        if not own_seat:
+                            self._json(403, {
+                                "error": "claim a seat at /join before playing",
+                                "join": "/join",
+                            })
+                            return
+                        left = app.detach_connection(own_seat)
+                        self._json(200 if left.get("ok") else 400, left)
+                        return
                     _GM_MUTATIONS = (
                         "/api/scenario", "/api/scenario/assist",
                         "/api/launch", "/api/reset",
@@ -4502,6 +4513,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     elif path.startswith("/api/") and path not in (
                         *_GM_MUTATIONS,
                         "/api/seats/claim", "/api/seats/release",
+                        "/api/session/detach",
                     ):
                         if not self._player_ready():
                             self._json(403, {

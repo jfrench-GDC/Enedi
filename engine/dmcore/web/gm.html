@@ -97,7 +97,7 @@
   .gm-blocks { display: flex; flex-direction: column; gap: var(--space-04); min-height: 0; flex: 1; }
   #gm-table { overflow: auto; }
   #block-narration { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-  #block-advance { flex: 0 0 auto; }
+  #block-advance { flex: 0 0 auto; display: flex; flex-direction: column; gap: var(--space-03); align-items: flex-start; }
   #block-portrait img { display: block; width: 72px; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 6px; }
   .panel h2 {
     font: 650 .68rem var(--font-sans); letter-spacing: .12em; text-transform: uppercase;
@@ -357,9 +357,12 @@
     <div id="room"></div>
     <div class="gm-blocks" id="gm-scene">
       <div id="block-narration"><div id="narration"></div></div>
-      <div id="block-advance" class="composer">
-        <textarea id="input" rows="3" placeholder="Advance the scene, or narrate the GM's move…"></textarea>
-        <button id="commit" class="primary">Advance</button>
+      <div id="block-advance">
+        <div class="composer">
+          <textarea id="input" rows="3" placeholder="Advance the scene, or narrate the GM's move…"></textarea>
+          <button id="commit" class="primary">Advance</button>
+        </div>
+        <button type="button" id="end-turn" class="secondary">End turn</button>
       </div>
     </div>
   </section>

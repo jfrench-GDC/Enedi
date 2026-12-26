@@ -415,6 +415,14 @@ fn wire_gm() {
         let _ = copy.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
         handler.forget();
     }
+    if let Some(end_turn) = by_id("end-turn") {
+        let handler = Closure::wrap(Box::new(move |_event: Event| {
+            spawn_local(send_gm_end_turn());
+        }) as Box<dyn FnMut(Event)>);
+        let _ =
+            end_turn.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
+        handler.forget();
+    }
 }
 
 async fn copy_join_link() {
@@ -770,6 +778,31 @@ async fn send_gm_turn() {
     gm_end_mutation();
     if let Some(commit) = by_id("commit") {
         let _ = commit.remove_attribute("disabled");
+    }
+}
+
+async fn send_gm_end_turn() {
+    if GM.with(|desk| desk.borrow().busy || desk.borrow().blocked.is_some()) {
+        return;
+    }
+    gm_begin_mutation();
+    if let Some(end_turn) = by_id("end-turn").and_then(|el| el.dyn_into::<HtmlElement>().ok()) {
+        let _ = end_turn.set_attribute("disabled", "");
+    }
+    let outcome = api("/api/gm/act", Some(serde_json::json!({ "op": "end_turn" }))).await;
+    gm_end_mutation();
+    if let Some(end_turn) = by_id("end-turn") {
+        let _ = end_turn.remove_attribute("disabled");
+    }
+    match outcome {
+        Ok(_) => load_gm().await,
+        Err(err) => {
+            gm_error(if err.status == 0 {
+                "Can't reach the table."
+            } else {
+                &err.message
+            });
+        }
     }
 }
 
