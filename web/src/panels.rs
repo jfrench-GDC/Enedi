@@ -205,6 +205,87 @@ pub fn hands(state: &Value) -> Option<String> {
     }
 }
 
+pub fn place_brief(state: &Value) -> String {
+    let location = state.get("location").unwrap_or(&Value::Null);
+    let name = location
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("Here");
+    let desc = location
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let system = system_of(state);
+    let line = if resolve(&system) == Some("quorum") {
+        quorum_place_line(state, desc)
+    } else {
+        desc.to_string()
+    };
+    format!(
+        "<div class=\"room-name\">{}</div><p>{}</p>",
+        esc(name),
+        esc(&line)
+    )
+}
+
+fn quorum_place_line(state: &Value, authored: &str) -> String {
+    let frame = state
+        .pointer("/quorum/frame")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if frame.is_empty() {
+        return authored.to_string();
+    }
+    let lines: Vec<String> = frame.iter().map(quorum_warrant_line).collect();
+    let n = lines.len();
+    let summary = if n == 1 {
+        "Frame: 1 warrant".to_string()
+    } else {
+        format!("Frame: {n} warrants")
+    };
+    if lines.iter().all(|line| line.is_empty()) {
+        summary
+    } else {
+        format!("{summary}. {}", lines.join(" · "))
+    }
+}
+
+fn quorum_warrant_line(warrant: &Value) -> String {
+    let text = warrant
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let id = warrant
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let body = if !text.is_empty() { text } else { id };
+    if body.is_empty() {
+        return String::new();
+    }
+    let cites: Vec<&str> = warrant
+        .get("cites")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_str)
+                .filter(|cite| !cite.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let cite = if !cites.is_empty() {
+        cites.join(", ")
+    } else if warrant.get("gap").and_then(Value::as_bool).unwrap_or(false) {
+        "GAP".to_string()
+    } else {
+        "—".to_string()
+    };
+    format!("{body} [{cite}]")
+}
+
 pub fn play(state: &Value, actions: &str) -> String {
     let system = system_of(state);
     let Some(family) = resolve(&system) else {
@@ -1010,13 +1091,41 @@ fn quorum_play(state: &Value) -> String {
     let retrieve = quorum_move_id(state, "reveal_fact", "retrieve");
     let seal = quorum_move_id(state, "seal_frame", "seal");
     let wait = quorum_move_id(state, "wait", "pass");
-    let first_warrant = state
+    let frame = state
         .pointer("/quorum/frame")
         .and_then(Value::as_array)
-        .and_then(|rows| rows.first())
+        .cloned()
+        .unwrap_or_default();
+    let first_warrant = frame
+        .first()
         .and_then(|row| row.get("id"))
         .and_then(Value::as_str)
         .unwrap_or("");
+    let frame_label = state
+        .pointer("/quorum/desk/frame_label")
+        .and_then(Value::as_str)
+        .filter(|label| !label.is_empty())
+        .unwrap_or("Frame");
+    let frame_head = if frame.is_empty() {
+        frame_label.to_string()
+    } else if frame.len() == 1 {
+        format!("{frame_label} · 1 warrant")
+    } else {
+        format!("{frame_label} · {} warrants", frame.len())
+    };
+    let frame_body = if frame.is_empty() {
+        format!(
+            "<p class=\"empty-line\">Frame blank — {} a warrant.</p>",
+            esc(&insert)
+        )
+    } else {
+        list_block(
+            &frame
+                .iter()
+                .map(quorum_warrant_line)
+                .collect::<Vec<String>>(),
+        )
+    };
     let challenge_spec = if first_warrant.is_empty() {
         serde_json::json!({})
     } else {
@@ -1027,7 +1136,8 @@ fn quorum_play(state: &Value) -> String {
     } else {
         format!("I {revise} warrant {first_warrant}")
     };
-    section(
+    let mut html = section(&frame_head, &frame_body);
+    html.push_str(&section(
         "Protocol moves",
         &plays_block(
             &(suggest_chip(
@@ -1057,7 +1167,8 @@ fn quorum_play(state: &Value) -> String {
                     false,
                 )),
         ),
-    )
+    ));
+    html
 }
 
 fn storyteller_you(pc: &Value) -> String {
@@ -1225,10 +1336,30 @@ mod tests {
             "the Quorum pack rail must show the Ledger: {ledger}"
         );
         let shipped = play(
-            &json!({"system": {"family": "quorum"}, "quorum": {"frame": [{"id": "w1"}]}}),
+            &json!({"system": {"family": "quorum"}, "quorum": {"frame": [{"id": "w1", "text": "Carrier holds at 19.2 kHz", "cites": ["seed-carrier"]}]}}),
             "",
         );
         assert!(shipped.contains("Revise"), "{shipped}");
+        assert!(
+            shipped.contains("Carrier holds at 19.2 kHz") && shipped.contains("seed-carrier"),
+            "Play is the Frame rail and must list warrant text: {shipped}"
+        );
+        let blank = place_brief(&json!({
+            "system": {"family": "quorum"},
+            "location": {"name": "Relay Core", "description": "A glass rack and a blank Beacon Frame."},
+            "quorum": {"frame": []}
+        }));
+        assert!(blank.contains("blank Beacon Frame"), "{blank}");
+        let lodged = place_brief(&json!({
+            "system": {"family": "quorum"},
+            "location": {"name": "Relay Core", "description": "A glass rack and a blank Beacon Frame."},
+            "quorum": {"frame": [{"id": "w1", "text": "Carrier holds at 19.2 kHz", "cites": ["seed-carrier"]}]}
+        }));
+        assert!(
+            !lodged.to_lowercase().contains("blank"),
+            "after Lodge the location line must not still say the Frame is blank: {lodged}"
+        );
+        assert!(lodged.contains("Carrier holds at 19.2 kHz"), "{lodged}");
         let propose = button_for(&shipped, "Propose");
         let cite = button_for(&shipped, "Cite");
         let revise = button_for(&shipped, "Revise");

@@ -187,6 +187,17 @@ class TestQuorumPure(unittest.TestCase):
         })
         self.assertIn("proposes", line)
         self.assertNotIn("{", line)
+        lodged = describe_result({
+            "ok": True, "kind": "quorum_move", "move": "lodge", "op": "insert_warrant",
+            "actor": "pc", "actor_name": "Relay One", "role": "composer",
+            "warrant": {"text": "Carrier holds at 19.2 kHz", "cites": ["seed-carrier"], "gap": False},
+        })
+        self.assertIn("Relay One", lodged)
+        self.assertIn("Carrier holds at 19.2 kHz", lodged)
+        self.assertIn("seed-carrier", lodged)
+        self.assertNotIn("pc (composer)", lodged)
+        self.assertNotIn("plays lodge", lodged)
+        self.assertNotIn("{", lodged)
         sealed = describe_result({
             "ok": True, "kind": "quorum_move", "move": "seal",
             "actor": "scout", "role": "scout", "digest": "abc123",

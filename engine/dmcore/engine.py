@@ -8419,7 +8419,12 @@ class Engine:
 
         act_pulse = int(state.get("pulse") or 1)
         payload: dict = {
-            "kind": "quorum_move", "move": move, "actor": ent.id, "role": role,
+            "kind": "quorum_move", "move": move, "actor": ent.id, "actor_name": ent.name,
+            "role": role, "op": {
+                "cite": "add_cites", "challenge": "open_challenge", "revise": "amend_warrant",
+                "propose": "insert_warrant", "retrieve": "reveal_fact", "seal": "seal_frame",
+                "pass": "wait",
+            }.get(move),
             # Act-time pulse for graph projection (``pulse`` may advance on close).
             "pulse": act_pulse,
             "in_pulse": act_pulse,
@@ -8477,7 +8482,7 @@ class Engine:
         cites = [str(c).strip() for c in cites if str(c).strip()]
         gap = bool(kwargs.get("gap"))
         if not cites and not gap:
-            raise EngineError("propose needs cites from the Ledger or gap: true")
+            raise EngineError("the warrant needs a Ledger cite or an honest Gap")
         ledger_ids = {str(f.get("id")) for f in (state.get("ledger") or []) if isinstance(f, dict)}
         for cid in cites:
             if cid not in ledger_ids:

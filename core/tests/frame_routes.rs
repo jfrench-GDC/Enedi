@@ -102,6 +102,9 @@ fn renamed_moves_keep_the_same_frame_and_refuse_an_empty_seal() {
     )
     .unwrap();
     assert_eq!(proposed["result"]["move"], "lodge");
+    assert_eq!(proposed["result"]["op"], "insert_warrant");
+    assert_eq!(proposed["result"]["actor"], "ada");
+    assert_eq!(proposed["result"]["actor_name"], "Ada");
     assert_eq!(proposed["state"]["frame"][0]["cites"], json!(["seed"]));
     assert_eq!(proposed["sheets"]["ada"]["quorum_free_propose_used"], true);
 }

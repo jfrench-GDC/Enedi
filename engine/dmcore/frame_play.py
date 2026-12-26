@@ -154,7 +154,10 @@ def move(engine, entity, verb, inputs):
                 engine.set_objective(name, "complete" if drift < cap else "failed")
             else:
                 engine.set_objective(name, "complete" if status == "won" else "failed")
-    engine.record_event("quorum_move", report["result"])
-    engine._results.append(report["result"])
+    result = report["result"]
+    result.setdefault("actor_name", entity.name)
+    result.setdefault("op", dict(move_bindings(engine)).get(verb))
+    engine.record_event("quorum_move", result)
+    engine._results.append(result)
     engine._save()
-    return report["result"]
+    return result

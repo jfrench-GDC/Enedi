@@ -1,6 +1,11 @@
 """Shipped Quorum and Relay Compact Frame play on the pinned Rust route."""
+import http.cookiejar
 import json
+import threading
+import urllib.error
+import urllib.request
 from copy import deepcopy
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -11,7 +16,7 @@ from dmcore.playtest_stats import replay_playthrough
 from dmcore.scenario import Scenario
 from dmcore.provider import build_provider
 from dmcore.quorum_intent import quorum_actions_from_text
-from dmcore.serve import build_app, player_turn_uses_session
+from dmcore.serve import build_app, describe_result, make_server, player_turn_uses_session
 from dmcore.session import Session, execute_action
 from dmcore.state import StateStore, pin_declarative_runtime
 from tests._util import FakeRoller
@@ -301,19 +306,34 @@ def test_an_unedited_lodge_line_does_not_write_stub_warrant_text(tmp_path, monke
     stub = "I lodge a warrant on the Frame with cites from the Ledger"
     assert quorum_actions_from_text(stub, engine, "ada") == []
     assert quorum_actions_from_text("I lodge a warrant: ", engine, "ada") == []
-    played = quorum_actions_from_text(
+    uncited = quorum_actions_from_text(
         "I lodge a warrant: Carrier holds at 19.2 kHz", engine, "ada",
+    )
+    assert uncited[0]["type"] == "lodge"
+    assert uncited[0]["text"] == "Carrier holds at 19.2 kHz"
+    assert uncited[0]["cites"] == []
+    played = quorum_actions_from_text(
+        f"I lodge a warrant citing {SEED}: Carrier holds at 19.2 kHz", engine, "ada",
     )
     assert played[0]["type"] == "lodge"
     assert played[0]["text"] == "Carrier holds at 19.2 kHz"
+    assert played[0]["cites"] == [SEED]
     session = Session(Scenario.from_dict(scene(profile["id"])), engine, manual=True)
     refused = session.turn(stub, actor="ada")
     assert refused.rejections
     assert "warrant needs text" in refused.rejections[0]["reason"]
     assert engine._quorum_state()["frame"] == []
-    lodged = session.turn("I lodge a warrant: Carrier holds at 19.2 kHz", actor="ada")
+    missing = session.turn("I lodge a warrant: Carrier holds at 19.2 kHz", actor="ada")
+    assert missing.rejections
+    assert "Ledger cite" in missing.rejections[0]["reason"]
+    assert "Propose" not in missing.rejections[0]["reason"]
+    assert engine._quorum_state()["frame"] == []
+    lodged = session.turn(
+        f"I lodge a warrant citing {SEED}: Carrier holds at 19.2 kHz", actor="ada",
+    )
     assert not lodged.rejections
     assert engine._quorum_state()["frame"][0]["text"] == "Carrier holds at 19.2 kHz"
+    assert engine._quorum_state()["frame"][0]["cites"] == [SEED]
 
 
 def test_a_manual_player_lodge_line_reaches_the_frame(tmp_path, monkeypatch):
@@ -325,35 +345,127 @@ def test_a_manual_player_lodge_line_reaches_the_frame(tmp_path, monkeypatch):
         {"id": "ada", "name": "Ada", "hp": 10, "role": "composer", "attention": 5},
     ]
     path.write_text(json.dumps(doc), encoding="utf-8")
+    token = "manual-lodge"
     app = build_app(
         str(path), db=str(tmp_path / "manual.db"), campaign_id="manual-lodge",
         provider=build_provider("scripted"), seed=0, validate=True, force=True,
-        manual=True,
+        manual=True, token=token,
     )
-    try:
-        assert player_turn_uses_session(
-            app, "I lodge a warrant: Carrier holds at 19.2 kHz", gm_screen=False,
+    httpd = make_server(app, "127.0.0.1", 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    port = httpd.server_address[1]
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+    )
+
+    def get(route):
+        with opener.open(f"http://127.0.0.1:{port}{route}") as reply:
+            body = reply.read()
+            if "json" in (reply.headers.get("Content-Type") or ""):
+                return reply.status, json.loads(body.decode("utf-8"))
+            return reply.status, body
+
+    def post(route, payload):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}{route}",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
         )
+        try:
+            with opener.open(request) as reply:
+                return reply.status, json.loads(reply.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read().decode("utf-8"))
+
+    cited = f"I lodge a warrant citing {SEED}: Carrier holds at 19.2 kHz"
+    try:
+        assert player_turn_uses_session(app, cited, gm_screen=False)
         assert not player_turn_uses_session(app, "The relay hums.", gm_screen=False)
         assert not player_turn_uses_session(app, "@damage pc 1", gm_screen=False)
-        chat = app.player_message("The relay hums.")
+        code, _ = get(f"/join?k={token}")
+        assert code == 200
+        code, claimed = post("/api/seats/claim", {"seat": "pc"})
+        assert code == 200, claimed
+        code, chat = post("/api/turn", {"text": "The relay hums."})
+        assert code == 200, chat
         assert chat["quorum"]["frame"] == []
-        refused = app.turn("I lodge a warrant: ")
+        code, refused = post("/api/turn", {"text": "I lodge a warrant: "})
+        assert code == 200, refused
         assert refused["quorum"]["frame"] == []
         assert any(
             "warrant needs text" in str(row.get("text") or "").lower()
             for row in refused.get("transcript") or []
         )
-        state = app.turn("I lodge a warrant: Carrier holds at 19.2 kHz")
+        code, uncited = post("/api/turn", {"text": "I lodge a warrant: Carrier holds at 19.2 kHz"})
+        assert code == 200, uncited
+        assert uncited["quorum"]["frame"] == []
+        uncited_text = " ".join(str(row.get("text") or "") for row in uncited.get("transcript") or [])
+        assert "Ledger cite" in uncited_text
+        assert "Propose needs cites" not in uncited_text
+        code, state = post("/api/turn", {"text": cited})
+        assert code == 200, state
         assert state["quorum"]["frame"][0]["text"] == "Carrier holds at 19.2 kHz"
         assert state["quorum"]["frame"][0]["cites"] == [SEED]
-        assert any(
-            row.get("role") == "player"
-            and row.get("text") == "I lodge a warrant: Carrier holds at 19.2 kHz"
-            for row in state.get("transcript") or []
-        )
+        transcript = state.get("transcript") or []
+        assert any(row.get("role") == "player" and row.get("text") == cited for row in transcript)
+        narrative = " ".join(str(row.get("text") or "") for row in transcript)
+        assert "Relay One" in narrative
+        assert "Carrier holds at 19.2 kHz" in narrative
+        assert "pc (composer) plays lodge" not in narrative
+        assert "plays lodge" not in narrative
+        classic = Path(__file__).resolve().parents[1] / "dmcore" / "web" / "panels" / "quorum.js"
+        panel = classic.read_text(encoding="utf-8")
+        assert "I ${insert} a warrant: " in panel
+        assert "on the Frame with cites from the Ledger" not in panel
+        code, served = get("/panels/quorum.js")
+        assert code == 200
+        served_text = served.decode("utf-8") if isinstance(served, bytes) else str(served)
+        assert "I ${insert} a warrant: " in served_text
+        assert "on the Frame with cites from the Ledger" not in served_text
+        code, classic_page = get(f"/classic?k={token}")
+        assert code == 200
+        classic_html = classic_page.decode("utf-8") if isinstance(classic_page, bytes) else str(classic_page)
+        assert "on the Frame with cites from the Ledger" not in classic_html
     finally:
+        httpd.shutdown()
+        httpd.server_close()
         app.store.close()
+
+
+def test_lodge_does_not_auto_cite_seed_ledger_ids(tmp_path, monkeypatch):
+    profile = _renamed_protocol(tmp_path, monkeypatch)
+    engine = Engine(
+        Scenario.from_dict(scene(profile["id"])).build_campaign("player-cites"),
+        roller=FakeRoller([]),
+    )
+    unnamed = quorum_actions_from_text(
+        "I lodge a warrant: Carrier holds at 19.2 kHz", engine, "ada",
+    )
+    assert unnamed[0]["cites"] == []
+    named = quorum_actions_from_text(
+        f"I lodge a warrant citing {SEED}: Carrier holds at 19.2 kHz", engine, "ada",
+    )
+    assert named[0]["cites"] == [SEED]
+    session = Session(Scenario.from_dict(scene(profile["id"])), engine, manual=True)
+    refused = session.turn("I lodge a warrant: Carrier holds at 19.2 kHz", actor="ada")
+    assert refused.rejections
+    assert engine._quorum_state()["frame"] == []
+    lodged = session.turn(
+        f"I lodge a warrant citing {SEED}: Carrier holds at 19.2 kHz", actor="ada",
+    )
+    assert not lodged.rejections
+    assert engine._quorum_state()["frame"][0]["cites"] == [SEED]
+    recorded = next(row for row in lodged.results if row.get("kind") == "quorum_move")
+    assert recorded.get("actor_name") == "Ada"
+    assert recorded.get("cites") == [SEED] or (recorded.get("warrant") or {}).get("cites") == [SEED]
+    line = describe_result(recorded)
+    assert "Ada" in line
+    assert "Carrier holds at 19.2 kHz" in line
+    assert SEED in line
+    assert "plays lodge" not in line
+    assert "pc (composer)" not in line
 
 
 def test_a_renamed_protocol_without_a_frame_pin_stays_on_python(tmp_path, monkeypatch):

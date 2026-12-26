@@ -167,15 +167,9 @@ def _action_for(move: str, op: str, raw: str, engine, actor: str) -> list[dict[s
     if op == "insert_warrant":
         ledger = _ledger_ids(engine)
         cites = _named_ids(raw, ledger)
-        if not cites:
-            cites = [i for i in ledger if i.startswith("seed-")][:2]
-        if not cites and re.search(r"\bledger\b", low):
-            cites = ledger[:2]
         gap = bool(re.search(r"\bgap\b", low)) and not cites
         warrant = _propose_text(raw, move)
         if not warrant:
-            return []
-        if not cites and not gap:
             return []
         return [{
             "type": move,
