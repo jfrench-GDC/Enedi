@@ -1501,6 +1501,14 @@
                 "$ref": "#/$defs/ChoiceOption"
               },
               "x-enedi-role": "executable"
+            },
+            "participants": {
+              "description": "Seats that answer together. Empty when only `seat` answers.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "x-enedi-role": "executable"
             }
           },
           "additionalProperties": false,
