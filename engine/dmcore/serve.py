@@ -3271,7 +3271,8 @@ class App:
             "role": "player", "text": text,
             "who": pc.name, "seat": pc.id,
         }
-        if not self.session.manual:
+        gm_turn = bool(getattr(_request_ctx, "gm", False))
+        if not self.session.manual or not gm_turn:
             self.transcript.append(player_entry)
             self._remember_utterance(player_entry)
         spoken = tr.narration if self.session.manual else self._address_by_name(tr.narration)
@@ -4537,7 +4538,13 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         if len(text) > 4000:
                             self._json(400, {"error": "that message is too long"})
                             return
-                        action = App.player_message if app.session.manual and not manual_gm_turn else App.turn
+                        action = (
+                            App.turn
+                            if player_turn_uses_session(
+                                app, text, gm_screen=manual_gm_turn
+                            )
+                            else App.player_message
+                        )
                         self._json(200, app.commit_action(action, text))
                         return
                     if path == "/api/gm/act":
@@ -4926,6 +4933,16 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
     httpd = ThreadingHTTPServer((host, port), Handler)
     app.listen_port = int(httpd.server_address[1])
     return httpd
+
+
+def player_turn_uses_session(app: App, text: str, *, gm_screen: bool) -> bool:
+    """A human-GM player line stays chat unless it names a Frame move."""
+    if not app.session.manual or gm_screen:
+        return True
+    if app.engine.supports_quorum:
+        from .quorum_intent import quorum_line_names_move
+        return quorum_line_names_move(text, app.engine)
+    return False
 
 
 # --------------------------------------------------------------------------- #

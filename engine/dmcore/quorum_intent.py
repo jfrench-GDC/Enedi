@@ -66,6 +66,14 @@ def _named_ids(text: str, ids: list[str]) -> list[str]:
     return [item for _, item in sorted(matches)]
 
 
+_CHIP_STUB_RE = re.compile(
+    r"^(?:on the frame(?: with cites from the ledger)?|"
+    r"with cites from the ledger|"
+    r"citing the ledger)$",
+    re.I,
+)
+
+
 def _propose_text(player_text: str, move_id: str = "propose") -> str:
     text = (player_text or "").strip()
     # Strip leading verb fluff: "Propose a warrant: Carrier…" / "I propose that…"
@@ -77,7 +85,9 @@ def _propose_text(player_text: str, move_id: str = "propose") -> str:
         flags=re.I,
     ).strip()
     text = re.sub(r"\bciting\b.*$", "", text, flags=re.I).strip(" :,-")
-    return (text or player_text or "A grounded warrant").strip()[:500]
+    if not text or _CHIP_STUB_RE.match(text):
+        return ""
+    return text[:500]
 
 
 def _bindings(engine) -> list[tuple[str, str]]:
@@ -162,31 +172,51 @@ def _action_for(move: str, op: str, raw: str, engine, actor: str) -> list[dict[s
         if not cites and re.search(r"\bledger\b", low):
             cites = ledger[:2]
         gap = bool(re.search(r"\bgap\b", low)) and not cites
+        warrant = _propose_text(raw, move)
+        if not warrant:
+            return []
         if not cites and not gap:
             return []
         return [{
             "type": move,
             "actor": actor,
-            "text": _propose_text(raw, move),
+            "text": warrant,
             "cites": cites,
             "gap": gap,
         }]
     return []
 
 
-def quorum_actions_from_text(player_text: str, engine, actor: str) -> list[dict[str, Any]]:
-    """Return 0–1 Quorum action specs inferred from ``player_text``."""
+def _chosen_move(player_text: str, engine) -> tuple[str, str] | None:
     if not engine.supports_quorum:
-        return []
+        return None
     raw = (player_text or "").strip()
     if not raw:
-        return []
-    low = raw.lower()
-    actor = str(actor or "pc")
+        return None
     bindings = _bindings(engine)
-    chosen = _named_move(raw, bindings) or _shipped_move(raw, low, bindings)
+    return _named_move(raw, bindings) or _shipped_move(raw, raw.lower(), bindings)
+
+
+def quorum_line_names_move(player_text: str, engine) -> bool:
+    """True when the line names a protocol move, even if the warrant is unfinished."""
+    return _chosen_move(player_text, engine) is not None
+
+
+def quorum_insert_needs_text(player_text: str, engine) -> bool:
+    """True when the line tries to insert a warrant but wrote no claim."""
+    chosen = _chosen_move(player_text, engine)
+    if not chosen or chosen[1] != "insert_warrant":
+        return False
+    return not _propose_text(player_text, chosen[0])
+
+
+def quorum_actions_from_text(player_text: str, engine, actor: str) -> list[dict[str, Any]]:
+    """Return 0–1 Quorum action specs inferred from ``player_text``."""
+    chosen = _chosen_move(player_text, engine)
     if not chosen:
         return []
+    raw = (player_text or "").strip()
+    actor = str(actor or "pc")
     return _action_for(chosen[0], chosen[1], raw, engine, actor)
 
 

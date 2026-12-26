@@ -374,6 +374,14 @@ mod tests {
             "an empty authored action list must not leave an Actions heading: {actions}"
         );
     }
+
+    #[test]
+    fn pack_rail_opens_the_scroll_panel() {
+        assert!(rail_scroll_open("pack"));
+        assert!(rail_scroll_open("you"));
+        assert!(!rail_scroll_open("play"));
+        assert!(!rail_scroll_open(""));
+    }
 }
 
 pub fn chip(label: &str, spec: &Value, disabled: bool) -> String {
@@ -383,6 +391,11 @@ pub fn chip(label: &str, spec: &Value, disabled: bool) -> String {
         if disabled { "disabled" } else { "" },
         esc(label)
     )
+}
+
+/// Desk rail panels other than Play live inside `#rail-scroll`.
+pub fn rail_scroll_open(panel: &str) -> bool {
+    !panel.is_empty() && panel != "play"
 }
 
 /// A fiction line the player can edit before sending. Used when the move needs

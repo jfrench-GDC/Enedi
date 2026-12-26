@@ -1032,7 +1032,7 @@ fn quorum_play(state: &Value) -> String {
         &plays_block(
             &(suggest_chip(
                 &quorum_move_label(&insert),
-                &format!("I {insert} a warrant on the Frame with cites from the Ledger"),
+                &format!("I {insert} a warrant: "),
             ) + &chip(
                 &quorum_move_label(&challenge),
                 &challenge_spec,
@@ -1213,6 +1213,17 @@ mod tests {
             let played = play(&state, "<button>Act</button>");
             assert!(played.contains("Act"), "{family} dropped the play actions");
         }
+        let ledger = pack_html(
+            &json!([]),
+            &json!({
+                "system": {"id": "lodge-relay", "family": "quorum", "sheet": "quorum"},
+                "quorum": {"ledger": [{"id": "seed-carrier", "text": "Carrier frequency locked at 19.2 kHz"}]}
+            }),
+        );
+        assert!(
+            ledger.contains("seed-carrier") && ledger.contains("Carrier frequency locked"),
+            "the Quorum pack rail must show the Ledger: {ledger}"
+        );
         let shipped = play(
             &json!({"system": {"family": "quorum"}, "quorum": {"frame": [{"id": "w1"}]}}),
             "",
@@ -1222,9 +1233,7 @@ mod tests {
         let cite = button_for(&shipped, "Cite");
         let revise = button_for(&shipped, "Revise");
         assert!(
-            propose.contains(
-                "data-suggest=\"I propose a warrant on the Frame with cites from the Ledger\""
-            ),
+            propose.contains("data-suggest=\"I propose a warrant: \""),
             "{propose}"
         );
         assert!(
@@ -1265,9 +1274,7 @@ mod tests {
         let ground = button_for(&renamed, "Ground");
         let rewrite = button_for(&renamed, "Rewrite");
         assert!(
-            lodge.contains(
-                "data-suggest=\"I lodge a warrant on the Frame with cites from the Ledger\""
-            ),
+            lodge.contains("data-suggest=\"I lodge a warrant: \""),
             "{lodge}"
         );
         assert!(!lodge.contains("disabled"), "{lodge}");

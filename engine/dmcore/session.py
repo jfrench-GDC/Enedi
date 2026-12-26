@@ -1805,14 +1805,31 @@ class Session:
                 a["actor"] = who
 
         # Quorum: inject protocol moves from clear player verbs when the small
-        # decider returned nothing (or forgot propose/seal/pass).
-        if not self.manual and self.engine.supports_quorum:
-            from .quorum_intent import quorum_actions_from_text
+        # decider returned nothing (or forgot propose/seal/pass). A human-GM
+        # table still plays a named Frame line; ordinary talk stays narration.
+        if self.engine.supports_quorum:
+            from .quorum_intent import (
+                quorum_actions_from_text,
+                quorum_insert_needs_text,
+            )
             pinned = set(self.engine.quorum_move_ids())
             if not any(a.get("type") in pinned for a in actions):
                 injected_q = quorum_actions_from_text(player_text, self.engine, who)
                 if injected_q:
                     actions = list(actions) + injected_q
+                    if self.manual and (narration or "").strip() == (player_text or "").strip():
+                        narration = ""
+                elif quorum_insert_needs_text(player_text, self.engine):
+                    actions = list(actions) + [{
+                        "type": next(
+                            move for move, op in self.engine.quorum_move_ops().items()
+                            if op == "insert_warrant"
+                        ),
+                        "actor": who,
+                        "text": "",
+                    }]
+                    if self.manual and (narration or "").strip() == (player_text or "").strip():
+                        narration = ""
 
         # Looking is an engine roll, not a sentence the model may invent. If the
         # player tried to see and the model forgot the action, roll anyway.

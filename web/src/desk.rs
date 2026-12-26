@@ -1281,6 +1281,11 @@ fn bind_rail() {
                 let on = panel.get_attribute("data-rail-panel").as_deref() == Some(name.as_str());
                 let _ = panel.class_list().toggle_with_force("rail-on", on);
             }
+            if let Some(scroll) = by_id("rail-scroll") {
+                let _ = scroll
+                    .class_list()
+                    .toggle_with_force("rail-on", ui::rail_scroll_open(&name));
+            }
         }) as Box<dyn FnMut(Event)>);
         let _ = button.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
         handler.forget();

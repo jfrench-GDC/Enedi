@@ -8470,7 +8470,7 @@ class Engine:
         from . import engines as _eng
         text = str(kwargs.get("text") or kwargs.get("warrant") or "").strip()
         if not text:
-            raise EngineError("propose needs warrant text")
+            raise EngineError("the warrant needs text")
         cites = kwargs.get("cites") or []
         if isinstance(cites, str):
             cites = [c.strip() for c in cites.split(",") if c.strip()]

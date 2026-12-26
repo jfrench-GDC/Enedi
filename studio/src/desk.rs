@@ -6048,7 +6048,7 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
             k,
             &quorum_move_label(&insert),
             "Warrant",
-            &format!("I {insert} a warrant on the Frame with cites from the Ledger"),
+            &format!("I {insert} a warrant: "),
             &format!("quorum-{insert}"),
         ),
         prompt_chip(
