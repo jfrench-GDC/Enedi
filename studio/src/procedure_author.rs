@@ -940,6 +940,7 @@ pub(crate) fn value_tabs(s: &Studio, k: &Kit) -> El {
         "book" => "book",
         "tracks" | "resources" => "tracks",
         "piles" => "piles",
+        "dice" => "dice",
         "check" => "check",
         _ => "rules",
     };
@@ -951,6 +952,7 @@ pub(crate) fn value_tabs(s: &Studio, k: &Kit) -> El {
             ("tracks", "Tracks"),
             ("rules", "Rules"),
             ("piles", "Card piles"),
+            ("dice", "Dice"),
             ("check", "Check"),
         ],
         section,
@@ -962,6 +964,9 @@ pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
     let section = focus(s, SECTION);
     if section == "piles" {
         return Some(piles::page(s, k));
+    }
+    if section == "dice" {
+        return Some(dice::page(s, k));
     }
     if section == "check" {
         return Some(crate::pinned_checks::page(s, k));
@@ -1487,6 +1492,9 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
     let section = focus(s, SECTION);
     if section == "piles" {
         return Some(piles::inspector(s, k));
+    }
+    if section == "dice" {
+        return Some(dice::inspector(s, k));
     }
     if section == "check" {
         return Some(crate::pinned_checks::inspector(s, k));

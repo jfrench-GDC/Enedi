@@ -1149,7 +1149,10 @@ impl Editor<'_> {
                             if let Some(fields) = self.step(&at, child, &earlier, true) {
                                 panel = panel.child(fields);
                             } else {
-                                panel = panel.child(shell::prose(self.k, "Use Other branch effects to edit supported effects of this kind."));
+                                panel = panel.child(shell::prose(
+                                    self.k,
+                                    "Edit this effect with the step controls above.",
+                                ));
                             }
                             let remove = list.clone();
                             panel = panel.child(press(
@@ -1256,32 +1259,17 @@ fn starter(op: &str, name: &str, resource: Option<&str>, capture: Option<&str>) 
 }
 
 pub(super) fn inspector(s: &Studio, k: &Kit, proc: &Value, at: usize, step: &Value) -> El {
+    let controls = author::step_controls(s, k, at, step);
     if !s.book_editable() {
-        return author::step_controls(s, k, at, step);
+        return controls;
     }
     let editor = Editor::new(s, k, proc, false);
     let site = Site::new(s, proc, format!("/steps/{at}"));
     let Some(fields) = editor.step(&site, step, &editor.captures_before(at), false) else {
-        return author::step_controls(s, k, at, step);
+        return controls;
     };
-    match through(step, "op") {
-        "roll" => column()
-            .child(author::step_controls(s, k, at, step))
-            .child(fields),
-        "branch" => {
-            let key = site.key("other-effects");
-            let open = s.drafts.get(&key).is_some_and(|draft| draft.text == "open");
-            let menu = key.clone();
-            let mut pane = fields.child(press(k, "Other branch effects", key, open, move |s| {
-                remember(s, &menu, if open { "" } else { "open" })
-            }));
-            if open {
-                pane = pane.child(author::step_controls(s, k, at, step));
-            }
-            pane
-        }
-        _ => fields,
-    }
+    // Keep the existing step editor. Wave 3 adds expression controls beside it.
+    column().child(controls).child(fields)
 }
 
 pub(super) fn add_controls(s: &Studio, k: &Kit, proc: &Value) -> El {

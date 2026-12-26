@@ -186,6 +186,8 @@ pub enum FaceValue {
     Number(i64),
     Symbol(String),
     Blank,
+    /// Combined or multi-pip face. The authored document stores the same map.
+    Pips(std::collections::BTreeMap<String, i64>),
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]

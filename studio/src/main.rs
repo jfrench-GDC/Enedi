@@ -4093,6 +4093,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn blank_book_authors_combined_dice_faces() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Dice House");
+        rt.state.write_ruleset();
+        rt.state.mechanic_list_add("attributes", "Brawn");
+        rt.state.mechanic_list_add("attributes", "Insight");
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-dice");
+        settle(&mut rt);
+        rt.state.set_draft("@engine.dice.add-die", "Iron");
+        click(&mut rt, "@engine.dice.add-die-add");
+        settle(&mut rt);
+        click(&mut rt, "die-select-iron");
+        settle(&mut rt);
+        click(&mut rt, "die-attr-Brawn");
+        settle(&mut rt);
+        click(&mut rt, "die-attr-Insight");
+        settle(&mut rt);
+        let doc = rt.state.mechanic("procedures").expect("procedures");
+        assert_eq!(doc["dice"][0]["id"], "iron");
+        assert_eq!(doc["dice"][0]["cap"], 3);
+        assert_eq!(doc["dice"][0]["faces"][0]["Brawn"], 1);
+        assert_eq!(doc["dice"][0]["faces"][0]["Insight"], 1);
+        let neighbour = rt.state.mechanic("reactions_per_round");
+        rt.state.set_mechanic("procedures", {
+            let mut next = doc.clone();
+            next["dice"][0]["cap"] = serde_json::json!(3);
+            next["dice"][0]["faces"][0]["Brawn"] = serde_json::json!(2);
+            next
+        });
+        let saved = rt.state.mechanic("procedures").unwrap();
+        assert_eq!(saved["dice"][0]["faces"][0]["Brawn"], 2);
+        assert_eq!(saved["dice"][0]["faces"][0]["Insight"], 1);
+        assert_eq!(rt.state.mechanic("reactions_per_round"), neighbour);
+    }
+
     /// `cargo test shoot_m2_studio_authoring -- --ignored`.
     #[test]
     #[ignore]
@@ -4109,6 +4151,25 @@ mod tests {
         settle(&mut rt);
         rt.state.set_draft("@engine.piles.add-zone", "Warrant pile");
         click(&mut rt, "@engine.piles.add-zone-add");
+        settle(&mut rt);
+        click(&mut rt, "pile-select-zones-warrant-pile");
+        settle(&mut rt);
+        rt.state.mechanic_list_add("attributes", "Brawn");
+        rt.state.mechanic_list_add("attributes", "Insight");
+        rt.state.draft_mut("@engine.value_section").text = "dice".into();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@engine.dice.add-die", "Iron");
+        click(&mut rt, "@engine.dice.add-die-add");
+        settle(&mut rt);
+        click(&mut rt, "die-select-iron");
+        settle(&mut rt);
+        click(&mut rt, "die-attr-Brawn");
+        settle(&mut rt);
+        click(&mut rt, "die-attr-Insight");
+        settle(&mut rt);
+        rt.state.draft_mut("@engine.value_section").text = "piles".into();
+        rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "pile-select-zones-warrant-pile");
         settle(&mut rt);
@@ -4135,6 +4196,11 @@ mod tests {
             }
         }));
         paint_studio(&mut wide, 1680, 1000, "/tmp/enedi-m2-studio-check.png");
+        wide.state.draft_mut("@engine.value_section").text = "dice".into();
+        wide.state.draft_mut("@engine.dice.selection").text = "iron".into();
+        wide.invalidate();
+        settle(&mut wide);
+        paint_studio(&mut wide, 1680, 1000, "/tmp/enedi-m2-studio-dice.png");
     }
 
     #[test]

@@ -573,27 +573,30 @@ fn pip_face(value: &Value, path: &str, cap: u32) -> Result<Face, String> {
             weight: 1,
         });
     }
-    if face.len() != 1 {
-        return Err(format!("{path}: a face shows one attribute"));
+    let mut pips = BTreeMap::new();
+    let mut total = 0u32;
+    for (name, count) in face {
+        if !atom(name) {
+            return Err(format!("{path}: unknown attribute {name}"));
+        }
+        let n = whole(count, &format!("{path}/{name}"))?;
+        if n < 1 {
+            return Err(format!("{path}/{name}: expected a positive pip count"));
+        }
+        let n = u32::try_from(n)
+            .map_err(|_| format!("{path}/{name}: expected a positive pip count"))?;
+        total = total.saturating_add(n);
+        pips.insert(name.clone(), i64::from(n));
     }
-    let (name, pips) = face
-        .iter()
-        .next()
-        .ok_or_else(|| format!("{path}: a face shows one attribute"))?;
-    if !atom(name) {
-        return Err(format!("{path}: unknown attribute {name}"));
-    }
-    let count = whole(pips, &format!("{path}/{name}"))?;
-    if count != 1 {
-        return Err(format!("{path}/{name}: expected one pip"));
-    }
-    if u32::try_from(count).unwrap_or(0) > cap {
+    if total > cap {
         return Err(format!("{path}: a face may hold at most {cap} points"));
     }
-    Ok(Face {
-        value: FaceValue::Symbol(name.clone()),
-        weight: 1,
-    })
+    let value = if pips.len() == 1 && pips.values().next() == Some(&1) {
+        FaceValue::Symbol(pips.keys().next().cloned().unwrap_or_default())
+    } else {
+        FaceValue::Pips(pips)
+    };
+    Ok(Face { value, weight: 1 })
 }
 
 fn import_dice(body: &Value, draft: &mut Ruleset, owned: &mut Owned) -> Result<(), String> {

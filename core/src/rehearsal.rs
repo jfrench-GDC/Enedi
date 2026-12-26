@@ -440,8 +440,18 @@ impl<'a> Trial<'a> {
                 }
                 let mut gathered = BTreeMap::new();
                 for die in &dice {
-                    if let FaceValue::Symbol(name) = self.roll(die)? {
-                        *gathered.entry(name).or_insert(0) += 1;
+                    match self.roll(die)? {
+                        FaceValue::Symbol(name) => {
+                            *gathered.entry(name).or_insert(0) += 1;
+                        }
+                        FaceValue::Pips(face) => {
+                            for (name, count) in face {
+                                if count > 0 {
+                                    *gathered.entry(name).or_insert(0) += count;
+                                }
+                            }
+                        }
+                        FaceValue::Blank | FaceValue::Number(_) => {}
                     }
                 }
                 self.state.pools.insert(self.actor.clone(), gathered);
@@ -573,6 +583,7 @@ impl<'a> Trial<'a> {
             .iter()
             .map(|face| match &face.value {
                 FaceValue::Symbol(name) => BTreeMap::from([(name.clone(), 1)]),
+                FaceValue::Pips(pips) => pips.clone(),
                 FaceValue::Blank | FaceValue::Number(_) => BTreeMap::new(),
             })
             .collect();

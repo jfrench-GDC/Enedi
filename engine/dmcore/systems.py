@@ -1296,6 +1296,16 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     if isinstance(stored_groups, list) and stored_groups:
         merged["ruling_sections"] = stored_groups
     _attach_procedures(merged, overlay)
+    pinned = (overlay or {}).get("pinned_check")
+    if (
+        merged.get("runtime_status") == "book_only"
+        and isinstance(pinned, dict)
+        and pinned.get("version") == 1
+    ):
+        # A written check is enough to open a table. Procedures still win when
+        # the book already runs a procedure document.
+        merged["engine"] = True
+        merged["runtime_status"] = "authored"
     if isinstance((overlay or {}).get("procedures_history"), list):
         merged["procedures_history"] = list(overlay["procedures_history"])
     stored_doc = (overlay or {}).get("procedures")

@@ -307,7 +307,66 @@ class TestStudioRules(unittest.TestCase):
             pin = systems.check_snapshot("pile-house")
             self.assertEqual(pin["kind"], "checks")
             self.assertEqual(pin["spec"]["program"]["setup"][0][1], 4)
+            self.assertEqual(systems.resolve_runtime("pile-house")["kind"], "procedures")
             self.assertEqual(systems.profile_for("dicebound")["check_program"], "addition")
+
+    def test_an_authored_pin_makes_a_blank_book_runnable(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            systems.save_profile({"name": "Pin House", "family": "blank", "id": "pin-house"})
+            draft = project(systems.profile_for("pin-house", book=True), {})
+            self.assertEqual(draft["runtime_status"], "book_only")
+            self.assertFalse(draft["runs"])
+            draft["mechanics"] = {
+                **draft.get("mechanics", {}),
+                "pinned_check": {
+                    "version": 1,
+                    "setup": [["target", 4]],
+                    "draws": [{"count": 1, "sides": 6}],
+                    "resolve": [["rolled", ["sum", "$faces"]], ["margin", ["sub", "$rolled", "$target"]]],
+                    "report": {
+                        "success": ["gte", "$margin", 0], "natural": "$rolled", "total": "$rolled",
+                        "modifier": 0, "difficulty": "$target", "margin": "$margin", "dice": "$faces",
+                        "level": ["if", ["gte", "$margin", 0], "Success", "Miss"], "detail": {},
+                    },
+                },
+            }
+            saved = save_studio_book(draft, {})
+            self.assertEqual(saved["runtime_status"], "authored")
+            self.assertTrue(saved["runs"])
+            self.assertEqual(systems.resolve_runtime("pin-house")["kind"], "authored")
+            pin = systems.check_snapshot("pin-house")
+            self.assertEqual(pin["spec"]["program"]["setup"][0][1], 4)
+            reopened = project(systems.profile_for("pin-house", book=True), {})
+            self.assertEqual(reopened["mechanics"]["pinned_check"], saved["mechanics"]["pinned_check"])
+            self.assertEqual(systems.profile_for("dicebound")["check_program"], "addition")
+
+    def test_combined_dice_faces_survive_save_and_reopen(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            systems.save_profile({"name": "Dice House", "family": "blank", "id": "dice-house"})
+            draft = project(systems.profile_for("dice-house", book=True), {})
+            draft["mechanics"] = {
+                **draft.get("mechanics", {}),
+                "procedures": {
+                    "version": 1, "revision": "studio-1",
+                    "dice": [{
+                        "id": "iron", "cap": 3,
+                        "faces": [{"Brawn": 2, "Insight": 1}, {}],
+                    }],
+                    "procedures": [{
+                        "id": "open-pool", "label": "Open the pool",
+                        "steps": [{"op": "pool"}],
+                    }],
+                },
+            }
+            draft["procedures_intent"] = "replace"
+            saved = save_studio_book(draft, {})
+            self.assertEqual(saved["mechanics"]["procedures"]["dice"][0]["faces"][0]["Brawn"], 2)
+            reopened = project(systems.profile_for("dice-house", book=True), {})
+            self.assertEqual(
+                reopened["mechanics"]["procedures"]["dice"][0]["faces"][0],
+                {"Brawn": 2, "Insight": 1},
+            )
+            self.assertEqual(reopened["mechanics"]["procedures"]["dice"][0]["cap"], 3)
 
     def test_authored_procedures_survive_a_second_unchanged_save(self):
         """TDD p.6/43: the first save stores the document; saving again must not drop it."""

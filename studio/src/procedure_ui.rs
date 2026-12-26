@@ -18,6 +18,8 @@ use crate::shell;
 
 #[path = "procedure_author.rs"]
 pub(crate) mod author;
+#[path = "procedure_dice.rs"]
+pub(super) mod dice;
 #[path = "procedure_core.rs"]
 mod native_check;
 #[path = "procedure_piles.rs"]

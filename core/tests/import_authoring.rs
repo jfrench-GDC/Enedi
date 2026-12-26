@@ -1711,3 +1711,45 @@ fn other_write_without_personal_owner_is_refused() {
         "{err}"
     );
 }
+
+#[test]
+fn a_combined_face_adds_every_attribute_to_the_pool() {
+    let body = json!({
+        "version": 1,
+        "revision": "m2-combined-face",
+        "dice": [{
+            "id": "iron",
+            "cap": 3,
+            "faces": [{"Brawn": 2, "Insight": 1}, {"Brawn": 2, "Insight": 1}]
+        }],
+        "procedures": [{
+            "id": "open_pool",
+            "label": "Open the pool",
+            "player_action": true,
+            "actor": "self",
+            "inputs": [],
+            "outputs": [],
+            "steps": [{"op": "pool"}]
+        }]
+    });
+    let imported = draft(body.clone());
+    let rules = serde_json::from_value(imported).unwrap();
+    let opened = rehearse(
+        &rules,
+        serde_json::from_value(json!({"seed": 1, "commands": [
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.open_pool", "positions": [1]}
+        ]}))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(opened["receipts"][0]["accepted"], true);
+    assert_eq!(
+        opened["receipts"][0]["state"]["pools"]["actor"],
+        json!({"Brawn": 2, "Insight": 1})
+    );
+
+    let mut over = body;
+    over["dice"][0]["faces"][0] = json!({"Brawn": 2, "Insight": 2});
+    let err = import_checks(&profile(over)).unwrap_err();
+    assert!(err.contains("at most 3"), "{err}");
+}
