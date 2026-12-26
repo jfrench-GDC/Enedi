@@ -867,11 +867,12 @@ class Scenario:
             from .dicebound_play import catalog_pin
             runtime_pin = dict(runtime_pin)
             held = catalog_pin()
+            from .dicebound_play import bargain_from_rules
             from .systems import profile_for
-            bargain = (profile_for(self.ruleset).get("rules") or {}).get("bargain")
-            if isinstance(bargain, dict) and bargain:
+            bargain = bargain_from_rules(profile_for(self.ruleset).get("rules") or {})
+            if bargain:
                 held = dict(held)
-                held["bargain"] = dict(bargain)
+                held["bargain"] = bargain
             runtime_pin["dicebound"] = held
         c = Campaign(
             id=campaign_id,

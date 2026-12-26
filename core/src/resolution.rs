@@ -71,6 +71,20 @@ impl PaidRoll {
         Ok(shown != self.auto_miss && (shown == self.auto_hit || face >= threshold))
     }
 
+    pub(crate) fn hits_after_penalty(
+        &self,
+        face: i64,
+        threshold: i64,
+        penalty: i64,
+    ) -> Result<bool, String> {
+        if !(1..=i64::from(self.sides)).contains(&face) {
+            return Err("roll face count".into());
+        }
+        let shown = Some(face as u32);
+        let adjusted = face.saturating_sub(penalty.max(0));
+        Ok(shown != self.auto_miss && (shown == self.auto_hit || adjusted >= threshold))
+    }
+
     pub(crate) fn balance_after(&self, attribute: &str, have: i64) -> Result<i64, String> {
         let cost = i64::from(self.cost);
         if have < cost {

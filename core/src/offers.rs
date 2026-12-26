@@ -194,7 +194,11 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                     action["target_sheet"] = json!(true);
                 }
                 action["target"] = json!("other");
-                action["targets"] = json!(other_seats(view));
+                action["targets"] = json!(if strike_use(view, row) {
+                    strike_targets(view)
+                } else {
+                    other_seats(view)
+                });
             }
             actions.push(action);
         }
@@ -257,6 +261,42 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
 }
 
 // Only the host supplies this scene snapshot. Never trust a client target list.
+pub(crate) fn strike_use(doc: &Value, row: &Value) -> bool {
+    target_use(doc, row).another
+        && row
+            .get("steps")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|step| step.get("op").and_then(Value::as_str) == Some("strike"))
+}
+
+pub(crate) fn strike_targets(view: &Value) -> Vec<Value> {
+    let Some(here) = view
+        .get("location")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    else {
+        return Vec::new();
+    };
+    view.get("seats")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|seat| {
+            seat.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| !id.is_empty() && id != text(view.get("actor")))
+                && seat.get("kind").and_then(Value::as_str) == Some("enemy")
+                && seat.get("location").and_then(Value::as_str) == Some(here)
+                && seat.get("alive").and_then(Value::as_bool) == Some(true)
+                && seat.get("hidden").and_then(Value::as_bool) == Some(false)
+        })
+        .map(|seat| json!({"id": seat["id"], "name": seat["name"], "kind": "enemy"}))
+        .chain(other_seats(view))
+        .collect()
+}
+
 pub(crate) fn other_seats(view: &Value) -> Vec<Value> {
     let Some(here) = view
         .get("location")
@@ -288,12 +328,25 @@ pub(crate) fn permits_other_write(resource: &Value) -> bool {
 }
 
 pub(crate) fn require_target(view: &Value, actor: &str, aim: &str) -> Result<(), String> {
+    require_named_target(view, actor, aim, false)
+}
+
+pub(crate) fn require_strike_target(view: &Value, actor: &str, aim: &str) -> Result<(), String> {
+    require_named_target(view, actor, aim, true)
+}
+
+fn require_named_target(view: &Value, actor: &str, aim: &str, strike: bool) -> Result<(), String> {
+    let targets = if strike {
+        strike_targets(view)
+    } else {
+        other_seats(view)
+    };
     if view.get("actor").and_then(Value::as_str) != Some(actor)
         || view.get("kind").and_then(Value::as_str) != Some("pc")
         || view.get("alive").and_then(Value::as_bool) != Some(true)
         || view.get("present").and_then(Value::as_bool) != Some(true)
         || view.get("ended").and_then(Value::as_bool) != Some(false)
-        || !other_seats(view).iter().any(|seat| seat["id"] == aim)
+        || !targets.iter().any(|seat| seat["id"] == aim)
     {
         return Err("No available target".into());
     }
@@ -335,7 +388,10 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
         return Ok("Actor unavailable".into());
     }
-    if target_use(view, row).another && other_seats(view).is_empty() {
+    if strike_use(view, row) && strike_targets(view).is_empty() {
+        return Ok("No available target".into());
+    }
+    if target_use(view, row).another && !strike_use(view, row) && other_seats(view).is_empty() {
         return Ok("No available target".into());
     }
     if let Some(available) = row.get("available").filter(|node| !node.is_null()) {

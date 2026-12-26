@@ -43,7 +43,7 @@ class DiceboundRoutes(unittest.TestCase):
         held = engine.campaign.runtime.get("dicebound")
         self.assertEqual(engine.campaign.runtime.get("kind"), "checks")
         self.assertEqual(held.get("kind"), "procedures")
-        self.assertEqual(held.get("revision"), "dicebound-routes-3")
+        self.assertEqual(held.get("revision"), "dicebound-routes-4")
         ids = [row["id"] for row in held["document"]["procedures"]]
         self.assertEqual(ids, PINNED)
 
@@ -158,6 +158,10 @@ class DiceboundRoutes(unittest.TestCase):
         memory = execute_action({"type": "recall", "actor": "pc", "feature": "barrel"}, engine)
         self.assertIn("seen that mark before", memory["note"].lower())
         self.assertEqual(pc.data.get("pool"), {})
+        self.assertEqual(
+            engine.campaign.procedure_state["values"]['["pc", "Insight"]'],
+            0,
+        )
         self.assertIn("dock-barrel", {row["id"] for row in engine.journal_for("pc")})
         ready = execute_action({"type": "equip", "actor": "pc", "item": "lantern"}, engine)
         self.assertEqual(ready["item"], "lantern")
@@ -448,6 +452,132 @@ class DiceboundRoutes(unittest.TestCase):
                 engine,
             )
         self.assertEqual(played["result"], "success")
+
+    def test_direct_engine_methods_use_the_pin(self):
+        _, engine, _ = dock()
+        engine.roller = FakeRoller(faces=[1, 2, 1, 1])
+        with core_bridge.python_gameplay_disabled():
+            pool = engine.roll_round("pc", tick_clock=False)
+        self.assertEqual(pool, {"Brawn": 2, "Vision": 1, "Insight": 1})
+        self.assertEqual(
+            engine.campaign.procedure_state["pool"]["pc"],
+            pool,
+        )
+
+    def test_a_fist_offer_seats_the_foe_as_an_enemy(self):
+        from dmcore.procedure_play import TableRunner, _offer_view
+
+        _, engine, _ = dock()
+        townsman_here(engine)
+        engine._resolve("pc").data["pool"] = {"Brawn": 1}
+        held = engine.campaign.runtime["dicebound"]
+        previous = engine.procedure_doc
+        engine.procedure_doc = held["document"]
+        try:
+            runner = TableRunner(engine)
+            view = _offer_view(engine, runner, "pc", None)
+        finally:
+            engine.procedure_doc = previous
+        foe = next(seat for seat in view["seats"] if seat["id"] == "enemy-Red Townsman")
+        self.assertEqual(foe["kind"], "enemy")
+        view["pool"] = {"pc": {"Brawn": 1}}
+        offered = core_bridge.offers(json_view(view, held["document"]))
+        strike = next(row for row in offered["actions"] if row["id"] == "strike_brawn")
+        self.assertTrue(any(
+            target["id"] == "enemy-Red Townsman" and target["kind"] == "enemy"
+            for target in strike.get("targets") or []
+        ))
+
+    def test_face_procedures_lower_onto_the_host_plan(self):
+        _, engine, _ = dock()
+        document = engine.campaign.runtime["dicebound"]["document"]
+        lowered = core_bridge.host_plan(document)
+        self.assertTrue(lowered.get("ok"), lowered.get("diagnostics"))
+        ops = [
+            step.get("op")
+            for row in lowered["plan"]["procedures"]
+            for step in row.get("steps") or []
+        ]
+        self.assertIn("pool", ops)
+        self.assertIn("face", ops)
+        self.assertIn("strike", ops)
+
+    def test_bargain_rules_are_flat_studio_fields(self):
+        from dmcore.rulings import catalog_for
+        from dmcore.systems import profile_for
+
+        rules = profile_for("dicebound")["rules"]
+        self.assertNotIn("bargain", rules)
+        self.assertEqual(rules["bargain_npc"], "the-curio-shop-keeper")
+        self.assertEqual(rules["bargain_item"], "red-seal-scrap")
+        keys = {
+            field["key"]
+            for section in catalog_for("dice")
+            for field in section["fields"]
+        }
+        self.assertIn("bargain_npc", keys)
+        self.assertNotIn("bargain", keys)
+        _, engine, _ = dock()
+        held = engine.campaign.runtime["dicebound"]["bargain"]
+        self.assertEqual(held["npc"], "the-curio-shop-keeper")
+        self.assertEqual(held["die"], "ember")
+
+    def test_an_omen_and_a_natural_twenty_are_decided_on_the_pin(self):
+        _, engine, _ = dock()
+        engine.glance("pc")
+        pc = engine._resolve("pc")
+        pc.data["pool"] = {"Vision": 1}
+        pc.data["ailments"] = [{"id": "omen", "does": "d20-2"}]
+        engine.roller = FakeRoller(faces=[10])
+        missed = execute_action({"type": "study", "actor": "pc", "feature": "barrel"}, engine)
+        self.assertFalse(missed.get("revealed"))
+        pc.data["pool"] = {"Vision": 1}
+        pc.data["ailments"] = []
+        engine.roller = FakeRoller(faces=[20])
+        seen = execute_action({"type": "study", "actor": "pc", "feature": "barrel"}, engine)
+        self.assertTrue(seen.get("revealed"))
+        self.assertEqual(seen.get("result"), "crit")
+
+    def test_spending_the_last_fist_point_clears_the_pool(self):
+        _, engine, _ = dock()
+        _wake(engine)
+        engine._resolve("pc").data["pool"] = {"Brawn": 1}
+        engine.roller = FakeRoller(faces=[20])
+        struck = execute_action(
+            {"type": "strike", "actor": "pc", "target": "red townsman", "attribute": "Brawn"},
+            engine,
+        )
+        self.assertTrue(struck["hit"])
+        self.assertEqual(engine._resolve("pc").data.get("pool") or {}, {})
+        self.assertEqual(engine.campaign.procedure_state["pool"]["pc"], {})
+
+    def test_a_lethal_darkness_toll_still_finishes_the_round(self):
+        from tests.test_dicebound import warp
+
+        _, engine, _ = dock()
+        warp(engine, "the-crypt")
+        engine._resolve("pc").data["sanity"] = 1
+        engine.roller = FakeRoller(faces=[1, 1, 1, 1])
+        execute_action({"type": "roll_round", "actor": "pc"}, engine)
+        self.assertEqual(engine._resolve("pc").data["sanity"], 0)
+
+    def test_a_natural_one_misses_the_pending_blow_on_the_pin(self):
+        _, engine, _ = dock()
+        _wake(engine)
+        engine.roller = FakeRoller(faces=[1, 1, 1, 1, 1, 2])
+        execute_action({"type": "roll_round", "actor": "pc", "tick_clock": False}, engine)
+        pending = engine._resolve("pc").data.get("pending_attack")
+        self.assertEqual(pending["d20"], 1)
+        before = engine._resolve("pc").hp
+        landed = execute_action({"type": "resolve", "actor": "pc"}, engine)
+        self.assertFalse(landed["hit"])
+        self.assertEqual(engine._resolve("pc").hp, before)
+
+
+def json_view(view, document):
+    held = dict(view)
+    held["procedures"] = list(document.get("procedures") or [])
+    return held
 
 
 if __name__ == "__main__":
