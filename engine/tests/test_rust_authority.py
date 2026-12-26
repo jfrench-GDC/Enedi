@@ -868,9 +868,9 @@ class RustAuthority(unittest.TestCase):
     def test_a_rebuilt_offer_view_does_not_change_a_seated_retry(self):
         """M0 retry identity: the command id and the player action, not the offer view.
 
-        A public retry is answered by the host. This test submits the same
-        command through the Rust adapter again, after that adapter has rebuilt
-        the seat view from the outcome of the first request.
+        A public retry is answered by the host. A direct procedure command
+        uses that same seated path, so the same id returns the stored outcome
+        and does not ask Rust to apply the action again.
         """
         engine = self._open(_light_book(), "retry-view")
         with core_bridge.python_gameplay_disabled():
@@ -918,8 +918,7 @@ class RustAuthority(unittest.TestCase):
                     "command_id": "gain-1",
                 }, engine)
                 retried = engine.kernel_action("pc", "gain", command_id="gain-1")
-            self.assertEqual(len(views), 2)
-            self.assertNotEqual(views[0], views[1])
+            self.assertEqual(len(views), 1)
             self.assertTrue(retried.get("duplicate"))
             self.assertEqual(retried.get("action"), "gain")
             self.assertEqual(_seat_resource(engine, "pc", "light"), 1)
