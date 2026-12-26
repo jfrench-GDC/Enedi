@@ -615,6 +615,43 @@ impl Store {
         })
     }
 
+    /// Replace a waiting_roll log row with the finished command, then store its id.
+    pub fn finish_waiting_step(
+        &mut self,
+        campaign_id: &str,
+        seq: i64,
+        spec: &Value,
+        state: Option<&Value>,
+        receipt: Option<&Value>,
+        identity: Option<SeatedIdentity<'_>>,
+    ) -> Result<(), String> {
+        let spec_text = json_text(spec)?;
+        let state_text = match state {
+            Some(value) => Some(json_text(value)?),
+            None => None,
+        };
+        let receipt_text = match receipt {
+            Some(value) => Some(json_text(value)?),
+            None => None,
+        };
+        self.with_write(|conn| {
+            let changed = conn
+                .execute(
+                    "UPDATE action_log SET spec=?1, state=?2, receipt=?3, ok=1, error=NULL
+                     WHERE campaign_id=?4 AND seq=?5",
+                    rusqlite::params![spec_text, state_text, receipt_text, campaign_id, seq],
+                )
+                .map_err(|err| err.to_string())?;
+            if changed != 1 {
+                return Err("waiting interruption is missing from the action log".into());
+            }
+            if let Some(identity) = identity {
+                remember_seated_on(conn, identity)?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn install_abort_trigger(&mut self, table: &str, message: &str) -> Result<(), String> {
         if table.is_empty()
             || !table
@@ -870,22 +907,13 @@ fn write_snapshot(conn: &Connection, campaign: &Value, updated_at: &str) -> Resu
         .get("procedure_state")
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let runtime_kind = campaign
-        .get("runtime")
-        .and_then(|value| value.get("kind"))
-        .and_then(Value::as_str);
-    if procedure
-        .as_object()
-        .map(|map| !map.is_empty())
-        .unwrap_or(false)
-        || runtime_kind == Some("procedures")
-    {
-        conn.execute(
-            "UPDATE campaigns SET procedure_state = ?1 WHERE id = ?2",
-            rusqlite::params![json_text(&procedure)?, id],
-        )
-        .map_err(|err| err.to_string())?;
-    }
+    // Check and kernel campaigns also keep a waiting_roll pause here. Write the
+    // object even when it is empty so a finished interruption cannot reload.
+    conn.execute(
+        "UPDATE campaigns SET procedure_state = ?1 WHERE id = ?2",
+        rusqlite::params![json_text(&procedure)?, id],
+    )
+    .map_err(|err| err.to_string())?;
     if let Some(roller) = campaign.get("roller_state") {
         if !roller.is_null() {
             conn.execute(

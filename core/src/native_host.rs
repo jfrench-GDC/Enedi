@@ -324,16 +324,22 @@ fn client_payload(mut response: Value, state: &Value, request: &Value) -> Value 
         .unwrap_or("player");
     if role != "gm" {
         if response.get("view").is_some() && !connection_id.is_empty() {
-            if let Ok(projected) = call(json!({
+            let projected = call(json!({
                 "op": "project",
                 "state": state,
                 "connection_id": connection_id,
-            })) {
-                if projected.get("ok") == Some(&json!(true)) {
-                    if let Some(view) = projected.get("view") {
-                        response["view"] = view.clone();
-                    }
+            }))
+            .ok();
+            if projected
+                .as_ref()
+                .is_some_and(|body| body.get("ok") == Some(&json!(true)))
+            {
+                if let Some(view) = projected.as_ref().and_then(|body| body.get("view")) {
+                    response["view"] = view.clone();
                 }
+            } else if let Some(object) = response.as_object_mut() {
+                // A refused projection must not leave the saved campaign on the wire.
+                object.remove("view");
             }
         }
         hide_gm_pause(&mut response);

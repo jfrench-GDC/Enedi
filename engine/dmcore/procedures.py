@@ -16,6 +16,7 @@ uses the faces it has now.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from typing import Any
 
@@ -37,6 +38,7 @@ STATUSES = (
 OPS = (
     "roll", "read", "compare", "set", "adjust", "condition", "choice", "wait",
     "call", "repeat", "branch", "commit", "cancel", "draw", "shuffle", "move",
+    "place", "amend",
     "face", "pool", "react", "strike", "reveal", "search", "exchange", "exhaust", "ready", "token_draw",
     "token_transfer", "token_face", "token_return", "effect", "emit", "end",
     "advance", "unlock", "target", "reroll",
@@ -48,6 +50,8 @@ READINGS = (
     "highest", "lowest", "sum", "difference", "count", "successes", "margin",
     "faces", "hit", "width", "height",
 )
+PILE_READINGS = ("count", "digest", "icons", "ungrounded")
+MATCH_READINGS = ("matching",)
 
 _DOC_KEYS = {
     "version", "revision", "resources", "tracks", "conditions", "zones", "dice", "pools", "pool", "blows", "cards",
@@ -82,6 +86,8 @@ _STEP_KEYS = {
     "draw": _STEP_COMMON | {"from", "to", "count", "reshuffle_from"},
     "shuffle": _STEP_COMMON | {"zone", "into"},
     "move": _STEP_COMMON | {"card", "from", "to"},
+    "place": _STEP_COMMON | {"card", "zone", "label", "text", "cites", "gap", "icons"},
+    "amend": _STEP_COMMON | {"card", "label", "text", "cites", "gap", "icons"},
     "face": _STEP_COMMON | {"die", "index", "attribute", "resource"},
     "pool": _STEP_COMMON,
     "react": _STEP_COMMON | {"die", "blow", "attribute", "cost", "defence"},
@@ -256,6 +262,21 @@ def _value_type(node: Any, env: dict, path: str, diags: list) -> str:
         if name not in env:
             diags.append(_diag(path, f"missing reference {name}"))
             return "number"
+        if node.get("reading") is not None:
+            reading = node.get("reading")
+            if reading in MATCH_READINGS:
+                if not name.startswith("resource."):
+                    diags.append(_diag(path, "a matching reading needs a resource"))
+                if not node.get("at"):
+                    diags.append(_diag(path + ".at", "a matching reading needs the digest"))
+            else:
+                if reading not in PILE_READINGS:
+                    diags.append(_diag(path + ".reading", "unknown reading"))
+                if not (name.startswith("zone.") or name.startswith("card.")):
+                    diags.append(_diag(path, "a pile reading needs a zone or a card"))
+                if reading == "icons" and not node.get("at"):
+                    diags.append(_diag(path + ".at", "an icon reading needs the icon name"))
+            return "number"
         return env[name]
     if "read" in node:
         roll = str(node["read"])
@@ -409,6 +430,29 @@ def diagnose(document: dict) -> list:
         else:
             diags.append(_diag(path, "a track needs an id"))
 
+    for index, row in enumerate(document.get("zones") or []):
+        path = f"zones.{index}"
+        if not isinstance(row, dict):
+            diags.append(_diag(path, "a zone needs an id"))
+            continue
+        _unknown(row, path, {"id", "initial", "owner", "visibility"}, diags)
+        _id(row.get("id"), path + ".id", diags)
+        if "owner" in row and not str(row.get("owner") or "").strip():
+            diags.append(_diag(path + ".owner", "unknown ownership"))
+        visibility = row.get("visibility")
+        if visibility is not None and visibility not in VISIBILITY:
+            diags.append(_diag(path + ".visibility", "unknown visibility"))
+    for index, row in enumerate(document.get("cards") or []):
+        path = f"cards.{index}"
+        if isinstance(row, str):
+            _id(row, path, diags)
+            continue
+        if not isinstance(row, dict):
+            diags.append(_diag(path, "a card needs an id"))
+            continue
+        _unknown(row, path, {"id", "label", "icons", "cites", "gap", "text", "plays"}, diags)
+        _id(row.get("id"), path + ".id", diags)
+
     procedures = document.get("procedures")
     if not isinstance(procedures, list) or not procedures:
         diags.append(_diag("procedures", "a ruleset needs a procedure"))
@@ -481,6 +525,14 @@ def diagnose(document: dict) -> list:
                 }.get(row.get("type"), "number")
         for tid in tracks:
             env[f"track.{tid}"] = "number"
+        for zone in document.get("zones") or []:
+            if isinstance(zone, dict) and zone.get("id"):
+                env[f"zone.{zone['id']}"] = "collection"
+        for card in document.get("cards") or []:
+            if isinstance(card, dict) and card.get("id"):
+                env[f"card.{card['id']}"] = "card"
+            elif isinstance(card, str):
+                env[f"card.{card}"] = "card"
         if proc.get("player_action") and proc.get("available") is not None:
             guard = proc["available"]
             if isinstance(guard, dict) and any(key in guard for key in ("calc", "all", "any")):
@@ -671,7 +723,9 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
             _walk_steps(step.get("then") or [], env, assigned, calls, at + ".then", diags, resources, procedures)
             _walk_steps(step.get("else") or [], env, assigned, calls, at + ".else", diags, resources, procedures)
         elif op in ("adjust", "advance"):
-            if step.get("target") == "other":
+            if step.get("target") == "party":
+                pass
+            elif step.get("target") == "other":
                 target = resources.get(step.get("resource")) or {}
                 if (op != "adjust" or "track" in step or target.get("owner") != "personal"
                         or target.get("other_write") is not True):
@@ -1396,11 +1450,13 @@ class Runner:
         self.values: dict = {}
         self.facts = _fact_ids(doc.get("facts"))
         self.zones = {}
+        self.cards = [copy.deepcopy(card) for card in (doc.get("cards") or [])]
         self.dice = {}
         self.pool = {}
         self.blows = {}
         self.wounds = {}
         self.aim = ""
+        self.seats = []
         self.tokens = []
         self.effects = []
         self.conditions = []
@@ -1430,6 +1486,8 @@ class Runner:
         self.tracks_meta = {row["id"]: row for row in doc.get("tracks") or [] if isinstance(row, dict)}
         self.procedures = {row["id"]: row for row in doc.get("procedures") or []}
         for zone in doc.get("zones") or []:
+            if _personal_zone(zone):
+                continue
             self.zones[zone["id"]] = [copy.deepcopy(item) for item in zone.get("initial") or []]
         for token in doc.get("token_supply") or []:
             self.tokens.append(dict(token))
@@ -1449,6 +1507,7 @@ class Runner:
         for rid, meta in self.resources.items():
             if meta.get("owner", "personal") == "personal":
                 self.values.setdefault((actor, rid), int(meta.get("initial", 0)))
+        _seed_personal_zones(self.doc, self.zones, actor)
 
     def slot(self, resource_id: str, actor: str):
         meta = self.resources.get(resource_id) or {}
@@ -1465,11 +1524,17 @@ class Runner:
         """Restore durable data without replaying the last command or its outputs."""
         if "values" in state:
             self.values = {tuple(json.loads(k)): v for k, v in state["values"].items()}
-        for name in ("zones", "dice", "pool", "blows", "wounds", "conditions", "effects", "unlocked", "ended", "revealed"):
+        for name in ("zones", "cards", "dice", "pool", "blows", "wounds", "conditions", "effects", "unlocked", "ended", "revealed"):
             if name in state:
                 setattr(self, name, copy.deepcopy(state[name]))
         if "aim" in state:
             self.aim = str(state["aim"] or "")
+        if "seats" in state:
+            self.seats = [
+                str(row.get("id") if isinstance(row, dict) else row)
+                for row in (state.get("seats") or [])
+                if (row.get("id") if isinstance(row, dict) else row)
+            ]
         for name in ("facts", "fired"):
             if name in state:
                 setattr(self, name, set(state[name]))
@@ -1690,7 +1755,8 @@ class Runner:
             "choice": self._op_choice, "wait": self._op_wait, "call": self._op_call,
             "repeat": self._op_repeat, "branch": self._op_branch, "commit": self._op_commit,
             "cancel": self._op_cancel, "draw": self._op_draw, "shuffle": self._op_shuffle,
-            "move": self._op_move, "face": self._op_face, "pool": self._op_pool,
+            "move": self._op_move, "place": self._op_place, "amend": self._op_amend,
+            "face": self._op_face, "pool": self._op_pool,
             "react": self._op_react, "strike": self._op_strike,
             "reveal": self._op_reveal, "search": self._op_search,
             "exchange": self._op_exchange, "exhaust": self._op_exhaust, "ready": self._op_ready,
@@ -1720,6 +1786,21 @@ class Runner:
         if "lit" in node and "calc" not in node and "ref" not in node and "read" not in node:
             return node["lit"]
         if "ref" in node:
+            if node.get("reading") is not None:
+                at = node.get("at")
+                if isinstance(at, dict):
+                    at = self._eval(frame, at)
+                reading = str(node.get("reading"))
+                refer = str(node["ref"])
+                actor = frame.get("actor") or "table"
+                if reading == "matching":
+                    if not refer.startswith("resource."):
+                        raise ProcedureError("a matching reading needs a resource")
+                    want = int(at or 0)
+                    return self._matching_count(refer[9:], want)
+                return _read_pile(
+                    self._live_doc(), self.zones, actor, refer, reading, at,
+                )
             return self._resolve(frame, str(node["ref"]))
         if "read" in node:
             cap = self._capture(frame, str(node["read"]))
@@ -2203,6 +2284,12 @@ class Runner:
         return "next"
 
     def _op_adjust(self, frame, step) -> str:
+        if step.get("target") == "party":
+            for actor in self._party_actors(frame):
+                copy_step = dict(step)
+                copy_step["target"] = actor
+                self._op_adjust(frame, copy_step)
+            return "next"
         if step.get("target") == "other":
             resource = step.get("resource")
             meta = self.resources.get(resource) or {}
@@ -2529,19 +2616,25 @@ class Runner:
     def _op_draw(self, frame, step) -> str:
         source = str(step.get("from") or "draw")
         dest = str(step.get("to") or "hand")
+        actor = str(frame.get("actor") or "table")
+        self.ensure_actor(actor)
+        source_key = _stored_key(self.doc, self.zones, source, actor)
+        dest_key = _stored_key(self.doc, self.zones, dest, actor)
         count = int(step.get("count") or 1)
         count = self._draw_bonus(count)
         drawn = []
         for _ in range(max(0, count)):
-            if not self.zones.get(source):
+            if not self.zones.get(source_key):
                 reshuffle = step.get("reshuffle_from")
-                if reshuffle and self.zones.get(reshuffle):
-                    self._shuffle_into(str(reshuffle), source)
-                if not self.zones.get(source):
+                if reshuffle:
+                    reshuffle_key = _stored_key(self.doc, self.zones, str(reshuffle), actor)
+                    if self.zones.get(reshuffle_key):
+                        self._shuffle_into(reshuffle_key, source_key)
+                if not self.zones.get(source_key):
                     self.events.append({"id": "empty_supply", "for": "table", "payload": {"zone": source}})
                     break
-            card = self.zones[source].pop(0)
-            self.zones.setdefault(dest, []).append(card)
+            card = self.zones[source_key].pop(0)
+            self.zones.setdefault(dest_key, []).append(card)
             drawn.append(card)
             self._record_zone(frame, source, dest, card)
         name = step.get("as")
@@ -2581,7 +2674,11 @@ class Runner:
         })
 
     def _op_shuffle(self, frame, step) -> str:
-        self._shuffle_into(str(step.get("zone") or "discard"), str(step.get("into") or "draw"))
+        actor = str(frame.get("actor") or "table")
+        self.ensure_actor(actor)
+        source = _stored_key(self.doc, self.zones, str(step.get("zone") or "discard"), actor)
+        dest = _stored_key(self.doc, self.zones, str(step.get("into") or "draw"), actor)
+        self._shuffle_into(source, dest)
         self._line(frame, "shuffle", step.get("into") or "draw")
         return "next"
 
@@ -2774,15 +2871,93 @@ class Runner:
             self._adjust(frame, step["resource"], actor, 1, group="effect", committed=True)
         return "next"
 
+    def _live_doc(self):
+        live = dict(self.doc)
+        live["cards"] = self.cards
+        return live
+
+    def _party_actors(self, frame) -> list:
+        actors = set()
+        actor = str(frame.get("actor") or "")
+        if actor:
+            actors.add(actor)
+        for seat in self.seats:
+            if seat:
+                actors.add(str(seat))
+        for key in self.values:
+            if isinstance(key, tuple) and key and key[0] not in ("shared", "track"):
+                actors.add(str(key[0]))
+        return sorted(actors)
+
+    def _held(self, resource: str, actor: str) -> int:
+        meta = self.resources.get(resource) or {}
+        slot = self.slot(resource, actor)
+        if slot in self.values:
+            return int(self.values[slot])
+        return int(meta.get("initial", 0))
+
+    def _matching_count(self, resource: str, want: int) -> int:
+        frame = self.stack[-1] if self.stack else {"actor": "table"}
+        return sum(1 for actor in self._party_actors(frame) if self._held(resource, actor) == want)
+
+    def _upsert_card(self, row: dict) -> None:
+        card_id = str(row.get("id") or "")
+        if not card_id:
+            return
+        for index, card in enumerate(self.cards):
+            current = card.get("id") if isinstance(card, dict) else card
+            if str(current) == card_id:
+                if isinstance(card, dict):
+                    merged = dict(card)
+                    merged.update(row)
+                    self.cards[index] = merged
+                else:
+                    self.cards[index] = dict(row)
+                return
+        self.cards.append(dict(row))
+
+    def _op_place(self, frame, step) -> str:
+        card = str(step.get("card") or "")
+        zone = str(step.get("zone") or "")
+        if not card or not zone:
+            raise ProcedureError("place needs a card and a zone")
+        actor = str(frame.get("actor") or "table")
+        self.ensure_actor(actor)
+        key = _stored_key(self.doc, self.zones, zone, actor)
+        pile = self.zones.setdefault(key, [])
+        if card not in [_card_id(item) for item in pile]:
+            pile.append(card)
+        row = {"id": card}
+        for field in ("label", "text", "cites", "gap", "icons"):
+            if field in step:
+                row[field] = step[field]
+        self._upsert_card(row)
+        return "next"
+
+    def _op_amend(self, frame, step) -> str:
+        card = str(step.get("card") or "")
+        if not card:
+            raise ProcedureError("amend needs a card")
+        row = {"id": card}
+        for field in ("label", "text", "cites", "gap", "icons"):
+            if field in step:
+                row[field] = step[field]
+        self._upsert_card(row)
+        return "next"
+
     def _op_move(self, frame, step) -> str:
         card = self._eval(frame, step.get("card")) if isinstance(step.get("card"), dict) else step.get("card")
         dest = str(step.get("to"))
         source = step.get("from")
-        moved = _take_card(self.zones, card, source)
+        actor = str(frame.get("actor") or "table")
+        self.ensure_actor(actor)
+        source_key = _stored_key(self.doc, self.zones, source, actor) if source else None
+        dest_key = _stored_key(self.doc, self.zones, dest, actor)
+        moved = _take_card(self.zones, card, source_key)
         if moved is None:
             self.events.append({"id": "invalid_target", "for": "table", "payload": {"card": card}})
             return "next"
-        self.zones.setdefault(dest, []).append(moved)
+        self.zones.setdefault(dest_key, []).append(moved)
         self._record_zone(frame, source or "", dest, moved)
         return "next"
 
@@ -2796,7 +2971,10 @@ class Runner:
         return "next"
 
     def _op_search(self, frame, step) -> str:
-        zone = self.zones.get(step.get("zone") or "") or []
+        actor = str(frame.get("actor") or "table")
+        self.ensure_actor(actor)
+        key = _stored_key(self.doc, self.zones, str(step.get("zone") or ""), actor)
+        zone = self.zones.get(key) or []
         want = step.get("card")
         found = next((item for item in zone if _card_id(item) == want), None)
         if step.get("as"):
@@ -3143,7 +3321,7 @@ class Runner:
             "ended": self.ended,
             "unlocked": copy.deepcopy(self.unlocked),
             "conditions": copy.deepcopy(self.conditions),
-            "zones": copy.deepcopy(self.zones),
+            "zones": self._result_zones(frame),
             "waiting": dict(self.pause) if self.pause else None,
             "session": self.to_dict(),
             "values": {json.dumps(list(key)) if isinstance(key, tuple) else str(key): value
@@ -3154,6 +3332,19 @@ class Runner:
         if self.originals:
             result["originals"] = dict(self.originals)
         return result
+
+    def _result_zones(self, frame) -> dict:
+        """Acting-seat view of personal piles, keeping the stored keys."""
+        zones = copy.deepcopy(self.zones)
+        actor = str((frame or {}).get("actor") or "table")
+        for zone in self.doc.get("zones") or []:
+            if not isinstance(zone, dict) or not zone.get("id"):
+                continue
+            zone_id = zone["id"]
+            key = _stored_key(self.doc, zones, zone_id, actor)
+            if key != zone_id and key in zones:
+                zones[zone_id] = copy.deepcopy(zones[key])
+        return zones
 
     def to_dict(self) -> dict:
         frames = []
@@ -3172,11 +3363,13 @@ class Runner:
             "values": {json.dumps(list(key)): value for key, value in self.values.items()},
             "facts": list(self.facts),
             "zones": self.zones,
+            **({"cards": copy.deepcopy(self.cards)} if self.cards != list(self.doc.get("cards") or []) else {}),
             **({"dice": copy.deepcopy(self.dice)} if self.dice else {}),
             **({"pool": copy.deepcopy(self.pool)} if self.pool else {}),
             **({"blows": copy.deepcopy(self.blows)} if self.blows else {}),
             **({"wounds": copy.deepcopy(self.wounds)} if self.wounds else {}),
             **({"aim": self.aim} if self.aim else {}),
+            **({"seats": list(self.seats)} if self.seats else {}),
             "effects": self.effects,
             "conditions": self.conditions,
             "mutations": self.mutations,
@@ -3211,11 +3404,18 @@ class Runner:
         runner.values = {tuple(json.loads(key)): value for key, value in (data.get("values") or {}).items()}
         runner.facts = set(data.get("facts") or [])
         runner.zones = data.get("zones") or {}
+        if "cards" in data:
+            runner.cards = copy.deepcopy(data.get("cards") or [])
         runner.dice = copy.deepcopy(data.get("dice") or {})
         runner.pool = copy.deepcopy(data.get("pool") or {})
         runner.blows = copy.deepcopy(data.get("blows") or {})
         runner.wounds = copy.deepcopy(data.get("wounds") or {})
         runner.aim = str(data.get("aim") or "")
+        runner.seats = [
+            str(row.get("id") if isinstance(row, dict) else row)
+            for row in (data.get("seats") or [])
+            if (row.get("id") if isinstance(row, dict) else row)
+        ]
         runner.effects = data.get("effects") or []
         runner.conditions = data.get("conditions") or []
         runner.mutations = data.get("mutations") or []
@@ -3373,6 +3573,164 @@ def _card_id(card) -> str:
     if isinstance(card, dict):
         return str(card.get("id") or "")
     return str(card)
+
+
+def _personal_zone(zone) -> bool:
+    return isinstance(zone, dict) and zone.get("owner") == "personal"
+
+
+def _zone_meta(doc, zone_id):
+    for zone in doc.get("zones") or []:
+        if isinstance(zone, dict) and zone.get("id") == zone_id:
+            return zone
+    return None
+
+
+def _card_meta(doc, card_id):
+    for card in doc.get("cards") or []:
+        if isinstance(card, dict) and card.get("id") == card_id:
+            return card
+        if card == card_id:
+            return {"id": card_id}
+    return None
+
+
+def _pile_key(doc, zone, actor) -> str:
+    meta = _zone_meta(doc, zone)
+    if meta and _personal_zone(meta) and actor:
+        return f"{actor}/{zone}"
+    return str(zone)
+
+
+def _stored_key(doc, zones, zone, actor) -> str:
+    key = _pile_key(doc, zone, actor)
+    if key in zones:
+        return key
+    if key != zone and zone in zones:
+        return str(zone)
+    return key
+
+
+def _seed_personal_zones(doc, zones, actor) -> None:
+    if not actor:
+        return
+    for zone in doc.get("zones") or []:
+        if not _personal_zone(zone) or not zone.get("id"):
+            continue
+        zone_id = zone["id"]
+        if zone_id in zones:
+            continue
+        key = f"{actor}/{zone_id}"
+        zones.setdefault(key, [copy.deepcopy(item) for item in zone.get("initial") or []])
+
+
+def _zone_visible(zone, actor, gm=False) -> bool:
+    if gm:
+        return True
+    visibility = (zone or {}).get("visibility") or "public"
+    if visibility == "gm":
+        return False
+    if visibility == "owner":
+        owner = (zone or {}).get("owner") or ""
+        return owner in ("", "personal", actor)
+    return True
+
+
+def project_zones(doc, zones, actor, gm=False) -> dict:
+    """Seat view of card piles. Hidden and other seats' personal piles stay off."""
+    out = {}
+    stored = zones or {}
+    for zone in doc.get("zones") or []:
+        if not isinstance(zone, dict) or not zone.get("id"):
+            continue
+        zone_id = zone["id"]
+        if not _zone_visible(zone, actor, gm):
+            continue
+        key = _stored_key(doc, stored, zone_id, actor)
+        pile = stored.get(key, stored.get(zone_id, []))
+        out[zone_id] = [_card_id(card) for card in pile]
+    if gm:
+        for key, pile in stored.items():
+            out.setdefault(key, [_card_id(card) for card in pile])
+    else:
+        for key, pile in stored.items():
+            if "/" in str(key) or key in out:
+                continue
+            meta = _zone_meta(doc, key)
+            if meta is None or _zone_visible(meta, actor, gm):
+                out[key] = [_card_id(card) for card in pile]
+    return out
+
+
+def _cites_of(card) -> list:
+    cites = []
+    for item in (card or {}).get("cites") or []:
+        text = str(item).strip()
+        if text:
+            cites.append(text)
+    cites.sort()
+    return cites
+
+
+def _grounded(card) -> bool:
+    return bool((card or {}).get("gap")) or bool(_cites_of(card))
+
+
+def _icon_count(doc, card_id, icon) -> int:
+    meta = _card_meta(doc, card_id) or {}
+    icons = meta.get("icons") or {}
+    try:
+        return int(icons.get(icon) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _pile_cards(doc, zones, zone, actor) -> list:
+    key = _stored_key(doc, zones, zone, actor)
+    pile = zones.get(key, zones.get(zone, []))
+    return [_card_id(card) for card in pile if _card_id(card)]
+
+
+def _digest_of(doc, cards) -> int:
+    if not cards:
+        return 0
+    rows = []
+    for card_id in cards:
+        meta = _card_meta(doc, card_id) or {}
+        rows.append({
+            "id": str(card_id).strip(),
+            "text": str(meta.get("text") or "").strip(),
+            "cites": _cites_of(meta),
+            "gap": bool(meta.get("gap")),
+        })
+    payload = json.dumps(rows, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    digest = int(hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12], 16)
+    return digest or 1
+
+
+def _read_pile(doc, zones, actor, refer, reading, at=None):
+    if refer.startswith("zone."):
+        cards = _pile_cards(doc, zones, refer[5:], actor)
+        if reading == "count":
+            return len(cards)
+        if reading == "icons":
+            icon = str(at or "")
+            if not icon:
+                raise ProcedureError("an icon reading needs the icon name")
+            return sum(_icon_count(doc, card, icon) for card in cards)
+        if reading == "ungrounded":
+            return sum(1 for card in cards if not _grounded(_card_meta(doc, card)))
+        if reading == "digest":
+            return _digest_of(doc, cards)
+        raise ProcedureError(f"unknown reading {reading}")
+    if refer.startswith("card."):
+        if reading == "icons":
+            icon = str(at or "")
+            if not icon:
+                raise ProcedureError("an icon reading needs the icon name")
+            return _icon_count(doc, refer[5:], icon)
+        raise ProcedureError(f"unknown reading {reading}")
+    raise ProcedureError(f"missing reference {refer}")
 
 
 def _take_card(zones, card, source=None):

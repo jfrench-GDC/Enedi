@@ -261,7 +261,7 @@ impl<'a> Trial<'a> {
     fn base(&self, a: &Amount) -> Result<i64> {
         let k = match a {
             Amount::Literal(n) => return Ok(*n),
-            Amount::Read(k) => k,
+            Amount::Read { read: k, .. } => k,
         };
         if let Some(n) = self.state.balances.get(k) {
             return Ok(*n);
@@ -279,7 +279,7 @@ impl<'a> Trial<'a> {
     }
     fn amount(&self, a: &Amount) -> Result<i64> {
         let mut n = self.base(a)?;
-        if let Amount::Read(k) = a {
+        if let Amount::Read { read: k, .. } = a {
             // A modifier reads the unmodified snapshot, never its own output.
             let mut mods = self.modifiers.clone();
             for key in self.state.conditions.keys() {
@@ -685,10 +685,8 @@ impl<'a> Trial<'a> {
         Ok(())
     }
     fn authored_field(amount: &Amount) -> Option<&str> {
-        let Amount::Read(key) = amount else {
-            return None;
-        };
-        (key.split('.').nth(1) == Some("field")).then_some(key.as_str())
+        let key = amount.read_key()?;
+        (key.split('.').nth(1) == Some("field")).then_some(key)
     }
     /// An ability reads a field only when the template's object type carries it.
     fn object_fields(&self, template_key: &str, ability: &Ability) -> Result<()> {

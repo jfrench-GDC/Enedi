@@ -769,6 +769,8 @@ def _fixtures():
         ("draw", [{"op": "draw", "from": "draw", "to": "hand", "count": 1}], {"zones": cards}),
         ("shuffle", [{"op": "shuffle", "zone": "discard", "into": "draw"}], {"zones": cards}),
         ("move", [{"op": "move", "card": "spark", "from": "draw", "to": "hand"}], {"zones": cards}),
+        ("place", [{"op": "place", "card": "spark", "zone": "hand", "text": "Spark"}], {"zones": cards}),
+        ("amend", [{"op": "amend", "card": "spark", "text": "Spark"}], {"zones": cards}),
         ("reveal", [{"op": "reveal", "card": "spark"}], {"zones": cards}),
         ("search", [{"op": "search", "zone": "draw", "card": "spark", "as": "found"}], {"zones": cards}),
         ("exchange", [{"op": "exchange", "left": "spark", "right": "bolt"}], {"zones": cards}),

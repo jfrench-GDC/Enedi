@@ -656,6 +656,16 @@ class App:
         """A second connection reads the campaign this table already saved."""
         return self.presence.attach(str(connection_id), str(self.engine.campaign.id))
 
+    def record_host_claim(self, seat_id: str) -> dict | None:
+        """Copy a seat this table already verified onto the Rust session host."""
+        held = self.seats.claims.get(str(seat_id))
+        if held is None:
+            return None
+        claim = getattr(self.presence, "claim", None)
+        if not callable(claim):
+            return None
+        return claim(str(seat_id), held.seat_id, held.claim_id)
+
     def detach_connection(self, connection_id: str) -> dict:
         """Leave the session. The saved campaign remains for the other connections."""
         return self.presence.detach(str(connection_id))
@@ -668,6 +678,7 @@ class App:
         role = "gm" if getattr(_request_ctx, "gm", False) or connection_id == TABLE_CONNECTION else "player"
         if connection_id != TABLE_CONNECTION:
             self.attach_connection(connection_id)
+            self.record_host_claim(connection_id)
         bind_engine_session(engine, self.presence, connection_id, role=role)
 
     def _refusal_for_command(self) -> dict | None:
@@ -930,6 +941,11 @@ class App:
         if not attached.get("ok"):
             self.seats.release(claim.seat_id)
             return False, str(attached.get("message") or "no session"), None
+        hosted = self.record_host_claim(claim.seat_id)
+        if hosted is not None and not hosted.get("ok"):
+            self.seats.release(claim.seat_id)
+            self.detach_connection(claim.seat_id)
+            return False, str(hosted.get("message") or "could not claim the seat"), None
         if not was_reclaim:
             self.bump_state_revision()
         return True, None, {"seat": claim.seat_id, "claim_id": claim.claim_id, "name": claim.label}
@@ -4008,6 +4024,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         solo = app.seats.auto_solo(app.engine.campaign)
                         if solo is not None and not self._seat_claim()[0]:
                             if app.attach_connection(solo.seat_id).get("ok"):
+                                app.record_host_claim(solo.seat_id)
                                 cookies.extend(self._set_auth_cookies(
                                     seat=solo.seat_id, claim_id=solo.claim_id,
                                     include_token=False))
@@ -4123,6 +4140,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     if not seat_id and view is app and (host or not app.guest_token):
                         solo = app.seats.auto_solo(app.engine.campaign)
                         if solo is not None and app.attach_connection(solo.seat_id).get("ok"):
+                            app.record_host_claim(solo.seat_id)
                             cookies = self._set_auth_cookies(
                                 seat=solo.seat_id, claim_id=solo.claim_id,
                                 include_token=False)

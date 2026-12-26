@@ -5,7 +5,8 @@
 //! and the save is left unchanged. An attached procedure command is applied
 //! through [`crate::executor::apply_command`]. Presence, seats, prompts,
 //! transcript, and turn order persist with the campaign. Player projections
-//! omit secrets and facts that seat has not learned.
+//! omit secrets, facts that seat has not learned, and piles that seat may
+//! not see.
 
 use std::collections::BTreeMap;
 
@@ -520,12 +521,7 @@ fn apply_attached(
             let same = stored.get("command") == Some(&command)
                 || stored.get("payload") == Some(&command_payload(&command));
             if same {
-                let mut body = stored.clone();
-                if let Some(object) = body.as_object_mut() {
-                    object.insert("state".into(), state_value(state));
-                    object.insert("duplicate".into(), json!(true));
-                }
-                return body;
+                return duplicate_receipt(state, connection_id, campaign, stored);
             }
             return refusal(
                 state,
@@ -535,7 +531,7 @@ fn apply_attached(
             );
         }
     }
-    let applied = match apply_command(&session.to_string(), &command.to_string()) {
+    let mut applied = match apply_command(&session.to_string(), &command.to_string()) {
         Ok(body) => match serde_json::from_str::<Value>(&body) {
             Ok(value) => value,
             Err(err) => {
@@ -546,17 +542,26 @@ fn apply_attached(
             return refusal(state, "REFUSED", err, None);
         }
     };
+    if let Some(actor) = command
+        .get("actor")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+    {
+        stamp_traffic_actor(&mut applied, session, actor);
+    }
     let mut next = state.clone();
     next.previous = Some(next.campaigns.clone());
     let mut saved = campaign.clone();
     if let Some(object) = saved.as_object_mut() {
         if let Some(session) = applied.get("session") {
-            object.insert("session".into(), session.clone());
-            if let Some(pending) = pending_from_session(session, &applied) {
+            let mut session = session.clone();
+            keep_party_session_seats(&mut session, campaign);
+            if let Some(pending) = pending_from_session(&session, &applied) {
                 object.insert("pending".into(), pending);
             } else {
                 object.remove("pending");
             }
+            object.insert("session".into(), session);
         }
         if let Some(status) = applied.get("status") {
             object.insert("status".into(), status.clone());
@@ -579,8 +584,13 @@ fn apply_attached(
         .insert(campaign_id.to_string(), saved.clone());
     refresh_turn_order(&mut next, &saved);
     let role = role_for(&next, connection_id, &Value::Null);
-    let seat = match seat_for(&next, connection_id, &Value::Null) {
+    let seat = match seat_for(&next, connection_id, &Value::Null, &saved, &role) {
         Ok(seat) => seat,
+        Err(body) if role != "gm" && bound_player_seat(&next, connection_id, &saved).is_none() => {
+            let _ = body;
+            // The command already applied. An unseated player still sees only the public table.
+            String::new()
+        }
         Err(body) => return body,
     };
     let view = project_campaign(&saved, &seat, &role);
@@ -610,6 +620,9 @@ fn apply_attached(
             stored_object.insert("command".into(), command.clone());
             stored_object.insert("payload".into(), command_payload(&command));
         }
+        if let Some(stored_object) = stored.as_object_mut() {
+            stored_object.insert("applied".into(), applied.clone());
+        }
         next.receipts.insert(id.to_string(), stored);
         if let Some(object) = body.as_object_mut() {
             object.insert("state".into(), state_value(&next));
@@ -621,11 +634,11 @@ fn apply_attached(
 fn prompt(state: &HostState, connection_id: &Value, seat: &Value, role: &Value) -> Value {
     match session_campaign(state, connection_id) {
         Ok((connection_id, campaign_id, campaign)) => {
-            let seat = match seat_for(state, &connection_id, seat) {
+            let role = role_for(state, &connection_id, role);
+            let seat = match seat_for(state, &connection_id, seat, campaign, &role) {
                 Ok(seat) => seat,
                 Err(body) => return body,
             };
-            let role = role_for(state, &connection_id, role);
             let prompt = prompt_for(campaign, &seat, &role);
             let mut body = ok(
                 "PROMPT",
@@ -648,11 +661,20 @@ fn prompt(state: &HostState, connection_id: &Value, seat: &Value, role: &Value) 
 fn project_view(state: &HostState, connection_id: &Value, seat: &Value, role: &Value) -> Value {
     match session_campaign(state, connection_id) {
         Ok((connection_id, campaign_id, campaign)) => {
-            let seat = match seat_for(state, &connection_id, seat) {
+            let role = role_for(state, &connection_id, role);
+            let seat = match seat_for(state, &connection_id, seat, campaign, &role) {
                 Ok(seat) => seat,
+                Err(body)
+                    if role != "gm"
+                        && seat.as_str().unwrap_or("").is_empty()
+                        && bound_player_seat(state, &connection_id, campaign).is_none() =>
+                {
+                    let _ = body;
+                    // A lobby guest holds no party seat. Project the public table only.
+                    String::new()
+                }
                 Err(body) => return body,
             };
-            let role = role_for(state, &connection_id, role);
             let view = project_campaign(campaign, &seat, &role);
             ok(
                 "PROJECTED",
@@ -724,11 +746,15 @@ fn join(
         .roles
         .get(connection)
         .map(String::as_str)
-        .unwrap_or("player");
-    let view = next
-        .campaigns
-        .get(campaign)
-        .map(|campaign| project_campaign(campaign, connection, role));
+        .unwrap_or("player")
+        .to_string();
+    let view = next.campaigns.get(campaign).map(|saved| {
+        match seat_for(&next, connection, &Value::Null, saved, &role) {
+            Ok(seat) => project_campaign(saved, &seat, &role),
+            // A lobby guest has joined, but holds no party seat yet.
+            Err(_) => project_campaign(saved, "", &role),
+        }
+    });
     let mut body = ok(
         "JOINED",
         "joined the table".into(),
@@ -903,9 +929,24 @@ fn reconnect(
     }
     issue_connection_token(&mut next, connection_id_text);
     let role = role_for(&next, connection_id_text, &Value::Null);
-    let seat = match seat_for(&next, connection_id_text, seat) {
-        Ok(seat) => seat,
-        Err(body) => return body,
+    let campaign = next
+        .connections
+        .get(connection_id_text)
+        .and_then(|id| next.campaigns.get(id));
+    let seat = match campaign {
+        Some(saved) => match seat_for(&next, connection_id_text, seat, saved, &role) {
+            Ok(seat) => seat,
+            Err(body)
+                if role != "gm"
+                    && seat.as_str().unwrap_or("").is_empty()
+                    && bound_player_seat(&next, connection_id_text, saved).is_none() =>
+            {
+                let _ = body;
+                String::new()
+            }
+            Err(body) => return body,
+        },
+        None => connection_id_text.to_string(),
     };
     let campaign = next
         .connections
@@ -954,6 +995,21 @@ fn claim_seat(
     };
     if !state.connections.contains_key(connection_id) {
         return no_session(state);
+    }
+    if let Some(campaign) = state
+        .connections
+        .get(connection_id)
+        .and_then(|campaign_id| state.campaigns.get(campaign_id))
+    {
+        let party = party_seats(campaign);
+        if !party.iter().any(|name| name == seat) {
+            return refusal(
+                state,
+                "SEAT_MISMATCH",
+                "this connection may only claim a party seat".into(),
+                Some("seat"),
+            );
+        }
     }
     if let Some(held) = state.seats.get(seat) {
         let held_claim = held.get("claim_id").and_then(Value::as_str).unwrap_or("");
@@ -1514,21 +1570,148 @@ fn claimed_seat<'a>(state: &'a HostState, connection_id: &str) -> Option<&'a str
     None
 }
 
-fn seat_for(state: &HostState, connection_id: &str, seat: &Value) -> Result<String, Value> {
-    if let Some(claimed) = claimed_seat(state, connection_id) {
-        if let Some(requested) = seat.as_str() {
-            if !requested.is_empty() && requested != claimed {
-                return Err(refusal(
-                    state,
-                    "SEAT_MISMATCH",
-                    "this connection may only use the seat it claimed".into(),
-                    Some("seat"),
-                ));
+fn seat_label(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| value.get("id").and_then(Value::as_str).map(str::to_string))
+}
+
+fn party_seats(campaign: &Value) -> Vec<String> {
+    // `/session/seats` is not the allowlist. A play command can copy client
+    // `view.seats` onto the procedure session, and a successful apply persists
+    // that array. Authored seats, turn order, and party PCs stay the source.
+    for pointer in ["/seats", "/turn_order"] {
+        if let Some(rows) = campaign.pointer(pointer).and_then(Value::as_array) {
+            let names: Vec<String> = rows.iter().filter_map(seat_label).collect();
+            if !names.is_empty() {
+                return names;
             }
         }
-        return Ok(claimed.to_string());
     }
-    Ok(connection_id.to_string())
+    party_pcs(campaign)
+}
+
+fn restrict_view_seats(command: &mut Value, campaign: &Value) {
+    let party = party_seats(campaign);
+    let Some(view) = command.get_mut("view").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let Some(rows) = view.get("seats").and_then(Value::as_array) else {
+        return;
+    };
+    let kept: Vec<Value> = rows
+        .iter()
+        .filter(|row| seat_label(row).is_some_and(|id| party.iter().any(|name| name == &id)))
+        .cloned()
+        .collect();
+    view.insert("seats".into(), json!(kept));
+}
+
+fn keep_party_session_seats(session: &mut Value, campaign: &Value) {
+    let Some(object) = session.as_object_mut() else {
+        return;
+    };
+    if !object.contains_key("seats") {
+        return;
+    }
+    let party = party_seats(campaign);
+    if party.is_empty() {
+        object.remove("seats");
+        return;
+    }
+    object.insert("seats".into(), json!(party));
+}
+
+/// Live `campaign_snapshot()` dumps keep party PCs under `entities` and omit
+/// `/seats`, `/session/seats`, and `turn_order`. Those PC ids are the seats.
+fn party_pcs(campaign: &Value) -> Vec<String> {
+    let mut names = Vec::new();
+    collect_party_pcs(campaign.get("entities"), &mut names);
+    if names.is_empty() {
+        collect_party_pcs(
+            campaign
+                .pointer("/session/entities")
+                .or_else(|| campaign.pointer("/runtime/entities")),
+            &mut names,
+        );
+    }
+    names
+}
+
+fn collect_party_pcs(entities: Option<&Value>, names: &mut Vec<String>) {
+    match entities {
+        Some(Value::Object(map)) => {
+            for (key, row) in map {
+                push_party_pc(row, Some(key.as_str()), names);
+            }
+        }
+        Some(Value::Array(rows)) => {
+            for row in rows {
+                push_party_pc(row, None, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn push_party_pc(row: &Value, fallback_id: Option<&str>, names: &mut Vec<String>) {
+    if row.get("kind").and_then(Value::as_str) != Some("pc") {
+        return;
+    }
+    let id = row
+        .get("id")
+        .and_then(Value::as_str)
+        .or(fallback_id)
+        .unwrap_or("");
+    if id.is_empty() || names.iter().any(|name| name == id) {
+        return;
+    }
+    names.push(id.to_string());
+}
+
+fn bound_player_seat(state: &HostState, connection_id: &str, campaign: &Value) -> Option<String> {
+    let party = party_seats(campaign);
+    let claimed = claimed_seat(state, connection_id)?;
+    if party.iter().any(|name| name == claimed) {
+        Some(claimed.to_string())
+    } else {
+        None
+    }
+}
+
+fn seat_for(
+    state: &HostState,
+    connection_id: &str,
+    seat: &Value,
+    campaign: &Value,
+    role: &str,
+) -> Result<String, Value> {
+    if role == "gm" {
+        if let Some(claimed) = claimed_seat(state, connection_id) {
+            return Ok(claimed.to_string());
+        }
+        return Ok(connection_id.to_string());
+    }
+    let Some(bound) = bound_player_seat(state, connection_id, campaign) else {
+        return Err(refusal(
+            state,
+            "SEAT_MISMATCH",
+            "this connection may only project the seat it holds".into(),
+            Some("seat"),
+        ));
+    };
+    if let Some(requested) = seat.as_str() {
+        if !requested.is_empty() && requested != bound {
+            return Err(refusal(
+                state,
+                "SEAT_MISMATCH",
+                "this connection may only use the seat it claimed".into(),
+                Some("seat"),
+            ));
+        }
+    }
+    Ok(bound)
 }
 
 fn bind_command(
@@ -1538,8 +1721,13 @@ fn bind_command(
     command: &Value,
 ) -> Result<Value, Value> {
     let role = role_for(state, connection_id, &Value::Null);
-    let seat = acting_seat(state, connection_id)?;
+    let seat = if role == "gm" {
+        claimed_seat(state, connection_id).unwrap_or(connection_id)
+    } else {
+        acting_seat(state, connection_id, campaign)?
+    };
     let mut bound = command.clone();
+    restrict_view_seats(&mut bound, campaign);
     let kind = bound
         .get("type")
         .and_then(Value::as_str)
@@ -1563,6 +1751,28 @@ fn bind_command(
             }
         } else if matches!(kind.as_str(), "play" | "end_turn") {
             bound["actor"] = json!(seat);
+        }
+        if kind == "play" {
+            // The executor prefers inputs.actor over command.actor. A seated
+            // player may only play as the seat this connection holds.
+            if let Some(input_actor) = bound.pointer("/inputs/actor") {
+                if !input_actor.is_null() {
+                    let name = input_actor.as_str().unwrap_or("");
+                    if !name.is_empty() && name != seat {
+                        return Err(refusal(
+                            state,
+                            "ACTOR_MISMATCH",
+                            "this connection may only act as the seat it claimed".into(),
+                            Some("actor"),
+                        ));
+                    }
+                }
+            }
+            bound["actor"] = json!(seat);
+            if !bound.get("inputs").is_some_and(Value::is_object) {
+                bound["inputs"] = json!({});
+            }
+            bound["inputs"]["actor"] = json!(seat);
         }
         if matches!(kind.as_str(), "answer" | "cancel") {
             if let Some(pause) = pending_pause(campaign) {
@@ -1588,6 +1798,7 @@ fn bind_command(
                     ));
                 }
             }
+            bound["actor"] = json!(seat);
         }
     }
     Ok(bound)
@@ -1646,25 +1857,33 @@ fn pending_record(campaign: &Value) -> Option<&Value> {
     })
 }
 
-fn acting_seat<'a>(state: &'a HostState, connection_id: &'a str) -> Result<&'a str, Value> {
-    if let Some(claimed) = claimed_seat(state, connection_id) {
-        return Ok(claimed);
+fn acting_seat<'a>(
+    state: &'a HostState,
+    connection_id: &'a str,
+    campaign: &Value,
+) -> Result<&'a str, Value> {
+    let party = party_seats(campaign);
+    // No recognized party list means no player may act. An empty allowlist
+    // must not treat the connection id as a seat.
+    if party.is_empty() {
+        return Err(refusal(
+            state,
+            "ACTOR_MISMATCH",
+            "this connection may only act as the seat it claimed".into(),
+            Some("actor"),
+        ));
     }
-    if let Some(held) = state.seats.get(connection_id) {
-        let holder = held
-            .get("connection_id")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if !holder.is_empty() && holder != connection_id {
-            return Err(refusal(
-                state,
-                "ACTOR_MISMATCH",
-                "this connection may only act as the seat it claimed".into(),
-                Some("actor"),
-            ));
+    if let Some(claimed) = claimed_seat(state, connection_id) {
+        if party.iter().any(|name| name == claimed) {
+            return Ok(claimed);
         }
     }
-    Ok(connection_id)
+    Err(refusal(
+        state,
+        "ACTOR_MISMATCH",
+        "this connection may only act as the seat it claimed".into(),
+        Some("actor"),
+    ))
 }
 
 fn connection_is_bound(state: &HostState, connection_id: &str) -> bool {
@@ -1749,6 +1968,7 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     let catalog = fact_catalog(campaign, applied);
     let mut result = redact_value(applied, seat, &catalog);
     hide_gm_pause(&mut result);
+    hide_piles(&mut result, campaign, seat);
     result
 }
 
@@ -1855,7 +2075,525 @@ fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
         return campaign.clone();
     }
     let catalog = fact_catalog(campaign, campaign);
-    redact_value(campaign, seat, &catalog)
+    let mut view = redact_value(campaign, seat, &catalog);
+    hide_piles(&mut view, campaign, seat);
+    view
+}
+
+fn find_pile_document(value: &Value) -> Option<Value> {
+    for pointer in [
+        "/document",
+        "/session/document",
+        "/runtime/document",
+        "/pending/session/document",
+        "/procedure_state/document",
+    ] {
+        if let Some(doc) = value.pointer(pointer) {
+            if doc.get("zones").and_then(Value::as_array).is_some() {
+                return Some(doc.clone());
+            }
+        }
+    }
+    None
+}
+
+fn pile_document(campaign: &Value, extra: &Value) -> Value {
+    find_pile_document(extra)
+        .or_else(|| find_pile_document(campaign))
+        .unwrap_or_else(|| json!({}))
+}
+
+/// Player apply results and campaign views keep only the piles that seat may
+/// see. The saved campaign still holds every stored key.
+fn hide_piles(value: &mut Value, campaign: &Value, seat: &str) {
+    let doc = pile_document(campaign, value);
+    // Command-log events stay executor-shaped in the save so replay can
+    // match them. The player clone can still name the acting seat.
+    stamp_command_log_for_view(value);
+    hide_pile_maps(value, &doc, seat);
+    let visible = visible_card_ids(value);
+    let hidden = hidden_card_ids(campaign, &doc, seat);
+    let catalog = catalog_card_ids(&doc);
+    hide_hidden_traffic(value, campaign, &doc, &visible, &hidden, &catalog, seat);
+}
+
+fn visible_card_ids(value: &Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    collect_visible_card_ids(value, &mut ids);
+    ids
+}
+
+fn collect_visible_card_ids(value: &Value, ids: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(zones) = map.get("zones").and_then(Value::as_object) {
+                for cards in zones.values() {
+                    for card in cards.as_array().into_iter().flatten() {
+                        let id = crate::piles::card_id(card);
+                        if !id.is_empty() && !ids.iter().any(|seen| seen == &id) {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+            for (key, child) in map {
+                if key != "zones" {
+                    collect_visible_card_ids(child, ids);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_visible_card_ids(item, ids);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn hidden_card_ids(campaign: &Value, doc: &Value, seat: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    collect_hidden_card_ids(campaign, doc, seat, &mut ids);
+    ids
+}
+
+fn collect_hidden_card_ids(value: &Value, doc: &Value, seat: &str, ids: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(zones) = map.get("zones").and_then(Value::as_object) {
+                for (key, cards) in zones {
+                    if stored_pile_visible(doc, key, seat) {
+                        continue;
+                    }
+                    for card in cards.as_array().into_iter().flatten() {
+                        let id = crate::piles::card_id(card);
+                        if !id.is_empty() && !ids.iter().any(|seen| seen == &id) {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+            for (key, child) in map {
+                if key != "zones" {
+                    collect_hidden_card_ids(child, doc, seat, ids);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_hidden_card_ids(item, doc, seat, ids);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn stored_pile_visible(doc: &Value, key: &str, seat: &str) -> bool {
+    if let Some((owner, zone)) = key.split_once('/') {
+        if owner != seat {
+            return false;
+        }
+        return crate::piles::zone_meta(doc, zone)
+            .map(|meta| crate::piles::visible(meta, seat, false))
+            .unwrap_or(false);
+    }
+    crate::piles::zone_meta(doc, key)
+        .map(|meta| crate::piles::visible(meta, seat, false))
+        .unwrap_or(false)
+}
+
+fn catalog_card_ids(doc: &Value) -> Vec<String> {
+    doc.get("cards")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(crate::piles::card_id)
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+fn hide_hidden_traffic(
+    value: &mut Value,
+    campaign: &Value,
+    doc: &Value,
+    visible: &[String],
+    hidden: &[String],
+    catalog: &[String],
+    seat: &str,
+) {
+    match value {
+        Value::Object(map) => {
+            for key in ["mutations", "events", "trace"] {
+                if let Some(Value::Array(rows)) = map.get_mut(key) {
+                    rows.retain(|row| {
+                        traffic_visible(row, campaign, doc, visible, hidden, catalog, seat)
+                    });
+                }
+            }
+            let keys: Vec<String> = map.keys().cloned().collect();
+            for key in keys {
+                if let Some(child) = map.get_mut(&key) {
+                    hide_hidden_traffic(child, campaign, doc, visible, hidden, catalog, seat);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                hide_hidden_traffic(item, campaign, doc, visible, hidden, catalog, seat);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn traffic_visible(
+    row: &Value,
+    campaign: &Value,
+    doc: &Value,
+    visible: &[String],
+    hidden: &[String],
+    catalog: &[String],
+    seat: &str,
+) -> bool {
+    let mut names = Vec::new();
+    collect_traffic_names(row, &mut names);
+    if names.iter().any(|name| {
+        name.contains('/') && {
+            let owner = name.split('/').next().unwrap_or("");
+            !owner.is_empty() && owner != seat
+        }
+    }) {
+        return false;
+    }
+    let cards = traffic_card_ids(row, catalog);
+    if cards.is_empty() {
+        return true;
+    }
+    let actor = traffic_actor(row);
+    if actor.as_deref() == Some(seat) {
+        return true;
+    }
+    if actor.is_none() && dest_pile_unique_to_seat(campaign, doc, seat, row, &cards) {
+        return true;
+    }
+    // Another seat holding the same authored id does not make that seat's
+    // hidden move public. A card that also sits in a pile this viewer cannot
+    // see stays off the row unless this seat acted.
+    cards.iter().all(|card| {
+        visible.iter().any(|seen| seen == card) && !hidden.iter().any(|seen| seen == card)
+    })
+}
+
+fn stored_campaign_zones(campaign: &Value) -> Option<&Value> {
+    campaign
+        .pointer("/session/zones")
+        .or_else(|| campaign.pointer("/procedure_state/zones"))
+        .or_else(|| campaign.pointer("/pending/session/zones"))
+        .or_else(|| campaign.get("zones"))
+}
+
+fn pile_holds_cards(zones: &Value, key: &str, cards: &[String]) -> bool {
+    let Some(pile) = zones.get(key).and_then(Value::as_array) else {
+        return false;
+    };
+    cards
+        .iter()
+        .all(|card| pile.iter().any(|item| crate::piles::card_id(item) == *card))
+}
+
+fn dest_pile_unique_to_seat(
+    campaign: &Value,
+    doc: &Value,
+    seat: &str,
+    row: &Value,
+    cards: &[String],
+) -> bool {
+    let dest = row
+        .get("after")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            row.get("key")
+                .and_then(Value::as_array)
+                .and_then(|key| key.get(2))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("");
+    if dest.is_empty() {
+        return false;
+    }
+    let personal = crate::piles::zone_meta(doc, dest)
+        .and_then(|meta| meta.get("owner"))
+        .and_then(Value::as_str)
+        == Some("personal");
+    if !personal {
+        return false;
+    }
+    let Some(zones) = stored_campaign_zones(campaign) else {
+        return false;
+    };
+    // A bare zone id is a historical shared pile. It cannot prove that this
+    // seat is the only holder of the named card.
+    let own_key = format!("{seat}/{dest}");
+    if zones.get(&own_key).is_none() || !pile_holds_cards(zones, &own_key, cards) {
+        return false;
+    }
+    let Some(map) = zones.as_object() else {
+        return true;
+    };
+    !map.iter().any(|(key, _)| {
+        key.split_once('/')
+            .is_some_and(|(owner, zone)| owner != seat && zone == dest)
+            && pile_holds_cards(zones, key, cards)
+    })
+}
+
+fn stamp_command_log_for_view(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Object(log)) = map.get_mut("command_log") {
+                for entry in log.values_mut() {
+                    let actor = entry
+                        .pointer("/request/actor")
+                        .or_else(|| entry.pointer("/request/inputs/actor"))
+                        .and_then(Value::as_str)
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_string);
+                    let Some(actor) = actor else {
+                        continue;
+                    };
+                    let Some(events) = entry.get_mut("events").and_then(Value::as_array_mut) else {
+                        continue;
+                    };
+                    for event in events {
+                        if event.pointer("/payload/actor").is_some() {
+                            continue;
+                        }
+                        if let Some(payload) =
+                            event.get_mut("payload").and_then(Value::as_object_mut)
+                        {
+                            payload.insert("actor".into(), json!(actor));
+                        }
+                    }
+                }
+            }
+            for child in map.values_mut() {
+                stamp_command_log_for_view(child);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                stamp_command_log_for_view(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn traffic_actor(row: &Value) -> Option<String> {
+    row.get("actor")
+        .and_then(Value::as_str)
+        .or_else(|| row.pointer("/payload/actor").and_then(Value::as_str))
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+}
+
+fn traffic_card_ids(row: &Value, catalog: &[String]) -> Vec<String> {
+    let mut ids = Vec::new();
+    collect_row_card_ids(row, catalog, &mut ids);
+    ids
+}
+
+fn collect_row_card_ids(value: &Value, catalog: &[String], ids: &mut Vec<String>) {
+    match value {
+        Value::String(text) => {
+            if catalog.iter().any(|card| card == text) {
+                push_card_id(ids, text);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_row_card_ids(item, catalog, ids);
+            }
+        }
+        Value::Object(map) => {
+            for (key, child) in map {
+                if key == "card" || key == "before" {
+                    let id = crate::piles::card_id(child);
+                    if !id.is_empty() {
+                        push_card_id(ids, &id);
+                    }
+                }
+                collect_row_card_ids(child, catalog, ids);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn push_card_id(ids: &mut Vec<String>, id: &str) {
+    if !ids.iter().any(|seen| seen == id) {
+        ids.push(id.to_string());
+    }
+}
+
+fn stamp_traffic_actor(applied: &mut Value, previous: &Value, actor: &str) {
+    stamp_rows(applied, previous, actor);
+    if let Some(session) = applied.get_mut("session") {
+        stamp_rows(session, previous, actor);
+    }
+}
+
+fn stamp_rows(value: &mut Value, previous: &Value, actor: &str) {
+    stamp_row_list(value, previous, "mutations", actor, false);
+    stamp_row_list(value, previous, "events", actor, true);
+    stamp_row_list(value, previous, "trace", actor, false);
+}
+
+fn stamp_row_list(value: &mut Value, previous: &Value, key: &str, actor: &str, event: bool) {
+    let prior = previous
+        .get(key)
+        .or_else(|| previous.get("session").and_then(|session| session.get(key)))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let Some(rows) = value.get_mut(key).and_then(Value::as_array_mut) else {
+        return;
+    };
+    // Trace, mutation, and event lists append. A new row can equal an earlier
+    // unstamped row, so identity is the suffix after the previous length.
+    let start = if rows.len() >= prior.len() {
+        prior.len()
+    } else {
+        0
+    };
+    for (index, row) in rows.iter_mut().enumerate() {
+        if start == 0 && prior.iter().any(|seen| seen == row) {
+            continue;
+        }
+        if index < start {
+            continue;
+        }
+        if event {
+            if row.pointer("/payload/actor").is_none() {
+                if let Some(payload) = row.get_mut("payload").and_then(Value::as_object_mut) {
+                    payload.insert("actor".into(), json!(actor));
+                }
+            }
+        } else if row.get("actor").is_none() {
+            row["actor"] = json!(actor);
+        }
+    }
+}
+
+fn collect_traffic_names(value: &Value, names: &mut Vec<String>) {
+    match value {
+        Value::String(text) if !text.is_empty() => names.push(text.clone()),
+        Value::Array(items) => {
+            for item in items {
+                collect_traffic_names(item, names);
+            }
+        }
+        Value::Object(map) => {
+            for child in map.values() {
+                collect_traffic_names(child, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn duplicate_receipt(
+    state: &HostState,
+    connection_id: &str,
+    campaign: &Value,
+    stored: &Value,
+) -> Value {
+    let role = role_for(state, connection_id, &Value::Null);
+    let seat = match seat_for(state, connection_id, &Value::Null, campaign, &role) {
+        Ok(seat) => seat,
+        Err(_) if role != "gm" && bound_player_seat(state, connection_id, campaign).is_none() => {
+            String::new()
+        }
+        Err(body) => return body,
+    };
+    let mut body = stored.clone();
+    if let Some(object) = body.as_object_mut() {
+        object.remove("applied");
+        object.insert("view".into(), project_campaign(campaign, &seat, &role));
+        if let Some(applied) = stored.get("applied") {
+            object.insert(
+                "result".into(),
+                visible_result(applied, campaign, &seat, &role),
+            );
+        } else if stored.get("connection_id").and_then(Value::as_str) != Some(connection_id) {
+            return refusal(
+                state,
+                "COMMAND_CONFLICT",
+                "this command id already stored a different payload".into(),
+                None,
+            );
+        }
+        if let Some(prompt) = prompt_for(campaign, &seat, &role) {
+            object.insert("prompt".into(), prompt);
+        } else {
+            object.remove("prompt");
+        }
+        object.insert("state".into(), state_value(state));
+        object.insert("duplicate".into(), json!(true));
+        object.insert("connection_id".into(), json!(connection_id));
+    }
+    body
+}
+
+fn declared_zone_ids(doc: &Value) -> Vec<String> {
+    doc.get("zones")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|zone| zone.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect()
+}
+
+fn hide_pile_maps(value: &mut Value, doc: &Value, seat: &str) {
+    match value {
+        Value::Object(map) => {
+            if map.get("zones").is_some_and(Value::is_object) {
+                let projected = crate::piles::project_zones(
+                    doc,
+                    map.get("zones").unwrap_or(&Value::Null),
+                    seat,
+                    false,
+                );
+                // Keep only zones the document declares for this seat.
+                // An undeclared pile stays off the player result and view.
+                let declared = declared_zone_ids(doc);
+                let mut kept = serde_json::Map::new();
+                if let Some(rows) = projected.as_object() {
+                    for id in declared {
+                        if let Some(cards) = rows.get(&id) {
+                            kept.insert(id, cards.clone());
+                        }
+                    }
+                }
+                map.insert("zones".into(), Value::Object(kept));
+            }
+            let keys: Vec<String> = map.keys().cloned().collect();
+            for key in keys {
+                if key == "zones" {
+                    continue;
+                }
+                if let Some(child) = map.get_mut(&key) {
+                    hide_pile_maps(child, doc, seat);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                hide_pile_maps(item, doc, seat);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Session facts are stored as ids after a Rust play. Visibility still lives on
@@ -2081,6 +2819,16 @@ mod tests {
         body.get("state").cloned().unwrap_or(Value::Null)
     }
 
+    fn claim_attached(attached: &Value, connection_id: &str, seat: &str) -> Value {
+        call(json!({
+            "op": "claim",
+            "state": state_of(attached),
+            "connection_id": connection_id,
+            "seat": seat,
+            "claim_id": format!("claim-{seat}"),
+        }))
+    }
+
     #[test]
     fn a_second_connection_sees_the_same_saved_campaign() {
         let saved = saved();
@@ -2204,6 +2952,7 @@ mod tests {
             "connection_id": "ada",
             "campaign_id": "dock-campaign",
         }));
+        let attached = claim_attached(&attached, "ada", "ada");
         let projected = call(json!({
             "op": "project",
             "state": state_of(&attached),
@@ -2256,6 +3005,7 @@ mod tests {
             "connection_id": "ada",
             "campaign_id": "dock-campaign",
         }));
+        let attached = claim_attached(&attached, "ada", "ada");
         let armed = call(json!({
             "op": "fail_save",
             "state": state_of(&attached),
@@ -2335,6 +3085,7 @@ mod tests {
             "connection_id": "ada",
             "campaign_id": "dock-campaign",
         }));
+        let player = claim_attached(&player, "ada", "ada");
         let hidden = call(json!({
             "op": "prompt",
             "state": state_of(&player),
@@ -2626,6 +3377,7 @@ mod tests {
             "connection_id": "ada",
             "campaign_id": "dock-campaign",
         }));
+        let attached = claim_attached(&attached, "ada", "ada");
         let marked = call(json!({
             "op": "submit",
             "state": state_of(&attached),
@@ -2738,6 +3490,7 @@ mod tests {
             "connection_id": "ada",
             "campaign_id": "dock-campaign",
         }));
+        let attached = claim_attached(&attached, "ada", "ada");
         let forged = json!({
             "document": {"procedures": [{
                 "id": "rewrite",
@@ -3124,6 +3877,76 @@ mod tests {
         assert!(played["state"]["campaigns"]["dock-campaign"]
             .get("session")
             .is_none());
+    }
+
+    #[test]
+    fn an_unclaimed_connection_id_cannot_bind_an_open_party_seat() {
+        let saved = call(json!({
+            "op": "save",
+            "campaign_id": "lantern-campaign",
+            "campaign": lantern_campaign(),
+        }));
+        let impostor = call(json!({
+            "op": "join",
+            "state": state_of(&saved),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+        }));
+        assert_eq!(impostor["code"], "JOINED", "{impostor}");
+        assert!(impostor["state"]["seats"].get("bo").is_none(), "{impostor}");
+        assert_ne!(
+            impostor["view"]["session"]["zones"]["hand"],
+            json!(["lantern_notes"]),
+            "{impostor}"
+        );
+        assert!(
+            impostor["view"]["session"]["zones"]
+                .get("opposition")
+                .is_none(),
+            "{impostor}"
+        );
+        let projected = call(json!({
+            "op": "project",
+            "state": state_of(&impostor),
+            "connection_id": "bo",
+        }));
+        assert_eq!(projected["code"], "PROJECTED", "{projected}");
+        assert_ne!(
+            projected["view"]["session"]["zones"]["hand"],
+            json!(["lantern_notes"]),
+            "{projected}"
+        );
+        let before = impostor["state"]["campaigns"]["lantern-campaign"].clone();
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&impostor),
+            "connection_id": "bo",
+            "command": {"type": "play", "schema": 1, "id": "cmd-open-bo", "procedure": "interpret", "actor": "bo", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "ACTOR_MISMATCH", "{played}");
+        assert!(!played["applied"].as_bool().unwrap());
+        assert_eq!(
+            played["state"]["campaigns"]["lantern-campaign"], before,
+            "{played}"
+        );
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&impostor),
+            "connection_id": "bo",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        assert_eq!(claimed["code"], "CLAIMED", "{claimed}");
+        let held = call(json!({
+            "op": "project",
+            "state": state_of(&claimed),
+            "connection_id": "bo",
+        }));
+        assert_eq!(
+            held["view"]["session"]["zones"]["hand"],
+            json!(["lantern_notes"]),
+            "{held}"
+        );
     }
 
     #[test]
@@ -3691,5 +4514,1856 @@ mod tests {
         assert_eq!(ada_view["code"], "PROJECTED", "{ada_view}");
         assert_eq!(ada_view["view"]["facts"].as_array().unwrap().len(), 1);
         assert_eq!(ada_view["view"]["facts"][0]["id"], "open-fact");
+    }
+
+    fn lantern_campaign() -> Value {
+        json!({
+            "document": {
+                "version": 1,
+                "revision": "m2-lantern-card",
+                "procedures": [{
+                    "id": "interpret",
+                    "label": "Interpret the mark",
+                    "actor": "self",
+                    "steps": [
+                        {"op": "move", "card": "lantern_notes", "from": "hand", "to": "spent"},
+                        {"op": "adjust", "resource": "mark", "amount": {"lit": 1}}
+                    ],
+                    "inputs": [],
+                    "outputs": [],
+                    "available": {"calc": "eq", "of": [{"ref": "resource.mark"}, {"lit": 0}]},
+                    "player_action": true
+                }],
+                "resources": [{"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"}],
+                "zones": [
+                    {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner"},
+                    {"id": "spent", "initial": [], "owner": "personal", "visibility": "owner"},
+                    {"id": "opposition", "initial": ["tangled_mark"], "owner": "opposition", "visibility": "owner"}
+                ],
+                "cards": [
+                    {"id": "lantern_notes", "label": "Lantern Notes", "icons": {"scroll": 2, "tentacle": 1}},
+                    {"id": "tangled_mark", "label": "Tangled Mark", "icons": {"scroll": 1, "tentacle": 2}}
+                ]
+            },
+            "seats": ["ada", "bo"],
+            "turn_order": ["ada", "bo"],
+            "session": {
+                "document": {
+                    "version": 1,
+                    "revision": "m2-lantern-card",
+                    "procedures": [{
+                        "id": "interpret",
+                        "label": "Interpret the mark",
+                        "actor": "self",
+                        "steps": [
+                            {"op": "move", "card": "lantern_notes", "from": "hand", "to": "spent"},
+                            {"op": "adjust", "resource": "mark", "amount": {"lit": 1}}
+                        ],
+                        "inputs": [],
+                        "outputs": [],
+                        "available": {"calc": "eq", "of": [{"ref": "resource.mark"}, {"lit": 0}]},
+                        "player_action": true
+                    }],
+                    "resources": [{"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"}],
+                    "zones": [
+                        {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner"},
+                        {"id": "spent", "initial": [], "owner": "personal", "visibility": "owner"},
+                        {"id": "opposition", "initial": ["tangled_mark"], "owner": "opposition", "visibility": "owner"}
+                    ],
+                    "cards": [
+                        {"id": "lantern_notes", "label": "Lantern Notes", "icons": {"scroll": 2, "tentacle": 1}},
+                        {"id": "tangled_mark", "label": "Tangled Mark", "icons": {"scroll": 1, "tentacle": 2}}
+                    ]
+                },
+                "seats": ["ada", "bo"],
+                "zones": {
+                    "opposition": ["tangled_mark"],
+                    "ada/hand": ["lantern_notes"],
+                    "ada/spent": [],
+                    "bo/hand": ["lantern_notes"],
+                    "bo/spent": []
+                }
+            }
+        })
+    }
+
+    fn assert_player_piles(zones: &Value, own_hand: Value, label: &str) {
+        assert_eq!(zones["hand"], own_hand, "{label} {zones}");
+        assert!(zones.get("opposition").is_none(), "{label} {zones}");
+        assert!(zones.get("ada/hand").is_none(), "{label} {zones}");
+        assert!(zones.get("bo/hand").is_none(), "{label} {zones}");
+        assert!(zones.get("ada/spent").is_none(), "{label} {zones}");
+        assert!(zones.get("bo/spent").is_none(), "{label} {zones}");
+    }
+
+    #[test]
+    fn a_player_result_and_view_hide_another_seats_hand_and_hidden_opposition() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": lantern_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&bo),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-interpret", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert_player_piles(&played["result"]["zones"], json!([]), "ada result");
+        assert_eq!(played["result"]["zones"]["spent"], json!(["lantern_notes"]));
+        assert_player_piles(
+            &played["result"]["session"]["zones"],
+            json!([]),
+            "ada result session",
+        );
+        assert_player_piles(
+            &played["view"]["session"]["zones"],
+            json!([]),
+            "ada apply view",
+        );
+        let saved = &played["state"]["campaigns"]["lantern-campaign"]["session"]["zones"];
+        assert_eq!(saved["opposition"], json!(["tangled_mark"]), "{saved}");
+        assert_eq!(saved["bo/hand"], json!(["lantern_notes"]), "{saved}");
+        assert_eq!(saved["ada/spent"], json!(["lantern_notes"]), "{saved}");
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&played),
+            "connection_id": "bo",
+        }));
+        assert_player_piles(
+            &bo_project["view"]["session"]["zones"],
+            json!(["lantern_notes"]),
+            "bo project",
+        );
+        let mut gm_state = state_of(&played);
+        gm_state["roles"]["gm"] = json!("gm");
+        let gm = call(json!({
+            "op": "attach",
+            "state": gm_state,
+            "connection_id": "gm",
+            "campaign_id": "lantern-campaign",
+        }));
+        assert_eq!(
+            gm["view"]["session"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
+            "{gm}"
+        );
+        assert_eq!(
+            gm["view"]["session"]["zones"]["bo/hand"],
+            json!(["lantern_notes"]),
+            "{gm}"
+        );
+        let gm_project = call(json!({
+            "op": "project",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "role": "gm",
+        }));
+        assert_eq!(
+            gm_project["view"]["session"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
+            "{gm_project}"
+        );
+        assert_eq!(
+            gm_project["view"]["session"]["zones"]["bo/hand"],
+            json!(["lantern_notes"]),
+            "{gm_project}"
+        );
+    }
+
+    #[test]
+    fn missing_pile_metadata_hides_undeclared_piles_from_player_results_and_views() {
+        let bare = json!({
+            "seats": ["ada", "bo"],
+            "session": {
+                "seats": ["ada", "bo"],
+                "zones": {
+                    "opposition": ["tangled_mark"],
+                    "ada/hand": ["lantern_notes"],
+                    "ada/spent": [],
+                    "bo/hand": ["lantern_notes"],
+                    "bo/spent": []
+                }
+            }
+        });
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "bare-campaign",
+                "campaign": bare,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "bare-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let projected = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+        }));
+        assert_eq!(projected["code"], "PROJECTED", "{projected}");
+        assert_eq!(
+            projected["view"]["session"]["zones"],
+            json!({}),
+            "{projected}"
+        );
+        assert_eq!(
+            projected["state"]["campaigns"]["bare-campaign"]["session"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
+            "{projected}"
+        );
+
+        let mut partial = lantern_campaign();
+        let zones = partial["document"]["zones"].as_array().unwrap().clone();
+        partial["document"]["zones"] = json!(zones
+            .into_iter()
+            .filter(|zone| zone["id"] != "opposition")
+            .collect::<Vec<_>>());
+        partial["session"]["document"] = partial["document"].clone();
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "partial-campaign",
+                "campaign": partial,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "partial-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-partial", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert_player_piles(&played["result"]["zones"], json!([]), "partial result");
+        assert!(
+            played["result"]["zones"].get("opposition").is_none(),
+            "{played}"
+        );
+        assert_player_piles(
+            &played["view"]["session"]["zones"],
+            json!([]),
+            "partial view",
+        );
+        assert_eq!(
+            played["state"]["campaigns"]["partial-campaign"]["session"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
+            "{played}"
+        );
+        let mut gm_state = state_of(&played);
+        gm_state["roles"]["gm"] = json!("gm");
+        let gm = call(json!({
+            "op": "attach",
+            "state": gm_state,
+            "connection_id": "gm",
+            "campaign_id": "partial-campaign",
+        }));
+        let gm_project = call(json!({
+            "op": "project",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "role": "gm",
+        }));
+        assert_eq!(
+            gm_project["view"]["session"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
+            "{gm_project}"
+        );
+    }
+
+    #[test]
+    fn a_guest_cannot_project_another_owners_hidden_piles() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": lantern_campaign(),
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        let impostor = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+        }));
+        assert_eq!(impostor["code"], "JOINED", "{impostor}");
+        assert_ne!(
+            impostor["view"]["session"]["zones"]["hand"],
+            json!(["lantern_notes"]),
+            "{impostor}"
+        );
+        let impostor_project = call(json!({
+            "op": "project",
+            "state": state_of(&impostor),
+            "connection_id": "ada",
+        }));
+        assert_eq!(impostor_project["code"], "PROJECTED", "{impostor_project}");
+        assert_ne!(
+            impostor_project["view"]["session"]["zones"]["hand"],
+            json!(["lantern_notes"]),
+            "{impostor_project}"
+        );
+        assert!(
+            impostor_project["view"]["session"]["zones"]
+                .get("opposition")
+                .is_none(),
+            "{impostor_project}"
+        );
+        let named_ada = call(json!({
+            "op": "project",
+            "state": state_of(&impostor),
+            "connection_id": "ada",
+            "seat": "ada",
+        }));
+        assert_eq!(named_ada["code"], "SEAT_MISMATCH", "{named_ada}");
+        let opposition = call(json!({
+            "op": "join",
+            "state": state_of(&impostor),
+            "connection_id": "opposition",
+            "campaign_id": "lantern-campaign",
+        }));
+        assert_eq!(opposition["code"], "JOINED", "{opposition}");
+        assert!(
+            opposition["view"]["session"]["zones"]
+                .get("opposition")
+                .is_none(),
+            "{opposition}"
+        );
+        let opposition_project = call(json!({
+            "op": "project",
+            "state": state_of(&opposition),
+            "connection_id": "opposition",
+        }));
+        assert_eq!(
+            opposition_project["code"], "PROJECTED",
+            "{opposition_project}"
+        );
+        assert!(
+            opposition_project["view"]["session"]["zones"]
+                .get("opposition")
+                .is_none(),
+            "{opposition_project}"
+        );
+        let guest = call(json!({
+            "op": "join",
+            "state": state_of(&opposition),
+            "connection_id": "tablet",
+            "campaign_id": "lantern-campaign",
+        }));
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&guest),
+            "connection_id": "tablet",
+            "seat": "opposition",
+            "claim_id": "claim-opp",
+        }));
+        assert_eq!(claimed["code"], "SEAT_MISMATCH", "{claimed}");
+        assert!(
+            claimed["state"]["seats"].get("opposition").is_none(),
+            "{claimed}"
+        );
+        let other_seat = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "seat": "bo",
+        }));
+        assert_eq!(other_seat["code"], "SEAT_MISMATCH", "{other_seat}");
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+        }));
+        assert_player_piles(
+            &ada_project["view"]["session"]["zones"],
+            json!(["lantern_notes"]),
+            "ada project",
+        );
+        let mut gm_state = state_of(&ada);
+        gm_state["roles"]["gm"] = json!("gm");
+        let gm = call(json!({
+            "op": "attach",
+            "state": gm_state,
+            "connection_id": "gm",
+            "campaign_id": "lantern-campaign",
+        }));
+        let gm_project = call(json!({
+            "op": "project",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "role": "gm",
+        }));
+        assert_eq!(
+            gm_project["view"]["session"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
+            "{gm_project}"
+        );
+    }
+
+    fn live_lantern_snapshot() -> Value {
+        json!({
+            "id": "live-lantern",
+            "scenario_id": "live-lantern",
+            "ruleset": "lantern-card",
+            "entities": {
+                "hall": {"id": "hall", "kind": "location", "name": "Hall"},
+                "ada": {"id": "ada", "kind": "pc", "name": "Ada"},
+                "bo": {"id": "bo", "kind": "pc", "name": "Bo"}
+            },
+            "runtime": {
+                "kind": "procedures",
+                "document": {
+                    "zones": [
+                        {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner"},
+                        {"id": "spent", "initial": [], "owner": "personal", "visibility": "owner"},
+                        {"id": "opposition", "initial": ["tangled_mark"], "owner": "opposition", "visibility": "owner"}
+                    ],
+                    "cards": [
+                        {"id": "lantern_notes", "label": "Lantern Notes"},
+                        {"id": "tangled_mark", "label": "Tangled Mark"}
+                    ]
+                }
+            },
+            "procedure_state": {
+                "zones": {
+                    "opposition": ["tangled_mark"],
+                    "ada/hand": ["lantern_notes"],
+                    "ada/spent": [],
+                    "bo/hand": ["lantern_notes"],
+                    "bo/spent": []
+                }
+            }
+        })
+    }
+
+    fn assert_public_live_piles(view: &Value, label: &str) {
+        let zones = &view["procedure_state"]["zones"];
+        assert!(
+            zones.get("opposition").is_none(),
+            "{label} leaked opposition: {view}"
+        );
+        assert_ne!(
+            zones.get("hand"),
+            Some(&json!(["lantern_notes"])),
+            "{label} leaked a personal hand: {view}"
+        );
+        assert!(
+            zones.get("ada/hand").is_none(),
+            "{label} leaked ada/hand: {view}"
+        );
+        assert!(
+            zones.get("bo/hand").is_none(),
+            "{label} leaked bo/hand: {view}"
+        );
+    }
+
+    #[test]
+    fn a_live_snapshot_without_seats_keeps_hidden_piles_off_unclaimed_guests() {
+        let snapshot = live_lantern_snapshot();
+        assert!(snapshot.get("seats").is_none(), "{snapshot}");
+        assert!(snapshot.get("turn_order").is_none(), "{snapshot}");
+        assert!(snapshot.get("session").is_none(), "{snapshot}");
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "live-lantern",
+                "campaign": snapshot,
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "live-lantern",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+        }));
+        assert_eq!(ada_project["code"], "PROJECTED", "{ada_project}");
+        assert_player_piles(
+            &ada_project["view"]["procedure_state"]["zones"],
+            json!(["lantern_notes"]),
+            "ada live project",
+        );
+        let opposition = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "opposition",
+            "campaign_id": "live-lantern",
+        }));
+        assert_eq!(opposition["code"], "JOINED", "{opposition}");
+        assert_public_live_piles(&opposition["view"], "opposition join");
+        let opposition_project = call(json!({
+            "op": "project",
+            "state": state_of(&opposition),
+            "connection_id": "opposition",
+        }));
+        assert_eq!(
+            opposition_project["code"], "PROJECTED",
+            "{opposition_project}"
+        );
+        assert_public_live_piles(&opposition_project["view"], "opposition project");
+        let guest = call(json!({
+            "op": "join",
+            "state": state_of(&opposition),
+            "connection_id": "tablet",
+            "campaign_id": "live-lantern",
+        }));
+        assert_eq!(guest["code"], "JOINED", "{guest}");
+        assert!(guest.get("view").is_some(), "{guest}");
+        assert_public_live_piles(&guest["view"], "lobby guest join");
+        let guest_project = call(json!({
+            "op": "project",
+            "state": state_of(&guest),
+            "connection_id": "tablet",
+        }));
+        assert_eq!(guest_project["code"], "PROJECTED", "{guest_project}");
+        assert_public_live_piles(&guest_project["view"], "lobby guest project");
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&guest),
+            "connection_id": "tablet",
+            "seat": "opposition",
+            "claim_id": "claim-opp",
+        }));
+        assert_eq!(claimed["code"], "SEAT_MISMATCH", "{claimed}");
+        assert!(
+            claimed["state"]["seats"].get("opposition").is_none(),
+            "{claimed}"
+        );
+        let opposition_play = call(json!({
+            "op": "submit",
+            "state": state_of(&opposition),
+            "connection_id": "opposition",
+            "command": {"type": "play", "schema": 1, "id": "cmd-opp", "procedure": "interpret", "actor": "opposition", "inputs": {}},
+        }));
+        assert_eq!(
+            opposition_play["code"], "ACTOR_MISMATCH",
+            "{opposition_play}"
+        );
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&guest),
+            "connection_id": "bo",
+            "campaign_id": "live-lantern",
+        }));
+        assert_eq!(bo["code"], "JOINED", "{bo}");
+        assert_public_live_piles(&bo["view"], "unclaimed party connection");
+        let claimed_bo = call(json!({
+            "op": "claim",
+            "state": state_of(&bo),
+            "connection_id": "bo",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        assert_eq!(claimed_bo["code"], "CLAIMED", "{claimed_bo}");
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&claimed_bo),
+            "connection_id": "bo",
+        }));
+        assert_player_piles(
+            &bo_project["view"]["procedure_state"]["zones"],
+            json!(["lantern_notes"]),
+            "claimed bo project",
+        );
+        let mut gm_state = state_of(&ada);
+        gm_state["roles"]["gm"] = json!("gm");
+        let gm = call(json!({
+            "op": "attach",
+            "state": gm_state,
+            "connection_id": "gm",
+            "campaign_id": "live-lantern",
+        }));
+        let gm_project = call(json!({
+            "op": "project",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "role": "gm",
+        }));
+        assert_eq!(
+            gm_project["view"]["procedure_state"]["zones"]["opposition"],
+            json!(["tangled_mark"]),
+            "{gm_project}"
+        );
+    }
+
+    #[test]
+    fn a_campaign_with_no_party_list_refuses_owner_projection_and_claim() {
+        let bare = json!({
+            "runtime": {
+                "document": {
+                    "zones": [
+                        {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner"},
+                        {"id": "opposition", "initial": ["tangled_mark"], "owner": "opposition", "visibility": "owner"}
+                    ]
+                }
+            },
+            "procedure_state": {
+                "zones": {
+                    "opposition": ["tangled_mark"],
+                    "ada/hand": ["lantern_notes"]
+                }
+            }
+        });
+        let guest = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "bare-piles",
+                "campaign": bare,
+            }))),
+            "connection_id": "opposition",
+            "campaign_id": "bare-piles",
+        }));
+        assert_eq!(guest["code"], "JOINED", "{guest}");
+        assert_public_live_piles(&guest["view"], "bare opposition join");
+        let projected = call(json!({
+            "op": "project",
+            "state": state_of(&guest),
+            "connection_id": "opposition",
+        }));
+        assert_eq!(projected["code"], "PROJECTED", "{projected}");
+        assert_public_live_piles(&projected["view"], "bare opposition project");
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&guest),
+            "connection_id": "opposition",
+            "seat": "opposition",
+            "claim_id": "claim-opp",
+        }));
+        assert_eq!(claimed["code"], "SEAT_MISMATCH", "{claimed}");
+        assert!(
+            claimed["state"]["seats"].get("opposition").is_none(),
+            "{claimed}"
+        );
+    }
+
+    #[test]
+    fn a_campaign_with_no_party_list_refuses_player_submit() {
+        let bare = json!({
+            "document": {
+                "procedures": [{
+                    "id": "mark",
+                    "steps": [{
+                        "op": "set",
+                        "name": "note",
+                        "type": "boolean",
+                        "value": {"lit": true}
+                    }]
+                }],
+                "zones": [
+                    {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner"},
+                    {"id": "opposition", "initial": ["tangled_mark"], "owner": "opposition", "visibility": "owner"}
+                ],
+                "cards": [
+                    {"id": "lantern_notes", "label": "Lantern Notes"},
+                    {"id": "tangled_mark", "label": "Tangled Mark"}
+                ]
+            },
+            "procedure_state": {
+                "zones": {
+                    "opposition": ["tangled_mark"],
+                    "ada/hand": ["lantern_notes"]
+                }
+            }
+        });
+        let saved = call(json!({
+            "op": "save",
+            "campaign_id": "bare-play",
+            "campaign": bare,
+        }));
+        let opposition = call(json!({
+            "op": "join",
+            "state": state_of(&saved),
+            "connection_id": "opposition",
+            "campaign_id": "bare-play",
+        }));
+        assert_eq!(opposition["code"], "JOINED", "{opposition}");
+        assert_public_live_piles(&opposition["view"], "bare opposition join");
+        let guest = call(json!({
+            "op": "join",
+            "state": state_of(&opposition),
+            "connection_id": "tablet",
+            "campaign_id": "bare-play",
+        }));
+        assert_eq!(guest["code"], "JOINED", "{guest}");
+        assert_public_live_piles(&guest["view"], "bare lobby guest join");
+        let before = state_of(&guest);
+        let opposition_play = call(json!({
+            "op": "submit",
+            "state": before.clone(),
+            "connection_id": "opposition",
+            "command": {"type": "play", "schema": 1, "id": "cmd-bare-opp", "procedure": "mark", "actor": "opposition", "inputs": {}},
+        }));
+        assert_eq!(
+            opposition_play["code"], "ACTOR_MISMATCH",
+            "{opposition_play}"
+        );
+        assert!(!opposition_play["applied"].as_bool().unwrap());
+        assert_eq!(
+            opposition_play["state"]["campaigns"]["bare-play"],
+            before["campaigns"]["bare-play"]
+        );
+        assert!(opposition_play.get("view").is_none(), "{opposition_play}");
+        assert!(opposition_play.get("result").is_none(), "{opposition_play}");
+        let guest_play = call(json!({
+            "op": "submit",
+            "state": state_of(&opposition_play),
+            "connection_id": "tablet",
+            "command": {"type": "play", "schema": 1, "id": "cmd-bare-guest", "procedure": "mark", "actor": "tablet", "inputs": {}},
+        }));
+        assert_eq!(guest_play["code"], "ACTOR_MISMATCH", "{guest_play}");
+        assert!(!guest_play["applied"].as_bool().unwrap());
+        assert_eq!(
+            guest_play["state"]["campaigns"]["bare-play"],
+            before["campaigns"]["bare-play"]
+        );
+        let mut gm_state = state_of(&guest_play);
+        gm_state["roles"]["gm"] = json!("gm");
+        let gm = call(json!({
+            "op": "attach",
+            "state": gm_state,
+            "connection_id": "gm",
+            "campaign_id": "bare-play",
+        }));
+        let gm_play = call(json!({
+            "op": "submit",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+            "command": {"type": "play", "schema": 1, "id": "cmd-bare-gm", "procedure": "mark", "actor": "gm", "inputs": {}},
+        }));
+        assert_eq!(gm_play["code"], "APPLIED", "{gm_play}");
+        assert!(gm_play["applied"].as_bool().unwrap());
+    }
+
+    #[test]
+    fn a_client_view_cannot_expand_party_seats_to_hidden_opposition() {
+        let mut snapshot = live_lantern_snapshot();
+        snapshot["runtime"]["document"]["procedures"] = json!([{
+            "id": "mark",
+            "player_action": true,
+            "steps": [{
+                "op": "set",
+                "name": "note",
+                "type": "boolean",
+                "value": {"lit": true}
+            }]
+        }]);
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "live-lantern",
+                "campaign": snapshot,
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "live-lantern",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "command": {
+                "type": "play",
+                "schema": 1,
+                "id": "cmd-poison-seats",
+                "procedure": "mark",
+                "actor": "ada",
+                "inputs": {},
+                "view": {
+                    "actor": "ada",
+                    "kind": "pc",
+                    "present": true,
+                    "alive": true,
+                    "ended": false,
+                    "procedures": [{
+                        "id": "mark",
+                        "player_action": true,
+                        "steps": [{
+                            "op": "set",
+                            "name": "note",
+                            "type": "boolean",
+                            "value": {"lit": true}
+                        }]
+                    }],
+                    "seats": ["ada", "bo", "opposition"]
+                }
+            },
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert_eq!(
+            played["state"]["campaigns"]["live-lantern"]["session"]["seats"],
+            json!(["ada", "bo"]),
+            "{played}"
+        );
+        let tablet = call(json!({
+            "op": "join",
+            "state": state_of(&played),
+            "connection_id": "tablet",
+            "campaign_id": "live-lantern",
+        }));
+        assert_eq!(tablet["code"], "JOINED", "{tablet}");
+        assert_public_live_piles(&tablet["view"], "guest join after poisoned seats");
+        let claimed = call(json!({
+            "op": "claim",
+            "state": state_of(&tablet),
+            "connection_id": "tablet",
+            "seat": "opposition",
+            "claim_id": "claim-opp",
+        }));
+        assert_eq!(claimed["code"], "SEAT_MISMATCH", "{claimed}");
+        assert!(
+            claimed["state"]["seats"].get("opposition").is_none(),
+            "{claimed}"
+        );
+        let projected = call(json!({
+            "op": "project",
+            "state": state_of(&claimed),
+            "connection_id": "tablet",
+        }));
+        assert_eq!(projected["code"], "PROJECTED", "{projected}");
+        assert_public_live_piles(&projected["view"], "guest project after poisoned seats");
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&claimed),
+            "connection_id": "phone",
+        }));
+        assert_eq!(ada_project["code"], "PROJECTED", "{ada_project}");
+        assert_player_piles(
+            &ada_project["view"]["procedure_state"]["zones"],
+            json!(["lantern_notes"]),
+            "ada still sees her hand",
+        );
+    }
+
+    #[test]
+    fn a_player_play_cannot_spend_another_seats_hand_through_inputs_actor() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": lantern_campaign(),
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        let before = ada["state"]["campaigns"]["lantern-campaign"].clone();
+        let stolen = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+            "command": {
+                "type": "play",
+                "schema": 1,
+                "id": "cmd-inputs-actor",
+                "procedure": "interpret",
+                "actor": "ada",
+                "inputs": {"actor": "bo"}
+            },
+        }));
+        assert_eq!(stolen["code"], "ACTOR_MISMATCH", "{stolen}");
+        assert!(!stolen["applied"].as_bool().unwrap(), "{stolen}");
+        assert_eq!(
+            stolen["state"]["campaigns"]["lantern-campaign"], before,
+            "{stolen}"
+        );
+        let saved = &stolen["state"]["campaigns"]["lantern-campaign"]["session"]["zones"];
+        assert_eq!(saved["ada/hand"], json!(["lantern_notes"]), "{saved}");
+        assert_eq!(saved["bo/hand"], json!(["lantern_notes"]), "{saved}");
+        assert_eq!(saved["ada/spent"], json!([]), "{saved}");
+        assert_eq!(saved["bo/spent"], json!([]), "{saved}");
+        let own = call(json!({
+            "op": "submit",
+            "state": state_of(&stolen),
+            "connection_id": "phone",
+            "command": {
+                "type": "play",
+                "schema": 1,
+                "id": "cmd-own-hand",
+                "procedure": "interpret",
+                "actor": "ada",
+                "inputs": {"actor": "ada"}
+            },
+        }));
+        assert_eq!(own["code"], "APPLIED", "{own}");
+        let after = &own["state"]["campaigns"]["lantern-campaign"]["session"]["zones"];
+        assert_eq!(after["ada/hand"], json!([]), "{after}");
+        assert_eq!(after["ada/spent"], json!(["lantern_notes"]), "{after}");
+        assert_eq!(after["bo/hand"], json!(["lantern_notes"]), "{after}");
+        assert_eq!(after["bo/spent"], json!([]), "{after}");
+    }
+
+    fn distinct_hand_campaign() -> Value {
+        let mut campaign = lantern_campaign();
+        campaign["document"]["cards"] = json!([
+            {"id": "ada_notes", "label": "Ada Notes"},
+            {"id": "bo_notes", "label": "Bo Notes"},
+            {"id": "tangled_mark", "label": "Tangled Mark"}
+        ]);
+        campaign["document"]["zones"][0]["initial"] = json!(["ada_notes"]);
+        campaign["document"]["procedures"][0]["steps"][0]["card"] = json!("ada_notes");
+        campaign["session"]["document"] = campaign["document"].clone();
+        campaign["session"]["zones"] = json!({
+            "opposition": ["tangled_mark"],
+            "ada/hand": ["ada_notes"],
+            "ada/spent": [],
+            "bo/hand": ["bo_notes"],
+            "bo/spent": []
+        });
+        campaign
+    }
+
+    fn traffic_names_card(value: &Value, card: &str) -> bool {
+        match value {
+            Value::String(text) => text == card,
+            Value::Array(items) => items.iter().any(|item| traffic_names_card(item, card)),
+            Value::Object(map) => map.values().any(|child| traffic_names_card(child, card)),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn a_player_view_hides_another_seats_card_moves_in_mutations() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": distinct_hand_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&bo),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-ada-notes", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert!(
+            traffic_names_card(&played["result"]["session"]["mutations"], "ada_notes"),
+            "ada still sees her own move: {played}"
+        );
+        let saved = &played["state"]["campaigns"]["lantern-campaign"]["session"];
+        assert_eq!(saved["zones"]["ada/spent"], json!(["ada_notes"]), "{saved}");
+        assert!(
+            traffic_names_card(&saved["mutations"], "ada_notes"),
+            "saved campaign keeps the mutation: {saved}"
+        );
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&played),
+            "connection_id": "bo",
+        }));
+        assert_eq!(bo_project["code"], "PROJECTED", "{bo_project}");
+        assert!(
+            !traffic_names_card(&bo_project["view"]["session"]["mutations"], "ada_notes"),
+            "bo view leaked ada_notes in mutations: {bo_project}"
+        );
+        assert!(
+            !traffic_names_card(&bo_project["view"]["session"]["events"], "ada_notes"),
+            "bo view leaked ada_notes in events: {bo_project}"
+        );
+        assert!(
+            !traffic_names_card(&bo_project["view"]["session"]["trace"], "ada_notes"),
+            "bo view leaked ada_notes in trace: {bo_project}"
+        );
+        assert_eq!(
+            bo_project["view"]["session"]["zones"]["hand"],
+            json!(["bo_notes"]),
+            "{bo_project}"
+        );
+        let mut gm_state = state_of(&played);
+        gm_state["roles"]["gm"] = json!("gm");
+        let gm = call(json!({
+            "op": "attach",
+            "state": gm_state,
+            "connection_id": "gm",
+            "campaign_id": "lantern-campaign",
+        }));
+        let gm_project = call(json!({
+            "op": "project",
+            "state": state_of(&gm),
+            "connection_id": "gm",
+        }));
+        assert!(
+            traffic_names_card(&gm_project["view"]["session"]["mutations"], "ada_notes"),
+            "gm projection stays unredacted: {gm_project}"
+        );
+    }
+
+    #[test]
+    fn a_shared_card_id_does_not_keep_another_seats_hidden_move() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": lantern_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&bo),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-shared-card", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&played),
+            "connection_id": "bo",
+        }));
+        assert_eq!(
+            bo_project["view"]["session"]["zones"]["hand"],
+            json!(["lantern_notes"]),
+            "{bo_project}"
+        );
+        let mutations = &bo_project["view"]["session"]["mutations"];
+        let leaked = mutations.as_array().into_iter().flatten().any(|row| {
+            row.get("card").and_then(Value::as_str) == Some("lantern_notes")
+                || row.get("before").and_then(Value::as_str) == Some("lantern_notes")
+        });
+        assert!(
+            !leaked,
+            "bo still holding lantern_notes must not keep ada's hidden move: {bo_project}"
+        );
+        assert!(
+            traffic_names_card(&played["result"]["session"]["mutations"], "lantern_notes"),
+            "ada still sees her own shared-id move: {played}"
+        );
+        assert!(
+            traffic_names_card(
+                &played["state"]["campaigns"]["lantern-campaign"]["session"]["mutations"],
+                "lantern_notes"
+            ),
+            "saved campaign keeps the shared-id mutation: {played}"
+        );
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&played),
+            "connection_id": "ada",
+        }));
+        assert!(
+            ada_project["view"]["session"]["trace"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|row| row.get("kind").and_then(Value::as_str) == Some("move")),
+            "ada still sees her own move trace: {ada_project}"
+        );
+    }
+
+    #[test]
+    fn a_shared_card_trace_that_names_the_card_stays_on_the_acting_seat() {
+        let row = json!({
+            "procedure": "interpret",
+            "kind": "move",
+            "text": "lantern_notes",
+            "step": "0",
+            "actor": "ada"
+        });
+        let campaign = lantern_campaign();
+        let doc = campaign["document"].clone();
+        assert!(
+            traffic_visible(
+                &row,
+                &campaign,
+                &doc,
+                &["lantern_notes".into()],
+                &["lantern_notes".into()],
+                &["lantern_notes".into()],
+                "ada"
+            ),
+            "the acting seat must keep a shared-id trace that names the card"
+        );
+        assert!(
+            !traffic_visible(
+                &row,
+                &campaign,
+                &doc,
+                &["lantern_notes".into()],
+                &["lantern_notes".into()],
+                &["lantern_notes".into()],
+                "bo"
+            ),
+            "another seat must not keep that shared-id trace"
+        );
+    }
+
+    #[test]
+    fn a_host_command_log_replays_without_event_divergence() {
+        let mut campaign = distinct_hand_campaign();
+        campaign["document"]["procedures"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": "miss",
+                "actor": "self",
+                "player_action": true,
+                "inputs": [],
+                "steps": [{"op": "move", "card": "secret_slip", "from": "hand", "to": "spent"}]
+            }));
+        campaign["session"]["document"] = campaign["document"].clone();
+        let saved = call(json!({
+            "op": "save",
+            "campaign_id": "lantern-campaign",
+            "campaign": campaign,
+        }));
+        let mut opening = saved["state"]["campaigns"]["lantern-campaign"]["session"].clone();
+        if opening.get("document").is_none() {
+            opening["document"] =
+                saved["state"]["campaigns"]["lantern-campaign"]["document"].clone();
+        }
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&saved),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-replay-log", "procedure": "miss", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        let log = played["state"]["receipts"]["cmd-replay-log"]["applied"]
+            .get("command_log")
+            .cloned()
+            .unwrap_or(json!({}));
+        assert!(
+            log["cmd-replay-log"]["events"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .all(|event| event.pointer("/payload/actor").is_none()),
+            "saved command log events stay executor-shaped: {log}"
+        );
+        let replayed: Value = serde_json::from_str(
+            &crate::executor::replay_logged(&opening.to_string(), &log.to_string())
+                .expect("replay host command log"),
+        )
+        .unwrap();
+        let event_diverged = replayed["divergences"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| row.get("note").and_then(Value::as_str) == Some("events diverged"));
+        assert!(
+            !event_diverged,
+            "command log events diverged on replay: {replayed} log={log}"
+        );
+        assert_eq!(replayed["ok"], json!(true), "{replayed} log={log}");
+    }
+
+    #[test]
+    fn an_unstamped_shared_card_move_stays_on_the_seat_that_holds_the_card() {
+        let mut campaign = lantern_campaign();
+        campaign["session"]["zones"] = json!({
+            "opposition": ["tangled_mark"],
+            "ada/hand": [],
+            "ada/spent": ["lantern_notes"],
+            "bo/hand": ["lantern_notes"],
+            "bo/spent": []
+        });
+        campaign["session"]["mutations"] = json!([{
+            "source": "interpret:move",
+            "group": "staged",
+            "committed": false,
+            "key": ["zone", "hand", "spent"],
+            "before": "lantern_notes",
+            "after": "spent",
+            "refunded": false,
+            "card": "lantern_notes",
+            "zone_from": "hand"
+        }]);
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": campaign,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+        }));
+        assert!(
+            traffic_names_card(
+                &ada_project["view"]["session"]["mutations"],
+                "lantern_notes"
+            ),
+            "ada lost her unstamped shared-id mutation: {ada_project}"
+        );
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&bo),
+            "connection_id": "bo",
+        }));
+        assert!(
+            !traffic_names_card(&bo_project["view"]["session"]["mutations"], "lantern_notes"),
+            "bo view kept an unstamped hidden move: {bo_project}"
+        );
+    }
+
+    #[test]
+    fn a_nested_event_card_stays_off_another_seats_view() {
+        let mut campaign = distinct_hand_campaign();
+        campaign["document"]["procedures"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": "miss",
+                "actor": "self",
+                "player_action": true,
+                "inputs": [],
+                "steps": [{"op": "move", "card": "secret_slip", "from": "hand", "to": "spent"}]
+            }));
+        campaign["session"]["document"] = campaign["document"].clone();
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": campaign,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&bo),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-miss", "procedure": "miss", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert!(
+            traffic_names_card(
+                &played["state"]["campaigns"]["lantern-campaign"]["session"]["events"],
+                "secret_slip"
+            ),
+            "saved campaign keeps the nested event: {played}"
+        );
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&played),
+            "connection_id": "bo",
+        }));
+        assert!(
+            !traffic_names_card(&bo_project["view"]["session"]["events"], "secret_slip"),
+            "bo view leaked nested secret_slip: {bo_project}"
+        );
+        assert!(
+            !traffic_names_card(&bo_project["view"]["command_log"], "secret_slip")
+                && !traffic_names_card(
+                    &bo_project["view"]["session"]["command_log"],
+                    "secret_slip"
+                ),
+            "bo view leaked nested secret_slip in the command log: {bo_project}"
+        );
+        assert!(
+            traffic_names_card(&played["result"]["session"]["events"], "secret_slip"),
+            "ada still sees her own nested event on the apply result: {played}"
+        );
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&played),
+            "connection_id": "ada",
+        }));
+        assert!(
+            traffic_names_card(&ada_project["view"]["session"]["events"], "secret_slip"),
+            "ada still sees her own nested event: {ada_project}"
+        );
+    }
+
+    #[test]
+    fn a_card_object_mutation_stays_off_another_seats_view() {
+        let row = json!({
+            "source": "interpret:move",
+            "card": {"id": "ada_notes"},
+            "before": {"id": "ada_notes"},
+            "zone_from": "hand",
+            "actor": "ada"
+        });
+        let campaign = distinct_hand_campaign();
+        let doc = campaign["document"].clone();
+        assert!(
+            !traffic_visible(
+                &row,
+                &campaign,
+                &doc,
+                &["bo_notes".into()],
+                &["ada_notes".into()],
+                &["ada_notes".into(), "bo_notes".into()],
+                "bo"
+            ),
+            "a card object must count as a hidden card name"
+        );
+        assert!(traffic_visible(
+            &row,
+            &campaign,
+            &doc,
+            &["ada_notes".into()],
+            &[],
+            &["ada_notes".into(), "bo_notes".into()],
+            "ada"
+        ));
+    }
+
+    #[test]
+    fn a_duplicate_receipt_does_not_give_another_seat_the_original_piles() {
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": distinct_hand_campaign(),
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&bo),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-shared-id", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        let replay = call(json!({
+            "op": "submit",
+            "state": state_of(&played),
+            "connection_id": "bo",
+            "command": {"type": "play", "schema": 1, "id": "cmd-shared-id", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_ne!(replay["code"], "APPLIED", "{replay}");
+        assert!(!replay["applied"].as_bool().unwrap_or(true), "{replay}");
+        if let Some(zones) = replay.pointer("/view/session/zones") {
+            assert_ne!(
+                zones["hand"],
+                json!([]),
+                "bo replay must not see ada's spent hand: {replay}"
+            );
+            assert_ne!(
+                zones.get("spent"),
+                Some(&json!(["ada_notes"])),
+                "bo replay leaked ada spent: {replay}"
+            );
+        }
+        if let Some(zones) = replay.pointer("/result/zones") {
+            assert_ne!(
+                zones.get("spent"),
+                Some(&json!(["ada_notes"])),
+                "bo replay result leaked ada spent: {replay}"
+            );
+        }
+        let own_retry = call(json!({
+            "op": "submit",
+            "state": state_of(&played),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-shared-id", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(own_retry["duplicate"], true, "{own_retry}");
+        assert_eq!(
+            own_retry["view"]["session"]["zones"]["spent"],
+            json!(["ada_notes"]),
+            "{own_retry}"
+        );
+        let waiting = {
+            let mut campaign = distinct_hand_campaign();
+            campaign["document"]["procedures"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "id": "choose",
+                    "actor": "self",
+                    "player_action": true,
+                    "inputs": [],
+                    "steps": [{
+                        "op": "choice",
+                        "as": "n",
+                        "type": "number",
+                        "participant": "player",
+                        "prompt": "Choose a number."
+                    }]
+                }));
+            campaign["session"]["document"] = campaign["document"].clone();
+            campaign
+        };
+        let ada_wait = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "choice-campaign",
+                "campaign": waiting,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "choice-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo_wait = call(json!({
+            "op": "join",
+            "state": state_of(&ada_wait),
+            "connection_id": "bo",
+            "campaign_id": "choice-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let asked = call(json!({
+            "op": "submit",
+            "state": state_of(&bo_wait),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-choose", "procedure": "choose", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(asked["code"], "APPLIED", "{asked}");
+        let answered = call(json!({
+            "op": "submit",
+            "state": state_of(&asked),
+            "connection_id": "ada",
+            "command": {"type": "answer", "schema": 1, "id": "cmd-answer-shared", "choice": {"value": 1}},
+        }));
+        assert_eq!(answered["code"], "APPLIED", "{answered}");
+        let stolen = call(json!({
+            "op": "submit",
+            "state": state_of(&answered),
+            "connection_id": "bo",
+            "command": {"type": "answer", "schema": 1, "id": "cmd-answer-shared", "choice": {"value": 1}},
+        }));
+        assert_ne!(stolen["duplicate"], true, "{stolen}");
+        if let Some(zones) = stolen.pointer("/view/session/zones") {
+            assert_ne!(
+                zones.get("hand"),
+                Some(&json!(["ada_notes"])),
+                "bo answer replay leaked ada hand: {stolen}"
+            );
+        }
+        if let Some(zones) = stolen.pointer("/result/session/zones") {
+            assert_ne!(
+                zones.get("hand"),
+                Some(&json!(["ada_notes"])),
+                "bo answer replay result leaked ada hand: {stolen}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unstamped_shared_card_move_does_not_leak_when_both_dest_piles_hold_it() {
+        let mut campaign = lantern_campaign();
+        campaign["session"]["zones"] = json!({
+            "opposition": ["tangled_mark"],
+            "ada/hand": [],
+            "ada/spent": ["lantern_notes"],
+            "bo/hand": [],
+            "bo/spent": ["lantern_notes"]
+        });
+        campaign["session"]["mutations"] = json!([{
+            "source": "interpret:move",
+            "group": "staged",
+            "committed": false,
+            "key": ["zone", "hand", "spent"],
+            "before": "lantern_notes",
+            "after": "spent",
+            "refunded": false,
+            "card": "lantern_notes",
+            "zone_from": "hand"
+        }]);
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": campaign,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&bo),
+            "connection_id": "bo",
+        }));
+        assert!(
+            !traffic_names_card(&bo_project["view"]["session"]["mutations"], "lantern_notes"),
+            "bo spent holding lantern_notes must not keep an unstamped hidden move: {bo_project}"
+        );
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&bo),
+            "connection_id": "ada",
+        }));
+        assert!(
+            !traffic_names_card(&ada_project["view"]["session"]["mutations"], "lantern_notes"),
+            "an unstamped shared-id move stays hidden when both dest piles hold the card: {ada_project}"
+        );
+    }
+
+    #[test]
+    fn the_acting_seat_keeps_its_own_command_log_card_events() {
+        let mut campaign = distinct_hand_campaign();
+        campaign["document"]["procedures"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": "miss",
+                "actor": "self",
+                "player_action": true,
+                "inputs": [],
+                "steps": [{"op": "move", "card": "secret_slip", "from": "hand", "to": "spent"}]
+            }));
+        campaign["session"]["document"] = campaign["document"].clone();
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": campaign,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-log-event", "procedure": "miss", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        assert!(
+            traffic_names_card(&played["result"]["command_log"], "secret_slip"),
+            "ada lost her own command-log card event: {played}"
+        );
+        let saved_log = &played["state"]["receipts"]["cmd-log-event"]["applied"]["command_log"];
+        assert!(
+            saved_log["cmd-log-event"]["events"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .all(|event| event.pointer("/payload/actor").is_none()),
+            "saved command log events stay executor-shaped: {saved_log}"
+        );
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&played),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let replay = call(json!({
+            "op": "submit",
+            "state": state_of(&bo),
+            "connection_id": "bo",
+            "command": {"type": "play", "schema": 1, "id": "cmd-log-event", "procedure": "miss", "actor": "ada", "inputs": {}},
+        }));
+        assert_ne!(replay["code"], "APPLIED", "{replay}");
+        if replay.get("result").is_some() {
+            assert!(
+                !traffic_names_card(&replay["result"]["command_log"], "secret_slip"),
+                "bo replay leaked ada command-log card event: {replay}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_repeated_unstamped_trace_still_records_the_acting_seat() {
+        let mut campaign = lantern_campaign();
+        campaign["document"]["procedures"][0]["steps"][0]["as"] = json!("lantern_notes");
+        campaign["session"]["document"] = campaign["document"].clone();
+        campaign["session"]["trace"] = json!([
+            {"procedure": "interpret", "kind": "move", "text": "lantern_notes", "step": "0"},
+            {"procedure": "interpret", "kind": "adjust", "text": "adjust", "step": "1"}
+        ]);
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": campaign,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let played = call(json!({
+            "op": "submit",
+            "state": state_of(&ada),
+            "connection_id": "ada",
+            "command": {"type": "play", "schema": 1, "id": "cmd-repeat-trace", "procedure": "interpret", "actor": "ada", "inputs": {}},
+        }));
+        assert_eq!(played["code"], "APPLIED", "{played}");
+        let saved_trace = played["state"]["campaigns"]["lantern-campaign"]["session"]["trace"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            saved_trace.len() >= 4,
+            "play should append the repeated trace: {saved_trace:?}"
+        );
+        assert!(
+            saved_trace
+                .iter()
+                .skip(2)
+                .all(|row| row.get("actor").and_then(Value::as_str) == Some("ada")),
+            "repeated trace rows must record the acting seat: {saved_trace:?}"
+        );
+        assert!(
+            traffic_names_card(&played["result"]["session"]["trace"], "lantern_notes"),
+            "ada lost her repeated shared-id trace: {played}"
+        );
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&played),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&bo),
+            "connection_id": "bo",
+        }));
+        let leaked = bo_project["view"]["session"]["trace"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| {
+                row.get("text").and_then(Value::as_str) == Some("lantern_notes")
+                    && row.get("actor").and_then(Value::as_str) == Some("ada")
+            });
+        assert!(
+            !leaked,
+            "bo view kept ada's repeated shared-id trace: {bo_project}"
+        );
+    }
+
+    #[test]
+    fn a_shared_destination_fallback_does_not_keep_an_unstamped_hidden_move() {
+        let mut campaign = lantern_campaign();
+        campaign["session"]["zones"] = json!({
+            "opposition": ["tangled_mark"],
+            "spent": ["lantern_notes"],
+            "ada/hand": ["lantern_notes"],
+            "bo/hand": []
+        });
+        campaign["session"]["mutations"] = json!([{
+            "source": "interpret:move",
+            "group": "staged",
+            "committed": false,
+            "key": ["zone", "hand", "spent"],
+            "before": "lantern_notes",
+            "after": "spent",
+            "refunded": false,
+            "card": "lantern_notes",
+            "zone_from": "hand"
+        }]);
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "lantern-campaign",
+                "campaign": campaign,
+            }))),
+            "connection_id": "ada",
+            "campaign_id": "lantern-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "bo",
+            "campaign_id": "lantern-campaign",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&bo),
+            "connection_id": "bo",
+        }));
+        assert!(
+            !traffic_names_card(&bo_project["view"]["session"]["mutations"], "lantern_notes"),
+            "a shared spent pile must not keep an unstamped hidden move: {bo_project}"
+        );
+    }
+
+    #[test]
+    fn a_live_snapshot_keeps_an_unstamped_move_on_the_seat_that_holds_the_card() {
+        let mut snapshot = live_lantern_snapshot();
+        snapshot["procedure_state"]["zones"] = json!({
+            "opposition": ["tangled_mark"],
+            "ada/hand": [],
+            "ada/spent": ["lantern_notes"],
+            "bo/hand": ["lantern_notes"],
+            "bo/spent": []
+        });
+        snapshot["procedure_state"]["mutations"] = json!([{
+            "source": "interpret:move",
+            "group": "staged",
+            "committed": false,
+            "key": ["zone", "hand", "spent"],
+            "before": "lantern_notes",
+            "after": "spent",
+            "refunded": false,
+            "card": "lantern_notes",
+            "zone_from": "hand"
+        }]);
+        let ada = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "live-lantern",
+                "campaign": snapshot,
+            }))),
+            "connection_id": "phone",
+            "campaign_id": "live-lantern",
+            "seat": "ada",
+            "claim_id": "claim-ada",
+        }));
+        assert_eq!(ada["code"], "CLAIMED", "{ada}");
+        let ada_project = call(json!({
+            "op": "project",
+            "state": state_of(&ada),
+            "connection_id": "phone",
+        }));
+        assert!(
+            traffic_names_card(
+                &ada_project["view"]["procedure_state"]["mutations"],
+                "lantern_notes"
+            ),
+            "ada lost her live-snapshot unstamped mutation: {ada_project}"
+        );
+        let bo = call(json!({
+            "op": "join",
+            "state": state_of(&ada),
+            "connection_id": "tablet",
+            "campaign_id": "live-lantern",
+            "seat": "bo",
+            "claim_id": "claim-bo",
+        }));
+        let bo_project = call(json!({
+            "op": "project",
+            "state": state_of(&bo),
+            "connection_id": "tablet",
+        }));
+        assert!(
+            !traffic_names_card(
+                &bo_project["view"]["procedure_state"]["mutations"],
+                "lantern_notes"
+            ),
+            "bo live view kept an unstamped hidden move: {bo_project}"
+        );
     }
 }

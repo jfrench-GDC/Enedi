@@ -432,9 +432,13 @@ class SessionHostTests(unittest.TestCase):
                 {"id": "open-fact", "text": "the lantern is lit", "known_by": ["ada"]},
                 {"id": "hidden-fact", "text": "the bell is under the dock", "kind": "gm_secret"},
             ],
+            "entities": {
+                "ada": {"id": "ada", "kind": "pc", "name": "Ada"},
+            },
             "hp": 4,
         })
         host.attach("ada", "dock-campaign")
+        host.claim("ada", "ada", "claim-ada")
         host.mark_role("ada", "player")
         held = host.apply(
             "ada",
@@ -461,6 +465,10 @@ class SessionHostTests(unittest.TestCase):
         from dmcore.session_host import deliver_prompt
 
         waiting = {
+            "entities": {
+                "ada": {"id": "ada", "kind": "pc", "name": "Ada"},
+                "bram": {"id": "bram", "kind": "pc", "name": "Bram"},
+            },
             "procedure_state": {
                 "pending": {
                     "decision": "decision-1",
@@ -486,6 +494,7 @@ class SessionHostTests(unittest.TestCase):
         self.assertIsNone(deliver_prompt(host, "table", waiting, role="gm"))
         host.attach("table", "dock-campaign")
         host.attach("ada", "dock-campaign")
+        host.claim("ada", "ada", "claim-ada")
         prompt = deliver_prompt(host, "table", waiting, role="gm")
         self.assertEqual(prompt["prompt"], "Approve this action before it runs.")
         self.assertIsNone(deliver_prompt(host, "ada", waiting, seat="ada", role="player"))

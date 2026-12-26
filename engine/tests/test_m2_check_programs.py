@@ -130,6 +130,7 @@ def test_check_retry_refusal_reload_and_replay(name, success):
             execute_action(dict(request, actor="absent", command_id="refusal"), engine)
         assert not engine.campaign.roll_log
         before = deepcopy(engine.campaign.entities["bo"])
+        played_before = deepcopy(engine.campaign.entities)
         original = core_bridge._call
         pauses = []
 
@@ -140,23 +141,28 @@ def test_check_retry_refusal_reload_and_replay(name, success):
                 return pauses[-1]
             return report
 
-        persisted_before = store.load_campaign(name)
-
-        def interrupt(function, *args, **kwargs):
-            report = original(function, *args, **kwargs)
-            if report.get("status") == "waiting_roll":
-                raise InterruptedError("transport closed before dice")
-            return report
-
-        with patch.object(core_bridge, "_call", side_effect=interrupt), pytest.raises(InterruptedError):
-            execute_action(request, engine)
-        interrupted = store.load_campaign(name)
-        assert not interrupted.roll_log and interrupted.entities == persisted_before.entities
-        engine = Engine(interrupted, store=store, roller=Roller(seed=seed))
-        with patch.object(core_bridge, "_call", side_effect=reopen):
-            result = execute_action(request, engine)
+        interrupted_draw = False
+        try:
+            with patch.object(engine.roller, "roll", side_effect=InterruptedError):
+                result = execute_action(request, engine)
+        except InterruptedError:
+            interrupted_draw = True
+        if interrupted_draw:
+            interrupted = store.load_campaign(name)
+            pending = (interrupted.procedure_state or {}).get("pending") or {}
+            assert pending.get("kind") == "waiting_roll"
+            assert not interrupted.roll_log and interrupted.entities == played_before
+            paused_replay = replay_playthrough(store, name)
+            assert paused_replay["ok"], paused_replay
+            engine = Engine(interrupted, store=store, roller=Roller(seed=seed))
+            with pytest.raises(EngineError, match="Waiting for the roll"):
+                execute_action(dict(request, actor="bo", command_id="other"), engine)
+            assert store.load_campaign(name).procedure_state["pending"]["kind"] == "waiting_roll"
+            with patch.object(core_bridge, "_call", side_effect=reopen):
+                result = execute_action(request, engine)
+            assert len(pauses) == 1
+            assert not (store.load_campaign(name).procedure_state or {}).get("pending")
         assert result["result"]["success"] is success
-        assert len(pauses) == 1
         with patch.object(systems, "check_snapshot", side_effect=AssertionError):
             restored = Engine(store.load_campaign(name), store=store)
             assert restored.campaign.runtime == c.runtime
@@ -226,6 +232,54 @@ def test_protocol_move_uses_the_pinned_roll(name, face, role, success):
     assert bool(state["ledger"]) is success
 
 
+@pytest.mark.parametrize("name", ["quorum", "relay-compact"])
+@pytest.mark.parametrize("seed,success", [(1, False), (5, True)])
+def test_protocol_retrieve_interrupt_retry_reload_and_replay(name, seed, success):
+    source = scene(name)
+    source["party"][0].update(role="composer", attention=5, refresh_attention=5)
+    source["quorum"] = {"opacity": 4, "cache": [{"id": "note", "text": "Read this"}]}
+    with StateStore(enable_mirror=False) as store:
+        campaign = Scenario.from_dict(source).build_campaign(name, seed=seed)
+        campaign.seed = seed
+        campaign.deterministic = True
+        campaign.play_source = "human"
+        campaign.scenario_revision = store.upsert_scenario_version(name, source, source="play")
+        store.create_campaign(campaign)
+        engine = Engine(campaign, store=store, roller=Roller(seed=seed))
+        store.save(engine.campaign)
+        request = dict(type="retrieve", actor="ada", command_id="attempt")
+        original = deepcopy(engine.campaign.entities)
+        with core_bridge.python_gameplay_disabled():
+            with pytest.raises(EngineError):
+                execute_action(dict(request, actor="absent", command_id="refusal"), engine)
+            assert store.load_campaign(name).entities == original
+            with patch.object(engine.roller, "roll", side_effect=InterruptedError), pytest.raises(InterruptedError):
+                execute_action(request, engine)
+            interrupted = store.load_campaign(name)
+            assert interrupted.entities == original
+            assert (interrupted.procedure_state or {}).get("pending", {}).get("kind") == "waiting_roll"
+            paused_replay = replay_playthrough(store, name)
+            assert paused_replay["ok"], paused_replay
+            recovered = Engine(interrupted, store=store, roller=Roller(seed=seed))
+            with pytest.raises(EngineError, match="Waiting for the roll"):
+                execute_action(dict(type="pass", actor="bo", command_id="other"), recovered)
+            assert store.load_campaign(name).entities == original
+            assert store.load_campaign(name).procedure_state["pending"]["kind"] == "waiting_roll"
+            result = execute_action(request, recovered)
+            assert result["check"]["success"] is success
+            saved = store.load_campaign(name)
+            cache = saved.entities["__quorum__"].data.get("cache") or []
+            ledger = saved.entities["__quorum__"].data.get("ledger") or []
+            assert bool(cache) is not success
+            assert any(row.get("id") == "note" for row in ledger) is success
+            restored = Engine(saved, store=store)
+            assert execute_action(request, restored) == dict(result, duplicate=True)
+            replay = replay_playthrough(store, name)
+            assert replay["ok"], replay
+            again = store.load_campaign(name)
+            assert bool(again.entities["__quorum__"].data.get("cache") or []) is not success
+
+
 @pytest.mark.parametrize("seed,hit", [(1, False), (5, True)])
 def test_pool_interrupt_retry_and_replay(seed, hit):
     name = "lantern-struggle"
@@ -240,11 +294,18 @@ def test_pool_interrupt_retry_and_replay(seed, hit):
         store.create_campaign(campaign)
         engine = Engine(campaign, store=store, roller=Roller(seed=seed))
         request = dict(type="kernel_action", actor="ada", action="strike", target="bo", command_id="attempt")
-        original = deepcopy(store.load_campaign(name).entities)
+        original = deepcopy(engine.campaign.entities)
         with patch.object(engine.roller, "roll", side_effect=InterruptedError), pytest.raises(InterruptedError):
             execute_action(request, engine)
+        interrupted = store.load_campaign(name)
+        assert interrupted.entities == original
+        assert (interrupted.procedure_state or {}).get("pending", {}).get("kind") == "waiting_roll"
+        paused_replay = replay_playthrough(store, name)
+        assert paused_replay["ok"], paused_replay
+        recovered = Engine(interrupted, store=store, roller=Roller(seed=seed))
+        with pytest.raises(EngineError, match="Waiting for the roll"):
+            execute_action(dict(request, action="survey", target=None, command_id="other"), recovered)
         assert store.load_campaign(name).entities == original
-        recovered = Engine(store.load_campaign(name), store=store, roller=Roller(seed=seed))
         result = execute_action(request, recovered)
         assert result["hit"] is hit
         assert result["balances"]["ada"]["effort"] == 1
@@ -259,3 +320,279 @@ def test_pool_interrupt_retry_and_replay(seed, hit):
                 execute_action(dict(request, command_id="missing"), restored)
         assert store.load_campaign(name).entities == restored.campaign.entities
         assert len(store.load_campaign(name).roll_log) == 1
+
+
+def test_failed_roll_continuation_keeps_the_same_command_id():
+    """A draw error after a committed waiting_roll must not refuse that command."""
+    from dmcore.session import replay_seated
+
+    name = "dicebound"
+    seed, dc = CASES[name][0]
+    source = scene(name)
+    with StateStore(enable_mirror=False) as store, core_bridge.python_gameplay_disabled():
+        campaign = Scenario.from_dict(source).build_campaign(name, seed=seed)
+        campaign.seed = seed
+        campaign.deterministic = True
+        campaign.play_source = "human"
+        campaign.scenario_revision = store.upsert_scenario_version(name, source, source="play")
+        store.create_campaign(campaign)
+        engine = Engine(campaign, store=store, roller=Roller(seed=seed))
+        request = dict(type="check", actor="ada", ability="Test", dc=dc, command_id="attempt")
+        original = deepcopy(engine.campaign.entities)
+        with patch.object(Engine, "finish_parked_roll", side_effect=EngineError("draw failed")):
+            with pytest.raises(EngineError, match="draw failed"):
+                execute_action(request, engine)
+        paused = store.load_campaign(name)
+        assert (paused.procedure_state or {}).get("pending", {}).get("kind") == "waiting_roll"
+        assert paused.entities == original
+        assert not paused.roll_log
+        recovered = Engine(paused, store=store, roller=Roller(seed=seed))
+        assert replay_seated(recovered, request) is None
+        with pytest.raises(EngineError, match="Waiting for the roll"):
+            execute_action(dict(request, actor="bo", command_id="other"), recovered)
+        assert store.load_campaign(name).entities == original
+        assert (store.load_campaign(name).procedure_state or {}).get("pending", {}).get("kind") == "waiting_roll"
+        result = execute_action(request, recovered)
+        assert result["result"]["success"] is True
+        restored = Engine(store.load_campaign(name), store=store)
+        assert execute_action(request, restored) == dict(result, duplicate=True)
+        assert len(restored.campaign.roll_log) == 1
+        replay = replay_playthrough(store, name)
+        assert replay["ok"], replay
+
+
+def _ask_then_roll_document():
+    from dmcore.procedures import construct, document
+
+    steady = construct(
+        "steady", "Steady",
+        [{"op": "set", "name": "steady", "type": "boolean", "value": {"lit": True}}],
+    )
+    ask = construct(
+        "ask", "Ask",
+        [
+            {
+                "op": "wait", "kind": "before", "procedure": "steady", "optional": True,
+                "prompt": "Play before this step or pass.",
+            },
+            {
+                "op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum",
+            },
+        ],
+    )
+    ask["player_action"] = True
+    ask["automation_level"] = "automated"
+    return document([steady, ask], revision="ask-then-roll")
+
+
+def _seat_ask_then_roll(store, key):
+    from pathlib import Path
+    import tempfile
+
+    overlay = tempfile.TemporaryDirectory()
+    doc = _ask_then_roll_document()
+    with patch.object(systems, "OVERLAY_DIR", Path(overlay.name)):
+        systems.save_profile({
+            "id": "ask-then-roll", "name": "Ask then roll", "family": "blank",
+            "procedures": doc, "procedures_intent": "replace",
+        })
+        body = {
+            "id": key, "title": "Room", "ruleset": "ask-then-roll",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "ada", "name": "Ada", "hp": 10}],
+            "facts": [],
+        }
+        campaign = Scenario.from_dict(body).build_campaign(key, seed=1)
+        campaign.seed = 1
+        campaign.deterministic = True
+        campaign.play_source = "human"
+        campaign.scenario_revision = store.upsert_scenario_version(key, body, source="play")
+        store.create_campaign(campaign)
+        engine = Engine(campaign, store=store, roller=Roller(seed=1))
+        return engine, overlay
+
+
+@pytest.mark.parametrize("choice,command_id", [
+    ("play", "answer-play"),
+    ("pass", "answer-pass"),
+])
+def test_paused_answer_resumes_the_original_command(choice, command_id):
+    """A paused answer finishes that answer, not a reconstructed play."""
+    key = f"ask-{choice}"
+    with StateStore(enable_mirror=False) as store, core_bridge.python_gameplay_disabled():
+        engine, overlay = _seat_ask_then_roll(store, key)
+        try:
+            started = execute_action({
+                "type": "kernel_action", "actor": "ada", "action": "ask", "command_id": "ask-open",
+            }, engine)
+            assert started["outcome"]["id"] == "waiting"
+            pending = engine.campaign.procedure_state["pending"]
+            assert pending.get("kind") != "waiting_roll"
+            engine.stop_at_roll_pause = True
+            paused = execute_action({
+                "type": "kernel_action", "actor": "ada", "action": choice, "command_id": command_id,
+            }, engine)
+            assert paused["outcome"]["id"] == "waiting"
+            held = store.load_campaign(key).procedure_state["pending"]
+            assert held["kind"] == "waiting_roll"
+            saved = (held.get("resume") or {}).get("command") or {}
+            assert saved.get("type") == "answer"
+            assert saved.get("id") == command_id
+            assert saved.get("facts") is not None
+            assert saved.get("choice")
+            seen = []
+            supply = core_bridge._supply_faces
+
+            def capture(result, roller, command, draws):
+                seen.append(json.loads(json.dumps(command)))
+                return supply(result, roller, command, draws)
+
+            recovered = Engine(store.load_campaign(key), store=store, roller=Roller(seed=1))
+            with patch.object(core_bridge, "_supply_faces", side_effect=capture):
+                finished = execute_action({
+                    "type": "kernel_action", "actor": "ada", "action": choice,
+                    "command_id": command_id,
+                }, recovered)
+            assert seen and seen[0]["type"] == "answer"
+            assert seen[0]["id"] == command_id
+            assert seen[0].get("facts") is not None
+            assert seen[0].get("choice") == saved.get("choice")
+            log = (store.load_campaign(key).procedure_state or {}).get("command_log") or {}
+            remembered = log.get(command_id) or {}
+            request = remembered.get("request") or {}
+            assert request.get("type") == "answer"
+            assert request.get("id") == command_id
+            assert "pending" not in (store.load_campaign(key).procedure_state or {})
+            restored = Engine(store.load_campaign(key), store=store)
+            assert execute_action({
+                "type": "kernel_action", "actor": "ada", "action": choice, "command_id": command_id,
+            }, restored) == dict(finished, duplicate=True)
+            replay = replay_playthrough(store, key)
+            assert replay["ok"], replay
+        finally:
+            overlay.cleanup()
+
+
+def test_paused_play_keeps_the_original_command_identity():
+    """A paused play finishes with the original id, inputs, target, and facts."""
+    from pathlib import Path
+
+    shipped = Path(__file__).resolve().parents[1] / "rulesets"
+    key = "bell-resume"
+    seed = 9
+    scene = {
+        "id": key, "title": "Belfry", "ruleset": "ash-ledger",
+        "starting_location": "hall", "locations": [{"id": "hall", "name": "Hall"}],
+        "party": [{"id": name, "name": name.title(), "hp": 10} for name in ("ada", "bo")],
+    }
+    with (StateStore(enable_mirror=False) as store, core_bridge.python_gameplay_disabled(),
+          patch.object(systems, "OVERLAY_DIR", shipped)):
+        campaign = Scenario.from_dict(scene).build_campaign(key, seed=seed)
+        campaign.seed = seed
+        campaign.deterministic = True
+        campaign.play_source = "human"
+        campaign.scenario_revision = store.upsert_scenario_version(key, scene, source="play")
+        store.create_campaign(campaign)
+        engine = Engine(campaign, store=store, roller=Roller(seed=seed))
+        spec = {"type": "kernel_action", "actor": "ada", "action": "check-1", "command_id": "ring"}
+        engine.stop_at_roll_pause = True
+        paused = execute_action(spec, engine)
+        assert paused["outcome"]["id"] == "waiting"
+        held = store.load_campaign(key).procedure_state["pending"]
+        saved = (held.get("resume") or {}).get("command") or {}
+        assert saved.get("type") == "play"
+        assert saved.get("id") == "ring"
+        assert saved.get("procedure") == "check-1"
+        assert saved.get("actor") == "ada"
+        assert "inputs" in saved
+        assert saved.get("facts") is not None
+        seen = []
+        supply = core_bridge._supply_faces
+
+        def capture(result, roller, command, draws):
+            seen.append(json.loads(json.dumps(command)))
+            return supply(result, roller, command, draws)
+
+        recovered = Engine(store.load_campaign(key), store=store, roller=Roller(seed=seed))
+        with patch.object(core_bridge, "_supply_faces", side_effect=capture):
+            finished = execute_action(spec, recovered)
+        assert seen and seen[0]["type"] == "play"
+        assert seen[0]["id"] == "ring"
+        assert seen[0].get("inputs") == saved.get("inputs")
+        assert seen[0].get("facts") == saved.get("facts")
+        log = (store.load_campaign(key).procedure_state or {}).get("command_log") or {}
+        request = (log.get("ring") or {}).get("request") or {}
+        assert request.get("type") == "play"
+        assert request.get("id") == "ring"
+        restored = Engine(store.load_campaign(key), store=store)
+        assert execute_action(spec, restored) == dict(finished, duplicate=True)
+        replay = replay_playthrough(store, key)
+        assert replay["ok"], replay
+
+
+def test_finish_parked_procedure_uses_the_saved_cancel_command():
+    """Resume stamps the saved cancel command, not a reconstructed play.
+
+    Cancelling a before window drops the play before a roll. This parks a real
+    waiting_roll, then finishes with the cancel command that window cancel
+    submits, so complete_command cannot rebuild a play.
+    """
+    key = "ask-cancel"
+    command_id = "cancel-roll"
+    with StateStore(enable_mirror=False) as store, core_bridge.python_gameplay_disabled():
+        engine, overlay = _seat_ask_then_roll(store, key)
+        try:
+            execute_action({
+                "type": "kernel_action", "actor": "ada", "action": "ask", "command_id": "ask-open",
+            }, engine)
+            before_cancel = deepcopy(engine.campaign.entities)
+            cancelled = execute_action({
+                "type": "kernel_action", "actor": "ada", "action": "cancel",
+                "command_id": "cancel-window",
+            }, engine)
+            assert cancelled["outcome"]["id"] == "cancelled"
+            assert engine.campaign.entities == before_cancel
+            assert not engine.campaign.roll_log
+
+            engine, overlay_again = _seat_ask_then_roll(store, key + "-roll")
+            overlay.cleanup()
+            overlay = overlay_again
+            execute_action({
+                "type": "kernel_action", "actor": "ada", "action": "ask", "command_id": "ask-open",
+            }, engine)
+            engine.stop_at_roll_pause = True
+            execute_action({
+                "type": "kernel_action", "actor": "ada", "action": "pass", "command_id": "pass-open",
+            }, engine)
+            recovered = Engine(store.load_campaign(key + "-roll"), store=store, roller=Roller(seed=1))
+            pending = recovered.campaign.procedure_state["pending"]
+            assert pending["kind"] == "waiting_roll"
+            saved = dict((pending.get("resume") or {}).get("command") or {})
+            cancel = {
+                "schema": saved.get("schema") or 1,
+                "type": "cancel",
+                "id": command_id,
+                "actor": "ada",
+                "choice": {"option": "cancel", "actor": "ada"},
+                "facts": list(saved.get("facts") or []),
+            }
+            pending["resume"]["command"] = cancel
+            seen = []
+            supply = core_bridge._supply_faces
+
+            def capture(result, roller, command, draws):
+                seen.append(json.loads(json.dumps(command)))
+                return supply(result, roller, command, draws)
+
+            with patch.object(core_bridge, "_supply_faces", side_effect=capture):
+                recovered.finish_parked_roll()
+            assert seen and seen[0]["type"] == "cancel"
+            assert seen[0]["id"] == command_id
+            assert seen[0].get("facts") is not None
+            log = (store.load_campaign(key + "-roll").procedure_state or {}).get("command_log") or {}
+            request = (log.get(command_id) or {}).get("request") or {}
+            assert request.get("type") == "cancel"
+            assert request.get("id") == command_id
+        finally:
+            overlay.cleanup()

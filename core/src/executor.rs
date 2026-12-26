@@ -77,6 +77,7 @@ struct Runner {
     values: Obj,
     facts: Vec<Value>,
     zones: Obj,
+    cards: Vec<Value>,
     dice: Obj,
     pool: Obj,
     blows: Obj,
@@ -103,6 +104,7 @@ struct Runner {
     pause: Value,
     revealed: bool,
     resources: Obj,
+    seats: Vec<String>,
     profile: Obj,
     tracks: Obj,
     procedures: Obj,
@@ -599,6 +601,13 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
         .filter(|name| !name.is_empty())
         .unwrap_or("table");
     let mut session_owned: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+    if let Some(seats) = command
+        .get("view")
+        .and_then(|view| view.get("seats"))
+        .cloned()
+    {
+        session_owned["seats"] = seats;
+    }
     let other = session_owned
         .pointer("/document/procedures")
         .and_then(Value::as_array)
@@ -916,6 +925,12 @@ fn state_patch(body: &Value) -> Value {
     {
         patch["wounds"] = wounds.clone();
     }
+    if let Some(cards) = session
+        .and_then(|row| row.get("cards"))
+        .filter(|cards| cards.as_array().is_some())
+    {
+        patch["cards"] = cards.clone();
+    }
     patch
 }
 
@@ -1105,6 +1120,9 @@ impl Runner {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
+        if let Some(cards) = data.get("cards").and_then(Value::as_array) {
+            runner.cards = cards.clone();
+        }
         runner.dice = data
             .get("dice")
             .and_then(Value::as_object)
@@ -1130,6 +1148,20 @@ impl Runner {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        runner.seats = data
+            .get("seats")
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| {
+                        row.as_str()
+                            .or_else(|| row.get("id").and_then(Value::as_str))
+                            .filter(|id| !id.is_empty())
+                            .map(str::to_string)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         runner.effects = data
             .get("effects")
             .and_then(Value::as_array)
@@ -1260,9 +1292,16 @@ impl Runner {
         let mut zones = Obj::new();
         for zone in arr(&doc, "zones") {
             if let Some(id) = zone.get("id").and_then(Value::as_str) {
+                if crate::piles::personal(zone) {
+                    continue;
+                }
                 zones.insert(id.into(), zone.get("initial").cloned().unwrap_or(json!([])));
             }
         }
+        let cards = crate::piles::seed_cards(&doc)
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         let mut runner = Self {
             doc,
             rng: Rng::from_seed(seed),
@@ -1278,6 +1317,7 @@ impl Runner {
             values: Obj::new(),
             facts: arr_owned(&Value::Null, "facts"),
             zones,
+            cards,
             dice: Obj::new(),
             pool: Obj::new(),
             blows: Obj::new(),
@@ -1303,6 +1343,7 @@ impl Runner {
             pause: Value::Null,
             revealed: false,
             resources,
+            seats: vec![],
             profile,
             tracks,
             procedures,
@@ -1796,6 +1837,8 @@ impl Runner {
             "draw" => self.op_draw(&step),
             "shuffle" => self.op_shuffle(&step),
             "move" => self.op_move(&step),
+            "place" => self.op_place(&step),
+            "amend" => self.op_amend(&step),
             "face" => self.op_face(&step),
             "pool" => self.op_pool(),
             "react" => self.op_react(&step),
@@ -2190,7 +2233,120 @@ impl Runner {
         Ok("next")
     }
 
+    fn live_doc(&self) -> Value {
+        crate::piles::live_doc(&self.doc, &json!(self.cards))
+    }
+
+    fn party_actors(&self) -> Vec<String> {
+        let mut actors = std::collections::BTreeSet::new();
+        if let Some(actor) = self
+            .stack
+            .last()
+            .and_then(|frame| frame.map.get("actor"))
+            .and_then(Value::as_str)
+        {
+            if !actor.is_empty() {
+                actors.insert(actor.to_string());
+            }
+        }
+        for seat in &self.seats {
+            if !seat.is_empty() {
+                actors.insert(seat.clone());
+            }
+        }
+        for key in self.values.keys() {
+            if let Ok(Value::Array(parts)) = serde_json::from_str::<Value>(key) {
+                if let Some(actor) = parts.first().and_then(Value::as_str) {
+                    if actor != "shared" && actor != "track" && !actor.is_empty() {
+                        actors.insert(actor.to_string());
+                    }
+                }
+            }
+        }
+        actors.into_iter().collect()
+    }
+
+    fn matching_count(&mut self, resource: &str, want: i64) -> i64 {
+        let actors = self.party_actors();
+        actors
+            .into_iter()
+            .filter(|actor| self.held(resource, actor) == want)
+            .count() as i64
+    }
+
+    fn held(&self, resource: &str, actor: &str) -> i64 {
+        if let Some(value) = as_i64(self.values.get(&self.slot(resource, actor))) {
+            return value;
+        }
+        as_i64(
+            self.resources
+                .get(resource)
+                .and_then(|meta| meta.get("initial")),
+        )
+        .unwrap_or(0)
+    }
+
+    fn op_place(&mut self, step: &Value) -> Result<&'static str, String> {
+        let card = step.get("card").map(json_str).unwrap_or_default();
+        let zone = step.get("zone").map(json_str).unwrap_or_default();
+        if card.is_empty() || zone.is_empty() {
+            return Err("place needs a card and a zone".into());
+        }
+        let actor = self
+            .top()
+            .map
+            .get("actor")
+            .and_then(Value::as_str)
+            .unwrap_or("table")
+            .to_string();
+        self.ensure_actor(&actor);
+        let key = crate::piles::stored_key(&self.doc, &self.zones, &zone, &actor);
+        let pile = self.zones.entry(key).or_insert_with(|| json!([]));
+        let already = pile
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|item| card_id(item) == card);
+        if !already {
+            pile.as_array_mut()
+                .ok_or_else(|| "a zone holds cards".to_string())?
+                .push(json!(card));
+        }
+        let mut row = json!({"id": card});
+        for field in ["label", "text", "cites", "gap", "icons"] {
+            if let Some(value) = step.get(field) {
+                row[field] = value.clone();
+            }
+        }
+        crate::piles::upsert_card(&mut self.cards, row);
+        Ok("next")
+    }
+
+    fn op_amend(&mut self, step: &Value) -> Result<&'static str, String> {
+        let card = step.get("card").map(json_str).unwrap_or_default();
+        if card.is_empty() {
+            return Err("amend needs a card".into());
+        }
+        let mut row = json!({"id": card});
+        for field in ["label", "text", "cites", "gap", "icons"] {
+            if let Some(value) = step.get(field) {
+                row[field] = value.clone();
+            }
+        }
+        crate::piles::upsert_card(&mut self.cards, row);
+        Ok("next")
+    }
+
     fn op_adjust(&mut self, step: &Value) -> Result<&'static str, String> {
+        if step.get("target").and_then(Value::as_str) == Some("party") {
+            let actors = self.party_actors();
+            for actor in actors {
+                let mut copy = step.clone();
+                copy["target"] = json!(actor);
+                self.op_adjust(&copy)?;
+            }
+            return Ok("next");
+        }
         let actor = if step.get("target").and_then(Value::as_str) == Some("other") {
             let resource = step
                 .get("resource")
@@ -2612,31 +2768,43 @@ impl Runner {
             .and_then(Value::as_str)
             .unwrap_or("hand")
             .to_string();
+        let actor = self
+            .top()
+            .map
+            .get("actor")
+            .and_then(Value::as_str)
+            .unwrap_or("table")
+            .to_string();
+        self.ensure_actor(&actor);
+        let source_key = crate::piles::stored_key(&self.doc, &self.zones, &source, &actor);
+        let dest_key = crate::piles::stored_key(&self.doc, &self.zones, &dest, &actor);
         let mut count = self.draw_bonus(as_i64(step.get("count")).unwrap_or(1));
         count = count.max(0);
         let mut drawn = vec![];
         for _ in 0..count {
             if self
                 .zones
-                .get(&source)
+                .get(&source_key)
                 .and_then(Value::as_array)
                 .map(|a| a.is_empty())
                 .unwrap_or(true)
             {
                 if let Some(reshuffle) = step.get("reshuffle_from").and_then(Value::as_str) {
+                    let reshuffle_key =
+                        crate::piles::stored_key(&self.doc, &self.zones, reshuffle, &actor);
                     if self
                         .zones
-                        .get(reshuffle)
+                        .get(&reshuffle_key)
                         .and_then(Value::as_array)
                         .map(|a| !a.is_empty())
                         .unwrap_or(false)
                     {
-                        self.shuffle_into(reshuffle, &source);
+                        self.shuffle_into(&reshuffle_key, &source_key);
                     }
                 }
                 if self
                     .zones
-                    .get(&source)
+                    .get(&source_key)
                     .and_then(Value::as_array)
                     .map(|a| a.is_empty())
                     .unwrap_or(true)
@@ -2649,13 +2817,13 @@ impl Runner {
             }
             let card = self
                 .zones
-                .get_mut(&source)
+                .get_mut(&source_key)
                 .and_then(Value::as_array_mut)
                 .unwrap()
                 .remove(0);
             self.record_zone(&source, &dest, &card);
             self.zones
-                .entry(dest.clone())
+                .entry(dest_key.clone())
                 .or_insert_with(|| json!([]))
                 .as_array_mut()
                 .unwrap()
@@ -2707,7 +2875,17 @@ impl Runner {
             .and_then(Value::as_str)
             .unwrap_or("draw")
             .to_string();
-        self.shuffle_into(zone, &into);
+        let actor = self
+            .top()
+            .map
+            .get("actor")
+            .and_then(Value::as_str)
+            .unwrap_or("table")
+            .to_string();
+        self.ensure_actor(&actor);
+        let zone_key = crate::piles::stored_key(&self.doc, &self.zones, zone, &actor);
+        let into_key = crate::piles::stored_key(&self.doc, &self.zones, &into, &actor);
+        self.shuffle_into(&zone_key, &into_key);
         self.line_top(
             "shuffle",
             step.get("into").and_then(Value::as_str).unwrap_or("draw"),
@@ -3068,7 +3246,18 @@ impl Runner {
         };
         let dest = step.get("to").map(json_str).unwrap_or_default();
         let source = step.get("from").and_then(Value::as_str);
-        let moved = take_card(&mut self.zones, &card, source);
+        let actor = self
+            .top()
+            .map
+            .get("actor")
+            .and_then(Value::as_str)
+            .unwrap_or("table")
+            .to_string();
+        self.ensure_actor(&actor);
+        let source_key =
+            source.map(|name| crate::piles::stored_key(&self.doc, &self.zones, name, &actor));
+        let dest_key = crate::piles::stored_key(&self.doc, &self.zones, &dest, &actor);
+        let moved = take_card(&mut self.zones, &card, source_key.as_deref());
         if moved.is_none() {
             self.events
                 .push(json!({"id": "invalid_target", "for": "table", "payload": {"card": card}}));
@@ -3078,7 +3267,7 @@ impl Runner {
         let frame_source = source.unwrap_or("");
         self.record_zone(frame_source, &dest, &moved);
         self.zones
-            .entry(dest)
+            .entry(dest_key)
             .or_insert_with(|| json!([]))
             .as_array_mut()
             .unwrap()
@@ -3098,10 +3287,19 @@ impl Runner {
 
     fn op_search(&mut self, step: &Value) -> Result<&'static str, String> {
         let zone = step.get("zone").and_then(Value::as_str).unwrap_or("");
+        let actor = self
+            .top()
+            .map
+            .get("actor")
+            .and_then(Value::as_str)
+            .unwrap_or("table")
+            .to_string();
+        self.ensure_actor(&actor);
+        let key = crate::piles::stored_key(&self.doc, &self.zones, zone, &actor);
         let want = step.get("card").map(json_str).unwrap_or_default();
         let found = self
             .zones
-            .get(zone)
+            .get(&key)
             .and_then(Value::as_array)
             .and_then(|pile| pile.iter().find(|item| card_id(item) == want))
             .cloned()
@@ -4182,6 +4380,36 @@ impl Runner {
             return Ok(object["lit"].clone());
         }
         if let Some(refer) = object.get("ref").and_then(Value::as_str) {
+            if let Some(reading) = object.get("reading").and_then(Value::as_str) {
+                let actor = self
+                    .top()
+                    .map
+                    .get("actor")
+                    .and_then(Value::as_str)
+                    .unwrap_or("table")
+                    .to_string();
+                let at = match object.get("at") {
+                    Some(node) if node.is_object() => Some(self.eval(node)?),
+                    Some(node) => Some(node.clone()),
+                    None => None,
+                };
+                if reading == "matching" {
+                    let resource = refer
+                        .strip_prefix("resource.")
+                        .ok_or_else(|| "a matching reading needs a resource".to_string())?;
+                    let want = as_i64(at.as_ref()).unwrap_or(0);
+                    return Ok(json!(self.matching_count(resource, want)));
+                }
+                let live = self.live_doc();
+                return crate::piles::read_ref(
+                    &live,
+                    &Value::Object(self.zones.clone()),
+                    &actor,
+                    refer,
+                    reading,
+                    at.as_ref(),
+                );
+            }
             return self.resolve(refer);
         }
         if let Some(name) = object.get("read").and_then(Value::as_str) {
@@ -4444,6 +4672,7 @@ impl Runner {
         self.seed_dice(actor);
         self.seed_pool(actor);
         self.seed_blows(actor);
+        crate::piles::seed_personal(&self.doc, &mut self.zones, actor);
         let resources = self.resources.clone();
         for (rid, meta) in resources {
             if meta
@@ -5181,6 +5410,20 @@ impl Runner {
         if status == "running" {
             status = "completed".into();
         }
+        let actor = frame
+            .map
+            .get("actor")
+            .and_then(Value::as_str)
+            .unwrap_or("table");
+        let mut zones = self.zones.clone();
+        for zone in crate::piles::zone_ids(&self.doc) {
+            let key = crate::piles::stored_key(&self.doc, &self.zones, &zone, actor);
+            if key != zone {
+                if let Some(pile) = self.zones.get(&key).cloned() {
+                    zones.insert(zone, pile);
+                }
+            }
+        }
         let mut result = json!({
             "status": status,
             "reason": frame.map.get("reason").cloned().unwrap_or(json!("")),
@@ -5194,7 +5437,7 @@ impl Runner {
             "ended": self.ended,
             "unlocked": self.unlocked,
             "conditions": self.conditions,
-            "zones": self.zones,
+            "zones": zones,
             "waiting": if self.pause.is_null() { Value::Null } else { self.pause.clone() },
             "session": self.to_session(),
             "values": self.values
@@ -5270,6 +5513,12 @@ impl Runner {
         }
         if !self.aim.is_empty() {
             session["aim"] = json!(self.aim);
+        }
+        if !self.seats.is_empty() {
+            session["seats"] = json!(self.seats);
+        }
+        if json!(self.cards) != crate::piles::seed_cards(&self.doc) {
+            session["cards"] = json!(self.cards);
         }
         session
     }

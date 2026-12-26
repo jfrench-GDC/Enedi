@@ -83,10 +83,10 @@ impl Checks {
         }
     }
     fn amount(&mut self, src: &str, path: &str, a: &Amount) {
-        let Amount::Read(k) = a else {
+        let Some(k) = a.read_key() else {
             return;
         };
-        let accepted = &["value", "field", "resource", "track"];
+        let accepted = &["value", "field", "resource", "track", "zone", "card"];
         if !self.kinds.contains_key(k) {
             self.link(src, path, k, accepted);
             return;
@@ -226,7 +226,7 @@ impl Checks {
             self.amount(
                 key,
                 &format!("{at}/target"),
-                &Amount::Read(m.target.clone()),
+                &Amount::read(m.target.clone()),
             );
             self.amount(key, &format!("{at}/delta"), &m.delta);
         }
@@ -415,6 +415,7 @@ pub fn compile(doc: &Ruleset) -> Report {
         }
     });
     each!(zones, "zone", |x, key, path| {
+        c.numeric.insert(key.to_string());
         c.register(
             format!("{key}.visibility.{}", visibility_name(x.visibility)),
             "visibility",

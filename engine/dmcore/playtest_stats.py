@@ -1020,16 +1020,18 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
                 "message": "No action log to replay"}
     # Do not pollute playthrough list: persist=False during replay.
     engine = open_replay(store, c, persist=False)
-    seated = (c.runtime or {}).get("kind") == "procedures" or bool(c.procedure_state)
-    if seated:
+    state = c.procedure_state if isinstance(c.procedure_state, dict) else {}
+    pending = state.get("pending") if isinstance(state.get("pending"), dict) else {}
+    seated = (
+        (c.runtime or {}).get("kind") == "procedures"
+        or bool(state)
+        or pending.get("kind") == "waiting_roll"
+    )
+    if (c.runtime or {}).get("kind") == "procedures" or state.get("executor"):
         from . import procedure_play
 
         try:
-            if (c.runtime or {}).get("kind") == "procedures":
-                procedure_play.seed_replay_executor(engine, c)
-            else:
-                # A catalog check can land before the first leftover pins an executor.
-                engine.campaign.procedure_state = {}
+            procedure_play.seed_replay_executor(engine, c)
         except EngineError as exc:
             return {
                 "ok": False,
@@ -1040,6 +1042,9 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
                 "status": engine.campaign.status,
                 "divergences": [{"note": str(exc)}],
             }
+    elif state and pending.get("kind") != "waiting_roll":
+        # A catalog check can land before the first leftover pins an executor.
+        engine.campaign.procedure_state = {}
     # Host applies each logged command so the roller stream matches (R5).
     # Rust owns the walk: `replay_traverse` steps the apply results in seq order
     # and returns the close verdict.
@@ -1050,12 +1055,16 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
         expect_ok = bool(entry.get("ok", True))
         error = None
         unexpected = False
+        receipt = entry.get("receipt") if isinstance(entry.get("receipt"), dict) else {}
+        engine.stop_at_roll_pause = receipt.get("status") == "waiting_roll"
         try:
             execute_action(spec, engine)
             unexpected = not expect_ok
         except EngineError as exc:
             if expect_ok:
                 error = str(exc)
+        finally:
+            engine.stop_at_roll_pause = False
         step = {
             "seq": entry.get("seq"),
             "spec": spec,

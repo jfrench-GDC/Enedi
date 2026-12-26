@@ -1218,16 +1218,11 @@ class Scenario:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Scenario":
-        # Fill blanks from the ruleset Kit when instances name a template_id.
-        if isinstance(data, dict):
-            ruleset = str(data.get("ruleset") or "").strip().lower()
-            if ruleset:
-                try:
-                    from . import kit as kits
-                    from .systems import profile_for
-                    data = kits.resolve_scenario_tables(data, profile_for(ruleset).get("kit"))
-                except (OSError, ValueError, TypeError, KeyError):
-                    pass
+        # Keep the rows the document already wrote. A template_id is a
+        # reference, not permission to copy kit fields or invent a name.
+        if not isinstance(data, dict):
+            raise ValueError("scenario document is not a mapping")
+        data = deepcopy(data)
 
         def idx(table):
             out = {}
@@ -1237,6 +1232,12 @@ class Scenario:
                     raise ValueError(f"row missing id/name: {row!r}")
                 out[key] = row
             return out
+
+        def authored_name(row: dict) -> str:
+            name = row.get("name")
+            if name is None:
+                return ""
+            return str(name)
 
         def ambience_fields(row: dict) -> tuple[str, list]:
             """Primary bed + optional stacked layers from authored YAML."""
@@ -1259,7 +1260,7 @@ class Scenario:
 
         _npc_fields = ("id", "name", "personality", "motivations",
                        "knowledge", "relationships", "reacts_to")
-        npcs = {k: NPC(id=v.get("id", k), name=v.get("name", k),
+        npcs = {k: NPC(id=v.get("id", k), name=authored_name(v),
                        personality=v.get("personality", ""),
                        motivations=v.get("motivations", ""),
                        knowledge=v.get("knowledge", []),
@@ -1271,7 +1272,7 @@ class Scenario:
         for k, v in idx(data.get("locations", {})).items():
             amb, layers = ambience_fields(v)
             locations[k] = Location(
-                id=v.get("id", k), name=v.get("name", k),
+                id=v.get("id", k), name=authored_name(v),
                 description=v.get("description", "") or v.get("text", ""),
                 exits=v.get("exits", []),
                 modifies=v.get("modifies", {}) or {},
@@ -1287,14 +1288,14 @@ class Scenario:
                 surface=str(v.get("surface") or "").strip().lower(),
                 art=str(v.get("art") or "").strip(),
             )
-        items = {k: Item(id=v.get("id", k), name=v.get("name", k),
-                         kind=v.get("kind", "generic"), effect=v.get("effect"),
+        items = {k: Item(id=v.get("id", k), name=authored_name(v),
+                         kind=str(v.get("kind") or ""), effect=v.get("effect"),
                          abilities=v.get("abilities", []),
                          light=int(v.get("light", 0) or 0),
                          data={kk: vv for kk, vv in v.items()
                                if kk not in ("id", "name", "kind", "effect", "abilities", "light")})
                  for k, v in idx(data.get("items", {})).items()}
-        encounters = {k: Encounter(id=v.get("id", k), name=v.get("name", k),
+        encounters = {k: Encounter(id=v.get("id", k), name=authored_name(v),
                                    trigger=v.get("trigger"), location=v.get("location"),
                                    enemies=v.get("enemies", []), reward=v.get("reward"),
                                    note=v.get("note", ""),
@@ -1304,9 +1305,9 @@ class Scenario:
         if not isinstance(journal, list):
             journal = []
         return cls(
-            id=data.get("id", "scenario"),
-            title=data.get("title", "Untitled"),
-            ruleset=str(data.get("ruleset", "ember-lite") or "").strip().lower(),
+            id=str(data.get("id") or ""),
+            title=str(data.get("title") or ""),
+            ruleset=str(data.get("ruleset") or "").strip().lower(),
             description=data.get("description", ""),
             starting_location=data.get("starting_location", ""),
             setup=data.get("setup", ""),

@@ -214,8 +214,12 @@ def test_failed_persistence_rolls_back_action(authored):
         store.install_abort_trigger("event_log")
         with pytest.raises(sqlite3.IntegrityError, match="test write failure"):
             dispatch(engine, "strike", target="foe")
-        assert campaign.to_dict() == before
-        assert store.load_campaign("trial").state_signature() == campaign.state_signature()
+        paused = store.load_campaign("trial")
+        assert paused.entities["pc"].data == before["entities"]["pc"]["data"]
+        assert paused.entities["foe"].data == before["entities"]["foe"]["data"]
+        assert not paused.roll_log
+        assert (paused.procedure_state or {}).get("pending", {}).get("kind") == "waiting_roll"
+        assert paused.state_signature() == campaign.state_signature()
         assert engine.last_result is None
 
 

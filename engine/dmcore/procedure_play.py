@@ -192,7 +192,7 @@ def _check_path(runner, row, path=(), bindings=None, actor=None):
                 _check_path(runner, runner.procedures[step["procedure"]], path + (row["id"],), inputs, actor)
             elif op in ("adjust", "advance"):
                 target = step.get("target")
-                if target not in (None, "self"):
+                if target not in (None, "self", "party"):
                     resource = runner.resources.get(step.get("resource")) or {}
                     if (
                         op != "adjust"
@@ -217,10 +217,15 @@ def _check_path(runner, row, path=(), bindings=None, actor=None):
                         or ext.get("timeout") != "hold" or ext.get("continuation") != "resume"):
                     raise ValueError("Missing decision provider")
             elif op in ("draw", "move"):
-                if any(step.get(k) not in runner.zones for k in ("from", "to")):
+                seat = actor or ""
+                keys = [
+                    procedures._stored_key(runner.doc, runner.zones, step.get(k), seat)
+                    for k in ("from", "to")
+                ]
+                if any(key not in runner.zones for key in keys):
                     raise ValueError("Missing card zone")
                 if op == "move" and step.get("card") not in [
-                    procedures._card_id(card) for card in runner.zones[step["from"]]
+                    procedures._card_id(card) for card in runner.zones[keys[0]]
                 ]:
                     raise ValueError("Unavailable card")
             elif op == "face" and actor:
@@ -325,7 +330,11 @@ def _blocked(engine, runner, actor, row):
 def _waiting(pending, actor):
     if not pending:
         return ""
-    pause = pending["session"]["pause"]
+    if pending.get("kind") == "waiting_roll" or pending.get("route"):
+        if pending.get("actor") == actor:
+            return "Waiting for the roll"
+        return "Waiting for the acting player"
+    pause = ((pending.get("session") or {}).get("pause") or {})
     if pause.get("participant") == "gm":
         return "Waiting for the GM"
     if pending["actor"] == actor:
@@ -409,7 +418,7 @@ def panel(engine, pc):
 
 END_TURN_ACTION = "end-turn"
 _TURN_BLOCKED = "Resolve the open choice before the turn ends"
-_PLAYED = ("values", "done_procs", "pending", "zones", "dice", "pool", "blows", "wounds", "conditions", "effects")
+_PLAYED = ("values", "done_procs", "pending", "zones", "cards", "dice", "pool", "blows", "wounds", "conditions", "effects")
 
 
 def action_strikes(doc, proc_id) -> bool:
@@ -490,9 +499,21 @@ def _names_another(doc, proc_id) -> bool:
     return False
 
 
+def _seed_party_piles(engine, runner) -> None:
+    """Seed each seat's personal piles without reading another seat's sheet."""
+    seats = []
+    for seat in engine.campaign.entities.values():
+        if seat.kind == "pc":
+            seats.append(seat.id)
+            procedures._seed_personal_zones(runner.doc, runner.zones, seat.id)
+    runner.seats = seats
+
+
 def _seat_projection(engine, runner, pc, pending, cancel, executor=None) -> dict:
     """Actions, resources, and clocks. Rust owns them once the campaign is pinned."""
     pinned = executor or (engine.campaign.procedure_state or {}).get("executor")
+    runner.ensure_actor(pc.id)
+    _seed_party_piles(engine, runner)
     if pinned == core_bridge.RUST:
         if not core_bridge.rust_available():
             from .engine import EngineError
@@ -507,7 +528,13 @@ def _seat_projection(engine, runner, pc, pending, cancel, executor=None) -> dict
         }
     return {
         "waiting": _waiting(pending, pc.id),
-        "zones": [{"id": key, "count": len(cards)} for key, cards in runner.zones.items()],
+        "zones": [
+            {"id": key, "count": len(cards)}
+            for key, cards in procedures.project_zones(
+                runner.doc, runner.zones, pc.id,
+                gm=getattr(pc, "kind", None) == "gm",
+            ).items()
+        ],
         "actions": _panel_actions(engine, runner, pc, pending, cancel),
         "resources": [
             {"id": rid, "label": meta.get("label", rid), "maximum": meta.get("max", 0),
@@ -543,6 +570,7 @@ def _offer_view(engine, runner, actor, pending) -> dict:
     from .engine import Engine
 
     runner.ensure_actor(actor)
+    _seed_party_piles(engine, runner)
     entity = engine.campaign.entities.get(actor)
     pause = (pending or {}).get("session") or {}
     view = {
@@ -566,10 +594,9 @@ def _offer_view(engine, runner, actor, pending) -> dict:
         "instruments": runner.doc.get("instruments", []),
         "resources": runner.resources,
         "tracks": runner.tracks_meta,
-        "zones": {
-            key: [procedures._card_id(card) for card in cards]
-            for key, cards in runner.zones.items()
-        },
+        "zones": dict(runner.zones),
+        "zone_meta": list(runner.doc.get("zones") or []),
+        "cards": list(getattr(runner, "cards", None) or runner.doc.get("cards") or []),
         "dice": runner.dice,
         "pool": runner.pool,
         "blows": runner.blows,
@@ -667,7 +694,7 @@ def ensure_executor(engine, *, persist: bool = True) -> str:
     return pinned
 
 
-def _rust_apply(engine, session, command, *, roller=None, drawn=None) -> dict:
+def _rust_apply(engine, session, command, *, roller=None, drawn=None, hold=False) -> dict:
     """Apply a rust-pinned command. A live session host owns that apply."""
     host = getattr(engine, "session_host", None)
     connection_id = getattr(engine, "session_connection_id", None)
@@ -682,6 +709,7 @@ def _rust_apply(engine, session, command, *, roller=None, drawn=None) -> dict:
                 roller=roller,
                 drawn=drawn,
                 role=str(getattr(engine, "session_role", "player") or "player"),
+                hold=hold,
             )
             if applied.get("duplicate") or applied.get("session") or applied.get("status"):
                 return applied
@@ -689,13 +717,16 @@ def _rust_apply(engine, session, command, *, roller=None, drawn=None) -> dict:
                 str(applied.get("message") or applied.get("code") or "REFUSED")
             )
     return core_bridge.apply_command(
-        core_bridge.RUST, session, command, roller=roller, drawn=drawn,
+        core_bridge.RUST, session, command, roller=roller, drawn=drawn, hold=hold,
     )
 
 
 def _command_session(engine, runner) -> dict:
     """The runner snapshot plus the command identities already applied."""
     session = runner.to_dict()
+    session["seats"] = [
+        seat.id for seat in engine.campaign.entities.values() if seat.kind == "pc"
+    ]
     state = engine.campaign.procedure_state if isinstance(engine.campaign.procedure_state, dict) else {}
     log = state.get("command_log")
     if isinstance(log, dict) and log:
@@ -739,14 +770,16 @@ def seed_replay_executor(engine, original) -> None:
     engine.campaign.procedure_state = {"executor": _executor_pin(state)}
 
 
-_STATE_KEYS = ("values", "fired", "unlocked", "ended", "zones", "conditions", "effects", "revealed")
+_STATE_KEYS = ("values", "fired", "unlocked", "ended", "zones", "cards", "conditions", "effects", "revealed")
 
 
 def _state_patch(session, receipt, executor) -> dict:
     """The procedure state the command resolved. The host only pins the executor."""
     patch = receipt.get("state") if isinstance(receipt.get("state"), dict) else None
     if patch is None:
-        state = {key: session[key] for key in _STATE_KEYS}
+        state = {key: session[key] for key in _STATE_KEYS if key != "cards" and key in session}
+        if session.get("cards") is not None:
+            state["cards"] = session["cards"]
         state["done_procs"] = list(dict.fromkeys(session["done_procs"]))
         if session.get("dice"):
             state["dice"] = session["dice"]
@@ -757,7 +790,9 @@ def _state_patch(session, receipt, executor) -> dict:
         if session.get("wounds"):
             state["wounds"] = session["wounds"]
     else:
-        state = {key: patch.get(key) for key in _STATE_KEYS}
+        state = {key: patch.get(key) for key in _STATE_KEYS if key != "cards"}
+        if patch.get("cards") is not None:
+            state["cards"] = patch["cards"]
         state["done_procs"] = list(patch.get("done_procs") or [])
         if patch.get("dice"):
             state["dice"] = patch["dice"]
@@ -856,6 +891,8 @@ def perform(engine, actor, name, command_id=None, target=None):
     if name == END_TURN_ACTION:
         return _apply_turn(engine, command_id=command_id)
     pending = engine.campaign.procedure_state.get("pending")
+    if isinstance(pending, dict) and pending.get("kind") == "waiting_roll":
+        raise EngineError(_waiting(pending, actor))
     if executor == core_bridge.RUST and pending and isinstance(name, str):
         pause = (pending.get("session") or {}).get("pause") or {}
         # Rust accepts or refuses the answer. This path does not recompute
@@ -883,6 +920,8 @@ def perform(engine, actor, name, command_id=None, target=None):
         return _play_rust(engine, runner, actor, name, row, command_id, target)
     if not row or row.get("player_action") is not True:
         raise EngineError("Unknown action")
+    runner.ensure_actor(actor)
+    _seed_party_piles(engine, runner)
     reason = _blocked(engine, runner, actor, row)
     if reason:
         raise EngineError(reason)
@@ -914,6 +953,8 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
     from .engine import EngineError
 
     pending = engine.campaign.procedure_state.get("pending")
+    runner.ensure_actor(actor)
+    _seed_party_piles(engine, runner)
     command = {
         "schema": core_bridge.COMMAND_SCHEMA,
         "type": "play",
@@ -949,6 +990,7 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
     try:
         result = _rust_apply(
             engine, session, command, roller=engine.roller,
+            hold=bool(getattr(engine, "hold_roll_pause", False)),
         )
     except ProcedureError as exc:
         raise EngineError(str(exc)) from exc
@@ -969,7 +1011,7 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
         }
     if not row or row.get("player_action") is not True:
         raise EngineError("Unknown action")
-    return _settle(engine, runner, row, actor, result, core_bridge.RUST)
+    return _settle(engine, runner, row, actor, result, core_bridge.RUST, command=command)
 
 
 def gm_prompt(campaign):
@@ -1176,19 +1218,25 @@ def _resume(engine, pending, choice, command_id=None):
         if command_id:
             command["id"] = str(command_id)
         try:
+            hold = bool(getattr(engine, "hold_roll_pause", False))
             result = (
                 _rust_apply(
                     engine, session, command, roller=engine.roller, drawn=runner.draws,
+                    hold=hold,
                 )
                 if executor == core_bridge.RUST
                 else core_bridge.apply_command(
                     executor, session, command, roller=engine.roller, drawn=runner.draws,
+                    hold=hold,
                 )
             )
         except ProcedureError as exc:
             from .engine import EngineError
             raise EngineError(str(exc)) from exc
-        return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], result, executor)
+        return _settle(
+            engine, runner, runner.procedures[pending["name"]], pending["actor"],
+            result, executor, command=command,
+        )
     runner = TableRunner(engine)
     runner.__dict__.update(procedures.Runner.from_dict(session).__dict__)
     runner.draws = list(pending["draws"])
@@ -1198,7 +1246,7 @@ def _resume(engine, pending, choice, command_id=None):
     return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], runner._drive(), executor)
 
 
-def _settle(engine, runner, row, actor, result, executor):
+def _settle(engine, runner, row, actor, result, executor, command=None):
     from .engine import EngineError
     from .state import EventRecord, RollRecord, new_id, now
 
@@ -1211,10 +1259,27 @@ def _settle(engine, runner, row, actor, result, executor):
              if isinstance(receipt.get("rolls"), list) else list(runner.draws))
     state = _state_patch(session, receipt, executor)
     _keep_command_log(state, session, result)
-    if result["status"] in ("waiting_choice", "waiting_participant", "waiting_reaction"):
+    if result["status"] in ("waiting_choice", "waiting_participant", "waiting_reaction", "waiting_roll"):
         state["pending"] = {"decision": new_id("decision"), "actor": actor, "name": name,
                             "draws": drawn,
                             "session": {k: v for k, v in session.items() if k != "document"}}
+        if result["status"] == "waiting_roll":
+            state["pending"]["kind"] = "waiting_roll"
+            state["pending"]["route"] = "procedure"
+            pause = state["pending"]["session"].get("pause")
+            if not isinstance(pause, dict):
+                state["pending"]["session"]["pause"] = {
+                    "kind": "waiting_roll", "prompt": "Waiting for the roll",
+                    "participant": actor,
+                }
+            else:
+                pause.setdefault("kind", "waiting_roll")
+            held = {key: value for key, value in result.items() if key != "command"}
+            held["session"] = state["pending"]["session"]
+            resume = {"result": held}
+            if isinstance(command, dict):
+                resume["command"] = deepcopy(command)
+            state["pending"]["resume"] = resume
         previous = campaign.procedure_state
         campaign.procedure_state = state
         try:

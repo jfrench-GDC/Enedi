@@ -3106,25 +3106,53 @@ def quorum_retrieve_document(*, opacity: int = 4, bonus: int = 0) -> dict:
 
 pool_push_document = year_zero_push_document
 
-def quorum_seal_document(*, digest: int = 42) -> dict:
-    """Set this seat's personal sealed digest and mark the pass. No die.
+SEAL_MAX = 281_474_976_710_655  # 12 hex digits, the seated digest width.
 
-    ``value.digest`` is a numeric stand-in for the catalog string
-    ``frame_digest``. Zero is refused before the write. The acting seat's
-    ``sealed`` is set to that digest and ``sealed_mark`` rises by one. A seat
-    that already holds a seal is not offered the action again. The other
-    seat's seal is not read unless aim wiring lands later. Full multi-seat
-    ``consensus_sealed``, drift, win_predicate, propose, retrieve, and
-    ``quorum_move`` stay on the catalog. Quorum stays a Python builtin.
+_GROUNDED_WARRANT = {
+    "id": "carrier", "label": "Carrier", "text": "Carrier holds",
+    "cites": ["seed-carrier"], "gap": False,
+}
+_OPEN_WARRANT = {
+    "id": "rumour", "label": "Rumour", "text": "Uncited rumour",
+    "cites": [], "gap": False,
+}
+
+
+def _frame_cards(*, grounded=True, empty=False):
+    if empty:
+        return [], []
+    warrant = dict(_GROUNDED_WARRANT if grounded else _OPEN_WARRANT)
+    return [warrant["id"]], [warrant]
+
+
+def quorum_seal_document(*, empty: bool = False, digest: int | None = None) -> dict:
+    """Seal this seat to the live Frame digest. No die.
+
+    The digest is read from the authored Frame pile. An empty Frame is refused
+    before the write. ``digest`` remains accepted so an older caller still
+    builds a document; the live Frame decides the sealed number. A seat that
+    already holds a seal is not offered again. Each successful seal raises the
+    shared matching-seal count. Catalog ``quorum_move`` still seals a builtin
+    campaign.
     """
+    del digest
+    initial, cards = _frame_cards(empty=empty)
     seal = construct(
         "seal", "Seal",
         [
-            {"op": "adjust", "resource": "sealed", "set": {"ref": "value.digest"}},
+            {"op": "adjust", "resource": "sealed", "set": {
+                "ref": "zone.frame", "reading": "digest",
+            }},
             {"op": "adjust", "resource": "sealed_mark", "amount": {"lit": 1}},
+            {"op": "adjust", "resource": "matching_seals", "set": {
+                "ref": "resource.sealed", "reading": "matching",
+                "at": {"ref": "zone.frame", "reading": "digest"},
+            }},
         ],
         available={"all": [
-            {"calc": "gte", "of": [{"ref": "value.digest"}, {"lit": 1}]},
+            {"calc": "gte", "of": [
+                {"ref": "zone.frame", "reading": "digest"}, {"lit": 1},
+            ]},
             {"calc": "eq", "of": [{"ref": "resource.sealed"}, {"lit": 0}]},
         ]},
     )
@@ -3133,17 +3161,17 @@ def quorum_seal_document(*, digest: int = 42) -> dict:
         [seal],
         revision="m2-quorum-seal",
         resources=[
-            {"id": "sealed", "label": "Sealed", "min": 0, "max": 999_999,
+            {"id": "sealed", "label": "Sealed", "min": 0, "max": SEAL_MAX,
              "initial": 0, "owner": "personal"},
             {"id": "sealed_mark", "label": "Seal mark", "min": 0, "max": 9,
              "initial": 0, "owner": "personal"},
+            {"id": "matching_seals", "label": "Matching seals", "min": 0, "max": 9,
+             "initial": 0, "owner": "shared"},
             {"id": "hp", "label": "Hit points", "min": 0, "max": 99,
              "initial": 10, "owner": "personal"},
         ],
-        values=[{
-            "id": "digest", "label": "Frame digest", "type": "number",
-            "initial": int(digest),
-        }],
+        zones=[{"id": "frame", "initial": initial, "visibility": "public"}],
+        cards=cards,
     )
 
 
@@ -3155,29 +3183,46 @@ def quorum_drift_document(
     peeked: int = 0,
     max_drift: int = 3,
 ) -> dict:
-    """Raise this seat's personal drift from authored ungrounded warrants and peek.
+    """Recount shared drift from the live Frame and the authored peek flag.
 
-    ``value.ungrounded`` is the authored count of warrants with no cites and not
-    gap. ``value.peeked`` of one adds the catalog peek penalty of two. Their
-    sum is ``value.total`` and is written to that seat's personal ``drift``.
-    At or over ``value.max_drift`` raises ``failed``; under it raises
-    ``drift_mark``. A max_drift of zero, an already failed seat, or a seat that
-    already resolved drift is refused. The other seat's drift is not read. Full
-    ``recount_drift`` over the live Frame, ``win_predicate``, seal, and
-    retrieve stay on the catalog or their already-seated paths. Quorum stays a
-    Python builtin. No die.
+    Ungrounded warrants are those with no cites and not gap. A peeked Frame
+    adds two. The total is written to shared ``drift``. At or over
+    ``value.max_drift`` raises ``failed``; under it raises ``drift_mark``. A
+    max_drift of zero, an already failed seat, or a seat that already resolved
+    drift is refused. Catalog ``recount_drift`` still runs on a builtin Frame.
+    No die.
     """
     ungrounded_n = int(ungrounded)
     peeked_n = int(peeked)
     max_drift_n = int(max_drift)
-    total = ungrounded_n + peeked_n * 2
+    initial, cards = _frame_cards(grounded=ungrounded_n == 0)
+    if ungrounded_n > 1:
+        initial = []
+        cards = []
+        for index in range(ungrounded_n):
+            warrant = dict(_OPEN_WARRANT)
+            warrant["id"] = f"rumour-{index + 1}"
+            initial.append(warrant["id"])
+            cards.append(warrant)
     steps = [
-        {"op": "adjust", "resource": "drift", "set": {"ref": "value.total"}},
+        {"op": "adjust", "resource": "drift", "set": {
+            "ref": "zone.frame", "reading": "ungrounded",
+        }},
     ]
-    if total >= max_drift_n:
-        steps.append({"op": "adjust", "resource": "failed", "amount": {"lit": 1}})
-    else:
-        steps.append({"op": "adjust", "resource": "drift_mark", "amount": {"lit": 1}})
+    if peeked_n:
+        steps.append({"op": "adjust", "resource": "drift", "amount": {"lit": 2}})
+    steps.extend([
+        {"op": "compare", "as": "margin", "left": {"ref": "resource.drift"},
+         "right": {"ref": "value.max_drift"}},
+        {"op": "set", "name": "over", "type": "boolean", "value": {
+            "calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}],
+        }},
+        {"op": "branch", "when": {"ref": "over"}, "then": [
+            {"op": "adjust", "resource": "failed", "amount": {"lit": 1}},
+        ], "else": [
+            {"op": "adjust", "resource": "drift_mark", "amount": {"lit": 1}},
+        ]},
+    ])
     drift = construct(
         "drift", "Recount drift",
         steps,
@@ -3188,12 +3233,13 @@ def quorum_drift_document(
         ]},
     )
     drift["player_action"] = True
+    facts = ["peeked"] if peeked_n else None
     return document(
         [drift],
         revision="m2-quorum-drift",
         resources=[
             {"id": "drift", "label": "Drift", "min": 0, "max": 99,
-             "initial": 0, "owner": "personal"},
+             "initial": 0, "owner": "shared"},
             {"id": "drift_mark", "label": "Drift mark", "min": 0, "max": 9,
              "initial": 0, "owner": "personal"},
             {"id": "failed", "label": "Failed", "min": 0, "max": 9,
@@ -3203,22 +3249,25 @@ def quorum_drift_document(
         ],
         values=[
             {
-                "id": "ungrounded", "label": "Ungrounded warrants", "type": "number",
+                "id": "ungrounded", "label": "Ungrounded", "type": "number",
                 "initial": ungrounded_n,
-            },
-            {
-                "id": "peeked", "label": "Peeked", "type": "number",
-                "initial": peeked_n,
             },
             {
                 "id": "max_drift", "label": "Max drift", "type": "number",
                 "initial": max_drift_n,
             },
             {
-                "id": "total", "label": "Drift total", "type": "number",
-                "initial": total,
+                "id": "peeked", "label": "Peeked", "type": "number",
+                "initial": peeked_n,
+            },
+            {
+                "id": "total", "label": "Total", "type": "number",
+                "initial": ungrounded_n + peeked_n * 2,
             },
         ],
+        zones=[{"id": "frame", "initial": initial, "visibility": "public"}],
+        cards=cards,
+        facts=facts,
     )
 
 
@@ -3226,48 +3275,105 @@ pool_push_document = year_zero_push_document
 
 def quorum_win_document(
     *,
-    digest: int = 42,
-    sealed: int = 42,
+    digest: int | None = None,
+    sealed: int = 0,
     drift: int = 0,
     max_drift: int = 3,
-    peer_sealed: int = 42,
+    peer_sealed: int | None = None,
     locked: int = 0,
+    matching_seals: int = 0,
+    min_seals: int = 2,
+    empty: bool = False,
+    grounded: bool = True,
+    peeked: int = 0,
 ) -> dict:
-    """Lock this seat when seals and drift clear the authored stand-ins. No die.
+    """Seal the live Frame, then lock when every authored seat has sealed it.
 
-    ``resource.sealed`` must equal ``value.digest`` and be at least one.
-    ``resource.drift`` must stay under ``value.max_drift`` (seed 0 under 3).
-    ``value.peer_sealed`` is an authored peer stand-in that must match the
-    digest; live multi-seat consensus still goes through catalog
-    ``win_predicate`` / ``_quorum_close_pulse`` when only that authored peer
-    value is used here. On success this seat's ``locked`` rises and ``won``
-    marks the pass. Already locked, an empty seal, or drift at the ceiling is
-    refused. The other seat's locked and won stay put. Quorum stays a Python
-    builtin.
+    Lock recounts matching seals from peer digests and recounts live drift
+    from ungrounded warrants plus peek. It requires this seat's seal to match
+    the live digest, matching seals to meet ``value.min_seals``, recounted
+    drift under ``value.max_drift``, and every Frame warrant grounded. Already
+    locked, an empty seal, drift at the ceiling, or an incomplete consensus is
+    refused. The other seat's locked and won stay put. Catalog pulse close
+    still decides a builtin campaign. Older keyword stand-ins are accepted and
+    ignored; the Frame decides.
     """
+    del digest, peer_sealed
+    initial, cards = _frame_cards(grounded=grounded, empty=empty)
+    seal = construct(
+        "seal", "Seal",
+        [
+            {"op": "adjust", "resource": "sealed", "set": {
+                "ref": "zone.frame", "reading": "digest",
+            }},
+            {"op": "adjust", "resource": "sealed_mark", "amount": {"lit": 1}},
+            {"op": "adjust", "resource": "matching_seals", "set": {
+                "ref": "resource.sealed", "reading": "matching",
+                "at": {"ref": "zone.frame", "reading": "digest"},
+            }},
+        ],
+        available={"all": [
+            {"calc": "gte", "of": [
+                {"ref": "zone.frame", "reading": "digest"}, {"lit": 1},
+            ]},
+            {"calc": "eq", "of": [{"ref": "resource.sealed"}, {"lit": 0}]},
+        ]},
+    )
+    seal["player_action"] = True
     lock = construct(
         "lock", "Lock the Frame",
         [
             {"op": "adjust", "resource": "locked", "amount": {"lit": 1}},
             {"op": "adjust", "resource": "won", "amount": {"lit": 1}},
+            {"op": "adjust", "resource": "drift", "set": {
+                "ref": "zone.frame", "reading": "ungrounded",
+            }},
+            {"op": "adjust", "resource": "drift", "amount": {
+                "lit": int(peeked) * 2,
+            }},
+            {"op": "adjust", "resource": "matching_seals", "set": {
+                "ref": "resource.sealed", "reading": "matching",
+                "at": {"ref": "zone.frame", "reading": "digest"},
+            }},
         ],
         available={"all": [
             {"calc": "gte", "of": [{"ref": "resource.sealed"}, {"lit": 1}]},
-            {"calc": "eq", "of": [{"ref": "resource.sealed"}, {"ref": "value.digest"}]},
-            {"calc": "lt", "of": [{"ref": "resource.drift"}, {"ref": "value.max_drift"}]},
+            {"calc": "eq", "of": [
+                {"ref": "resource.sealed"},
+                {"ref": "zone.frame", "reading": "digest"},
+            ]},
+            {"calc": "gte", "of": [
+                {"ref": "resource.matching_seals"},
+                {"ref": "value.min_seals"},
+            ]},
+            {"calc": "gte", "of": [
+                {"ref": "resource.sealed", "reading": "matching",
+                 "at": {"ref": "zone.frame", "reading": "digest"}},
+                {"ref": "value.min_seals"},
+            ]},
+            {"calc": "lt", "of": [
+                {"ref": "value.peek_drift"},
+                {"ref": "value.max_drift"},
+            ]},
+            {"calc": "eq", "of": [
+                {"ref": "zone.frame", "reading": "ungrounded"}, {"lit": 0},
+            ]},
             {"calc": "eq", "of": [{"ref": "resource.locked"}, {"lit": 0}]},
-            {"calc": "eq", "of": [{"ref": "value.peer_sealed"}, {"ref": "value.digest"}]},
         ]},
     )
     lock["player_action"] = True
     return document(
-        [lock],
+        [seal, lock],
         revision="m2-quorum-win",
         resources=[
-            {"id": "sealed", "label": "Sealed", "min": 0, "max": 999_999,
+            {"id": "sealed", "label": "Sealed", "min": 0, "max": SEAL_MAX,
              "initial": int(sealed), "owner": "personal"},
+            {"id": "sealed_mark", "label": "Seal mark", "min": 0, "max": 9,
+             "initial": 0, "owner": "personal"},
+            {"id": "matching_seals", "label": "Matching seals", "min": 0, "max": 9,
+             "initial": int(matching_seals), "owner": "shared"},
             {"id": "drift", "label": "Drift", "min": 0, "max": 99,
-             "initial": int(drift), "owner": "personal"},
+             "initial": int(drift), "owner": "shared"},
             {"id": "locked", "label": "Locked", "min": 0, "max": 9,
              "initial": int(locked), "owner": "personal"},
             {"id": "won", "label": "Won", "min": 0, "max": 9,
@@ -3277,31 +3383,44 @@ def quorum_win_document(
         ],
         values=[
             {
-                "id": "digest", "label": "Frame digest", "type": "number",
-                "initial": int(digest),
-            },
-            {
                 "id": "max_drift", "label": "Max drift", "type": "number",
                 "initial": int(max_drift),
             },
             {
-                "id": "peer_sealed", "label": "Peer sealed", "type": "number",
-                "initial": int(peer_sealed),
+                "id": "min_seals", "label": "Seals required", "type": "number",
+                "initial": int(min_seals),
+            },
+            {
+                "id": "peeked", "label": "Peeked", "type": "number",
+                "initial": int(peeked),
+            },
+            {
+                "id": "peek_drift", "label": "Peek drift", "type": "number",
+                "initial": int(peeked) * 2,
             },
         ],
+        zones=[{"id": "frame", "initial": initial, "visibility": "public"}],
+        cards=cards,
     )
 
 
 pool_push_document = year_zero_push_document
 
-def lantern_card_document() -> dict:
-    """Commit lantern notes from the hand and mark the struggle.
+_LANTERN_CARDS = [
+    {"id": "lantern_notes", "label": "Lantern Notes",
+     "icons": {"scroll": 2, "tentacle": 1}},
+    {"id": "tangled_mark", "label": "Tangled Mark",
+     "icons": {"scroll": 1, "tentacle": 2}},
+]
 
-    The seat starts holding ``lantern_notes``. Playing it moves the card into
-    spent and raises that seat's mark. A missing card is refused before anything
-    moves. Matching icons on the opposition hand stay a catalog
-    ``kernels.resolve`` compare for this decision; the opposition zone here is
-    left alone. The other seat's mark stays zero.
+
+def lantern_card_document() -> dict:
+    """Commit lantern notes from this seat's hand and mark the struggle.
+
+    Each seat starts with a personal hand holding ``lantern_notes``. Playing it
+    moves the card into that seat's spent pile and raises that seat's mark. A
+    missing card is refused before anything moves. The opposition pile stays
+    hidden from the other seats. The other seat's mark stays zero.
     """
     interpret = construct(
         "interpret", "Interpret the mark",
@@ -3320,30 +3439,41 @@ def lantern_card_document() -> dict:
             "initial": 0, "owner": "personal",
         }],
         zones=[
-            {"id": "hand", "initial": ["lantern_notes"]},
-            {"id": "spent", "initial": []},
-            {"id": "opposition", "initial": ["tangled_mark"]},
+            {"id": "hand", "initial": ["lantern_notes"],
+             "owner": "personal", "visibility": "owner"},
+            {"id": "spent", "initial": [],
+             "owner": "personal", "visibility": "owner"},
+            {"id": "opposition", "initial": ["tangled_mark"],
+             "owner": "opposition", "visibility": "owner"},
         ],
+        cards=_LANTERN_CARDS,
     )
 
-def lantern_icons_document(*, strength: int = 2, opposition: int = 1) -> dict:
+def lantern_icons_document(*, strength: int = 2, opposition: int = 1, icon: str = "scroll") -> dict:
     """Commit lantern notes, cancel opposition icons, and mark a win.
 
-    The seat starts holding ``lantern_notes``. Playing moves it into spent, then
-    compares authored ``value.strength`` (scroll icons on the notes) with
-    ``value.opposition`` (matching icons on ``tangled_mark``). Strength above
-    opposition marks the pass. A tie or a miss leaves the mark at zero. The
-    opposition zone stays put — icons defend passively and are not consumed. A
-    missing card is refused before the compare. The opposition hand is present
-    for state and is not offered as a player action from this seat; catalog
-    hand privacy stays on the kernels host. The other seat's mark stays zero.
+    Strength is the authored play icon count on the committed card. Opposition
+    is the sum of matching icons on the hidden opposition pile. Win when
+    strength is greater, otherwise the mark stays zero. Opposition icons defend
+    passively and are not consumed. A missing card is refused before the
+    compare. Changing the authored icon counts changes the outcome. The other
+    seat's mark stays zero.
     """
+    cards = [
+        {"id": "lantern_notes", "label": "Lantern Notes",
+         "icons": {icon: int(strength), "tentacle": 1}},
+        {"id": "tangled_mark", "label": "Tangled Mark",
+         "icons": {icon: int(opposition), "tentacle": 2}},
+    ]
     interpret = construct(
         "interpret", "Interpret the mark",
         [
             {"op": "move", "card": "lantern_notes", "from": "hand", "to": "spent"},
-            {"op": "compare", "as": "margin", "left": {"ref": "value.strength"},
-             "right": {"ref": "value.opposition"}},
+            {"op": "compare", "as": "margin",
+             "left": {"ref": "card.lantern_notes", "reading": "icons",
+                      "at": {"lit": icon}},
+             "right": {"ref": "zone.opposition", "reading": "icons",
+                       "at": {"lit": icon}}},
             {"op": "set", "name": "success", "type": "boolean", "value": {
                 "calc": "gt", "of": [{"ref": "margin"}, {"lit": 0}],
             }},
@@ -3369,16 +3499,14 @@ def lantern_icons_document(*, strength: int = 2, opposition: int = 1) -> dict:
             "initial": 0, "owner": "personal",
         }],
         zones=[
-            {"id": "hand", "initial": ["lantern_notes"]},
-            {"id": "spent", "initial": []},
-            {"id": "opposition", "initial": ["tangled_mark"]},
+            {"id": "hand", "initial": ["lantern_notes"],
+             "owner": "personal", "visibility": "owner"},
+            {"id": "spent", "initial": [],
+             "owner": "personal", "visibility": "owner"},
+            {"id": "opposition", "initial": ["tangled_mark"],
+             "owner": "opposition", "visibility": "owner"},
         ],
-        values=[
-            {"id": "strength", "label": "Strength", "type": "number",
-             "initial": int(strength)},
-            {"id": "opposition", "label": "Opposition", "type": "number",
-             "initial": int(opposition)},
-        ],
+        cards=cards,
     )
 
 def relay_retrieve_document(*, opacity: int = 4, bonus: int = 0) -> dict:
@@ -3439,6 +3567,180 @@ def relay_retrieve_document(*, opacity: int = 4, bonus: int = 0) -> dict:
             "initial": int(opacity),
         }],
     )
+
+
+def relay_seal_document(*, empty: bool = False) -> dict:
+    """Seat Relay Compact frame sealing on the same authored pile operations."""
+    doc = quorum_seal_document(empty=empty)
+    doc["revision"] = "m2-relay-seal"
+    return doc
+
+
+def relay_drift_document(**kwargs) -> dict:
+    """Seat Relay Compact drift on the same authored Frame recount."""
+    doc = quorum_drift_document(**kwargs)
+    doc["revision"] = "m2-relay-drift"
+    return doc
+
+
+def relay_win_document(**kwargs) -> dict:
+    """Seat Relay Compact lock on the same authored seal consensus."""
+    doc = quorum_win_document(**kwargs)
+    doc["revision"] = "m2-relay-win"
+    return doc
+
+
+def _reset_seals_and_recount(*, peeked: int = 0):
+    return [
+        {"op": "adjust", "resource": "sealed", "set": {"lit": 0}, "target": "party"},
+        {"op": "adjust", "resource": "sealed_mark", "set": {"lit": 0}, "target": "party"},
+        {"op": "adjust", "resource": "matching_seals", "set": {
+            "ref": "resource.sealed", "reading": "matching",
+            "at": {"ref": "zone.frame", "reading": "digest"},
+        }},
+        {"op": "adjust", "resource": "drift", "set": {
+            "ref": "zone.frame", "reading": "ungrounded",
+        }},
+        {"op": "adjust", "resource": "drift", "amount": {
+            "lit": int(peeked) * 2,
+        }},
+    ]
+
+
+def quorum_frame_document(*, empty: bool = False, peeked: int = 0, max_drift: int = 3) -> dict:
+    """Propose, cite, revise, and close a pulse on authored Frame cards.
+
+    Propose moves the authored warrant from the cache onto the Frame. Cite and
+    revise rewrite that warrant's authored cites, gap, or text. Each Frame
+    change clears party seals and recounts matching seals and drift. Pulse
+    recounts drift and matching seals, then locks when the live win holds.
+    Catalog ``quorum_move`` still proposes free text on a builtin campaign.
+    """
+    warrant = dict(_GROUNDED_WARRANT)
+    open_warrant = dict(_OPEN_WARRANT)
+    cache_initial = [] if empty else [open_warrant["id"]]
+    cards = [] if empty else [open_warrant, warrant]
+    propose = construct(
+        "propose", "Propose",
+        [
+            {"op": "move", "card": "rumour", "from": "cache", "to": "frame"},
+            *_reset_seals_and_recount(peeked=peeked),
+        ],
+        available={"calc": "eq", "of": [
+            {"ref": "zone.cache", "reading": "count"}, {"lit": 1},
+        ]},
+    )
+    propose["player_action"] = True
+    cite = construct(
+        "cite", "Cite",
+        [
+            {"op": "amend", "card": "rumour", "cites": ["seed-carrier"], "gap": False},
+            *_reset_seals_and_recount(peeked=peeked),
+        ],
+        available={"calc": "eq", "of": [
+            {"ref": "zone.frame", "reading": "count"}, {"lit": 1},
+        ]},
+    )
+    cite["player_action"] = True
+    revise = construct(
+        "revise", "Revise",
+        [
+            {"op": "amend", "card": "rumour", "text": "Carrier holds",
+             "cites": ["seed-carrier"], "gap": False},
+            *_reset_seals_and_recount(peeked=peeked),
+        ],
+        available={"calc": "eq", "of": [
+            {"ref": "zone.frame", "reading": "count"}, {"lit": 1},
+        ]},
+    )
+    revise["player_action"] = True
+    seal = construct(
+        "seal", "Seal",
+        [
+            {"op": "adjust", "resource": "sealed", "set": {
+                "ref": "zone.frame", "reading": "digest",
+            }},
+            {"op": "adjust", "resource": "sealed_mark", "amount": {"lit": 1}},
+            {"op": "adjust", "resource": "matching_seals", "set": {
+                "ref": "resource.sealed", "reading": "matching",
+                "at": {"ref": "zone.frame", "reading": "digest"},
+            }},
+        ],
+        available={"all": [
+            {"calc": "gte", "of": [
+                {"ref": "zone.frame", "reading": "digest"}, {"lit": 1},
+            ]},
+            {"calc": "eq", "of": [{"ref": "resource.sealed"}, {"lit": 0}]},
+        ]},
+    )
+    seal["player_action"] = True
+    pulse = construct(
+        "pulse", "Close pulse",
+        [
+            {"op": "adjust", "resource": "drift", "set": {
+                "ref": "zone.frame", "reading": "ungrounded",
+            }},
+            {"op": "adjust", "resource": "drift", "amount": {
+                "lit": int(peeked) * 2,
+            }},
+            {"op": "adjust", "resource": "matching_seals", "set": {
+                "ref": "resource.sealed", "reading": "matching",
+                "at": {"ref": "zone.frame", "reading": "digest"},
+            }},
+            {"op": "branch", "when": {"calc": "gte", "of": [
+                {"ref": "resource.sealed", "reading": "matching",
+                 "at": {"ref": "zone.frame", "reading": "digest"}},
+                {"ref": "value.min_seals"},
+            ]}, "then": [
+                {"op": "adjust", "resource": "locked", "amount": {"lit": 1}},
+                {"op": "adjust", "resource": "won", "amount": {"lit": 1}},
+            ]},
+        ],
+        available={"calc": "eq", "of": [{"ref": "resource.locked"}, {"lit": 0}]},
+    )
+    pulse["player_action"] = True
+    return document(
+        [propose, cite, revise, seal, pulse],
+        revision="m2-quorum-frame",
+        resources=[
+            {"id": "sealed", "label": "Sealed", "min": 0, "max": SEAL_MAX,
+             "initial": 0, "owner": "personal"},
+            {"id": "sealed_mark", "label": "Seal mark", "min": 0, "max": 9,
+             "initial": 0, "owner": "personal"},
+            {"id": "matching_seals", "label": "Matching seals", "min": 0, "max": 9,
+             "initial": 0, "owner": "shared"},
+            {"id": "drift", "label": "Drift", "min": 0, "max": 99,
+             "initial": 0, "owner": "shared"},
+            {"id": "locked", "label": "Locked", "min": 0, "max": 9,
+             "initial": 0, "owner": "personal"},
+            {"id": "won", "label": "Won", "min": 0, "max": 9,
+             "initial": 0, "owner": "personal"},
+            {"id": "hp", "label": "Hit points", "min": 0, "max": 99,
+             "initial": 10, "owner": "personal"},
+        ],
+        values=[
+            {"id": "max_drift", "label": "Max drift", "type": "number",
+             "initial": int(max_drift)},
+            {"id": "min_seals", "label": "Seals required", "type": "number",
+             "initial": 2},
+            {"id": "peeked", "label": "Peeked", "type": "number",
+             "initial": int(peeked)},
+            {"id": "peek_drift", "label": "Peek drift", "type": "number",
+             "initial": int(peeked) * 2},
+        ],
+        zones=[
+            {"id": "cache", "initial": cache_initial, "visibility": "public"},
+            {"id": "frame", "initial": [], "visibility": "public"},
+        ],
+        cards=cards,
+    )
+
+
+def relay_frame_document(**kwargs) -> dict:
+    """Seat Relay Compact propose, cite, revise, and pulse on the same Frame ops."""
+    doc = quorum_frame_document(**kwargs)
+    doc["revision"] = "m2-relay-frame"
+    return doc
 
 
 pool_push_document = year_zero_push_document

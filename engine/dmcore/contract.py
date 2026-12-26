@@ -39,7 +39,7 @@ COMPILER_VERSION = 1
 # the published catalogue, so an editor cannot offer them.
 PROPOSED = (
     "query", "aggregate", "create", "retire", "relate", "unlink", "travel",
-    "reserve", "pay", "release", "contribute", "collect", "window", "amend",
+    "reserve", "pay", "release", "contribute", "collect", "window",
     "resolve_symbol", "checkpoint", "transition",
 )
 
@@ -112,6 +112,11 @@ _FIELDS = {
     "zone": ("zone", "zone"),
     "into": ("zone", "zone"),
     "card": ("card", "reference"),
+    "label": ("text", "text"),
+    "text": ("text", "text"),
+    "cites": ("list", "list"),
+    "gap": ("boolean", "switch"),
+    "icons": ("map", "list"),
     "die": ("text", "text"),
     "index": ("number", "number"),
     "attribute": ("text", "text"),
@@ -183,6 +188,10 @@ _ABOUT = {
                 ["UNKNOWN_FIELD"], "Shuffle {zone} into {into}."),
     "move": ("Move a card", "Cards", "zone", ["membership"], ["invalid_target"], False, True,
              ["UNKNOWN_FIELD"], "Move {card} from {from} to {to}."),
+    "place": ("Place a card", "Cards", "zone", ["membership"], [], False, True,
+              ["UNKNOWN_FIELD"], "Place {card} in {zone}."),
+    "amend": ("Amend a card", "Cards", "reference", ["card"], [], False, True,
+              ["UNKNOWN_FIELD"], "Amend {card}."),
     "face": ("Change a die face", "Dice", "number", ["resource"], [], False, True,
              ["UNKNOWN_FIELD"], "Write one pip of {attribute} on face {index} of {die}. Raise {resource} when the symbol first appears on that face."),
     "pool": ("Open a pool", "Dice", "roll", ["resource"], [], False, False,
