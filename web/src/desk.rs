@@ -5,7 +5,7 @@
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{Event, HtmlElement, KeyboardEvent};
+use web_sys::{Event, EventSource, HtmlElement, KeyboardEvent};
 
 use crate::bind::{self, by_id, fetch_json, query_all, set_hidden, set_html, set_text};
 use crate::dice::{self, Draw};
@@ -18,6 +18,18 @@ thread_local! {
     static PLAYER: std::cell::RefCell<PlayerDesk> = std::cell::RefCell::new(PlayerDesk::default());
     static GM: std::cell::RefCell<GmDesk> = std::cell::RefCell::new(GmDesk::default());
     static THEATER: std::cell::RefCell<TheaterRun> = std::cell::RefCell::new(TheaterRun::default());
+    static PRESENCE: std::cell::RefCell<Option<EventSource>> = const { std::cell::RefCell::new(None) };
+}
+
+fn hold_player_presence() {
+    PRESENCE.with(|slot| {
+        if slot.borrow().is_some() {
+            return;
+        }
+        if let Ok(source) = EventSource::new("/api/stream") {
+            *slot.borrow_mut() = Some(source);
+        }
+    });
 }
 
 #[derive(Default)]
@@ -933,6 +945,9 @@ async fn load_player() {
                 desk.sync.settle_poll(poll_id);
                 desk.state = Some(state);
             });
+            if seated || party_len <= 1 {
+                hold_player_presence();
+            }
             render_player();
         }
         Err(err) => {

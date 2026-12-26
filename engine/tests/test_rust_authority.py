@@ -1879,6 +1879,7 @@ class RustAuthority(unittest.TestCase):
 
             import http.cookiejar
             import threading
+            import time
             import urllib.error
             import urllib.request
 
@@ -1946,6 +1947,41 @@ class RustAuthority(unittest.TestCase):
                 except urllib.error.HTTPError as err:
                     return err.code, json.loads(err.read().decode("utf-8"))
 
+            def get(client, port, path):
+                req = urllib.request.Request(f"http://127.0.0.1:{port}{path}")
+                try:
+                    with client.open(req) as response:
+                        return response.status, json.loads(response.read().decode("utf-8"))
+                except urllib.error.HTTPError as err:
+                    return err.code, json.loads(err.read().decode("utf-8"))
+
+            def hold_stream(client, port):
+                response = client.open(
+                    urllib.request.Request(f"http://127.0.0.1:{port}/api/stream"),
+                    timeout=5,
+                )
+                while True:
+                    line = response.fp.readline()
+                    if not line:
+                        self.fail("presence stream closed before the first event")
+                    if line in (b"\n", b"\r\n"):
+                        break
+                return response
+
+            def drop_stream(response):
+                try:
+                    response.close()
+                except Exception:
+                    pass
+
+            def wait_gate(seat, attached):
+                deadline = time.time() + 5
+                while time.time() < deadline:
+                    if bool(table.presence.gate(seat).get("ok")) == attached:
+                        return
+                    time.sleep(0.05)
+                self.fail(f"{seat} presence stayed {not attached}")
+
             table, httpd = start_table()
             self.addCleanup(lambda: stop_table(table, httpd) if httpd else None)
             port = httpd.server_address[1]
@@ -1973,14 +2009,28 @@ class RustAuthority(unittest.TestCase):
             self.assertEqual(code, 200, played)
             self.assertEqual(_seat_resource(table.engine, "ada", "light"), ada_light)
             self.assertEqual(_seat_resource(table.engine, "bo", "light"), bo_light)
-            code, left = post(ada, port, "/api/session/detach", {})
-            self.assertEqual(code, 200, left)
-            self.assertEqual(left.get("code"), "DETACHED")
-            code, left = post(bo, port, "/api/session/detach", {})
-            self.assertEqual(code, 200, left)
-            self.assertEqual(left.get("code"), "DETACHED")
+            self.assertTrue(table.presence.gate("ada").get("ok"))
+            self.assertTrue(table.presence.gate("bo").get("ok"))
+            ada_stream = hold_stream(ada, port)
+            bo_stream = hold_stream(bo, port)
+            self.addCleanup(lambda: drop_stream(ada_stream))
+            self.addCleanup(lambda: drop_stream(bo_stream))
+            wait_gate("ada", True)
+            wait_gate("bo", True)
+            drop_stream(ada_stream)
+            wait_gate("ada", False)
+            wait_gate("bo", True)
+            drop_stream(bo_stream)
+            wait_gate("bo", False)
             self.assertFalse(table.presence.gate("ada").get("ok"))
             self.assertFalse(table.presence.gate("bo").get("ok"))
+            code, seats = get(gm, port, "/api/seats")
+            self.assertEqual(code, 200, seats)
+            roster = {row["id"]: row for row in seats.get("seats") or []}
+            self.assertTrue(roster["ada"]["filled"])
+            self.assertFalse(roster["ada"]["open"])
+            self.assertTrue(roster["bo"]["filled"])
+            self.assertFalse(roster["bo"]["open"])
             code, refused = post(ada, port, "/api/act", {
                 "type": "kernel_action", "action": "gain", "command_id": "retry",
             })

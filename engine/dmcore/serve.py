@@ -670,6 +670,9 @@ class App:
         self.gm_html = self._load_gm()
         self.seats = SeatRegistry.for_store(getattr(store, "path", None), engine.campaign.id)
         self.seats.prune_unknown({e.id for e in self.seats.party_entities(engine.campaign)})
+        # Claimed seats that currently hold `/api/stream`. The last dropped
+        # stream detaches that seat and leaves the claim in place.
+        self._presence_holds: dict[str, int] = {}
         # One re-entrant lock over all engine mutations/reads, so a threaded request
         # can never see or write a half-applied campaign. See module docstring.
         self.lock = threading.RLock()
@@ -727,6 +730,27 @@ class App:
     def detach_connection(self, connection_id: str) -> dict:
         """Leave the session. The saved campaign remains for the other connections."""
         return self.presence.detach(str(connection_id))
+
+    def hold_presence(self, connection_id: str) -> dict:
+        """A live stream keeps this claimed seat attached until that socket drops."""
+        connection_id = str(connection_id)
+        self._presence_holds[connection_id] = self._presence_holds.get(connection_id, 0) + 1
+        attached = self.attach_connection(connection_id)
+        if attached.get("ok"):
+            self.record_host_claim(connection_id)
+        return attached
+
+    def release_presence_hold(self, connection_id: str) -> dict | None:
+        """The last dropped stream leaves the session. The seat claim stays."""
+        connection_id = str(connection_id)
+        count = self._presence_holds.get(connection_id, 0) - 1
+        if count > 0:
+            self._presence_holds[connection_id] = count
+            return None
+        self._presence_holds.pop(connection_id, None)
+        if connection_id not in (self.presence.state.get("connections") or {}):
+            return None
+        return self.detach_connection(connection_id)
 
     def _bind_request_session(self, engine) -> None:
         """The applying connection is the seat or table this request already proved."""
@@ -3824,6 +3848,44 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 return True
             return len(app._party_pcs()) <= 1 and (not app.guest_token or self._auth_role() == "host")
 
+        def _hold_presence_stream(self, event: bytes, extra: dict | None = None) -> None:
+            """Keep the claimed seat's stream open until the client drops the socket."""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "keep-alive")
+            for key, value in (extra or {}).items():
+                if isinstance(value, (list, tuple)):
+                    for item in value:
+                        self.send_header(key, item)
+                else:
+                    self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(event)
+            self.wfile.flush()
+            sock = self.connection
+            previous = sock.gettimeout()
+            sock.settimeout(1.0)
+            try:
+                while True:
+                    try:
+                        peeked = sock.recv(1, socket.MSG_PEEK)
+                        if not peeked:
+                            return
+                    except socket.timeout:
+                        try:
+                            self.wfile.write(b": ping\n\n")
+                            self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            return
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        return
+            finally:
+                try:
+                    sock.settimeout(previous)
+                except OSError:
+                    pass
+
         def _send(self, status: int, body: bytes, ctype: str,
                   extra: dict | None = None) -> None:
             self.send_response(status)
@@ -4187,12 +4249,28 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     return
                 revision = int(getattr(app, "state_revision", 1) or 1)
                 event = table_host.stream_event(revision)
-                self._send(
-                    200,
-                    event.encode("utf-8"),
-                    "text/event-stream",
-                    self._revision_headers(revision),
-                )
+                seat_id, _claim = self._seat_claim()
+                if not seat_id:
+                    self._send(
+                        200,
+                        event.encode("utf-8"),
+                        "text/event-stream",
+                        self._revision_headers(revision),
+                    )
+                    return
+                held = False
+                try:
+                    with app.lock:
+                        app.hold_presence(seat_id)
+                    held = True
+                    self._hold_presence_stream(
+                        event.encode("utf-8"),
+                        self._revision_headers(revision),
+                    )
+                finally:
+                    if held:
+                        with app.lock:
+                            app.release_presence_hold(seat_id)
                 return
             if parsed.path == "/api/state":
                 if not self._token_ok():
