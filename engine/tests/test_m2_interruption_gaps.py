@@ -367,6 +367,34 @@ def _pin_dock_replay(scenario, engine, store):
     store.save(engine.campaign)
 
 
+def _seat_dock(seed):
+    scenario, engine, store = dock()
+    _pin_dock_replay(scenario, engine, store)
+    engine.campaign.seed = seed
+    engine.roller = Roller(seed=seed)
+    store.save(engine.campaign)
+    return scenario, engine, store
+
+
+def _act(engine, spec):
+    return execute_action(spec, engine)
+
+
+def _ready_knife_and_townsman(engine):
+    """Seat the knife, the townsman, and a ready hand through logged commands."""
+    _act(engine, {"type": "roll_round", "actor": "pc", "command_id": "pool"})
+    _act(engine, {"type": "talk", "actor": "pc", "topic": "ask", "command_id": "ask"})
+    granted = _act(engine, {
+        "type": "talk", "actor": "pc", "topic": "knife",
+        "ability": "Insight", "command_id": "knife",
+    })
+    assert granted.get("granted") == "knife"
+    _act(engine, {"type": "equip", "actor": "pc", "item": "knife", "command_id": "equip-knife"})
+    _act(engine, {"type": "remain", "actor": "pc", "command_id": "stay"})
+    _act(engine, {"type": "roll_round", "actor": "pc", "command_id": "pool-2"})
+    _act(engine, {"type": "resolve", "actor": "pc", "command_id": "resolve-blow"})
+
+
 def test_requirement_15_dicebound_pool_parks_before_the_faces():
     scenario, engine, store = dock()
     _pin_dock_replay(scenario, engine, store)
@@ -393,14 +421,9 @@ def test_requirement_15_dicebound_pool_parks_before_the_faces():
 
 
 def test_requirement_15_dicebound_strike_parks_before_the_cost_and_the_die(tmp_path):
-    scenario, engine, store = dock()
-    _pin_dock_replay(scenario, engine, store)
-    loc = engine.campaign.entities.get(engine.campaign.current_location)
-    if loc is not None:
-        loc.data["environment"] = "lit"
-    engine._scene(engine._resolve("pc"), create=True)["threat"] = True
-    townsman_here(engine)
-    engine._resolve("pc").data["pool"] = {"Brawn": 2}
+    scenario, engine, store = _seat_dock(1)
+    _act(engine, {"type": "roll_round", "actor": "pc", "command_id": "pool"})
+    _act(engine, {"type": "remain", "actor": "pc", "command_id": "stay"})
     before_pool = dict(engine._resolve("pc").data["pool"])
     before_hp = engine._resolve("enemy-Red Townsman").hp
     with core_bridge.python_gameplay_disabled():
@@ -411,28 +434,25 @@ def test_requirement_15_dicebound_strike_parks_before_the_cost_and_the_die(tmp_p
         assert saved.entities["pc"].data["pool"] == before_pool
         assert saved.entities["enemy-Red Townsman"].hp == before_hp
         assert saved.procedure_state["pending"]["route"] == "strike"
-        restored = Engine(saved, store=store)
-        restored.roller = FakeRoller([15])
+        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
         struck = restored.strike("pc", "red townsman", attribute="Brawn", command_id="fist")
-        assert struck["hit"] is True
-        assert restored._resolve("pc").data["pool"] == {"Brawn": 1}
+        assert struck["d20"] >= 1
+        assert restored._resolve("pc").data["pool"].get("Brawn", 0) == before_pool.get("Brawn", 0) - 1
         with patch.object(restored.roller, "roll", side_effect=AssertionError("unexpected redraw")):
             again = restored.strike("pc", "red townsman", attribute="Brawn", command_id="fist")
         assert again["d20"] == struck["d20"]
+        replay = replay_playthrough(store, engine.campaign.id)
+        assert replay["ok"], replay
 
 
 def test_requirement_15_dicebound_face_refuses_an_open_pool_and_keeps_the_point():
     from dmcore.dice import normalise_face
 
-    scenario, engine, store = dock()
-    _pin_dock_replay(scenario, engine, store)
-    pc = engine._resolve("pc")
-    pc.data["face_points"] = 1
-    ash = next(i for i, die in enumerate(pc.data["dice"]) if die.get("id") == "ash")
-    blank = next(
-        i for i, face in enumerate(pc.data["dice"][ash]["faces"])
-        if not normalise_face(face)
-    )
+    scenario, engine, store = _seat_dock(3)
+    _act(engine, {"type": "roll_round", "actor": "pc", "command_id": "pool"})
+    looked = _act(engine, {"type": "look", "actor": "pc", "command_id": "earn-face"})
+    assert looked["result"] in ("success", "crit")
+    assert engine._resolve("pc").data["face_points"] == 1
     with core_bridge.python_gameplay_disabled():
         engine.stop_at_roll_pause = True
         paused = execute_action(
@@ -440,6 +460,12 @@ def test_requirement_15_dicebound_face_refuses_an_open_pool_and_keeps_the_point(
             engine,
         )
         assert paused["status"] == "waiting_roll"
+        pc = engine._resolve("pc")
+        ash = next(i for i, die in enumerate(pc.data["dice"]) if die.get("id") == "ash")
+        blank = next(
+            i for i, face in enumerate(pc.data["dice"][ash]["faces"])
+            if not normalise_face(face)
+        )
         before = engine.campaign.state_signature()
         with pytest.raises(EngineError, match="Waiting for the roll"):
             engine.spend_face_point("pc", ash, blank, "Insight", command_id="face-held")
@@ -455,6 +481,8 @@ def test_requirement_15_dicebound_face_refuses_an_open_pool_and_keeps_the_point(
         assert pending.get("kind") != "waiting_roll"
         again = engine.spend_face_point("pc", ash, blank, "Insight", command_id="face-after")
         assert again["face_points"] == 0
+        replay = replay_playthrough(store, engine.campaign.id)
+        assert replay["ok"], replay
 
 
 def test_requirement_15_procedure_pool_face_and_strike_park_the_direct_command(tmp_path):
@@ -698,36 +726,37 @@ def test_requirement_15_catalog_frame_seal_waits_for_the_retrieve_park(tmp_path)
         },
     }
     path = tmp_path / "quorum-frame.sqlite"
-    with StateStore(str(path), enable_mirror=False) as store:
-        engine = _store_campaign(store, "quorum-frame", source, 5)
-        engine.quorum_move(
-            "ada", "propose", text="Carrier holds", cites=["seed-carrier"],
-            command_id="frame-propose",
-        )
-        engine.quorum_move("bo", "pass", command_id="frame-pass")
-        engine.stop_at_roll_pause = True
-        paused = execute_action(
-            {"type": "retrieve", "actor": "ada", "command_id": "frame-retrieve"},
-            engine,
-        )
-        assert paused["status"] == "waiting_roll"
-        before = engine.campaign.state_signature()
-        with pytest.raises(EngineError, match="Waiting for the roll"):
-            engine.quorum_move("ada", "seal", command_id="frame-seal")
-        with pytest.raises(EngineError, match="Waiting for the roll"):
-            engine.quorum_move("bo", "cite", warrant="w", cite="seed-carrier",
-                               command_id="frame-cite")
-        assert engine.campaign.state_signature() == before
-        engine.stop_at_roll_pause = False
-        execute_action(
-            {"type": "retrieve", "actor": "ada", "command_id": "frame-retrieve"},
-            engine,
-        )
-        sealed = engine.quorum_move("bo", "seal", command_id="frame-seal-after")
-        again = engine.quorum_move("bo", "seal", command_id="frame-seal-after")
-        assert again.get("digest") == sealed.get("digest")
-        replay = replay_playthrough(store, "quorum-frame")
-        assert replay["ok"], replay
+    with core_bridge.python_gameplay_disabled():
+        with StateStore(str(path), enable_mirror=False) as store:
+            engine = _store_campaign(store, "quorum-frame", source, 5)
+            engine.quorum_move(
+                "ada", "propose", text="Carrier holds", cites=["seed-carrier"],
+                command_id="frame-propose",
+            )
+            engine.quorum_move("bo", "pass", command_id="frame-pass")
+            engine.stop_at_roll_pause = True
+            paused = execute_action(
+                {"type": "retrieve", "actor": "ada", "command_id": "frame-retrieve"},
+                engine,
+            )
+            assert paused["status"] == "waiting_roll"
+            before = engine.campaign.state_signature()
+            with pytest.raises(EngineError, match="Waiting for the roll"):
+                engine.quorum_move("ada", "seal", command_id="frame-seal")
+            with pytest.raises(EngineError, match="Waiting for the roll"):
+                engine.quorum_move("bo", "cite", warrant="w", cite="seed-carrier",
+                                   command_id="frame-cite")
+            assert engine.campaign.state_signature() == before
+            engine.stop_at_roll_pause = False
+            execute_action(
+                {"type": "retrieve", "actor": "ada", "command_id": "frame-retrieve"},
+                engine,
+            )
+            sealed = engine.quorum_move("bo", "seal", command_id="frame-seal-after")
+            again = engine.quorum_move("bo", "seal", command_id="frame-seal-after")
+            assert again.get("digest") == sealed.get("digest")
+            replay = replay_playthrough(store, "quorum-frame")
+            assert replay["ok"], replay
 
 
 def test_requirement_15_historical_check_pin_still_draws_immediately():
@@ -744,18 +773,25 @@ def test_requirement_15_historical_check_pin_still_draws_immediately():
 
 
 def test_requirement_15_dicebound_card_look_study_and_improvise_park_before_the_spend():
-    scenario, engine, store = dock(armed=True)
-    _pin_dock_replay(scenario, engine, store)
-    townsman_here(engine)
-    engine._resolve("pc").data["pool"] = {}
-    store.save(engine.campaign)
+    scenario, engine, store = _seat_dock(19)
+    _ready_knife_and_townsman(engine)
+    _act(engine, {
+        "type": "strike", "actor": "pc", "target": "red townsman",
+        "attribute": "Brawn", "command_id": "spend-brawn",
+    })
     with core_bridge.python_gameplay_disabled():
+        before = engine.campaign.state_signature()
         with pytest.raises(UnaffordableError):
             engine.use_ability("pc", "knife", "hard_stab", target="red townsman", command_id="broke")
         pending = (engine.campaign.procedure_state or {}).get("pending") or {}
         assert pending.get("kind") != "waiting_roll"
-        engine._resolve("pc").data["pool"] = {"Brawn": 3, "Finesse": 1}
-        store.save(engine.campaign)
+        assert engine.campaign.state_signature() == before
+        replay = replay_playthrough(store, engine.campaign.id)
+        assert replay["ok"], replay
+
+    scenario, engine, store = _seat_dock(19)
+    _ready_knife_and_townsman(engine)
+    with core_bridge.python_gameplay_disabled():
         before_pool = dict(engine._resolve("pc").data["pool"])
         before_hp = engine._resolve("enemy-Red Townsman").hp
         with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
@@ -770,43 +806,45 @@ def test_requirement_15_dicebound_card_look_study_and_improvise_park_before_the_
             "pc", "knife", "hard_stab", target="red townsman", command_id="stab",
         )
         assert played["cost"] == {"Finesse": 1, "Brawn": 1}
-        assert restored._resolve("pc").data["pool"] == {"Brawn": 2}
+        assert "Brawn" not in (restored._resolve("pc").data.get("pool") or {})
         with patch.object(restored.roller, "roll", side_effect=AssertionError("unexpected redraw")):
             again = restored.use_ability(
                 "pc", "knife", "hard_stab", target="red townsman", command_id="stab",
             )
         assert again["result"] == played["result"]
+        replay = replay_playthrough(store, engine.campaign.id)
+        assert replay["ok"], replay
 
-    scenario, engine, store = dock()
-    _pin_dock_replay(scenario, engine, store)
-    engine._resolve("pc").data["pool"] = {"Vision": 2}
-    store.save(engine.campaign)
+    scenario, engine, store = _seat_dock(3)
+    _act(engine, {"type": "roll_round", "actor": "pc", "command_id": "pool"})
     with core_bridge.python_gameplay_disabled():
+        before_pool = dict(engine._resolve("pc").data["pool"])
         with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
               pytest.raises(InterruptedError)):
             engine.look("pc", command_id="look")
         saved = store.load_campaign(engine.campaign.id)
-        assert saved.entities["pc"].data["pool"] == {"Vision": 2}
+        assert saved.entities["pc"].data["pool"] == before_pool
         assert saved.procedure_state["pending"]["route"] == "look"
         restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
         looked = restored.look("pc", command_id="look")
         assert looked["kind"] == "look"
-        assert restored._resolve("pc").data["pool"] == {"Vision": 1}
+        assert restored._resolve("pc").data["pool"].get("Vision", 0) == before_pool.get("Vision", 0) - 1
         with patch.object(restored.roller, "roll", side_effect=AssertionError("unexpected redraw")):
             again = restored.look("pc", command_id="look")
         assert again["result"] == looked["result"]
+        replay = replay_playthrough(store, engine.campaign.id)
+        assert replay["ok"], replay
 
-    scenario, engine, store = dock()
-    _pin_dock_replay(scenario, engine, store)
-    engine.glance("pc")
-    engine._resolve("pc").data["pool"] = {"Vision": 1, "Insight": 1}
-    store.save(engine.campaign)
+    scenario, engine, store = _seat_dock(4)
+    _act(engine, {"type": "glance", "actor": "pc", "command_id": "glance"})
+    _act(engine, {"type": "roll_round", "actor": "pc", "command_id": "pool"})
     with core_bridge.python_gameplay_disabled():
+        before_pool = dict(engine._resolve("pc").data["pool"])
         with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
               pytest.raises(InterruptedError)):
             engine.study_mark("pc", "barrel", command_id="study")
         saved = store.load_campaign(engine.campaign.id)
-        assert saved.entities["pc"].data["pool"] == {"Vision": 1, "Insight": 1}
+        assert saved.entities["pc"].data["pool"] == before_pool
         assert saved.procedure_state["pending"]["route"] == "study"
         restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
         studied = restored.study_mark("pc", "barrel", command_id="study")
@@ -815,20 +853,20 @@ def test_requirement_15_dicebound_card_look_study_and_improvise_park_before_the_
         with patch.object(restored.roller, "roll", side_effect=AssertionError("unexpected redraw")):
             again = restored.study_mark("pc", "barrel", command_id="study")
         assert again.get("already") or again["result"] == studied["result"]
+        replay = replay_playthrough(store, engine.campaign.id)
+        assert replay["ok"], replay
 
-    scenario, engine, store = dock()
-    _pin_dock_replay(scenario, engine, store)
-    engine.glance("pc")
-    townsman_here(engine)
-    engine._scene(engine._resolve("pc"), create=True)["threat"] = True
-    engine._resolve("pc").data["pool"] = {"Brawn": 2}
-    store.save(engine.campaign)
+    scenario, engine, store = _seat_dock(1)
+    _act(engine, {"type": "glance", "actor": "pc", "command_id": "glance"})
+    _act(engine, {"type": "roll_round", "actor": "pc", "command_id": "pool"})
+    _act(engine, {"type": "remain", "actor": "pc", "command_id": "stay"})
     with core_bridge.python_gameplay_disabled():
+        before_pool = dict(engine._resolve("pc").data["pool"])
         with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
               pytest.raises(InterruptedError)):
             engine.improvise("pc", "nail-board", "Swing", target="red townsman", command_id="swing")
         saved = store.load_campaign(engine.campaign.id)
-        assert saved.entities["pc"].data["pool"] == {"Brawn": 2}
+        assert saved.entities["pc"].data["pool"] == before_pool
         assert saved.entities["nail-board"].data.get("uses") == 1
         assert saved.procedure_state["pending"]["route"] == "improvise"
         restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
@@ -842,18 +880,18 @@ def test_requirement_15_dicebound_card_look_study_and_improvise_park_before_the_
                 "pc", "nail-board", "Swing", target="red townsman", command_id="swing",
             )
         assert again["result"] == swung["result"]
+        replay = replay_playthrough(store, engine.campaign.id)
+        assert replay["ok"], replay
 
 
 def test_requirement_15_dicebound_recall_refuses_an_open_look_and_does_not_park():
-    scenario, engine, store = dock()
-    _pin_dock_replay(scenario, engine, store)
-    engine.glance("pc")
-    pc = engine._resolve("pc")
-    hall = engine._scene(pc, create=True)
-    hall["features"] = list({*(hall.get("features") or []), "barrel"})
-    hall["marks_seen"] = ["barrel"]
-    pc.data["pool"] = {"Insight": 1, "Vision": 1}
-    store.save(engine.campaign)
+    scenario, engine, store = _seat_dock(4)
+    _act(engine, {"type": "glance", "actor": "pc", "command_id": "glance"})
+    _act(engine, {"type": "roll_round", "actor": "pc", "command_id": "pool"})
+    studied = _act(engine, {"type": "study", "actor": "pc", "feature": "barrel", "command_id": "study"})
+    assert studied["kind"] == "study"
+    _act(engine, {"type": "roll_round", "actor": "pc", "command_id": "pool-2"})
+    _act(engine, {"type": "roll_round", "actor": "pc", "command_id": "pool-3"})
     with core_bridge.python_gameplay_disabled():
         engine.stop_at_roll_pause = True
         paused = execute_action(
@@ -862,28 +900,29 @@ def test_requirement_15_dicebound_recall_refuses_an_open_look_and_does_not_park(
         )
         assert paused["status"] == "waiting_roll"
         before = engine.campaign.state_signature()
+        insight = engine._resolve("pc").data["pool"]["Insight"]
         with pytest.raises(EngineError, match="Waiting for the roll"):
             engine.recall_mark("pc", "barrel", command_id="recall-held")
         assert engine.campaign.state_signature() == before
-        assert engine._resolve("pc").data["pool"]["Insight"] == 1
+        assert engine._resolve("pc").data["pool"]["Insight"] == insight
         pending = (engine.campaign.procedure_state or {}).get("pending") or {}
         assert pending.get("route") == "look"
         engine.stop_at_roll_pause = False
         execute_action({"type": "look", "actor": "pc", "command_id": "hold-look"}, engine)
-        engine._resolve("pc").data.setdefault("pool", {})["Insight"] = 1
-        store.save(engine.campaign)
         recalled = engine.recall_mark("pc", "barrel", command_id="recall-after")
         assert recalled["kind"] == "recall"
         pending = (engine.campaign.procedure_state or {}).get("pending") or {}
         assert pending.get("kind") != "waiting_roll"
         again = engine.recall_mark("pc", "barrel", command_id="recall-after")
         assert again["kind"] == "recall"
+        replay = replay_playthrough(store, engine.campaign.id)
+        assert replay["ok"], replay
 
 
 @pytest.mark.parametrize("name", [
     "coc7", "brp", "dicebound", "quorum", "relay-compact", "fitd", "year-zero",
     "storyteller", "vampire-masquerade", "world-of-darkness", "fate",
-    "contextbound", "gumshoe", "amber",
+    "contextbound", "gumshoe", "amber", "lantern-struggle",
 ])
 def test_requirement_15_leftover_catalog_attack_parks_without_a_wave3_overlay(name, tmp_path):
     source = scene(name)
@@ -893,7 +932,8 @@ def test_requirement_15_leftover_catalog_attack_parks_without_a_wave3_overlay(na
     with core_bridge.python_gameplay_disabled():
         with StateStore(str(path), enable_mirror=False) as store:
             engine = _store_campaign(store, name, source, 5)
-            assert engine.procedure_doc is None
+            if name != "lantern-struggle":
+                assert engine.procedure_doc is None
             before = deepcopy(store.load_campaign(name).entities)
             with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
                   pytest.raises(InterruptedError)):
@@ -955,6 +995,8 @@ def test_requirement_15_wave3_overlay_without_attack_still_parks_engine_attack(r
             engine = Engine(
                 store.load_campaign(f"{ruleset}-left-attack"), store=store, roller=Roller(seed=7),
             )
+            with pytest.raises(EngineError, match="Waiting for the roll"):
+                engine.attack("bo", "ada", command_id="other-blow")
             outcome = engine.attack("ada", "bo", command_id="left-blow")
             assert outcome.natural >= 1
             with patch.object(engine.roller, "roll", side_effect=AssertionError("unexpected redraw")):

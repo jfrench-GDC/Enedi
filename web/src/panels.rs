@@ -341,6 +341,13 @@ fn dicebound_play(state: &Value) -> String {
         .get("look")
         .and_then(Value::as_str)
         .unwrap_or("Look harder");
+    let waiting = state
+        .get("waiting")
+        .and_then(Value::as_str)
+        .or_else(|| state.pointer("/authored/waiting").and_then(Value::as_str))
+        .unwrap_or("")
+        .trim();
+    let held = !waiting.is_empty();
     let mut chips = if vision < 1 {
         chip(
             &format!("{look} · needs Vision 1"),
@@ -348,7 +355,7 @@ fn dicebound_play(state: &Value) -> String {
             true,
         )
     } else {
-        chip(look, &serde_json::json!({"type": "look"}), false)
+        chip(look, &serde_json::json!({"type": "look"}), held)
     };
     if let Some(places) = state.get("places").and_then(Value::as_array) {
         for place in places {
@@ -362,7 +369,7 @@ fn dicebound_play(state: &Value) -> String {
             chips.push_str(&chip(
                 name,
                 &serde_json::json!({"type": "examine", "feature": id}),
-                place.get("affordable") == Some(&Value::Bool(false)),
+                held || place.get("affordable") == Some(&Value::Bool(false)),
             ));
         }
     }
@@ -372,9 +379,17 @@ fn dicebound_play(state: &Value) -> String {
             .and_then(Value::as_str)
             .unwrap_or("Bare fist"),
         &serde_json::json!({"type": "kernel_action", "action": "strike"}),
-        false,
+        held,
     ));
-    plays_block(&chips)
+    let wait_line = if waiting.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<p class=\"wait-line\" role=\"status\" aria-live=\"polite\">{}</p>",
+            esc(waiting)
+        )
+    };
+    format!("{wait_line}{}", plays_block(&chips))
 }
 
 fn brp_you(pc: &Value) -> String {
@@ -1148,6 +1163,21 @@ mod tests {
         assert!(dicebound_you.contains("Brawn"));
         let fate_you = you(&json!({}), &json!({"family": "fate"}), "");
         assert!(fate_you.contains("Consequences"));
+    }
+
+    #[test]
+    fn dicebound_play_shows_the_wait_line() {
+        let html = play(
+            &json!({
+                "system": {"family": "dicebound"},
+                "pc": {"pool": {"Vision": 1}},
+                "waiting": "Waiting for the roll"
+            }),
+            "",
+        );
+        assert!(html.contains("Waiting for the roll"));
+        assert!(html.contains("wait-line"));
+        assert!(html.contains("disabled"));
     }
 }
 

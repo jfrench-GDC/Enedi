@@ -1112,6 +1112,13 @@ class App:
         self.engine._settle_threat()
         in_combat = self.engine.in_combat(pc.id) if c.ruleset == "dicebound" else False
         authored = self._kernel_panel(pc)
+        pending = ((c.procedure_state or {}).get("pending")
+                   if isinstance(c.procedure_state, dict) else None)
+        from .procedure_play import _waiting
+        waiting = _waiting(pending, pc.id) if pending else ""
+        if isinstance(authored, dict):
+            authored = dict(authored)
+            authored.setdefault("waiting", waiting)
 
         def _ability_rows(card_abilities) -> list:
             rows = []
@@ -1365,6 +1372,7 @@ class App:
             # The modular UI contract: capabilities and labels, not ruleset names.
             "system": profile,
             "authored": authored,
+            "waiting": waiting,
             "provider": "human" if self.session.manual else self.provider.name,
             "gm_mode": "human" if self.session.manual else "ai",
             "location": ({
@@ -2404,6 +2412,10 @@ class App:
                  "plays": [play["id"] for play in cards[cid]["plays"]]}
                 for cid in hand
             ]
+        pending = ((self.engine.campaign.procedure_state or {}).get("pending")
+                   if isinstance(self.engine.campaign.procedure_state, dict) else None)
+        from .procedure_play import _waiting
+        panel["waiting"] = _waiting(pending, pc.id) if pending else ""
         return panel
 
     def _answered(self, spec: dict) -> tuple[bool, str | None] | None:

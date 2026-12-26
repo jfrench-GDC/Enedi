@@ -253,7 +253,7 @@ pub fn ways(exits: &Value) -> String {
 }
 
 pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
-    let Some(authored) = state.get("authored") else {
+    let Some(authored) = state.get("authored").filter(|value| value.is_object()) else {
         return (String::new(), String::new());
     };
     if state.get("seated") == Some(&Value::Bool(false)) || state.get("party_sheets").is_some() {
@@ -306,6 +306,20 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
     if !show_actions {
         return (readouts, String::new());
     }
+    let waiting = authored
+        .get("waiting")
+        .and_then(Value::as_str)
+        .or_else(|| state.get("waiting").and_then(Value::as_str))
+        .unwrap_or("")
+        .trim();
+    let wait_line = if waiting.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<p class=\"wait-line\" role=\"status\" aria-live=\"polite\">{}</p>",
+            esc(waiting)
+        )
+    };
     let actions = authored
         .get("actions")
         .and_then(Value::as_array)
@@ -315,7 +329,11 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
         .map(|action| {
             let id = action.get("id").and_then(Value::as_str).unwrap_or("");
             let label = action.get("label").and_then(Value::as_str).unwrap_or(id);
-            let blocked = action.get("blocked").and_then(Value::as_str).unwrap_or("");
+            let blocked = action
+                .get("blocked")
+                .and_then(Value::as_str)
+                .filter(|reason| !reason.is_empty())
+                .unwrap_or(waiting);
             let spec = serde_json::json!({"type": "kernel_action", "action": id});
             let button = if action.get("target").and_then(Value::as_str) == Some("actor") {
                 action
@@ -351,7 +369,7 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
         .collect::<String>();
     (
         readouts,
-        format!("<div class=\"seen\"><div class=\"who\">Actions</div><div class=\"hand\">{actions}</div></div>"),
+        format!("{wait_line}<div class=\"seen\"><div class=\"who\">Actions</div><div class=\"hand\">{actions}</div></div>"),
     )
 }
 
@@ -398,4 +416,40 @@ pub fn card_plays(hand: &Value) -> String {
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn authored_play_shows_the_wait_line() {
+        let (_resources, actions) = authored_play(
+            &json!({
+                "authored": {
+                    "waiting": "Waiting for the roll",
+                    "resources": [],
+                    "actions": [{"id": "strike", "label": "Strike", "target": "self"}]
+                }
+            }),
+            true,
+        );
+        assert!(actions.contains("Waiting for the roll"));
+        assert!(actions.contains("wait-line"));
+        assert!(actions.contains("disabled"));
+    }
+
+    #[test]
+    fn a_null_authored_panel_does_not_repeat_the_wait_line() {
+        let (resources, actions) = authored_play(
+            &json!({
+                "authored": null,
+                "waiting": "Waiting for the roll"
+            }),
+            true,
+        );
+        assert!(resources.is_empty());
+        assert!(actions.is_empty());
+    }
 }

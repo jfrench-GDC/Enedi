@@ -12,6 +12,12 @@
   display: flex; flex-direction: column; gap: var(--space-03); min-height: 0;
 }
 .skill:active:not(:disabled) { transform: translateY(1px); }
+.skill:disabled {
+  opacity: 1;
+  color: var(--text-on-layer);
+  background: var(--layer-inverse);
+  border-color: var(--border-strong);
+}
 .skill.ghost {
   background: transparent; color: var(--text-primary); box-shadow: none;
   border: var(--border-width) dashed var(--border-strong);
@@ -524,6 +530,13 @@ button.pip-spend {
   color: var(--text-primary);
   font: 700 .62rem var(--font-sans);
   letter-spacing: .04em;
+}
+.wait-line {
+  margin: 0 0 var(--space-04);
+  color: var(--text-primary);
+  font: 650 var(--type-ui-size, 1rem) var(--font-sans);
+  scroll-margin-top: 3.5rem;
+  text-align: center;
 }
 button.pip-spend:disabled { opacity: .35; }
 button.pip-spend:not(:disabled):active {
