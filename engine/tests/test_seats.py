@@ -6,13 +6,14 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
 
 from dmcore.engine import Engine
 from dmcore.provider import ScriptedProvider
-from dmcore.serve import build_app, make_server
+from dmcore.serve import TABLE_CONNECTION, build_app, make_server
 
 from ._util import hold_presence_stream
 
@@ -302,6 +303,7 @@ class TestHumanGM(SeatHTTPCase):
         gm = self._opener()
         phone = self._opener()
         self._get(gm, f"/gm?k={TOKEN}")
+        self._hold(gm)
         self._get(phone, f"/join?k={TOKEN}")
         code, _ = self._post(phone, "/api/seats/claim", {"seat": "alpha"})
         self.assertEqual(code, 200)
@@ -317,6 +319,24 @@ class TestHumanGM(SeatHTTPCase):
         self.assertTrue(any(line["role"] == "gm" and line["text"] == "The room darkens."
                             for line in state["transcript"]))
         self.assertIsNone(self.app.session.gm)
+
+    def test_dropping_the_gm_stream_detaches_the_table(self):
+        """A GM stream holds TABLE_CONNECTION. Dropping it leaves the host table detached."""
+        gm = self._opener()
+        self._get(gm, f"/gm?k={TOKEN}")
+        self.assertFalse(self.app.presence.gate(TABLE_CONNECTION).get("ok"))
+        stream = self._hold(gm)
+        self.assertTrue(self.app.presence.gate(TABLE_CONNECTION).get("ok"))
+        stream.close()
+        deadline = time.time() + 5
+        while time.time() < deadline and self.app.presence.gate(TABLE_CONNECTION).get("ok"):
+            time.sleep(0.05)
+        self.assertFalse(self.app.presence.gate(TABLE_CONNECTION).get("ok"))
+        before = self.app.engine.campaign.entity("beta").hp
+        code, body = self._post(gm, "/api/gm/act", {"op": "damage", "target": "beta", "amount": 1})
+        self.assertEqual(code, 400, body)
+        self.assertEqual(body.get("code"), "NO_SESSION")
+        self.assertEqual(self.app.engine.campaign.entity("beta").hp, before)
 
 
 class TestRoleScopedTable(SeatHTTPCase):

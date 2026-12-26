@@ -1995,6 +1995,9 @@ class RustAuthority(unittest.TestCase):
             ada.open(f"http://127.0.0.1:{port}/join?k={token}").read()
             bo.open(f"http://127.0.0.1:{port}/join?k={token}").read()
             gm.open(f"http://127.0.0.1:{port}/gm?k={token}").read()
+            gm_stream = hold_stream(gm, port)
+            self.addCleanup(lambda: drop_stream(gm_stream))
+            wait_gate(TABLE_CONNECTION, True)
             code, released = post(gm, port, "/api/seats/release", {"seat": "ada"})
             self.assertIn(code, (200, 400), released)
             code, released = post(gm, port, "/api/seats/release", {"seat": "bo"})
@@ -2005,6 +2008,12 @@ class RustAuthority(unittest.TestCase):
             self.assertEqual(code, 200, claimed)
             wait_gate("ada", False)
             wait_gate("bo", False)
+            code, refused = post(ada, port, "/api/act", {
+                "type": "kernel_action", "action": "gain", "command_id": "retry",
+            })
+            self.assertEqual(code, 400, refused)
+            self.assertEqual(refused.get("code"), "NO_SESSION")
+            self.assertEqual(_seat_resource(table.engine, "ada", "light"), ada_light)
             ada_stream = hold_stream(ada, port)
             bo_stream = hold_stream(bo, port)
             self.addCleanup(lambda: drop_stream(ada_stream))
@@ -2050,12 +2059,20 @@ class RustAuthority(unittest.TestCase):
             self.assertEqual(code, 400, refused)
             self.assertEqual(refused.get("code"), "NO_SESSION")
             self.assertEqual(_seat_resource(table.engine, "ada", "light"), ada_light)
+            drop_stream(gm_stream)
+            wait_gate(TABLE_CONNECTION, False)
+            code, refused = post(gm, port, "/api/gm/act", {
+                "op": "end_turn", "command_id": "gm-drop",
+            })
+            self.assertEqual(code, 400, refused)
+            self.assertEqual(refused.get("code"), "NO_SESSION")
             stop_table(table, httpd)
             httpd = None
             table, httpd = start_table()
             port = httpd.server_address[1]
             self.assertFalse(table.presence.gate("ada").get("ok"))
             self.assertFalse(table.presence.gate("bo").get("ok"))
+            self.assertFalse(table.presence.gate(TABLE_CONNECTION).get("ok"))
             code, refused = post(ada, port, "/api/act", {
                 "type": "kernel_action", "action": "gain", "command_id": "retry",
             })

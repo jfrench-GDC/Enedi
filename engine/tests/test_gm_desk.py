@@ -291,6 +291,7 @@ class TestGmHTTP(SeatHTTPCase):
         gm = self._opener()
         phone = self._opener()
         self._get(gm, f"/gm?k={TOKEN}")
+        self._hold(gm)
         self._get(phone, f"/join?k={TOKEN}")
         self._post(phone, "/api/seats/claim", {"seat": "alpha"})
         code, body = self._post(phone, "/api/gm/act", {"op": "damage", "target": "beta", "amount": 1})

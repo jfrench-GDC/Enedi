@@ -1838,11 +1838,19 @@ fn json_to_sql(value: &Value) -> rusqlite::types::Value {
 }
 
 /// Record that a native write transaction has started. Tests set
-/// `ENEDI_WRITE_MARKER` to a marker path. Production never sets that variable.
+/// `ENEDI_WRITE_MARKER` to a marker path. `ENEDI_WRITE_HOLD` keeps that
+/// transaction open until the writer is killed. Production never sets either.
 fn note_native_write() {
     if let Ok(path) = std::env::var("ENEDI_WRITE_MARKER") {
         if !path.is_empty() {
             let _ = std::fs::write(&path, "in-write");
+        }
+    }
+    if let Ok(hold) = std::env::var("ENEDI_WRITE_HOLD") {
+        if !hold.is_empty() {
+            loop {
+                std::thread::sleep(Duration::from_secs(3600));
+            }
         }
     }
 }

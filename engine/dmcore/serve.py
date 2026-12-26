@@ -709,9 +709,11 @@ class App:
             if attached_to != campaign_id:
                 self.presence.detach(connection_id)
         if self.presence.state["connections"].get(TABLE_CONNECTION) != campaign_id:
-            attached = self.presence.attach(TABLE_CONNECTION, campaign_id)
-            if not attached.get("ok"):
-                raise ProcedureError(str(attached.get("message") or "could not attach the table"))
+            held = self._presence_holds.get(TABLE_CONNECTION, 0) > 0
+            if held or not getattr(self, "http_presence", False):
+                attached = self.presence.attach(TABLE_CONNECTION, campaign_id)
+                if not attached.get("ok"):
+                    raise ProcedureError(str(attached.get("message") or "could not attach the table"))
 
     def attach_connection(self, connection_id: str) -> dict:
         """A second connection reads the campaign this table already saved."""
@@ -751,9 +753,9 @@ class App:
         return self.drop_unheld_presence(connection_id)
 
     def drop_unheld_presence(self, connection_id: str) -> dict | None:
-        """A claimed seat with no live stream does not stay attached."""
+        """A connection with no live stream does not stay attached."""
         connection_id = str(connection_id)
-        if not connection_id or connection_id == TABLE_CONNECTION:
+        if not connection_id:
             return None
         if self._presence_holds.get(connection_id, 0) > 0:
             return None
@@ -762,9 +764,11 @@ class App:
         return self.detach_connection(connection_id)
 
     def drop_all_unheld_presence(self) -> None:
-        """Ordinary HTTP leaves only seats that still hold a live stream."""
+        """Ordinary HTTP leaves only connections that still hold a live stream."""
         for seat_id in list(self.seats.claims):
             self.drop_unheld_presence(seat_id)
+        if getattr(self, "http_presence", False):
+            self.drop_unheld_presence(TABLE_CONNECTION)
 
     def _bind_request_session(self, engine) -> None:
         """The applying connection is the seat or table this request already proved."""
@@ -5115,6 +5119,8 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
 
     httpd = ThreadingHTTPServer((host, port), Handler)
     app.listen_port = int(httpd.server_address[1])
+    app.http_presence = True
+    app.drop_all_unheld_presence()
     return httpd
 
 

@@ -151,8 +151,11 @@ class SessionHostTests(unittest.TestCase):
 
         live = next(iter(app.seats.claims))
         self.assertFalse(app.presence.gate(live).get("ok"))
+        self.assertFalse(app.presence.gate(TABLE_CONNECTION).get("ok"))
         stream = _hold_stream(opener, port)
         self.addCleanup(stream.close)
+        attached_table = app.attach_connection(TABLE_CONNECTION)
+        self.assertTrue(attached_table.get("ok"))
         first = app.presence.view(TABLE_CONNECTION)
         phone = app.presence.view(live)
         self.assertEqual(phone["code"], "VISIBLE")
