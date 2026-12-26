@@ -1,6 +1,6 @@
 //! Isolated, deterministic author tests. This API accepts forced draws and is
 //! deliberately separate from the authenticated campaign command interface.
-use crate::{compile, model::*};
+use crate::{compile, model::*, symbol_dice};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -406,7 +406,7 @@ impl<'a> Trial<'a> {
                 account,
             } => {
                 self.prepare_faces(die)?;
-                let shown = {
+                let new_symbol = {
                     let rows = self
                         .state
                         .faces
@@ -415,34 +415,28 @@ impl<'a> Trial<'a> {
                     let face = rows
                         .get_mut(*index as usize)
                         .ok_or_else(|| "no such face".to_string())?;
-                    let sum: i64 = face.values().sum();
-                    if sum + 1 > i64::from(*cap) {
-                        return Err(format!("a face may hold at most {cap} points"));
-                    }
-                    let shown = face.get(attribute).copied().unwrap_or(0) > 0;
-                    *face.entry(attribute.clone()).or_insert(0) += 1;
-                    shown
+                    let (raised, new_symbol) =
+                        symbol_dice::raise(face.clone(), attribute, i64::from(*cap))?;
+                    *face = raised;
+                    new_symbol
                 };
-                if !shown {
+                if new_symbol {
                     self.adjust(account, 1)?;
                 }
             }
             Effect::Pool => {
-                let dice: Vec<String> = self
+                let dice: Vec<_> = self
                     .r
                     .dice
                     .iter()
                     .filter(|die| die.owner == self.actor)
-                    .map(|die| format!("{}.die.{}", die.owner, die.id))
+                    .map(|die| (format!("{}.die.{}", die.owner, die.id), die.faces.len()))
                     .collect();
-                if dice.is_empty() {
-                    return Err("no such die".into());
-                }
+                symbol_dice::pool_draw(dice.iter().map(|(_, width)| *width))?;
                 let mut gathered = BTreeMap::new();
-                for die in &dice {
-                    if let FaceValue::Symbol(name) = self.roll(die)? {
-                        *gathered.entry(name).or_insert(0) += 1;
-                    }
+                for (die, _) in &dice {
+                    let face = self.roll_face(die, true)?;
+                    symbol_dice::gather(&mut gathered, symbol_dice::typed_pips(&face))?;
                 }
                 self.state.pools.insert(self.actor.clone(), gathered);
             }
@@ -571,15 +565,17 @@ impl<'a> Trial<'a> {
         let faces = declared
             .faces
             .iter()
-            .map(|face| match &face.value {
-                FaceValue::Symbol(name) => BTreeMap::from([(name.clone(), 1)]),
-                FaceValue::Blank | FaceValue::Number(_) => BTreeMap::new(),
-            })
+            .map(|face| symbol_dice::typed_pips(&face.value))
             .collect();
         self.state.faces.insert(die.into(), faces);
         Ok(())
     }
     fn roll(&mut self, key: &str) -> Result<FaceValue> {
+        let _die = find!(self.r.dice, "die", key);
+        self.roll_face(key, false)
+    }
+
+    fn roll_face(&mut self, key: &str, character_face: bool) -> Result<FaceValue> {
         let d = find!(self.r.dice, "die", key);
         let forced = self.positions.pop_front();
         let index = if let Some(p) = forced {
@@ -587,7 +583,14 @@ impl<'a> Trial<'a> {
                 .filter(|i| *i < d.faces.len())
                 .ok_or("Invalid face position")?
         } else {
-            let total: u64 = d.faces.iter().map(|f| u64::from(f.weight)).sum();
+            let weight = |face: &Face| {
+                if character_face {
+                    1
+                } else {
+                    u64::from(face.weight)
+                }
+            };
+            let total: u64 = d.faces.iter().map(weight).sum();
             // SplitMix64 and rejection sampling. Isolated fixture RNG only.
             let mut ticket = loop {
                 self.state.seed = self.state.seed.wrapping_add(0x9e3779b97f4a7c15);
@@ -602,16 +605,19 @@ impl<'a> Trial<'a> {
             d.faces
                 .iter()
                 .position(|face| {
-                    if ticket < u64::from(face.weight) {
+                    if ticket < weight(face) {
                         true
                     } else {
-                        ticket -= u64::from(face.weight);
+                        ticket -= weight(face);
                         false
                     }
                 })
                 .ok_or("Missing face")?
         };
-        let v = d.faces[index].value.clone();
+        let edited = character_face
+            .then(|| self.state.faces.get(key)?.get(index))
+            .flatten();
+        let v = edited.map_or_else(|| d.faces[index].value.clone(), symbol_dice::face_value);
         self.events
             .push(json!({"die":key,"position":index+1,"face":v,"forced":forced.is_some()}));
         Ok(v)

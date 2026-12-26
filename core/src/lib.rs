@@ -40,6 +40,7 @@ pub mod sheet;
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
+mod symbol_dice;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
 pub use compiler::{compile, Report};

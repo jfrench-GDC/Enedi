@@ -140,6 +140,76 @@ class RustChangeFace(unittest.TestCase):
             self.assertEqual(_current(engine, "ada", "brawn"), 1)
             self.assertEqual(_current(engine, "bo", "tide"), 1)
 
+    def test_edit_then_open_combined_face_agrees_in_rehearsal_and_live_after_reload(self):
+        doc = change_face_document()
+        doc["dice"][0].update(cap=4, faces=[{"Brawn": 2, "Insight": 1}, {}, {}, {}])
+        doc["resources"][0]["initial"] = 2
+        doc["procedures"][1]["steps"][0]["index"] = 0
+        pool = procedures.construct("open_pool", "Open the pool", [{"op": "pool"}])
+        pool["player_action"] = True
+        doc["procedures"].append(pool)
+        profile = dict(id="change-face", name="Change a face", family="blank",
+                       sheet="written", procedures=doc)
+
+        with core_bridge.python_gameplay_disabled():
+            draft = core_bridge.import_checks(profile)["draft"]
+            original = {"Brawn": 2, "Insight": 1}
+            raised = {"Brawn": 3, "Insight": 1}
+            self.assertEqual(draft["rules"]["dice"][0]["faces"][0]["value"], {"pips": original})
+            compiled = core_bridge.compile_authoring(draft)
+            self.assertEqual(compiled["diagnostics"], [])
+            self.assertTrue(compiled.get("digest"))
+            case = {"seed": 7, "commands": [
+                dict(kind="play", seat="actor.seat.player", action=f"actor.action.{action}",
+                     positions=positions)
+                for action, positions in (
+                    ("open_pool", [1]), ("change_face", []),
+                    ("raise_full", []), ("open_pool", [1]),
+                )
+            ]}
+            first, edit, refused, last = core_bridge.rehearse_authoring(draft, case)["receipts"]
+            self.assertTrue(first["accepted"], first)
+            self.assertTrue(edit["accepted"], edit)
+            self.assertFalse(refused["accepted"], refused)
+            self.assertTrue(last["accepted"], last)
+            self.assertEqual(first["state"]["pools"]["actor"], original)
+            self.assertEqual(last["state"]["pools"]["actor"], raised)
+            self.assertEqual(last["state"]["balances"]["actor.resource.brawn"], 1)
+            self.assertEqual(last["state"]["balances"]["actor.resource.face_points"], 1)
+
+            engine = self._open("combined-face", doc)
+            engine.roller = FakeRoller(faces=[1])
+
+            def submit(action, ident):
+                return execute_action(dict(type="kernel_action", actor="ada", action=action,
+                                           command_id=ident), engine)
+
+            submit("open_pool", "before")
+            self.assertEqual(TableRunner(engine).pool["ada"], original)
+            submit("change_face", "edit")
+            self.assertTrue(submit("change_face", "edit")["duplicate"])
+            self.assertIn("at most 4", _offer(engine, "ada", "raise_full")["blocked"])
+            with self.assertRaisesRegex(EngineError, "at most 4"):
+                submit("raise_full", "refused")
+            engine = Engine(self.store.load_campaign("combined-face"), store=self.store,
+                            roller=FakeRoller(faces=[1]))
+            submit("open_pool", "after")
+            live = TableRunner(engine)
+            self.assertEqual(live.pool["ada"], last["state"]["pools"]["actor"])
+            self.assertEqual(_current(engine, "ada", "brawn"), 1)
+            self.assertEqual(_current(engine, "ada", "face_points"), 1)
+            self.assertEqual(_current(engine, "bo", "face_points"), 2)
+            self.assertEqual(_faces(engine, "bo")[0], original)
+            self.assertNotIn("bo", live.pool)
+
+    def test_compiler_rejects_multi_pip_faces_past_the_cap(self):
+        doc = change_face_document()
+        doc["dice"][0].update(cap=2, faces=[{"Brawn": 2, "Insight": 1}, {}, {}, {}])
+        profile = dict(id="change-face", name="Change a face", family="blank",
+                       sheet="written", procedures=doc)
+        with self.assertRaisesRegex(ProcedureError, "/dice/0/faces/0: .*2 points"):
+            core_bridge.import_checks(profile)
+
     def test_the_compiler_writes_the_blank_face_and_a_branch_cannot(self):
         doc = change_face_document()
         self.assertEqual(procedures.diagnose(doc), [])

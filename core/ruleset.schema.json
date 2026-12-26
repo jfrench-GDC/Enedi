@@ -578,6 +578,24 @@
             "symbol"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "Named pips on one character-die face. Numbers on an instrument still\nuse `Number`; a face's pip count is not its numerical roll value.",
+          "type": "object",
+          "properties": {
+            "pips": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "pips"
+          ],
+          "additionalProperties": false
         }
       ]
     },

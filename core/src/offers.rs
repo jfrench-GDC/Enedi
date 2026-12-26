@@ -666,31 +666,16 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             }
             let actor = text(view.get("actor"));
             let id = text(step.get("die"));
-            let index = step.get("index").and_then(i64_of).unwrap_or(-1);
-            let dice = view
-                .get("dice")
-                .and_then(|dice| dice.get(&actor))
-                .and_then(Value::as_array)
-                .ok_or_else(|| format!("no such die {id}"))?;
-            let die = dice
-                .iter()
-                .find(|die| text(die.get("id")) == id)
-                .ok_or_else(|| format!("no such die {id}"))?;
-            let faces = die
-                .get("faces")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "no such face".to_string())?;
-            if index < 0 || index as usize >= faces.len() {
-                return Err("no such face".into());
-            }
-            let sum = faces[index as usize]
-                .as_object()
-                .map(|pips| pips.values().filter_map(i64_of).sum::<i64>())
-                .unwrap_or(0);
-            let cap = die.get("cap").and_then(i64_of).unwrap_or(1);
-            if sum + 1 > cap {
-                return Err(format!("a face may hold at most {cap} points"));
-            }
+            let index = step
+                .get("index")
+                .and_then(i64_of)
+                .and_then(|n| usize::try_from(n).ok());
+            crate::symbol_dice::saved_raise(
+                view.get("dice").and_then(|dice| dice.get(&actor)),
+                &id,
+                index,
+                &text(step.get("attribute")),
+            )?;
         } else if op == "pool" {
             let actor = text(view.get("actor"));
             let dice = view
@@ -698,21 +683,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 .and_then(|dice| dice.get(&actor))
                 .and_then(Value::as_array)
                 .ok_or_else(|| "no such die".to_string())?;
-            if dice.is_empty() {
-                return Err("no such die".into());
-            }
-            let width = dice
-                .first()
-                .and_then(|die| die.get("faces"))
-                .and_then(Value::as_array)
-                .map(Vec::len)
-                .unwrap_or(0);
-            let same = dice
-                .iter()
-                .all(|die| die.get("faces").and_then(Value::as_array).map(Vec::len) == Some(width));
-            if width < 2 || !same {
-                return Err("dice must share a face count".into());
-            }
+            crate::symbol_dice::pool_draw(dice.iter().map(crate::symbol_dice::saved_die_width))?;
         } else if op == "react" {
             react_room(view, step)?;
         } else if op == "strike" {
