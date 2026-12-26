@@ -112,6 +112,45 @@ ATTRS = ("Brawn", "Finesse", "Vision", "Insight")
 _request_ctx = threading.local()
 
 
+def _knowledge_document(campaign, pc) -> dict:
+    facts = [fact.to_dict() for fact in campaign.facts]
+    objectives = []
+    for name, meta in campaign.objectives.items():
+        row = dict(meta) if isinstance(meta, dict) else {}
+        row["name"] = name
+        objectives.append(row)
+    party = []
+    for entity in campaign.entities.values():
+        if getattr(entity, "kind", "") != "pc":
+            continue
+        party.append({
+            "id": entity.id,
+            "known_places": list(entity.data.get("known_places") or []),
+        })
+    if pc is not None and not any(row["id"] == pc.id for row in party):
+        party.append({
+            "id": pc.id,
+            "known_places": list(pc.data.get("known_places") or []),
+        })
+    return {"facts": facts, "objectives": objectives, "party": party}
+
+
+def _knowledge_view(campaign, pc, seat: str) -> dict:
+    """Live player facts come from the Rust knowledge projection."""
+    try:
+        from enedi_core import knowledge_project
+    except ImportError as exc:
+        raise ProcedureError(
+            "KNOWLEDGE_UNAVAILABLE: install the Rust core to project live facts"
+        ) from exc
+    who = pc.id if pc is not None else ""
+    return json.loads(knowledge_project(
+        json.dumps(_knowledge_document(campaign, pc), allow_nan=False),
+        seat,
+        who,
+    ))
+
+
 class NoSession(Exception):
     """The session host refused this command. The campaign save was not written."""
 
@@ -1317,21 +1356,17 @@ class App:
                     ]
                 enemies.append(row)
 
-        facts = []
-        for f in c.facts:
-            if f.kind == "gm_secret":
-                continue
-            # Empty known_by means nobody has learned it yet — not "everyone knows".
-            if pc.id not in (f.known_by or []):
-                continue
-            facts.append({"kind": f.kind, "text": f.text, "id": f.id})
+        view = _knowledge_view(c, pc, "player")
+        visible = {row.get("id") for row in view.get("facts") or [] if row.get("id")}
+        facts = [
+            {"kind": f.kind, "text": f.text, "id": f.id}
+            for f in c.facts
+            if f.id in visible
+        ]
 
         known_places = {str(i) for i in (pc.data.get("known_places") or [])}
         noticed = bool(revealed or seen_places)
-        known_facts = {
-            f.id for f in c.facts
-            if pc.id in (f.known_by or [])
-        }
+        known_facts = {str(fact_id) for fact_id in (view.get("learned") or [])}
         objectives = []
         for name, meta in c.objectives.items():
             when = meta.get("when", "start")

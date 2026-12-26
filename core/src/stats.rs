@@ -6,6 +6,8 @@
 use crate::store::Store;
 use rusqlite::{params_from_iter, types::Value as SqlValue, Connection};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 #[derive(Debug, Clone, Default)]
 pub struct RunFilter {
@@ -119,6 +121,10 @@ impl Store {
 
     pub fn stats_cohort_locations(&self, filter: &RunFilter) -> Result<Vec<Value>, String> {
         cohort_locations(&self.conn, filter)
+    }
+
+    pub fn stats_campaign_metadata(&self, campaign_id: &str) -> Result<Value, String> {
+        campaign_metadata(&self.conn, campaign_id)
     }
 }
 
@@ -311,6 +317,19 @@ fn cohort_locations(conn: &Connection, filter: &RunFilter) -> Result<Vec<Value>,
     query_maps(conn, &sql, &params)
 }
 
+fn campaign_metadata(conn: &Connection, campaign_id: &str) -> Result<Value, String> {
+    let rows = query_maps(
+        conn,
+        "SELECT id, scenario_id, ruleset, status, created_at, updated_at, current_location,
+                objectives, play_source, scenario_revision, seed, deterministic
+         FROM campaigns WHERE id = ?",
+        &[SqlValue::Text(campaign_id.to_string())],
+    )?;
+    rows.into_iter()
+        .next()
+        .ok_or_else(|| format!("No campaign {campaign_id:?}"))
+}
+
 fn query_maps(conn: &Connection, sql: &str, params: &[SqlValue]) -> Result<Vec<Value>, String> {
     let mut stmt = conn.prepare(sql).map_err(|err| err.to_string())?;
     let names: Vec<String> = stmt.column_names().map(str::to_string).collect();
@@ -330,6 +349,1001 @@ fn query_maps(conn: &Connection, sql: &str, params: &[SqlValue]) -> Result<Vec<V
     Ok(out)
 }
 
+/// Dashboard, list, versions, and dossier for Studio Stats. Replay and batch stay
+/// with the remaining playtest runner until those walks move.
+pub fn query(db: &str, root: &str, args: &[String]) -> Result<Option<Value>, String> {
+    let cmd = flag(args, "--cmd").unwrap_or("");
+    if !matches!(
+        cmd,
+        "dashboard" | "list" | "versions" | "manifest" | "dossier"
+    ) {
+        return Ok(None);
+    }
+    let path = if Path::new(db).is_file() {
+        db
+    } else {
+        ":memory:"
+    };
+    let mut store = Store::open(path)?;
+    store.begin_read()?;
+    let result = run_query(&store, root, args, cmd);
+    let _ = store.conn.execute_batch("ROLLBACK");
+    result.map(Some)
+}
+
+fn run_query(store: &Store, root: &str, args: &[String], cmd: &str) -> Result<Value, String> {
+    let scenario_path = flag(args, "--scenario").map(str::to_string).or_else(|| {
+        let id = flag(args, "--scenario-id")?;
+        find_scenario(root, id)
+    });
+    let doc = scenario_path
+        .as_deref()
+        .and_then(|path| scenario_document(path).ok())
+        .unwrap_or(json!({}));
+    let scenario_id = flag(args, "--scenario-id")
+        .map(str::to_string)
+        .or_else(|| doc.get("id").and_then(Value::as_str).map(str::to_string))
+        .ok_or("--scenario-id or --scenario required")?;
+    if cmd == "manifest" {
+        return Ok(feature_manifest(&doc, &[]));
+    }
+    if cmd == "versions" {
+        return Ok(json!(store.stats_versions(&RunFilter {
+            scenario_id,
+            ..RunFilter::default()
+        })?));
+    }
+    let source = flag(args, "--source").filter(|value| *value != "all");
+    let revision = flag(args, "--revision");
+    let deterministic = match flag(args, "--dice").unwrap_or("all") {
+        "det" => Some(true),
+        "live" => Some(false),
+        _ => None,
+    };
+    let filter = RunFilter {
+        scenario_id: scenario_id.clone(),
+        source: source.map(str::to_string),
+        revision: revision.map(str::to_string),
+        deterministic,
+        campaign_id: flag(args, "--campaign").map(str::to_string),
+    };
+    if cmd == "list" {
+        let list_filter = RunFilter {
+            campaign_id: None,
+            ..filter
+        };
+        let rows = store.stats_run_summaries(&list_filter, true, false)?;
+        let pins = store.stats_pinned_documents(&list_filter, false)?;
+        return Ok(json!(grid_rows(&scenario_id, &rows, &pins)));
+    }
+    if cmd == "dossier" {
+        return dossier(
+            store,
+            &scenario_id,
+            &doc,
+            &filter,
+            args.iter().any(|arg| arg == "--no-compare"),
+        );
+    }
+    let live_revision = if doc.as_object().is_some_and(|map| !map.is_empty()) {
+        Store::content_revision(&doc).ok()
+    } else {
+        None
+    };
+    dashboard(
+        store,
+        &scenario_id,
+        &doc,
+        &filter,
+        args.iter().any(|arg| arg == "--omit-playthroughs"),
+        live_revision.as_deref(),
+    )
+}
+
+fn dashboard(
+    store: &Store,
+    scenario_id: &str,
+    doc: &Value,
+    filter: &RunFilter,
+    omit_playthroughs: bool,
+    live_revision: Option<&str>,
+) -> Result<Value, String> {
+    let cohort = RunFilter {
+        campaign_id: None,
+        ..filter.clone()
+    };
+    let mut scope = filter.clone();
+    let cohort_rows = if omit_playthroughs {
+        Vec::new()
+    } else {
+        store.stats_run_summaries(&cohort, true, true)?
+    };
+    let mut rows = if omit_playthroughs {
+        store.stats_run_summaries(&scope, false, true)?
+    } else if let Some(campaign_id) = filter.campaign_id.as_deref() {
+        cohort_rows
+            .iter()
+            .filter(|row| row.get("id").and_then(Value::as_str) == Some(campaign_id))
+            .cloned()
+            .collect()
+    } else {
+        cohort_rows.clone()
+    };
+    if filter.campaign_id.is_some() && rows.is_empty() {
+        scope.campaign_id = None;
+        rows = if omit_playthroughs {
+            store.stats_run_summaries(&scope, false, true)?
+        } else {
+            cohort_rows.clone()
+        };
+    }
+    let grid_rows_source = if omit_playthroughs {
+        &rows
+    } else {
+        &cohort_rows
+    };
+    let pins = if grid_rows_source.is_empty() && rows.is_empty() {
+        json!({})
+    } else if omit_playthroughs {
+        store.stats_pinned_documents(&scope, true)?
+    } else {
+        store.stats_pinned_documents(&cohort, false)?
+    };
+    let observed = if rows.is_empty() {
+        Vec::new()
+    } else {
+        store.stats_event_types(&scope)?
+    };
+    let manifest = feature_manifest(doc, &observed);
+    let panels = manifest["panels"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| row.as_str().map(str::to_string))
+        .collect::<Vec<_>>();
+    let n = rows.len() as i64;
+    let mut outcomes = Map::new();
+    let mut by_source = Map::new();
+    let mut event_counts = Vec::new();
+    let mut reached: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut examined: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut completed: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut stuck_attempts: BTreeMap<String, i64> = BTreeMap::new();
+    for row in &rows {
+        let outcome = outcome_of(row);
+        bump(&mut outcomes, &outcome);
+        bump(
+            &mut by_source,
+            row.get("play_source")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .unwrap_or("unknown"),
+        );
+        event_counts.push(row.get("event_count").and_then(Value::as_i64).unwrap_or(0));
+        if let (Some(place), Some(id)) = (
+            row.get("current_location").and_then(Value::as_str),
+            row.get("id").and_then(Value::as_str),
+        ) {
+            push_id(&mut reached, place, id);
+        }
+        if let Ok(objectives) = serde_json::from_str::<Value>(
+            row.get("objectives")
+                .and_then(Value::as_str)
+                .unwrap_or("{}"),
+        ) {
+            if let Some(map) = objectives.as_object() {
+                for (name, state) in map {
+                    let status = state.get("status").and_then(Value::as_str).unwrap_or("");
+                    if matches!(status, "complete" | "won" | "done") {
+                        if let Some(id) = row.get("id").and_then(Value::as_str) {
+                            push_id(&mut completed, name, id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    event_counts.sort();
+    let mut types = vec!["blocked".to_string()];
+    if panels
+        .iter()
+        .any(|panel| panel == "routes" || panel == "discoveries")
+    {
+        types.extend(["move".into(), "arrive".into()]);
+    }
+    if panels.iter().any(|panel| panel == "discoveries") {
+        types.push("examine".into());
+    }
+    if panels.iter().any(|panel| panel == "objectives") {
+        types.push("objective".into());
+    }
+    types.retain(|kind| observed.iter().any(|seen| seen == kind));
+    if !types.is_empty() {
+        for event in
+            store.stats_panel_events(&scope, &types, types.iter().any(|kind| kind == "blocked"))?
+        {
+            let cid = event
+                .get("campaign_id")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+            let payload: Value =
+                serde_json::from_str(event.get("payload").and_then(Value::as_str).unwrap_or("{}"))
+                    .unwrap_or(json!({}));
+            match kind {
+                "move" | "arrive" => {
+                    if let Some(to) = payload.get("to").and_then(Value::as_str) {
+                        push_id(&mut reached, to, cid);
+                    }
+                    if let Some(location) = payload.get("location").and_then(Value::as_str) {
+                        push_id(&mut reached, location, cid);
+                    }
+                }
+                "examine" => {
+                    if let Some(feature) = payload.get("feature").and_then(Value::as_str) {
+                        push_id(&mut examined, feature, cid);
+                    }
+                }
+                "objective" => {
+                    if let Some(name) = payload.get("name").and_then(Value::as_str) {
+                        let status = payload.get("status").and_then(Value::as_str).unwrap_or("");
+                        if matches!(status, "complete" | "won" | "done") {
+                            push_id(&mut completed, name, cid);
+                        }
+                    }
+                }
+                "blocked" => {
+                    let key = format!(
+                        "{}|{}",
+                        payload
+                            .get("kind")
+                            .and_then(Value::as_str)
+                            .unwrap_or("blocked"),
+                        payload
+                            .get("reason")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .chars()
+                            .take(80)
+                            .collect::<String>()
+                    );
+                    *stuck_attempts.entry(key).or_insert(0) += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    let won = outcomes.get("won").and_then(Value::as_i64).unwrap_or(0);
+    let lost = outcomes.get("lost").and_then(Value::as_i64).unwrap_or(0);
+    let incomplete = outcomes
+        .get("incomplete")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        + outcomes.get("active").and_then(Value::as_i64).unwrap_or(0);
+    let deterministic = rows
+        .iter()
+        .filter(|row| truthy(row.get("deterministic")))
+        .count() as i64;
+    let (check_pass, check_fail) = if rows.is_empty() {
+        (0, 0)
+    } else {
+        store.stats_check_counts(&scope)?
+    };
+    let chooser = chooser(store, &scope, rows.is_empty())?;
+    let mut manifest = manifest;
+    if chooser.as_object().is_some_and(|map| !map.is_empty()) {
+        if let Some(panels) = manifest.get_mut("panels").and_then(Value::as_array_mut) {
+            if !panels.iter().any(|panel| panel.as_str() == Some("chooser")) {
+                panels.push(json!("chooser"));
+                panels.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+            }
+        }
+    }
+    let empty = if omit_playthroughs {
+        rows.is_empty()
+    } else {
+        cohort_rows.is_empty()
+    };
+    let mut payload = json!({
+        "scenario_id": scenario_id,
+        "manifest": manifest,
+        "filter": {
+            "source": filter.source.clone().unwrap_or_else(|| "all".into()),
+            "revision": filter.revision,
+            "deterministic": filter.deterministic,
+            "campaign": scope.campaign_id,
+        },
+        "kpi": {
+            "runs": n,
+            "win_rate": pct(won, n),
+            "loss_rate": pct(lost, n),
+            "incomplete_rate": pct(incomplete, n),
+            "median_events": percentile(&event_counts, 0.5),
+            "p90_events": percentile(&event_counts, 0.9),
+            "deterministic_pct": pct(deterministic, n),
+        },
+        "outcomes": outcomes,
+        "outcomes_by_source": by_source,
+        "routes": routes(doc, n, &reached),
+        "stuck": stuck(stuck_attempts, n),
+        "versions": dashboard_versions(store, &cohort, live_revision)?,
+        "discoveries": discoveries(doc, n, &reached, &examined),
+        "objectives": objectives(doc, n, &completed),
+        "checks": {
+            "pass": check_pass,
+            "fail": check_fail,
+            "pass_rate": pct(check_pass, check_pass + check_fail),
+        },
+        "chooser": chooser,
+        "empty": empty,
+        "focused": scope.campaign_id.is_some(),
+    });
+    if !omit_playthroughs {
+        payload["playthroughs"] = json!(grid_rows(scenario_id, &cohort_rows, &pins));
+    }
+    Ok(payload)
+}
+
+fn dashboard_versions(
+    store: &Store,
+    cohort: &RunFilter,
+    live_revision: Option<&str>,
+) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    for row in store.stats_versions(cohort)? {
+        let revision = row.get("revision").and_then(Value::as_str).unwrap_or("");
+        let wins = row.get("wins").and_then(Value::as_i64).unwrap_or(0);
+        let n = row.get("play_count").and_then(Value::as_i64).unwrap_or(0);
+        let mut version = row.clone();
+        if let Some(map) = version.as_object_mut() {
+            map.remove("wins");
+            map.insert(
+                "revision_short".into(),
+                json!(revision.chars().take(8).collect::<String>()),
+            );
+            map.insert("win_rate".into(), json!(pct(wins, n)));
+            map.insert(
+                "is_live".into(),
+                json!(live_revision.is_some_and(|live| live == revision)),
+            );
+        }
+        out.push(version);
+    }
+    Ok(out)
+}
+
+fn dossier(
+    store: &Store,
+    scenario_id: &str,
+    doc: &Value,
+    filter: &RunFilter,
+    no_compare: bool,
+) -> Result<Value, String> {
+    let campaign_id = filter.campaign_id.as_deref().ok_or("--campaign required")?;
+    let meta = store.stats_campaign_metadata(campaign_id)?;
+    if meta.get("scenario_id").and_then(Value::as_str) != Some(scenario_id) {
+        return Err(format!(
+            "Campaign {campaign_id:?} is not in scenario {scenario_id:?}"
+        ));
+    }
+    let events = store.event_rows(campaign_id)?;
+    let rolls = store.roll_rows(campaign_id)?;
+    let actions = store.load_action_log(campaign_id)?;
+    let revision = meta
+        .get("scenario_revision")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let pin = if revision.is_empty() {
+        None
+    } else {
+        store.load_scenario_version(revision)?
+    };
+    let pinned = pin
+        .as_ref()
+        .and_then(|row| row.get("document"))
+        .cloned()
+        .unwrap_or(json!({}));
+    let observed: Vec<String> = events
+        .iter()
+        .filter_map(|event| {
+            event
+                .get("type")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
+    let manifest = feature_manifest(&pinned, &observed);
+    let names = location_names(if pinned.as_object().is_some_and(|map| !map.is_empty()) {
+        &pinned
+    } else {
+        doc
+    });
+    let mut path = Vec::new();
+    for event in &events {
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+        if kind != "move" && kind != "arrive" {
+            continue;
+        }
+        let payload = event.get("payload").cloned().unwrap_or(json!({}));
+        let to = payload
+            .get("to")
+            .and_then(Value::as_str)
+            .or_else(|| payload.get("location").and_then(Value::as_str));
+        if let Some(place) = to {
+            path.push(json!({
+                "id": place,
+                "name": names.get(place).cloned().unwrap_or_else(|| place.to_string()),
+                "ts": event.get("ts"),
+            }));
+        }
+    }
+    let blocked: Vec<Value> = events
+        .iter()
+        .filter(|event| event.get("type").and_then(Value::as_str) == Some("blocked"))
+        .cloned()
+        .collect();
+    let mut timeline = Vec::new();
+    for event in &events {
+        timeline.push(json!({
+            "kind": "event",
+            "type": event.get("type"),
+            "ts": event.get("ts"),
+            "payload": event.get("payload"),
+        }));
+    }
+    for roll in &rolls {
+        timeline.push(json!({
+            "kind": "roll",
+            "type": "roll",
+            "ts": roll.get("ts"),
+            "payload": {
+                "actor": roll.get("actor"),
+                "formula": roll.get("formula"),
+                "total": roll.get("total"),
+                "purpose": roll.get("purpose"),
+                "outcome": roll.get("outcome"),
+                "dice": roll.get("dice"),
+            },
+        }));
+    }
+    timeline.sort_by(|a, b| {
+        a.get("ts")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .cmp(b.get("ts").and_then(Value::as_str).unwrap_or(""))
+    });
+    let mut chooser = Map::new();
+    for action in &actions {
+        if let Some(name) = action
+            .get("chooser")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+        {
+            bump(&mut chooser, name);
+        }
+    }
+    let det = truthy(meta.get("deterministic"));
+    let seed = meta.get("seed").cloned().unwrap_or(Value::Null);
+    let replayable = det && !seed.is_null() && pin.is_some() && !actions.is_empty();
+    let status = meta.get("status").and_then(Value::as_str).unwrap_or("");
+    let victory = observed.iter().any(|kind| kind == "victory");
+    let death = observed.iter().any(|kind| kind == "death");
+    let location = meta
+        .get("current_location")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let objectives = meta
+        .get("objectives")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .unwrap_or_else(|| meta.get("objectives").cloned().unwrap_or(json!({})));
+    let mut compare = json!([]);
+    if !no_compare && !path.is_empty() {
+        let routes = cohort_route_rates(store, filter, doc)?;
+        let reached: Vec<&str> = path
+            .iter()
+            .filter_map(|row| row.get("id").and_then(Value::as_str))
+            .collect();
+        compare = json!(routes
+            .into_iter()
+            .filter(|route| {
+                route
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| reached.contains(&id))
+            })
+            .map(|route| {
+                json!({
+                    "panel": "routes",
+                    "id": route.get("id"),
+                    "name": route.get("name"),
+                    "cohort_rate": route.get("rate"),
+                    "note": format!(
+                        "reached {} — {}% of filtered runs",
+                        route.get("name").and_then(Value::as_str).unwrap_or(""),
+                        route.get("rate").and_then(Value::as_f64).unwrap_or(0.0)
+                    ),
+                })
+            })
+            .collect::<Vec<_>>());
+    }
+    Ok(json!({
+        "header": {
+            "id": campaign_id,
+            "outcome": outcome_of(&json!({"status": status, "victory": victory, "death": death})),
+            "status": status,
+            "play_source": meta.get("play_source").and_then(Value::as_str).filter(|text| !text.is_empty()).unwrap_or("unknown"),
+            "deterministic": det,
+            "seed": seed,
+            "scenario_revision": revision,
+            "revision_short": revision.chars().take(8).collect::<String>(),
+            "created_at": meta.get("created_at"),
+            "updated_at": meta.get("updated_at"),
+            "last_location": location,
+            "last_location_name": names.get(location).cloned().unwrap_or_else(|| location.to_string()),
+            "replayable": replayable,
+        },
+        "manifest": manifest,
+        "path": path,
+        "timeline": timeline,
+        "blocked": blocked,
+        "rolls": rolls,
+        "actions": actions,
+        "objectives": objectives,
+        "chooser": chooser,
+        "compare": compare,
+        "edited_since": false,
+    }))
+}
+
+fn cohort_route_rates(
+    store: &Store,
+    filter: &RunFilter,
+    doc: &Value,
+) -> Result<Vec<Value>, String> {
+    let scope = RunFilter {
+        campaign_id: None,
+        ..filter.clone()
+    };
+    let locations = store.stats_cohort_locations(&scope)?;
+    let n = locations.len() as i64;
+    let mut reached: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for row in &locations {
+        if let (Some(place), Some(id)) = (
+            row.get("current_location").and_then(Value::as_str),
+            row.get("id").and_then(Value::as_str),
+        ) {
+            push_id(&mut reached, place, id);
+        }
+    }
+    if n > 0 {
+        for event in store.stats_panel_events(&scope, &["move".into(), "arrive".into()], false)? {
+            let cid = event
+                .get("campaign_id")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let payload: Value =
+                serde_json::from_str(event.get("payload").and_then(Value::as_str).unwrap_or("{}"))
+                    .unwrap_or(json!({}));
+            for key in ["to", "location"] {
+                if let Some(place) = payload.get(key).and_then(Value::as_str) {
+                    push_id(&mut reached, place, cid);
+                }
+            }
+        }
+    }
+    Ok(routes(doc, n, &reached))
+}
+
+fn feature_manifest(doc: &Value, observed: &[String]) -> Value {
+    let mut panels = vec!["checks", "kpi", "outcomes_by_source", "stuck", "versions"];
+    let places = doc.get("locations").and_then(Value::as_array);
+    if places.is_some_and(|rows| !rows.is_empty()) {
+        panels.push("routes");
+    }
+    if doc
+        .get("objectives")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| !rows.is_empty())
+    {
+        panels.push("objectives");
+    }
+    let mut discoveries = doc.get("facts").is_some()
+        || doc.get("journal").is_some()
+        || doc.get("journal_file").is_some()
+        || doc.get("items").is_some();
+    let mut climate = false;
+    let mut clocks = false;
+    let mut combat = doc
+        .get("encounters")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| !rows.is_empty());
+    let mut sanity = false;
+    for loc in places.into_iter().flatten() {
+        if loc.get("features").is_some() || loc.get("items").is_some() {
+            discoveries = true;
+        }
+        if loc.get("environment").is_some() {
+            climate = true;
+        }
+        if loc.get("clock").is_some() || loc.get("clocks").is_some() {
+            clocks = true;
+        }
+        for feat in loc
+            .get("features")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if feat.get("clock").is_some() || feat.get("clocks").is_some() {
+                clocks = true;
+            }
+        }
+    }
+    for item in doc
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        discoveries = true;
+        if item.get("light").is_some() {
+            climate = true;
+        }
+    }
+    for enemy in doc
+        .get("enemies")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if enemy.get("hp").is_some()
+            || enemy.get("attack_table").is_some()
+            || enemy.get("to_hit").is_some()
+        {
+            combat = true;
+        }
+        if enemy.get("clocks").is_some() {
+            clocks = true;
+        }
+    }
+    for member in doc
+        .get("party")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if member.get("dice").is_some() {
+            panels.push("pool_faces");
+        }
+        if member.get("aspects").is_some() || member.get("stunts").is_some() {
+            panels.push("aspects");
+        }
+        if member.get("attention").is_some() || member.get("refresh_attention").is_some() {
+            panels.push("attention");
+        }
+        if member.get("sanity").is_some() || member.get("max_sanity").is_some() {
+            sanity = true;
+        }
+    }
+    if discoveries {
+        panels.push("discoveries");
+    }
+    if combat
+        || observed.iter().any(|kind| {
+            matches!(
+                kind.as_str(),
+                "attack_pending" | "strike" | "enemy_attack" | "damage" | "victory" | "rout"
+            )
+        })
+    {
+        panels.push("combat");
+    }
+    if climate
+        || observed
+            .iter()
+            .any(|kind| matches!(kind.as_str(), "climate" | "lit_heal" | "remain"))
+    {
+        panels.push("climate");
+    }
+    if clocks {
+        panels.push("clocks");
+    }
+    if sanity
+        || observed
+            .iter()
+            .any(|kind| matches!(kind.as_str(), "sanity" | "omen" | "cure"))
+    {
+        panels.push("sanity");
+    }
+    if observed.iter().any(|kind| kind == "reaction") {
+        panels.push("reactions");
+    }
+    panels.sort();
+    panels.dedup();
+    json!({
+        "panels": panels,
+        "labels": {},
+        "sheet": "",
+        "family": doc.get("ruleset").cloned().unwrap_or(json!("")),
+        "ruleset": doc.get("ruleset").cloned().unwrap_or(json!("")),
+        "event_clusters": {},
+        "roll_format": "generic",
+    })
+}
+
+fn grid_rows(scenario_id: &str, rows: &[Value], pins: &Value) -> Vec<Value> {
+    rows.iter()
+        .map(|row| {
+            let revision = row.get("scenario_revision").and_then(Value::as_str).unwrap_or("");
+            let location = row.get("current_location").and_then(Value::as_str).unwrap_or("");
+            let names = pins
+                .get(revision)
+                .map(location_names)
+                .unwrap_or_default();
+            json!({
+                "id": row.get("id"),
+                "scenario_id": scenario_id,
+                "status": row.get("status"),
+                "outcome": outcome_of(row),
+                "play_source": row.get("play_source").and_then(Value::as_str).filter(|text| !text.is_empty()).unwrap_or("unknown"),
+                "scenario_revision": revision,
+                "revision_short": revision.chars().take(8).collect::<String>(),
+                "seed": row.get("seed"),
+                "deterministic": truthy(row.get("deterministic")),
+                "replayable": truthy(row.get("deterministic"))
+                    && row.get("seed").is_some_and(|seed| !seed.is_null())
+                    && pins.get(revision).is_some()
+                    && row.get("action_count").and_then(Value::as_i64).unwrap_or(0) > 0,
+                "created_at": row.get("created_at"),
+                "updated_at": row.get("updated_at"),
+                "last_location": location,
+                "last_location_name": names.get(location).cloned().unwrap_or_else(|| location.to_string()),
+                "event_count": row.get("event_count"),
+                "action_count": row.get("action_count"),
+                "roll_count": row.get("roll_count"),
+            })
+        })
+        .collect()
+}
+
+fn location_names(doc: &Value) -> BTreeMap<String, String> {
+    let mut names = BTreeMap::new();
+    for loc in doc
+        .get("locations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(id) = loc.get("id").and_then(Value::as_str) {
+            names.insert(
+                id.to_string(),
+                loc.get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(id)
+                    .to_string(),
+            );
+        }
+    }
+    names
+}
+
+fn routes(doc: &Value, n: i64, reached: &BTreeMap<String, Vec<String>>) -> Vec<Value> {
+    let start = doc
+        .get("starting_location")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    location_names(doc)
+        .into_iter()
+        .map(|(id, name)| {
+            let count = if id == start {
+                n
+            } else {
+                reached.get(&id).map(|rows| rows.len() as i64).unwrap_or(0)
+            };
+            json!({"id": id, "name": name, "reached": count, "total": n, "rate": pct(count, n)})
+        })
+        .collect()
+}
+
+fn discoveries(
+    doc: &Value,
+    n: i64,
+    reached: &BTreeMap<String, Vec<String>>,
+    examined: &BTreeMap<String, Vec<String>>,
+) -> Vec<Value> {
+    let start = doc
+        .get("starting_location")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let mut out = Vec::new();
+    for loc in doc
+        .get("locations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let place = loc.get("id").and_then(Value::as_str).unwrap_or("");
+        let reached_place = reached.get(place).cloned().unwrap_or_default();
+        let denom = if place == start {
+            n
+        } else {
+            reached_place.len() as i64
+        };
+        for feat in loc
+            .get("features")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(id) = feat.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let found_ids = examined.get(id).cloned().unwrap_or_default();
+            let found = if place == start {
+                found_ids.len() as i64
+            } else {
+                found_ids
+                    .iter()
+                    .filter(|cid| reached_place.iter().any(|seen| seen == *cid))
+                    .count() as i64
+            };
+            out.push(json!({
+                "id": id,
+                "name": feat.get("name").and_then(Value::as_str).unwrap_or(id),
+                "place": place,
+                "found": found,
+                "denom": denom,
+                "rate": pct(found, denom),
+            }));
+        }
+    }
+    out
+}
+
+fn objectives(doc: &Value, n: i64, completed: &BTreeMap<String, Vec<String>>) -> Vec<Value> {
+    doc.get("objectives")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|obj| {
+            let name = obj
+                .get("name")
+                .or_else(|| obj.get("id"))
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())?;
+            let done = completed
+                .get(name)
+                .map(|rows| rows.len() as i64)
+                .unwrap_or(0);
+            Some(json!({"name": name, "complete": done, "total": n, "rate": pct(done, n)}))
+        })
+        .collect()
+}
+
+fn stuck(attempts: BTreeMap<String, i64>, n: i64) -> Vec<Value> {
+    let mut rows: Vec<_> = attempts.into_iter().collect();
+    rows.sort_by_key(|a| std::cmp::Reverse(a.1));
+    rows.into_iter()
+        .take(12)
+        .map(|(key, count)| {
+            let (kind, reason) = key.split_once('|').unwrap_or((key.as_str(), ""));
+            json!({"kind": kind, "reason": reason, "count": count, "rate": pct(count, n)})
+        })
+        .collect()
+}
+
+fn chooser(store: &Store, filter: &RunFilter, empty: bool) -> Result<Value, String> {
+    if empty {
+        return Ok(json!({}));
+    }
+    let mut out = Map::new();
+    for row in store.stats_choosers(filter)? {
+        if let Some(name) = row.get("chooser").and_then(Value::as_str) {
+            out.insert(
+                name.to_string(),
+                row.get("count").cloned().unwrap_or(json!(0)),
+            );
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+fn outcome_of(row: &Value) -> String {
+    let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+    if status == "won" || status == "lost" {
+        return status.to_string();
+    }
+    if truthy(row.get("victory")) {
+        return "won".into();
+    }
+    if truthy(row.get("death")) {
+        return "lost".into();
+    }
+    if status.is_empty() || status == "active" {
+        "incomplete".into()
+    } else {
+        status.to_string()
+    }
+}
+
+fn scenario_document(path: &str) -> Result<Value, String> {
+    let report: Value = serde_json::from_str(&crate::content::import_scenario_file(path))
+        .map_err(|err| err.to_string())?;
+    if report.get("ok") != Some(&json!(true)) {
+        return Err("could not read the scenario".into());
+    }
+    report
+        .get("document")
+        .cloned()
+        .ok_or_else(|| "could not read the scenario".into())
+}
+
+fn find_scenario(root: &str, id: &str) -> Option<String> {
+    let entries = std::fs::read_dir(root).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+        if ext != "yaml" && ext != "yml" {
+            continue;
+        }
+        if let Ok(doc) = scenario_document(path.to_str()?) {
+            if doc.get("id").and_then(Value::as_str) == Some(id) {
+                return path.to_str().map(str::to_string);
+            }
+        }
+    }
+    None
+}
+
+fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.windows(2)
+        .find(|pair| pair[0] == name)
+        .map(|pair| pair[1].as_str())
+}
+
+fn bump(map: &mut Map<String, Value>, key: &str) {
+    let next = map.get(key).and_then(Value::as_i64).unwrap_or(0) + 1;
+    map.insert(key.to_string(), json!(next));
+}
+
+fn push_id(map: &mut BTreeMap<String, Vec<String>>, key: &str, id: &str) {
+    let rows = map.entry(key.to_string()).or_default();
+    if !rows.iter().any(|seen| seen == id) {
+        rows.push(id.to_string());
+    }
+}
+
+fn truthy(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_i64().unwrap_or(0) != 0,
+        _ => false,
+    }
+}
+
+fn pct(num: i64, n: i64) -> f64 {
+    if n == 0 {
+        0.0
+    } else {
+        ((1000.0 * num as f64 / n as f64).round()) / 10.0
+    }
+}
+
+fn percentile(vals: &[i64], p: f64) -> f64 {
+    if vals.is_empty() {
+        return 0.0;
+    }
+    if vals.len() == 1 {
+        return vals[0] as f64;
+    }
+    let k = (vals.len() - 1) as f64 * p;
+    let f = k.floor() as usize;
+    let c = (f + 1).min(vals.len() - 1);
+    ((vals[f] as f64 + (vals[c] as f64 - vals[f] as f64) * (k - f as f64)) * 10.0).round() / 10.0
+}
+
 fn sql_to_json(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Value> {
     match row.get_ref(index)? {
         rusqlite::types::ValueRef::Null => Ok(Value::Null),
@@ -339,5 +1353,125 @@ fn sql_to_json(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Value>
             Ok(Value::String(String::from_utf8_lossy(value).into_owned()))
         }
         rusqlite::types::ValueRef::Blob(value) => Ok(Value::String(format!("{value:?}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+
+    fn temp_db(name: &str) -> String {
+        let path = std::env::temp_dir().join(format!(
+            "enedi-stats-{name}-{}-{}.sqlite",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_focused_dashboard_keeps_the_cohort_and_a_dossier_reads_the_run() {
+        let db = temp_db("dossier");
+        let mut store = Store::open(&db).unwrap();
+        let document = json!({
+            "id": "dock",
+            "ruleset": "harbour",
+            "starting_location": "slip",
+            "locations": [
+                {"id": "slip", "name": "Slip"},
+                {"id": "quay", "name": "Quay"}
+            ]
+        });
+        let revision = store
+            .upsert_scenario_version("dock", &document, "save", None)
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO campaigns
+                 (id, scenario_id, ruleset, status, created_at, updated_at, current_location,
+                  objectives, play_source, scenario_revision, seed, deterministic)
+                 VALUES
+                 ('live', 'dock', 'harbour', 'active', '2026', '2026', 'quay', '{}', 'human', ?1, NULL, 0),
+                 ('control', 'dock', 'harbour', 'active', '2026', '2026', 'slip', '{}', 'scripted', ?1, 1, 1)",
+                [&revision],
+            )
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO event_log (id, campaign_id, ts, type, payload)
+                 VALUES ('e1', 'live', '1', 'arrive', '{\"location\":\"quay\"}')",
+                [],
+            )
+            .unwrap();
+        drop(store);
+
+        let dash = query(
+            &db,
+            "",
+            &[
+                "--cmd".into(),
+                "dashboard".into(),
+                "--scenario-id".into(),
+                "dock".into(),
+                "--campaign".into(),
+                "live".into(),
+                "--dice".into(),
+                "det".into(),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(dash["focused"], false, "{dash}");
+        assert!(dash["filter"]["campaign"].is_null(), "{dash}");
+        assert_eq!(dash["kpi"]["runs"], 1, "{dash}");
+        assert_eq!(dash["playthroughs"].as_array().unwrap().len(), 1, "{dash}");
+        assert!(
+            dash["versions"][0]["revision_short"]
+                .as_str()
+                .unwrap()
+                .len()
+                <= 8
+        );
+
+        let detail = query(
+            &db,
+            "",
+            &[
+                "--cmd".into(),
+                "dossier".into(),
+                "--scenario-id".into(),
+                "dock".into(),
+                "--campaign".into(),
+                "live".into(),
+                "--no-compare".into(),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(detail["header"]["id"], "live");
+        assert_eq!(detail["compare"], json!([]));
+        assert_eq!(detail["path"][0]["id"], "quay");
+
+        let missing = query(
+            &db,
+            "",
+            &[
+                "--cmd".into(),
+                "dossier".into(),
+                "--scenario-id".into(),
+                "dock".into(),
+                "--campaign".into(),
+                "missing".into(),
+                "--no-compare".into(),
+            ],
+        );
+        assert!(missing.is_err(), "{missing:?}");
+        let _ = std::fs::remove_file(&db);
     }
 }

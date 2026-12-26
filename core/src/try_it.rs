@@ -1,0 +1,378 @@
+//! Try a procedure document without starting the Python runner.
+//!
+//! Studio Try It sends the open document, the procedure, and any forced faces.
+//! The executor plays that procedure. A refused try leaves no campaign behind.
+
+use serde_json::{json, Value};
+
+use crate::executor::apply_command;
+
+const TEMPLATES: &str = include_str!("try_templates.json");
+
+/// One JSON command: `template`, `sample`, or `try`.
+pub fn dispatch(payload: &Value) -> Value {
+    let command = payload.get("command").and_then(Value::as_str).unwrap_or("");
+    match command {
+        "template" => template(
+            payload
+                .get("template")
+                .and_then(Value::as_str)
+                .unwrap_or("fear"),
+        ),
+        "sample" | "try" => sample(payload),
+        _ => json!({"error": "unknown command"}),
+    }
+}
+
+fn template(name: &str) -> Value {
+    let templates: Value = serde_json::from_str(TEMPLATES).unwrap_or(json!({}));
+    templates
+        .get(name)
+        .cloned()
+        .unwrap_or_else(|| json!({"error": format!("unknown template {name}")}))
+}
+
+fn sample(payload: &Value) -> Value {
+    let document = payload.get("document").cloned().unwrap_or(Value::Null);
+    let procedures = document
+        .get("procedures")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if procedures.is_empty() {
+        return json!({
+            "diagnostics": [{"path": "procedures", "message": "a try needs a procedure document", "severity": "error"}],
+            "result": Value::Null,
+            "procedure": payload.get("procedure").cloned().unwrap_or(json!("")),
+        });
+    }
+    let procedure = payload
+        .get("procedure")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            procedures
+                .first()
+                .and_then(|row| row.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let action = procedures
+        .iter()
+        .find(|row| row.get("id").and_then(Value::as_str) == Some(procedure.as_str()))
+        .cloned()
+        .unwrap_or(json!({}));
+    let mut inputs = payload
+        .get("inputs")
+        .cloned()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    fill_inputs(&document, &action, &mut inputs);
+    let mut fixture = Value::Null;
+    if payload.get("fixture").and_then(Value::as_str) == Some("shown-faces")
+        && procedure == "open_pool"
+    {
+        inputs = json!({"brawn": 3, "finesse": 0, "vision": 2, "insight": 1});
+        fixture = json!({"id": "shown-faces", "label": "Recorded", "inputs": inputs.clone()});
+    }
+    let seed = payload.get("seed").and_then(Value::as_i64).unwrap_or(1);
+    let mut session = json!({
+        "document": document,
+        "seed_state": {"state": seed},
+    });
+    if let Some(force) = payload.get("force") {
+        session["force"] = force.clone();
+    }
+    let actor = payload
+        .get("seat")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("table");
+    let play = json!({
+        "schema": 1,
+        "type": "play",
+        "id": "sample-1",
+        "procedure": procedure,
+        "actor": actor,
+        "inputs": inputs,
+    });
+    let mut body = match apply_command(&session.to_string(), &play.to_string()) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or(json!({})),
+        Err(error) => {
+            return json!({
+                "diagnostics": [{"path": procedure, "message": error, "severity": "error"}],
+                "result": Value::Null,
+                "procedure": procedure,
+            });
+        }
+    };
+    if let Some(next) = answer_pause(&body, payload, actor) {
+        match next {
+            Ok(answered) => body = answered,
+            Err(error) => {
+                return json!({
+                    "diagnostics": [{"path": procedure, "message": error, "severity": "error"}],
+                    "result": Value::Null,
+                    "procedure": procedure,
+                });
+            }
+        }
+    }
+    let session = body.get("session").cloned().unwrap_or(json!({}));
+    let mut out = json!({
+        "diagnostics": [],
+        "procedure": procedure,
+        "result": {
+            "status": body.get("status").cloned().unwrap_or(Value::Null),
+            "outputs": body.get("outputs").cloned().unwrap_or(json!({})),
+            "explanation": session.get("explanation").cloned().unwrap_or(json!([])),
+            "changes": changes(&document, &session, &body),
+            "events": body.get("events").and_then(Value::as_array).map(|rows| rows.iter().take(8).cloned().collect::<Vec<_>>()).unwrap_or_default(),
+            "trace": session.get("trace").and_then(Value::as_array).map(|rows| {
+                let start = rows.len().saturating_sub(12);
+                rows[start..].to_vec()
+            }).unwrap_or_default(),
+            "pool": pool_counts(session.get("values")),
+        },
+    });
+    if !fixture.is_null() {
+        out["fixture"] = fixture;
+    }
+    out
+}
+
+fn fill_inputs(document: &Value, action: &Value, inputs: &mut Value) {
+    let Some(map) = inputs.as_object_mut() else {
+        return;
+    };
+    let mut numbers = serde_json::Map::new();
+    for key in ["values", "resources"] {
+        for row in document
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(id) = row.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Some(initial) = row.get("initial").and_then(Value::as_i64) {
+                numbers.insert(id.to_string(), json!(initial));
+            }
+        }
+    }
+    for slot in action
+        .get("inputs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if slot.get("type").and_then(Value::as_str) != Some("number") {
+            continue;
+        }
+        let Some(name) = slot.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        if map.contains_key(name) {
+            continue;
+        }
+        if let Some(value) = numbers.get(name) {
+            map.insert(name.to_string(), value.clone());
+        }
+    }
+}
+
+fn answer_pause(body: &Value, payload: &Value, actor: &str) -> Option<Result<Value, String>> {
+    let pause = body
+        .pointer("/session/pause")
+        .cloned()
+        .unwrap_or(Value::Null);
+    if pause.is_null() {
+        return None;
+    }
+    let session = body.get("session").cloned().unwrap_or_else(|| body.clone());
+    if pause.get("participant").and_then(Value::as_str).is_none() {
+        let option = payload.get("player_option").and_then(Value::as_str)?;
+        let handles = pause.get("handles").and_then(Value::as_array)?;
+        if !handles.iter().any(|row| row.as_str() == Some(option)) {
+            return None;
+        }
+        let command = json!({
+            "schema": 1,
+            "type": "answer",
+            "id": "sample-player",
+            "actor": actor,
+            "choice": {"option": option},
+        });
+        return Some(
+            apply_command(&session.to_string(), &command.to_string())
+                .and_then(|text| serde_json::from_str(&text).map_err(|err| err.to_string())),
+        );
+    }
+    if pause.get("participant").and_then(Value::as_str) == Some("gm")
+        && pause.get("external").and_then(Value::as_bool) == Some(true)
+    {
+        let number = payload.get("gm_value").and_then(Value::as_i64)?;
+        let command = json!({
+            "schema": 1,
+            "type": "answer",
+            "id": "sample-gm",
+            "actor": "gm",
+            "choice": {"value": number},
+        });
+        return Some(
+            apply_command(&session.to_string(), &command.to_string())
+                .and_then(|text| serde_json::from_str(&text).map_err(|err| err.to_string())),
+        );
+    }
+    None
+}
+
+fn pool_counts(values: Option<&Value>) -> Value {
+    let names = ["brawn", "finesse", "vision", "insight"];
+    let mut found = serde_json::Map::new();
+    let Some(map) = values.and_then(Value::as_object) else {
+        return json!({});
+    };
+    for (key, value) in map {
+        let Some(name) = resource_name(key) else {
+            continue;
+        };
+        if names.contains(&name.as_str()) {
+            if let Some(number) = value.as_i64() {
+                found.insert(name, json!(number));
+            }
+        }
+    }
+    Value::Object(found)
+}
+
+fn resource_name(key: &str) -> Option<String> {
+    if !key.starts_with('[') {
+        return None;
+    }
+    let parts: Value = serde_json::from_str(key).ok()?;
+    parts
+        .as_array()
+        .and_then(|rows| rows.get(1))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+fn changes(document: &Value, session: &Value, body: &Value) -> Vec<Value> {
+    let mut lines = Vec::new();
+    for mutation in session
+        .get("mutations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let key = mutation.get("key").and_then(Value::as_array);
+        let Some(key) = key else { continue };
+        if key.len() != 2 || mutation.get("refunded").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let source = if key[0].as_str() == Some("track") {
+            "tracks"
+        } else {
+            "resources"
+        };
+        let id = key[1].as_str().unwrap_or("");
+        let label = document
+            .get(source)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|row| row.get("id").and_then(Value::as_str) == Some(id))
+            .and_then(|row| row.get("label").and_then(Value::as_str).or(Some(id)))
+            .unwrap_or(id);
+        lines.push(json!(format!(
+            "{label} · {} → {}",
+            mutation.get("before").cloned().unwrap_or(Value::Null),
+            mutation.get("after").cloned().unwrap_or(Value::Null)
+        )));
+    }
+    for event in body
+        .get("events")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if event.get("id").and_then(Value::as_str) == Some("learn")
+            && event.get("for").and_then(Value::as_str) == Some("scenario")
+        {
+            let fact = event
+                .pointer("/payload/fact")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            lines.push(json!(format!("Teach the actor · {fact}")));
+        }
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn try_it_plays_the_open_procedure_and_a_template_keeps_its_revision() {
+        let fear = dispatch(&json!({"command": "template", "template": "fear"}));
+        assert_eq!(fear["revision"], "fear-1");
+        assert_eq!(fear["procedures"][0]["id"], "resolve_fear");
+        let played = dispatch(&json!({
+            "command": "sample",
+            "procedure": "mark",
+            "seed": 1,
+            "document": {
+                "procedures": [{
+                    "id": "mark",
+                    "outputs": [{"name": "success", "type": "boolean"}],
+                    "steps": [{
+                        "op": "set",
+                        "name": "success",
+                        "type": "boolean",
+                        "value": {"lit": true}
+                    }]
+                }]
+            }
+        }));
+        assert_eq!(played["result"]["status"], "completed", "{played}");
+        assert_eq!(played["result"]["outputs"]["success"], true, "{played}");
+        let missing = dispatch(&json!({"command": "try"}));
+        assert!(missing["result"].is_null());
+        let pool = dispatch(&json!({
+            "command": "sample",
+            "procedure": "open_pool",
+            "fixture": "shown-faces",
+            "document": {
+                "procedures": [{
+                    "id": "open_pool",
+                    "inputs": [
+                        {"name": "brawn", "type": "number"},
+                        {"name": "finesse", "type": "number"},
+                        {"name": "vision", "type": "number"},
+                        {"name": "insight", "type": "number"}
+                    ],
+                    "steps": [
+                        {"op": "adjust", "resource": "brawn", "set": {"ref": "input.brawn"}},
+                        {"op": "adjust", "resource": "finesse", "set": {"ref": "input.finesse"}},
+                        {"op": "adjust", "resource": "vision", "set": {"ref": "input.vision"}},
+                        {"op": "adjust", "resource": "insight", "set": {"ref": "input.insight"}}
+                    ]
+                }],
+                "resources": [
+                    {"id": "brawn", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+                    {"id": "finesse", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+                    {"id": "vision", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+                    {"id": "insight", "min": 0, "max": 9, "initial": 0, "owner": "personal"}
+                ]
+            }
+        }));
+        assert_eq!(pool["fixture"]["label"], "Recorded", "{pool}");
+        assert_eq!(pool["result"]["pool"]["brawn"], 3, "{pool}");
+        assert_eq!(pool["result"]["pool"]["vision"], 2, "{pool}");
+    }
+}

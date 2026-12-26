@@ -1,5 +1,7 @@
-//! Background process transport for Studio Stats. The query subprocess stays
-//! warm; at most one read is running and one (the latest) can be queued.
+//! Background process transport for Studio Stats. Dashboard, list, versions,
+//! and dossier read the campaign file in process. Replay and batch still start
+//! the remaining playtest runner. The query subprocess stays warm; at most one
+//! read is running and one (the latest) can be queued.
 
 use rune::Waker;
 use serde_json::Value;
@@ -24,7 +26,23 @@ fn command() -> Command {
     command
 }
 
+fn native_query(args: &[String]) -> Option<Result> {
+    let db = crate::hold::data_root().join("studio.sqlite");
+    match enedi_core::stats::query(
+        db.to_str().unwrap_or(""),
+        crate::hold::scenarios_dir().to_str().unwrap_or(""),
+        args,
+    ) {
+        Ok(Some(value)) => Some(Ok(value)),
+        Ok(None) => None,
+        Err(error) => Some(Err(error)),
+    }
+}
+
 fn run_once(args: &[String]) -> Result {
+    if let Some(result) = native_query(args) {
+        return result;
+    }
     let output = command()
         .args(args)
         .output()
@@ -119,6 +137,9 @@ impl Reader {
     pub fn start(wake: Option<Waker>) -> std::io::Result<Self> {
         let mut process = None;
         Self::start_with(wake, move |args| {
+            if let Some(result) = native_query(args) {
+                return result;
+            }
             let response = (|| {
                 if process.is_none() {
                     process = Some(QueryProcess::start()?);

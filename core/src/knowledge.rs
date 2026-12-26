@@ -15,6 +15,7 @@ pub fn project(document: &Value, seat: &str, who: &str) -> Value {
         "seat": seat,
         "who": who,
         "facts": facts,
+        "learned": known,
         "objectives": visible_objectives(document, gm, &known),
         "places": visible_places(document, gm, who),
     })
@@ -167,6 +168,17 @@ fn person_ids(document: &Value) -> Vec<String> {
     ids
 }
 
+/// A player or spectator sees a world fact only after that person has learned it.
+/// A GM secret stays hidden. Missing `known_by` means nobody has learned it.
+pub fn visible_fact(fact: &Value, who: &str) -> bool {
+    !fact_secret(fact) && knows(fact, who)
+}
+
+/// A learned secret stays off the player view and can still open an objective.
+pub fn learned(fact: &Value, who: &str) -> bool {
+    knows(fact, who)
+}
+
 fn fact_secret(fact: &Value) -> bool {
     fact.get("kind").and_then(Value::as_str) == Some("gm_secret")
         || fact.get("gm_only").and_then(Value::as_bool) == Some(true)
@@ -217,6 +229,7 @@ mod tests {
             .collect();
         assert_eq!(ids, vec!["bell"]);
         assert_eq!(player["objectives"].as_array().unwrap().len(), 1);
+        assert_eq!(player["learned"], json!(["bell"]));
         assert_eq!(player["places"].as_array().unwrap().len(), 1);
         let gm = project(&doc, "gm", "gm");
         assert_eq!(gm["facts"].as_array().unwrap().len(), 3);
@@ -257,5 +270,17 @@ mod tests {
             .collect();
         assert_eq!(ids, vec!["bell"]);
         assert!(!ids.contains(&"thief"));
+    }
+
+    #[test]
+    fn live_visibility_hides_an_unlearned_fact_and_a_learned_secret() {
+        let open = json!({"id": "bell", "kind": "world", "known_by": ["ada"]});
+        let secret = json!({"id": "thief", "kind": "gm_secret", "known_by": ["ada"]});
+        let unknown = json!({"id": "cache", "kind": "world"});
+        assert!(visible_fact(&open, "ada"));
+        assert!(!visible_fact(&open, "bram"));
+        assert!(!visible_fact(&secret, "ada"));
+        assert!(learned(&secret, "ada"));
+        assert!(!visible_fact(&unknown, "ada"));
     }
 }

@@ -47,6 +47,7 @@ pub mod stats;
 pub mod store;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
+pub mod try_it;
 pub mod voice;
 pub mod wave3;
 pub use compiler::{compile, Report};
@@ -150,6 +151,12 @@ mod python {
     #[pyfunction]
     fn export_scenario(document: &str, encoding: &str) -> String {
         content::export_scenario(document, encoding)
+    }
+    #[pyfunction]
+    fn knowledge_project(document: &str, seat: &str, who: &str) -> PyResult<String> {
+        let value: Value =
+            serde_json::from_str(document).map_err(|err| PyValueError::new_err(err.to_string()))?;
+        Ok(knowledge::project(&value, seat, who).to_string())
     }
     #[pyfunction]
     fn extract_pdf_text(path: &str, max_chars: usize) -> String {
@@ -679,6 +686,7 @@ mod python {
         m.add_function(wrap_pyfunction!(import_scenario, m)?)?;
         m.add_function(wrap_pyfunction!(import_scenario_file, m)?)?;
         m.add_function(wrap_pyfunction!(export_scenario, m)?)?;
+        m.add_function(wrap_pyfunction!(knowledge_project, m)?)?;
         m.add_function(wrap_pyfunction!(extract_pdf_text, m)?)?;
         m.add_function(wrap_pyfunction!(classify_pack_path, m)?)?;
         m.add_function(wrap_pyfunction!(create_scenario_file, m)?)?;

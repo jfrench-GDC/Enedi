@@ -5,8 +5,6 @@
 //! values it reads. Try It resolves the open procedure. Profile values live on
 //! their own list and name the procedures that mention them.
 
-use std::io::Write;
-use std::process::Stdio;
 use std::sync::Mutex;
 
 use rune::{El, col, el, row, text};
@@ -4652,28 +4650,10 @@ fn ask(payload: &Value) -> Result<Value, String> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let root = crate::hold::engine_root();
-        let mut command = crate::hold::python_command();
-        command.arg("-m").arg("dmcore.procedures");
-        command.current_dir(&root);
-        command.env("PYTHONPATH", &root);
-        command.env("PYTHONIOENCODING", "utf-8");
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|error| error.to_string())?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(&serde_json::to_vec(payload).unwrap_or_default())
-                .ok();
+        let body = enedi_core::try_it::dispatch(payload);
+        if let Some(error) = body.get("error").and_then(Value::as_str) {
+            return Err(error.to_string());
         }
-        let output = child
-            .wait_with_output()
-            .map_err(|error| error.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-        }
-        serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())
+        Ok(body)
     }
 }

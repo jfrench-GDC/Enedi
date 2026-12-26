@@ -2691,7 +2691,7 @@ fn redact_facts(value: &Value, seat: &str, catalog: &[Value]) -> Value {
         facts
             .iter()
             .filter_map(|fact| resolved_fact(fact, catalog))
-            .filter(|fact| fact_visible(fact, seat))
+            .filter(|fact| crate::knowledge::visible_fact(fact, seat))
             .map(|fact| redact_value(&fact, seat, catalog))
             .collect(),
     )
@@ -2712,21 +2712,6 @@ fn resolved_fact(fact: &Value, catalog: &[Value]) -> Option<Value> {
         return Some(fact.clone());
     }
     None
-}
-
-fn fact_visible(fact: &Value, seat: &str) -> bool {
-    if fact.as_str().is_some() {
-        return false;
-    }
-    if fact.get("kind").and_then(Value::as_str) == Some("gm_secret") {
-        return false;
-    }
-    match fact.get("known_by") {
-        Some(Value::Array(known)) => known.iter().any(|who| who.as_str() == Some(seat)),
-        Some(Value::String(who)) => who == seat || who == "all",
-        None => true,
-        _ => false,
-    }
 }
 
 fn public_seats(seats: &Map<String, Value>) -> Map<String, Value> {
@@ -4175,6 +4160,37 @@ mod tests {
         assert_eq!(
             projected["state"]["campaigns"]["live-campaign"]["runtime"]["document"]["facts"],
             declarations
+        );
+
+        let mut learned_secret = campaign.clone();
+        learned_secret["facts"][1]["known_by"] = json!(["ada"]);
+        let ada_secret = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "secret-campaign",
+                "campaign": learned_secret,
+            }))),
+            "connection_id": "ada-secret",
+            "campaign_id": "secret-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada-secret",
+        }));
+        let secret_view = call(json!({
+            "op": "project",
+            "state": state_of(&ada_secret),
+            "connection_id": "ada-secret",
+        }));
+        assert_eq!(secret_view["code"], "PROJECTED", "{secret_view}");
+        assert!(
+            !secret_view["view"].to_string().contains("hidden-fact"),
+            "{secret_view}"
+        );
+        assert!(
+            !secret_view["view"]
+                .to_string()
+                .contains("the bell is under the dock"),
+            "{secret_view}"
         );
 
         let mut no_root = campaign.clone();

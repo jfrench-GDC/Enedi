@@ -577,11 +577,20 @@ fn author(body: &serde_json::Value, _root: &std::path::Path) -> Result<serde_jso
 
 #[cfg(not(target_arch = "wasm32"))]
 fn author(body: &serde_json::Value, root: &std::path::Path) -> Result<serde_json::Value, String> {
-    let mut command = crate::hold::python_command();
-    command
-        .args(["-m", "dmcore.studio_author", "--root"])
-        .arg(root);
-    run_author(&mut command, Some(body.to_string().as_bytes()))
+    let file = body
+        .get("file")
+        .and_then(|value| value.as_str())
+        .ok_or("Choose a scenario from the local library.")?;
+    let path = root.join(file);
+    if path.parent() != Some(root)
+        || path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_none_or(|ext| ext != "yaml" && ext != "yml")
+    {
+        return Err("Choose a scenario from the local library.".into());
+    }
+    crate::scenario_author::apply_board(&path, body)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

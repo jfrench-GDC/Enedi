@@ -55,6 +55,8 @@ mod recording;
 mod recording;
 mod review;
 mod rules;
+#[cfg(not(target_arch = "wasm32"))]
+mod scenario_author;
 mod shell;
 mod stats;
 mod stats_jobs;
