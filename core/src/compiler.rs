@@ -326,6 +326,15 @@ pub fn compile(doc: &Ruleset) -> Report {
             );
         }
     }
+    for x in &r.values {
+        if x.owner == "actor" {
+            let key = format!("actor.card.{}", x.id);
+            if !c.kinds.contains_key(&key) {
+                c.numeric.insert(key.clone());
+                c.register(key, "card", format!("/rules/values/{}", x.id));
+            }
+        }
+    }
     for (rows, kind) in [(&r.tracks, "track"), (&r.resources, "resource")] {
         for x in rows {
             let key = format!("{}.{kind}.{}", x.owner, x.id);
@@ -455,6 +464,15 @@ pub fn compile(doc: &Ruleset) -> Report {
         );
         if usage.get(key.as_str()).copied().unwrap_or(0) > x.capacity as usize {
             c.error(path, "ZONE_FULL", key)
+        }
+        for (actor, cards) in &x.starts {
+            if !atom(actor) || cards.iter().any(|card| !atom(card)) {
+                c.error(
+                    &format!("{path}/starts"),
+                    "INVALID_BINDING",
+                    "Choose starting cards for each actor on this pile",
+                );
+            }
         }
     });
     each!(places, "place", |x, key, path| {
@@ -680,16 +698,32 @@ pub fn compile(doc: &Ruleset) -> Report {
                     c.effects(key, &format!("{p}/fail"), fail);
                 }
                 Step::When { output, pass, fail } => {
-                    let ready = x.steps[..j].iter().any(|earlier| {
-                        matches!(
-                            earlier,
-                            Step::Check { output: name, .. } | Step::Pass { output: name, .. }
-                                if name == output
-                        )
+                    let ready = x.steps[..j].iter().any(|earlier| match earlier {
+                        Step::Check { output: name, .. } | Step::Pass { output: name, .. } => {
+                            name == output
+                        }
+                        Step::Hold { name, kind, .. } => name == output && kind == "boolean",
+                        _ => false,
                     });
                     if !ready {
                         c.error(&format!("{p}/output"), "MISSING_RESULT", output);
                     }
+                    c.effects(key, &format!("{p}/pass"), pass);
+                    c.effects(key, &format!("{p}/fail"), fail);
+                }
+                Step::Diff { name, left, right } => {
+                    if !atom(name) {
+                        c.error(&format!("{p}/name"), "INVALID_RESULT", name);
+                    }
+                    c.amount(key, &format!("{p}/left"), left);
+                    c.amount(key, &format!("{p}/right"), right);
+                }
+                Step::Hold { name, kind, .. } => {
+                    if !atom(name) || (kind != "number" && kind != "boolean") {
+                        c.error(&format!("{p}/name"), "INVALID_RESULT", name);
+                    }
+                }
+                Step::WhenCalc { pass, fail, .. } => {
                     c.effects(key, &format!("{p}/pass"), pass);
                     c.effects(key, &format!("{p}/fail"), fail);
                 }

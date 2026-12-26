@@ -132,6 +132,35 @@ pub struct Zone {
     /// Only these icon totals may defend against an action targeting the owner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opposed_icons: Vec<String>,
+    /// Cards each actor starts with. Empty uses `cards` for every actor.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub starts: BTreeMap<String, Vec<String>>,
+}
+
+/// A stored procedure expression. The host document keeps the original shape.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(transparent)]
+pub struct JsonExpr(pub serde_json::Value);
+
+impl JsonSchema for JsonExpr {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "JsonExpr".into()
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "A stored number, boolean, or condition the procedure names.",
+            "oneOf": [
+                {"type": "object"},
+                {"type": "array"},
+                {"type": "boolean"},
+                {"type": "integer"},
+                {"type": "number"},
+                {"type": "string"},
+                {"type": "null"}
+            ]
+        })
+    }
 }
 record!(Deck {id:String,owner:String,zone:String,cards:Vec<String>});
 record!(ObjectType {id:String,owner:String,fields:Vec<String>});
@@ -515,6 +544,24 @@ pub enum Step {
     /// Run one effect list when a check output is true, and the other when it is false.
     When {
         output: String,
+        pass: Vec<Effect>,
+        fail: Vec<Effect>,
+    },
+    /// Store a compared margin. Later steps read the named result.
+    Diff {
+        name: String,
+        left: Amount,
+        right: Amount,
+    },
+    /// Store a named number or boolean for a later branch.
+    Hold {
+        name: String,
+        kind: String,
+        value: JsonExpr,
+    },
+    /// Run one effect list when a stored condition holds.
+    WhenCalc {
+        when: JsonExpr,
         pass: Vec<Effect>,
         fail: Vec<Effect>,
     },

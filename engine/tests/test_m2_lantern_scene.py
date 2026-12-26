@@ -1,8 +1,9 @@
 """Installed scene targeting for a Lantern-shaped procedure campaign.
 
-The catalog lantern-struggle ruleset stays a declarative kernels host. This
-campaign uses authored scene targeting, an opposed icon read, and a personal
-track write. Python does not judge a rust-pinned play.
+New lantern-struggle campaigns play the generated procedure document. An old
+declarative pin still uses the kernels host. This campaign uses authored scene
+targeting, an opposed icon read, and a personal track write. Python does not
+judge a rust-pinned play.
 """
 
 import tempfile
@@ -70,7 +71,8 @@ def scene_document(*, hand="hand", spent="spent", track="resolve", icon="scroll"
         zones=[
             {"id": hand, "initial": ["lantern_notes"],
              "owner": "personal", "visibility": "owner",
-             "opposed_icons": [icon]},
+             "opposed_icons": [icon],
+             "starts": {"ada": ["lantern_notes"], "mark": ["tangled_mark"]}},
             {"id": spent, "initial": [],
              "owner": "personal", "visibility": "owner"},
         ],
@@ -101,16 +103,27 @@ def _pile(engine, actor, zone):
     return stored.get(f"{actor}/{zone}")
 
 
-class CatalogLanternStaysDeclarative(unittest.TestCase):
-    def test_the_shipped_lantern_route_stays_a_declarative_kernels_host(self):
+class CatalogLanternProcedureRoute(unittest.TestCase):
+    def test_the_shipped_lantern_route_plays_generated_procedures(self):
         runtime = resolve_runtime("lantern-struggle")
-        self.assertEqual(runtime["kind"], "declarative")
-        self.assertEqual(runtime["spec"]["host"], kernels.HOST)
+        self.assertEqual(runtime["kind"], "procedures")
+        profile = systems.profile_for("lantern-struggle", book=True)
+        self.assertEqual(profile["kernels"]["host"], kernels.HOST)
         scenario = load_scenario(str(FIXTURE))
         campaign = scenario.build_campaign("lantern-scene-catalog")
-        self.assertEqual(campaign.runtime["kind"], "declarative")
-        self.assertEqual(campaign.entities["pc"].data["kernel_hand"], ["lantern_notes"])
-        self.assertEqual(campaign.entities["mark"].data["kernel_hand"], ["tangled_mark"])
+        self.assertEqual(campaign.runtime["kind"], "procedures")
+        starts = next(
+            zone["starts"] for zone in campaign.runtime["document"]["zones"]
+            if zone["id"] == "hand"
+        )
+        self.assertEqual(starts["pc"], ["lantern_notes"])
+        self.assertEqual(starts["mark"], ["tangled_mark"])
+        from dmcore.state import pin_declarative_runtime
+        legacy = pin_declarative_runtime(profile["kernels"], profile["revision"])
+        old = scenario.build_campaign("lantern-scene-old", pinned_runtime=legacy)
+        self.assertEqual(old.runtime["kind"], "declarative")
+        self.assertEqual(old.entities["pc"].data["kernel_hand"], ["lantern_notes"])
+        self.assertEqual(old.entities["mark"].data["kernel_hand"], ["tangled_mark"])
 
 
 @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
@@ -146,9 +159,6 @@ class InstalledLanternScene(unittest.TestCase):
         self.store.create_campaign(built)
         engine = Engine(built, store=self.store, roller=FakeRoller())
         panel(engine, engine.campaign.entities["ada"])
-        zones = engine.campaign.procedure_state.setdefault("zones", {})
-        zones[f"mark/{hand}"] = ["tangled_mark"]
-        self.store.save(engine.campaign)
         return engine
 
     def test_publish_install_play_and_reload_keep_the_scene_result(self):

@@ -917,7 +917,10 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
     if target not in (None, "", actor):
         # Do not inspect a private sheet until Rust offers that seat. The
         # executor still checks the target again on submission and resume.
-        actions = core_bridge.offers(dict(command["view"], include_sheet_request=True))["actions"]
+        try:
+            actions = core_bridge.offers(dict(command["view"], include_sheet_request=True))["actions"]
+        except ProcedureError as exc:
+            raise EngineError(str(exc)) from exc
         offered = next((item for item in actions if item["id"] == name), None)
         if (offered and offered.get("target_sheet") and not offered["blocked"]
                 and any(t["id"] == target for t in offered["targets"])):

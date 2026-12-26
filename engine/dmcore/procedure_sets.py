@@ -1011,49 +1011,68 @@ def icrpg_set(_profile: dict) -> dict:
     ], revision="icrpg-full-1")
 
 
-def _effect_steps(effect: dict) -> list:
+def _pay(cost) -> list | None:
+    rows = []
+    if isinstance(cost, dict):
+        for resource, amount in cost.items():
+            if int(amount or 0) > 0:
+                rows.append({"resource": str(resource), "amount": int(amount)})
+    return rows or None
+
+
+def _effect_steps(effect: dict, *, other: bool = False) -> list:
     if not isinstance(effect, dict):
         return []
     kind = effect.get("kind")
     amount = int(effect.get("amount") or 0)
     if kind == "adjust" and effect.get("resource"):
-        return [{"op": "adjust", "resource": str(effect["resource"]), "amount": {"lit": amount}}]
+        step = {"op": "adjust", "resource": str(effect["resource"]), "amount": {"lit": amount}}
+        if other:
+            step["target"] = "other"
+        return [step]
     if kind == "adjust_track" and effect.get("track"):
-        return [{"op": "adjust", "track": str(effect["track"]), "amount": {"lit": amount}}]
+        step = {"op": "advance", "track": str(effect["track"]), "amount": {"lit": amount}}
+        if other:
+            step["target"] = "other"
+        return [step]
     return []
+
+
+def _player(proc: dict, *, other: bool = False) -> dict:
+    proc["player_action"] = True
+    if other:
+        proc["target"] = "other_actor"
+    return proc
 
 
 def _kernel_actions(spec: dict) -> list:
     procedures = []
+    struggle = spec.get("card_struggle") if isinstance(spec.get("card_struggle"), dict) else {}
+    hand = "hand"
+    spent = "spent"
     for action in spec.get("actions") or []:
         if not isinstance(action, dict) or not action.get("id"):
             continue
-        cost = action.get("cost") if isinstance(action.get("cost"), dict) else {}
-        pay = None
-        for resource, amount in cost.items():
-            if int(amount or 0) > 0:
-                pay = [{"resource": str(resource), "amount": int(amount)}]
-                break
+        other = action.get("target") == "actor"
         roll = action.get("roll") if isinstance(action.get("roll"), dict) else None
         steps = []
+        outputs = []
         if roll and "outcomes" in roll:
             steps.append({
                 "op": "roll", "as": "die", "count": {"lit": 1},
                 "sides": int(roll.get("sides") or 6), "mode": "sum",
             })
-            bands = [row for row in roll["outcomes"] if isinstance(row, dict)]
-            tree: list = []
-            for row in reversed(bands):
-                tree = [{
+            for row in roll["outcomes"]:
+                if not isinstance(row, dict):
+                    continue
+                steps.append({
                     "op": "branch",
                     "when": {"all": [
                         {"calc": "gte", "of": [{"read": "die", "reading": "sum"}, {"lit": int(row.get("min") or 1)}]},
                         {"calc": "lte", "of": [{"read": "die", "reading": "sum"}, {"lit": int(row.get("max") or 1)}]},
                     ]},
-                    "then": _effect_steps(row.get("effect") or {}),
-                    "else": tree,
-                }]
-            steps.extend(tree)
+                    "then": _effect_steps(row.get("effect") or {}, other=other),
+                })
         elif roll:
             threshold = int(roll.get("threshold") or 1)
             steps.append({
@@ -1065,49 +1084,56 @@ def _kernel_actions(spec: dict) -> list:
                 "op": "set", "name": "success", "type": "boolean",
                 "value": {"calc": "gte", "of": [{"read": "die", "reading": "margin"}, {"lit": 0}]},
             })
-            hit = _effect_steps(action.get("hit") or {})
-            if hit:
-                steps.append({"op": "branch", "when": {"ref": "success"}, "then": hit, "else": _effect_steps(action.get("miss") or {})})
+            outputs.append({"name": "success", "type": "boolean"})
+            hit = _effect_steps(action.get("hit") or {}, other=other)
+            miss = _effect_steps(action.get("miss") or {}, other=other)
+            if hit or miss:
+                steps.append({"op": "branch", "when": {"ref": "success"}, "then": hit, "else": miss})
         else:
-            steps.extend(_effect_steps(action.get("hit") or {}) or [
+            steps.extend(_effect_steps(action.get("hit") or {}, other=other) or [
                 {"op": "set", "name": "done", "type": "number", "value": {"lit": 1}},
             ])
-        outputs = []
-        if any(step.get("name") == "success" for step in steps):
-            outputs.append({"name": "success", "type": "boolean"})
-        procedures.append(construct(str(action["id"]), str(action.get("label") or action["id"]), steps, outputs=outputs, cost=pay))
-    struggle = spec.get("card_struggle") if isinstance(spec.get("card_struggle"), dict) else {}
+        procedures.append(_player(construct(
+            str(action["id"]), str(action.get("label") or action["id"]), steps,
+            outputs=outputs, cost=_pay(action.get("cost")),
+        ), other=other))
     cards = {row["id"]: row for row in struggle.get("cards") or [] if isinstance(row, dict) and row.get("id")}
-    opposition = [cards[cid] for cid in struggle.get("opposition_hand") or [] if cid in cards]
     for card in cards.values():
         for play in card.get("plays") or []:
             if not isinstance(play, dict) or not play.get("id"):
                 continue
             icon = str(play.get("icon") or "")
-            strength = int((card.get("icons") or {}).get(icon) or 0)
-            opposing = sum(int((row.get("icons") or {}).get(icon) or 0) for row in opposition)
-            cost = play.get("cost") if isinstance(play.get("cost"), dict) else {}
-            pay = None
-            for resource, amount in cost.items():
-                if int(amount or 0) > 0:
-                    pay = [{"resource": str(resource), "amount": int(amount)}]
-                    break
+            card_id = str(card["id"])
             steps = [
-                {"op": "set", "name": "margin", "type": "number",
-                 "value": {"calc": "sub", "of": [{"lit": strength}, {"lit": opposing}]}},
-                {"op": "set", "name": "success", "type": "boolean",
+                {"op": "move", "card": card_id, "from": hand, "to": spent},
+                {"op": "compare", "as": "margin",
+                 "left": {"ref": f"card.{card_id}", "reading": "icons", "at": {"lit": icon}},
+                 "right": {"ref": f"aim.zone.{hand}", "reading": "icons", "at": {"lit": icon}}},
+                {"op": "set", "name": "win", "type": "boolean",
                  "value": {"calc": "gt", "of": [{"ref": "margin"}, {"lit": 0}]}},
-                {"op": "branch", "when": {"ref": "success"}, "then": _effect_steps(play.get("win") or {}), "else": [
-                    {"op": "branch", "when": {"calc": "eq", "of": [{"ref": "margin"}, {"lit": 0}]},
-                     "then": _effect_steps(play.get("tie") or {}),
-                     "else": _effect_steps(play.get("loss") or {})},
-                ]},
+                {"op": "set", "name": "tie", "type": "boolean",
+                 "value": {"calc": "eq", "of": [{"ref": "margin"}, {"lit": 0}]}},
+                {"op": "set", "name": "loss", "type": "boolean",
+                 "value": {"calc": "lt", "of": [{"ref": "margin"}, {"lit": 0}]}},
+                {"op": "branch", "when": {"ref": "win"}, "then": _effect_steps(play.get("win") or {}, other=True)},
+                {"op": "branch", "when": {"ref": "tie"}, "then": _effect_steps(play.get("tie") or {}, other=True)},
+                {"op": "branch", "when": {"ref": "loss"}, "then": _effect_steps(play.get("loss") or {}, other=True)},
             ]
-            procedures.append(construct(
-                f"play_{play['id']}", str(play.get("label") or play["id"]), steps,
-                outputs=[{"name": "success", "type": "boolean"}, {"name": "margin", "type": "number"}],
-                cost=pay,
-            ))
+            available = {"calc": "gte", "of": [
+                {"ref": f"card.{card_id}", "reading": "icons", "at": {"lit": icon}},
+                {"lit": int(play.get("icon_cost") or 1)},
+            ]}
+            procedures.append(_player(construct(
+                str(play["id"]), str(play.get("label") or play["id"]), steps,
+                outputs=[
+                    {"name": "margin", "type": "number"},
+                    {"name": "win", "type": "boolean"},
+                    {"name": "tie", "type": "boolean"},
+                    {"name": "loss", "type": "boolean"},
+                ],
+                cost=_pay(play.get("cost")),
+                available=available,
+            ), other=True))
     return procedures
 
 
@@ -1120,6 +1146,7 @@ def kernel_set(profile: dict) -> dict:
                 "id": str(row["id"]), "label": str(row.get("label") or row["id"]),
                 "min": 0, "max": int(row.get("maximum") or 1),
                 "initial": int(row.get("initial") or 0), "owner": "personal",
+                "other_write": True,
             })
     tracks = []
     for row in spec.get("tracks") or []:
@@ -1127,11 +1154,55 @@ def kernel_set(profile: dict) -> dict:
             tracks.append({
                 "id": str(row["id"]), "label": str(row.get("label") or row["id"]),
                 "min": 0, "max": int(row.get("maximum") or 1), "initial": int(row.get("initial") or 0),
+                "owner": "personal", "other_write": True,
             })
+    struggle = spec.get("card_struggle") if isinstance(spec.get("card_struggle"), dict) else {}
+    zones = None
+    cards = None
+    if struggle:
+        icons = [str(icon) for icon in struggle.get("icons") or [] if icon]
+        zones = [
+            {"id": "hand", "initial": list(struggle.get("hand") or []),
+             "owner": "personal", "visibility": "owner", "opposed_icons": icons},
+            {"id": "spent", "initial": [], "owner": "personal", "visibility": "owner"},
+        ]
+        cards = []
+        for row in struggle.get("cards") or []:
+            if isinstance(row, dict) and row.get("id"):
+                cards.append({
+                    "id": str(row["id"]), "label": str(row.get("label") or row["id"]),
+                    "icons": dict(row.get("icons") or {}),
+                })
     procedures = _kernel_actions(spec)
     if not procedures:
         return {}
-    return document(procedures, revision=f"kernel-{profile.get('id') or 'rules'}", resources=resources or None, tracks=tracks or None)
+    return document(
+        procedures, revision=f"kernel-{profile.get('id') or 'rules'}",
+        resources=resources or None, tracks=tracks or None, zones=zones, cards=cards,
+    )
+
+
+def fill_kernel_starts(document: dict, spec: dict, entities) -> dict:
+    """Write each actor's starting pile from the versioned kernels format."""
+    struggle = spec.get("card_struggle") if isinstance(spec, dict) else None
+    if not isinstance(document, dict) or not isinstance(struggle, dict):
+        return document
+    held = list(struggle.get("hand") or [])
+    opposed = list(struggle.get("opposition_hand") or held)
+    starts = {}
+    for actor in entities or []:
+        kind = getattr(actor, "kind", None)
+        ident = getattr(actor, "id", None)
+        if kind not in ("pc", "npc", "enemy") or not ident:
+            continue
+        starts[str(ident)] = list(opposed if kind != "pc" else held)
+    if not starts:
+        return document
+    for zone in document.get("zones") or []:
+        if (isinstance(zone, dict) and zone.get("owner") == "personal"
+                and zone.get("opposed_icons") and "starts" not in zone):
+            zone["starts"] = {key: list(cards) for key, cards in starts.items()}
+    return document
 
 
 _BUILDERS = {

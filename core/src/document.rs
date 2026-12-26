@@ -1429,6 +1429,28 @@ fn lower_procedure(ruleset: &Ruleset, procedure: &Procedure) -> Result<Value, Fa
                 };
                 steps.push(json!({"op":"branch","when":{"ref":output},"then":lower(pass)?,"else":lower(fail)?}));
             }
+            Step::Diff { name, left, right } => {
+                steps.push(json!({
+                    "op":"compare",
+                    "as": name,
+                    "left": lower_number(&path, left)?,
+                    "right": lower_number(&path, right)?,
+                }));
+            }
+            Step::Hold { name, kind, value } => {
+                steps.push(json!({"op":"set","name":name,"type":kind,"value":value}));
+            }
+            Step::WhenCalc { when, pass, fail } => {
+                let lower = |effects: &[Effect]| {
+                    effects
+                        .iter()
+                        .map(|effect| lower_effect(&path, effect))
+                        .collect::<Result<Vec<_>, _>>()
+                };
+                steps.push(
+                    json!({"op":"branch","when":when,"then":lower(pass)?,"else":lower(fail)?}),
+                );
+            }
             _ => steps.push(lower_step(procedure, index, step)?),
         }
     }
@@ -1448,6 +1470,8 @@ fn lower_procedure(ruleset: &Ruleset, procedure: &Procedure) -> Result<Value, Fa
         .iter()
         .filter_map(|step| match step {
             Step::Check { output, .. } => Some(json!({"name":output,"type":"boolean"})),
+            Step::Diff { name, .. } => Some(json!({"name":name,"type":"number"})),
+            Step::Hold { name, kind, .. } => Some(json!({"name":name,"type":kind})),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -1558,7 +1582,7 @@ fn check_host_calls<'a>(
             } => {
                 calls.insert(procedure);
             }
-            Step::When { pass, fail, .. } => {
+            Step::When { pass, fail, .. } | Step::WhenCalc { pass, fail, .. } => {
                 for effect in pass.iter().chain(fail) {
                     if let Effect::Call { procedure } = effect {
                         calls.insert(procedure);

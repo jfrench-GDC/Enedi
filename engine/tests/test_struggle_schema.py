@@ -36,7 +36,7 @@ class TestStruggleSchema(OverlayCase):
         saved = systems.save_profile({
             "name": "Lantern Struggle", "family": "blank", "kernels": spec,
         })
-        self.assertEqual(saved["runtime_status"], "declarative")
+        self.assertEqual(saved["runtime_status"], "procedures")
         self.assertTrue(saved["engine"])
         self.assertEqual(saved["kernels"]["card_struggle"]["hand"], ["lantern_notes"])
         catalog = systems.rulesets_payload()["kernel_catalog"]
@@ -101,7 +101,7 @@ class TestStruggleSchema(OverlayCase):
             "name": "Temp Struggle", "family": "blank",
             "kernels": kernels.card_starter(),
         })
-        self.assertEqual(first["runtime_status"], "declarative")
+        self.assertEqual(first["runtime_status"], "procedures")
         cleared = systems.save_profile({**first, "kernels": None})
         self.assertNotIn("kernels", systems._read_overlay(cleared["id"]) or {})
         self.assertEqual(cleared["runtime_status"], "book_only")

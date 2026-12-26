@@ -290,7 +290,7 @@ fn broken_references_are_diagnostics_and_a_manual_helper_stays_external() {
 #[test]
 fn an_unsupported_condition_is_refused_without_a_partial_plan() {
     let body = check(json!([
-        {"op":"branch","when":{"calc":"gte","of":[{"read":"roll","reading":"margin"},{"lit":0}]},
+        {"op":"branch","when":{"nope":true},
          "then":[{"op":"commit"}],"else":[]}
     ]));
     let err = import_checks(&profile(body)).unwrap_err();

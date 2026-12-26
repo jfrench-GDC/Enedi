@@ -656,7 +656,14 @@ fn import_zones(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
         let path = format!("/procedures/zones/{index}");
         keys(
             row,
-            &["id", "initial", "owner", "visibility", "opposed_icons"],
+            &[
+                "id",
+                "initial",
+                "owner",
+                "visibility",
+                "opposed_icons",
+                "starts",
+            ],
             &path,
         )?;
         let id = ident(&row["id"], &format!("{path}/id"))?;
@@ -695,8 +702,44 @@ fn import_zones(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
             }
             cards.push(name.to_string());
         }
-        let capacity = u32::try_from(cards.len().max(1))
-            .map_err(|_| format!("{path}/initial: too many cards"))?;
+        let mut opening = cards.len();
+        let mut starts = BTreeMap::new();
+        if let Some(starts_row) = row.get("starts") {
+            if row["owner"] != "personal" {
+                return Err(format!(
+                    "{path}/starts: choose starting cards for each actor on a personal pile"
+                ));
+            }
+            let map = starts_row
+                .as_object()
+                .ok_or_else(|| format!("{path}/starts: expected cards for each actor"))?;
+            for (actor, held) in map {
+                if !atom(actor) {
+                    return Err(format!("{path}/starts: expected a short name"));
+                }
+                let list = held
+                    .as_array()
+                    .ok_or_else(|| format!("{path}/starts/{actor}: expected cards"))?;
+                opening = opening.max(list.len());
+                let mut seen = Vec::new();
+                for (card_index, card) in list.iter().enumerate() {
+                    let card_path = format!("{path}/starts/{actor}/{card_index}");
+                    let name = if card.is_string() {
+                        ident(card, &card_path)?
+                    } else {
+                        keys(card, &["id"], &card_path)?;
+                        ident(&card["id"], &format!("{card_path}/id"))?
+                    };
+                    if seen.iter().any(|known| known == name) {
+                        return Err(format!("{card_path}: duplicate card"));
+                    }
+                    seen.push(name.to_string());
+                }
+                starts.insert(actor.clone(), seen);
+            }
+        }
+        let capacity =
+            u32::try_from(opening.max(1)).map_err(|_| format!("{path}/initial: too many cards"))?;
         let mut opposed_icons = Vec::new();
         if let Some(icons) = row.get("opposed_icons") {
             if row["owner"] != "personal" || visibility != Visibility::Owner {
@@ -724,6 +767,7 @@ fn import_zones(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
             capacity,
             cards,
             opposed_icons,
+            starts,
         });
     }
     Ok(())
@@ -1123,6 +1167,33 @@ enum Piece {
         amount: Amount,
         output: String,
     },
+    Diff {
+        name: String,
+        left: Amount,
+        right: Amount,
+    },
+    Hold {
+        name: String,
+        kind: String,
+        value: Value,
+    },
+    WhenCalc {
+        when: Value,
+        then: Vec<Effect>,
+        fail: Vec<Effect>,
+    },
+}
+
+fn reads_capture(value: &Value, capture: &str) -> bool {
+    match value {
+        Value::Object(map) => {
+            map.get("read").and_then(Value::as_str) == Some(capture)
+                || map.get("ref").and_then(Value::as_str) == Some(capture)
+                || map.values().any(|child| reads_capture(child, capture))
+        }
+        Value::Array(rows) => rows.iter().any(|child| reads_capture(child, capture)),
+        _ => false,
+    }
 }
 
 fn known_fields(value: &Value, allowed: &[&str]) -> bool {
@@ -1646,6 +1717,8 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
             "cost",
             "available",
             "target",
+            "group",
+            "when",
         ],
         at,
     )?;
@@ -1767,6 +1840,18 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                             continue;
                         }
                     }
+                    if summed
+                        && steps[cursor + 1..]
+                            .iter()
+                            .any(|later| reads_capture(later, capture))
+                    {
+                        pieces.push(Piece::Sum {
+                            die,
+                            capture: capture.into(),
+                        });
+                        cursor += 1;
+                        continue;
+                    }
                     if steps.len() != 1 {
                         return Err(format!(
                             "{path}: a roll without a difficulty cannot carry other steps"
@@ -1873,9 +1958,48 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                         return Err(format!("{path}/when/type: expected a boolean"));
                     }
                     pieces.push(Piece::Always(then));
+                } else if step["when"].get("calc").is_some() || step["when"].get("all").is_some() {
+                    pieces.push(Piece::WhenCalc {
+                        when: step["when"].clone(),
+                        then,
+                        fail,
+                    });
                 } else {
                     return Err(format!("{path}/when: unsupported condition"));
                 }
+                cursor += 1;
+            }
+            "compare" => {
+                keys(
+                    step,
+                    &["op", "as", "left", "right", "lower_wins", "label"],
+                    &path,
+                )?;
+                if step.get("lower_wins").is_some_and(|flag| flag != false) {
+                    return Err(format!(
+                        "{path}/lower_wins: this comparison keeps the higher side"
+                    ));
+                }
+                let name = ident(&step["as"], &format!("{path}/as"))?;
+                pieces.push(Piece::Diff {
+                    name: name.into(),
+                    left: amount_of(&step["left"], &format!("{path}/left"), owned)?,
+                    right: amount_of(&step["right"], &format!("{path}/right"), owned)?,
+                });
+                cursor += 1;
+            }
+            "set" => {
+                keys(step, &["op", "name", "type", "value", "label"], &path)?;
+                let name = ident(&step["name"], &format!("{path}/name"))?;
+                let kind = step.get("type").and_then(Value::as_str).unwrap_or("number");
+                if kind != "number" && kind != "boolean" {
+                    return Err(format!("{path}/type: expected a number or a boolean"));
+                }
+                pieces.push(Piece::Hold {
+                    name: name.into(),
+                    kind: kind.into(),
+                    value: step["value"].clone(),
+                });
                 cursor += 1;
             }
             "adjust" | "advance" | "condition" | "call" => {
@@ -1912,6 +2036,10 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
             "strike" => {
                 let effect = strike(step, &path)?;
                 pieces.push(Piece::Always(vec![effect]));
+                cursor += 1;
+            }
+            "commit" => {
+                keys(step, &["op"], &path)?;
                 cursor += 1;
             }
             _ => return Err(format!("{path}: unsupported operation")),
@@ -1966,6 +2094,21 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
             Piece::Remember { amount, output } => typed.push(Step::Remember {
                 amount: amount.clone(),
                 output: output.clone(),
+            }),
+            Piece::Diff { name, left, right } => typed.push(Step::Diff {
+                name: name.clone(),
+                left: left.clone(),
+                right: right.clone(),
+            }),
+            Piece::Hold { name, kind, value } => typed.push(Step::Hold {
+                name: name.clone(),
+                kind: kind.clone(),
+                value: JsonExpr(value.clone()),
+            }),
+            Piece::WhenCalc { when, then, fail } => typed.push(Step::WhenCalc {
+                when: JsonExpr(when.clone()),
+                pass: then.clone(),
+                fail: fail.clone(),
             }),
             Piece::Always(list) => {
                 for effect in list {
@@ -2030,11 +2173,10 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                 });
             }
             Piece::Branch { gate, then, fail } => {
-                let known = typed.iter().any(|step| {
-                    matches!(
-                        step,
-                        Step::Check { output, .. } | Step::Pass { output, .. } if output == gate
-                    )
+                let known = typed.iter().any(|step| match step {
+                    Step::Check { output, .. } | Step::Pass { output, .. } => output == gate,
+                    Step::Hold { name, kind, .. } => name == gate && kind == "boolean",
+                    _ => false,
                 });
                 if !known {
                     return Err(format!("{at}/steps: unsupported condition {gate}"));
@@ -2051,10 +2193,12 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
     if typed.is_empty() {
         return Err(format!("{at}/steps: expected at least one step"));
     }
-    if !typed
-        .iter()
-        .any(|step| matches!(step, Step::Check { .. } | Step::Pass { .. }))
-        && row.get("outputs").is_some_and(|v| v != &json!([]))
+    if !typed.iter().any(|step| {
+        matches!(
+            step,
+            Step::Check { .. } | Step::Pass { .. } | Step::Diff { .. } | Step::Hold { .. }
+        )
+    }) && row.get("outputs").is_some_and(|v| v != &json!([]))
     {
         return Err(format!("{at}/outputs: this procedure declares no result"));
     }

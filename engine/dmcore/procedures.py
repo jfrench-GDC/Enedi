@@ -447,7 +447,7 @@ def diagnose(document: dict) -> list:
         if not isinstance(row, dict):
             diags.append(_diag(path, "a zone needs an id"))
             continue
-        _unknown(row, path, {"id", "initial", "owner", "visibility", "opposed_icons"}, diags)
+        _unknown(row, path, {"id", "initial", "owner", "visibility", "opposed_icons", "starts"}, diags)
         _id(row.get("id"), path + ".id", diags)
         if "owner" in row and not str(row.get("owner") or "").strip():
             diags.append(_diag(path + ".owner", "unknown ownership"))
@@ -466,6 +466,23 @@ def diagnose(document: dict) -> list:
                     if name in seen:
                         diags.append(_diag(path + ".opposed_icons", "duplicate icon"))
                     seen.add(name)
+        if "starts" in row:
+            starts = row.get("starts")
+            if row.get("owner") != "personal" or not isinstance(starts, dict):
+                diags.append(_diag(path + ".starts", "choose starting cards for each actor on a personal pile"))
+            else:
+                for actor, cards in starts.items():
+                    _id(actor, path + ".starts", diags)
+                    if not isinstance(cards, list):
+                        diags.append(_diag(path + ".starts", "starting cards are a list"))
+                        continue
+                    seen_cards = set()
+                    for card in cards:
+                        name = card.get("id") if isinstance(card, dict) else card
+                        name = _id(name, path + ".starts", diags)
+                        if name in seen_cards:
+                            diags.append(_diag(path + ".starts", "duplicate card"))
+                        seen_cards.add(name)
     for index, row in enumerate(document.get("cards") or []):
         path = f"cards.{index}"
         if isinstance(row, str):
@@ -3691,7 +3708,9 @@ def _seed_personal_zones(doc, zones, actor) -> None:
         if zone_id in zones:
             continue
         key = f"{actor}/{zone_id}"
-        zones.setdefault(key, [copy.deepcopy(item) for item in zone.get("initial") or []])
+        starts = zone.get("starts") if isinstance(zone.get("starts"), dict) else None
+        opening = starts.get(actor) if starts and actor in starts else (zone.get("initial") or [])
+        zones.setdefault(key, [copy.deepcopy(item) for item in opening])
 
 
 def _zone_visible(zone, actor, gm=False) -> bool:

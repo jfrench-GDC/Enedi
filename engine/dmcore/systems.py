@@ -1294,6 +1294,16 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     if isinstance(stored_groups, list) and stored_groups:
         merged["ruling_sections"] = stored_groups
     _attach_procedures(merged, overlay)
+    # A pool-spend host with a generated procedure document plays that document.
+    # The kernels spec stays on the profile so an old pin can still resolve.
+    if (
+        merged.get("runtime_status") == "declarative"
+        and isinstance(merged.get("kernels"), dict)
+        and merged["kernels"].get("host") == kernels.HOST
+        and isinstance(merged.get("procedures"), dict)
+        and merged["procedures"].get("procedures")
+    ):
+        merged["runtime_status"] = "procedures"
     if isinstance((overlay or {}).get("procedures_history"), list):
         merged["procedures_history"] = list(overlay["procedures_history"])
     stored_doc = (overlay or {}).get("procedures")
