@@ -1046,6 +1046,7 @@ enum Piece {
     Window {
         kind: Window,
         procedure: String,
+        optional: bool,
     },
 }
 
@@ -1633,11 +1634,20 @@ fn window_step(step: &Value, path: &str) -> Result<Piece, String> {
     let kind = match step["kind"].as_str() {
         Some("before") => Window::Before,
         Some("after") => Window::After,
-        _ => return Err("Choose before or after for this window.".into()),
+        Some("reaction") => Window::Reaction,
+        _ => return Err("Choose before, after, or a reaction for this window.".into()),
     };
-    if step.get("optional").is_some_and(|flag| flag != true) {
-        return Err("A before or after window can be passed.".into());
-    }
+    let optional = match (kind, step.get("optional")) {
+        (Window::Before | Window::After, Some(flag)) if flag != true => {
+            return Err("A before or after window can be passed.".into());
+        }
+        (Window::Reaction, Some(Value::Bool(flag))) => *flag,
+        (Window::Reaction, None | Some(Value::Null)) => false,
+        (Window::Reaction, Some(_)) => {
+            return Err("A reaction says whether it can be passed.".into());
+        }
+        (_, _) => true,
+    };
     if step
         .get("prompt")
         .is_some_and(|prompt| !prompt.is_string() && !prompt.is_null())
@@ -1650,6 +1660,7 @@ fn window_step(step: &Value, path: &str) -> Result<Piece, String> {
     Ok(Piece::Window {
         kind,
         procedure: procedure.to_string(),
+        optional,
     })
 }
 
@@ -1662,28 +1673,33 @@ fn window_name(kind: Window) -> &'static str {
     }
 }
 
-/// A before or after window rehearses as an invoke. The named procedure
-/// supplies the cost and the effects that play applies.
+/// A timing window or a reaction rehearses as an invoke. Play runs the named
+/// procedure, including a roll, a choice, or a nested window.
 fn bind_windows(doc: &mut Ruleset) -> Result<(), String> {
-    let pending: Vec<(usize, usize, Window, String)> =
-        doc.rules
-            .procedures
-            .iter()
-            .enumerate()
-            .flat_map(|(proc_index, procedure)| {
-                procedure.steps.iter().enumerate().filter_map(
-                    move |(step_index, step)| match step {
-                        Step::Invoke { ability, window }
-                            if !ability.contains(".ability.")
-                                && matches!(window, Window::Before | Window::After) =>
-                        {
-                            Some((proc_index, step_index, *window, ability.clone()))
-                        }
-                        _ => None,
-                    },
-                )
-            })
-            .collect();
+    let pending: Vec<(usize, usize, Window, String, bool)> = doc
+        .rules
+        .procedures
+        .iter()
+        .enumerate()
+        .flat_map(|(proc_index, procedure)| {
+            procedure
+                .steps
+                .iter()
+                .enumerate()
+                .filter_map(move |(step_index, step)| match step {
+                    Step::Invoke {
+                        ability,
+                        window,
+                        optional,
+                    } if !ability.contains(".ability.")
+                        && matches!(window, Window::Before | Window::After | Window::Reaction) =>
+                    {
+                        Some((proc_index, step_index, *window, ability.clone(), *optional))
+                    }
+                    _ => None,
+                })
+        })
+        .collect();
     if pending.is_empty() {
         return Ok(());
     }
@@ -1699,12 +1715,12 @@ fn bind_windows(doc: &mut Ruleset) -> Result<(), String> {
             fields: vec![],
         });
     }
-    for (proc_index, step_index, window, procedure_id) in pending {
+    for (proc_index, step_index, window, procedure_id, optional) in pending {
         let parent = doc.rules.procedures[proc_index].id.clone();
         if procedure_id == parent {
             return Err("A window cannot play the same procedure.".into());
         }
-        let (available, steps, costs) = {
+        let (owner, steps, costs) = {
             let helper = doc
                 .rules
                 .procedures
@@ -1712,28 +1728,28 @@ fn bind_windows(doc: &mut Ruleset) -> Result<(), String> {
                 .find(|row| row.id == procedure_id)
                 .ok_or_else(|| "Choose a procedure that is still on this ruleset.".to_string())?;
             (
-                helper.available.is_some(),
+                helper.owner.clone(),
                 helper.steps.clone(),
                 helper.costs.clone(),
             )
         };
-        if available {
-            return Err("A window plays a procedure with no availability guard.".into());
-        }
         let mut effects = Vec::new();
-        for step in &steps {
-            match step {
-                Step::Effect { effect } => effects.push(effect.clone()),
-                _ => {
-                    return Err(
-                        "A before or after window plays a procedure of costs and effects.".into(),
-                    );
+        let flat = steps.iter().all(|step| matches!(step, Step::Effect { .. }));
+        if flat {
+            for step in &steps {
+                if let Step::Effect { effect } = step {
+                    effects.push(effect.clone());
                 }
             }
+        } else {
+            effects.push(Effect::Call {
+                procedure: format!("{owner}.procedure.{procedure_id}"),
+            });
         }
         if effects.is_empty() && costs.is_empty() {
-            return Err("A before or after window plays a procedure of costs and effects.".into());
+            return Err("Choose a procedure this window can play.".into());
         }
+        let costs = if flat { costs } else { Vec::new() };
         let template_id = format!("{procedure_id}-{}", window_name(window));
         if !atom(&template_id) {
             return Err("Choose the procedure this window plays.".into());
@@ -1759,6 +1775,7 @@ fn bind_windows(doc: &mut Ruleset) -> Result<(), String> {
         doc.rules.procedures[proc_index].steps[step_index] = Step::Invoke {
             ability: format!("actor.template.{template_id}.ability.{procedure_id}"),
             window,
+            optional,
         };
     }
     Ok(())
@@ -2217,9 +2234,14 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                     fail: fail.clone(),
                 });
             }
-            Piece::Window { kind, procedure } => typed.push(Step::Invoke {
+            Piece::Window {
+                kind,
+                procedure,
+                optional,
+            } => typed.push(Step::Invoke {
                 ability: procedure.clone(),
                 window: *kind,
+                optional: *optional,
             }),
         }
         index += 1;

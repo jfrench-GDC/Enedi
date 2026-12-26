@@ -652,7 +652,9 @@ pub fn compile(doc: &Ruleset) -> Report {
                 Step::Travel { connection } => {
                     c.link(key, &format!("{p}/connection"), connection, &["connection"])
                 }
-                Step::Invoke { ability, window } => {
+                Step::Invoke {
+                    ability, window, ..
+                } => {
                     c.link(key, &format!("{p}/ability"), ability, &["ability"]);
                     if windows.get(ability) != Some(window) {
                         c.error(&format!("{p}/window"), "WINDOW_MISMATCH", ability)

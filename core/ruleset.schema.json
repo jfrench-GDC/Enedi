@@ -1835,6 +1835,12 @@
             "window": {
               "$ref": "#/$defs/Window",
               "x-enedi-role": "executable"
+            },
+            "optional": {
+              "description": "A before or after window can always be passed. A reaction uses this\nflag: true lets the seat pass, false requires the play.",
+              "type": "boolean",
+              "default": true,
+              "x-enedi-role": "executable"
             }
           },
           "additionalProperties": false,

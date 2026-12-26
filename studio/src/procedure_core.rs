@@ -38,9 +38,22 @@ fn choice_step(proc: &Value) -> Option<&Value> {
     })
 }
 
+fn helper_choice<'a>(doc: &'a Value, proc: &Value) -> Option<&'a Value> {
+    let helper = window_step(proc)?["procedure"].as_str()?;
+    let row = doc["procedures"]
+        .as_array()?
+        .iter()
+        .find(|row| pid(row) == helper)?;
+    choice_step(row)
+}
+
 fn window_step(proc: &Value) -> Option<&Value> {
     proc["steps"].as_array()?.iter().find(|step| {
-        step["op"] == "wait" && matches!(step["kind"].as_str(), Some("before") | Some("after"))
+        step["op"] == "wait"
+            && matches!(
+                step["kind"].as_str(),
+                Some("before") | Some("after") | Some("reaction")
+            )
     })
 }
 
@@ -62,7 +75,14 @@ fn inputs(s: &Studio, id: &str) -> Result<Value, String> {
     let proc = doc["procedures"]
         .as_array()
         .and_then(|a| a.iter().find(|p| pid(p) == id))
-        .ok_or("Choose a saved or draft check.")?;
+        .ok_or("Choose a saved or draft check.")?
+        .clone();
+    let helper_pick = helper_choice(&doc, &proc).and_then(|_| {
+        s.drafts
+            .get(&preview_key(s, id, "helper-choice"))
+            .map(|edit| edit.text.clone())
+            .filter(|text| !text.is_empty())
+    });
     let capture = proc["steps"]
         .as_array()
         .and_then(|steps| steps.iter().find(|step| step["op"] == "roll"))
@@ -80,7 +100,7 @@ fn inputs(s: &Studio, id: &str) -> Result<Value, String> {
         .map(|edit| edit.text.clone())
         .filter(|text| !text.is_empty());
     let mut answers = serde_json::Map::new();
-    if let Some(step) = choice_step(proc) {
+    if let Some(step) = choice_step(&proc) {
         for seat in named_choice_seats(step) {
             if let Some(option) = s
                 .drafts
@@ -93,7 +113,7 @@ fn inputs(s: &Studio, id: &str) -> Result<Value, String> {
         }
     }
     Ok(
-        json!({"document":doc,"procedure":id,"face":face,"option":option,"answers":answers,"window":window}),
+        json!({"document":doc,"procedure":id,"face":face,"option":option,"answers":answers,"window":window,"helper_choice":helper_pick}),
     )
 }
 
@@ -257,7 +277,10 @@ fn resolve(input: &Value) -> Result<String, String> {
                 }
                 ticket += 1;
             } else if step["op"] == "wait"
-                && matches!(step["kind"].as_str(), Some("before") | Some("after"))
+                && matches!(
+                    step["kind"].as_str(),
+                    Some("before") | Some("after") | Some("reaction")
+                )
             {
                 if let Some(option) = input["window"].as_str().filter(|text| !text.is_empty()) {
                     commands.push(json!({
@@ -266,6 +289,20 @@ fn resolve(input: &Value) -> Result<String, String> {
                         "ticket": ticket,
                         "option": option
                     }));
+                    if option == "play" {
+                        if let Some(choice) = input["helper_choice"]
+                            .as_str()
+                            .filter(|text| !text.is_empty())
+                        {
+                            ticket += 1;
+                            commands.push(json!({
+                                "kind":"answer",
+                                "seat":"actor.seat.player",
+                                "ticket": ticket,
+                                "option": choice
+                            }));
+                        }
+                    }
                 }
                 ticket += 1;
             }
@@ -327,6 +364,8 @@ pub(super) fn controls(s: &Studio, k: &Kit, proc: &Value) -> Option<El> {
     });
     let choice = choice_step(proc);
     let window = window_step(proc);
+    let document = Value::Object(document_map(s));
+    let helper = helper_choice(&document, proc);
     let faces = roll.and_then(|step| face_count(s, step));
     if faces.is_none() && choice.is_none() && window.is_none() {
         return None;
@@ -434,18 +473,45 @@ pub(super) fn controls(s: &Studio, k: &Kit, proc: &Value) -> Option<El> {
             }
         }
     }
-    if window.is_some() {
+    if let Some(step) = window {
         let key = preview_key(s, &id, "window");
         panel = panel.child(shell::kicker(k, "Window"));
-        for (value, label) in [("play", "Play"), ("pass", "Pass")] {
+        let can_pass = step.get("kind").and_then(Value::as_str) != Some("reaction")
+            || step.get("optional") != Some(&json!(false));
+        let answers: &[(&str, &str)] = if can_pass {
+            &[("play", "Play"), ("pass", "Pass")]
+        } else {
+            &[("play", "Play")]
+        };
+        for (value, label) in answers {
             let draft = key.clone();
-            let selected = s.drafts.get(&key).is_some_and(|edit| edit.text == value);
+            let selected = s.drafts.get(&key).is_some_and(|edit| edit.text == *value);
+            let value = *value;
             panel = panel.child(crate::paper::side_button(
                 k,
                 label,
                 format!("native-window-{value}"),
                 selected,
                 move |s| remember(s, &draft, if selected { "" } else { value }),
+            ));
+        }
+    }
+    if let Some(step) = helper {
+        let key = preview_key(s, &id, "helper-choice");
+        panel = panel.child(shell::kicker(k, "Helper choice"));
+        for option in step["options"].as_array().into_iter().flatten() {
+            let Some(value) = option["id"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            let label = option["label"].as_str().unwrap_or(&value).to_string();
+            let draft = key.clone();
+            let selected = s.drafts.get(&key).is_some_and(|edit| edit.text == value);
+            panel = panel.child(crate::paper::side_button(
+                k,
+                &label,
+                format!("native-helper-option-{value}"),
+                selected,
+                move |s| remember(s, &draft, if selected { "" } else { &value }),
             ));
         }
     }

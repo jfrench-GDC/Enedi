@@ -1403,14 +1403,17 @@ fn window_kind(window: Window) -> Option<&'static str> {
     match window {
         Window::Before => Some("before"),
         Window::After => Some("after"),
-        Window::Action | Window::Reaction => None,
+        Window::Reaction => Some("reaction"),
+        Window::Action => None,
     }
 }
 
-fn window_prompt(kind: &str) -> &'static str {
+fn window_prompt(kind: &str, optional: bool) -> &'static str {
     match kind {
         "before" => "Play before this step or pass.",
         "after" => "Play after this step or pass.",
+        "reaction" if optional => "Play a reaction or pass.",
+        "reaction" => "Play a reaction.",
         _ => "Play or pass.",
     }
 }
@@ -1428,7 +1431,7 @@ fn find_ability<'a>(rules: &'a Rules, key: &str) -> Option<&'a Ability> {
         .and_then(|row| row.abilities.iter().find(|ability| ability.id == name))
 }
 
-fn lower_window(path: &str, ability: &str, window: Window) -> Result<Value, Fault> {
+fn lower_window(path: &str, ability: &str, window: Window, optional: bool) -> Result<Value, Fault> {
     let Some(kind) = window_kind(window) else {
         return Err(fault(
             path,
@@ -1440,15 +1443,20 @@ fn lower_window(path: &str, ability: &str, window: Window) -> Result<Value, Faul
         fault(
             path,
             "INVALID_REFERENCE",
-            "a before or after window names the procedure it plays",
+            "a window names the procedure it plays",
         )
     })?;
+    let optional = if matches!(kind, "before" | "after") {
+        true
+    } else {
+        optional
+    };
     Ok(json!({
         "op": "wait",
         "kind": kind,
         "procedure": procedure,
-        "optional": true,
-        "prompt": window_prompt(kind),
+        "optional": optional,
+        "prompt": window_prompt(kind, optional),
     }))
 }
 
@@ -1487,7 +1495,10 @@ fn publish_window_procedures(
     let mut needed = BTreeMap::new();
     for procedure in &ruleset.rules.procedures {
         for (index, step) in procedure.steps.iter().enumerate() {
-            let Step::Invoke { ability, window } = step else {
+            let Step::Invoke {
+                ability, window, ..
+            } = step
+            else {
                 continue;
             };
             if window_kind(*window).is_none() {
@@ -1498,7 +1509,7 @@ fn publish_window_procedures(
                 return Err(vec![fault(
                     &path,
                     "INVALID_REFERENCE",
-                    "a before or after window names the procedure it plays",
+                    "a window names the procedure it plays",
                 )]);
             };
             needed
@@ -1655,8 +1666,12 @@ fn lower_procedure(ruleset: &Ruleset, procedure: &Procedure) -> Result<Value, Fa
                     participants,
                 )?);
             }
-            Step::Invoke { ability, window } => {
-                steps.push(lower_window(&path, ability, *window)?);
+            Step::Invoke {
+                ability,
+                window,
+                optional,
+            } => {
+                steps.push(lower_window(&path, ability, *window, *optional)?);
             }
             _ => steps.push(lower_step(procedure, index, step)?),
         }

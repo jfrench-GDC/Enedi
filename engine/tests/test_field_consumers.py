@@ -78,6 +78,7 @@ def ruleset():
             "op": "invoke",
             "ability": "hero.template.blade.ability.swing",
             "window": "action",
+            "optional": True,
         },
         {
             "op": "compare",

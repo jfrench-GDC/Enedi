@@ -494,6 +494,10 @@ pub enum Step {
     Invoke {
         ability: String,
         window: Window,
+        /// A before or after window can always be passed. A reaction uses this
+        /// flag: true lets the seat pass, false requires the play.
+        #[serde(default = "default_true")]
+        optional: bool,
     },
     Compare {
         left: Amount,
@@ -507,4 +511,8 @@ pub enum Step {
         pass: Vec<Effect>,
         fail: Vec<Effect>,
     },
+}
+
+fn default_true() -> bool {
+    true
 }
