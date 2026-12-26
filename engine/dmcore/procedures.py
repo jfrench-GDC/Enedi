@@ -4344,6 +4344,7 @@ def _try_authored(payload: dict) -> dict:
         tracks=doc.get("tracks"),
         zones=doc.get("zones"),
         values=doc.get("values"),
+        cards=doc.get("cards"),
     )
     if not bench.can_try(procedure):
         from .contract import compile_document
@@ -4356,15 +4357,20 @@ def _try_authored(payload: dict) -> dict:
     with tempfile.TemporaryDirectory() as directory:
         archive = Archive(str(Path(directory) / "try.sqlite"))
         try:
-            tried = bench.try_it(archive, {
+            actor = payload.get("actor") or payload.get("seat") or "table"
+            start = {
                 "command_id": "sample-1",
                 "kind": "start",
                 "procedure": procedure,
-                "seat": payload.get("seat") or "table",
+                "seat": actor,
+                "actor": actor,
                 "inputs": inputs,
                 "seed": int(payload.get("seed") or 1),
                 "force": payload.get("force"),
-            }, campaign_id="sample")
+            }
+            if payload.get("target"):
+                start["target"] = payload["target"]
+            tried = bench.try_it(archive, start, campaign_id="sample")
             if not tried.get("ok"):
                 return {"diagnostics": tried.get("diagnostics", []), "result": None, "procedure": procedure}
             stored = archive.command("sample", "sample-1")

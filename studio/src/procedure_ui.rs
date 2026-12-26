@@ -959,6 +959,60 @@ pub fn try_inspector(s: &Studio, k: &Kit) -> El {
     {
         panel = panel.child(check);
     }
+    let aims_other = runnable.iter().any(|row| {
+        pid(row) == procedure && row.get("target").and_then(Value::as_str) == Some("other_actor")
+    });
+    if aims_other {
+        let actor = s
+            .drafts
+            .get("@try.actor")
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        let chosen = s
+            .drafts
+            .get("@try.target")
+            .map(|edit| edit.text.clone())
+            .unwrap_or_default();
+        panel = panel.child(shell::kicker(k, "Target"));
+        let people: Vec<(String, String)> = s
+            .open_book_doc()
+            .map(|book| {
+                book.characters
+                    .iter()
+                    .filter_map(|person| {
+                        let id = person.get("id").and_then(Value::as_str)?.to_string();
+                        let name = person
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or(&id)
+                            .to_string();
+                        Some((id, name))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if people.iter().all(|(id, _)| id == &actor) {
+            panel = panel.child(shell::prose(
+                k,
+                "Add another character before this action can choose a target.",
+            ));
+        }
+        for (id, name) in people {
+            if id == actor {
+                continue;
+            }
+            let on = chosen == id;
+            panel = panel.child(crate::paper::side_button(
+                k,
+                &name,
+                format!("try-target-{id}"),
+                on,
+                move |studio| {
+                    studio.draft_mut("@try.target").text = id.clone();
+                },
+            ));
+        }
+    }
     panel = panel
         .child(inspector_pair(k, "Decision mode", "Declared"))
         .child(crate::paper::command(
@@ -1187,6 +1241,7 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
                 page.child(author::effects(s, k))
             } else {
                 page.child(who_editor(s, k, proc))
+                    .child(acts_on_editor(s, k, proc))
                     .child(automation_editor(k, proc))
                     .child(when_editor(s, k, proc))
                     .child(cost_editor(s, k, proc))
@@ -1414,6 +1469,8 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
         actions = actions
             .child(press(k, "+ Effect or call", "procedure-add-effect", true, author::add_effect))
             .child(press(k, "Compare to a value", "procedure-add-compare", false, add_compare))
+            .child(press(k, "Keep a result", "procedure-add-hold", false, add_hold))
+            .child(press(k, "Branch on a held result", "procedure-add-held-branch", false, add_held_branch))
             .child(press(k, "Draw a card", "procedure-add-draw", false, add_draw))
             .child(press(k, "Draw a token", "procedure-add-token", false, add_token))
             .child(press(k, "Add a roll", "procedure-add-roll", false, |studio| {
@@ -1633,6 +1690,63 @@ fn who_editor(s: &Studio, k: &Kit, proc: &Value) -> El {
         .key("engine-who")
         .child(shell::kicker(k, "Who"))
         .child(choices)
+}
+
+fn acts_on_editor(_s: &Studio, k: &Kit, proc: &Value) -> El {
+    let other = proc.get("target").and_then(Value::as_str) == Some("other_actor");
+    col()
+        .w_full()
+        .gap(6.0)
+        .key("engine-acts-on")
+        .child(shell::kicker(k, "Acts on"))
+        .child(press(
+            k,
+            "Acting character",
+            "engine-acts-self",
+            !other,
+            |studio| set_target(studio, None),
+        ))
+        .child(press(
+            k,
+            "Another scene actor",
+            "engine-acts-other",
+            other,
+            |studio| set_target(studio, Some("other_actor")),
+        ))
+        .child(shell::prose(
+            k,
+            if other {
+                "This action needs another actor in the scene."
+            } else {
+                "This action stays with the acting character."
+            },
+        ))
+}
+
+fn set_target(s: &mut Studio, target: Option<&str>) {
+    let mut doc = document_map(s);
+    let Some(current) = current_id(s) else {
+        return;
+    };
+    if let Some(proc) = doc
+        .get_mut("procedures")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| {
+            rows.iter_mut()
+                .find(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str()))
+        })
+        .and_then(Value::as_object_mut)
+    {
+        match target {
+            Some(value) => {
+                proc.insert("target".into(), json!(value));
+            }
+            None => {
+                proc.remove("target");
+            }
+        }
+        save_document(s, doc);
+    }
 }
 
 fn when_editor(s: &Studio, k: &Kit, proc: &Value) -> El {
@@ -4029,30 +4143,27 @@ fn step_controls(s: &Studio, k: &Kit, step: &Value) -> El {
             ));
         }
         "compare" => {
-            let values = number_value_choices(s);
+            let values = compare_choices(s);
             if values.is_empty() {
                 panel = panel.child(
-                    shell::prose(k, "Add a number value before a compare can name one.")
-                        .key("engine-compare-needs-value"),
+                    shell::prose(
+                        k,
+                        "Add a number, card, or pile before a compare can name one.",
+                    )
+                    .key("engine-compare-needs-value"),
                 );
             }
-            let left = step
-                .pointer("/left/ref")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let right = step
-                .pointer("/right/ref")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let left = compare_choice_id(step.get("left"));
+            let right = compare_choice_id(step.get("right"));
             panel = panel
                 .child(shell::kicker(k, "Left"))
                 .child(choice_row(
                     k,
                     &values,
                     "engine-compare-left",
-                    left.strip_prefix("value.").unwrap_or(""),
+                    &left,
                     |object, id| {
-                        object.insert("left".into(), json!({"ref": format!("value.{id}")}));
+                        object.insert("left".into(), compare_ref(id));
                     },
                 ))
                 .child(shell::kicker(k, "Right"))
@@ -4060,11 +4171,15 @@ fn step_controls(s: &Studio, k: &Kit, step: &Value) -> El {
                     k,
                     &values,
                     "engine-compare-right",
-                    right.strip_prefix("value.").unwrap_or(""),
+                    &right,
                     |object, id| {
-                        object.insert("right".into(), json!({"ref": format!("value.{id}")}));
+                        object.insert("right".into(), compare_ref(id));
                     },
                 ));
+        }
+        "set" => {
+            let name = step.get("name").and_then(Value::as_str).unwrap_or("");
+            panel = panel.child(shell::prose(k, &format!("Keeps the result as {name}.")));
         }
         "draw" => {
             let zones = zone_choices(s);
@@ -4240,6 +4355,23 @@ pub fn sample_procedure(s: &Studio, ruleset: &str, procedure: &str) -> Result<Va
     } else {
         json!({"command": "sample", "ruleset": ruleset, "procedure": procedure, "seed": 1})
     };
+    if let Some(actor) = s
+        .drafts
+        .get("@try.actor")
+        .map(|edit| edit.text.clone())
+        .filter(|text| !text.is_empty())
+    {
+        payload["actor"] = json!(actor);
+        payload["seat"] = json!(actor);
+    }
+    if let Some(target) = s
+        .drafts
+        .get("@try.target")
+        .map(|edit| edit.text.clone())
+        .filter(|text| !text.is_empty())
+    {
+        payload["target"] = json!(target);
+    }
     if let Some(row) = owned["procedures"]
         .as_array()
         .and_then(|rows| rows.iter().find(|p| pid(p) == procedure))
@@ -4321,6 +4453,134 @@ fn ensure_zone(doc: &mut serde_json::Map<String, Value>, id: &str, initial: Vec<
     } else {
         list.push(json!({"id": id, "initial": initial}));
     }
+}
+
+fn compare_choices(s: &Studio) -> Vec<(String, String)> {
+    let mut choices = number_value_choices(s);
+    if let Some(cards) = s
+        .mechanic("procedures")
+        .and_then(|doc| doc.get("cards").and_then(Value::as_array).cloned())
+    {
+        for card in cards {
+            let id = pid(&card);
+            if id.is_empty() {
+                continue;
+            }
+            let icons = card
+                .get("icons")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            if icons.is_empty() {
+                choices.push((format!("card.{id}"), label_of(&card)));
+            }
+            for icon in icons.keys() {
+                choices.push((
+                    format!("card.{id}.{icon}"),
+                    format!("{} · {}", label_of(&card), pretty(icon)),
+                ));
+            }
+        }
+    }
+    let icons = card_icon_names(s);
+    for (id, label) in zone_choices(s) {
+        choices.push((format!("zone.{id}"), format!("{label} count")));
+        for icon in &icons {
+            choices.push((
+                format!("zone.{id}.{icon}"),
+                format!("{label} · {}", pretty(icon)),
+            ));
+            choices.push((
+                format!("aim.zone.{id}.{icon}"),
+                format!("Target {label} · {}", pretty(icon)),
+            ));
+        }
+    }
+    choices
+}
+
+fn card_icon_names(s: &Studio) -> Vec<String> {
+    let mut icons = Vec::new();
+    if let Some(cards) = s
+        .mechanic("procedures")
+        .and_then(|doc| doc.get("cards").and_then(Value::as_array).cloned())
+    {
+        for card in cards {
+            if let Some(map) = card.get("icons").and_then(Value::as_object) {
+                for icon in map.keys() {
+                    if !icons.iter().any(|have| have == icon) {
+                        icons.push(icon.clone());
+                    }
+                }
+            }
+        }
+    }
+    icons
+}
+
+fn compare_choice_id(node: Option<&Value>) -> String {
+    let Some(node) = node else {
+        return String::new();
+    };
+    let refer = node.get("ref").and_then(Value::as_str).unwrap_or("");
+    if refer.is_empty() {
+        return String::new();
+    }
+    if let Some(id) = refer.strip_prefix("value.") {
+        return id.to_string();
+    }
+    if let Some(icon) = node.get("at").and_then(|at| {
+        at.get("lit")
+            .and_then(Value::as_str)
+            .or_else(|| at.as_str())
+    }) {
+        return format!("{refer}.{icon}");
+    }
+    refer.to_string()
+}
+
+fn compare_ref(id: &str) -> Value {
+    if let Some(rest) = id.strip_prefix("card.") {
+        if let Some((card, icon)) = rest.split_once('.') {
+            return json!({"ref": format!("card.{card}"), "reading": "icons", "at": {"lit": icon}});
+        }
+        return json!({"ref": format!("card.{rest}"), "reading": "icons"});
+    }
+    if let Some(rest) = id.strip_prefix("aim.zone.") {
+        if let Some((zone, icon)) = rest.split_once('.') {
+            return json!({"ref": format!("aim.zone.{zone}"), "reading": "icons", "at": {"lit": icon}});
+        }
+        return json!({"ref": format!("aim.zone.{rest}"), "reading": "icons"});
+    }
+    if let Some(rest) = id.strip_prefix("zone.") {
+        if let Some((zone, icon)) = rest.split_once('.') {
+            return json!({"ref": format!("zone.{zone}"), "reading": "icons", "at": {"lit": icon}});
+        }
+        return json!({"ref": format!("zone.{rest}"), "reading": "count"});
+    }
+    if let Some(rest) = id.strip_prefix("value.") {
+        return json!({"ref": format!("value.{rest}")});
+    }
+    json!({"ref": format!("value.{id}")})
+}
+
+fn add_hold(s: &mut Studio) {
+    add_step(
+        s,
+        json!({
+            "op": "set",
+            "name": "ahead",
+            "type": "boolean",
+            "value": {"calc": "gt", "of": [{"ref": "margin"}, {"lit": 0}]}
+        }),
+    );
+}
+
+fn add_held_branch(s: &mut Studio) {
+    add_step(
+        s,
+        json!({"op": "branch", "when": {"ref": "ahead"}, "then": [], "else": []}),
+    );
 }
 
 fn add_compare(s: &mut Studio) {

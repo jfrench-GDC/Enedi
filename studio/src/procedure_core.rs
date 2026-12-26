@@ -68,7 +68,12 @@ fn inputs(s: &Studio, id: &str) -> Result<Value, String> {
         .get(&preview_key(s, id, "choice"))
         .map(|edit| edit.text.clone())
         .filter(|text| !text.is_empty());
-    Ok(json!({"document":doc,"procedure":id,"face":face,"option":option}))
+    let target = s
+        .drafts
+        .get("@try.target")
+        .map(|edit| edit.text.clone())
+        .filter(|text| !text.is_empty());
+    Ok(json!({"document":doc,"procedure":id,"face":face,"option":option,"target":target}))
 }
 
 fn face_text(value: &Value) -> String {
@@ -153,13 +158,30 @@ fn resolve(input: &Value) -> Result<String, String> {
     } else {
         1
     };
-    let mut commands = vec![json!({"kind":"play","seat":"actor.seat.player",
-        "action":format!("actor.action.{id}"),"positions":positions})];
+    let mut play = json!({"kind":"play","seat":"actor.seat.player",
+        "action":format!("actor.action.{id}"),"positions":positions});
+    let mut case = json!({"seed":seed});
+    if let Some(target) = input["target"].as_str().filter(|text| !text.is_empty()) {
+        play["target"] = json!(target);
+        case["target_view"] = json!({
+            "actor": "actor",
+            "kind": "pc",
+            "location": "try",
+            "alive": true,
+            "present": true,
+            "ended": false,
+            "scene_actors": [
+                {"id": "actor", "kind": "pc", "alive": true, "location": "try", "hidden": false},
+                {"id": target, "kind": "enemy", "alive": true, "location": "try", "hidden": false}
+            ]
+        });
+    }
+    let mut commands = vec![play];
     if let Some(option) = input["option"].as_str().filter(|text| !text.is_empty()) {
         commands
             .push(json!({"kind":"answer","seat":"actor.seat.player","ticket":1,"option":option}));
     }
-    let case = json!({"seed":seed,"commands":commands});
+    case["commands"] = json!(commands);
     let result = rehearsal::rehearse(
         &doc,
         serde_json::from_value(case).map_err(|e| e.to_string())?,

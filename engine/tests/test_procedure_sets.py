@@ -60,13 +60,36 @@ class TestEveryRuleset(unittest.TestCase):
             if not isinstance(doc, dict):
                 continue
             for proc in doc["procedures"]:
-                if proc.get("target") == "other_actor":
-                    continue
                 try:
-                    result = run(
-                        doc, proc["id"], _sample_inputs(doc, proc["id"]), seed=1,
-                        force={"die": [6, 6, 6, 6, 6, 6, 6, 6]},
-                    )
+                    if proc.get("target") == "other_actor":
+                        starts = {}
+                        for zone in doc.get("zones") or []:
+                            if isinstance(zone, dict):
+                                starts.update(zone.get("starts") or {})
+                        actors = [name for name in starts if name]
+                        actor = actors[0] if actors else "pc"
+                        target = next((name for name in actors if name != actor), "mark")
+                        sampled = dispatch({
+                            "command": "sample",
+                            "document": doc,
+                            "procedure": proc["id"],
+                            "actor": actor,
+                            "seat": actor,
+                            "target": target,
+                            "seed": 1,
+                            "force": {"die": [6, 6, 6, 6, 6, 6, 6, 6]},
+                        })
+                        result = sampled.get("result") or {}
+                        if sampled.get("diagnostics"):
+                            problems.append(
+                                f"{profile['id']}.{proc['id']}: {sampled['diagnostics']}"
+                            )
+                            continue
+                    else:
+                        result = run(
+                            doc, proc["id"], _sample_inputs(doc, proc["id"]), seed=1,
+                            force={"die": [6, 6, 6, 6, 6, 6, 6, 6]},
+                        )
                 except Exception as exc:
                     problems.append(f"{profile['id']}.{proc['id']}: {type(exc).__name__}: {exc}")
                     continue

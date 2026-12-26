@@ -38,6 +38,7 @@ READERS = {
     "tracks": "adjust",
     "resources": "adjust",
     "dice": "roll",
+    "cards": "card_icon",
     "zones": "hold_card",
     "decks": "hold_card",
     "object_types": "object_fields",

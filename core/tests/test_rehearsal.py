@@ -107,7 +107,7 @@ def test_condition_modifies_a_later_action_then_expires_and_clock_fires_once():
         proc["steps"][-1],
     ]})
     rules["actions"].append({**rules["actions"][0], "id": "observe", "procedure": "ada.procedure.observe"})
-    extra = {"kind": "play", "action": "ada.action.observe", "seat": "ada.seat.player"}
+    extra = {"kind": "play", "action": "ada.action.observe", "seat": "ada.seat.player", "target": "bo"}
     case["commands"].insert(1, extra)
     case["commands"].append(extra)
     _, wet, _, dry = rehearse_authoring(draft, case)["receipts"]
@@ -238,7 +238,7 @@ def test_a_nested_check_feeds_its_own_branch_and_a_manual_helper_can_pause():
         {"op": "effect", "effect": {"op": "call", "procedure": "port.procedure.branch"}},
     ]
     case["commands"] = [
-        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.board", "positions": [1, 2]},
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.board", "target": "bo", "positions": [1, 2]},
         {"kind": "answer", "seat": "ada.seat.player", "ticket": 1, "option": "proceed"},
         {"kind": "answer", "seat": "ada.seat.player", "ticket": 2, "option": "proceed"},
     ]

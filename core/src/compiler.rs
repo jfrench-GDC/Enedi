@@ -291,6 +291,7 @@ pub fn compile(doc: &Ruleset) -> Report {
         resources => "resource",
         dice => "die",
         zones => "zone",
+        cards => "card",
         decks => "deck",
         object_types => "type",
         templates => "template",
@@ -332,6 +333,19 @@ pub fn compile(doc: &Ruleset) -> Report {
             if !c.kinds.contains_key(&key) {
                 c.numeric.insert(key.clone());
                 c.register(key, "card", format!("/rules/values/{}", x.id));
+            }
+        }
+    }
+    for (i, x) in r.cards.iter().enumerate() {
+        let key = format!("{}.card.{}", x.owner, x.id);
+        c.numeric.insert(key);
+        for icon in x.icons.keys() {
+            if !atom(icon) {
+                c.error(
+                    &format!("/rules/cards/{i}/icons"),
+                    "INVALID_BINDING",
+                    "Choose a short icon name",
+                );
             }
         }
     }

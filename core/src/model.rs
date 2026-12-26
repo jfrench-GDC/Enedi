@@ -53,14 +53,45 @@ record!(Ruleset {
     rules: Rules,
     presentation: Presentation,
 });
-record!(#[derive(Default)] Rules {
-    owners: Vec<Owner>, fields: Vec<Field>, facts: Vec<Fact>, tracks: Vec<Balance>, resources: Vec<Balance>,
-    dice: Vec<Die>, zones: Vec<Zone>, decks: Vec<Deck>, object_types: Vec<ObjectType>,
-    templates: Vec<Template>, places: Vec<Place>, connections: Vec<Connection>,
-    climates: Vec<Climate>, conditions: Vec<Condition>, clocks: Vec<Clock>,
-    tables: Vec<Table>, values: Vec<Field>, procedures: Vec<Procedure>,
-    actions: Vec<Action>, seats: Vec<Seat>, book_entries: Vec<BookEntry>, book_links: Vec<BookLink>,
-});
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Rules {
+    pub owners: Vec<Owner>,
+    pub fields: Vec<Field>,
+    pub facts: Vec<Fact>,
+    pub tracks: Vec<Balance>,
+    pub resources: Vec<Balance>,
+    pub dice: Vec<Die>,
+    pub zones: Vec<Zone>,
+    pub decks: Vec<Deck>,
+    pub object_types: Vec<ObjectType>,
+    pub templates: Vec<Template>,
+    pub places: Vec<Place>,
+    pub connections: Vec<Connection>,
+    pub climates: Vec<Climate>,
+    pub conditions: Vec<Condition>,
+    pub clocks: Vec<Clock>,
+    pub tables: Vec<Table>,
+    pub values: Vec<Field>,
+    pub procedures: Vec<Procedure>,
+    pub actions: Vec<Action>,
+    pub seats: Vec<Seat>,
+    pub book_entries: Vec<BookEntry>,
+    pub book_links: Vec<BookLink>,
+    /// Played cards, with the icons a pile reading counts. Empty when none are declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<Card>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Card {
+    pub id: String,
+    pub owner: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub icons: BTreeMap<String, i64>,
+}
 record!(Owner {
     id: String,
     scope: Scope

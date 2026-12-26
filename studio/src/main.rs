@@ -3002,6 +3002,125 @@ mod tests {
     }
 
     #[test]
+    fn studio_authors_piles_cards_and_a_scene_target() {
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = TextEdit::new("Pile Game");
+        rt.state.write_ruleset();
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@character.person", "Mara");
+        click(&mut rt, "character-add-person");
+        rt.state.set_draft("@character.person", "Guest");
+        click(&mut rt, "character-add-person");
+        rt.state.show_engine_values();
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-cards");
+        settle(&mut rt);
+        click(&mut rt, "value-create-card");
+        settle(&mut rt);
+        crate::procedure_ui::author::set_card_icon(&mut rt.state, "card-1", "scroll", 2);
+        assert_eq!(
+            rt.state
+                .drafts
+                .get("definition-card-card-1-name")
+                .map(|edit| edit.text.as_str()),
+            Some("Card-1")
+        );
+        rt.state.show_engine_values();
+        rt.invalidate();
+        settle(&mut rt);
+        assert_eq!(
+            rt.state
+                .drafts
+                .get("definition-card-card-1-name")
+                .map(|edit| edit.text.as_str()),
+            Some("Card-1")
+        );
+        click(&mut rt, "values-tab-cards");
+        settle(&mut rt);
+        click(&mut rt, "values-tab-piles");
+        settle(&mut rt);
+        click(&mut rt, "value-create-pile");
+        settle(&mut rt);
+        click(&mut rt, "definition-pile-pile-1-start-card-1");
+        settle(&mut rt);
+        click(&mut rt, "definition-pile-pile-1-icon-scroll");
+        settle(&mut rt);
+        click(&mut rt, "definition-pile-pile-1-starts-mara-card-1");
+        settle(&mut rt);
+        let stored = rt.state.mechanic("procedures").unwrap();
+        assert_eq!(stored["cards"][0]["icons"]["scroll"], 2);
+        assert_eq!(stored["zones"][0]["opposed_icons"][0], "scroll");
+        assert_eq!(stored["zones"][0]["initial"][0], "card-1");
+        assert_eq!(stored["zones"][0]["starts"]["mara"][0], "card-1");
+        rt.state.show_design(model::DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-authority");
+        settle(&mut rt);
+        click(&mut rt, "engine-acts-other");
+        let stored = rt.state.mechanic("procedures").unwrap();
+        assert!(
+            stored["procedures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["target"] == "other_actor")
+        );
+    }
+
+    /// Piles, cards, and a scene target on Engine values and the procedure.
+    /// `cargo test shoot_m2_piles -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_m2_piles() {
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = TextEdit::new("Pile Game");
+        rt.state.write_ruleset();
+        rt.state.show_engine_values();
+        crate::procedure_ui::author::create_card(&mut rt.state);
+        crate::procedure_ui::author::create_pile(&mut rt.state);
+        let mut doc = rt
+            .state
+            .mechanic("procedures")
+            .unwrap_or(serde_json::json!({}));
+        if let Some(cards) = doc.get_mut("cards").and_then(|rows| rows.as_array_mut()) {
+            cards[0]["icons"] = serde_json::json!({"scroll": 2});
+        }
+        rt.state.set_mechanic("procedures", doc);
+        rt.state.show_engine_values();
+        rt.state.draft_mut("@engine.value_section").text = "piles".into();
+        paint_studio(&mut rt, 1280, 1600, "/tmp/m2-piles.png");
+        paint_studio(&mut rt, 1440, 1600, "/tmp/m2-piles-1440.png");
+        rt.state.draft_mut("@engine.value_section").text = "cards".into();
+        paint_studio(&mut rt, 1280, 1600, "/tmp/m2-cards.png");
+        paint_studio(&mut rt, 1440, 1600, "/tmp/m2-cards-1440.png");
+        rt.state.show_engine_procedures();
+        rt.invalidate();
+        settle(&mut rt);
+        if rt.find("procedure-new").is_some() {
+            click(&mut rt, "procedure-new");
+            settle(&mut rt);
+        }
+        if rt.find("engine-tab-authority").is_some() {
+            click(&mut rt, "engine-tab-authority");
+            settle(&mut rt);
+        }
+        paint_studio(&mut rt, 1280, 1600, "/tmp/m2-acts-on.png");
+        paint_studio(&mut rt, 1440, 1600, "/tmp/m2-acts-on-1440.png");
+    }
+
+    #[test]
     fn a_blank_project_authors_sheet_bindings_and_publishes_them() {
         use model::DesignTool;
         use rune::TextEdit;

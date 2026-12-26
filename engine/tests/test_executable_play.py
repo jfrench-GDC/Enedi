@@ -69,6 +69,7 @@ def blank():
                 ],
             }],
             "zones": [{"id": "hand", "owner": "ada", "visibility": "owner", "capacity": 2}],
+            "cards": [],
             "decks": [{
                 "id": "kit",
                 "owner": "ada",
@@ -226,6 +227,30 @@ def _dice():
         return act(body, [check({"literal": 4})])
     case = command(positions=[1])
     return ("dice", doc(4), case, doc(1), deepcopy(case))
+
+
+def _cards():
+    def doc(icons):
+        body = blank()
+        body["rules"]["cards"] = [{
+            "id": "notes",
+            "owner": "ada",
+            "label": "Notes",
+            "icons": {"scroll": icons},
+        }]
+        return act(body, [{
+            "op": "effect",
+            "effect": {
+                "op": "adjust",
+                "account": "ada.track.harm",
+                "delta": {
+                    "read": "ada.card.notes",
+                    "reading": "icons",
+                    "at": "scroll",
+                },
+            },
+        }])
+    return ("cards", doc(2), command(), doc(0), command())
 
 
 def _zones():
@@ -444,7 +469,7 @@ def _book_links():
 
 def scenarios():
     built = [
-        _owners(), _fields(), _facts(), _tracks(), _resources(), _dice(), _zones(),
+        _owners(), _fields(), _facts(), _tracks(), _resources(), _dice(), _cards(), _zones(),
         _decks(), _object_types(), _templates(), _places(), _connections(),
         _climates(), _conditions(), _clocks(), _tables(), _values(),
         _procedures(), _actions(), _seats(), _book_entries(), _book_links(),

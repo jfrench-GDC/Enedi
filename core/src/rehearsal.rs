@@ -218,6 +218,7 @@ struct Trial<'a> {
     actor: String,
     seat: String,
     aim: String,
+    scene_target: bool,
 }
 type Result<T> = std::result::Result<T, String>;
 macro_rules! find {
@@ -278,6 +279,19 @@ impl<'a> Trial<'a> {
         Err(format!("Not numeric: {k}"))
     }
     fn amount(&self, a: &Amount) -> Result<i64> {
+        if let Amount::Read {
+            read,
+            reading: Some(reading),
+            at,
+        } = a
+        {
+            return self.pile_amount(read, reading, at.as_deref());
+        }
+        if let Amount::Read { read, .. } = a {
+            if let Some(n) = self.named_number(read) {
+                return Ok(n);
+            }
+        }
         let mut n = self.base(a)?;
         if let Amount::Read { read: k, .. } = a {
             // A modifier reads the unmodified snapshot, never its own output.
@@ -291,6 +305,144 @@ impl<'a> Trial<'a> {
             }
         }
         Ok(n)
+    }
+    fn named_number(&self, name: &str) -> Option<i64> {
+        let scope = self.scopes.last()?;
+        if let Some(n) = scope.numbers.get(name) {
+            return Some(*n);
+        }
+        scope.outputs.get(name).map(|ok| i64::from(*ok))
+    }
+    fn icon_name(at: Option<&serde_json::Value>) -> &str {
+        at.and_then(|node| {
+            node.as_str()
+                .or_else(|| node.get("lit").and_then(serde_json::Value::as_str))
+        })
+        .unwrap_or("")
+    }
+    fn card_icon(&self, card: &str, icon: &str) -> i64 {
+        self.r
+            .cards
+            .iter()
+            .find(|row| row.id == card)
+            .and_then(|row| row.icons.get(icon).copied())
+            .unwrap_or(0)
+    }
+    fn zone_cards(&self, key: &str) -> Vec<String> {
+        self.state.zones.get(key).cloned().unwrap_or_default()
+    }
+    fn pile_amount(&self, key: &str, reading: &str, at: Option<&serde_json::Value>) -> Result<i64> {
+        let icon = Self::icon_name(at);
+        if let Some(zone) = key.strip_prefix("aim.zone.") {
+            if reading != "icons" {
+                return Err("an opposed pile reading is icons".into());
+            }
+            if icon.is_empty() {
+                return Err("an icon reading needs the icon name".into());
+            }
+            let pile = format!("{}.zone.{zone}", self.aim);
+            return Ok(self
+                .zone_cards(&pile)
+                .iter()
+                .map(|card| self.card_icon(card, icon))
+                .sum());
+        }
+        if key.contains(".zone.") {
+            return match reading {
+                "count" => Ok(self.zone_cards(key).len() as i64),
+                "icons" => {
+                    if icon.is_empty() {
+                        return Err("an icon reading needs the icon name".into());
+                    }
+                    Ok(self
+                        .zone_cards(key)
+                        .iter()
+                        .map(|card| self.card_icon(card, icon))
+                        .sum())
+                }
+                _ => Err(format!("unknown reading {reading}")),
+            };
+        }
+        if let Some((_, card)) = key.rsplit_once(".card.") {
+            if reading != "icons" {
+                return Err(format!("unknown reading {reading}"));
+            }
+            if icon.is_empty() {
+                return Err("an icon reading needs the icon name".into());
+            }
+            return Ok(self.card_icon(card, icon));
+        }
+        Err(format!("Not numeric: {key}"))
+    }
+    fn eval_value(&self, node: &serde_json::Value) -> Result<serde_json::Value> {
+        if node.is_boolean() || node.is_number() || node.is_string() {
+            return Ok(node.clone());
+        }
+        let Some(object) = node.as_object() else {
+            return Ok(node.clone());
+        };
+        if let Some(lit) = object.get("lit") {
+            return Ok(lit.clone());
+        }
+        if let Some(refer) = object.get("ref").and_then(serde_json::Value::as_str) {
+            if let Some(reading) = object.get("reading").and_then(serde_json::Value::as_str) {
+                let key = if refer.starts_with("aim.zone.") {
+                    refer.to_string()
+                } else if let Some(id) = refer.strip_prefix("zone.") {
+                    format!("{}.zone.{id}", self.actor)
+                } else if let Some(id) = refer.strip_prefix("card.") {
+                    format!("{}.card.{id}", self.actor)
+                } else {
+                    refer.to_string()
+                };
+                return Ok(json!(self.pile_amount(&key, reading, object.get("at"))?));
+            }
+            if let Some(n) = self.named_number(refer) {
+                return Ok(json!(n));
+            }
+            return Ok(json!(self.amount(&Amount::read(refer))?));
+        }
+        if let Some(op) = object.get("calc").and_then(serde_json::Value::as_str) {
+            let args = object
+                .get("of")
+                .and_then(serde_json::Value::as_array)
+                .ok_or("a calculation needs values")?;
+            let left = self.eval_number(&args.first().cloned().unwrap_or(json!(0)))?;
+            let right = self.eval_number(&args.get(1).cloned().unwrap_or(json!(0)))?;
+            return match op {
+                "add" => Ok(json!(left + right)),
+                "sub" => Ok(json!(left - right)),
+                "gt" => Ok(json!(left > right)),
+                "gte" => Ok(json!(left >= right)),
+                "lt" => Ok(json!(left < right)),
+                "lte" => Ok(json!(left <= right)),
+                "eq" => Ok(json!(left == right)),
+                _ => Err(format!("unsupported calculation {op}")),
+            };
+        }
+        if let Some(rows) = object.get("all").and_then(serde_json::Value::as_array) {
+            for row in rows {
+                if !self.eval_bool(row)? {
+                    return Ok(json!(false));
+                }
+            }
+            return Ok(json!(true));
+        }
+        Err("unsupported expression".into())
+    }
+    fn eval_number(&self, node: &serde_json::Value) -> Result<i64> {
+        match self.eval_value(node)? {
+            serde_json::Value::Number(n) => n.as_i64().ok_or_else(|| "expected a number".into()),
+            serde_json::Value::Bool(ok) => Ok(i64::from(ok)),
+            _ => Err("expected a number".into()),
+        }
+    }
+    fn eval_bool(&self, node: &serde_json::Value) -> Result<bool> {
+        match self.eval_value(node)? {
+            serde_json::Value::Bool(ok) => Ok(ok),
+            serde_json::Value::Number(n) => Ok(n.as_i64().unwrap_or(0) != 0),
+            _ => Err("expected a condition".into()),
+        }
     }
     fn adjust(&mut self, key: &str, delta: i64) -> Result<()> {
         let before = self.state.balances[key];
@@ -341,9 +493,35 @@ impl<'a> Trial<'a> {
                     .push(json!({"account":account,"before":before,"after":after}));
             }
             Effect::AdjustOther { account, delta } => {
-                crate::offers::require_target(self.target_view, &self.actor, &self.aim, false)?;
-                let resource = find!(self.r.resources, "resource", account);
-                if resource.other_write != Some(true) || resource.owner != self.actor {
+                crate::offers::require_target(
+                    self.target_view,
+                    &self.actor,
+                    &self.aim,
+                    self.scene_target,
+                )?;
+                let (other_write, owner, min, max, initial, sheet) =
+                    if account.split('.').nth(1) == Some("track") {
+                        let track = find!(self.r.tracks, "track", account);
+                        (
+                            track.other_write,
+                            track.owner.clone(),
+                            track.min,
+                            track.max,
+                            track.initial,
+                            track.sheet.clone(),
+                        )
+                    } else {
+                        let resource = find!(self.r.resources, "resource", account);
+                        (
+                            resource.other_write,
+                            resource.owner.clone(),
+                            resource.min,
+                            resource.max,
+                            resource.initial,
+                            resource.sheet.clone(),
+                        )
+                    };
+                if other_write != Some(true) || owner != self.actor {
                     return Err("Other seat change denied".into());
                 }
                 let balances = self
@@ -355,21 +533,21 @@ impl<'a> Trial<'a> {
                     .get(account)
                     .copied()
                     .or_else(|| {
-                        let binding = resource.sheet.as_ref()?;
+                        let binding = sheet.as_ref()?;
                         self.sheet_values
                             .get(&self.aim)?
                             .get(&binding.source)?
                             .get(&binding.field)
                             .copied()
                     })
-                    .unwrap_or(resource.initial);
-                if !(resource.min..=resource.max).contains(&before) {
+                    .unwrap_or(initial);
+                if !(min..=max).contains(&before) {
                     return Err("No available target".into());
                 }
                 let after = before
                     .checked_add(*delta)
                     .ok_or("Balance overflow")?
-                    .clamp(resource.min, resource.max);
+                    .clamp(min, max);
                 balances.insert(account.clone(), after);
                 self.events.push(
                     json!({"target":self.aim,"account":account,"before":before,"after":after}),
@@ -1007,13 +1185,35 @@ impl<'a> Trial<'a> {
                 }
                 Step::Diff { name, left, right } => {
                     let (a, b) = (self.amount(left)?, self.amount(right)?);
-                    self.events.push(json!({"compare":name,"margin":a-b}));
+                    let margin = a - b;
+                    if let Some(scope) = self.scopes.last_mut() {
+                        scope.numbers.insert(name.clone(), margin);
+                    }
+                    self.captures.insert(name.clone(), json!(margin));
+                    self.events.push(json!({"compare":name,"margin":margin}));
                 }
-                Step::Hold { name, .. } => {
+                Step::Hold { name, kind, value } => {
+                    let held = self.eval_value(&value.0)?;
+                    if let Some(scope) = self.scopes.last_mut() {
+                        if kind == "boolean" {
+                            let ok = held.as_bool().unwrap_or(held.as_i64().unwrap_or(0) != 0);
+                            scope.outputs.insert(name.clone(), ok);
+                            self.outputs.insert(name.clone(), ok);
+                        } else {
+                            let n = held
+                                .as_i64()
+                                .or_else(|| held.as_bool().map(i64::from))
+                                .unwrap_or(0);
+                            scope.numbers.insert(name.clone(), n);
+                        }
+                    }
+                    self.captures.insert(name.clone(), held);
                     self.events.push(json!({"set":name}));
                 }
-                Step::WhenCalc { when, .. } => {
-                    self.events.push(json!({"when": when}));
+                Step::WhenCalc { when, pass, fail } => {
+                    let ok = self.eval_bool(&when.0)?;
+                    self.events.push(json!({"when": when, "pass": ok}));
+                    self.effects(if ok { pass } else { fail }, depth);
                 }
                 Step::Invoke { ability, window } => {
                     // An action pays now. A reaction, and a before or after
@@ -1130,6 +1330,17 @@ impl<'a> Trial<'a> {
                 self.seat = seat.clone();
                 self.aim = target;
                 self.positions = positions.into();
+                let procedure = find!(self.r.procedures, "procedure", &a.procedure);
+                self.scene_target = procedure.target == Some(ProcedureTarget::OtherActor);
+                if self.scene_target {
+                    if self.aim.is_empty() {
+                        return Err("no target".into());
+                    }
+                    if self.aim == self.actor {
+                        return Err("Choose another actor".into());
+                    }
+                    crate::offers::require_target(self.target_view, &self.actor, &self.aim, true)?;
+                }
                 self.procedure(&a.procedure, 0)?;
             }
         }
@@ -1312,13 +1523,17 @@ pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Va
         let _ = find!(r.places, "place", place);
     }
     for zone in &r.zones {
-        if zone.cards.is_empty() {
-            continue;
+        if !zone.cards.is_empty() {
+            state.zones.insert(
+                format!("{}.zone.{}", zone.owner, zone.id),
+                zone.cards.clone(),
+            );
         }
-        state.zones.insert(
-            format!("{}.zone.{}", zone.owner, zone.id),
-            zone.cards.clone(),
-        );
+        for (actor, cards) in &zone.starts {
+            state
+                .zones
+                .insert(format!("{actor}.zone.{}", zone.id), cards.clone());
+        }
     }
     project_sheet_balances(&r, &case.sheet_values, &mut state, false)?;
     for c in &r.clocks {
@@ -1375,6 +1590,7 @@ pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Va
                 actor: String::new(),
                 seat: String::new(),
                 aim: String::new(),
+                scene_target: false,
             };
             if matches!(command, Command::Play { .. }) {
                 project_sheet_balances(&r, &case.sheet_values, &mut trial.state, true)?;

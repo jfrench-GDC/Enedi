@@ -169,3 +169,22 @@ class CatalogLanternProcedurePlay(unittest.TestCase):
         )
         self.assertEqual(starts["pc"], ["lantern_notes"])
         self.assertEqual(starts["mark"], ["tangled_mark"])
+        cards = imported["draft"]["rules"].get("cards") or []
+        self.assertTrue(any(row["id"] == "lantern_notes" and row.get("icons") for row in cards))
+        host = core_bridge.host_plan(imported["draft"])
+        self.assertTrue(host["ok"], host.get("diagnostics"))
+        hand = next(zone for zone in host["plan"]["zones"] if zone["id"] == "hand")
+        self.assertEqual(hand["owner"], "personal")
+        self.assertEqual(hand["starts"]["mark"], ["tangled_mark"])
+        self.assertTrue(any(card["id"] == "lantern_notes" for card in host["plan"]["cards"]))
+        sampled = procedures.dispatch({
+            "command": "sample",
+            "document": doc,
+            "procedure": "interpret",
+            "actor": "pc",
+            "seat": "pc",
+            "target": "mark",
+            "seed": 1,
+        })
+        self.assertFalse(sampled.get("diagnostics"), sampled)
+        self.assertEqual((sampled.get("result") or {}).get("status"), "completed", sampled)
