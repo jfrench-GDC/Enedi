@@ -208,17 +208,14 @@ def test_an_older_custom_overlay_without_program_keys_still_pins_new_tables(tmp_
 def _renamed_protocol(tmp_path, monkeypatch):
     monkeypatch.setattr(systems, "OVERLAY_DIR", tmp_path / "overlays")
     spec = kernels.protocol_starter()
-    ops = {
-        "cite": "add_cites", "challenge": "open_challenge", "revise": "amend_warrant",
-        "propose": "insert_warrant", "retrieve": "reveal_fact", "seal": "seal_frame",
-        "pass": "wait",
-    }
+    assert all(row.get("op") for row in spec["protocol"]["moves"])
     for row in spec["protocol"]["moves"]:
-        row["op"] = ops[row["id"]]
         if row["id"] == "propose":
             row["id"] = "lodge"
         elif row["id"] == "seal":
             row["id"] = "bind"
+        elif row["id"] == "revise":
+            row["id"] = "rewrite"
     return systems.save_profile({"name": "Renamed Relay", "family": "blank", "kernels": spec})
 
 
@@ -228,7 +225,8 @@ def test_a_renamed_move_plays_from_the_authored_protocol(tmp_path, monkeypatch):
     pin = pin_of(campaign)
     moves = {row["id"]: row["op"] for row in pin["spec"]["frame"]["moves"]}
     assert moves["lodge"] == "insert_warrant" and moves["bind"] == "seal_frame"
-    assert "propose" not in moves and "seal" not in moves
+    assert moves["rewrite"] == "amend_warrant"
+    assert "propose" not in moves and "seal" not in moves and "revise" not in moves
     engine = Engine(campaign, roller=FakeRoller([]))
     with core_bridge.python_gameplay_disabled(), patch(
         "dmcore.engines.quorum.attention_cost", side_effect=AssertionError,
@@ -241,6 +239,19 @@ def test_a_renamed_move_plays_from_the_authored_protocol(tmp_path, monkeypatch):
         execute_action({"type": "bind", "actor": "bo"}, engine)
     assert lodged["ok"]
     assert engine._quorum_state()["frame"][0]["cites"] == [SEED]
+    rewrite_table = Engine(
+        Scenario.from_dict(scene(profile["id"])).build_campaign("renamed-rewrite"),
+        roller=FakeRoller([]),
+    )
+    with core_bridge.python_gameplay_disabled():
+        rewrite_table.quorum_move("ada", "lodge", text="Carrier holds", cites=[SEED])
+        warrant = rewrite_table._quorum_state()["frame"][0]["id"]
+        rewrite_table.quorum_move("bo", "challenge", warrant=warrant)
+        rewritten = execute_action({
+            "type": "rewrite", "actor": "ada", "warrant": warrant, "text": "Carrier still holds",
+        }, rewrite_table)
+    assert rewritten["ok"]
+    assert rewrite_table._quorum_state()["frame"][0]["text"] == "Carrier still holds"
     assert engine.campaign.status == "won"
     with pytest.raises(EngineError, match="Unknown action type"):
         execute_action({"type": "propose", "actor": "ada", "text": "Old name", "cites": [SEED]}, engine)
@@ -262,6 +273,21 @@ def test_a_renamed_move_plays_from_the_authored_protocol(tmp_path, monkeypatch):
     assert quorum_actions_from_text(
         f"I propose a warrant citing {SEED}: Carrier holds", shipped, "ada",
     )[0]["type"] == "propose"
+    rewritten = Engine(Scenario.from_dict(scene(profile["id"])).build_campaign("renamed-revise"),
+                       roller=FakeRoller([]))
+    rewritten.quorum_move("ada", "lodge", text="Carrier holds", cites=[SEED])
+    rewritten.quorum_move("bo", "challenge", warrant=rewritten._quorum_state()["frame"][0]["id"])
+    assert quorum_actions_from_text(
+        f"I rewrite warrant {rewritten._quorum_state()['frame'][0]['id']}: Carrier still holds",
+        rewritten, "ada",
+    )[0]["type"] == "rewrite"
+    assert quorum_actions_from_text("I revise the warrant", rewritten, "ada") == []
+    shipped.quorum_move("ada", "propose", text="Carrier holds", cites=[SEED])
+    shipped.quorum_move("bo", "challenge", warrant=shipped._quorum_state()["frame"][0]["id"])
+    assert quorum_actions_from_text(
+        f"I revise warrant {shipped._quorum_state()['frame'][0]['id']}: Carrier still holds",
+        shipped, "ada",
+    )[0]["type"] == "revise"
 
 
 def test_a_renamed_protocol_without_a_frame_pin_stays_on_python(tmp_path, monkeypatch):

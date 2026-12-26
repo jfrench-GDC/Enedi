@@ -206,8 +206,23 @@ def vocabulary() -> dict:
                           PROTOCOL_HOST: protocol_starter()}}
 
 
+_STARTER_MOVE_OPS = {
+    "cite": "add_cites",
+    "challenge": "open_challenge",
+    "revise": "amend_warrant",
+    "propose": "insert_warrant",
+    "retrieve": "reveal_fact",
+    "seal": "seal_frame",
+    "pass": "wait",
+}
+
+
 def protocol_starter() -> dict:
-    return {"version": VERSION, "host": PROTOCOL_HOST, "protocol": quorum.default_protocol()}
+    """A new protocol names each Frame operation so move ids need not be the shipped words."""
+    protocol = quorum.default_protocol()
+    for row in protocol["moves"]:
+        row["op"] = _STARTER_MOVE_OPS[row["id"]]
+    return {"version": VERSION, "host": PROTOCOL_HOST, "protocol": protocol}
 
 
 def quorum_protocol_for(ruleset: str, spec: dict | None):

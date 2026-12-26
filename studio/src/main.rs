@@ -5812,6 +5812,22 @@ with tempfile.TemporaryDirectory() as directory:
         rt.invalidate();
         settle(&mut rt);
         paint_studio(&mut rt, 2800, 3200, "/tmp/engine/quorum-desk-renamed.png");
+
+        rt.state.table_state = Some(serde_json::json!({
+            "status":"active",
+            "pc":{"role":"Archivist","attention":2,"refresh_attention":3},
+            "system":{"id":"quorum","family":"quorum","sheet":"quorum","hands":true,
+                "rail":{"play":"Frame","you":"Role","pack":"Ledger","hands":"Pulse"},
+                "layout":{"player":{"play":["actions"],"hero":["sheet"],"pack":["pack"],"hands":["hands"]}}},
+            "quorum":{"frame":[{"id":"w1","text":"Protect the signal","cites":["f1"]}],
+                 "ledger":[{"id":"f1","text":"The beacon is active"}],"cache_remaining":1,
+                 "desk":{"frame_label":"Frame","ledger_label":"Ledger",
+                    "frame_summary":"Frame: 1 warrant","ledger_summary":"Ledger: 1 fact",
+                    "frame_count":1,"ledger_count":1,"visible":true}}
+        }));
+        rt.invalidate();
+        settle(&mut rt);
+        paint_studio(&mut rt, 2800, 3200, "/tmp/engine/quorum-desk-revise.png");
     }
 
     /// The Engine page for a few families, tall. `cargo test shoot_engine_values -- --ignored`.
@@ -6676,9 +6692,12 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(rt.find("quorum-cue-ledger").is_some());
         assert!(rt.find("quorum-frame").is_some());
         assert!(rt.find("quorum-challenge-w1").is_some());
+        assert!(rt.find("quorum-revise-w1").is_some());
         assert!(rt.find("quorum-retrieve").is_some());
         click(&mut rt, "quorum-propose");
         assert!(rt.state.desk_line.text.contains("propose a warrant"));
+        click(&mut rt, "quorum-revise-w1");
+        assert!(rt.state.desk_line.text.contains("revise warrant w1"));
         click(&mut rt, "quorum-cue-ledger");
         assert_eq!(rt.state.desk_tab, "pack");
         assert!(rt.find("quorum-ledger").is_some());
@@ -6723,12 +6742,16 @@ with tempfile.TemporaryDirectory() as directory:
         rt.frame(0.0);
         assert!(rt.find("quorum-lodge").is_some());
         assert!(rt.find("quorum-contest-w1").is_some());
+        assert!(rt.find("quorum-rewrite-w1").is_some());
         assert!(rt.find("quorum-fetch").is_some());
         assert!(rt.find("quorum-bind").is_some());
         assert!(rt.find("quorum-hold").is_some());
         assert!(rt.find("quorum-propose").is_none());
+        assert!(rt.find("quorum-revise-w1").is_none());
         click(&mut rt, "quorum-lodge");
         assert!(rt.state.desk_line.text.contains("lodge a warrant"));
+        click(&mut rt, "quorum-rewrite-w1");
+        assert!(rt.state.desk_line.text.contains("rewrite warrant w1"));
     }
 
     #[test]

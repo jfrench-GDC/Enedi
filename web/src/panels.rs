@@ -978,16 +978,76 @@ fn quorum_hands(state: &Value) -> String {
     )
 }
 
+fn quorum_move_id(state: &Value, op: &str, fallback: &str) -> String {
+    state
+        .pointer("/quorum/offers")
+        .and_then(Value::as_array)
+        .and_then(|rows| {
+            rows.iter().find_map(|row| {
+                (row.get("op").and_then(Value::as_str) == Some(op))
+                    .then(|| row.get("id").and_then(Value::as_str))
+                    .flatten()
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+            })
+        })
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+fn quorum_move_label(id: &str) -> String {
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 fn quorum_play(state: &Value) -> String {
-    let _ = state;
+    let insert = quorum_move_id(state, "insert_warrant", "propose");
+    let cite = quorum_move_id(state, "add_cites", "cite");
+    let challenge = quorum_move_id(state, "open_challenge", "challenge");
+    let revise = quorum_move_id(state, "amend_warrant", "revise");
+    let retrieve = quorum_move_id(state, "reveal_fact", "retrieve");
+    let seal = quorum_move_id(state, "seal_frame", "seal");
+    let wait = quorum_move_id(state, "wait", "pass");
+    let first_warrant = state
+        .pointer("/quorum/frame")
+        .and_then(Value::as_array)
+        .and_then(|rows| rows.first())
+        .and_then(|row| row.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let challenge_spec = if first_warrant.is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::json!({"type": challenge, "warrant": first_warrant})
+    };
     section(
         "Protocol moves",
         &plays_block(
-            &(chip("Propose", &serde_json::json!({}), true)
-                + &chip("Challenge", &serde_json::json!({}), true)
-                + &chip("Cite", &serde_json::json!({}), true)
-                + &chip("Retrieve", &serde_json::json!({"type":"retrieve"}), false)
-                + &chip("Pass", &serde_json::json!({"type":"pass"}), false)),
+            &(chip(&quorum_move_label(&insert), &serde_json::json!({}), true)
+                + &chip(
+                    &quorum_move_label(&challenge),
+                    &challenge_spec,
+                    first_warrant.is_empty(),
+                )
+                + &chip(&quorum_move_label(&cite), &serde_json::json!({}), true)
+                + &chip(&quorum_move_label(&revise), &serde_json::json!({}), true)
+                + &chip(
+                    &quorum_move_label(&retrieve),
+                    &serde_json::json!({"type": retrieve}),
+                    false,
+                )
+                + &chip(
+                    &quorum_move_label(&seal),
+                    &serde_json::json!({"type": seal}),
+                    false,
+                )
+                + &chip(
+                    &quorum_move_label(&wait),
+                    &serde_json::json!({"type": wait}),
+                    false,
+                )),
         ),
     )
 }
@@ -1134,6 +1194,31 @@ mod tests {
             let played = play(&state, "<button>Act</button>");
             assert!(played.contains("Act"), "{family} dropped the play actions");
         }
+        let shipped = play(
+            &json!({"system": {"family": "quorum"}, "quorum": {"frame": [{"id": "w1"}]}}),
+            "",
+        );
+        assert!(shipped.contains("Revise"), "{shipped}");
+        let renamed = play(
+            &json!({
+                "system": {"family": "quorum"},
+                "quorum": {
+                    "frame": [{"id": "w1"}],
+                    "offers": [
+                        {"id": "lodge", "op": "insert_warrant"},
+                        {"id": "contest", "op": "open_challenge"},
+                        {"id": "ground", "op": "add_cites"},
+                        {"id": "rewrite", "op": "amend_warrant"},
+                        {"id": "fetch", "op": "reveal_fact"},
+                        {"id": "bind", "op": "seal_frame"},
+                        {"id": "hold", "op": "wait"}
+                    ]
+                }
+            }),
+            "",
+        );
+        assert!(renamed.contains("Rewrite"), "{renamed}");
+        assert!(!renamed.contains("Revise"), "{renamed}");
         let gumshoe = json!({
             "system": {"family": "gumshoe", "hands": true},
             "pc": {"investigative": {"Notice": 1}}

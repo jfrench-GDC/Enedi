@@ -1709,19 +1709,15 @@ runpy.run_path(sys.argv.pop(1), run_name="__main__")
         assert_eq!(book.kernels.as_ref(), Some(&edited_wire));
 
         let mut renamed_wire = saved.kernels.clone().unwrap();
-        let ops = [
-            ("cite", "add_cites"),
-            ("challenge", "open_challenge"),
-            ("revise", "amend_warrant"),
-            ("propose", "insert_warrant"),
-            ("retrieve", "reveal_fact"),
-            ("seal", "seal_frame"),
-            ("pass", "wait"),
-        ];
+        assert!(
+            renamed_wire["protocol"]["moves"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["op"].is_string())
+        );
         for row in renamed_wire["protocol"]["moves"].as_array_mut().unwrap() {
-            let id = row["id"].as_str().unwrap().to_string();
-            row["op"] = ops.iter().find(|(name, _)| *name == id).unwrap().1.into();
-            if id == "propose" {
+            if row["id"] == "propose" {
                 row["id"] = "lodge".into();
             }
         }

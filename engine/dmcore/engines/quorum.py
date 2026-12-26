@@ -98,7 +98,8 @@ def _integer(value: Any, path: str, minimum: int) -> int:
 def validate_protocol(value: Any) -> ProtocolConfig:
     """Validate a full protocol object and compile it for the Quorum helpers.
 
-    The native move handlers and state layout are fixed. A protocol without
+    The native move handlers and state layout are fixed. A new protocol names
+    each Frame ``op``, so the move id is a label. A legacy protocol without
     ``op`` keeps the seven shipped ids. When any move names ``op``, every move
     must bind a unique key to one Frame operation. List order is priority.
     Discounts subtract Attention once per Pulse for the configured roles on

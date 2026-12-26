@@ -25,6 +25,7 @@ _PASS_RE = re.compile(r"\bpass(?:es|ed|ing)?\b|\bhold(?:s|ing)?\b|\bskip(?:s|ped
 _RETRIEVE_RE = re.compile(r"\bretrieve|\bpull (?:from )?(?:the )?cache|\bscavenge|\bsearch (?:the )?scrap\b", re.I)
 _CHALLENGE_RE = re.compile(r"\bchallenge|\bcontest|\bstrike (?:the )?warrant\b", re.I)
 _CITE_RE = re.compile(r"\bcite|\bground (?:it|this|that)\b", re.I)
+_REVISE_RE = re.compile(r"\brevise|\bamend|\brewrite\b", re.I)
 _SHIPPED_VERBS = {
     "propose": _PROPOSE_RE,
     "seal": _SEAL_RE,
@@ -32,6 +33,7 @@ _SHIPPED_VERBS = {
     "retrieve": _RETRIEVE_RE,
     "challenge": _CHALLENGE_RE,
     "cite": _CITE_RE,
+    "revise": _REVISE_RE,
 }
 
 
@@ -104,7 +106,7 @@ def _named_move(raw: str, bindings: list[tuple[str, str]]) -> tuple[str, str] | 
 
 def _shipped_move(raw: str, low: str, bindings: list[tuple[str, str]]) -> tuple[str, str] | None:
     present = {move: op for move, op in bindings}
-    order = ("seal", "pass", "retrieve", "challenge", "cite", "propose")
+    order = ("seal", "pass", "retrieve", "challenge", "cite", "revise", "propose")
     for move in order:
         if move not in present:
             continue
@@ -114,6 +116,8 @@ def _shipped_move(raw: str, low: str, bindings: list[tuple[str, str]]) -> tuple[
         if move == "pass" and pattern.search(raw) and _pass_ok(low, present):
             return move, present[move]
         if move == "cite" and pattern.search(raw) and not _PROPOSE_RE.search(raw):
+            return move, present[move]
+        if move == "revise" and pattern.search(raw) and not _PROPOSE_RE.search(raw):
             return move, present[move]
         if move in ("retrieve", "challenge", "propose") and pattern.search(raw):
             return move, present[move]
@@ -192,7 +196,7 @@ def _pass_ok(low: str, present: dict[str, str] | None = None) -> bool:
     if present:
         words.extend(present)
     else:
-        words.extend(("propose", "seal", "retrieve", "challenge", "cite"))
+        words.extend(("propose", "seal", "retrieve", "challenge", "cite", "revise"))
     if re.search(r"\b(?:" + "|".join(re.escape(word) for word in words) + r")\b", low):
         return False
     return bool(re.search(r"\bpass\b|\bhold\b|\bskip\b", low))
