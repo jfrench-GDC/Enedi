@@ -1221,6 +1221,10 @@ def _open_decision(engine: Engine, spec: dict) -> dict:
 
 def _execute_action_body(spec: dict, engine: Engine) -> dict:
     """Dispatch one action spec. Raises EngineError on rejection."""
+    from .dicebound_play import dispatch
+    routed = dispatch(spec, engine)
+    if routed is not None:
+        return routed
     t = spec.get("type")
     if t == "kernel_action":
         return {"ok": True, **engine.kernel_action(

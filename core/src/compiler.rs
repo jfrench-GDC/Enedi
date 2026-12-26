@@ -379,6 +379,22 @@ pub fn compile(doc: &Ruleset) -> Report {
         if x.faces.is_empty() || x.faces.iter().any(|f| f.weight == 0) {
             c.error(&format!("{path}/faces"), "INVALID_FACES", key)
         }
+        for (index, face) in x.faces.iter().enumerate() {
+            if let FaceValue::Pips(pips) = &face.value {
+                if pips.is_empty()
+                    || pips
+                        .iter()
+                        .any(|(symbol, &count)| !atom(symbol) || count <= 0)
+                    || crate::symbol_dice::checked_total(pips).is_err()
+                {
+                    c.error(
+                        &format!("{path}/faces/{index}/value/pips"),
+                        "INVALID_PIPS",
+                        "Use a blank face or give each named symbol a positive pip count",
+                    );
+                }
+            }
+        }
     });
     each!(object_types, "type", |x, key, path| {
         for (i, id) in x.fields.iter().enumerate() {

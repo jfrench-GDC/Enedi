@@ -2960,7 +2960,11 @@ impl Runner {
         }
     }
 
-    fn face_room(&self, actor: &str, step: &Value) -> Result<(), String> {
+    fn face_room(
+        &self,
+        actor: &str,
+        step: &Value,
+    ) -> Result<crate::symbol_dice::FaceChange, String> {
         let resource = step
             .get("resource")
             .and_then(Value::as_str)
@@ -2969,37 +2973,9 @@ impl Runner {
             return Err("Bind a personal resource in Studio".into());
         }
         let id = step.get("die").and_then(Value::as_str).unwrap_or("");
-        let index = as_i64(step.get("index")).unwrap_or(-1);
-        let dice = self
-            .dice
-            .get(actor)
-            .and_then(Value::as_array)
-            .ok_or_else(|| format!("no such die {id}"))?;
-        let die = dice
-            .iter()
-            .find(|die| die.get("id").and_then(Value::as_str) == Some(id))
-            .ok_or_else(|| format!("no such die {id}"))?;
-        let faces = die
-            .get("faces")
-            .and_then(Value::as_array)
-            .ok_or_else(|| "no such face".to_string())?;
-        if index < 0 || index as usize >= faces.len() {
-            return Err("no such face".into());
-        }
-        let face = &faces[index as usize];
-        let sum = face
-            .as_object()
-            .map(|pips| {
-                pips.values()
-                    .filter_map(|value| as_i64(Some(value)))
-                    .sum::<i64>()
-            })
-            .unwrap_or(0);
-        let cap = as_i64(die.get("cap")).unwrap_or(1);
-        if sum + 1 > cap {
-            return Err(format!("a face may hold at most {cap} points"));
-        }
-        Ok(())
+        let index = as_i64(step.get("index")).and_then(|n| usize::try_from(n).ok());
+        let attribute = step.get("attribute").and_then(Value::as_str).unwrap_or("");
+        crate::symbol_dice::saved_raise(self.dice.get(actor), id, index, attribute)
     }
 
     fn op_pool(&mut self) -> Result<&'static str, String> {
@@ -3014,44 +2990,21 @@ impl Runner {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        if dice.is_empty() {
-            return Err("no such die".into());
-        }
-        let width = dice
-            .first()
-            .and_then(|die| die.get("faces"))
-            .and_then(Value::as_array)
-            .map(Vec::len)
-            .unwrap_or(0);
-        let same = dice
-            .iter()
-            .all(|die| die.get("faces").and_then(Value::as_array).map(Vec::len) == Some(width));
-        if width < 2 || !same {
-            return Err("dice must share a face count".into());
-        }
-        let Some(drawn) = self.draw_faces("pool", dice.len() as i64, width as i64)? else {
+        let (count, sides) =
+            crate::symbol_dice::pool_draw(dice.iter().map(crate::symbol_dice::saved_die_width))?;
+        let Some(drawn) = self.draw_faces("pool", count, sides)? else {
             return Ok("wait");
         };
-        let mut gathered = Obj::new();
+        let mut gathered = crate::symbol_dice::Pips::new();
         for (die, face_no) in dice.iter().zip(drawn) {
-            let Some(face) = die
-                .get("faces")
-                .and_then(Value::as_array)
-                .and_then(|faces| faces.get((face_no - 1) as usize))
-                .and_then(Value::as_object)
-            else {
-                continue;
-            };
-            for (attr, pips) in face {
-                let count = as_i64(Some(pips)).unwrap_or(0);
-                if count == 0 {
-                    continue;
-                }
-                let sofar = as_i64(gathered.get(attr)).unwrap_or(0);
-                gathered.insert(attr.clone(), json!(sofar + count));
-            }
+            let index = usize::try_from(face_no)
+                .ok()
+                .and_then(|position| position.checked_sub(1))
+                .ok_or("roll face count")?;
+            let face = die["faces"].get(index).ok_or("roll face count")?;
+            crate::symbol_dice::gather(&mut gathered, crate::symbol_dice::saved_pips(face))?;
         }
-        self.pool.insert(actor, Value::Object(gathered));
+        self.pool.insert(actor, json!(gathered));
         Ok("next")
     }
 
@@ -3167,41 +3120,10 @@ impl Runner {
             .unwrap_or("table")
             .to_string();
         self.ensure_actor(&actor);
-        self.face_room(&actor, step)?;
-        let id = step
-            .get("die")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let attribute = step
-            .get("attribute")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let index = as_i64(step.get("index")).unwrap_or(-1) as usize;
-        let dice = self
-            .dice
-            .get_mut(&actor)
-            .and_then(Value::as_array_mut)
-            .ok_or_else(|| format!("no such die {id}"))?;
-        let die = dice
-            .iter_mut()
-            .find(|die| die.get("id").and_then(Value::as_str) == Some(id.as_str()))
-            .ok_or_else(|| format!("no such die {id}"))?;
-        let face = die
-            .get_mut("faces")
-            .and_then(Value::as_array_mut)
-            .and_then(|faces| faces.get_mut(index))
-            .ok_or_else(|| "no such face".to_string())?;
-        let shown = as_i64(face.get(&attribute)).unwrap_or(0) > 0;
-        let next = as_i64(face.get(&attribute)).unwrap_or(0) + 1;
-        if !face.is_object() {
-            *face = json!({});
-        }
-        face.as_object_mut()
-            .ok_or_else(|| "no such face".to_string())?
-            .insert(attribute.clone(), json!(next));
-        if !shown {
+        let change = self.face_room(&actor, step)?;
+        let dice = self.dice.get_mut(&actor).ok_or("no such die")?;
+        dice[change.die]["faces"][change.index] = json!(change.pips);
+        if change.new_symbol {
             self.adjust_top(
                 step["resource"].as_str().ok_or("Missing resource")?,
                 &actor,

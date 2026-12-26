@@ -77,7 +77,27 @@ fn face_value(v: &Value, path: &str) -> Result<FaceValue, String> {
             .ok_or_else(|| format!("{path}/symbol: expected text"))?;
         return Ok(FaceValue::Symbol(symbol.into()));
     }
-    Err(format!("{path}: expected a number, a symbol or blank"))
+    if keys == ["pips"] {
+        let rows = obj["pips"]
+            .as_object()
+            .ok_or_else(|| format!("{path}/pips: expected named pip counts"))?;
+        let mut pips = crate::symbol_dice::Pips::new();
+        for (name, value) in rows {
+            if !atom(name) {
+                return Err(format!("{path}/pips: unknown attribute {name}"));
+            }
+            let count = whole(value, &format!("{path}/pips/{name}"))?;
+            if count <= 0 {
+                return Err(format!("{path}/pips/{name}: expected positive pips"));
+            }
+            pips.insert(name.clone(), count);
+        }
+        crate::symbol_dice::checked_total(&pips).map_err(|why| format!("{path}/pips: {why}"))?;
+        return Ok(crate::symbol_dice::face_value(&pips));
+    }
+    Err(format!(
+        "{path}: expected a number, a symbol, pips, or blank"
+    ))
 }
 
 fn faces(v: &Value, path: &str) -> Result<Vec<Face>, String> {
@@ -573,25 +593,23 @@ fn pip_face(value: &Value, path: &str, cap: u32) -> Result<Face, String> {
             weight: 1,
         });
     }
-    if face.len() != 1 {
-        return Err(format!("{path}: a face shows one attribute"));
+    let mut pips = crate::symbol_dice::Pips::new();
+    for (name, value) in face {
+        if !atom(name) {
+            return Err(format!("{path}: unknown attribute {name}"));
+        }
+        let count = whole(value, &format!("{path}/{name}"))?;
+        if count <= 0 {
+            return Err(format!("{path}/{name}: expected positive pips"));
+        }
+        pips.insert(name.clone(), count);
     }
-    let (name, pips) = face
-        .iter()
-        .next()
-        .ok_or_else(|| format!("{path}: a face shows one attribute"))?;
-    if !atom(name) {
-        return Err(format!("{path}: unknown attribute {name}"));
-    }
-    let count = whole(pips, &format!("{path}/{name}"))?;
-    if count != 1 {
-        return Err(format!("{path}/{name}: expected one pip"));
-    }
-    if u32::try_from(count).unwrap_or(0) > cap {
+    let total = crate::symbol_dice::checked_total(&pips).map_err(|why| format!("{path}: {why}"))?;
+    if total > i64::from(cap) {
         return Err(format!("{path}: a face may hold at most {cap} points"));
     }
     Ok(Face {
-        value: FaceValue::Symbol(name.clone()),
+        value: crate::symbol_dice::face_value(&pips),
         weight: 1,
     })
 }

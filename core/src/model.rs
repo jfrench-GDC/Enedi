@@ -186,6 +186,9 @@ pub enum FaceValue {
     Number(i64),
     Symbol(String),
     Blank,
+    /// Named pips on one character-die face. Numbers on an instrument still
+    /// use `Number`; a face's pip count is not its numerical roll value.
+    Pips(BTreeMap<String, i64>),
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]

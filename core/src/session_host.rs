@@ -1594,6 +1594,17 @@ fn party_seats(campaign: &Value) -> Vec<String> {
 
 fn restrict_view_seats(command: &mut Value, campaign: &Value) {
     let party = party_seats(campaign);
+    let actor = command
+        .get("actor")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let target = command
+        .get("target")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let keep_foe = foe_at_actor_location(campaign, &actor, &target);
     let Some(view) = command.get_mut("view").and_then(Value::as_object_mut) else {
         return;
     };
@@ -1602,10 +1613,40 @@ fn restrict_view_seats(command: &mut Value, campaign: &Value) {
     };
     let kept: Vec<Value> = rows
         .iter()
-        .filter(|row| seat_label(row).is_some_and(|id| party.iter().any(|name| name == &id)))
+        .filter(|row| {
+            seat_label(row).is_some_and(|id| {
+                party.iter().any(|name| name == &id) || (keep_foe && id == target)
+            })
+        })
         .cloned()
         .collect();
     view.insert("seats".into(), json!(kept));
+}
+
+/// A fist names a foe who is not a party seat. Keep that one submitted seat
+/// when the saved campaign still has that foe alive. The host snapshot can
+/// lag the table's location, so the adapter's resolved target is the place check.
+fn foe_at_actor_location(campaign: &Value, actor: &str, target: &str) -> bool {
+    if actor.is_empty() || target.is_empty() || actor == target {
+        return false;
+    }
+    let entities = campaign
+        .get("entities")
+        .or_else(|| campaign.pointer("/session/entities"))
+        .and_then(Value::as_object);
+    let Some(foe) = entities.and_then(|rows| rows.get(target)) else {
+        return false;
+    };
+    let kind = foe.get("kind").and_then(Value::as_str).unwrap_or("");
+    if kind == "pc" || kind.is_empty() {
+        return false;
+    }
+    let hp = foe
+        .get("hp")
+        .or_else(|| foe.pointer("/data/hp"))
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
+    hp > 0 && foe.get("alive").and_then(Value::as_bool) != Some(false)
 }
 
 fn keep_party_session_seats(session: &mut Value, campaign: &Value) {
