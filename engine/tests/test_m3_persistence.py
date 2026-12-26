@@ -1536,6 +1536,7 @@ with store.transaction():
 
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "random-kill.sqlite")
+            marker = os.path.join(folder, "write-started")
             store = StateStore(path, enable_mirror=False)
             campaign = _played()
             campaign.entities["pc"].data["max_hp"] = 100000
@@ -1549,10 +1550,13 @@ from dmcore.session import execute_action
 from dmcore.state import StateStore
 
 path = os.environ["ENEDI_KILL_DB"]
+marker = os.environ["ENEDI_KILL_MARKER"]
 store = StateStore(path, enable_mirror=False)
 engine = Engine(store.load_campaign("played"), store=store, roller=Roller(seed=3))
 index = 0
 while True:
+    with open(marker, "w", encoding="utf-8") as handle:
+        handle.write(f"writing-{index}")
     execute_action(
         {"type": "heal", "target": "pc", "amount": 1, "command_id": f"rand-{index}"},
         engine,
@@ -1562,6 +1566,7 @@ while True:
             env = os.environ.copy()
             env.pop("ENEDI_CRASH_HOLD", None)
             env["ENEDI_KILL_DB"] = path
+            env["ENEDI_KILL_MARKER"] = marker
             engine_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
             env["PYTHONPATH"] = engine_root + os.pathsep + env.get("PYTHONPATH", "")
             proc = subprocess.Popen(
@@ -1572,7 +1577,16 @@ while True:
                 stderr=subprocess.PIPE,
             )
             self.addCleanup(lambda: proc.poll() is None and proc.kill())
-            time.sleep(0.15)
+            deadline = time.time() + 20
+            while time.time() < deadline and not os.path.exists(marker):
+                if proc.poll() is not None:
+                    _out, err = proc.communicate()
+                    self.fail(f"writer exited before a write started: {err.decode()}")
+                time.sleep(0.02)
+            self.assertTrue(os.path.exists(marker), "writer never started a write")
+            with open(marker, encoding="utf-8") as handle:
+                started = handle.read()
+            self.assertTrue(started.startswith("writing-"), started)
             self.assertIsNone(proc.poll(), "writer finished before the unheld kill")
             os.kill(proc.pid, signal.SIGKILL)
             proc.wait(timeout=10)

@@ -170,6 +170,33 @@ test("the browser reuses a player id, a GM id, and every outstanding id", async 
   }
 });
 
+test("the GM desk ends the turn with the keyboard", async ({ page }) => {
+  test.setTimeout(120_000);
+  const table = await startLiveTable();
+  try {
+    await page.goto(`${table.base}/gm?k=${table.token}`);
+    await commandsReady(page);
+    const endTurn = page.getByRole("button", { name: "End turn" });
+    await expect(endTurn).toBeVisible();
+    await page.locator("#input").focus();
+    for (let step = 0; step < 8; step += 1) {
+      if (await endTurn.evaluate((el) => el === document.activeElement)) break;
+      await page.keyboard.press("Tab");
+    }
+    await expect(endTurn).toBeFocused();
+    const posted = page.waitForRequest(
+      (request) => request.url().includes("/api/gm/act") && request.method() === "POST",
+    );
+    await page.keyboard.press("Enter");
+    const request = await posted;
+    const body = request.postDataJSON() as { op?: string; command_id?: string };
+    expect(body.op).toBe("end_turn");
+    expect(body.command_id).toBeTruthy();
+  } finally {
+    table.child.kill();
+  }
+});
+
 test("the player desk sends with the keyboard", async ({ page }) => {
   await page.goto("/index.html");
   await commandsReady(page);
