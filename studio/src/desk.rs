@@ -511,7 +511,7 @@ fn face_editor(s: &Studio, k: &Kit) -> El {
                     k,
                     s,
                     &format!("forge-face-count-{attribute}"),
-                    "Count",
+                    &attribute,
                     Some(count),
                     0..=(cap as i64),
                     false,

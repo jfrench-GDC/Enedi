@@ -7138,6 +7138,9 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(rt.find("forge-face-editor").is_some());
         assert!(rt.find("forge-face-attr-Brawn").is_some());
         assert!(rt.find("forge-face-count-Brawn").is_some());
+        assert!(rt.find("forge-face-count-Finesse").is_some());
+        assert!(rt.find("forge-face-count-Vision").is_some());
+        assert!(rt.find("forge-face-count-Insight").is_some());
         click(&mut rt, "forge-chip-iron-0");
         rt.state.set_forge_face_count("Brawn", 1);
         assert_eq!(rt.state.forge_face_count("Brawn"), 1);
