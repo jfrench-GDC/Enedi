@@ -12,7 +12,8 @@
       "tests/test_m2_wave3.py::CatalogWave3::test_new_catalog_campaigns_pin_the_wave3_overlay",
       "tests/test_m2_wave3.py::DocumentsWave3::test_renamed_supply_key_still_refuses_at_zero",
       "tests/test_m2_wave3.py::CatalogCampaignWave3::test_historical_catalog_save_stays_on_python",
-      "tests/test_m2_wave3.py::CatalogCampaignWave3::test_ember_catalog_campaign_does_not_pin_wave3"
+      "tests/test_m2_wave3.py::CatalogCampaignWave3::test_ember_catalog_campaign_does_not_pin_wave3",
+      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_party_custom_fields_survive_construction_refusal_and_replay"
     ],
     "remaining": "Wave 3 overlays now pin onto new catalog campaigns, but resolve_runtime still returns builtin for those families. Compare real offers, private effects and history per leftover decision; the current guard classifies profiles and is not whole-family parity. Studio cannot yet author these overlay documents from a blank Book."
   },
@@ -70,6 +71,6 @@
       "tests/test_m2_neutrality.py::MechanicalNeutrality::test_cp09_a_missing_face_consumer_blocks_import",
       "tests/test_publication_repair.py::TestBrokenExecutableLink::test_a_broken_executable_link_refuses_publication_and_names_the_repair"
     ],
-    "remaining": "Repeat from Studio with each newly supported consumer class after publication, not just missing face and broken-link fixtures. Blank Studio publication replay is a separate cargo probe and is still red."
+    "remaining": "Repeat from Studio with each newly supported consumer class after publication, not just missing face and broken-link fixtures. Blank Studio publication replay is a separate cargo probe."
   }
 }

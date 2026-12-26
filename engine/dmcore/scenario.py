@@ -151,6 +151,9 @@ def pc_sheet_data(member: dict) -> dict:
         "backstory": dict(member.get("backstory") or {})
         if isinstance(member.get("backstory"), dict) else {},
     }
+    # Custom sheet keys live under fields. Zero is a present value.
+    if isinstance(member.get("fields"), dict):
+        data["fields"] = deepcopy(member["fields"])
     for key in CREATION_KEYS:
         if key in member and member[key] not in (None, ""):
             data[key] = deepcopy(member[key])

@@ -66,7 +66,7 @@ def prove_blank_studio_book(draft):
                 with StateStore(path, enable_mirror=False) as store:
                     campaign = Scenario.from_dict(scene).build_campaign(key, seed=seed)
                     for member in party:
-                        campaign.entities[member["id"]].data["fields"] = dict(member["fields"])
+                        assert campaign.entities[member["id"]].data.get("fields") == member["fields"]
                     campaign.seed = seed
                     campaign.deterministic = True
                     campaign.play_source = "human"

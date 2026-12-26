@@ -456,3 +456,70 @@ class MechanicalNeutrality(unittest.TestCase):
                         execute_action({"type": "kernel_action", "actor": "pc", "action": "sail",
                                         "command_id": "depart"}, host)
                         self.assertEqual(panel(host, pc)["resources"][0]["current"], expected - 1)
+
+    def test_party_custom_fields_survive_construction_refusal_and_replay(self):
+        """M2.0: party custom fields seed the seated balance and survive replay."""
+        from tempfile import TemporaryDirectory
+
+        from dmcore.dice import Roller
+        from dmcore.engine import EngineError
+        from dmcore.playtest_stats import replay_playthrough
+
+        spend = _check("sound", "Sound")
+        spend["cost"] = [{"resource": "sounding", "amount": 1}]
+        spend["available"] = {"calc": "gte", "of": [{"ref": "resource.sounding"}, {"lit": 1}]}
+        doc = document([spend], revision="tide-fields", resources=[
+            {"id": "sounding", "label": "Sounding", "owner": "personal", "initial": 0,
+             "min": 0, "max": 9, "sheet": {"field": "tide"}},
+        ])
+        party = [
+            {"id": "mara", "name": "Mara", "fields": {"tide": 1}},
+            {"id": "bo", "name": "Bo", "fields": {"tide": 0}},
+        ]
+        scene = {
+            "id": "tide-fields", "title": "The sounding", "ruleset": "tide-fields",
+            "starting_location": "quay", "locations": [{"id": "quay", "name": "Quay"}],
+            "party": party,
+        }
+        with TemporaryDirectory() as directory, patch.object(
+            systems, "OVERLAY_DIR", Path(directory)
+        ), core_bridge.python_gameplay_disabled():
+            systems.save_profile({
+                "id": "tide-fields", "name": "Tide Fields", "family": "blank",
+                "procedures": doc, "procedures_intent": "replace",
+            })
+            path = str(Path(directory) / "campaign.sqlite")
+            with StateStore(path, enable_mirror=False) as store:
+                campaign = Scenario.from_dict(scene).build_campaign("tide-fields", seed=1)
+                self.assertEqual(campaign.entities["mara"].data.get("fields"), {"tide": 1})
+                self.assertEqual(campaign.entities["bo"].data.get("fields"), {"tide": 0})
+                campaign.seed = 1
+                campaign.deterministic = True
+                campaign.play_source = "human"
+                campaign.scenario_revision = store.upsert_scenario_version(
+                    "tide-fields", scene, source="play")
+                store.create_campaign(campaign)
+                engine = Engine(campaign, store=store, roller=Roller(seed=1))
+                mara = panel(engine, campaign.entities["mara"])
+                bo = panel(engine, campaign.entities["bo"])
+                self.assertEqual(next(r["current"] for r in mara["resources"] if r["id"] == "sounding"), 1)
+                self.assertEqual(next(r["current"] for r in bo["resources"] if r["id"] == "sounding"), 0)
+                self.assertFalse(next(a["blocked"] for a in mara["actions"] if a["id"] == "sound"))
+                self.assertTrue(next(a["blocked"] for a in bo["actions"] if a["id"] == "sound"))
+                before = dict(store.load_campaign("tide-fields").procedure_state or {})
+                with self.assertRaises(EngineError):
+                    execute_action({
+                        "type": "kernel_action", "actor": "bo", "action": "sound",
+                        "command_id": "unaffordable",
+                    }, engine)
+                self.assertEqual(store.load_campaign("tide-fields").procedure_state or {}, before)
+                self.assertEqual(engine.roller.history, [])
+            with StateStore(path, enable_mirror=False) as store:
+                replay = replay_playthrough(store, "tide-fields")
+                self.assertTrue(replay["ok"], replay)
+                restored = Engine(store.load_campaign("tide-fields"), store=store)
+                self.assertEqual(restored.campaign.entities["bo"].data.get("fields"), {"tide": 0})
+                self.assertTrue(next(
+                    a["blocked"] for a in panel(restored, restored.campaign.entities["bo"])["actions"]
+                    if a["id"] == "sound"
+                ))
