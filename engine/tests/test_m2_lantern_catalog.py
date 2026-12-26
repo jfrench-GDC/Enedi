@@ -188,3 +188,14 @@ class CatalogLanternProcedurePlay(unittest.TestCase):
         })
         self.assertFalse(sampled.get("diagnostics"), sampled)
         self.assertEqual((sampled.get("result") or {}).get("status"), "completed", sampled)
+        result = sampled.get("result") or {}
+        zones = result.get("zones") or {}
+        self.assertEqual(zones.get("pc.zone.hand") or zones.get("pc/hand"), [])
+        self.assertEqual(
+            zones.get("pc.zone.spent") or zones.get("pc/spent"),
+            ["lantern_notes"],
+        )
+        self.assertEqual(
+            zones.get("mark.zone.hand") or zones.get("mark/hand"),
+            ["tangled_mark"],
+        )

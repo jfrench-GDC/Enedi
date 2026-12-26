@@ -1472,6 +1472,7 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
             .child(press(k, "Keep a result", "procedure-add-hold", false, add_hold))
             .child(press(k, "Branch on a held result", "procedure-add-held-branch", false, add_held_branch))
             .child(press(k, "Draw a card", "procedure-add-draw", false, add_draw))
+            .child(press(k, "Move a card", "procedure-add-move", false, add_move))
             .child(press(k, "Draw a token", "procedure-add-token", false, add_token))
             .child(press(k, "Add a roll", "procedure-add-roll", false, |studio| {
                 let name = format!("roll_{}", procedures(studio).iter().find(|p| pid(p) == open_id(studio))
@@ -1520,7 +1521,8 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
             .child(press(k, "Extract", "procedure-extract-step", false, |studio| extract_step(studio)))
             .child(press(k, "Undo", "procedure-step-undo", false, |studio| undo_outline(studio)))
             .child(press(k, "Duplicate", "procedure-duplicate", false, |studio| duplicate_selected(studio)))
-            .child(press(k, "Move up", "procedure-move-up", false, |studio| move_selected(studio, -1)));
+            .child(press(k, "Move up", "procedure-move-up", false, |studio| move_selected(studio, -1)))
+            .child(press(k, "Remove step", "procedure-remove-step", false, remove_step));
         page = page.child(actions);
     }
     page
@@ -4207,6 +4209,50 @@ fn step_controls(s: &Studio, k: &Kit, step: &Value) -> El {
                     object.insert("to".into(), json!(id));
                 }));
         }
+        "move" => {
+            let cards = engine_card_choices(s);
+            let zones = zone_choices(s);
+            if cards.is_empty() {
+                panel = panel.child(
+                    shell::prose(k, "Add a card in Engine values before a move can name one.")
+                        .key("engine-move-needs-card"),
+                );
+            }
+            if zones.is_empty() {
+                panel = panel.child(
+                    shell::prose(k, "Add a pile before a move can name one.")
+                        .key("engine-move-needs-zone"),
+                );
+            }
+            let card = step.get("card").and_then(Value::as_str).unwrap_or("");
+            let from = step.get("from").and_then(Value::as_str).unwrap_or("");
+            let to = step.get("to").and_then(Value::as_str).unwrap_or("");
+            panel = panel
+                .child(shell::kicker(k, "Card"))
+                .child(choice_row(
+                    k,
+                    &cards,
+                    "engine-move-card",
+                    card,
+                    |object, id| {
+                        object.insert("card".into(), json!(id));
+                    },
+                ))
+                .child(shell::kicker(k, "From"))
+                .child(choice_row(
+                    k,
+                    &zones,
+                    "engine-move-from",
+                    from,
+                    |object, id| {
+                        object.insert("from".into(), json!(id));
+                    },
+                ))
+                .child(shell::kicker(k, "To"))
+                .child(choice_row(k, &zones, "engine-move-to", to, |object, id| {
+                    object.insert("to".into(), json!(id));
+                }));
+        }
         "cancel" => {
             let refund = step.get("refund").and_then(Value::as_bool).unwrap_or(false);
             panel = panel.child(press(
@@ -4601,12 +4647,31 @@ fn add_compare(s: &mut Studio) {
         s,
         json!({"op": "compare", "as": "margin", "left": {"read": "roll", "reading": "sum"}, "right": right}),
     );
+    keep_output(s, "margin", "number");
 }
 
 pub(crate) fn add_draw(s: &mut Studio) {
-    let cards = pile(s, "cards");
+    let engine = engine_card_ids(s);
+    let cards = if engine.is_empty() {
+        pile(s, "cards")
+    } else {
+        engine.iter().map(|id| json!(id)).collect()
+    };
     let waiting = cards.is_empty();
     let mut doc = document_map(s);
+    if !engine.is_empty() {
+        let zones = doc.entry("zones").or_insert_with(|| json!([]));
+        if let Some(list) = zones.as_array_mut() {
+            if let Some(zone) = list
+                .iter_mut()
+                .find(|zone| zone.get("id").and_then(Value::as_str) == Some("draw"))
+            {
+                if let Some(object) = zone.as_object_mut() {
+                    object.insert("initial".into(), json!(cards.clone()));
+                }
+            }
+        }
+    }
     ensure_zone(&mut doc, "draw", cards);
     ensure_zone(&mut doc, "hand", Vec::new());
     ensure_zone(&mut doc, "discard", Vec::new());
@@ -4618,8 +4683,182 @@ pub(crate) fn add_draw(s: &mut Studio) {
         }),
     );
     if waiting {
-        s.status = "Add cards in Kit. They fill the draw pile.".into();
+        s.status = "Add a card in Engine values. They fill the draw pile.".into();
     }
+}
+
+fn engine_card_ids(s: &Studio) -> Vec<String> {
+    engine_card_choices(s)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect()
+}
+
+fn engine_card_choices(s: &Studio) -> Vec<(String, String)> {
+    s.mechanic("procedures")
+        .and_then(|doc| doc.get("cards").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|card| {
+            let id = pid(&card);
+            if id.is_empty() {
+                return None;
+            }
+            Some((id, label_of(&card)))
+        })
+        .collect()
+}
+
+pub(crate) fn add_move(s: &mut Studio) {
+    let cards = engine_card_choices(s);
+    let zones = zone_choices(s);
+    if cards.is_empty() {
+        s.status = "Add a card in Engine values before moving one.".into();
+        return;
+    }
+    if zones.len() < 2 {
+        s.status = "Add two piles before moving a card.".into();
+        return;
+    }
+    add_step(
+        s,
+        json!({
+            "op": "move",
+            "card": cards[0].0,
+            "from": zones[0].0,
+            "to": zones[1].0
+        }),
+    );
+}
+
+fn remove_step(s: &mut Studio) {
+    snapshot(s);
+    let Some(current) = current_id(s) else {
+        return;
+    };
+    let at = s
+        .drafts
+        .get(STEP)
+        .and_then(|edit| edit.text.parse::<usize>().ok());
+    let Some(at) = at else {
+        return;
+    };
+    let mut doc = document_map(s);
+    let Some(rows) = doc.get_mut("procedures").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let Some(proc) = rows
+        .iter_mut()
+        .find(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str()))
+    else {
+        return;
+    };
+    let Some(steps) = proc.get_mut("steps").and_then(Value::as_array_mut) else {
+        return;
+    };
+    if at >= steps.len() {
+        return;
+    }
+    steps.remove(at);
+    let next = at.min(steps.len().saturating_sub(1));
+    save_document(s, doc);
+    prune_outputs(s);
+    if steps_len(s) == 0 {
+        s.drafts.remove(STEP);
+    } else {
+        remember(s, STEP, &next.to_string());
+    }
+}
+
+fn produced_names(steps: &[Value]) -> Vec<String> {
+    let mut names = Vec::new();
+    for step in steps {
+        if let Some(name) = step.get("as").and_then(Value::as_str) {
+            names.push(name.to_string());
+        }
+        if step.get("op").and_then(Value::as_str) == Some("set") {
+            if let Some(name) = step.get("name").and_then(Value::as_str) {
+                names.push(name.to_string());
+            }
+        }
+        for side in ["then", "else", "steps"] {
+            if let Some(rows) = step.get(side).and_then(Value::as_array) {
+                names.extend(produced_names(rows));
+            }
+        }
+    }
+    names
+}
+
+fn prune_outputs(s: &mut Studio) {
+    let Some(current) = current_id(s) else {
+        return;
+    };
+    let mut doc = document_map(s);
+    let Some(proc) = doc
+        .get_mut("procedures")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| {
+            rows.iter_mut()
+                .find(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str()))
+        })
+    else {
+        return;
+    };
+    let produced = produced_names(
+        proc.get("steps")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]),
+    );
+    if let Some(outputs) = proc.get_mut("outputs").and_then(Value::as_array_mut) {
+        outputs.retain(|row| {
+            row.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| produced.iter().any(|have| have == name))
+        });
+    }
+    save_document(s, doc);
+}
+
+fn keep_output(s: &mut Studio, name: &str, kind: &str) {
+    let Some(current) = current_id(s) else {
+        return;
+    };
+    let mut doc = document_map(s);
+    let Some(proc) = doc
+        .get_mut("procedures")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| {
+            rows.iter_mut()
+                .find(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str()))
+        })
+    else {
+        return;
+    };
+    let outputs = proc
+        .as_object_mut()
+        .map(|object| object.entry("outputs").or_insert_with(|| json!([])));
+    if let Some(outputs) = outputs.and_then(Value::as_array_mut) {
+        if !outputs
+            .iter()
+            .any(|row| row.get("name").and_then(Value::as_str) == Some(name))
+        {
+            outputs.push(json!({"name": name, "type": kind}));
+        }
+    }
+    save_document(s, doc);
+}
+
+fn steps_len(s: &Studio) -> usize {
+    let Some(current) = current_id(s) else {
+        return 0;
+    };
+    procedures(s)
+        .into_iter()
+        .find(|row| pid(row) == current)
+        .and_then(|row| row.get("steps").and_then(Value::as_array).map(Vec::len))
+        .unwrap_or(0)
 }
 
 pub(crate) fn add_token(s: &mut Studio) {
