@@ -457,8 +457,8 @@ class TestCampaignSegment(unittest.TestCase):
         path = str(Path(folder.name) / "camp.sqlite")
         store = StateStore(path, enable_mirror=False)
         try:
-            self.assertEqual(store.schema_version(), 3)
-            self.assertEqual(SCHEMA_VERSION, 3)
+            self.assertEqual(store.schema_version(), SCHEMA_VERSION)
+            self.assertEqual(SCHEMA_VERSION, 4)
             session, command, events = self._rows()
             with self.assertRaises(ProcedureError):
                 commit_campaign_segment(store, "camp", session, command, events, crash=True)
@@ -575,7 +575,7 @@ class TestCampaignSegment(unittest.TestCase):
                 2,
             )
             self.assertEqual(recovered.conn.execute("SELECT COUNT(*) AS n FROM edges").fetchone()["n"], 2)
-            self.assertEqual(recovered.schema_version(), 3)
+            self.assertEqual(recovered.schema_version(), SCHEMA_VERSION)
             recovered.close()
         finally:
             folder.cleanup()
