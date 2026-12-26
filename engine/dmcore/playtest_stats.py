@@ -1022,12 +1022,14 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
     engine = open_replay(store, c, persist=False)
     state = c.procedure_state if isinstance(c.procedure_state, dict) else {}
     pending = state.get("pending") if isinstance(state.get("pending"), dict) else {}
+    runtime = c.runtime if isinstance(c.runtime, dict) else {}
+    nested = isinstance(runtime.get("procedures"), dict)
     seated = (
-        (c.runtime or {}).get("kind") == "procedures"
+        runtime.get("kind") == "procedures"
         or bool(state)
         or pending.get("kind") == "waiting_roll"
     )
-    if (c.runtime or {}).get("kind") == "procedures" or state.get("executor"):
+    if runtime.get("kind") == "procedures" or (state.get("executor") and not nested):
         from . import procedure_play
 
         try:
@@ -1042,7 +1044,7 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
                 "status": engine.campaign.status,
                 "divergences": [{"note": str(exc)}],
             }
-    elif state and pending.get("kind") != "waiting_roll":
+    elif (nested or state) and pending.get("kind") != "waiting_roll":
         # A catalog check can land before the first leftover pins an executor.
         engine.campaign.procedure_state = {}
     # Host applies each logged command so the roller stream matches (R5).

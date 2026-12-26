@@ -646,9 +646,25 @@ def _executor_pin(state) -> str:
         if current not in core_bridge.EXECUTORS:
             raise EngineError(f"EXECUTOR_INCOMPATIBLE: {current}")
         return current
-    if isinstance(state, dict) and any(state.get(key) for key in _PLAYED):
+    if isinstance(state, dict) and _unpinned_play(state):
         return core_bridge.PYTHON
     return core_bridge.for_new_campaign()
+
+
+def _unpinned_play(state) -> bool:
+    """True when an older save already played without an executor pin.
+
+    A parked waiting_roll on a new campaign is not that history. Other pending
+    decisions and seated values still keep an unpinned save on Python.
+    """
+    for key in _PLAYED:
+        value = state.get(key)
+        if not value:
+            continue
+        if key == "pending" and isinstance(value, dict) and value.get("kind") == "waiting_roll":
+            continue
+        return True
+    return False
 
 
 def _campaign_executor(engine) -> str:
