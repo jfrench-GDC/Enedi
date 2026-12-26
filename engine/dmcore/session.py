@@ -1176,7 +1176,13 @@ def _waiting_roll_receipt(engine: Engine, pending: dict | None, command_id: str 
 def _waiting_action_seq(engine: Engine) -> int | None:
     store = getattr(engine, "store", None)
     campaign = getattr(engine, "campaign", None)
-    if store is None or campaign is None or not hasattr(store, "load_action_log"):
+    if store is None or campaign is None:
+        return None
+    lookup = getattr(store, "waiting_roll_seq", None)
+    if callable(lookup):
+        found = lookup(campaign.id)
+        return None if found is None else int(found)
+    if not hasattr(store, "load_action_log"):
         return None
     for row in reversed(store.load_action_log(campaign.id)):
         receipt = row.get("receipt") if isinstance(row.get("receipt"), dict) else {}
@@ -1290,7 +1296,11 @@ def _log_finished_roll(engine, seq, spec, result, chooser, command_id, digest):
     campaign = engine.campaign
     receipt = _stored_receipt(engine, result, command_id)
     if store is not None and seq is not None:
-        later = any(int(row["seq"]) > seq for row in store.load_action_log(campaign.id))
+        last = getattr(store, "last_action_seq", None)
+        if callable(last):
+            later = int(last(campaign.id) or 0) > seq
+        else:
+            later = any(int(row["seq"]) > seq for row in store.load_action_log(campaign.id))
         if not later:
             store.finish_waiting_step(
                 campaign.id, seq, spec,

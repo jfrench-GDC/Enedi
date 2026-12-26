@@ -162,13 +162,54 @@ def test_requirement_15_direct_d20_attack_parks_before_the_to_hit(tmp_path):
             engine.attack("ada", "bo", command_id="d20-attack")
         saved = store.load_campaign("d20-direct")
         assert saved.entities == before
-        assert saved.procedure_state["pending"]["route"] == "attack"
+        assert saved.procedure_state["pending"]["route"] == "procedure"
 
     with StateStore(str(path), enable_mirror=False) as store:
         engine = Engine(store.load_campaign("d20-direct"), store=store, roller=Roller(seed=4))
         outcome = engine.attack("ada", "bo", command_id="d20-attack")
         assert outcome.natural >= 1
         replay = replay_playthrough(store, "d20-direct")
+        assert replay["ok"], replay
+
+
+def test_requirement_15_historical_d20_attack_still_parks_the_catalog_blow(tmp_path):
+    source = {
+        "id": "d20-old-attack", "title": "Hall", "ruleset": "d20",
+        "starting_location": "hall", "locations": [{"id": "hall", "name": "Hall"}],
+        "party": [
+            {"id": "ada", "name": "Ada", "hp": 10, "ac": 12, "to_hit": 2, "damage": "1d4",
+             "abilities": {"STR": 2, "DEX": 3}},
+            {"id": "bo", "name": "Bo", "hp": 10, "ac": 10, "to_hit": 0, "damage": "1d4",
+             "abilities": {"STR": 1, "DEX": 1}},
+        ],
+    }
+    path = tmp_path / "d20-old.sqlite"
+    with StateStore(str(path), enable_mirror=False) as store:
+        campaign = Scenario.from_dict(source).build_campaign(
+            "d20-old-attack", seed=4, pinned_runtime={"kind": "legacy"},
+        )
+        campaign.seed = 4
+        campaign.deterministic = True
+        campaign.play_source = "human"
+        campaign.scenario_revision = store.upsert_scenario_version(
+            "d20-old-attack", source, source="play",
+        )
+        store.create_campaign(campaign)
+        engine = Engine(campaign, store=store, roller=Roller(seed=4))
+        store.save(engine.campaign)
+        before = deepcopy(store.load_campaign("d20-old-attack").entities)
+        with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+              pytest.raises(InterruptedError)):
+            engine.attack("ada", "bo", command_id="d20-old-attack")
+        saved = store.load_campaign("d20-old-attack")
+        assert saved.entities == before
+        assert saved.procedure_state["pending"]["route"] == "attack"
+
+    with StateStore(str(path), enable_mirror=False) as store:
+        engine = Engine(store.load_campaign("d20-old-attack"), store=store, roller=Roller(seed=4))
+        outcome = engine.attack("ada", "bo", command_id="d20-old-attack")
+        assert outcome.natural >= 1
+        replay = replay_playthrough(store, "d20-old-attack")
         assert replay["ok"], replay
 
 
@@ -285,6 +326,355 @@ def test_requirement_15_simultaneous_python_runner_keeps_the_first_answer():
     finished = procedures.resume(first["session"], {"option": "no", "actor": "ada"})
     assert finished["status"] == "completed"
     assert finished["values"]['["track", "tide"]'] == 1
+
+
+def _procedure_campaign(store, name, doc, party, seed=7):
+    from pathlib import Path
+    import tempfile
+
+    from dmcore import systems
+
+    folder = tempfile.TemporaryDirectory()
+    overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+    overlay.start()
+    systems.save_profile({
+        "id": name, "name": name, "family": "blank",
+        "procedures": doc, "procedures_intent": "replace",
+    })
+    scene = {
+        "id": name, "title": "Hall", "ruleset": name,
+        "starting_location": "hall",
+        "locations": [{"id": "hall", "name": "Hall"}],
+        "party": party,
+    }
+    engine = _store_campaign(store, name, scene, seed)
+    return engine, overlay, folder
+
+
+def test_requirement_15_dicebound_pool_parks_before_the_faces():
+    _, engine, store = dock()
+    before_pool = deepcopy(engine._resolve("pc").data.get("pool"))
+    before_dice = deepcopy(engine._resolve("pc").data.get("dice"))
+    with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+          pytest.raises(InterruptedError)):
+        engine.roll_round("pc", command_id="pool-round")
+    saved = store.load_campaign(engine.campaign.id)
+    assert saved.entities["pc"].data.get("pool") == before_pool
+    assert saved.entities["pc"].data.get("dice") == before_dice
+    assert saved.procedure_state["pending"]["route"] == "roll_round"
+    restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+    with pytest.raises(EngineError, match="Waiting for the roll"):
+        restored.spend_face_point("pc", "ash", 2, "Insight", command_id="face-while-pool")
+    pool = restored.roll_round("pc", command_id="pool-round")
+    assert isinstance(pool, dict)
+    with patch.object(restored.roller, "roll", side_effect=AssertionError("unexpected redraw")):
+        again = restored.roll_round("pc", command_id="pool-round")
+    assert again == pool
+
+
+def test_requirement_15_dicebound_strike_parks_before_the_cost_and_the_die(tmp_path):
+    _, engine, store = dock()
+    loc = engine.campaign.entities.get(engine.campaign.current_location)
+    if loc is not None:
+        loc.data["environment"] = "lit"
+    engine._scene(engine._resolve("pc"), create=True)["threat"] = True
+    townsman_here(engine)
+    engine._resolve("pc").data["pool"] = {"Brawn": 2}
+    before_pool = dict(engine._resolve("pc").data["pool"])
+    before_hp = engine._resolve("enemy-Red Townsman").hp
+    with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+          pytest.raises(InterruptedError)):
+        engine.strike("pc", "red townsman", attribute="Brawn", command_id="fist")
+    saved = store.load_campaign(engine.campaign.id)
+    assert saved.entities["pc"].data["pool"] == before_pool
+    assert saved.entities["enemy-Red Townsman"].hp == before_hp
+    assert saved.procedure_state["pending"]["route"] == "strike"
+    restored = Engine(saved, store=store)
+    restored.roller = FakeRoller([15])
+    struck = restored.strike("pc", "red townsman", attribute="Brawn", command_id="fist")
+    assert struck["hit"] is True
+    assert restored._resolve("pc").data["pool"] == {"Brawn": 1}
+    with patch.object(restored.roller, "roll", side_effect=AssertionError("unexpected redraw")):
+        again = restored.strike("pc", "red townsman", attribute="Brawn", command_id="fist")
+    assert again["d20"] == struck["d20"]
+
+
+def test_requirement_15_dicebound_face_refuses_an_open_pool_and_keeps_the_point():
+    from dmcore.dice import normalise_face
+
+    _, engine, store = dock()
+    pc = engine._resolve("pc")
+    pc.data["face_points"] = 1
+    ash = next(i for i, die in enumerate(pc.data["dice"]) if die.get("id") == "ash")
+    blank = next(
+        i for i, face in enumerate(pc.data["dice"][ash]["faces"])
+        if not normalise_face(face)
+    )
+    engine.stop_at_roll_pause = True
+    paused = execute_action(
+        {"type": "roll_round", "actor": "pc", "command_id": "hold-pool"},
+        engine,
+    )
+    assert paused["status"] == "waiting_roll"
+    before = engine.campaign.state_signature()
+    with pytest.raises(EngineError, match="Waiting for the roll"):
+        engine.spend_face_point("pc", ash, blank, "Insight", command_id="face-held")
+    assert engine.campaign.state_signature() == before
+    assert engine._resolve("pc").data["face_points"] == 1
+    engine.stop_at_roll_pause = False
+    execute_action({"type": "roll_round", "actor": "pc", "command_id": "hold-pool"}, engine)
+    spent = engine.spend_face_point("pc", ash, blank, "Insight", command_id="face-after")
+    assert spent["face_points"] == 0
+    again = engine.spend_face_point("pc", ash, blank, "Insight", command_id="face-after")
+    assert again["face_points"] == 0
+
+
+def test_requirement_15_procedure_pool_face_and_strike_park_the_direct_command(tmp_path):
+    from dmcore.blank_play import change_face_document, open_pool_document, strike_document
+
+    party = [{"id": "ada", "name": "Ada", "hp": 10}, {"id": "bo", "name": "Bo", "hp": 10}]
+    path = tmp_path / "procedure-dice.sqlite"
+    with core_bridge.python_gameplay_disabled():
+        with StateStore(str(path), enable_mirror=False) as store:
+            engine, overlay, folder = _procedure_campaign(
+                store, "pool-direct", open_pool_document(), party,
+            )
+            try:
+                before = deepcopy(store.load_campaign("pool-direct").entities)
+                with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+                      pytest.raises(InterruptedError)):
+                    engine.kernel_action("ada", "open_pool", command_id="pool-direct")
+                saved = store.load_campaign("pool-direct")
+                assert saved.entities["ada"].hp == before["ada"].hp
+                assert saved.entities["bo"].hp == before["bo"].hp
+                assert saved.procedure_state["pending"]["route"] == "procedure"
+            finally:
+                overlay.stop()
+                folder.cleanup()
+
+        with StateStore(str(path), enable_mirror=False) as store:
+            engine = Engine(store.load_campaign("pool-direct"), store=store, roller=Roller(seed=7))
+            opened = engine.kernel_action("ada", "open_pool", command_id="pool-direct")
+            assert opened["outcome"]["id"] == "resolved"
+            with patch.object(engine.roller, "roll", side_effect=AssertionError("unexpected redraw")):
+                again = engine.kernel_action("ada", "open_pool", command_id="pool-direct")
+            assert again["duplicate"] is True
+
+    face_doc = change_face_document()
+    pool_doc = open_pool_document()
+    face_doc["procedures"].extend(pool_doc["procedures"])
+    face_doc["dice"] = pool_doc["dice"]
+    with core_bridge.python_gameplay_disabled():
+        with StateStore(enable_mirror=False) as store:
+            engine, overlay, folder = _procedure_campaign(
+                store, "face-held", face_doc, party,
+            )
+            try:
+                engine.stop_at_roll_pause = True
+                paused = execute_action({
+                    "type": "kernel_action", "actor": "ada", "action": "open_pool",
+                    "command_id": "face-pool",
+                }, engine)
+                assert paused["outcome"]["id"] == "waiting"
+                before = engine.campaign.state_signature()
+                with pytest.raises(EngineError, match="Waiting for the roll"):
+                    engine.kernel_action("ada", "change_face", command_id="face-during-pool")
+                assert engine.campaign.state_signature() == before
+            finally:
+                overlay.stop()
+                folder.cleanup()
+
+    with core_bridge.python_gameplay_disabled():
+        with StateStore(str(tmp_path / "strike-direct.sqlite"), enable_mirror=False) as store:
+            engine, overlay, folder = _procedure_campaign(
+                store, "strike-direct", strike_document(), party,
+            )
+            try:
+                before_pool = deepcopy(store.load_campaign("strike-direct").entities)
+                with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+                      pytest.raises(InterruptedError)):
+                    engine.kernel_action(
+                        "ada", "strike", target="bo", command_id="strike-direct",
+                    )
+                saved = store.load_campaign("strike-direct")
+                assert saved.entities["ada"].hp == before_pool["ada"].hp
+                assert saved.entities["bo"].hp == before_pool["bo"].hp
+                assert saved.procedure_state["pending"]["route"] == "procedure"
+                engine = Engine(saved, store=store, roller=Roller(seed=7))
+                struck = engine.kernel_action(
+                    "ada", "strike", target="bo", command_id="strike-direct",
+                )
+                assert struck["outcome"]["id"] == "resolved"
+            finally:
+                overlay.stop()
+                folder.cleanup()
+
+
+@pytest.mark.parametrize("ruleset,action,needs_target", [
+    ("d20", "attack", True),
+    ("fifth", "attack", True),
+    ("fourth", "attack", True),
+    ("osr", "attack", True),
+    ("tiny", "advantage", False),
+    ("icrpg", "hard", False),
+    ("gurps", "success", False),
+    ("ore", "strike", True),
+])
+def test_requirement_15_wave3_procedure_combat_parks_the_direct_command(
+    ruleset, action, needs_target, tmp_path,
+):
+    source = {
+        "id": f"{ruleset}-combat", "title": "Hall", "ruleset": ruleset,
+        "starting_location": "hall",
+        "locations": [{"id": "hall", "name": "Hall"}],
+        "party": [
+            {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10, "fp": 1,
+             "abilities": {"STR": 4, "WIS": 4, "DEX": 2, "CON": 1},
+             "skills": {"Guns": 9, "Fighting": 9}, "stats": {"DEX": 4, "Dodge": 9}},
+            {"id": "bo", "name": "Bo", "hp": 10, "max_hp": 10, "fp": 1,
+             "abilities": {"STR": 1, "WIS": 1, "DEX": 1, "CON": 1},
+             "skills": {"Guns": 18, "Fighting": 9}, "stats": {"DEX": 1, "Dodge": 7}},
+        ],
+    }
+    path = tmp_path / f"{ruleset}.sqlite"
+    with core_bridge.python_gameplay_disabled():
+        with StateStore(str(path), enable_mirror=False) as store:
+            engine = _store_campaign(store, f"{ruleset}-combat", source, 7)
+            assert engine.procedure_doc is not None
+            before = deepcopy(store.load_campaign(f"{ruleset}-combat").entities)
+            kwargs = {"command_id": f"{ruleset}-blow"}
+            if needs_target:
+                kwargs["target"] = "bo"
+            with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+                  pytest.raises(InterruptedError)):
+                engine.kernel_action("ada", action, **kwargs)
+            saved = store.load_campaign(f"{ruleset}-combat")
+            assert saved.entities["ada"].hp == before["ada"].hp
+            assert saved.entities["bo"].hp == before["bo"].hp
+            assert saved.procedure_state["pending"]["route"] == "procedure"
+            assert saved.procedure_state["pending"]["spec"]["command_id"] == f"{ruleset}-blow"
+
+        with StateStore(str(path), enable_mirror=False) as store:
+            engine = Engine(store.load_campaign(f"{ruleset}-combat"), store=store, roller=Roller(seed=7))
+            kwargs = {"command_id": f"{ruleset}-blow"}
+            if needs_target:
+                kwargs["target"] = "bo"
+            with pytest.raises(EngineError, match="Waiting for the roll"):
+                engine.kernel_action("bo", action, command_id="other-blow",
+                                     **({"target": "ada"} if needs_target else {}))
+            finished = engine.kernel_action("ada", action, **kwargs)
+            assert finished["outcome"]["id"] in ("resolved", "success", "failure")
+            with patch.object(engine.roller, "roll", side_effect=AssertionError("unexpected redraw")):
+                again = engine.kernel_action("ada", action, **kwargs)
+            assert again["duplicate"] is True
+            replay = replay_playthrough(store, f"{ruleset}-combat")
+            assert replay["ok"], replay
+
+
+def test_requirement_15_frame_procedure_retrieve_and_later_seal(tmp_path):
+    from dmcore.blank_play import quorum_retrieve_document, quorum_seal_document
+
+    party = [
+        {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10, "role": "composer",
+         "abilities": {"STR": 1}},
+        {"id": "bo", "name": "Bo", "hp": 11, "max_hp": 11, "role": "scout",
+         "abilities": {"STR": 2}},
+    ]
+    path = tmp_path / "frame.sqlite"
+    with core_bridge.python_gameplay_disabled():
+        with StateStore(str(path), enable_mirror=False) as store:
+            engine, overlay, folder = _procedure_campaign(
+                store, "frame-retrieve", quorum_retrieve_document(), party,
+            )
+            try:
+                before = deepcopy(store.load_campaign("frame-retrieve").entities)
+                with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+                      pytest.raises(InterruptedError)):
+                    engine.kernel_action("ada", "retrieve", command_id="frame-retrieve")
+                saved = store.load_campaign("frame-retrieve")
+                assert saved.entities["ada"].hp == before["ada"].hp
+                assert saved.entities["bo"].hp == before["bo"].hp
+                assert saved.procedure_state["pending"]["route"] == "procedure"
+            finally:
+                overlay.stop()
+                folder.cleanup()
+
+        with StateStore(str(path), enable_mirror=False) as store:
+            engine = Engine(
+                store.load_campaign("frame-retrieve"), store=store, roller=Roller(seed=7),
+            )
+            with pytest.raises(EngineError, match="Waiting for the roll"):
+                engine.kernel_action("bo", "retrieve", command_id="other-retrieve")
+            finished = engine.kernel_action("ada", "retrieve", command_id="frame-retrieve")
+            assert finished["outcome"]["id"] in ("resolved", "success", "failure")
+            with patch.object(engine.roller, "roll", side_effect=AssertionError("unexpected redraw")):
+                again = engine.kernel_action("ada", "retrieve", command_id="frame-retrieve")
+            assert again["duplicate"] is True
+
+    with core_bridge.python_gameplay_disabled():
+        with StateStore(enable_mirror=False) as store:
+            engine, overlay, folder = _procedure_campaign(
+                store, "frame-seal", quorum_seal_document(), party,
+            )
+            try:
+                sealed = engine.kernel_action("ada", "seal", command_id="frame-seal")
+                assert sealed["outcome"]["id"] == "resolved"
+                again = engine.kernel_action("ada", "seal", command_id="frame-seal")
+                assert again["duplicate"] is True
+            finally:
+                overlay.stop()
+                folder.cleanup()
+
+
+def test_requirement_15_catalog_frame_seal_waits_for_the_retrieve_park(tmp_path):
+    source = {
+        "id": "quorum-frame", "title": "Hall", "ruleset": "quorum",
+        "starting_location": "hall",
+        "locations": [{"id": "hall", "name": "Hall"}],
+        "party": [
+            {"id": "ada", "name": "Ada", "hp": 10, "role": "composer",
+             "attention": 5, "refresh_attention": 5},
+            {"id": "bo", "name": "Bo", "hp": 10, "role": "scout",
+             "attention": 5, "refresh_attention": 5},
+        ],
+        "facts": [{"id": "seed-carrier", "text": "Carrier holds"}],
+        "quorum": {
+            "opacity": 4,
+            "cache": [{"id": "note", "text": "Read this"}],
+            "ledger": [{"id": "seed-carrier", "text": "Carrier holds"}],
+        },
+    }
+    path = tmp_path / "quorum-frame.sqlite"
+    with StateStore(str(path), enable_mirror=False) as store:
+        engine = _store_campaign(store, "quorum-frame", source, 5)
+        engine.quorum_move(
+            "ada", "propose", text="Carrier holds", cites=["seed-carrier"],
+            command_id="frame-propose",
+        )
+        engine.quorum_move("bo", "pass", command_id="frame-pass")
+        engine.stop_at_roll_pause = True
+        paused = execute_action(
+            {"type": "retrieve", "actor": "ada", "command_id": "frame-retrieve"},
+            engine,
+        )
+        assert paused["status"] == "waiting_roll"
+        before = engine.campaign.state_signature()
+        with pytest.raises(EngineError, match="Waiting for the roll"):
+            engine.quorum_move("ada", "seal", command_id="frame-seal")
+        with pytest.raises(EngineError, match="Waiting for the roll"):
+            engine.quorum_move("bo", "cite", warrant="w", cite="seed-carrier",
+                               command_id="frame-cite")
+        assert engine.campaign.state_signature() == before
+        engine.stop_at_roll_pause = False
+        execute_action(
+            {"type": "retrieve", "actor": "ada", "command_id": "frame-retrieve"},
+            engine,
+        )
+        sealed = engine.quorum_move("bo", "seal", command_id="frame-seal-after")
+        again = engine.quorum_move("bo", "seal", command_id="frame-seal-after")
+        assert again.get("digest") == sealed.get("digest")
+        replay = replay_playthrough(store, "quorum-frame")
+        assert replay["ok"], replay
 
 
 def test_requirement_15_historical_check_pin_still_draws_immediately():
