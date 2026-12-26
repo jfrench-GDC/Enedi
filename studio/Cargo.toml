@@ -40,7 +40,7 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 base64 = "0.22"
-web-sys = { version = "0.3", features = ["Window", "Location", "Storage", "Headers", "Request", "RequestInit", "RequestMode", "RequestCredentials", "Response", "XmlHttpRequest", "XmlHttpRequestResponseType"] }
+web-sys = { version = "0.3", features = ["Window", "Location", "Storage", "Headers", "Request", "RequestInit", "RequestMode", "RequestCredentials", "Response", "XmlHttpRequest", "XmlHttpRequestResponseType", "Document", "Element", "Node", "HtmlElement"] }
 
 [build-dependencies]
 flate2 = "1"

@@ -23,6 +23,8 @@ pub mod migration;
 pub mod mirror;
 pub mod model;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod native_desk;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod native_host;
 pub mod offers;
 pub mod pack;
@@ -38,6 +40,8 @@ mod python_persist;
 pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod scenario_seed;
 pub mod session_host;
 pub mod sheet;
 pub mod source;

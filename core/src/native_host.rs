@@ -1,7 +1,8 @@
 //! Native table host. Two clients talk to one saved campaign.
 //!
 //! The host restores session presence from the campaign file, applies attached
-//! procedure commands, and projects each seat. It does not start Python.
+//! procedure commands, and projects each seat. A catalogue table is refused
+//! until the catalog engine runs in Rust.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -37,7 +38,16 @@ impl NativeHost {
             .and_then(|campaigns| campaigns.get(campaign_id))
             .is_some();
         if !already {
-            let campaign = lift_campaign(saved_campaign(path, campaign_id).unwrap_or(campaign));
+            // A Studio seed carries the authored campaign, including secrets the
+            // catalog snapshot does not store. An empty host stub still loads
+            // the saved snapshot when one exists.
+            let stored = saved_campaign(path, campaign_id);
+            let campaign = if campaign_carries_session(&campaign) {
+                campaign
+            } else {
+                stored.unwrap_or(campaign)
+            };
+            let campaign = lift_campaign(campaign);
             let saved = call(json!({
                 "op": "save",
                 "state": state,
@@ -69,6 +79,14 @@ impl NativeHost {
         })
     }
 
+    pub fn has_catalog(&self) -> bool {
+        false
+    }
+
+    pub fn catalog_request(&self, _body: Value) -> Result<(u16, Value), String> {
+        Err("Catalog campaigns cannot be played until the catalog engine runs in Rust".into())
+    }
+
     pub fn has_table_tokens(&self) -> bool {
         let Ok(state) = self.state.lock() else {
             return false;
@@ -78,6 +96,47 @@ impl NativeHost {
             .and_then(|tokens| tokens.get("host"))
             .and_then(Value::as_str)
             .is_some_and(|token| !token.is_empty())
+    }
+
+    pub fn guest_token_matches(&self, token: &str) -> bool {
+        if token.is_empty() {
+            return false;
+        }
+        self.guest_token() == token
+    }
+
+    pub fn host_token_matches(&self, token: &str) -> bool {
+        if token.is_empty() {
+            return false;
+        }
+        self.host_token() == token
+    }
+
+    pub fn guest_token(&self) -> String {
+        self.token_named("guest")
+    }
+
+    pub fn host_token(&self) -> String {
+        self.token_named("host")
+    }
+
+    fn token_named(&self, name: &str) -> String {
+        let Ok(state) = self.state.lock() else {
+            return String::new();
+        };
+        state
+            .get("tokens")
+            .and_then(|tokens| tokens.get(name))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    }
+
+    pub fn snapshot(&self) -> Value {
+        self.state
+            .lock()
+            .map(|state| state.clone())
+            .unwrap_or(Value::Null)
     }
 
     pub fn request(&self, body: Value) -> Result<Value, String> {
@@ -120,6 +179,23 @@ impl NativeHost {
 fn saved_campaign(path: &str, campaign_id: &str) -> Option<Value> {
     let store = Store::open(path).ok()?;
     store.load_snapshot(campaign_id).ok()
+}
+
+fn campaign_carries_session(campaign: &Value) -> bool {
+    campaign.get("title").is_some()
+        || campaign.get("secret").is_some()
+        || campaign
+            .get("seats")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| !rows.is_empty())
+        || campaign
+            .get("facts")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| !rows.is_empty())
+        || campaign
+            .pointer("/document/procedures")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| !rows.is_empty())
 }
 
 fn lift_campaign(mut campaign: Value) -> Value {
@@ -182,7 +258,6 @@ fn authorize(state: &Value, request: &Value) -> Option<Value> {
 }
 
 fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
-    require_any_role(state, request)?;
     let seat = request.get("seat").and_then(Value::as_str).unwrap_or("");
     let claim_id = request
         .get("claim_id")
@@ -231,6 +306,18 @@ fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
     if holds_private_seat_claim {
         return None;
     }
+    if require_any_role(state, request).is_none() || gm_host_reconnect(state, request) {
+        None
+    } else {
+        require_any_role(state, request)
+    }
+}
+
+fn gm_host_reconnect(state: &Value, request: &Value) -> bool {
+    let connection_id = request
+        .get("connection_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let role = state
         .get("roles")
         .and_then(|roles| roles.get(connection_id))
@@ -241,11 +328,7 @@ fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
         .and_then(Value::as_str)
         .unwrap_or("");
     let given = request.get("token").and_then(Value::as_str).unwrap_or("");
-    if role == Some("gm") && !host.is_empty() && given == host {
-        None
-    } else {
-        Some(denied(state, "this connection is not authenticated"))
-    }
+    role == Some("gm") && !host.is_empty() && given == host
 }
 
 fn require_any_role(state: &Value, request: &Value) -> Option<Value> {
@@ -425,21 +508,288 @@ pub fn serve_forever(host: Arc<NativeHost>, listener: TcpListener) {
 }
 
 fn handle(host: Arc<NativeHost>, mut stream: TcpStream) -> Result<(), String> {
-    let request = read_http_request(&mut stream)?;
+    let http = read_http(&mut stream)?;
+    if let Some(reply) = crate::native_desk::handle(&host, &http) {
+        return write_desk(&mut stream, reply);
+    }
+    if let Some(page) = join_page(&host, &http) {
+        return write_http(&mut stream, page.status, page.content_type, &page.body);
+    }
+    let request = json_request(&http)?;
     let response = host.client_request(request)?;
     let payload = response.to_string();
-    let reply = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        payload.len(),
-        payload
+    write_http(&mut stream, 200, "application/json", payload.as_bytes())
+}
+
+pub struct HttpMessage {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub headers: String,
+    pub body: String,
+}
+
+struct HttpPage {
+    status: u16,
+    content_type: &'static str,
+    body: Vec<u8>,
+}
+
+fn write_http(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+) -> Result<(), String> {
+    write_desk(
+        stream,
+        crate::native_desk::DeskReply {
+            status,
+            content_type: content_type.to_string(),
+            body: body.to_vec(),
+            cookies: Vec::new(),
+            extra: Vec::new(),
+        },
+    )
+}
+
+fn write_desk(stream: &mut TcpStream, reply: crate::native_desk::DeskReply) -> Result<(), String> {
+    let reason = match reply.status {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        _ => "Error",
+    };
+    let mut headers = format!(
+        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        reply.status,
+        reply.content_type,
+        reply.body.len()
     );
+    for cookie in &reply.cookies {
+        headers.push_str("Set-Cookie: ");
+        headers.push_str(cookie);
+        headers.push_str("\r\n");
+    }
+    for (name, value) in &reply.extra {
+        headers.push_str(name);
+        headers.push_str(": ");
+        headers.push_str(value);
+        headers.push_str("\r\n");
+    }
+    headers.push_str("\r\n");
     stream
-        .write_all(reply.as_bytes())
+        .write_all(headers.as_bytes())
+        .map_err(|err| err.to_string())?;
+    stream
+        .write_all(&reply.body)
         .map_err(|err| err.to_string())?;
     Ok(())
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Result<Value, String> {
+fn join_page(host: &NativeHost, http: &HttpMessage) -> Option<HttpPage> {
+    if !http.method.eq_ignore_ascii_case("GET") {
+        return None;
+    }
+    if http.path != "/join" && http.path != "/" && http.path != "/play" {
+        return None;
+    }
+    if http.path != "/join" && query_value(&http.query, "k").is_none() {
+        return None;
+    }
+    let token = query_value(&http.query, "k").unwrap_or("");
+    if !host.guest_token_matches(token) {
+        return Some(HttpPage {
+            status: 403,
+            content_type: "text/html; charset=utf-8",
+            body: DENIED_PAGE.as_bytes().to_vec(),
+        });
+    }
+    Some(HttpPage {
+        status: 200,
+        content_type: "text/html; charset=utf-8",
+        body: PLAYER_PAGE.as_bytes().to_vec(),
+    })
+}
+
+fn query_value<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == name && !value.is_empty()).then_some(value)
+    })
+}
+
+const PLAYER_PAGE: &str = r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join table</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: #F5E8D0; color: #181511; }
+  body { font: 17px/1.45 Alegreya, Georgia, serif; max-width: 28rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+  h1, h2 { font-family: "IM Fell English", Georgia, serif; font-weight: 400; }
+  h1 { font-size: 2rem; margin: 0 0 0.4rem; }
+  p.sub { color: #5C5348; margin: 0 0 1.25rem; }
+  .err { color: #851F1B; margin: 0 0 1rem; }
+  .seats { display: flex; flex-direction: column; gap: 0.6rem; }
+  button.seat { text-align: left; width: 100%; min-height: 44px; border: 1px solid #181511; background: #FBF3E4; color: #181511; padding: 0.75rem 1rem; cursor: pointer; }
+  button.seat:disabled { color: #5C5348; border-color: #5C5348; cursor: default; }
+  button.seat.yours, button.seat.yours:disabled { color: #181511; border-color: #851F1B; }
+  button.seat:focus { outline: 2px solid #851F1B; outline-offset: 2px; }
+  #view { margin-top: 1.5rem; }
+  #view li { margin: 0.35rem 0; }
+</style>
+</head>
+<body>
+  <h1>Join the table</h1>
+  <p class="sub">Pick an open seat. You see only what that seat may know.</p>
+  <p class="err" id="err" hidden></p>
+  <div class="seats" id="seats"></div>
+  <div id="view" hidden>
+    <h2 id="seat-name"></h2>
+    <ul id="facts"></ul>
+  </div>
+<script>
+const token = new URLSearchParams(location.search).get("k") || "";
+const storeKey = "enedi-guest";
+const saved = (() => { try { return JSON.parse(sessionStorage.getItem(storeKey) || "null"); } catch (err) { return null; } })();
+const connectionId = (saved && saved.connectionId) || ("guest-" + (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())));
+let connectionToken = (saved && saved.connectionToken) || "";
+let claimed = (saved && saved.claimed) || "";
+let claimId = (saved && saved.claimId) || ("claim-" + connectionId);
+function remember() {
+  sessionStorage.setItem(storeKey, JSON.stringify({connectionId, connectionToken, claimed, claimId}));
+}
+function showError(message) {
+  const err = document.getElementById("err");
+  err.hidden = !message;
+  err.textContent = message || "";
+}
+async function post(body) {
+  const response = await fetch("/", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body)
+  });
+  return response.json();
+}
+function visibleFacts(view) {
+  const facts = Array.isArray(view && view.facts) ? view.facts : [];
+  return facts.filter(fact => fact && fact.kind !== "gm_secret" && fact.text);
+}
+async function refresh() {
+  const lobby = await post({op: "lobby", connection_id: connectionId, connection_token: connectionToken});
+  if (!lobby.ok) { showError(lobby.message || "The lobby is closed."); return; }
+  const seats = lobby.seats || {};
+  const order = Array.isArray(lobby.turn_order) ? lobby.turn_order : Object.keys(seats);
+  const root = document.getElementById("seats");
+  root.replaceChildren();
+  order.forEach(id => {
+    const held = seats[id] && seats[id].claimed;
+    const button = document.createElement("button");
+    button.className = "seat";
+    button.type = "button";
+    button.textContent = claimed === id ? id + " — yours" : (held ? id + " — taken" : id);
+    button.disabled = Boolean(held);
+    if (claimed === id) button.classList.add("yours");
+    button.addEventListener("click", () => claim(id));
+    root.appendChild(button);
+  });
+  if (claimed) {
+    const projected = await post({op: "project", connection_id: connectionId, connection_token: connectionToken});
+    if (!projected.ok) { showError(projected.message || "This seat cannot see the table."); return; }
+    const view = projected.view || {};
+    document.getElementById("view").hidden = false;
+    document.getElementById("seat-name").textContent = claimed;
+    const facts = document.getElementById("facts");
+    facts.replaceChildren();
+    visibleFacts(view).forEach(fact => {
+      const item = document.createElement("li");
+      item.textContent = fact.text;
+      facts.appendChild(item);
+    });
+  }
+}
+async function claim(seat) {
+  const reply = await post({
+    op: "claim",
+    connection_id: connectionId,
+    connection_token: connectionToken,
+    seat,
+    claim_id: claimId
+  });
+  if (!reply.ok) { showError(reply.message || "That seat is not open."); return; }
+  claimed = seat;
+  remember();
+  showError("");
+  await refresh();
+}
+async function start() {
+  if (!token) { showError("Open the tokenised URL printed by the server."); return; }
+  const joined = await post({
+    op: "join",
+    connection_id: connectionId,
+    token,
+    connection_token: connectionToken || undefined,
+    seat: claimed || undefined,
+    claim_id: claimed ? claimId : undefined
+  });
+  if (!joined.ok) {
+    const recovered = claimed ? await post({
+      op: "reconnect",
+      connection_id: connectionId,
+      connection_token: connectionToken,
+      seat: claimed,
+      claim_id: claimId,
+      token
+    }) : joined;
+    if (!recovered.ok) { showError(joined.message || recovered.message || "That invite does not open this table."); return; }
+    connectionToken = recovered.connection_token || connectionToken;
+    remember();
+    await refresh();
+    return;
+  }
+  connectionToken = joined.connection_token || connectionToken;
+  remember();
+  await refresh();
+}
+start();
+</script>
+</body>
+</html>
+"##;
+
+const DENIED_PAGE: &str = r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join table</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: #F5E8D0; color: #181511; }
+  body { font: 17px/1.45 Alegreya, Georgia, serif; max-width: 28rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+  h1 { font-family: "IM Fell English", Georgia, serif; font-weight: 400; font-size: 2rem; margin: 0 0 0.4rem; }
+  p { color: #851F1B; }
+</style>
+</head>
+<body>
+  <h1>Join the table</h1>
+  <p>That invite does not open this table. Open the tokenised URL printed by the server.</p>
+</body>
+</html>
+"##;
+
+fn json_request(http: &HttpMessage) -> Result<Value, String> {
+    if http.body.trim().is_empty() {
+        Ok(json!({"op": "lobby", "connection_id": "table"}))
+    } else {
+        serde_json::from_str(http.body.trim()).map_err(|err| err.to_string())
+    }
+}
+
+fn read_http(stream: &mut TcpStream) -> Result<HttpMessage, String> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1024];
     let header_end = loop {
@@ -459,9 +809,15 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Value, String> {
         }
     };
     let Some(header_end) = header_end else {
-        return Ok(json!({"op": "lobby", "connection_id": "table"}));
+        return Ok(HttpMessage {
+            method: "GET".into(),
+            path: "/".into(),
+            query: String::new(),
+            headers: String::new(),
+            body: String::new(),
+        });
     };
-    let headers = String::from_utf8_lossy(&buf[..header_end]);
+    let headers = String::from_utf8_lossy(&buf[..header_end]).into_owned();
     let length = content_length(&headers).unwrap_or(0);
     if length > 1_000_000 {
         return Err("the request is too large".into());
@@ -484,11 +840,21 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Value, String> {
         let end = (header_end + length).min(buf.len());
         String::from_utf8_lossy(&buf[header_end..end]).to_string()
     };
-    if body.trim().is_empty() {
-        Ok(json!({"op": "lobby", "connection_id": "table"}))
-    } else {
-        serde_json::from_str(body.trim()).map_err(|err| err.to_string())
-    }
+    let line = headers.lines().next().unwrap_or("");
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or("GET").to_string();
+    let target = parts.next().unwrap_or("/");
+    let (path, query) = target
+        .split_once('?')
+        .map(|(path, query)| (path.to_string(), query.to_string()))
+        .unwrap_or_else(|| (target.to_string(), String::new()));
+    Ok(HttpMessage {
+        method,
+        path,
+        query,
+        headers,
+        body,
+    })
 }
 
 fn content_length(headers: &str) -> Option<usize> {

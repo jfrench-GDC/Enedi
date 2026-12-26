@@ -3878,6 +3878,10 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     self._json(200, studio_web.scenario_files())
                 elif route == "scenario":
                     self._json(200, studio_web.scenario_file(first("file")))
+                elif route == "pack-folder":
+                    self._json(200, studio_web.pack_folder(first("path")))
+                elif route == "pack-file":
+                    self._json(200, studio_web.pack_file(first("path"), first("file")))
                 elif route == "rules":
                     self._json(200, studio_web.rules_catalog())
                 elif route == "picture":
@@ -3922,6 +3926,8 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     result = studio_web.pack(str(body.get("action") or ""), payload)
                 elif route == "create-scenario":
                     result = studio_web.create_scenario(body)
+                elif route == "scenario":
+                    result = studio_web.write_scenario(body)
                 else:
                     self._json(404, {"error": "not found"})
                     return
@@ -4024,17 +4030,12 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 "/qr.js": app._load_page("qr.js"),
                 "/qrcode-lib.min.js": app._load_page("qrcode-lib.min.js"),
                 "/design_mode.js": app._load_page("design_mode.js"),
-                "/panels.js": app._load_page("panels.js"),
                 "/chargen.js": app._load_page("chargen.js"),
                 "/classic": app._load_index(),
                 "/classic/gm": app._load_gm(),
             }.get(parsed.path)
             if studio_web is not None and parsed.path in _STUDIO_PAGES:
                 page = (studio_web / "index.html").read_text(encoding="utf-8")
-            if page is None and parsed.path.startswith("/panels/") and parsed.path.endswith(".js"):
-                stem = parsed.path[len("/panels/"):]
-                if re.fullmatch(r"[a-z][a-z0-9-]*\.js", stem):
-                    page = app._load_page(f"panels/{stem}")
             if page is not None:
                 is_asset = parsed.path.endswith(".js") or parsed.path.endswith(".css")
                 supplied = (parse_qs(parsed.query).get("k") or [None])[0]

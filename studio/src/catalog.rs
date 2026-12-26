@@ -163,8 +163,7 @@ pub fn create_scenario(id: &str, title: &str, ruleset: &str) -> Result<Scenario,
         "ruleset": ruleset,
     });
     #[cfg(target_arch = "wasm32")]
-    let result: serde_json::Value =
-        crate::net::table_json("POST", "/api/studio/create-scenario", Some(&payload))?;
+    let result = create_scenario_in_page(&payload)?;
     #[cfg(not(target_arch = "wasm32"))]
     let result = create_scenario_file(&payload)?;
     let file = result
@@ -204,12 +203,73 @@ pub fn pack_save_queue(payload: &serde_json::Value) -> Result<serde_json::Value,
 
 #[cfg(target_arch = "wasm32")]
 fn pack_import_cmd(flag: &str, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+    match flag {
+        "--scan" => crate::pack_browser::scan(payload),
+        "--save-queue" => crate::pack_browser::save_queue(payload),
+        "--commit" => crate::pack_browser::commit(payload),
+        other => Err(format!("that pack action is not available ({other})")),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn create_scenario_in_page(payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let ruleset = payload["ruleset"].as_str().unwrap_or("").trim();
+    if ruleset.is_empty() {
+        return Err("Choose a ruleset first.".into());
+    }
+    let mut sid = enedi_core::pack_harvest::slug(payload["scenario_id"].as_str().unwrap_or(""));
+    if sid.is_empty() {
+        sid = "imported-pack".into();
+    }
+    let title = payload["title"]
+        .as_str()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(sid.as_str())
+        .to_string();
+    let shelf: serde_json::Value = crate::net::table_json("GET", "/api/studio/scenarios", None)?;
+    let taken: Vec<String> = shelf["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["file"].as_str().map(str::to_string))
+        .collect();
+    let mut file = format!("{sid}.yaml");
+    let mut n = 2;
+    while taken.iter().any(|name| name == &file) {
+        sid = format!(
+            "{}-{n}",
+            payload["scenario_id"]
+                .as_str()
+                .map(enedi_core::pack_harvest::slug)
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "imported-pack".into())
+        );
+        file = format!("{sid}.yaml");
+        n += 1;
+    }
+    let document = serde_json::json!({
+        "id": sid,
+        "title": title,
+        "ruleset": ruleset,
+        "setup": "Opening.",
+        "starting_location": "start",
+        "locations": [{"id": "start", "name": "Starting Place", "exits": [], "features": []}],
+        "party": [{"id": "pc", "name": "Adventurer", "kind": "pc"}],
+        "npcs": [],
+        "items": [],
+        "facts": [],
+        "encounters": [],
+        "objectives": [],
+        "reactions": [],
+    });
+    let text = format!(
+        "# Written by the scenario editor.\n{}",
+        serde_yaml::to_string(&document).map_err(|err| err.to_string())?
+    );
     crate::net::table_json(
         "POST",
-        "/api/studio/pack",
-        Some(&serde_json::json!({
-            "action": flag, "payload": payload,
-        })),
+        "/api/studio/scenario",
+        Some(&serde_json::json!({"file": file, "text": text})),
     )
 }
 
@@ -501,9 +561,54 @@ pub(crate) fn apply_board_in(
 }
 
 /// The host's scenario folder is the table's own in the browser, so `root` is the server's.
+/// Authoring itself runs in this process. The host only reads and writes the file.
 #[cfg(target_arch = "wasm32")]
 fn author(body: &serde_json::Value, _root: &std::path::Path) -> Result<serde_json::Value, String> {
-    crate::net::table_json("POST", "/api/studio/author", Some(body))
+    let file = body
+        .get("file")
+        .and_then(|value| value.as_str())
+        .ok_or("Choose a scenario from the local library.")?;
+    if file.contains('/') || file.contains('\\') || file.contains("..") {
+        return Err("Choose a scenario from the local library.".into());
+    }
+    let current: serde_json::Value = crate::net::table_json(
+        "GET",
+        &format!(
+            "/api/studio/scenario?file={}",
+            crate::platform::encode(file)
+        ),
+        None,
+    )?;
+    let text = current
+        .get("text")
+        .and_then(|value| value.as_str())
+        .ok_or("Reopen the scenario to recover its source document.")?;
+    let mut report = crate::scenario_author::apply_from_source(text, body)?;
+    let dry = body
+        .get("dry")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    if dry || report.get("ok") != Some(&serde_json::json!(true)) {
+        return Ok(report);
+    }
+    let written = report
+        .get("text")
+        .and_then(|value| value.as_str())
+        .ok_or("The scenario writer returned no document.")?;
+    let mut save = serde_json::json!({"file": file, "text": written});
+    if let (Some(journal_file), Some(journal_text)) = (
+        report.get("journal_file").and_then(|value| value.as_str()),
+        report.get("journal_text").and_then(|value| value.as_str()),
+    ) {
+        save["journal_file"] = serde_json::json!(journal_file);
+        save["journal_text"] = serde_json::json!(journal_text);
+    }
+    let _: serde_json::Value = crate::net::table_json("POST", "/api/studio/scenario", Some(&save))?;
+    report.as_object_mut().map(|object| {
+        object.remove("text");
+        object.remove("journal_text");
+    });
+    Ok(report)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

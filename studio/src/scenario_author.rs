@@ -3,7 +3,9 @@
 //! Unknown keys stay. A refused check leaves the file unchanged. A catalog
 //! scenario stays read-only unless the owner is saving.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
@@ -29,6 +31,7 @@ const EDITABLE: &[&str] = &[
     "journal",
 ];
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn apply_board(path: &Path, request: &Value) -> Result<Value, String> {
     let source = request
         .get("source")
@@ -42,6 +45,19 @@ pub fn apply_board(path: &Path, request: &Value) -> Result<Value, String> {
     if fs::read_to_string(path).map_err(|err| err.to_string())? != source {
         return Err("This scenario changed on disk. Reload it before applying this draft.".into());
     }
+    apply_merged(path, request, &current)
+}
+
+/// Merge a board draft against scenario text the host already read.
+pub fn apply_from_source(current_text: &str, request: &Value) -> Result<Value, String> {
+    let source = request
+        .get("source")
+        .and_then(Value::as_str)
+        .ok_or("Reopen the scenario to recover its source document.")?;
+    if current_text != source {
+        return Err("This scenario changed on disk. Reload it before applying this draft.".into());
+    }
+    let current = read_document_text(current_text)?;
     let dry = request.get("dry").and_then(Value::as_bool).unwrap_or(false);
     let as_owner = request
         .get("as_owner")
@@ -57,9 +73,41 @@ pub fn apply_board(path: &Path, request: &Value) -> Result<Value, String> {
     if dry || posted.as_object().is_some_and(Map::is_empty) {
         return Ok(check_document(&merged));
     }
-    save_document(path, &current, &merged)
+    let mut checked = check_document(&merged);
+    if checked.get("ok") != Some(&json!(true)) {
+        return Ok(checked);
+    }
+    let written = written_scenario(&current, &merged)?;
+    checked["text"] = json!(written.scenario);
+    if let Some(journal) = written.journal {
+        checked["journal_file"] = json!(journal.0);
+        checked["journal_text"] = json!(journal.1);
+    }
+    checked["document"] = merged;
+    Ok(checked)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn apply_merged(path: &Path, request: &Value, current: &Value) -> Result<Value, String> {
+    let dry = request.get("dry").and_then(Value::as_bool).unwrap_or(false);
+    let as_owner = request
+        .get("as_owner")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if current.get("built_in").and_then(Value::as_bool) == Some(true) && !dry && !as_owner {
+        return Err("Catalog scenario — make a copy to edit.".into());
+    }
+    let before = request.get("before").cloned().unwrap_or(json!({}));
+    let after = request.get("after").cloned().unwrap_or(json!({}));
+    let posted = board_changes(&current, &before, &after)?;
+    let merged = merge(current, &posted);
+    if dry || posted.as_object().is_some_and(Map::is_empty) {
+        return Ok(check_document(&merged));
+    }
+    save_document(path, current, &merged)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn read_document(path: &Path) -> Result<Value, String> {
     let report: Value = serde_json::from_str(&enedi_core::content::import_scenario_file(
         path.to_str()
@@ -73,6 +121,58 @@ fn read_document(path: &Path) -> Result<Value, String> {
         .get("document")
         .cloned()
         .ok_or_else(|| "The scenario reader returned no document.".into())
+}
+
+fn read_document_text(text: &str) -> Result<Value, String> {
+    let report: Value = serde_json::from_str(&enedi_core::content::import_scenario(text))
+        .map_err(|err| err.to_string())?;
+    if report.get("ok") != Some(&json!(true)) {
+        return Err(issues(&report));
+    }
+    report
+        .get("document")
+        .cloned()
+        .ok_or_else(|| "The scenario reader returned no document.".into())
+}
+
+struct WrittenScenario {
+    scenario: String,
+    journal: Option<(String, String)>,
+}
+
+fn written_scenario(current: &Value, merged: &Value) -> Result<WrittenScenario, String> {
+    let mut main = merged.clone();
+    let journal_rel = merged
+        .get("journal_file")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut journal = None;
+    if !journal_rel.is_empty() {
+        if let Some(rows) = merged.get("journal").cloned() {
+            if current.get("journal") != Some(&rows) {
+                journal = Some((
+                    journal_rel,
+                    format!(
+                        "# Written by the scenario editor (journal).\n{}",
+                        serde_yaml::to_string(&json!({"journal": rows}))
+                            .map_err(|err| err.to_string())?
+                    ),
+                ));
+            }
+        }
+        if let Some(object) = main.as_object_mut() {
+            object.remove("journal");
+        }
+    }
+    Ok(WrittenScenario {
+        scenario: format!(
+            "# Written by the scenario editor.\n{}",
+            serde_yaml::to_string(&main).map_err(|err| err.to_string())?
+        ),
+        journal,
+    })
 }
 
 fn check_document(document: &Value) -> Value {
@@ -91,6 +191,7 @@ fn check_document(document: &Value) -> Value {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn save_document(path: &Path, current: &Value, merged: &Value) -> Result<Value, String> {
     let mut checked = check_document(merged);
     if checked.get("ok") != Some(&json!(true)) {
@@ -131,6 +232,7 @@ fn save_document(path: &Path, current: &Value, merged: &Value) -> Result<Value, 
     Ok(checked)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn journal_path(scenario: &Path, rel: &str) -> PathBuf {
     let path = PathBuf::from(rel);
     if path.is_absolute() {
@@ -140,6 +242,7 @@ fn journal_path(scenario: &Path, rel: &str) -> PathBuf {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn write_journal(scenario: &Path, rel: &str, rows: &Value) -> Result<(), String> {
     let path = journal_path(scenario, rel);
     let bak = PathBuf::from(format!("{}.bak", path.display()));
@@ -155,6 +258,7 @@ fn write_journal(scenario: &Path, rel: &str, rows: &Value) -> Result<(), String>
     fs::rename(&tmp, &path).map_err(|err| err.to_string())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn pin_saved_version(document: &Value) {
     let Some(id) = document
         .get("id")
@@ -1658,6 +1762,18 @@ mod tests {
         assert_eq!(saved["ok"], true, "{saved}");
         let reloaded = crate::catalog::read_scenario(&fixture).unwrap();
         assert_eq!(reloaded.title, "Dicebound Studio parity playtest");
+        let from_text = apply_from_source(
+            &scene.source_yaml,
+            &json!({
+                "file": scene.file,
+                "source": scene.source_yaml,
+                "before": scene,
+                "after": after,
+                "dry": true,
+            }),
+        )
+        .unwrap();
+        assert_eq!(from_text["ok"], true, "{from_text}");
         let _ = fs::remove_dir_all(&root);
     }
 }

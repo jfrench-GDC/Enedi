@@ -471,6 +471,57 @@ def scenario_file(name: str) -> dict:
     return {"file": name, "text": path.read_text(encoding="utf-8")}
 
 
+def write_scenario(body: dict) -> dict:
+    """Write scenario text the browser already authored. Conversion stays in Studio."""
+    name = _scenario_name(str(body.get("file") or ""))
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise Refused("The scenario writer returned no document.")
+    root = paths.scenarios_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / name
+    path.write_text(text, encoding="utf-8")
+    journal = str(body.get("journal_file") or "").strip()
+    journal_text = body.get("journal_text")
+    if journal and isinstance(journal_text, str):
+        if ".." in journal or journal.startswith("/") or "\\" in journal:
+            raise Refused("Choose a scenario from the local library.")
+        (root / journal).write_text(journal_text, encoding="utf-8")
+    return {"ok": True, "file": name, "id": path.stem}
+
+
+def pack_folder(raw: str) -> dict:
+    root = Path(raw).expanduser()
+    if ".." in root.parts:
+        raise Refused("That pack path is not allowed.")
+    files = []
+    if root.is_file():
+        files.append({"path": root.name, "name": root.name, "size": root.stat().st_size})
+        return {"files": files}
+    if not root.is_dir():
+        raise Refused(f"Not a folder or file: {root}")
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        files.append({"path": rel, "name": path.name, "size": path.stat().st_size})
+    return {"files": files}
+
+
+def pack_file(root: str, rel: str) -> dict:
+    if not rel or ".." in Path(rel).parts or rel.startswith("/") or "\\" in rel:
+        raise Refused("That pack path is not allowed.")
+    base = Path(root).expanduser()
+    path = base if base.is_file() else base / rel
+    data = path.read_bytes()
+    if data.startswith(b"%PDF"):
+        return {"path": rel, "base64": base64.b64encode(data).decode("ascii")}
+    try:
+        return {"path": rel, "text": data.decode("utf-8")}
+    except UnicodeDecodeError:
+        return {"path": rel, "base64": base64.b64encode(data).decode("ascii")}
+
+
 def picture(owner: str = "", name: str = "", path: str = "") -> Path | None:
     """A picture beside a scenario: ``owner.yaml|name`` resolved as Studio does
     (``*.art``, ``*.art/rulesets``, ``*.portraits``, ``*.icons``), or a path inside
@@ -568,4 +619,4 @@ def writes(route: str, body: dict) -> bool:
     if route == "author":
         payload = body if isinstance(body, dict) else {}
         return not payload.get("dry")
-    return route in ("create-scenario", "pack")
+    return route in ("create-scenario", "pack", "scenario")

@@ -38,9 +38,13 @@ mod login;
 mod model;
 #[cfg(feature = "native")]
 mod native_platform;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_table;
 mod net;
 mod news;
 mod odds;
+#[cfg(target_arch = "wasm32")]
+mod pack_browser;
 mod pack_import;
 mod pages;
 mod paper;
@@ -57,7 +61,6 @@ mod recording;
 mod review;
 mod rules;
 mod rules_catalog;
-#[cfg(not(target_arch = "wasm32"))]
 mod scenario_author;
 mod shell;
 mod stats;
@@ -373,6 +376,9 @@ fn start_state() -> Studio {
 /// and the page's table already has the GM its host chose.
 #[cfg(target_arch = "wasm32")]
 fn start_state() -> Studio {
+    if crate::rules_catalog::proof_requested() {
+        crate::rules_catalog::write_browser_catalog_proof();
+    }
     let mut s = Studio::sample();
     s.welcome = None;
     let mut desk = crate::table::page();
@@ -4864,7 +4870,7 @@ mod tests {
         use std::process::Stdio;
         let engine = crate::hold::engine_root();
         let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = crate::hold::python_command();
+        let mut command = std::process::Command::new("python3");
         command
             .arg("-c")
             .arg(PLAY_EDITOR_BOOK)
@@ -4900,7 +4906,7 @@ json.dump(play_editor_book(json.load(sys.stdin)), sys.stdout)
         use std::process::Stdio;
         let engine = crate::hold::engine_root();
         let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = crate::hold::python_command();
+        let mut command = std::process::Command::new("python3");
         command
             .arg("-c")
             .arg(PLAY_BLANK_TABLE)
@@ -4936,7 +4942,7 @@ json.dump(play_blank_table(json.load(sys.stdin)), sys.stdout)
         use std::process::Stdio;
         let engine = crate::hold::engine_root();
         let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = crate::hold::python_command();
+        let mut command = std::process::Command::new("python3");
         command
             .arg("-c")
             .arg(SAVE_TWICE)
@@ -5003,7 +5009,7 @@ with tempfile.TemporaryDirectory() as directory:
         use std::process::Stdio;
         let engine = crate::hold::engine_root();
         let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = crate::hold::python_command();
+        let mut command = std::process::Command::new("python3");
         command
             .arg("-c")
             .arg(SAVE_BOOK)

@@ -1,17 +1,16 @@
-//! Starts the table server and talks to it for the studio desks.
+//! Starts the native table host and talks to it for the studio desks.
 //!
-//! The engines stay in `dmcore`. The player and GM faces are drawn in the studio.
-//! The browser build only talks to the table that served it; it never starts one.
+//! The player and GM faces are drawn in the studio. The browser build only
+//! talks to the table that served it; it never starts one.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::process::{Child, Stdio};
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
-use web_time::Instant;
 
 use serde_json::Value;
 
@@ -24,6 +23,8 @@ pub struct Desk {
     log: Option<Arc<Mutex<String>>>,
     /// A browser page opened at the table's GM address; the server's GM cookie grants the role.
     gm_page: bool,
+    /// Studio started or joined the native host.
+    native: bool,
 }
 
 impl Desk {
@@ -39,6 +40,43 @@ impl Desk {
 
     pub fn is_guest(&self) -> bool {
         self.host.is_none() && !self.gm_page
+    }
+
+    pub fn is_native(&self) -> bool {
+        self.native
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn native(
+        scenario_id: String,
+        port: u16,
+        token: String,
+        child: Child,
+        launch: Launch,
+        log: Arc<Mutex<String>>,
+    ) -> Self {
+        Self {
+            scenario_id,
+            port,
+            token,
+            host: Some((child, launch)),
+            log: Some(log),
+            gm_page: false,
+            native: true,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn guest_native(scenario_id: String, port: u16, token: String) -> Self {
+        Self {
+            scenario_id,
+            port,
+            token,
+            host: None,
+            log: None,
+            gm_page: false,
+            native: true,
+        }
     }
 
     pub fn is_gm_page(&self) -> bool {
@@ -105,7 +143,7 @@ fn private_host(host: &str) -> bool {
     )
 }
 
-fn parse_local_invite(invite: &str) -> Result<(u16, &str), String> {
+pub(crate) fn parse_local_invite(invite: &str) -> Result<(u16, &str), String> {
     let error =
         || "Paste a Studio guest invite from this LAN (http://ip:port/join?k=…).".to_string();
     let rest = invite.trim().strip_prefix("http://").ok_or_else(error)?;
@@ -140,6 +178,7 @@ pub fn page() -> Desk {
             crate::net::page_path().as_str(),
             "/gm" | "/edit" | "/app" | "/studio" | "/rules"
         ),
+        native: true,
     }
 }
 
@@ -176,6 +215,7 @@ pub fn join_local(invite: &str) -> Result<Desk, String> {
         host: None,
         log: None,
         gm_page: false,
+        native: true,
     })
 }
 
@@ -204,8 +244,7 @@ fn table_bind_host(lan: bool) -> &'static str {
     }
 }
 
-/// Arguments for the native table host. Studio still starts the Python desks
-/// until those desks speak this host. The token is not an argument.
+/// Arguments for the native table host. The token is not an argument.
 pub fn native_host_args(database: &str, campaign_id: &str, bind: &str) -> Vec<String> {
     vec![
         "--db".to_string(),
@@ -215,44 +254,6 @@ pub fn native_host_args(database: &str, campaign_id: &str, bind: &str) -> Vec<St
         "--bind".to_string(),
         bind.to_string(),
     ]
-}
-
-/// Arguments for `dmcore.serve`. The token travels in `DM_TABLE_TOKEN`, never on the command line.
-pub fn serve_args(file: &str, port: u16, launch: &Launch) -> Vec<String> {
-    let mut args = vec![
-        "-m".to_string(),
-        "dmcore.serve".to_string(),
-        "--scenario".to_string(),
-        crate::hold::scenarios_dir()
-            .join(file)
-            .to_string_lossy()
-            .into_owned(),
-        "--host".to_string(),
-        table_bind_host(launch.lan).to_string(),
-        "--port".to_string(),
-        port.to_string(),
-        "--force".to_string(),
-        "--role-scoped".to_string(),
-        "--db".to_string(),
-        crate::hold::data_root()
-            .join("studio.sqlite")
-            .to_string_lossy()
-            .into_owned(),
-        "--provider".to_string(),
-        launch.provider.clone(),
-    ];
-    if !launch.model.is_empty() {
-        args.push("--model".into());
-        args.push(launch.model.clone());
-    }
-    if launch.provider == "routed" && !launch.decider.is_empty() {
-        args.push("--decider".into());
-        args.push(launch.decider.clone());
-    }
-    if launch.manual {
-        args.push("--manual".into());
-    }
-    args
 }
 
 pub fn start(file: &str, scenario_id: &str, launch: &Launch, fresh: bool) -> Result<Desk, String> {
@@ -301,7 +302,7 @@ pub fn take_started() -> Option<Result<Desk, String>> {
         .take()
 }
 
-fn private_token() -> Result<String, String> {
+pub(crate) fn private_token() -> Result<String, String> {
     let mut secret = [0u8; 24];
     getrandom::fill(&mut secret)
         .map_err(|err| format!("Could not generate a private table token: {err}"))?;
@@ -316,89 +317,14 @@ fn start_in(
     database: &str,
     seed: Option<u32>,
 ) -> Result<Desk, String> {
-    let engine_dir = crate::hold::engine_root();
-    let scenario = crate::hold::scenarios_dir().join(file);
-    if !scenario.is_file() {
-        return Err(format!("{file} is not in the scenario folder."));
+    let _ = seed;
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (file, scenario_id, launch, fresh, database);
+        return Err("The browser uses the table that served the page.".into());
     }
-    let port = free_port()?;
-    let token = private_token()?;
-    let mut child = crate::hold::python_command();
-    let mut args = serve_args(file, port, launch);
-    if let Some(index) = args.iter().position(|arg| arg == "--db") {
-        args[index + 1] = database.to_string();
-    }
-    child.args(args).current_dir(&engine_dir);
-    if fresh {
-        child.arg("--reset");
-    }
-    if let Some(seed) = seed {
-        child.arg("--seed").arg(seed.to_string());
-    }
-    child.env("DM_TABLE_TOKEN", &token);
-    if !launch.ollama_url.is_empty() {
-        child.env("DM_OLLAMA_URL", &launch.ollama_url);
-    }
-    if !launch.api_url.is_empty() {
-        child.env("DM_OPENAI_URL", &launch.api_url);
-    }
-    if !launch.api_key.is_empty() {
-        child.env("DM_OPENAI_KEY", &launch.api_key);
-    }
-    let mut child = child
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| format!("The table server did not start: {err}"))?;
-
-    let log = Arc::new(Mutex::new(String::new()));
-    if let Some(stderr) = child.stderr.take() {
-        let log = Arc::clone(&log);
-        thread::spawn(move || {
-            let mut stderr = stderr;
-            let mut buf = String::new();
-            let _ = stderr.read_to_string(&mut buf);
-            if let Ok(mut slot) = log.lock() {
-                *slot = buf;
-            }
-        });
-    }
-
-    let deadline = Instant::now() + Duration::from_secs(40);
-    let addr: SocketAddr = format!("127.0.0.1:{port}")
-        .parse()
-        .map_err(|_| format!("Bad port {port}"))?;
-    loop {
-        if let Some(status) = child.try_wait().map_err(|err| err.to_string())? {
-            let detail = log
-                .lock()
-                .ok()
-                .and_then(|text| {
-                    text.lines()
-                        .rev()
-                        .find(|line| !line.trim().is_empty())
-                        .map(str::to_string)
-                })
-                .unwrap_or_else(|| format!("the server stopped ({status})"));
-            return Err(detail);
-        }
-        if TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
-            return Ok(Desk {
-                scenario_id: scenario_id.to_string(),
-                port,
-                token,
-                host: Some((child, launch.clone())),
-                log: Some(log),
-                gm_page: false,
-            });
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("The table server did not open a port.".into());
-        }
-        thread::sleep(Duration::from_millis(150));
-    }
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::native_table::start(file, scenario_id, launch, fresh, database)
 }
 
 /// A finished table read. `error` is the engine's refusal.
@@ -1140,43 +1066,8 @@ mod live_tests {
         ] {
             assert!(parse_local_invite(invite).is_err(), "{invite}");
         }
-        let args = serve_args(
-            "scene.yaml",
-            9,
-            &Launch {
-                provider: "scripted".into(),
-                model: String::new(),
-                decider: String::new(),
-                ollama_url: String::new(),
-                api_url: String::new(),
-                api_key: String::new(),
-                manual: false,
-                lan: false,
-            },
-        );
-        let host = |args: &[String]| {
-            args.iter()
-                .position(|arg| arg == "--host")
-                .and_then(|i| args.get(i + 1))
-                .cloned()
-        };
-        assert_eq!(host(&args).as_deref(), Some("127.0.0.1"));
-        assert!(!args.iter().any(|arg| arg == "--token" || arg == "token"));
-        let lan = serve_args(
-            "scene.yaml",
-            9,
-            &Launch {
-                provider: "scripted".into(),
-                model: String::new(),
-                decider: String::new(),
-                ollama_url: String::new(),
-                api_url: String::new(),
-                api_key: String::new(),
-                manual: false,
-                lan: true,
-            },
-        );
-        assert_eq!(host(&lan).as_deref(), Some("0.0.0.0"));
+        assert_eq!(table_bind_host(false), "127.0.0.1");
+        assert_eq!(table_bind_host(true), "0.0.0.0");
         let native = native_host_args("studio.sqlite", "table", "127.0.0.1:0");
         assert_eq!(
             native,
@@ -1193,21 +1084,7 @@ mod live_tests {
     }
 
     #[test]
-    #[ignore = "requires Python with the engine dependencies installed"]
-    fn dicebound_transport_switch_and_resume() {
-        struct Workspace(std::path::PathBuf);
-        impl Drop for Workspace {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let root = Workspace(std::env::temp_dir().join(format!(
-            "studio-dicebound-{}-{}",
-            std::process::id(),
-            web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).unwrap().as_nanos(),
-        )));
-        std::fs::create_dir(&root.0).unwrap();
-        let db = root.0.join("campaign.sqlite");
+    fn catalog_tables_refuse_until_the_catalog_engine_runs_in_rust() {
         let launch = Launch {
             provider: "scripted".into(),
             model: String::new(),
@@ -1218,195 +1095,16 @@ mod live_tests {
             manual: false,
             lan: false,
         };
-        let file = "nightmare_dicebound.yaml";
-        let scenarios = crate::hold::source_tree().join("../engine/scenarios");
-        let fixture = root.0.join(file);
-        std::fs::copy(scenarios.join(file), &fixture).unwrap();
-        std::fs::copy(
-            scenarios.join("minster_journal.yaml"),
-            root.0.join("minster_journal.yaml"),
-        )
-        .unwrap();
-        let mut scene = crate::catalog::read_scenario(&fixture).unwrap();
-        let before = std::fs::read(&fixture).unwrap();
-        scene.title = "Dicebound Studio parity playtest".into();
-        let checked = crate::catalog::apply_board_in(&scene, true, false, &root.0).unwrap();
-        assert_eq!(checked["ok"], true, "{checked}");
-        assert_eq!(std::fs::read(&fixture).unwrap(), before);
-        let saved = crate::catalog::apply_board_in(&scene, false, false, &root.0).unwrap();
-        assert_eq!(saved["ok"], true, "{saved}");
-        let mut desk = start_in(
-            fixture.to_str().unwrap(),
-            &scene.id,
+        let err = start_in(
+            "nightmare_dicebound.yaml",
+            "minster-requiem",
             &launch,
-            false,
-            db.to_str().unwrap(),
-            Some(23),
-        )
-        .unwrap();
-        let get = |desk: &Desk| {
-            request(desk.port, desk.token(), true, "GET", "/api/state", None)
-                .map_err(|err| err.message)
-                .unwrap()
-        };
-        let initial = get(&desk);
-        let campaign_id = initial["campaign_id"].clone();
-        assert_eq!(initial["scenario"], scene.title);
-        assert_eq!(initial["scenario_revision"], saved["revision"]);
-        let post = |path: &str, body: &str| {
-            request(desk.port, desk.token(), false, "POST", path, Some(body))
-                .map_err(|err| err.message)
-                .unwrap()
-        };
-        post("/api/character", r#"{"skip":true,"hp":15,"sanity":10}"#);
-        let glanced = post("/api/glance", "{}");
-        assert!(
-            glanced["ground"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|entry| entry["id"] == "lantern")
-        );
-        let taken = post("/api/take", r#"{"item":"lantern"}"#);
-        assert!(
-            taken["pc"]["hands"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|entry| entry["id"] == "lantern")
-        );
-        let stowed = post("/api/unequip", r#"{"item":"lantern"}"#);
-        assert!(
-            !stowed["pc"]["hands"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|entry| entry["id"] == "lantern")
-        );
-        let equipped = post("/api/equip", r#"{"item":"lantern"}"#);
-        assert!(
-            equipped["pc"]["hands"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|entry| entry["id"] == "lantern")
-        );
-        let journal_row = |state: &Value| {
-            state["journal_codex"]["scenario"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|entry| entry["id"] == "scenario:dock-arrival")
-                .cloned()
-                .unwrap()
-        };
-        assert_eq!(journal_row(&equipped)["status"], "new");
-        let reviewed = post("/api/journal/review", r#"{"id":"scenario:dock-arrival"}"#);
-        assert_eq!(journal_row(&reviewed)["status"], "reviewed");
-        let examined = post("/api/examine", r#"{"feature":"barrel"}"#);
-        assert_eq!(examined["pc"]["face_points"], 1);
-        post("/api/talk", r#"{"topic":"stay"}"#);
-        let round = post("/api/round", "{}");
-        assert_eq!(round["pc"]["round"], 1);
-        let foe = round["enemies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["name"] == "Red Townsman")
-            .unwrap();
-        let strike = serde_json::json!({"target": foe["id"], "attribute": "Brawn"});
-        let attacked = post("/api/strike", &strike.to_string());
-        assert_eq!(attacked["pc"]["pool"]["Brawn"], 2);
-        assert_eq!(attacked["pc"]["pending_attack"]["would_hit"], true);
-        let blocked = post("/api/react", r#"{"reaction":"block"}"#);
-        assert_eq!(blocked["pc"]["pool"]["Brawn"], 1);
-        assert_eq!(blocked["pc"]["pending_attack"]["would_hit"], false);
-        let resolved = post("/api/resolve", "{}");
-        assert!(resolved["pc"]["pending_attack"].is_null());
-        assert_eq!(resolved["last_attack"]["damage"], 0);
-        let upgraded = post(
-            "/api/upgrade",
-            r#"{"die":"iron","face":4,"attribute":"Brawn"}"#,
-        );
-        assert_eq!(upgraded["pc"]["dice"][0]["faces"][4]["Brawn"], 1);
-        assert_eq!(upgraded["pc"]["face_points"], 0);
-        let port = desk.port;
-        desk.switch("the_haunting.yaml", "the-haunting", true)
-            .unwrap();
-        assert_ne!(get(&desk)["campaign_id"], campaign_id);
-        desk.switch(file, &scene.id, false).unwrap();
-        assert_eq!(desk.port, port);
-        assert_eq!(get(&desk)["transcript"], upgraded["transcript"]);
-        drop(desk);
-        let desk = start_in(
-            fixture.to_str().unwrap(),
-            &scene.id,
-            &launch,
-            false,
-            db.to_str().unwrap(),
+            true,
+            "campaign.sqlite",
             None,
         )
-        .unwrap();
-        let restarted = get(&desk);
-        assert_eq!(restarted["campaign_id"], campaign_id);
-        assert_eq!(restarted["scenario_revision"], saved["revision"]);
-        assert_eq!(restarted["pc"]["round"], upgraded["pc"]["round"]);
-        assert_eq!(restarted["pc"]["hands"], upgraded["pc"]["hands"]);
-        assert_eq!(restarted["pc"]["dice"], upgraded["pc"]["dice"]);
-        assert_eq!(journal_row(&restarted)["status"], "reviewed");
-        assert_eq!(restarted["transcript"], upgraded["transcript"]);
-
-        // A separate guest connection uses the join credential and must claim a seat
-        // before receiving any view of Signal Accord's table.
-        let mut desk = desk;
-        desk.switch("signal_accord.yaml", "signal-accord", true)
-            .unwrap();
-        clear_seat();
-        let host_state = get(&desk);
-        let invite = host_state["join_url"].as_str().unwrap();
-        let host_link = format!("http://127.0.0.1:{}/join?k={}", desk.port, desk.token());
-        assert!(join_local(&host_link).is_err());
-        let guest = join_local(invite).unwrap();
-        let guest_state = || {
-            crate::net::block_on(call(
-                guest.port,
-                guest.token(),
-                false,
-                "GET",
-                "/api/state",
-                None,
-            ))
-            .unwrap()
-        };
-        let unseated = guest_state();
-        assert_eq!(unseated["seated"], false);
-        let seat = unseated["seats"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["open"] == true)
-            .unwrap()["id"]
-            .clone();
-        let claim = serde_json::json!({"seat": seat}).to_string();
-        let guest_post = |path| {
-            crate::net::block_on(call(
-                guest.port,
-                guest.token(),
-                false,
-                "POST",
-                path,
-                Some(&claim),
-            ))
-            .unwrap()
-        };
-        guest_post("/api/seats/claim");
-        assert_eq!(guest_state()["pc"]["id"], seat);
-        guest_post("/api/seats/claim");
-        assert!(guest_state().get("party_sheets").is_none());
-        guest_post("/api/seats/release");
-        assert_eq!(guest_state()["seated"], false);
-        drop(guest);
-        clear_seat();
-        assert_eq!(get(&desk)["campaign_id"], host_state["campaign_id"]);
+        .err()
+        .expect("catalog play stays refused");
+        assert!(err.contains("Catalog campaigns cannot be played"), "{err}");
     }
 }

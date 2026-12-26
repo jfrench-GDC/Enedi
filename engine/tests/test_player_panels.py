@@ -1,7 +1,6 @@
-"""RHSP panel modules: every family file exists and the PC payload carries sheet fields."""
+"""Family panels are painted by the Wasm desk. The old panel JavaScript is not served."""
 from __future__ import annotations
 
-import re
 import shutil
 import subprocess
 import unittest
@@ -11,25 +10,20 @@ from dmcore.book import FAMILIES
 from dmcore.systems import PROFILES
 
 WEB = Path(__file__).resolve().parents[1] / "dmcore" / "web"
-PANELS = WEB / "panels"
+SERVE = Path(__file__).resolve().parents[1] / "dmcore" / "serve.py"
 
 
 class TestPlayerPanelScaffold(unittest.TestCase):
-    def test_every_family_has_a_panel_module(self) -> None:
-        ids = {family["id"] for family in FAMILIES if family["id"] != "blank"}
-        for family_id in ids:
-            path = PANELS / f"{family_id}.js"
-            self.assertTrue(path.is_file(), family_id)
-            text = path.read_text(encoding="utf-8")
-            self.assertIn(f'register("{family_id}"', text)
-
-    def test_index_loads_panels_registry_and_families(self) -> None:
+    def test_index_loads_wasm_panels_and_not_family_javascript(self) -> None:
         html = (WEB / "index.html").read_text(encoding="utf-8")
         boot = (WEB / "boot.js").read_text(encoding="utf-8")
         desk = (WEB.parents[2] / "web" / "src" / "desk.rs").read_text(encoding="utf-8")
         panels = (WEB.parents[2] / "web" / "src" / "panels.rs").read_text(encoding="utf-8")
+        serve = SERVE.read_text(encoding="utf-8")
         self.assertIn('<script type="module" src="/boot.js"></script>', html)
         self.assertNotIn('src="/panels.js"', html)
+        self.assertNotIn("/panels.js", serve)
+        self.assertNotIn('parsed.path.startswith("/panels/")', serve)
         self.assertIn('from "/pkg/enedi_web.js"', boot)
         self.assertIn("await init()", boot)
         self.assertIn("panels::you", desk)
@@ -59,63 +53,27 @@ class TestPlayerPanelScaffold(unittest.TestCase):
         )
         self.assertEqual(run.returncode, 0, run.stderr or run.stdout)
 
-    def test_panels_js_exports_dmpanels(self) -> None:
-        text = (WEB / "panels.js").read_text(encoding="utf-8")
-        for name in (
-            "register", "you", "pack", "hands", "play", "suggest", "chip",
-            "packCards", "framedPack", "appendPlays", "pairs", "sortedPairs",
-        ):
-            self.assertIn(name, text)
-
     def test_engine_profiles_map_to_a_panel_family(self) -> None:
         family_ids = {family["id"] for family in FAMILIES}
+        panels = (WEB.parents[2] / "web" / "src" / "panels.rs").read_text(encoding="utf-8")
         for ruleset_id, profile in PROFILES.items():
             family = profile["family"]
             self.assertIn(family, family_ids, ruleset_id)
             if family == "blank":
                 continue
-            self.assertTrue((PANELS / f"{family}.js").is_file(), ruleset_id)
+            self.assertIn(f'"{family}"', panels, ruleset_id)
 
 
 class TestPanelCompletenessMarkers(unittest.TestCase):
-    """Family panels stay registered; Hands-required families stay non-null."""
+    """Hands-required families stay painted by the Wasm panel module."""
 
     _HANDS_REQUIRED = ("gumshoe", "fate", "fourth")
 
-    def test_panel_files_are_valid_register_iifes(self) -> None:
-        for path in sorted(PANELS.glob("*.js")):
-            text = path.read_text(encoding="utf-8")
-            self.assertIn("(function", text, path.name)
-            self.assertRegex(text, r"P\.register\(\"[a-z0-9-]+\",\s*\{")
-
-    def test_every_family_still_registers_by_id(self) -> None:
-        for family in FAMILIES:
-            if family["id"] == "blank":
-                continue
-            text = (PANELS / f"{family['id']}.js").read_text(encoding="utf-8")
-            self.assertRegex(
-                text,
-                rf'P\.register\("{re.escape(family["id"])}"',
-                family["id"],
-            )
-
-    def test_hands_required_families_do_not_return_null_hands(self) -> None:
+    def test_hands_required_families_paint_hands(self) -> None:
+        panels = (WEB.parents[2] / "web" / "src" / "panels.rs").read_text(encoding="utf-8")
+        self.assertIn("pub fn hands", panels)
         for family_id in self._HANDS_REQUIRED:
-            text = (PANELS / f"{family_id}.js").read_text(encoding="utf-8")
-            self.assertIn("hands(", text, family_id)
-            # A sole `hands() { return null; }` would fall through to Dicebound slots.
-            self.assertFalse(
-                re.search(
-                    r"hands\s*\([^)]*\)\s*\{\s*return\s+null\s*;\s*\}",
-                    text,
-                ),
-                f"{family_id} hands must return HTML, not null",
-            )
-            # Hands bodies build UI via section/track (may nest braces; scan the file).
-            self.assertTrue(
-                "P.section" in text or "P.track" in text,
-                f"{family_id} hands panel missing section/track markup",
-            )
+            self.assertIn(f'"{family_id}"', panels, family_id)
 
 
 if __name__ == "__main__":

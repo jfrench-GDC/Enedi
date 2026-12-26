@@ -6,8 +6,6 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -287,87 +285,6 @@ fn user_data_dir() -> Option<PathBuf> {
             })
             .map(|dir| dir.join("DungeonMaster"))
     }
-}
-
-/// Python 3 on this machine. Windows installs usually expose `py` or `python`,
-/// not `python3`. UTF-8 mode keeps scenario text from being read as the
-/// console code page.
-pub fn python_command() -> Command {
-    let mut command = Command::new(python_program());
-    command.env("DM_CONTENT", content_root());
-    command.env("DM_DATA", data_root());
-    command.env("PYTHONUTF8", "1");
-    command.env("PYTHONIOENCODING", "utf-8");
-    command
-}
-
-fn python_program() -> String {
-    static PROGRAM: OnceLock<String> = OnceLock::new();
-    PROGRAM.get_or_init(find_python).clone()
-}
-
-/// Interpreters to try, best first: an explicit `DM_PYTHON`, the runtime bundled beside the
-/// engine folder, the usual install locations (a Finder launch does not see the shell `PATH`), then `PATH`.
-fn python_candidates() -> Vec<String> {
-    let mut out = Vec::new();
-    if let Ok(path) = std::env::var("DM_PYTHON") {
-        out.push(path);
-    }
-    let bundled = engine_root().join("..").join("python");
-    for rel in ["bin/python3", "python.exe", "python3.exe"] {
-        let path = bundled.join(rel);
-        if path.is_file() {
-            out.push(path.to_string_lossy().into_owned());
-        }
-    }
-    if cfg!(windows) {
-        out.extend(["py", "python", "python3"].map(String::from));
-    } else {
-        for path in [
-            "/opt/homebrew/bin/python3",
-            "/usr/local/bin/python3",
-            "/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
-        ] {
-            if Path::new(path).is_file() {
-                out.push(path.into());
-            }
-        }
-        out.extend(["python3", "python"].map(String::from));
-    }
-    out
-}
-
-fn python_runs(program: &str, check: &str) -> bool {
-    Command::new(program)
-        .args(["-c", check])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
-/// The first Python 3 that can load the table's dependencies, else the first Python 3 at all.
-fn find_python() -> String {
-    let candidates = python_candidates();
-    let ready = "import sys, yaml; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)";
-    if let Some(found) = candidates
-        .iter()
-        .find(|program| python_runs(program, ready))
-    {
-        return found.clone();
-    }
-    let any = "import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)";
-    candidates
-        .iter()
-        .find(|program| python_runs(program, any))
-        .cloned()
-        .unwrap_or_else(|| {
-            candidates
-                .last()
-                .cloned()
-                .unwrap_or_else(|| "python3".into())
-        })
 }
 
 fn archive_path() -> PathBuf {

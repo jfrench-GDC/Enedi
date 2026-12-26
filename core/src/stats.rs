@@ -1922,6 +1922,71 @@ mod tests {
         .unwrap();
         assert_eq!(refused["reason"], "non_deterministic");
 
+        let session = json!({
+            "document": document["procedures"],
+            "seed": 1,
+            "roller": {"seed": 1, "state": 1},
+            "location": "hall",
+            "status": "active",
+        });
+        let command = json!({
+            "schema": 1,
+            "type": "play",
+            "procedure": "mark",
+            "actor": "pc",
+            "inputs": {},
+        });
+        let applied = crate::executor::apply_command(&session.to_string(), &command.to_string())
+            .expect("seeded procedure play");
+        let played: Value = serde_json::from_str(&applied).unwrap();
+        let next = played
+            .get("session")
+            .cloned()
+            .unwrap_or_else(|| played.clone());
+        let recorded: Value = serde_json::from_str(
+            &crate::replay::fingerprint(&json!({"state": next}).to_string()).unwrap(),
+        )
+        .unwrap();
+        let mut store = Store::open(&db).unwrap();
+        store
+            .save_snapshot(&json!({
+                "id": "seeded",
+                "scenario_id": "room",
+                "ruleset": "blank",
+                "status": "active",
+                "current_location": "hall",
+                "play_source": "human",
+                "scenario_revision": revision,
+                "seed": 1,
+                "deterministic": true,
+                "runtime": {"kind": "procedures", "document": document["procedures"]},
+                "procedure_state": next,
+            }))
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO action_log (campaign_id, seq, ts, spec, ok, error, state)
+                 VALUES ('seeded', 1, '1', ?1, 1, NULL, ?2)",
+                rusqlite::params![command.to_string(), recorded.to_string()],
+            )
+            .unwrap();
+        drop(store);
+        let replayed = query(
+            &db,
+            "",
+            &[
+                "--cmd".into(),
+                "replay".into(),
+                "--campaign".into(),
+                "seeded".into(),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(replayed["ok"], true, "{replayed}");
+        assert_eq!(replayed["divergences"], json!([]), "{replayed}");
+
         let batch = query(
             &db,
             "",

@@ -114,6 +114,73 @@ pub fn reset(book: &Book) -> Result<Book, String> {
     project(&profile_for(&id)?)
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn proof_requested() -> bool {
+    web_sys::window()
+        .and_then(|window| window.location().search().ok())
+        .is_some_and(|search| search.contains("enedi_proof=catalog"))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn write_browser_catalog_proof() {
+    let report = browser_catalog_proof();
+    if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+        let node = document
+            .get_element_by_id("catalog-proof")
+            .unwrap_or_else(|| {
+                let created = document.create_element("pre").unwrap();
+                created.set_id("catalog-proof");
+                let _ = document.body().map(|body| body.append_child(&created));
+                created
+            });
+        node.set_text_content(Some(&report.to_string()));
+    }
+}
+
+/// Load the compile-time catalog, save one overlay into the page store, and
+/// read that overlay back the way a reload does.
+#[cfg(target_arch = "wasm32")]
+pub fn browser_catalog_proof() -> Value {
+    let loaded = match load() {
+        Ok((_, books, _)) => books,
+        Err(err) => return json!({"ok": false, "error": err}),
+    };
+    let Some(book) = loaded.iter().find(|book| book.id == "ember-lite").cloned() else {
+        return json!({"ok": false, "error": "ember-lite missing from the catalog"});
+    };
+    let already = crate::net::stored(WASM_OVERLAY_KEY).unwrap_or_default();
+    let reloaded = already.contains("Ember proof");
+    if !reloaded {
+        let mut draft = book.clone();
+        draft.name = "Ember proof".into();
+        if let Ok(profile) = profile_for("ember-lite") {
+            draft.revision = profile
+                .get("revision")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+        }
+        if let Err(err) = save(&draft, true) {
+            return json!({"ok": false, "error": err, "loaded": loaded.len()});
+        }
+    }
+    let stored = crate::net::stored(WASM_OVERLAY_KEY).unwrap_or_default();
+    let rolled = check_character(&json!({
+        "id": "osr",
+        "sheet": {"name": "Ada", "class": "Fighter", "race": "Human"},
+        "roll": "rolled",
+        "rev": 1,
+    }));
+    json!({
+        "ok": stored.contains("Ember proof"),
+        "loaded": loaded.len(),
+        "saved": stored.contains("Ember proof"),
+        "reloaded": reloaded && stored.contains("Ember proof"),
+        "roll": rolled.as_ref().ok().and_then(|row| row.get("rolled")).cloned().unwrap_or(json!(false)),
+        "rolled_sheet": rolled.ok().and_then(|row| row.get("sheet").cloned()),
+    })
+}
+
 pub fn check_character(request: &Value) -> Result<Value, String> {
     let id = request.get("id").and_then(Value::as_str).unwrap_or("");
     if read_overlay(id).is_none() && !builtin(id) {

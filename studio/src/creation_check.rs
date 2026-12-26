@@ -2,7 +2,22 @@
 //! `build_catalog.py`. The same budgets, derived numbers, and issues now run
 //! in process.
 
+use std::cell::Cell;
+
 use serde_json::{Map, Value, json};
+
+thread_local! {
+    static ROLL_SEED: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Pin the next creation rolls to a CPython `random.Random(seed)` stream.
+#[cfg(test)]
+pub fn with_roll_seed<T>(seed: u64, job: impl FnOnce() -> T) -> T {
+    ROLL_SEED.with(|slot| slot.set(Some(seed)));
+    let out = job();
+    ROLL_SEED.with(|slot| slot.set(None));
+    out
+}
 
 pub fn check_draft(
     ruleset: &str,
@@ -455,31 +470,143 @@ fn strings(profile: &Value, key: &str, fallback: &[&str]) -> Vec<String> {
     fallback.iter().map(|name| (*name).to_string()).collect()
 }
 
+/// CPython `random.Random` (MT19937). Creation rolls have to match
+/// `creation.check(..., seed=)` when a seed is pinned.
 struct Rng {
-    state: u64,
+    mt: [u32; 624],
+    index: usize,
 }
 
 impl Rng {
     fn entropy() -> Self {
+        if let Some(seed) = ROLL_SEED.with(Cell::get) {
+            return Self::seed(seed);
+        }
         let mut bytes = [0u8; 8];
         let _ = getrandom::fill(&mut bytes);
-        let mut state = u64::from_le_bytes(bytes);
-        if state == 0 {
-            state = 1;
+        let mut seed = u64::from_le_bytes(bytes);
+        if seed == 0 {
+            seed = 1;
         }
-        Self { state }
+        Self::seed(seed)
     }
 
-    fn next(&mut self) -> u64 {
-        self.state ^= self.state << 13;
-        self.state ^= self.state >> 7;
-        self.state ^= self.state << 17;
-        self.state
+    fn seed(seed: u64) -> Self {
+        let mut key = Vec::new();
+        let mut value = seed;
+        if value == 0 {
+            key.push(0);
+        }
+        while value > 0 {
+            key.push((value & 0xffff_ffff) as u32);
+            value >>= 32;
+        }
+        let mut rng = Self {
+            mt: [0; 624],
+            index: 624,
+        };
+        rng.init_by_array(&key);
+        rng
+    }
+
+    fn init_genrand(&mut self, seed: u32) {
+        self.mt[0] = seed;
+        for i in 1..624 {
+            self.mt[i] = 1_812_433_253u32
+                .wrapping_mul(self.mt[i - 1] ^ (self.mt[i - 1] >> 30))
+                .wrapping_add(i as u32);
+        }
+        self.index = 624;
+    }
+
+    fn init_by_array(&mut self, key: &[u32]) {
+        self.init_genrand(19_650_218);
+        let mut i = 1usize;
+        let mut j = 0usize;
+        let mut k = 624.max(key.len());
+        while k > 0 {
+            self.mt[i] = (self.mt[i]
+                ^ (self.mt[i - 1] ^ (self.mt[i - 1] >> 30)).wrapping_mul(1_664_525))
+            .wrapping_add(key[j])
+            .wrapping_add(j as u32);
+            i += 1;
+            j += 1;
+            if i >= 624 {
+                self.mt[0] = self.mt[623];
+                i = 1;
+            }
+            if j >= key.len() {
+                j = 0;
+            }
+            k -= 1;
+        }
+        k = 623;
+        while k > 0 {
+            self.mt[i] = (self.mt[i]
+                ^ (self.mt[i - 1] ^ (self.mt[i - 1] >> 30)).wrapping_mul(1_566_083_941))
+            .wrapping_sub(i as u32);
+            i += 1;
+            if i >= 624 {
+                self.mt[0] = self.mt[623];
+                i = 1;
+            }
+            k -= 1;
+        }
+        self.mt[0] = 0x8000_0000;
+        self.index = 624;
+    }
+
+    fn genrand(&mut self) -> u32 {
+        if self.index >= 624 {
+            for kk in 0..227 {
+                let y = (self.mt[kk] & 0x8000_0000) | (self.mt[kk + 1] & 0x7fff_ffff);
+                self.mt[kk] =
+                    self.mt[kk + 397] ^ (y >> 1) ^ if y & 1 == 1 { 0x9908_b0df } else { 0 };
+            }
+            for kk in 227..623 {
+                let y = (self.mt[kk] & 0x8000_0000) | (self.mt[kk + 1] & 0x7fff_ffff);
+                self.mt[kk] =
+                    self.mt[kk + 397 - 624] ^ (y >> 1) ^ if y & 1 == 1 { 0x9908_b0df } else { 0 };
+            }
+            let y = (self.mt[623] & 0x8000_0000) | (self.mt[0] & 0x7fff_ffff);
+            self.mt[623] = self.mt[396] ^ (y >> 1) ^ if y & 1 == 1 { 0x9908_b0df } else { 0 };
+            self.index = 0;
+        }
+        let mut y = self.mt[self.index];
+        self.index += 1;
+        y ^= y >> 11;
+        y ^= (y << 7) & 0x9d2c_5680;
+        y ^= (y << 15) & 0xefc6_0000;
+        y ^= y >> 18;
+        y
+    }
+
+    fn getrandbits(&mut self, bits: u32) -> u32 {
+        if bits == 0 {
+            return 0;
+        }
+        if bits <= 32 {
+            return self.genrand() >> (32 - bits);
+        }
+        self.genrand()
+    }
+
+    fn randbelow(&mut self, n: u32) -> u32 {
+        if n == 0 {
+            return 0;
+        }
+        let bits = 32 - n.leading_zeros();
+        loop {
+            let value = self.getrandbits(bits);
+            if value < n {
+                return value;
+            }
+        }
     }
 
     fn randint(&mut self, low: i64, high: i64) -> i64 {
-        let span = (high - low + 1).max(1) as u64;
-        low + (self.next() % span) as i64
+        let span = (high - low + 1).max(1) as u32;
+        low + i64::from(self.randbelow(span))
     }
 }
 
@@ -506,12 +633,31 @@ mod tests {
     }
 
     fn python_check(ruleset: &str, profile: &Value, sheet: &Value) -> Value {
+        python_check_roll(ruleset, profile, sheet, None, None)
+    }
+
+    fn python_check_roll(
+        ruleset: &str,
+        profile: &Value,
+        sheet: &Value,
+        roll: Option<&str>,
+        seed: Option<u64>,
+    ) -> Value {
         let engine = repo().join("engine");
         let script = r#"
 import json, sys
+from copy import deepcopy
 from dmcore import creation
 payload = json.load(sys.stdin)
-draft, result = creation.check_draft(payload["id"], payload["sheet"], profile=payload["profile"])
+draft = deepcopy(payload["sheet"]) if isinstance(payload["sheet"], dict) else {}
+result = creation.check(payload["id"], draft, profile=payload["profile"])
+roll = payload.get("roll")
+if roll:
+    rolled = creation.check(payload["id"], draft, profile=payload["profile"], roll=roll, seed=payload.get("seed"))
+    for key, value in rolled["sheet"].items():
+        if result["sheet"].get(key) != value:
+            draft[key] = deepcopy(value)
+    result = creation.check(payload["id"], draft, profile=payload["profile"])
 json.dump({"sheet": draft, "result": result}, sys.stdout)
 "#;
         let mut command = Command::new("python3");
@@ -530,7 +676,7 @@ json.dump({"sheet": draft, "result": result}, sys.stdout)
             .take()
             .unwrap()
             .write_all(
-                json!({"id": ruleset, "profile": profile, "sheet": sheet})
+                json!({"id": ruleset, "profile": profile, "sheet": sheet, "roll": roll, "seed": seed})
                     .to_string()
                     .as_bytes(),
             )
@@ -616,5 +762,42 @@ json.dump({"sheet": draft, "result": result}, sys.stdout)
         let python = python_check("coc7", &profile, &sheet);
         assert_eq!(rust["ok"], json!(false));
         assert_eq!(rust["issues"], python["result"]["issues"]);
+    }
+
+    #[test]
+    fn a_seeded_creation_roll_matches_python_check() {
+        let mut rng = Rng::seed(1);
+        let faces: Vec<i64> = (0..12).map(|_| rng.randint(1, 6)).collect();
+        assert_eq!(faces, vec![2, 5, 1, 3, 1, 4, 4, 4, 6, 4, 2, 1]);
+
+        let dump: Value = serde_json::from_str(include_str!(concat!(
+            env!("OUT_DIR"),
+            "/catalog_runtime.json"
+        )))
+        .unwrap();
+        let seed = 7u64;
+        for (id, roll) in [("osr", "rolled"), ("coc7", "characteristics")] {
+            let profile = dump["profiles"][id].clone();
+            assert!(!profile.is_null(), "{id} profile");
+            let sheet = dump["shipped"][id][0]["draft"].clone();
+            let (draft, rust) =
+                with_roll_seed(seed, || check_draft(id, &profile, &sheet, Some(roll)));
+            let python = python_check_roll(id, &profile, &sheet, Some(roll), Some(seed));
+            assert_eq!(rust["ok"], python["result"]["ok"], "{id} {roll} ok");
+            assert_eq!(
+                rust["issues"], python["result"]["issues"],
+                "{id} {roll} issues"
+            );
+            assert_eq!(
+                rust["sheet"], python["result"]["sheet"],
+                "{id} {roll} sheet"
+            );
+            assert_eq!(draft, python["sheet"], "{id} {roll} draft");
+            if roll == "rolled" {
+                assert!(draft.get("rolled").is_some(), "{draft}");
+            } else {
+                assert!(draft.get("characteristics").is_some(), "{draft}");
+            }
+        }
     }
 }
