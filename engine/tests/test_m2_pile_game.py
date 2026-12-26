@@ -194,8 +194,22 @@ def play_studio_pile_game(book):
                 )
             if _pile(reuse_engine, "mara", "pile-2") != ["card-1"]:
                 raise AssertionError("an unrelated scroll resource changed the pile move")
-            reuse_margin = (reuse_played.get("outputs") or {}).get("margin")
-            played_margin = (played.get("outputs") or {}).get("margin")
+            sampled_play = procedures.dispatch({
+                "command": "sample", "document": document, "procedure": action,
+                "actor": "mara", "seat": "mara", "target": "guest", "seed": 1,
+            })
+            sampled_reuse = procedures.dispatch({
+                "command": "sample", "document": reused, "procedure": action,
+                "actor": "mara", "seat": "mara", "target": "guest", "seed": 1,
+            })
+            played_margin = ((sampled_play.get("result") or {}).get("outputs") or {}).get("margin")
+            reuse_margin = ((sampled_reuse.get("result") or {}).get("outputs") or {}).get("margin")
+            if played_margin != 1:
+                raise AssertionError(f"the Studio blank compare margin was {played_margin}")
+            if reuse_margin != played_margin:
+                raise AssertionError(
+                    f"an unrelated scroll resource changed the compare from {played_margin} to {reuse_margin}"
+                )
 
             changed = deepcopy(document)
             for card in changed.get("cards") or []:
