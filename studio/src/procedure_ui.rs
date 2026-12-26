@@ -695,7 +695,7 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
                 let title = if op == "wait"
                     && matches!(
                         step.1.get("kind").and_then(Value::as_str),
-                        Some("before") | Some("after")
+                        Some("before") | Some("after") | Some("reaction")
                     ) {
                     "Window"
                 } else {
@@ -1472,6 +1472,9 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
             }))
             .child(press(k, "After this step", "procedure-add-after", false, |studio| {
                 add_window(studio, "after");
+            }))
+            .child(press(k, "Wait for a reaction", "procedure-add-reaction", false, |studio| {
+                add_window(studio, "reaction");
             }))
             .child(press(k, "Add a loop", "procedure-add-loop", false, |studio| {
                 add_step(studio, json!({"op": "repeat", "max": 2, "steps": []}));
@@ -3166,6 +3169,10 @@ pub(crate) fn step_sentence(step: &Value) -> String {
         "wait" => match step.get("kind").and_then(Value::as_str) {
             Some("before") => "Play before this step or pass".into(),
             Some("after") => "Play after this step or pass".into(),
+            Some("reaction") if step.get("optional") == Some(&json!(false)) => {
+                "Play a reaction".into()
+            }
+            Some("reaction") => "Play a reaction or pass".into(),
             Some(kind) => format!("Wait for a {kind}"),
             None => "Wait for a reply".into(),
         },
@@ -3857,10 +3864,10 @@ fn add_call(s: &mut Studio) {
 }
 
 fn add_window(s: &mut Studio, kind: &str) {
-    let prompt = if kind == "after" {
-        "Play after this step or pass."
-    } else {
-        "Play before this step or pass."
+    let prompt = match kind {
+        "after" => "Play after this step or pass.",
+        "reaction" => "Play a reaction or pass.",
+        _ => "Play before this step or pass.",
     };
     add_step(
         s,
@@ -4315,7 +4322,11 @@ pub(crate) fn window_controls(s: &Studio, k: &Kit, step: &Value) -> El {
     let mut body = col().w_full().gap(6.0).key("engine-window");
     body = body.child(shell::kicker(k, "When"));
     let mut when = row().w_full().gap(8.0).flex_wrap();
-    for (id, label) in [("before", "Before this step"), ("after", "After this step")] {
+    for (id, label) in [
+        ("before", "Before this step"),
+        ("after", "After this step"),
+        ("reaction", "Reaction"),
+    ] {
         when = when.child(press(
             k,
             label,
@@ -4326,10 +4337,10 @@ pub(crate) fn window_controls(s: &Studio, k: &Kit, step: &Value) -> El {
                     object.insert("kind".into(), json!(id));
                     object.insert(
                         "prompt".into(),
-                        json!(if id == "after" {
-                            "Play after this step or pass."
-                        } else {
-                            "Play before this step or pass."
+                        json!(match id {
+                            "after" => "Play after this step or pass.",
+                            "reaction" => "Play a reaction or pass.",
+                            _ => "Play before this step or pass.",
                         }),
                     );
                     object.insert("optional".into(), json!(true));
@@ -4338,6 +4349,33 @@ pub(crate) fn window_controls(s: &Studio, k: &Kit, step: &Value) -> El {
         ));
     }
     body = body.child(when);
+    if kind == "reaction" {
+        let optional = step.get("optional") != Some(&json!(false));
+        body = body.child(press(
+            k,
+            if optional {
+                "Can be passed"
+            } else {
+                "Must be played"
+            },
+            "engine-window-optional",
+            optional,
+            move |studio| {
+                edit_selected(studio, move |object| {
+                    let next = object.get("optional") == Some(&json!(false));
+                    object.insert("optional".into(), json!(next));
+                    object.insert(
+                        "prompt".into(),
+                        json!(if next {
+                            "Play a reaction or pass."
+                        } else {
+                            "Play a reaction."
+                        }),
+                    );
+                });
+            },
+        ));
+    }
     if others.is_empty() {
         return body.child(shell::prose(
             k,
@@ -4375,43 +4413,14 @@ pub(crate) fn window_controls(s: &Studio, k: &Kit, step: &Value) -> El {
             "Choose a procedure that is still on this ruleset.",
         ));
     };
-    if helper_needs_repair(helper) {
-        body = body.child(shell::prose(
-            k,
-            "This window plays a procedure of costs and effects. A roll or a choice stays on its own procedure.",
-        ));
-    }
-    body
-}
-
-fn helper_needs_repair(helper: &Value) -> bool {
-    let steps: Vec<&Value> = helper
+    if helper
         .get("steps")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .collect();
-    let unsupported = steps.iter().any(|step| {
-        !matches!(
-            step.get("op").and_then(Value::as_str),
-            Some("adjust" | "advance" | "condition" | "commit" | "call")
-        )
-    });
-    let has_effect = steps.iter().any(|step| {
-        matches!(
-            step.get("op").and_then(Value::as_str),
-            Some("adjust" | "advance" | "condition" | "call")
-        )
-    });
-    let has_cost = helper
-        .get("cost")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| !rows.is_empty());
-    unsupported
-        || (!has_effect && !has_cost)
-        || helper
-            .get("available")
-            .is_some_and(|value| !value.is_null())
+        .is_none_or(|steps| steps.is_empty())
+    {
+        body = body.child(shell::prose(k, "Choose a procedure that still has a step."));
+    }
+    body
 }
 
 fn call_controls(s: &Studio, k: &Kit, step: &Value) -> El {

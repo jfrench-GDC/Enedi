@@ -4626,6 +4626,8 @@ mod tests {
         let mut rt = window_editor();
         assert!(rt.find("engine-window-before").is_some());
         assert!(rt.find("engine-window-after").is_some());
+        assert!(rt.find("engine-window-reaction").is_some());
+        assert!(rt.find("procedure-add-reaction").is_some());
         assert!(rt.find("engine-window-procedure-action-1").is_some());
         click(&mut rt, "engine-window-procedure-action-1");
         settle(&mut rt);
@@ -4693,6 +4695,81 @@ mod tests {
     }
 
     #[test]
+    fn studio_authors_a_reaction_wait() {
+        let mut rt = window_editor();
+        click(&mut rt, "engine-step-2");
+        settle(&mut rt);
+        click(&mut rt, "engine-window-reaction");
+        settle(&mut rt);
+        click(&mut rt, "engine-window-procedure-action-1");
+        settle(&mut rt);
+        assert!(rt.find("engine-window-optional").is_some());
+        let doc = rt.state.mechanic("procedures").unwrap();
+        let search = doc["procedures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["steps"]
+                    .as_array()
+                    .is_some_and(|steps| steps.iter().any(|step| step["op"] == "wait"))
+            })
+            .unwrap();
+        let step = search["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["op"] == "wait")
+            .unwrap();
+        assert_eq!(step["kind"], "reaction");
+        assert_eq!(step["procedure"], "action-1");
+        assert_eq!(step["optional"], true);
+        let sentence = crate::procedure_ui::step_sentence(step);
+        assert!(sentence.contains("reaction"), "{sentence}");
+        assert!(!sentence.contains("action-1"), "{sentence}");
+
+        click(&mut rt, "engine-window-optional");
+        settle(&mut rt);
+        let doc = rt.state.mechanic("procedures").unwrap();
+        let step = doc["procedures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == search["id"])
+            .unwrap()["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["op"] == "wait")
+            .unwrap()
+            .clone();
+        assert_eq!(step["optional"], false);
+
+        rt.state.show_try_it();
+        rt.state.set_draft("@try.windows.check-2.face-roll", "10");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        let key = "@try.windows.check-2.native";
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Waiting · Play a reaction."),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        assert!(rt.find("native-window-pass").is_none());
+        click(&mut rt, "native-window-play");
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        assert!(
+            rt.state.drafts[key].text.contains("Light"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+    }
+
+    #[test]
     #[ignore]
     fn shoot_timing_window() {
         capture_inspector("window", window_named_editor, |doc| {
@@ -4711,6 +4788,30 @@ mod tests {
             }
         });
         capture_inspector("window-empty", window_empty_editor, |_| {});
+        capture_inspector("reaction", reaction_named_editor, |doc| {
+            if let Some(steps) = doc["procedures"].as_array_mut().and_then(|rows| {
+                rows.iter_mut()
+                    .find(|row| {
+                        row["steps"]
+                            .as_array()
+                            .is_some_and(|steps| steps.iter().any(|step| step["op"] == "wait"))
+                    })
+                    .and_then(|row| row["steps"].as_array_mut())
+            }) {
+                if let Some(step) = steps.iter_mut().find(|step| step["op"] == "wait") {
+                    step["procedure"] = serde_json::json!("");
+                }
+            }
+        });
+    }
+
+    fn reaction_named_editor() -> Runtime<Studio> {
+        let mut rt = window_editor();
+        click(&mut rt, "engine-window-reaction");
+        settle(&mut rt);
+        click(&mut rt, "engine-window-procedure-action-1");
+        settle(&mut rt);
+        rt
     }
 
     fn window_named_editor() -> Runtime<Studio> {
