@@ -1320,6 +1320,7 @@ fn overlay_picks(k: &Kit) -> El {
                 .variant(ButtonVariant::Outline)
                 .on_press(move |s: &mut Studio| s.open_wave3_overlay(&name))
                 .build(k)
+                .press_on_return()
                 .w_full()
                 .key(format!("wave3-overlay-{family}")),
         );

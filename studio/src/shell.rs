@@ -1068,7 +1068,7 @@ pub fn prose(k: &Kit, value: &str) -> El {
 pub fn kicker(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(label_style(k))
-        .color(brass())
+        .color(if k.dark { dark_kicker() } else { brass() })
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -1112,7 +1112,9 @@ fn sidebar_brand(k: &Kit) -> El {
 /// Kicker for toolbars and other rows. The block `kicker` is `w_full` and will
 /// shove later siblings (zoom +, Fit, Check/Save) out of the band.
 pub fn kicker_inline(k: &Kit, value: &str) -> El {
-    text(value.to_owned()).font(label_style(k)).color(brass())
+    text(value.to_owned())
+        .font(label_style(k))
+        .color(if k.dark { dark_kicker() } else { brass() })
 }
 
 pub fn stack_title(k: &Kit, value: &str) -> El {
@@ -1346,6 +1348,11 @@ pub fn bone_2() -> rune::Color {
 /// Site red. The name stays `brass` so existing call sites keep one accent.
 pub fn brass() -> rune::Color {
     color("#851F1B")
+}
+
+/// Kickers on ink. Oxblood text on ink is below 4.5:1.
+pub fn dark_kicker() -> rune::Color {
+    color("#C4AA88")
 }
 
 /// Secondary type on an ink plate.

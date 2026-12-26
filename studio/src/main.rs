@@ -4309,66 +4309,250 @@ mod tests {
         assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
     }
 
+    fn overlay_value_initial(procedures: &serde_json::Value, id: &str) -> Option<i64> {
+        procedures["values"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["id"] == id)
+            .and_then(|row| row["initial"].as_i64())
+    }
+
+    fn overlay_resource_initial(procedures: &serde_json::Value, id: &str) -> Option<i64> {
+        procedures["resources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["id"] == id)
+            .and_then(|row| row["initial"].as_i64())
+    }
+
+    /// Change the opened overlay through the Engine values control the author sees.
+    fn edit_opened_overlay(rt: &mut Runtime<Studio>, family: &str) -> (String, i64) {
+        use model::DesignTool;
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(rt);
+        if family == "tiny" {
+            click(rt, "values-tab-tracks");
+            settle(rt);
+            click(rt, "definition-resources-hp");
+            settle(rt);
+            let book = rt.state.book.clone().expect("tiny overlay book");
+            click(
+                rt,
+                &format!("definition-{book}-resources-hp-initial/stepper/increment"),
+            );
+            settle(rt);
+            let procedures = rt.state.mechanic("procedures").expect("tiny procedures");
+            let next = overlay_resource_initial(&procedures, "hp").expect("hp starting value");
+            assert_eq!(next, 3, "tiny hp starts at 2");
+            return ("hp".into(), next);
+        }
+        click(rt, "values-tab-rules");
+        settle(rt);
+        let procedures = rt.state.mechanic("procedures").expect("overlay procedures");
+        let id = procedures["values"][0]["id"]
+            .as_str()
+            .expect("overlay value id")
+            .to_string();
+        let before = overlay_value_initial(&procedures, &id).expect("overlay value");
+        assert_eq!(
+            rt.state.mechanic(&id).and_then(|value| value.as_i64()),
+            Some(before),
+            "{family} value {id} is missing from Engine values"
+        );
+        click(rt, &format!("ev:{id}/stepper/decrement"));
+        settle(rt);
+        let procedures = rt.state.mechanic("procedures").expect("edited procedures");
+        let next = overlay_value_initial(&procedures, &id).expect("edited overlay value");
+        assert_eq!(next, before - 1);
+        assert_eq!(
+            rt.state.mechanic(&id).and_then(|value| value.as_i64()),
+            Some(next)
+        );
+        (id, next)
+    }
+
     #[test]
     fn a_catalog_wave3_overlay_opens_as_an_editable_blank_book() {
         use model::DesignTool;
+        for family in [
+            "d20", "fifth", "fourth", "osr", "tiny", "icrpg", "gurps", "ore",
+        ] {
+            let mut rt = studio();
+            rt.state.show_my_rules();
+            rt.invalidate();
+            settle(&mut rt);
+            click(&mut rt, &format!("wave3-overlay-{family}"));
+            settle(&mut rt);
+            let book = rt.state.open_book_doc().expect("overlay book");
+            assert_eq!(book.family, "blank", "{family}");
+            assert!(!book.built_in, "{family}");
+            let procedures = rt.state.mechanic("procedures").expect("overlay procedures");
+            assert_eq!(procedures["revision"], format!("m2-{family}-wave3"));
+            assert!(
+                procedures["procedures"]
+                    .as_array()
+                    .is_some_and(|rows| !rows.is_empty()),
+                "{family} overlay has no procedures"
+            );
+            match crate::compiler_status::view(&rt.state) {
+                crate::compiler_status::CompilerView::Ready { procedures, .. } => {
+                    assert!(procedures >= 1, "{family}");
+                }
+                other => panic!("{family} overlay book was not ready: {other:?}"),
+            }
+            if family == "d20" {
+                rt.state.show_design(DesignTool::Engine);
+                rt.invalidate();
+                settle(&mut rt);
+                click(&mut rt, "procedure-save");
+                settle(&mut rt);
+                assert!(
+                    rt.find("native-run").is_some(),
+                    "native preview stayed hidden"
+                );
+                click(&mut rt, "native-run");
+                settle(&mut rt);
+                let preview = rt
+                    .state
+                    .drafts
+                    .values()
+                    .map(|edit| edit.text.clone())
+                    .find(|text| text.contains("Ran ·") || text.contains("Waiting ·"))
+                    .unwrap_or_default();
+                assert!(
+                    preview.contains("Ran ·") || preview.contains("Waiting ·"),
+                    "native preview did not run the overlay: {preview}"
+                );
+            }
+            let shipped = enedi_core::wave3::document(family).expect("shipped overlay");
+            let (edited_id, edited_initial) = edit_opened_overlay(&mut rt, family);
+            let reopened = save_book(&rt.state.open_book_doc().unwrap().clone());
+            if family == "tiny" {
+                assert_eq!(
+                    overlay_resource_initial(
+                        &reopened["book"]["mechanics"]["procedures"],
+                        &edited_id
+                    ),
+                    Some(edited_initial)
+                );
+                assert_eq!(
+                    overlay_resource_initial(&shipped, "hp"),
+                    Some(2),
+                    "editing the blank book rewrote the shipped tiny overlay"
+                );
+            } else {
+                assert_eq!(
+                    overlay_value_initial(&reopened["book"]["mechanics"]["procedures"], &edited_id),
+                    Some(edited_initial)
+                );
+                assert_eq!(
+                    reopened["book"]["mechanics"][&edited_id],
+                    serde_json::json!(edited_initial)
+                );
+                assert_eq!(
+                    overlay_value_initial(&shipped, &edited_id),
+                    overlay_value_initial(
+                        &enedi_core::wave3::document(family).expect("shipped overlay"),
+                        &edited_id
+                    )
+                );
+            }
+            assert_eq!(
+                reopened["book"]["mechanics"]["procedures"]["revision"],
+                format!("m2-{family}-wave3")
+            );
+            assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
+        }
+    }
+
+    #[test]
+    fn keyboard_opens_a_catalog_overlay_and_edits_its_value() {
+        use rune::{Key, KeyEvent, Mods};
         let mut rt = studio();
+        rt.set_full_keyboard_access(true);
+        rt.on_key = Some(on_key);
         rt.state.show_my_rules();
         rt.invalidate();
         settle(&mut rt);
-        click(&mut rt, "wave3-overlay-d20");
-        settle(&mut rt);
-        let book = rt.state.open_book_doc().expect("overlay book");
-        assert_eq!(book.family, "blank");
-        assert!(!book.built_in);
-        let procedures = rt.state.mechanic("procedures").expect("overlay procedures");
-        assert_eq!(procedures["revision"], "m2-d20-wave3");
-        assert!(
-            procedures["procedures"]
-                .as_array()
-                .is_some_and(|rows| rows.iter().any(|row| row["id"] == "save"))
-        );
-        match crate::compiler_status::view(&rt.state) {
-            crate::compiler_status::CompilerView::Ready { procedures, .. } => {
-                assert!(procedures >= 1);
-            }
-            other => panic!("overlay book was not ready: {other:?}"),
+        fn press_key(rt: &mut Runtime<Studio>, key: Key) {
+            rt.key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+            rt.frame(1.0 / 60.0);
         }
-        rt.state.show_design(DesignTool::Engine);
-        rt.invalidate();
+        fn tab_to(rt: &mut Runtime<Studio>, key: &str) {
+            for _ in 0..240 {
+                if rt.presented_focus_key() == Some(key) {
+                    for _ in 0..40 {
+                        let Some((x, y)) = rt.find(key) else { break };
+                        if (8.0..1192.0).contains(&x) && (8.0..752.0).contains(&y) {
+                            break;
+                        }
+                        let dy = if y >= 752.0 { -480.0 } else { 480.0 };
+                        rt.wheel(x.clamp(360.0, 860.0), 420.0, dy);
+                        rt.frame(1.0 / 60.0);
+                    }
+                    return;
+                }
+                press_key(rt, Key::Tab);
+            }
+            panic!(
+                "keyboard could not reach {key}, focus is {:?}",
+                rt.presented_focus_key()
+            );
+        }
+        tab_to(&mut rt, "wave3-overlay-d20");
+        press_key(&mut rt, Key::Enter);
         settle(&mut rt);
-        click(&mut rt, "procedure-save");
-        settle(&mut rt);
-        assert!(
-            rt.find("native-run").is_some(),
-            "native preview stayed hidden"
-        );
-        click(&mut rt, "native-run");
-        settle(&mut rt);
-        let preview = rt
-            .state
-            .drafts
-            .values()
-            .map(|edit| edit.text.clone())
-            .find(|text| text.contains("Ran ·") || text.contains("Waiting ·"))
-            .unwrap_or_default();
-        assert!(
-            preview.contains("Ran ·") || preview.contains("Waiting ·"),
-            "native preview did not run the overlay: {preview}"
-        );
-        let mut edited = procedures;
-        edited["values"][0]["initial"] = serde_json::json!(11);
-        rt.state.set_mechanic("procedures", edited);
-        let reopened = save_book(&rt.state.open_book_doc().unwrap().clone());
         assert_eq!(
-            reopened["book"]["mechanics"]["procedures"]["values"][0]["initial"],
-            11
+            rt.state
+                .mechanic("procedures")
+                .and_then(|doc| doc["revision"].as_str().map(str::to_owned)),
+            Some("m2-d20-wave3".into())
         );
+        tab_to(&mut rt, "engine-side-values");
+        press_key(&mut rt, Key::Text(" ".into()));
+        settle(&mut rt);
+        for _ in 0..40 {
+            let Some((x, y)) = rt.find("ev:target") else {
+                break;
+            };
+            if (8.0..1192.0).contains(&x) && (8.0..752.0).contains(&y) {
+                break;
+            }
+            let dy = if y >= 752.0 { -480.0 } else { 480.0 };
+            rt.wheel(x.clamp(360.0, 860.0), 420.0, dy);
+            rt.frame(1.0 / 60.0);
+        }
+        let mut edited = false;
+        for _ in 0..240 {
+            if rt.presented_focus_key() == Some("input") {
+                let before = rt.state.mechanic("target").and_then(|value| value.as_i64());
+                press_key(&mut rt, Key::Down);
+                settle(&mut rt);
+                let after = rt.state.mechanic("target").and_then(|value| value.as_i64());
+                if after == before.map(|value| value - 1) {
+                    edited = true;
+                    break;
+                }
+                if after != before {
+                    press_key(&mut rt, Key::Up);
+                    settle(&mut rt);
+                }
+            }
+            press_key(&mut rt, Key::Tab);
+        }
+        assert!(edited, "keyboard did not edit the overlay target");
+        let procedures = rt.state.mechanic("procedures").expect("keyboard overlay");
+        assert_eq!(overlay_value_initial(&procedures, "target"), Some(14));
         assert_eq!(
-            reopened["book"]["mechanics"]["procedures"]["revision"],
-            "m2-d20-wave3"
+            rt.state.mechanic("target").and_then(|value| value.as_i64()),
+            Some(14)
         );
-        assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
     }
 
     /// `cargo test shoot_m2_wave3_overlay -- --ignored`.

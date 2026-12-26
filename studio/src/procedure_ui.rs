@@ -4327,6 +4327,29 @@ pub fn bind_number_value(s: &mut Studio, id: &str, amount: i64) {
     save_document(s, doc);
 }
 
+/// Keep an existing procedure value's starting amount with the Engine number control.
+pub fn sync_number_value(s: &mut Studio, id: &str, amount: i64) {
+    if id.is_empty() || id == "procedures" || family_setting(id) {
+        return;
+    }
+    let mut doc = document_map(s);
+    let Some(values) = doc.get_mut("values").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut found = false;
+    for row in values {
+        if row.get("id").and_then(Value::as_str) == Some(id) {
+            if let Some(map) = row.as_object_mut() {
+                map.insert("initial".into(), json!(amount));
+                found = true;
+            }
+        }
+    }
+    if found {
+        save_document(s, doc);
+    }
+}
+
 fn pile(s: &Studio, kind: &str) -> Vec<Value> {
     s.open_book_doc()
         .map(|book| {

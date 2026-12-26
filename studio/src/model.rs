@@ -10765,7 +10765,30 @@ impl Studio {
         if self.open_book_doc().is_none() {
             return;
         }
+        let values = document
+            .get("values")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         self.set_mechanic("procedures", document);
+        for row in values {
+            let Some(id) = row.get("id").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            if id.is_empty() || id == "procedures" {
+                continue;
+            }
+            if row.get("type").and_then(serde_json::Value::as_str) == Some("number")
+                || row
+                    .get("initial")
+                    .and_then(serde_json::Value::as_i64)
+                    .is_some()
+            {
+                if let Some(initial) = row.get("initial").cloned() {
+                    self.set_mechanic(id, initial);
+                }
+            }
+        }
         self.show_design(DesignTool::Engine);
         self.status = format!("Editing the {family} overlay as a blank book.");
     }

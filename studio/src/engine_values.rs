@@ -280,6 +280,7 @@ fn draw(s: &Studio, k: &Kit, key: &str, label: &str, kind: &str, value: &Value) 
                 move |s, picked| {
                     if let Some(n) = picked {
                         s.set_mechanic(&key_owned, json!(n));
+                        crate::procedure_ui::sync_number_value(s, &key_owned, n);
                     }
                 },
             )
