@@ -16,6 +16,7 @@ pub mod host_http;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_store;
 pub mod kernel;
+pub mod knowledge;
 pub mod media;
 pub mod migration;
 #[cfg(not(target_arch = "wasm32"))]
@@ -39,6 +40,7 @@ pub mod replay;
 pub mod resolution;
 pub mod session_host;
 pub mod sheet;
+pub mod source;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]

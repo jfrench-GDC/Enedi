@@ -6,9 +6,7 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::Path;
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -478,37 +476,54 @@ pub fn voice_checking() -> bool {
 }
 
 fn voice_detail() -> String {
-    let engine_dir = crate::hold::engine_root();
-    let output = crate::hold::python_command()
-        .args([
-            "-c",
-            "from dmcore.voice import get_transcriber; print(get_transcriber().status().get('detail',''))",
-        ])
-        .current_dir(&engine_dir)
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .output();
-    match output {
-        Ok(result) if result.status.success() => {
-            let detail = String::from_utf8_lossy(&result.stdout).trim().to_string();
-            if detail.is_empty() {
-                "Voice status was empty.".into()
-            } else {
-                detail
-            }
+    let ffmpeg = which_ffmpeg();
+    let directory = parakeet_dir();
+    let report = enedi_core::voice::status_report(&directory, &ffmpeg, false, true);
+    report
+        .get("detail")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .unwrap_or("Could not check dictation.")
+        .to_string()
+}
+
+fn which_ffmpeg() -> String {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join(if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        });
+        if candidate.is_file() {
+            return candidate.to_string_lossy().into_owned();
         }
-        Ok(result) => {
-            let err = String::from_utf8_lossy(&result.stderr).trim().to_string();
-            if err.is_empty() {
-                "Could not check dictation.".into()
-            } else {
-                err.lines()
-                    .last()
-                    .unwrap_or("Could not check dictation.")
-                    .to_string()
-            }
-        }
-        Err(_) => "Could not check dictation.".into(),
     }
+    String::new()
+}
+
+fn parakeet_dir() -> PathBuf {
+    if let Ok(path) = std::env::var("DM_PARAKEET_DIR") {
+        if !path.is_empty() {
+            return PathBuf::from(path);
+        }
+    }
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_default();
+    let platform = if cfg!(windows) {
+        "win32"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
+    let env = serde_json::json!({
+        "LOCALAPPDATA": std::env::var("LOCALAPPDATA").unwrap_or_default(),
+        "APPDATA": std::env::var("APPDATA").unwrap_or_default(),
+        "XDG_CACHE_HOME": std::env::var("XDG_CACHE_HOME").unwrap_or_default(),
+    });
+    enedi_core::voice::default_cache(platform, &home, &env)
 }
 
 fn next_table(s: &Studio) -> String {

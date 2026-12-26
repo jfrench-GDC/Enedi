@@ -2733,13 +2733,14 @@ fn read_source(s: &mut Studio) {
             payload["recorded_file"] = json!(hit.file);
         }
     }
-    let body = match ask(&payload) {
-        Ok(body) => body,
-        Err(error) => {
-            note(&error);
-            return;
-        }
-    };
+    let body = enedi_core::source::resolve_source(
+        payload.get("document").unwrap_or(&json!({})),
+        &procedure,
+        payload.get("mechanics").unwrap_or(&json!({})),
+        payload.get("step").and_then(Value::as_str),
+        payload.get("recorded_file").and_then(Value::as_str),
+        &crate::hold::engine_root(),
+    );
     if body.get("error").is_some() {
         note("This procedure has no source.");
         return;

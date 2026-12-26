@@ -2419,6 +2419,67 @@ mod tests {
             !stored.contains("Bring a lamp"),
             "advice is not compiled into the procedure"
         );
+        let generated = rt
+            .state
+            .generated_reading()
+            .into_iter()
+            .find(|section| section.id == "search")
+            .expect("search stays on the book");
+        assert!(
+            generated.generated.contains("sets total to 2"),
+            "the generated explanation follows the changed rule: {}",
+            generated.generated
+        );
+        assert_eq!(generated.owner, "procedures.search");
+    }
+
+    #[test]
+    fn a_changed_rule_drops_the_try_it_result_that_belonged_to_the_previous_rule() {
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_name = TextEdit::new("Evidence Book");
+        rt.state.write_ruleset();
+        rt.state.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "procedures": [{
+                    "id": "search",
+                    "label": "Search",
+                    "steps": [{"op": "set", "name": "total", "value": {"lit": 1}}]
+                }]
+            }),
+        );
+        let book = rt.state.book.clone().expect("open book");
+        rt.state
+            .draft_mut(&format!("@try.{book}.search.result"))
+            .text = "Resolved. total 1".into();
+        rt.state.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "procedures": [{
+                    "id": "search",
+                    "label": "Search",
+                    "steps": [{"op": "set", "name": "total", "value": {"lit": 2}}]
+                }]
+            }),
+        );
+        assert!(
+            rt.state
+                .drafts
+                .get(&format!("@try.{book}.search.result"))
+                .is_none(),
+            "the previous Try It result is gone"
+        );
+        let generated = rt
+            .state
+            .generated_reading()
+            .into_iter()
+            .find(|section| section.id == "search")
+            .expect("search");
+        assert!(generated.generated.contains("sets total to 2"));
     }
 
     #[test]
