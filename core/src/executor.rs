@@ -601,6 +601,9 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
         .filter(|name| !name.is_empty())
         .unwrap_or("table");
     let mut session_owned: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+    if session_owned.get("pause").is_some_and(Value::is_object) {
+        return Err("Resolve the open choice before another action".into());
+    }
     if let Some(seats) = command
         .get("view")
         .and_then(|view| view.get("seats"))
@@ -657,6 +660,7 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
 }
 
 fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, String> {
+    let session_value: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
     let mut choice = if kind == "cancel" {
         let mut choice = json!({"option": "cancel"});
         if let Some(actor) = command
@@ -671,8 +675,8 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
     } else {
         command.get("choice").cloned().unwrap_or(Value::Null)
     };
+    check_live_pause(&session_value["pause"], command, &choice, kind)?;
     if kind == "answer" {
-        let session_value: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
         if let Some(aim) = session_value
             .get("aim")
             .and_then(Value::as_str)
@@ -693,6 +697,53 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
         .unwrap_or(false);
     let resumed = resume(session, &choice.to_string(), break_after_pay)?;
     serde_json::from_str(&resumed).map_err(|e| e.to_string())
+}
+
+fn check_live_pause(
+    pause: &Value,
+    command: &Value,
+    choice: &Value,
+    kind: &str,
+) -> Result<(), String> {
+    for field in ["decision_id", "prompt_epoch"] {
+        if command
+            .get(field)
+            .is_some_and(|asked| pause.get(field) != Some(asked))
+        {
+            return Err("That decision is no longer open".into());
+        }
+    }
+    if pause["kind"] == "waiting_roll" {
+        return Err("Waiting for the roll".into());
+    }
+    if pause["kind"] != "waiting_reaction" {
+        return Ok(());
+    }
+    let recipient = pause["recipient"].as_str().unwrap_or("");
+    for supplied in [command, choice] {
+        for field in ["actor", "seat"] {
+            if supplied[field]
+                .as_str()
+                .is_some_and(|seat| !seat.is_empty() && !recipient.is_empty() && seat != recipient)
+            {
+                return Err("Wrong seat".into());
+            }
+        }
+    }
+    if kind == "answer" {
+        let name = reaction_name(choice);
+        let allowed = if is_timing_window(pause["window"].as_str()) {
+            matches!(name.as_str(), "play" | "pass")
+        } else if name == "pass" {
+            pause["optional"] == true
+        } else {
+            !name.is_empty() && pause["procedure"].as_str() == Some(name.as_str())
+        };
+        if !allowed {
+            return Err("Unknown option".into());
+        }
+    }
+    Ok(())
 }
 
 /// A rust-pinned answer is accepted or refused here. A player option is already

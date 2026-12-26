@@ -287,3 +287,151 @@ fn cancelling_a_before_or_after_window_keeps_the_pause_balances() {
         assert!(cancelled["outputs"].as_object().unwrap().is_empty());
     }
 }
+
+#[test]
+fn requirement_15_nested_windows_protect_the_open_step_and_refuse_stale_replies() {
+    let mut doc = document("before", 2);
+    doc["procedures"][0]["steps"] = json!([
+        {"op": "adjust", "track": "light", "amount": {"lit": 1}},
+        {"op": "wait", "kind": "reaction", "procedure": "signal", "optional": false}
+    ]);
+    doc["procedures"][1]["steps"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "op": "wait", "kind": "after", "procedure": "signal"
+        }));
+    doc["procedures"].as_array_mut().unwrap().push(json!({
+        "id": "signal", "label": "Signal", "player_action": true,
+        "steps": [{"op": "adjust", "track": "light", "amount": {"lit": 1}}]
+    }));
+    let state = json!({
+        "document": doc,
+        "values": {"[\"track\", \"light\"]": 1, "[\"track\", \"tide\"]": 0}
+    });
+    let before = campaign_command(
+        &state.to_string(),
+        json!({"schema": 1, "type": "play", "actor": "ada", "procedure": "search"}),
+    )
+    .unwrap();
+    assert_eq!(before["waiting"]["window"], "before");
+    let outer_epoch = before["waiting"]["prompt_epoch"].clone();
+    let reaction = campaign_command(
+        &stored_session(&before),
+        json!({"schema": 1, "type": "answer", "actor": "ada",
+               "choice": {"option": "play"}, "prompt_epoch": outer_epoch}),
+    )
+    .unwrap();
+    assert_eq!(reaction["waiting"]["procedure"], "signal");
+    assert_eq!(reaction["session"]["frames"].as_array().unwrap().len(), 2);
+    assert_eq!(cell(&reaction, "[\"ada\", \"oil\"]"), 1);
+    assert_eq!(cell(&reaction, "[\"track\", \"light\"]"), 2);
+    assert_eq!(cell(&reaction, "[\"track\", \"tide\"]"), 0);
+
+    let suspended = stored_session(&reaction);
+    for (command, reason) in [
+        (
+            json!({"type": "answer", "actor": "bo", "choice": {"option": "signal", "actor": "ada"}}),
+            "Wrong seat",
+        ),
+        (
+            json!({"type": "answer", "actor": "ada", "choice": "signal", "prompt_epoch": outer_epoch}),
+            "That decision is no longer open",
+        ),
+        (
+            json!({"type": "answer", "actor": "ada", "choice": "search"}),
+            "Unknown option",
+        ),
+        (
+            json!({"type": "answer", "actor": "ada", "choice": "pass"}),
+            "Unknown option",
+        ),
+        (
+            json!({"type": "play", "actor": "ada", "procedure": "signal"}),
+            "Resolve the open choice before another action",
+        ),
+    ] {
+        let mut command = command;
+        command["schema"] = json!(1);
+        assert_eq!(campaign_command(&suspended, command).unwrap_err(), reason);
+    }
+
+    let after = campaign_command(
+        &suspended,
+        json!({"schema": 1, "type": "answer", "actor": "ada", "choice": "signal"}),
+    )
+    .unwrap();
+    assert_eq!(after["waiting"]["window"], "after");
+    assert_eq!(cell(&after, "[\"track\", \"light\"]"), 3);
+    assert_eq!(cell(&after, "[\"track\", \"tide\"]"), 1);
+
+    let pass = json!({"schema": 1, "id": "pass-after", "type": "answer", "actor": "ada",
+                      "choice": "pass", "prompt_epoch": after["waiting"]["prompt_epoch"]});
+    let complete = campaign_command(&stored_session(&after), pass.clone()).unwrap();
+    assert_eq!(complete["status"], "completed");
+    assert_eq!(cell(&complete, "[\"track\", \"light\"]"), 3);
+    assert_eq!(cell(&complete, "[\"ada\", \"oil\"]"), 1);
+    let mut reload = complete["session"].clone();
+    reload["command_log"] = complete["command_log"].clone();
+    let duplicate = campaign_command(&reload.to_string(), pass).unwrap();
+    assert_eq!(duplicate["duplicate"], true);
+    assert_eq!(duplicate["receipt"], complete["receipt"]);
+}
+
+#[test]
+fn requirement_15_listeners_order_by_priority_without_reopening_committed_value() {
+    let session = json!({
+        "document": {
+            "revision": "priority-listeners",
+            "procedures": [{
+                "id": "judge", "label": "Judge",
+                "steps": [
+                    {"op": "set", "name": "score", "value": {"lit": 5}},
+                    {"op": "set", "name": "seen", "value": {"ref": "score"}}
+                ],
+                "outputs": [
+                    {"name": "score", "type": "number"},
+                    {"name": "seen", "type": "number"}
+                ]
+            }]
+        }
+    });
+    let mut listeners = vec![
+        json!({"id": "late-rewrite", "stage": "after", "set": 99}),
+        json!({"id": "optional", "stage": "before", "mandatory": false, "priority": 50, "add": 3}),
+        json!({"id": "low", "stage": "before", "priority": 1, "add": 1}),
+        json!({"id": "high", "stage": "before", "priority": 2, "add": 2}),
+        json!({"id": "passed", "stage": "before", "priority": 0, "pass": true, "add": 99}),
+    ];
+    let resolve = |listeners| {
+        campaign_command(
+            &session.to_string(),
+            json!({"schema": 1, "type": "play", "actor": "ada",
+                   "procedure": "judge", "listeners": listeners}),
+        )
+        .unwrap()
+    };
+    let ordered = resolve(listeners.clone());
+    listeners.reverse();
+    assert_eq!(resolve(listeners)["settled"], ordered["settled"]);
+    assert_eq!(ordered["outputs"]["score"], 5);
+    assert_eq!(ordered["outputs"]["seen"], 11);
+    assert_eq!(ordered["settled"]["value"], 11);
+    let trace = ordered["settled"]["trace"].as_array().unwrap();
+    let decisions: Vec<&Value> = trace
+        .iter()
+        .filter(|row| row["stage"] == "before")
+        .collect();
+    assert_eq!(
+        decisions,
+        vec![
+            &json!({"stage": "before", "id": "high", "delta": 7}),
+            &json!({"stage": "before", "id": "low", "delta": 8}),
+            &json!({"stage": "before", "id": "passed", "passed": true, "uses": 0}),
+            &json!({"stage": "before", "id": "optional", "delta": 11}),
+        ]
+    );
+    assert!(
+        trace.contains(&json!({"stage": "after", "id": "late-rewrite", "refused": "committed"}))
+    );
+}

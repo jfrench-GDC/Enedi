@@ -1076,6 +1076,16 @@ class Engine:
     def kernel_action(self, actor: str, action_id: str | None, target: str | None = None, *,
                       command_id: str | None = None) -> dict:
         """Resolve a player action against pinned rules and the authoritative scene."""
+        if self.procedure_doc is None and self._kernel_executor == "rust" and not self.hold_roll_pause:
+            from .session import execute_action
+
+            request = {"type": "kernel_action", "actor": actor, "action": action_id}
+            if target is not None:
+                request["target"] = target
+            if command_id is not None:
+                request["command_id"] = command_id
+            result = execute_action(request, self)
+            return {key: value for key, value in result.items() if key != "ok"}
         if self.procedure_doc is not None:
             from . import core_bridge
             from .procedure_play import _names_another, ensure_executor, perform

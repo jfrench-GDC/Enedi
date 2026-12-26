@@ -19,7 +19,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from .contract import digest_of
-from .dice import DiceError
+from .dice import DiceError, Roll
 from .engine import Engine, EngineError, RollParked
 from .engines.quorum import MOVES as QUORUM_MOVES
 from .gm import GM
@@ -812,6 +812,11 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
         pending = _roll_pending(engine)
         if pending is not None:
             if not _same_parked_command(spec, pending):
+                saved = pending.get("spec")
+                if command_id and command_id == _command_identity(saved)[0]:
+                    # The pending command already owns this id. Recording a
+                    # refusal under it would prevent the original from finishing.
+                    raise EngineError("command payload conflict")
                 message = "Waiting for the roll"
                 _commit_refusal(engine, spec, command_id, digest, message, chooser)
                 raise EngineError(message)
@@ -1171,39 +1176,126 @@ def _waiting_action_seq(engine: Engine) -> int | None:
     return None
 
 
+class _ParkedRoller:
+    """Transport for one parked command's physical draws, not a rules evaluator."""
+
+    def __init__(self, roller, pending, checkpoint):
+        self.roller = roller
+        journal = pending.get("roll_journal") or {}
+        self.draws = list(journal.get("draws") or [])
+        self.index = 0
+        self.checkpoint = checkpoint
+        saved_state = journal.get("roller_state")
+        restore = getattr(roller, "restore", None)
+        if self.draws and isinstance(saved_state, dict) and callable(restore):
+            restore(saved_state)
+
+    def __getattr__(self, name):
+        return getattr(self.roller, name)
+
+    def roll(self, formula):
+        if self.index < len(self.draws):
+            saved = self.draws[self.index]
+            if saved["formula"] != formula:
+                raise EngineError("The saved dice do not match the requested roll")
+            rolled = Roll(formula, tuple(saved["dice"]), saved["modifier"], tuple(saved["kept"]))
+        else:
+            rolled = self.roller.roll(formula)
+            dice = getattr(rolled, "dice", None)
+            if not isinstance(dice, (list, tuple)):
+                dice = (rolled.total,)
+            kept = getattr(rolled, "kept", ())
+            if not isinstance(kept, (list, tuple)):
+                kept = ()
+            modifier = getattr(rolled, "modifier", 0)
+            if not isinstance(modifier, int) or isinstance(modifier, bool):
+                modifier = 0
+            self.draws.append({
+                "formula": formula, "dice": list(dice),
+                "modifier": modifier, "kept": list(kept),
+            })
+            capture = getattr(self.roller, "capture", None)
+            state = capture() if callable(capture) else None
+            self.checkpoint({"draws": self.draws, "roller_state": state})
+        self.index += 1
+        return rolled
+
+
 def _finish_parked_command(
     engine: Engine, spec: dict, pending: dict, *, chooser: str | None,
     command_id: str | None, digest: str | None,
 ) -> dict:
-    """Draw from a committed waiting_roll and replace that log row with the outcome."""
+    """Checkpoint physical dice against the pause before settling the outcome."""
     seq = _waiting_action_seq(engine)
-    with atomic_play(engine):
+    store = engine.store
+    campaign = engine.campaign
+    paused = deepcopy(campaign)
+    roller = engine.roller
+    capture = getattr(roller, "capture", None)
+    roller_state = capture() if callable(capture) else None
+    results = list(engine._results)
+    persist = engine.persist
+
+    def checkpoint(journal):
+        row = paused.procedure_state["pending"]
+        previous = row.get("roll_journal")
+        row["roll_journal"] = deepcopy(journal)
+        try:
+            if persist and store is not None:
+                store.save(paused)
+        except Exception:
+            if previous is None:
+                row.pop("roll_journal")
+            else:
+                row["roll_journal"] = previous
+            raise
+
+    try:
+        # Settlement may stage gameplay before requesting another draw. Save only
+        # the previous pause plus the dice until the outcome and receipt can commit.
+        engine.roller = transport = _ParkedRoller(roller, pending, checkpoint)
+        engine.persist = False
         result = engine.finish_parked_roll()
-        store = getattr(engine, "store", None)
-        campaign = getattr(engine, "campaign", None)
-        receipt = _stored_receipt(engine, result, command_id)
-        later = False
-        if store is not None and campaign is not None and seq is not None and hasattr(store, "load_action_log"):
-            later = any(int(row["seq"]) > seq for row in store.load_action_log(campaign.id))
-        if (
-            store is not None and campaign is not None and seq is not None
-            and hasattr(store, "finish_waiting_step") and not later
-        ):
+        if transport.index != len(transport.draws):
+            raise EngineError("The saved dice do not match the requested roll")
+        engine.roller = roller
+        engine.persist = persist
+        with atomic_play(engine):
+            engine._save()
+            _log_finished_roll(engine, seq, spec, result, chooser, command_id, digest)
+    except Exception:
+        _restore_campaign(campaign, paused)
+        restore = getattr(roller, "restore", None)
+        if roller_state is not None and callable(restore):
+            restore(roller_state)
+        engine._results[:] = results
+        raise
+    finally:
+        engine.roller = roller
+        engine.persist = persist
+    return result
+
+
+def _log_finished_roll(engine, seq, spec, result, chooser, command_id, digest):
+    store = engine.store
+    campaign = engine.campaign
+    receipt = _stored_receipt(engine, result, command_id)
+    if store is not None and seq is not None:
+        later = any(int(row["seq"]) > seq for row in store.load_action_log(campaign.id))
+        if not later:
             store.finish_waiting_step(
                 campaign.id, seq, spec,
                 state=_fingerprint(campaign), receipt=receipt,
                 command_id=command_id, kind=spec.get("type") or "",
                 digest=digest, result=result,
             )
-        else:
-            if later and isinstance(receipt, dict) and command_id:
-                receipt = dict(receipt)
-                receipt["id"] = f"{command_id}:resolved"
-            _commit_play_step(
-                engine, spec, ok=True, chooser=chooser, receipt=receipt,
-                command_id=command_id, digest=digest, result=result,
-            )
-    return result
+            return
+        if isinstance(receipt, dict) and command_id:
+            receipt = dict(receipt, id=f"{command_id}:resolved")
+    _commit_play_step(
+        engine, spec, ok=True, chooser=chooser, receipt=receipt,
+        command_id=command_id, digest=digest, result=result,
+    )
 
 
 def _open_decision(engine: Engine, spec: dict) -> dict:
