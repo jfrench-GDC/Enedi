@@ -127,6 +127,20 @@ _DICE = {
     "failed_counter_resolves": True,
     "fist_cost": 1,
     "fist_attributes": ["Brawn", "Finesse"],
+    "recall_cost": {"Insight": 1},
+    "bargain": {
+        "npc": "the-curio-shop-keeper",
+        "item": "red-seal-scrap",
+        "die": "ember",
+        "seed": 3,
+        "facts": ["quilp-bargain", "quilp-third-die"],
+        "objective": "Quilp's Bargain",
+        "text": (
+            "Quilp takes the wax scrap with both hands and laughs too long. "
+            "Another die settles into your palm — blank faces waiting. "
+            "He presses a few points of fate into the grain. Spend them wisely."
+        ),
+    },
     "fist_damage": 1,
     "fist_to_hit": 0,
     "fist_crit": False,
@@ -420,6 +434,8 @@ CATALOG = [
             {"key": "fist_to_hit", "label": "To hit", "kind": "int"},
             {"key": "fist_damage", "label": "Damage", "kind": "int"},
             {"key": "fist_crit", "label": "Critical", "kind": "bool"},
+            {"key": "recall_cost", "label": "Recall cost", "kind": "map"},
+            {"key": "bargain", "label": "Bargain", "kind": "map"},
         ],
     },
     {
