@@ -113,28 +113,36 @@
         const cacheLeft = Number(q.cache_remaining);
         const canRetrieve = !Number.isFinite(cacheLeft) || cacheLeft > 0;
         const firstWarrant = frame[0] && frame[0].id;
+        const moveId = (op, fallback) => {
+          const offer = (q.offers || []).find((row) => row && row.op === op);
+          return (offer && offer.id) || fallback;
+        };
+        const challenge = moveId("open_challenge", "challenge");
+        const retrieve = moveId("reveal_fact", "retrieve");
+        const seal = moveId("seal_frame", "seal");
+        const wait = moveId("wait", "pass");
         const chips = [
           // Fiction-heavy moves stay as suggest lines.
           P.chip("Propose", "I propose a warrant on the Frame with cites from the Ledger"),
           firstWarrant
             ? P.chip("Challenge", `I challenge warrant ${firstWarrant}`, {
               hint: firstWarrant,
-              act: { type: "challenge", warrant: firstWarrant },
+              act: { type: challenge, warrant: firstWarrant },
             })
             : P.chip("Challenge", "I challenge a warrant on the Frame"),
           P.chip("Cite", "I cite Ledger facts onto a warrant"),
           P.chip("Retrieve", "I retrieve from the cache into the Ledger", {
             hint: canRetrieve ? "d6 vs opacity" : "Cache empty",
             disabled: !canRetrieve,
-            act: canRetrieve ? { type: "retrieve" } : undefined,
+            act: canRetrieve ? { type: retrieve } : undefined,
           }),
           P.chip("Seal", "I Seal the current Frame digest", {
             hint: frame.length ? "Lock digest" : "Frame empty",
             disabled: !frame.length,
-            act: frame.length ? { type: "seal" } : undefined,
+            act: frame.length ? { type: seal } : undefined,
           }),
           P.chip("Pass", "I pass this Pulse", {
-            act: { type: "pass" },
+            act: { type: wait },
           }),
         ];
         block += `<div class="seen"><div class="who">Protocol moves</div>${P.playsBlock(chips)}</div>`;

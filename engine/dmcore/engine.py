@@ -1036,6 +1036,16 @@ class Engine:
     def supports_quorum(self) -> bool:
         return self._quorum_protocol is not None
 
+    def quorum_move_ids(self) -> tuple[str, ...]:
+        from .frame_play import move_bindings
+
+        return tuple(move for move, _ in move_bindings(self))
+
+    def quorum_move_ops(self) -> dict[str, str]:
+        from .frame_play import move_bindings
+
+        return dict(move_bindings(self))
+
     def _kernel_actor(self, actor: str) -> Entity:
         ent = self.campaign.entities.get(actor) if isinstance(actor, str) else None
         if (ent is None or ent.kind != "pc" or self._kernel_spec is None

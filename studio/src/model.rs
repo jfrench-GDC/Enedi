@@ -1745,17 +1745,7 @@ impl EngineSpec {
                                     == HashSet::from(["ticks_lte", "drift_gte"])
                                 && !vocabulary.roles.is_empty()
                                 && protocol.moves.len() == vocabulary.moves.len()
-                                && vocabulary.moves.iter().all(|id| {
-                                    protocol.moves.iter().filter(|row| row.id == *id).count() == 1
-                                })
-                                && protocol.moves.iter().all(|row| {
-                                    row.discounts.as_ref().is_none_or(|discounts| {
-                                        vocabulary.discount_moves.contains(&row.id)
-                                            && discounts
-                                                .keys()
-                                                .all(|role| vocabulary.roles.contains(role))
-                                    })
-                                })
+                                && quorum_moves_supported(&protocol.moves, vocabulary)
                         })
             }
         }
@@ -1790,6 +1780,61 @@ struct QuorumMove {
         skip_serializing_if = "Option::is_none"
     )]
     discounts: Option<BTreeMap<String, i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    op: Option<String>,
+}
+
+const FRAME_OPS: [&str; 7] = [
+    "insert_warrant",
+    "open_challenge",
+    "add_cites",
+    "amend_warrant",
+    "reveal_fact",
+    "seal_frame",
+    "wait",
+];
+const DISCOUNT_OPS: [&str; 2] = ["insert_warrant", "open_challenge"];
+
+fn quorum_move_key(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+}
+
+fn quorum_moves_supported(moves: &[QuorumMove], vocabulary: &ProtocolVocabulary) -> bool {
+    let authored = moves.iter().any(|row| row.op.is_some());
+    let ids_ok = if authored {
+        moves
+            .iter()
+            .all(|row| row.op.is_some() && quorum_move_key(&row.id))
+            && moves
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<HashSet<_>>()
+                .len()
+                == moves.len()
+            && {
+                let ops: HashSet<_> = moves.iter().filter_map(|row| row.op.as_deref()).collect();
+                ops.len() == FRAME_OPS.len() && FRAME_OPS.iter().all(|op| ops.contains(op))
+            }
+    } else {
+        vocabulary
+            .moves
+            .iter()
+            .all(|id| moves.iter().filter(|row| row.id == *id).count() == 1)
+    };
+    ids_ok
+        && moves.iter().all(|row| {
+            row.discounts.as_ref().is_none_or(|discounts| {
+                let allowed = match row.op.as_deref() {
+                    Some(op) => DISCOUNT_OPS.contains(&op),
+                    None => vocabulary.discount_moves.contains(&row.id),
+                };
+                allowed && discounts.keys().all(|role| vocabulary.roles.contains(role))
+            })
+        })
 }
 
 fn present_discounts<'de, D: serde::Deserializer<'de>>(
@@ -2055,6 +2100,7 @@ pub struct DraftQuorumMove {
     pub id: String,
     pub attention: NumberFieldState,
     pub discounts: Option<BTreeMap<String, NumberFieldState>>,
+    pub op: Option<String>,
 }
 
 pub struct DraftQuorum {
@@ -2082,6 +2128,7 @@ impl DraftQuorum {
                             .map(|(role, value)| (role, quorum_number_edit(value)))
                             .collect()
                     }),
+                    op: row.op,
                 })
                 .collect(),
             min_seals: match protocol.win.min_seals {
@@ -2125,6 +2172,7 @@ impl DraftQuorum {
                         )?,
                     },
                     discounts,
+                    op: row.op.clone(),
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -14949,6 +14997,38 @@ mod tests {
         let mut unsupported = template;
         unsupported["protocol"]["win"]["future"] = true.into();
         assert!(serde_json::from_value::<EngineSpec>(unsupported).is_err());
+    }
+
+    #[test]
+    fn quorum_draft_keeps_a_renamed_move_and_its_operation() {
+        let mut studio = Studio::sample();
+        let mut renamed = studio.kernel_catalog.templates[EngineSpec::QUORUM].clone();
+        let ops = [
+            ("cite", "add_cites"),
+            ("challenge", "open_challenge"),
+            ("revise", "amend_warrant"),
+            ("propose", "insert_warrant"),
+            ("retrieve", "reveal_fact"),
+            ("seal", "seal_frame"),
+            ("pass", "wait"),
+        ];
+        for row in renamed["protocol"]["moves"].as_array_mut().unwrap() {
+            let id = row["id"].as_str().unwrap().to_string();
+            row["op"] = ops.iter().find(|(name, _)| *name == id).unwrap().1.into();
+            if id == "propose" {
+                row["id"] = "lodge".into();
+            }
+        }
+        let spec: EngineSpec = serde_json::from_value(renamed.clone()).unwrap();
+        assert!(spec.supported(&studio.kernel_catalog));
+        let mut book = card_struggle();
+        book.kernels = Some(renamed);
+        studio.books.push(book);
+        studio.open_rules_book("card-struggle");
+        studio.show_engine();
+        let kept = serde_json::to_value(studio.engine_draft().unwrap().spec().unwrap()).unwrap();
+        assert_eq!(kept["protocol"]["moves"][3]["id"], "lodge");
+        assert_eq!(kept["protocol"]["moves"][3]["op"], "insert_warrant");
     }
 
     #[test]

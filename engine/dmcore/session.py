@@ -1517,7 +1517,8 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
     if t == "fact":
         engine.record_fact(spec.get("kind", "world"), spec["text"], spec.get("known_by"))
         return {"ok": True, "kind": "fact"}
-    if t in QUORUM_MOVES:
+    quorum_ids = engine.quorum_move_ids() if engine.supports_quorum else QUORUM_MOVES
+    if t in quorum_ids:
         actor = spec.get("actor", "pc")
         r = engine.quorum_move(actor, t, **{
             k: v for k, v in spec.items() if k not in ("type", "actor")
@@ -1532,7 +1533,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
 _CMD_RE = re.compile(r"^@(\w+)\s*(.*)$")
 
 
-def parse_human_commands(text: str) -> tuple[str, list[dict]]:
+def parse_human_commands(text: str, *, moves=None, ops=None) -> tuple[str, list[dict]]:
     """Parse a human-GM line into (narration, action specs).
 
     Lines starting with @ are engine actions; everything else is free narration
@@ -1541,6 +1542,8 @@ def parse_human_commands(text: str) -> tuple[str, list[dict]]:
     """
     actions: list[dict] = []
     narration_lines: list[str] = []
+    known = set(moves) if moves is not None else set(QUORUM_MOVES)
+    bindings = ops or {}
     for raw in text.splitlines():
         line = raw.strip()
         if not line:
@@ -1550,8 +1553,8 @@ def parse_human_commands(text: str) -> tuple[str, list[dict]]:
             narration_lines.append(line)
             continue
         name, rest = m.group(1), m.group(2).strip()
-        if name in QUORUM_MOVES:
-            actions.append(_parse_quorum_command(name, rest))
+        if name in known:
+            actions.append(_parse_quorum_command(name, rest, op=bindings.get(name)))
             continue
         spec = {"type": name}
         if rest:
@@ -1565,25 +1568,31 @@ def parse_human_commands(text: str) -> tuple[str, list[dict]]:
     return "\n".join(narration_lines), actions
 
 
-def _parse_quorum_command(move: str, rest: str) -> dict:
-    """Propose takes cites (or 'gap') then text; cite/revise name a warrant first."""
+def _parse_quorum_command(move: str, rest: str, op: str | None = None) -> dict:
+    """Insert takes cites (or 'gap') then text; challenge/cite/revise name a warrant first."""
     spec = {"type": move}
     parts = rest.split(maxsplit=1)
     if not parts:
         return spec
     subject = parts[0]
     detail = parts[1] if len(parts) == 2 else ""
-    if move == "propose":
+    shape = op or {
+        "propose": "insert_warrant",
+        "challenge": "open_challenge",
+        "cite": "add_cites",
+        "revise": "amend_warrant",
+    }.get(move)
+    if shape == "insert_warrant":
         spec["text"] = detail
         if subject.lower() == "gap":
             spec["gap"] = True
         else:
             spec["cites"] = subject
-    elif move in ("challenge", "cite", "revise"):
+    elif shape in ("open_challenge", "add_cites", "amend_warrant"):
         spec["warrant"] = subject
-        if move == "cite":
+        if shape == "add_cites":
             spec["cites"] = detail
-        elif move == "revise":
+        elif shape == "amend_warrant":
             if detail == "--strike":
                 spec["strike"] = True
             else:
@@ -1776,7 +1785,11 @@ class Session:
                 return tr
 
         if self.manual:
-            narration, actions = parse_human_commands(player_text)
+            narration, actions = parse_human_commands(
+                player_text,
+                moves=self.engine.quorum_move_ids() if self.engine.supports_quorum else None,
+                ops=self.engine.quorum_move_ops() if self.engine.supports_quorum else None,
+            )
         else:
             assert self.gm is not None, "AI mode needs a GM/provider"
             resp = self.gm.turn(player_text, log_player=log_player, phase="decide")
@@ -1795,7 +1808,8 @@ class Session:
         # decider returned nothing (or forgot propose/seal/pass).
         if not self.manual and self.engine.supports_quorum:
             from .quorum_intent import quorum_actions_from_text
-            if not any(a.get("type") in QUORUM_MOVES for a in actions):
+            pinned = set(self.engine.quorum_move_ids())
+            if not any(a.get("type") in pinned for a in actions):
                 injected_q = quorum_actions_from_text(player_text, self.engine, who)
                 if injected_q:
                     actions = list(actions) + injected_q
@@ -1871,9 +1885,10 @@ class Session:
         if not self.manual:
             actions = _drop_unasked_departure(player_text, actions)
             # Journal section names and other invented verbs never reach the engine.
+            pinned = set(self.engine.quorum_move_ids()) if self.engine.supports_quorum else set()
             actions = [a for a in actions
                        if isinstance(a.get("type"), str)
-                       and a.get("type") in KNOWN_ACTION_TYPES]
+                       and (a.get("type") in KNOWN_ACTION_TYPES or a.get("type") in pinned)]
             actions = _drop_placeholder_actions(actions)
 
         # Movement is an engine event: the model must emit a `move`, but a small

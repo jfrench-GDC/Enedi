@@ -1,6 +1,6 @@
 //! A versioned Frame program for catalogue tables. Move ids, order and prices
 //! come from the pin; operation tags select reusable transitions on a Frame.
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,7 +10,7 @@ type Result<T> = std::result::Result<T, String>;
 type Row = Map<String, Value>;
 const LIMIT: usize = 4096;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Op {
     InsertWarrant,
@@ -389,7 +389,7 @@ impl<'a> Table<'a> {
                     Op::OpenChallenge | Op::AddCites | Op::AmendWarrant if admitted.is_ok() => targets,
                     _ => Vec::new(),
                 };
-                json!({"id": action.id, "blocked": admitted.is_err(), "reason": admitted.err(), "targets": targets})
+                json!({"id": action.id, "op": action.op, "blocked": admitted.is_err(), "reason": admitted.err(), "targets": targets})
             }).collect::<Vec<_>>());
         }
         public

@@ -26,17 +26,51 @@ def catalogue_program(binding, kernels):
         protocol = kernels.get("protocol")
         if not isinstance(protocol, dict):
             raise ValueError("Frame program needs a declared protocol")
-        operations = {move["id"]: move for move in program["moves"]}
+        by_id = {move["id"]: move for move in program["moves"]}
+        by_op = {move["op"]: move for move in program["moves"]}
+        bound = []
+        for row in protocol["moves"]:
+            if "op" in row:
+                template = by_op.get(row["op"])
+                op = row["op"]
+            else:
+                template = by_id.get(row["id"])
+                op = None if template is None else template["op"]
+            if template is None or op is None:
+                raise ValueError(f"Frame program has no operation for move {row['id']!r}")
+            bound.append({
+                **template,
+                "id": row["id"],
+                "op": op,
+                "cost": row["cost"]["Attention"],
+                "discounts": row.get("discounts", {}),
+            })
         program.update(
             scenario_drift=False, ordered_batch=True, **protocol["win"], **protocol["lose"],
-            moves=[{
-                **operations.get(row["id"], {}),
-                "id": row["id"], "cost": row["cost"]["Attention"],
-                "discounts": row.get("discounts", {}),
-            } for row in protocol["moves"]],
+            moves=bound,
         )
     project(type="validate", program=program)
     return program
+
+
+_LEGACY_OPS = {
+    "cite": "add_cites",
+    "challenge": "open_challenge",
+    "revise": "amend_warrant",
+    "propose": "insert_warrant",
+    "retrieve": "reveal_fact",
+    "seal": "seal_frame",
+    "pass": "wait",
+}
+
+
+def move_bindings(engine):
+    """Pinned Frame ids and ops, or the shipped ids on an unpinned Python table."""
+    if getattr(engine, "_frame_pinned", False) and engine._frame_program:
+        return [(row["id"], row["op"]) for row in engine._frame_program["moves"]]
+    from .engines.quorum import MOVES
+
+    return [(move, _LEGACY_OPS[move]) for move in MOVES]
 
 
 def snapshot(engine):

@@ -79,6 +79,26 @@ class TestQuorumPure(unittest.TestCase):
                                           protocol=protocol), 3)
         self.assertEqual(q.attention_cost("composer", "propose", used_free_propose=False), 0)
 
+    def test_protocol_accepts_renamed_moves_when_each_binds_an_operation(self):
+        q = engines.quorum
+        spec = q.default_protocol()
+        ops = {
+            "cite": "add_cites", "challenge": "open_challenge", "revise": "amend_warrant",
+            "propose": "insert_warrant", "retrieve": "reveal_fact", "seal": "seal_frame",
+            "pass": "wait",
+        }
+        for row in spec["moves"]:
+            row["op"] = ops[row["id"]]
+        next(row for row in spec["moves"] if row["id"] == "propose")["id"] = "lodge"
+        compiled = q.validate_protocol(spec)
+        self.assertEqual({name for name, _ in compiled.moves}, {
+            "cite", "challenge", "revise", "lodge", "retrieve", "seal", "pass",
+        })
+        bare = q.default_protocol()
+        bare["moves"][3]["id"] = "lodge"
+        with self.assertRaisesRegex(ValueError, r"moves\[3\]\.id"):
+            q.validate_protocol(bare)
+
     def test_protocol_rejects_bad_schema_and_unsupported_rules(self):
         q = engines.quorum
         cases = [

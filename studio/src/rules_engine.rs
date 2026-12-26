@@ -719,7 +719,11 @@ fn quorum_editor(s: &Studio, k: &Kit, draft: &EngineDraft, quorum: &DraftQuorum)
                 0..=MAX,
                 move |s| &mut quorum_edit(s).moves[index].attention,
             ));
-        if vocabulary.discount_moves.contains(&entry.id) {
+        let discountable = match entry.op.as_deref() {
+            Some(op) => op == "insert_warrant" || op == "open_challenge",
+            None => vocabulary.discount_moves.contains(&entry.id),
+        };
+        if discountable {
             let zero = number_edit(0);
             let mut fields = buttons();
             for role in &vocabulary.roles {

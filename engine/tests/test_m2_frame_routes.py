@@ -9,7 +9,7 @@ from dmcore import core_bridge, engines, kernels, systems
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.scenario import Scenario
-from dmcore.session import execute_action
+from dmcore.session import Session, execute_action
 from dmcore.state import StateStore, pin_declarative_runtime
 from tests._util import FakeRoller
 
@@ -202,6 +202,68 @@ def test_an_older_custom_overlay_without_program_keys_still_pins_new_tables(tmp_
     with core_bridge.python_gameplay_disabled():
         engine.quorum_move("ada", "propose", text="Carrier holds", cites=[SEED])
     assert engine._quorum_state()["frame"][0]["cites"] == [SEED]
+
+
+def _renamed_protocol(tmp_path, monkeypatch):
+    monkeypatch.setattr(systems, "OVERLAY_DIR", tmp_path / "overlays")
+    spec = kernels.protocol_starter()
+    ops = {
+        "cite": "add_cites", "challenge": "open_challenge", "revise": "amend_warrant",
+        "propose": "insert_warrant", "retrieve": "reveal_fact", "seal": "seal_frame",
+        "pass": "wait",
+    }
+    for row in spec["protocol"]["moves"]:
+        row["op"] = ops[row["id"]]
+        if row["id"] == "propose":
+            row["id"] = "lodge"
+        elif row["id"] == "seal":
+            row["id"] = "bind"
+    return systems.save_profile({"name": "Renamed Relay", "family": "blank", "kernels": spec})
+
+
+def test_a_renamed_move_plays_from_the_authored_protocol(tmp_path, monkeypatch):
+    profile = _renamed_protocol(tmp_path, monkeypatch)
+    campaign = Scenario.from_dict(scene(profile["id"])).build_campaign("renamed")
+    pin = pin_of(campaign)
+    moves = {row["id"]: row["op"] for row in pin["spec"]["frame"]["moves"]}
+    assert moves["lodge"] == "insert_warrant" and moves["bind"] == "seal_frame"
+    assert "propose" not in moves and "seal" not in moves
+    engine = Engine(campaign, roller=FakeRoller([]))
+    with core_bridge.python_gameplay_disabled(), patch(
+        "dmcore.engines.quorum.attention_cost", side_effect=AssertionError,
+    ):
+        lodged = execute_action({
+            "type": "lodge", "actor": "ada", "text": "Carrier holds", "cites": [SEED],
+        }, engine)
+        execute_action({"type": "pass", "actor": "bo"}, engine)
+        execute_action({"type": "bind", "actor": "ada"}, engine)
+        execute_action({"type": "bind", "actor": "bo"}, engine)
+    assert lodged["ok"]
+    assert engine._quorum_state()["frame"][0]["cites"] == [SEED]
+    assert engine.campaign.status == "won"
+    with pytest.raises(EngineError, match="Unknown action type"):
+        execute_action({"type": "propose", "actor": "ada", "text": "Old name", "cites": [SEED]}, engine)
+
+    source = Scenario.from_dict(scene(profile["id"]))
+    seated = Engine(source.build_campaign("renamed-seat"), roller=FakeRoller([]))
+    session = Session(source, seated, manual=True)
+    turn = session.turn(f"@lodge {SEED} Carrier holds", actor="ada")
+    assert not turn.rejections
+    assert seated._quorum_state()["frame"][0]["cites"] == [SEED]
+
+
+def test_a_renamed_protocol_without_a_frame_pin_stays_on_python(tmp_path, monkeypatch):
+    profile = _renamed_protocol(tmp_path, monkeypatch)
+    runtime = systems.resolve_runtime(profile["id"])
+    legacy = pin_declarative_runtime(runtime["spec"], runtime["revision"])
+    campaign = Scenario.from_dict(scene(profile["id"])).build_campaign(
+        "old-renamed", pinned_runtime=legacy)
+    engine = Engine(campaign, roller=FakeRoller([]))
+    assert "frame" not in ((pin_of(campaign) or {}).get("spec") or {})
+    with patch("dmcore.frame_play.move", side_effect=AssertionError):
+        with pytest.raises(EngineError, match="unknown Quorum move"):
+            engine.quorum_move("ada", "lodge", text="Carrier holds", cites=[SEED])
+    assert engine._quorum_state()["frame"] == []
 
 
 def test_a_saved_custom_pin_without_a_frame_program_stays_on_python(tmp_path, monkeypatch):

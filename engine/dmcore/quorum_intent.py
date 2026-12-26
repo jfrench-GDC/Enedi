@@ -69,6 +69,13 @@ def _propose_text(player_text: str) -> str:
     return (text or player_text or "A grounded warrant").strip()[:500]
 
 
+def _move_id(engine, op: str, fallback: str) -> str:
+    try:
+        return next(move for move, bound in engine.quorum_move_ops().items() if bound == op)
+    except (AttributeError, StopIteration):
+        return fallback
+
+
 def quorum_actions_from_text(player_text: str, engine, actor: str) -> list[dict[str, Any]]:
     """Return 0–1 Quorum action specs inferred from ``player_text``."""
     if not engine.supports_quorum:
@@ -78,20 +85,26 @@ def quorum_actions_from_text(player_text: str, engine, actor: str) -> list[dict[
         return []
     low = raw.lower()
     actor = str(actor or "pc")
+    insert = _move_id(engine, "insert_warrant", "propose")
+    challenge = _move_id(engine, "open_challenge", "challenge")
+    cite = _move_id(engine, "add_cites", "cite")
+    retrieve = _move_id(engine, "reveal_fact", "retrieve")
+    seal = _move_id(engine, "seal_frame", "seal")
+    wait = _move_id(engine, "wait", "pass")
 
     # Order matters: seal/pass/retrieve/challenge before the broader propose.
     if _SEAL_RE.search(raw) and not _PROPOSE_RE.search(raw):
-        return [{"type": "seal", "actor": actor}]
+        return [{"type": seal, "actor": actor}]
     if _PASS_RE.search(raw) and _pass_ok(low):
-        return [{"type": "pass", "actor": actor}]
+        return [{"type": wait, "actor": actor}]
     if _RETRIEVE_RE.search(raw):
-        return [{"type": "retrieve", "actor": actor}]
+        return [{"type": retrieve, "actor": actor}]
     if _CHALLENGE_RE.search(raw):
         ids = _frame_ids(engine)
         named = _named_ids(raw, ids)
         wid = named[0] if named else ids[0] if len(ids) == 1 else None
         if wid:
-            return [{"type": "challenge", "actor": actor, "warrant": wid}]
+            return [{"type": challenge, "actor": actor, "warrant": wid}]
         return []
     if _CITE_RE.search(raw) and not _PROPOSE_RE.search(raw):
         cites = _named_ids(raw, _ledger_ids(engine))
@@ -99,7 +112,7 @@ def quorum_actions_from_text(player_text: str, engine, actor: str) -> list[dict[
         named = _named_ids(raw, ids)
         wid = named[0] if named else ids[-1] if ids else None
         if wid and cites:
-            return [{"type": "cite", "actor": actor, "warrant": wid, "cites": cites}]
+            return [{"type": cite, "actor": actor, "warrant": wid, "cites": cites}]
         return []
     if _PROPOSE_RE.search(raw):
         ledger = _ledger_ids(engine)
@@ -113,7 +126,7 @@ def quorum_actions_from_text(player_text: str, engine, actor: str) -> list[dict[
         if not cites and not gap:
             return []
         return [{
-            "type": "propose",
+            "type": insert,
             "actor": actor,
             "text": _propose_text(raw),
             "cites": cites,

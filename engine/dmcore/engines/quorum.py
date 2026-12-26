@@ -9,6 +9,7 @@ Party YAML keys: ``role`` (composer | critic | scout), ``attention`` (int),
 ``opacity``, and ``cache`` (list of {id, text} facts for Retrieve).
 
 Moves: propose, challenge, cite, revise, retrieve, seal, pass.
+A protocol may rename those ids when every move also names its Frame ``op``.
 ``validate_protocol`` compiles a ``kernels.protocol`` object for the pure
 helpers below. Campaign callers that omit it continue to use built-in rules.
 """
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Iterable, Literal, Sequence
@@ -27,6 +29,13 @@ PROTOCOL_ID = "quorum_v1"
 _MOVE_IDS = frozenset({"cite", "challenge", "revise", "propose", "retrieve", "seal", "pass"})
 # These are the only moves with a per-seat, per-Pulse discount counter.
 _DISCOUNT_MOVES = frozenset({"challenge", "propose"})
+# Frame operations a protocol move may bind. The move id is a label; the op decides.
+FRAME_OPS = frozenset({
+    "insert_warrant", "open_challenge", "add_cites", "amend_warrant",
+    "reveal_fact", "seal_frame", "wait",
+})
+_DISCOUNT_OPS = frozenset({"insert_warrant", "open_challenge"})
+_MOVE_KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 DEFAULT_TICKS = 6
 DEFAULT_OPACITY = 4
@@ -89,10 +98,12 @@ def _integer(value: Any, path: str, minimum: int) -> int:
 def validate_protocol(value: Any) -> ProtocolConfig:
     """Validate a full protocol object and compile it for the Quorum helpers.
 
-    The native move handlers and state layout are fixed. Every known move must
-    appear once; list order is priority. Discounts subtract Attention once per
-    Pulse for the configured roles on Challenge or Propose. Seal thresholds
-    always count party seats sealed against the current grounded Frame.
+    The native move handlers and state layout are fixed. A protocol without
+    ``op`` keeps the seven shipped ids. When any move names ``op``, every move
+    must bind a unique key to one Frame operation. List order is priority.
+    Discounts subtract Attention once per Pulse for the configured roles on
+    the insert and challenge operations. Seal thresholds always count party
+    seats sealed against the current grounded Frame.
     """
     path = "kernels.protocol"
     spec = _fields(value, path, {"id", "moves", "win", "lose"})
@@ -103,9 +114,15 @@ def validate_protocol(value: Any) -> ProtocolConfig:
     moves = {}
     for i, item in enumerate(spec["moves"]):
         row_path = f"{path}.moves[{i}]"
-        row = _fields(item, row_path, {"id", "cost"}, optional=("discounts",))
+        row = _fields(item, row_path, {"id", "cost"}, optional=("discounts", "op"))
         move = row["id"]
-        if not isinstance(move, str) or move not in _MOVE_IDS or move in moves:
+        authored = "op" in row
+        if authored:
+            if not isinstance(move, str) or not _MOVE_KEY.fullmatch(move) or move in moves:
+                raise ValueError(f"{row_path}.id must be a unique move key")
+            if row["op"] not in FRAME_OPS:
+                raise ValueError(f"{row_path}.op must be a Frame operation")
+        elif not isinstance(move, str) or move not in _MOVE_IDS or move in moves:
             raise ValueError(f"{row_path}.id must be a known, unique Quorum move")
         cost_path = f"{row_path}.cost"
         cost = _fields(row["cost"], cost_path, {"Attention"})
@@ -113,7 +130,8 @@ def validate_protocol(value: Any) -> ProtocolConfig:
         discounts = []
         if "discounts" in row:
             discount_path = f"{row_path}.discounts"
-            if move not in _DISCOUNT_MOVES:
+            discount_ok = row["op"] in _DISCOUNT_OPS if authored else move in _DISCOUNT_MOVES
+            if not discount_ok:
                 raise ValueError(f"{discount_path} is only supported for Challenge or Propose")
             for role, raw_amount in _fields(row["discounts"], discount_path, set(),
                                             optional=tuple(ROLES)).items():
@@ -122,7 +140,13 @@ def validate_protocol(value: Any) -> ProtocolConfig:
                     raise ValueError(f"{discount_path}.{role} must not exceed the move cost")
                 discounts.append((role, amount))
         moves[move] = _MoveConfig(attention, tuple(discounts))
-    if moves.keys() != _MOVE_IDS:
+    authored_ops = [item.get("op") for item in spec["moves"] if isinstance(item, dict) and "op" in item]
+    if authored_ops:
+        if len(authored_ops) != len(spec["moves"]):
+            raise ValueError(f"{path}.moves must bind an operation on every move")
+        if set(authored_ops) != FRAME_OPS or len(authored_ops) != len(FRAME_OPS):
+            raise ValueError(f"{path}.moves must bind each Frame operation once")
+    elif moves.keys() != _MOVE_IDS:
         missing = ", ".join(sorted(_MOVE_IDS - moves.keys()))
         raise ValueError(f"{path}.moves is missing: {missing}")
 
