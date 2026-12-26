@@ -26,11 +26,14 @@ BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 
 echo "==> Building Studio $VERSION ($BUILD)"
 (cd "$ROOT/studio" && cargo build --release)
+echo "==> Building the native table host"
+(cd "$ROOT/core" && cargo build --release --locked --bin enedi_host)
 echo "==> Building Studio for browsers (the table's player and GM pages)"
 (cd "$ROOT/studio" && ./web/build.sh $(command -v wasm-opt >/dev/null && echo --opt))
 
 mkdir -p "$DIST" "$CONTENTS/MacOS" "$ENGINE_BUNDLE"
 cp "$ROOT/studio/target/release/studio" "$CONTENTS/MacOS/Enedi"
+cp "$ROOT/core/target/release/enedi_host" "$CONTENTS/MacOS/enedi_host"
 
 echo "==> Info.plist"
 PLIST="$CONTENTS/Info.plist"

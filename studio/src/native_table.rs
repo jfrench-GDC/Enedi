@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::table::{Desk, Launch};
 
@@ -206,6 +206,9 @@ pub fn start(
         .env("ENEDI_GUEST_TOKEN", &guest_token)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(web) = studio_web_dir() {
+        command.env("DM_STUDIO_WEB", web);
+    }
     let mut child = command
         .spawn()
         .map_err(|err| format!("The native host did not start: {err}"))?;
@@ -620,6 +623,37 @@ fn seed_path(database: &str, campaign_id: &str) -> PathBuf {
     PathBuf::from(format!("{database}.{campaign_id}.seed.json"))
 }
 
+fn studio_web_dir() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("DM_STUDIO_WEB") {
+        let path = PathBuf::from(path);
+        if path.join("index.html").is_file() && path.join("app_bg.wasm").is_file() {
+            return Some(path);
+        }
+    }
+    let root = crate::hold::source_tree();
+    for rel in ["target/web", "../studio/target/web"] {
+        let path = root.join(rel);
+        if path.join("index.html").is_file() && path.join("app_bg.wasm").is_file() {
+            return Some(path);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for rel in [
+                "studio-web",
+                "../Resources/engine/studio-web",
+                "../../studio/target/web",
+            ] {
+                let path = dir.join(rel);
+                if path.join("index.html").is_file() && path.join("app_bg.wasm").is_file() {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn saved_table_tokens(database: &str, campaign_id: &str) -> Option<(String, String)> {
     let store = enedi_core::store::Store::open(database).ok()?;
     let raw = store.load_session_host(campaign_id).ok()??;
@@ -647,19 +681,38 @@ fn campaign_from_scenario(path: &Path, campaign_id: &str) -> Result<Value, Strin
         .unwrap_or(campaign_id);
     let facts = yaml_facts(yaml.get("facts"));
     let seats = yaml_seats(yaml.get("party"));
-    let document = procedure_document(&yaml);
+    let mut document = procedure_document(&yaml);
+    stamp_player_actions(&mut document);
     Ok(json!({
         "id": campaign_id,
         "scenario_id": campaign_id,
         "title": title,
         "status": "active",
+        "ruleset": yaml.get("ruleset").and_then(serde_yaml::Value::as_str),
         "current_location": yaml.get("starting_location").and_then(serde_yaml::Value::as_str),
+        "locations": yaml.get("locations").map(yaml_to_json).unwrap_or(json!([])),
         "facts": facts,
         "seats": seats,
         "turn_order": seats,
         "document": document,
         "secret": yaml.get("secret").map(|value| yaml_to_json(value)),
     }))
+}
+
+fn stamp_player_actions(document: &mut Value) {
+    let Some(rows) = document.get_mut("procedures").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for row in rows {
+        if row.get("player_action").is_none() {
+            row["player_action"] = json!(true);
+        }
+        if row.get("label").is_none() {
+            if let Some(id) = row.get("id").cloned() {
+                row["label"] = id;
+            }
+        }
+    }
 }
 
 fn yaml_facts(value: Option<&serde_yaml::Value>) -> Value {
@@ -931,6 +984,21 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    pub fn studio_packaging_copies_the_native_host_beside_the_app() {
+        let script = crate::hold::source_tree().join("../packaging/macos/build-app.sh");
+        let text = std::fs::read_to_string(&script).expect("packaging script");
+        assert!(
+            text.contains("cargo build --release --locked --bin enedi_host"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Contents/MacOS/enedi_host")
+                || text.contains("$CONTENTS/MacOS/enedi_host"),
+            "{text}"
+        );
+    }
+
     pub fn studio_launches_the_native_host_and_keeps_player_secrets_out() {
         let bin = host_bin();
         assert!(
@@ -980,8 +1048,17 @@ pub mod tests {
         );
         assert!(page.contains("HTTP/1.1 200"), "{page}");
         assert!(page.contains("text/html"), "{page}");
-        assert!(page.contains("Join the table"), "{page}");
+        if studio_web_dir().is_some() {
+            assert!(
+                page.contains("Loading Enedi") || page.contains("app.js"),
+                "{page}"
+            );
+            assert!(page.contains("Set-Cookie: dm_token="), "{page}");
+        } else {
+            assert!(page.contains("Join the table"), "{page}");
+        }
         assert!(!page.contains("the-bell-is-under-the-dock"), "{page}");
+        assert!(!page.contains("the bell is under the dock"), "{page}");
 
         let guest = join(&invite).expect("guest join");
         let claimed = post(

@@ -619,12 +619,21 @@ fn get_join_returns_a_player_page_without_secrets() {
     let page = get(addr, "/join?k=guest-token");
     assert!(page.starts_with("HTTP/1.1 200"), "{page}");
     assert!(page.contains("Content-Type: text/html"), "{page}");
-    assert!(page.contains("Join the table"), "{page}");
-    assert!(page.contains("Pick an open seat"), "{page}");
+    if enedi_core::native_desk::web_root().is_some() {
+        assert!(
+            page.contains("Loading Enedi") || page.contains("app.js"),
+            "{page}"
+        );
+        assert!(page.contains("Set-Cookie: dm_token=guest-token"), "{page}");
+    } else {
+        assert!(page.contains("Join the table"), "{page}");
+        assert!(page.contains("Pick an open seat"), "{page}");
+    }
     assert!(!page.contains("the-bell-is-under-the-dock"), "{page}");
     assert!(!page.contains("the bell is under the dock"), "{page}");
     assert!(!page.contains("host-token"), "{page}");
-    assert!(!page.contains("guest-token"), "{page}");
+    let body = page.split("\r\n\r\n").nth(1).unwrap_or("");
+    assert!(!body.contains("guest-token"), "{page}");
     let denied = get(addr, "/join?k=wrong-token");
     assert!(denied.starts_with("HTTP/1.1 403"), "{denied}");
     assert!(
@@ -689,4 +698,137 @@ fn an_authored_seed_keeps_the_secret_when_the_snapshot_omits_it() {
         "{view}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_native_host_serves_the_desk_contract_without_secrets() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Duration;
+
+    let (dir, path) = temp_db("enedi-host-desk");
+    let host = Arc::new(NativeHost::open(&path, "dock-campaign", procedure_campaign()).unwrap());
+    host.request(json!({"op": "tokens", "host_token": "host-token", "guest_token": "guest-token"}))
+        .unwrap();
+    let listener = enedi_core::native_host::serve(Arc::clone(&host), "127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn({
+        let host = Arc::clone(&host);
+        move || enedi_core::native_host::serve_forever(host, listener)
+    });
+    thread::sleep(Duration::from_millis(20));
+
+    fn exchange(addr: std::net::SocketAddr, request: &str) -> String {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        reply
+    }
+
+    let protocol = exchange(
+        addr,
+        "GET /api/protocol HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(protocol.contains("\"schema\":1"), "{protocol}");
+    let denied = exchange(
+        addr,
+        "GET /api/state HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(denied.starts_with("HTTP/1.1 403"), "{denied}");
+    let joined = exchange(
+        addr,
+        "GET /api/state HTTP/1.1\r\nHost: localhost\r\nCookie: dm_token=guest-token\r\nConnection: close\r\n\r\n",
+    );
+    assert!(joined.starts_with("HTTP/1.1 200"), "{joined}");
+    assert!(
+        joined.contains("Set-Cookie: dm_token=guest-token"),
+        "{joined}"
+    );
+    assert!(joined.contains("\"seated\":false"), "{joined}");
+    assert!(!joined.contains("the-bell-is-under-the-dock"), "{joined}");
+    assert!(!joined.contains("host-token"), "{joined}");
+    let mut cookies = cookie_jar(&joined);
+    let seats = exchange(
+        addr,
+        &format!(
+            "GET /api/seats HTTP/1.1\r\nHost: localhost\r\nCookie: {cookies}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(seats.contains("\"id\":\"ada\""), "{seats}");
+    cookies = cookie_jar(&seats);
+    let claim_body = r#"{"seat":"ada"}"#;
+    let claimed = exchange(
+        addr,
+        &format!(
+            "POST /api/seats/claim HTTP/1.1\r\nHost: localhost\r\nCookie: {cookies}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{claim_body}",
+            claim_body.len()
+        ),
+    );
+    assert!(claimed.starts_with("HTTP/1.1 200"), "{claimed}");
+    assert!(claimed.contains("\"seated\":true"), "{claimed}");
+    assert!(claimed.contains("the lantern is lit"), "{claimed}");
+    assert!(!claimed.contains("the bell is under the dock"), "{claimed}");
+    cookies = cookie_jar(&claimed);
+    let play = r#"{"type":"kernel_action","action":"mark","command_id":"cmd-mark"}"#;
+    let played = exchange(
+        addr,
+        &format!(
+            "POST /api/act HTTP/1.1\r\nHost: localhost\r\nCookie: {cookies}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{play}",
+            play.len()
+        ),
+    );
+    assert!(played.starts_with("HTTP/1.1 200"), "{played}");
+    cookies = cookie_jar(&played);
+    let glance = r#"{"type":"glance"}"#;
+    let refused = exchange(
+        addr,
+        &format!(
+            "POST /api/act HTTP/1.1\r\nHost: localhost\r\nCookie: {cookies}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{glance}",
+            glance.len()
+        ),
+    );
+    assert!(refused.starts_with("HTTP/1.1 400"), "{refused}");
+    assert!(
+        refused.contains("Use an action from this ruleset"),
+        "{refused}"
+    );
+    let library = exchange(
+        addr,
+        &format!(
+            "GET /api/library HTTP/1.1\r\nHost: localhost\r\nCookie: {cookies}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(library.starts_with("HTTP/1.1 403"), "{library}");
+    assert!(
+        library.contains("the table library is for the host"),
+        "{library}"
+    );
+    let relay_body =
+        r#"{"method":"GET","url":"https://example.com/secret","headers":[],"body":null}"#;
+    let relay = exchange(
+        addr,
+        &format!(
+            "POST /api/platform HTTP/1.1\r\nHost: localhost\r\nCookie: {cookies}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{relay_body}",
+            relay_body.len()
+        ),
+    );
+    assert!(relay.starts_with("HTTP/1.1 403"), "{relay}");
+    assert!(
+        relay.contains("only Enedi platform addresses are relayed"),
+        "{relay}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn cookie_jar(reply: &str) -> String {
+    reply
+        .lines()
+        .filter_map(|line| line.strip_prefix("Set-Cookie: "))
+        .filter_map(|cookie| cookie.split(';').next())
+        .filter(|pair| !pair.ends_with('='))
+        .collect::<Vec<_>>()
+        .join("; ")
 }

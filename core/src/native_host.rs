@@ -93,14 +93,41 @@ impl NativeHost {
         if token.is_empty() {
             return false;
         }
-        let Ok(state) = self.state.lock() else {
+        self.guest_token() == token
+    }
+
+    pub fn host_token_matches(&self, token: &str) -> bool {
+        if token.is_empty() {
             return false;
+        }
+        self.host_token() == token
+    }
+
+    pub fn guest_token(&self) -> String {
+        self.token_named("guest")
+    }
+
+    pub fn host_token(&self) -> String {
+        self.token_named("host")
+    }
+
+    fn token_named(&self, name: &str) -> String {
+        let Ok(state) = self.state.lock() else {
+            return String::new();
         };
         state
             .get("tokens")
-            .and_then(|tokens| tokens.get("guest"))
+            .and_then(|tokens| tokens.get(name))
             .and_then(Value::as_str)
-            == Some(token)
+            .unwrap_or("")
+            .to_string()
+    }
+
+    pub fn snapshot(&self) -> Value {
+        self.state
+            .lock()
+            .map(|state| state.clone())
+            .unwrap_or(Value::Null)
     }
 
     pub fn request(&self, body: Value) -> Result<Value, String> {
@@ -222,7 +249,6 @@ fn authorize(state: &Value, request: &Value) -> Option<Value> {
 }
 
 fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
-    require_any_role(state, request)?;
     let seat = request.get("seat").and_then(Value::as_str).unwrap_or("");
     let claim_id = request
         .get("claim_id")
@@ -271,6 +297,18 @@ fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
     if holds_private_seat_claim {
         return None;
     }
+    if require_any_role(state, request).is_none() || gm_host_reconnect(state, request) {
+        None
+    } else {
+        require_any_role(state, request)
+    }
+}
+
+fn gm_host_reconnect(state: &Value, request: &Value) -> bool {
+    let connection_id = request
+        .get("connection_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let role = state
         .get("roles")
         .and_then(|roles| roles.get(connection_id))
@@ -281,11 +319,7 @@ fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
         .and_then(Value::as_str)
         .unwrap_or("");
     let given = request.get("token").and_then(Value::as_str).unwrap_or("");
-    if role == Some("gm") && !host.is_empty() && given == host {
-        None
-    } else {
-        Some(denied(state, "this connection is not authenticated"))
-    }
+    role == Some("gm") && !host.is_empty() && given == host
 }
 
 fn require_any_role(state: &Value, request: &Value) -> Option<Value> {
@@ -466,6 +500,9 @@ pub fn serve_forever(host: Arc<NativeHost>, listener: TcpListener) {
 
 fn handle(host: Arc<NativeHost>, mut stream: TcpStream) -> Result<(), String> {
     let http = read_http(&mut stream)?;
+    if let Some(reply) = crate::native_desk::handle(&host, &http) {
+        return write_desk(&mut stream, reply);
+    }
     if let Some(page) = join_page(&host, &http) {
         return write_http(&mut stream, page.status, page.content_type, &page.body);
     }
@@ -475,11 +512,12 @@ fn handle(host: Arc<NativeHost>, mut stream: TcpStream) -> Result<(), String> {
     write_http(&mut stream, 200, "application/json", payload.as_bytes())
 }
 
-struct HttpMessage {
-    method: String,
-    path: String,
-    query: String,
-    body: String,
+pub struct HttpMessage {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub headers: String,
+    pub body: String,
 }
 
 struct HttpPage {
@@ -494,19 +532,50 @@ fn write_http(
     content_type: &str,
     body: &[u8],
 ) -> Result<(), String> {
-    let reason = match status {
+    write_desk(
+        stream,
+        crate::native_desk::DeskReply {
+            status,
+            content_type: content_type.to_string(),
+            body: body.to_vec(),
+            cookies: Vec::new(),
+            extra: Vec::new(),
+        },
+    )
+}
+
+fn write_desk(stream: &mut TcpStream, reply: crate::native_desk::DeskReply) -> Result<(), String> {
+    let reason = match reply.status {
         200 => "OK",
+        400 => "Bad Request",
         403 => "Forbidden",
+        404 => "Not Found",
         _ => "Error",
     };
-    let reply = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
+    let mut headers = format!(
+        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        reply.status,
+        reply.content_type,
+        reply.body.len()
     );
+    for cookie in &reply.cookies {
+        headers.push_str("Set-Cookie: ");
+        headers.push_str(cookie);
+        headers.push_str("\r\n");
+    }
+    for (name, value) in &reply.extra {
+        headers.push_str(name);
+        headers.push_str(": ");
+        headers.push_str(value);
+        headers.push_str("\r\n");
+    }
+    headers.push_str("\r\n");
     stream
-        .write_all(reply.as_bytes())
+        .write_all(headers.as_bytes())
         .map_err(|err| err.to_string())?;
-    stream.write_all(body).map_err(|err| err.to_string())?;
+    stream
+        .write_all(&reply.body)
+        .map_err(|err| err.to_string())?;
     Ok(())
 }
 
@@ -735,6 +804,7 @@ fn read_http(stream: &mut TcpStream) -> Result<HttpMessage, String> {
             method: "GET".into(),
             path: "/".into(),
             query: String::new(),
+            headers: String::new(),
             body: String::new(),
         });
     };
@@ -773,6 +843,7 @@ fn read_http(stream: &mut TcpStream) -> Result<HttpMessage, String> {
         method,
         path,
         query,
+        headers,
         body,
     })
 }

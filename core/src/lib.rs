@@ -22,6 +22,8 @@ pub mod migration;
 pub mod mirror;
 pub mod model;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod native_desk;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod native_host;
 pub mod offers;
 pub mod pack;
