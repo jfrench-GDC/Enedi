@@ -14,6 +14,7 @@ use crate::cards;
 use crate::dice;
 use crate::icons;
 use crate::model::{Book, DeskFace, ScreenBlock, Studio};
+use crate::pickers;
 use crate::shell;
 
 thread_local! {
@@ -366,6 +367,7 @@ fn create_forge(s: &Studio, k: &Kit) -> El {
                 .color(shell::color("#C4B7A4")),
         )
         .child(forge_grid(s, k))
+        .child(face_editor(s, k))
 }
 
 fn vital_row(k: &Kit, label: &str, key: &str, value: i32, budget: i32, hp: bool) -> El {
@@ -462,6 +464,68 @@ fn forge_grid(s: &Studio, k: &Kit) -> El {
     rows
 }
 
+fn face_editor(s: &Studio, k: &Kit) -> El {
+    let (_dies, _sides, cap, _) = s.forge_shape();
+    let names = [
+        "iron", "glass", "bone", "ash", "ember", "slate", "oak", "steel",
+    ];
+    let die_name = names
+        .get(s.forge_die)
+        .copied()
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("die{}", s.forge_die + 1));
+    let sum = s.forge_face_sum();
+    let mut body = col()
+        .key("forge-face-editor")
+        .w_full()
+        .gap(8.0)
+        .padding(10.0)
+        .radius(6.0)
+        .border(1.0, shell::edge(k))
+        .child(shell::kicker(
+            k,
+            &format!("{} · face {}", die_name, s.forge_face + 1),
+        ))
+        .child(shell::prose(
+            k,
+            &if s.status.is_empty() {
+                format!("This face holds {sum} of {cap}.")
+            } else {
+                format!("This face holds {sum} of {cap}. {}", s.status)
+            },
+        ));
+    for attribute in s.forge_attrs() {
+        let count = s.forge_face_count(&attribute);
+        let attr = attribute.clone();
+        body = body.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_end()
+                .child(
+                    shell::prose(k, &attribute)
+                        .grow(1.0)
+                        .key(format!("forge-face-attr-{attribute}")),
+                )
+                .child(pickers::number_opt(
+                    k,
+                    s,
+                    &format!("forge-face-count-{attribute}"),
+                    "Count",
+                    Some(count),
+                    0..=(cap as i64),
+                    false,
+                    move |s, picked| {
+                        if let Some(n) = picked {
+                            s.set_forge_face_count(&attr, n);
+                        }
+                    },
+                )),
+        );
+    }
+    body
+}
+
 fn die_row_label(k: &Kit, name: &str, sides: usize) -> El {
     row()
         .w_full()
@@ -498,8 +562,6 @@ fn face_chip(s: &Studio, die: usize, face: usize, sides: usize, slots: usize, na
         }
     }
     let set = !attrs.is_empty();
-    // Primary tap cycles the first slot; extra slots (face_cap > 1) show as stacked marks.
-    let primary = die * stride + face * slots;
     let mut marks = row().gap(2.0).justify_center();
     if attrs.is_empty() {
         let (mark, tint) = face_mark("");
@@ -527,7 +589,7 @@ fn face_chip(s: &Studio, die: usize, face: usize, sides: usize, slots: usize, na
         )
         .radius(4.0)
         .child(marks)
-        .on_press(move |s: &mut Studio| s.cycle_forge_slot(primary))
+        .on_press(move |s: &mut Studio| s.select_forge_face(die, face))
         .key(format!("forge-chip-{name}-{face}"))
         .help(if set {
             attrs.join(" · ")

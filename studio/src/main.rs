@@ -7113,6 +7113,88 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(rt.find("desk-say").is_none());
     }
 
+    fn open_forge(rt: &mut Runtime<Studio>) {
+        rt.state.surface = model::Surface::Desk;
+        rt.state.table_state = Some(serde_json::json!({
+            "scenario": "Nightmare",
+            "system": {"pool": true, "name": "Dicebound", "sheet": "dice"},
+            "pc": {
+                "name": "Charles",
+                "vitals_chosen": false,
+                "dice_chosen": false,
+                "vitals_budget": 25,
+                "hp": 15,
+                "sanity": 10
+            }
+        }));
+        rt.invalidate();
+        rt.frame(0.0);
+    }
+
+    #[test]
+    fn the_forge_face_editor_keeps_a_positive_count_within_the_cap() {
+        let mut rt = studio();
+        open_forge(&mut rt);
+        assert!(rt.find("forge-face-editor").is_some());
+        assert!(rt.find("forge-face-attr-Brawn").is_some());
+        assert!(rt.find("forge-face-count-Brawn").is_some());
+        click(&mut rt, "forge-chip-iron-0");
+        rt.state.set_forge_face_count("Brawn", 1);
+        assert_eq!(rt.state.forge_face_count("Brawn"), 1);
+        assert_eq!(rt.state.forge_face_sum(), 1);
+        let cap = rt.state.forge_shape().2 as i64;
+        rt.state.set_forge_face_count("Insight", cap);
+        assert_eq!(rt.state.forge_face_count("Insight"), 0);
+        assert!(rt.state.status.contains("at most"));
+        rt.invalidate();
+        rt.frame(0.0);
+        rt.state.set_forge_face_count("Brawn", 0);
+        assert_eq!(rt.state.forge_face_sum(), 0);
+        rt.state.set_forge_face_count("Brawn", -1);
+        assert_eq!(rt.state.forge_face_count("Brawn"), 0);
+    }
+
+    /// The forge face editor. `cargo test shoot_forge_faces -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_forge_faces() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let gpu = Gpu::headless();
+        let (w, h) = (2400u32, 2400u32);
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
+        let mut rt = Runtime::new(Studio::sample(), view, (1200.0, 1200.0), env);
+        open_forge(&mut rt);
+        rt.state.set_forge_face_count("Brawn", 1);
+        rt.invalidate();
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let target = Offscreen::new(&gpu.device, w, h);
+        renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+        let rgba = target.read(&gpu.device);
+        std::fs::create_dir_all("/tmp/forge").ok();
+        rune::render::write_png(std::path::Path::new("/tmp/forge/faces.png"), w, h, &rgba)
+            .expect("png");
+        let cap = rt.state.forge_shape().2 as i64;
+        rt.state.set_forge_face_count("Insight", cap);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.state.status.contains("at most"));
+        renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+        let rgba = target.read(&gpu.device);
+        rune::render::write_png(
+            std::path::Path::new("/tmp/forge/faces-over-cap.png"),
+            w,
+            h,
+            &rgba,
+        )
+        .expect("png");
+    }
+
     #[test]
     fn the_story_column_switches_and_the_editor_lists_every_tab() {
         let mut rt = studio();
