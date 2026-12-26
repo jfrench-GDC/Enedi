@@ -204,8 +204,10 @@ def test_catalog_worker_strikes_a_real_foe_and_keeps_it_across_restart(tmp_path)
         assert wounded is not None, after_state
         wounded_hp = wounded.get("hp", wounded.get("hit_points"))
         assert wounded_hp is not None
-        if before is not None:
-            assert wounded_hp <= before, after_state
+        assert before is not None, foe
+        assert wounded_hp < before, (
+            f"a strike must wound Red Townsman: before {before}, after {wounded_hp}, {after_state}"
+        )
     finally:
         _stop(worker)
 

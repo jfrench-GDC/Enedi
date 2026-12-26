@@ -1,0 +1,148 @@
+"""The live CLI and server start the native host when that binary is built."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = ROOT.parent
+HOST = REPO / "core" / "target" / "debug" / "enedi_host"
+
+
+def _host_ready() -> bool:
+    return HOST.is_file()
+
+
+def _scenario(tmp_path: Path) -> Path:
+    path = tmp_path / "dock.yaml"
+    path.write_text(
+        "id: dock\ntitle: Dock\nstarting_location: dock\n"
+        "party:\n- id: ada\n- id: bram\n"
+        "procedures:\n- id: mark\n  player_action: true\n  steps:\n"
+        "  - op: set\n    name: note\n    type: boolean\n    value: {lit: true}\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _wait_join(proc: subprocess.Popen, timeout: float = 20) -> str:
+    assert proc.stdout is not None
+    deadline = time.time() + timeout
+    lines = []
+    while time.time() < deadline:
+        line = proc.stdout.readline()
+        if not line and proc.poll() is not None:
+            raise AssertionError("live start stopped:\n" + "".join(lines) + (proc.stdout.read() or ""))
+        lines.append(line)
+        if "/join?k=" in line:
+            return line.strip().split()[-1]
+    raise AssertionError("live start printed no join link:\n" + "".join(lines))
+
+
+def test_the_live_server_starts_the_native_host_for_a_procedure_table(tmp_path):
+    if not _host_ready():
+        raise AssertionError("build enedi_host before this test")
+    env = os.environ.copy()
+    env["ENEDI_HOST"] = str(HOST)
+    env["PYTHONPATH"] = str(ROOT)
+    env["PYTHONUNBUFFERED"] = "1"
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-u",
+            "-m",
+            "dmcore.serve",
+            "--scenario",
+            str(_scenario(tmp_path)),
+            "--db",
+            str(tmp_path / "live.sqlite"),
+            "--campaign",
+            "dock",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "0",
+            "--manual",
+            "--reset",
+        ],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        join = _wait_join(proc)
+        assert "/join?k=" in join, join
+        with urllib.request.urlopen(join, timeout=10) as response:
+            page = response.read().decode("utf-8", "replace")
+        assert response.status == 200
+        assert "Sign in to play" not in page
+    finally:
+        _stop(proc)
+
+
+def test_the_cli_starts_the_native_host_instead_of_the_python_loop(tmp_path):
+    if not _host_ready():
+        raise AssertionError("build enedi_host before this test")
+    env = os.environ.copy()
+    env["ENEDI_HOST"] = str(HOST)
+    env["PYTHONPATH"] = str(ROOT)
+    env["PYTHONUNBUFFERED"] = "1"
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-u",
+            "-m",
+            "dmcore.cli",
+            "--scenario",
+            str(_scenario(tmp_path)),
+            "--db",
+            str(tmp_path / "cli.sqlite"),
+            "--campaign",
+            "cli-dock",
+            "--manual",
+        ],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        join = _wait_join(proc)
+        assert "/join?k=" in join, join
+        with urllib.request.urlopen(join, timeout=10) as response:
+            assert response.status == 200
+        state_url = join.split("/join", 1)[0] + "/api/state"
+        request = urllib.request.Request(state_url, headers={"Cookie": "dm_token=" + join.split("k=", 1)[1]})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            body = json.loads(response.read())
+        assert body.get("seats") or body.get("party") or body.get("ok") is True
+    finally:
+        _stop(proc)
+
+
+def _stop(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, 15)
+    except ProcessLookupError:
+        proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, 9)
+        except ProcessLookupError:
+            proc.kill()
+        proc.wait(timeout=5)

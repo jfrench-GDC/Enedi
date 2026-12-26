@@ -420,8 +420,24 @@ fn overlay_catalog_session(
     let snapshot = host.snapshot();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
     let party = roster(&snapshot, campaign);
-    if body.get("seats").is_none() && session.seat.is_empty() && session.role != "gm" {
-        body["seats"] = json!(party);
+    if session.role != "gm" {
+        if let Some(rows) = body.get_mut("seats").and_then(Value::as_array_mut) {
+            for row in rows {
+                let id = row
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let filled = party.iter().any(|seat| {
+                    seat.get("id").and_then(Value::as_str) == Some(id.as_str())
+                        && seat.get("filled") == Some(&json!(true))
+                });
+                row["open"] = json!(!filled);
+                row["filled"] = json!(filled);
+            }
+        } else if session.seat.is_empty() {
+            body["seats"] = json!(party);
+        }
     }
     if session.role == "gm" {
         body["join_url"] = json!(join_url(host, http));
@@ -474,6 +490,16 @@ fn claim_seat(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> D
             let mut next = session_clone(session);
             next.seat = seat.to_string();
             next.cookies = cookies.clone();
+            if host.has_catalog() {
+                let state_http = HttpMessage {
+                    method: "GET".into(),
+                    path: "/api/state".into(),
+                    query: http.query.clone(),
+                    headers: http.headers.clone(),
+                    body: String::new(),
+                };
+                return catalog_reply(host, &next, &state_http);
+            }
             match desk_state(host, &next, http) {
                 Ok(state) => json_reply(200, state, cookies),
                 Err(message) => json_reply(

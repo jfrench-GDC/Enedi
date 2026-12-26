@@ -1239,11 +1239,15 @@ pub mod tests {
             Some(&json!({"target": foe["id"], "attribute": "Brawn"})),
         )
         .expect("strike the Red Townsman");
+        let after = foe_hp_of(&struck, "Red Townsman").unwrap_or_else(|| {
+            let state = desk_http(port, &token, true, "GET", "/api/state", None)
+                .expect("state after the strike");
+            foe_hp_of(&state, "Red Townsman")
+                .unwrap_or_else(|| panic!("Red Townsman missing after the strike: {state}"))
+        });
         assert!(
-            struck["pc"]["pending_attack"].is_object()
-                || struck["last_attack"].is_object()
-                || foe_hp_of(&struck, "Red Townsman").is_some_and(|hp| hp < before),
-            "{struck}"
+            after < before,
+            "a strike must wound Red Townsman: before {before}, after {after}, {struck}"
         );
         drop(desk);
         let _ = std::fs::remove_dir_all(&root);
@@ -1341,6 +1345,7 @@ pub mod tests {
         .expect("take");
         assert!(held_lantern(&taken), "{taken}");
         let foe = townsman_after_rounds(port, &token);
+        let before = foe_hp(&foe);
         let struck = desk_http(
             port,
             &token,
@@ -1350,7 +1355,16 @@ pub mod tests {
             Some(&json!({"target": foe["id"], "attribute": "Brawn"})),
         )
         .expect("strike");
-        let wounded = foe_hp_of(&struck, "Red Townsman").unwrap_or_else(|| foe_hp(&foe));
+        let wounded = foe_hp_of(&struck, "Red Townsman").unwrap_or_else(|| {
+            let state = desk_http(port, &token, true, "GET", "/api/state", None)
+                .expect("state after the strike");
+            foe_hp_of(&state, "Red Townsman")
+                .unwrap_or_else(|| panic!("Red Townsman missing after the strike: {state}"))
+        });
+        assert!(
+            wounded < before,
+            "a strike must wound Red Townsman: before {before}, after {wounded}, {struck}"
+        );
         drop(desk);
 
         let resumed = start(
@@ -1406,15 +1420,26 @@ pub mod tests {
         let page = get_page(desk.port, &path);
         assert!(page.contains("HTTP/1.1 200"), "{page}");
         assert!(
-            !page.contains("Sign in to play"),
-            "the join page HTML still carries the account overlay: {page}"
+            studio_web_dir().is_some(),
+            "build the wasm desk before this Studio test"
         );
-        if studio_web_dir().is_some() {
-            assert!(
-                page.contains("Loading Enedi") || page.contains("app.js"),
-                "{page}"
-            );
-        }
+        assert!(
+            page.contains("Loading Enedi") || page.contains("app.js"),
+            "{page}"
+        );
+        let script = crate::hold::source_tree().join("../core/tests/join_overlay.mjs");
+        assert!(script.is_file(), "{}", script.display());
+        let output = std::process::Command::new("node")
+            .arg(&script)
+            .env("ENEDI_JOIN_URL", &invite)
+            .output()
+            .expect("run the join overlay browser check");
+        assert!(
+            output.status.success(),
+            "join overlay check failed: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
         drop(desk);
         let _ = std::fs::remove_dir_all(&root);
     }

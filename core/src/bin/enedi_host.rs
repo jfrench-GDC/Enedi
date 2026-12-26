@@ -34,12 +34,15 @@ fn main() {
             let _ = store.clear_session_host(&campaign_id);
         }
     }
-    let campaign = seed_campaign(&seed, &campaign_id);
+    let campaign = seed_campaign(&seed, &scenario, &campaign_id);
     let host = NativeHost::open(&path, &campaign_id, campaign).unwrap_or_else(|err| {
         eprintln!("{err}");
         std::process::exit(1);
     });
-    if !scenario.is_empty() {
+    if !scenario.is_empty()
+        && enedi_core::scenario_seed::scenario_is_catalog(std::path::Path::new(&scenario))
+            .unwrap_or(true)
+    {
         let catalog_seed = env::var("ENEDI_CATALOG_SEED").ok();
         host.start_catalog(&scenario, reset, catalog_seed.as_deref())
             .unwrap_or_else(|err| {
@@ -71,7 +74,7 @@ fn main() {
     serve_forever(host, listener);
 }
 
-fn seed_campaign(seed: &str, campaign_id: &str) -> serde_json::Value {
+fn seed_campaign(seed: &str, scenario: &str, campaign_id: &str) -> serde_json::Value {
     if !seed.is_empty() {
         if let Ok(text) = std::fs::read_to_string(seed) {
             if let Ok(value) = serde_json::from_str(&text) {
@@ -80,6 +83,16 @@ fn seed_campaign(seed: &str, campaign_id: &str) -> serde_json::Value {
         }
         eprintln!("the campaign seed could not be read");
         std::process::exit(1);
+    }
+    if !scenario.is_empty() {
+        return enedi_core::scenario_seed::campaign_from_scenario(
+            std::path::Path::new(scenario),
+            campaign_id,
+        )
+        .unwrap_or_else(|err| {
+            eprintln!("{err}");
+            std::process::exit(1);
+        });
     }
     json!({
         "document": {"procedures": []},

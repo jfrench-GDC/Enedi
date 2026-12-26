@@ -201,6 +201,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--demo", action="store_true", help="run a scripted, non-interactive demo")
     p.add_argument("--force", action="store_true", help="run despite validation warnings")
     args = p.parse_args(argv)
+    if not (args.validate or args.rust_import or args.print_state or args.demo):
+        from .serve import start_native_live
+
+        campaign = args.resume or args.campaign or f"campaign-{os.getpid()}"
+        native = start_native_live(
+            scenario=args.scenario,
+            db=args.db,
+            campaign=campaign,
+            host="127.0.0.1",
+            port=0,
+            reset=not bool(args.resume),
+            seed=args.seed,
+            token=None,
+            guest_token=None,
+        )
+        if native is not None:
+            return native
     _build(args)
     return 0
 

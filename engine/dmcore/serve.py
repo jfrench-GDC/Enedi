@@ -5075,6 +5075,20 @@ def catalog_dispatch(app: App, request: dict) -> tuple[int, dict]:
         attribute = str(body.get("attribute") or "").strip() or None
         ok, err = app.commit_action(App.strike, target, attribute)
         return (200, app.state_payload()) if ok else refused(err)
+    if path == "/api/character/check":
+        sheet = body.get("sheet")
+        if not isinstance(sheet, dict):
+            return 400, {"error": "a sheet is required"}
+        roll = str(body.get("roll") or "").strip() or None
+        rev = body.get("rev") if isinstance(body.get("rev"), int) else 0
+        return 200, app.check_character(sheet, roll, rev)
+    if path == "/api/character/choose":
+        mode = str(body.get("mode") or "").strip()
+        sheet = body.get("sheet") if isinstance(body.get("sheet"), dict) else None
+        ok, err = app.commit_action(
+            App.choose_character, mode, str(body.get("id") or ""), sheet
+        )
+        return (200, app.state_payload()) if ok else refused(err)
     if path == "/api/character":
         hp = body.get("hp")
         sanity = body.get("sanity")
@@ -5204,6 +5218,128 @@ def catalog_worker_main(args) -> int:
     return 0
 
 
+def native_host_bin() -> str | None:
+    """The native table host, when this checkout or install has built it."""
+    named = os.environ.get("ENEDI_HOST") or ""
+    if named and os.path.isfile(named):
+        return named
+    here = os.path.dirname(os.path.abspath(__file__))
+    roots = [
+        os.path.join(here, "..", "..", "core", "target", "debug", "enedi_host"),
+        os.path.join(here, "..", "..", "core", "target", "release", "enedi_host"),
+        os.path.join(here, "..", "enedi_host"),
+    ]
+    for path in roots:
+        if os.path.isfile(path):
+            return os.path.abspath(path)
+    return None
+
+
+def start_native_live(
+    *,
+    scenario: str,
+    db: str,
+    campaign: str,
+    host: str,
+    port: int,
+    reset: bool,
+    seed: int | None,
+    token: str | None,
+    guest_token: str | None,
+) -> int | None:
+    """Serve the live table from enedi_host. Python stays the catalogue worker."""
+    binary = native_host_bin()
+    if not binary:
+        return None
+    import secrets
+    import subprocess
+
+    host_token = token or secrets.token_urlsafe(24)
+    guest = guest_token or secrets.token_urlsafe(24)
+    bind_host = "127.0.0.1" if host in ("127.0.0.1", "localhost") else host
+    if bind_host == "0.0.0.0":
+        bind_host = "0.0.0.0"
+    bind = f"{bind_host}:{port}"
+    env = os.environ.copy()
+    env["ENEDI_HOST_TOKEN"] = host_token
+    env["ENEDI_GUEST_TOKEN"] = guest
+    env.setdefault("DM_PYTHON", sys.executable)
+    engine = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    env.setdefault("DM_ENGINE_DIR", engine)
+    env.setdefault("DM_CONTENT", engine)
+    if seed is not None:
+        env["ENEDI_CATALOG_SEED"] = str(seed)
+    web = env.get("DM_STUDIO_WEB") or ""
+    if not web:
+        candidate = os.path.abspath(os.path.join(engine, "..", "studio", "target", "web"))
+        if os.path.isfile(os.path.join(candidate, "app_bg.wasm")):
+            env["DM_STUDIO_WEB"] = candidate
+    args = [
+        binary,
+        "--db",
+        db,
+        "--campaign",
+        campaign,
+        "--bind",
+        bind,
+        "--scenario",
+        os.path.abspath(scenario),
+    ]
+    if reset:
+        args.append("--reset")
+    child = subprocess.Popen(
+        args,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+   
+    assert child.stdout is not None
+    addr = ""
+    deadline = __import__("time").time() + 20
+    while __import__("time").time() < deadline:
+        line = child.stdout.readline()
+        if not line and child.poll() is not None:
+            print(child.stdout.read(), file=sys.stderr)
+            return 1
+        if line.startswith("enedi-host "):
+            addr = line.split(" ", 1)[1].strip()
+            break
+    if not addr:
+        child.kill()
+        print("the native host did not start", file=sys.stderr)
+        return 1
+    bound_port = int(addr.rsplit(":", 1)[-1])
+    print(f"enedi-host {addr}", flush=True)
+    print(f"  http://127.0.0.1:{bound_port}/gm?k={host_token}", flush=True)
+    print(f"  http://127.0.0.1:{bound_port}/join?k={guest}", flush=True)
+
+    def _drain() -> None:
+        if child.stdout is None:
+            return
+        for _line in child.stdout:
+            pass
+
+    __import__("threading").Thread(target=_drain, daemon=True).start()
+    try:
+        return child.wait()
+    except KeyboardInterrupt:
+        child.terminate()
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            child.kill()
+        return 0
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="dmcore.serve",
@@ -5243,6 +5379,19 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     if args.catalog_worker:
         return catalog_worker_main(args)
+    native = start_native_live(
+        scenario=args.scenario,
+        db=args.db,
+        campaign=args.campaign,
+        host=args.host,
+        port=args.port,
+        reset=args.reset,
+        seed=args.seed,
+        token=args.token,
+        guest_token=None,
+    )
+    if native is not None:
+        return native
     if args.public_url and args.host == "127.0.0.1":
         p.error("--public-url needs a reachable bind address (try --host 0.0.0.0).")
     if args.host not in ("127.0.0.1", "0.0.0.0", "::", "::1"):
