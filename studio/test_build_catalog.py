@@ -267,6 +267,48 @@ class TestStudioRules(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Only built-in"):
                 reset_studio_book(result, {})
 
+    def test_pinned_check_and_card_piles_survive_save_and_reopen(self):
+        with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
+            systems.save_profile({"name": "Pile House", "family": "blank", "id": "pile-house"})
+            draft = project(systems.profile_for("pile-house", book=True), {})
+            draft["mechanics"] = {
+                **draft.get("mechanics", {}),
+                "pinned_check": {
+                    "version": 1,
+                    "setup": [["target", 4]],
+                    "draws": [{"count": 1, "sides": 6}],
+                    "resolve": [["rolled", ["sum", "$faces"]], ["margin", ["sub", "$rolled", "$target"]]],
+                    "report": {
+                        "success": ["gte", "$margin", 0], "natural": "$rolled", "total": "$rolled",
+                        "modifier": 0, "difficulty": "$target", "margin": "$margin", "dice": "$faces",
+                        "level": ["if", ["gte", "$margin", 0], "Success", "Miss"], "detail": {},
+                    },
+                },
+                "procedures": {
+                    "version": 1, "revision": "studio-1",
+                    "zones": [{"id": "warrants", "initial": ["sealed"], "owner": "personal", "visibility": "owner"}],
+                    "cards": [{"id": "sealed", "label": "Sealed warrant", "icons": {"seal": 1}, "cites": [], "gap": False, "text": "Held."}],
+                    "procedures": [{
+                        "id": "read-pile", "label": "Read pile",
+                        "steps": [{"op": "set", "name": "held", "type": "number",
+                                   "value": {"ref": "zone.warrants", "reading": "count"}}],
+                        "outputs": [{"name": "held", "type": "number"}],
+                    }],
+                },
+            }
+            draft["procedures_intent"] = "replace"
+            saved = save_studio_book(draft, {})
+            self.assertEqual(saved["mechanics"]["pinned_check"]["setup"][0][1], 4)
+            self.assertEqual(saved["mechanics"]["procedures"]["zones"][0]["visibility"], "owner")
+            self.assertEqual(saved["mechanics"]["procedures"]["cards"][0]["icons"]["seal"], 1)
+            reopened = project(systems.profile_for("pile-house", book=True), {})
+            self.assertEqual(reopened["mechanics"]["pinned_check"], saved["mechanics"]["pinned_check"])
+            self.assertEqual(reopened["mechanics"]["procedures"]["zones"][0]["owner"], "personal")
+            pin = systems.check_snapshot("pile-house")
+            self.assertEqual(pin["kind"], "checks")
+            self.assertEqual(pin["spec"]["program"]["setup"][0][1], 4)
+            self.assertEqual(systems.profile_for("dicebound")["check_program"], "addition")
+
     def test_authored_procedures_survive_a_second_unchanged_save(self):
         """TDD p.6/43: the first save stores the document; saving again must not drop it."""
         fixture = {

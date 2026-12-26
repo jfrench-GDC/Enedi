@@ -617,7 +617,7 @@ pub(crate) fn binding_report(s: &Studio, k: &Kit, page: &str) -> El {
     }
     if let Some(book) = s.open_book_doc() {
         for key in book.mechanics.keys() {
-            if key == "procedures" {
+            if key == "procedures" || key == "pinned_check" {
                 continue;
             }
             let readers: Vec<String> = procedures(s)
@@ -939,12 +939,20 @@ pub(crate) fn value_tabs(s: &Studio, k: &Kit) -> El {
     let section = match raw.as_str() {
         "book" => "book",
         "tracks" | "resources" => "tracks",
+        "piles" => "piles",
+        "check" => "check",
         _ => "rules",
     };
     paper::underline_tabs(
         k,
         "values-tab",
-        &[("book", "Book"), ("tracks", "Tracks"), ("rules", "Rules")],
+        &[
+            ("book", "Book"),
+            ("tracks", "Tracks"),
+            ("rules", "Rules"),
+            ("piles", "Card piles"),
+            ("check", "Check"),
+        ],
         section,
         |studio, kind| remember(studio, SECTION, kind),
     )
@@ -952,6 +960,12 @@ pub(crate) fn value_tabs(s: &Studio, k: &Kit) -> El {
 
 pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
     let section = focus(s, SECTION);
+    if section == "piles" {
+        return Some(piles::page(s, k));
+    }
+    if section == "check" {
+        return Some(crate::pinned_checks::page(s, k));
+    }
     if section == "book" {
         return Some(book_values(s, k));
     }
@@ -1471,6 +1485,12 @@ fn uses(value: &Value, id: &str, kind: &str) -> bool {
 
 pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
     let section = focus(s, SECTION);
+    if section == "piles" {
+        return Some(piles::inspector(s, k));
+    }
+    if section == "check" {
+        return Some(crate::pinned_checks::inspector(s, k));
+    }
     if section == "book" {
         let id = focus(s, VALUE);
         let chapter = focus(s, "@engine.book_chapter");

@@ -45,6 +45,7 @@ mod pages;
 mod paper;
 mod pickers;
 mod pictures;
+mod pinned_checks;
 mod platform;
 mod play;
 mod procedure_ui;
@@ -4035,6 +4036,105 @@ mod tests {
             }
             paint_studio(&mut rt, w, h, &format!("/tmp/enedi-m2-{name}.png"));
         }
+    }
+
+    #[test]
+    fn blank_book_authors_a_pinned_check_and_card_piles() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Pile House");
+        rt.state.write_ruleset();
+        rt.state.show_design(DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-check");
+        settle(&mut rt);
+        click(&mut rt, "pinned-check-start");
+        settle(&mut rt);
+        let check = rt.state.mechanic("pinned_check").expect("pinned check");
+        assert_eq!(check["version"], 1);
+        assert_eq!(check["setup"][0][0], "target");
+        click(&mut rt, "values-tab-piles");
+        settle(&mut rt);
+        rt.state.set_draft("@engine.piles.add-zone", "Warrant pile");
+        click(&mut rt, "@engine.piles.add-zone-add");
+        settle(&mut rt);
+        rt.state
+            .set_draft("@engine.piles.add-card", "Sealed warrant");
+        click(&mut rt, "@engine.piles.add-card-add");
+        settle(&mut rt);
+        click(&mut rt, "pile-select-zones-warrant-pile");
+        settle(&mut rt);
+        click(&mut rt, "pile-owner-personal");
+        settle(&mut rt);
+        click(&mut rt, "pile-visibility-owner");
+        settle(&mut rt);
+        let doc = rt.state.mechanic("procedures").expect("procedures");
+        assert_eq!(doc["zones"][0]["owner"], "personal");
+        assert_eq!(doc["zones"][0]["visibility"], "owner");
+        assert_eq!(doc["cards"][0]["label"], "Sealed warrant");
+        assert!(doc["zones"][0]["id"].as_str().is_some());
+        let neighbour = rt.state.mechanic("reactions_per_round");
+        rt.state.set_mechanic("pinned_check", {
+            let mut next = check.clone();
+            next["setup"][0][1] = serde_json::json!(12);
+            next
+        });
+        assert_eq!(
+            rt.state.mechanic("pinned_check").unwrap()["setup"][0][1],
+            12
+        );
+        assert_eq!(rt.state.mechanic("reactions_per_round"), neighbour);
+        assert_eq!(
+            rt.state.mechanic("procedures").unwrap()["zones"][0]["owner"],
+            "personal"
+        );
+    }
+
+    /// `cargo test shoot_m2_studio_authoring -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_m2_studio_authoring() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Pile House");
+        rt.state.write_ruleset();
+        rt.state.show_design(DesignTool::Values);
+        rt.state.draft_mut("@engine.value_section").text = "piles".into();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@engine.piles.add-zone", "Warrant pile");
+        click(&mut rt, "@engine.piles.add-zone-add");
+        settle(&mut rt);
+        click(&mut rt, "pile-select-zones-warrant-pile");
+        settle(&mut rt);
+        let mut wide = Runtime::new(
+            rt.state,
+            view,
+            (1680.0, 1000.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        paint_studio(&mut wide, 1680, 1000, "/tmp/enedi-m2-studio-piles.png");
+        wide.state.draft_mut("@engine.value_section").text = "check".into();
+        wide.state.set_mechanic("pinned_check", serde_json::json!({
+            "version": 1,
+            "setup": [["target", 4]],
+            "draws": [{"count": 1, "sides": 6}],
+            "resolve": [["rolled", ["sum", "$faces"]], ["margin", ["sub", "$rolled", "$target"]]],
+            "report": {
+                "success": ["gte", "$margin", 0], "natural": "$rolled", "total": "$rolled",
+                "modifier": 0, "difficulty": "$target", "margin": "$margin", "dice": "$faces",
+                "level": ["if", ["gte", "$margin", 0], "Success", "Miss"], "detail": {}
+            }
+        }));
+        paint_studio(&mut wide, 1680, 1000, "/tmp/enedi-m2-studio-check.png");
     }
 
     #[test]

@@ -1191,6 +1191,8 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
             base["characters"] = [dict(row) for row in overlay["characters"] if isinstance(row, dict)]
         if isinstance(overlay.get("character"), dict):
             base["character"] = overlay["character"]
+        if isinstance(overlay.get("pinned_check"), dict):
+            base["pinned_check"] = overlay["pinned_check"]
         if "credit" in overlay:
             base["credit"] = _normalize_credit(
                 overlay.get("credit"),
@@ -1343,6 +1345,14 @@ def check_snapshot(ruleset: str) -> dict | None:
     from .state import _spec_digest
 
     base = PROFILES.get(ruleset) or _read_overlay(ruleset) or {}
+    authored = None if ruleset in PROFILES else (base.get("pinned_check") if isinstance(base.get("pinned_check"), dict) else None)
+    if authored is not None:
+        if authored.get("version") != 1:
+            raise ValueError("The pinned check must be a version 1 program.")
+        settings = profile_for(ruleset).get("rules", {})
+        spec = {"ruleset": ruleset, "family": base.get("family") or "blank", "program": authored,
+                "receipt": "outcome", "rules": settings}
+        return {"kind": "checks", "executor": "rust", "spec": spec, "digest": _spec_digest(spec)}
     binding = base.get("check_program")
     if binding is None:
         return None
@@ -1577,6 +1587,13 @@ def _save_profile(posted: dict) -> dict:
     }
     if saved.get("check_program") and family == saved.get("family"):
         out["check_program"] = saved["check_program"]
+    pinned = posted.get("pinned_check", saved.get("pinned_check"))
+    if pinned is None:
+        pass
+    elif isinstance(pinned, dict) and pinned.get("version") == 1:
+        out["pinned_check"] = pinned
+    else:
+        raise ValueError("The pinned check must be a version 1 program.")
     for flag in _BOOL_KEYS:
         out[flag] = bool(posted[flag]) if flag in posted else bool(current.get(flag))
     if protocol:
