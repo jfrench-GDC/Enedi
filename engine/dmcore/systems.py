@@ -1343,8 +1343,22 @@ def check_snapshot(ruleset: str) -> dict | None:
     """Freeze the declared check and numeric settings when a new table opens."""
     from .state import _spec_digest
 
-    base = PROFILES.get(ruleset) or _read_overlay(ruleset) or {}
+    overlay = None if ruleset in PROFILES else _read_overlay(ruleset)
+    base = PROFILES.get(ruleset) or overlay or {}
     binding = base.get("check_program")
+    frame_binding = base.get("frame_program")
+    kernels_spec = base.get("kernels")
+    if binding is None and overlay is not None:
+        # A protocol overlay saved before the Frame pin still inherits the
+        # shipped Quorum instruments. New tables pin those bindings; old
+        # campaign pins are not rewritten.
+        merged = profile_for(ruleset)
+        binding = merged.get("check_program")
+        frame_binding = frame_binding or merged.get("frame_program")
+        if kernels_spec is None:
+            kernels_spec = merged.get("kernels")
+        if binding is not None:
+            base = merged
     if binding is None:
         return None
     if not isinstance(binding, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", binding):
@@ -1375,11 +1389,10 @@ def check_snapshot(ruleset: str) -> dict | None:
         actions[name] = pinned
     if actions:
         spec["actions"] = actions
-    binding = base.get("frame_program")
-    if binding is not None:
+    if frame_binding is not None:
         from .frame_play import catalogue_program
 
-        spec["frame"] = catalogue_program(binding, base.get("kernels"))
+        spec["frame"] = catalogue_program(frame_binding, kernels_spec)
     return {"kind": "checks", "executor": "rust", "spec": spec, "digest": _spec_digest(spec)}
 
 
@@ -1581,8 +1594,16 @@ def _save_profile(posted: dict) -> dict:
             posted["credit"] if "credit" in posted else current.get("credit")
         ),
     }
-    if saved.get("check_program") and family == saved.get("family"):
+    if protocol:
+        # Protocol overlays run the same absorb check and Frame program as
+        # Quorum. Creators change costs and win/lose in kernels.protocol.
+        quorum = PROFILES["quorum"]
+        out["check_program"] = saved.get("check_program") or quorum["check_program"]
+        out["frame_program"] = saved.get("frame_program") or quorum["frame_program"]
+    elif saved.get("check_program") and family == saved.get("family"):
         out["check_program"] = saved["check_program"]
+        if saved.get("frame_program"):
+            out["frame_program"] = saved["frame_program"]
     for flag in _BOOL_KEYS:
         out[flag] = bool(posted[flag]) if flag in posted else bool(current.get(flag))
     if protocol:

@@ -55,8 +55,8 @@ The 23 check profiles compare fixed faces, results, remaining draws and history 
 | procedures | ash-ledger | Revision 2 exposes the existing check. Seeded success and miss, forbidden target, persisted roll interruption, retry, reload, two projections, replay and missing-core refusal pass. No private effect in this check. |
 | book_only | deathtodice, ui-smoke-rites | No executable procedure in the shipped document. Keep non-runnable. |
 | authored | vampire-masquerade, world-of-darkness, year-zero | Rust for new standard checks. Other decisions remain under review. |
-| declarative | lantern-struggle, relay-compact | Rust pool and card actions for Lantern. Rust checks for Relay. Protocol costs and ledger writes remain in Python. |
-| builtin | amber, brp, coc7, contextbound, d20, dicebound, ember-lite, fate, fifth, fitd, fourth, gumshoe, gurps, icrpg, ore, osr, quorum, storyteller, tiny | Rust for new standard checks. Other catalogue decisions remain. |
+| declarative | lantern-struggle, relay-compact | Rust pool and card actions for Lantern. New Relay Compact and custom protocol overlays pin Frame play and retrieve checks to Rust. Older declarative pins without a nested Frame program stay on the Python overlay host. |
+| builtin | amber, brp, coc7, contextbound, d20, dicebound, ember-lite, fate, fifth, fitd, fourth, gumshoe, gurps, icrpg, ore, osr, quorum, storyteller, tiny | Rust for new standard checks. New Quorum campaigns also pin Frame play to Rust. Other catalogue decisions remain. |
 
 ## Verification and rollback
 

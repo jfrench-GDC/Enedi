@@ -86,7 +86,7 @@ class PythonQuorumRetrieve(unittest.TestCase):
         self.assertEqual(systems.resolve_runtime("quorum"), {"kind": "builtin"})
         self.assertIn("catalog quorum resolves as a built-in engine", NATIVE_STILL)
         self.assertIn(
-            "Engine.system_check still retrieves against opacity from the catalog",
+            "new Quorum campaigns pin retrieve checks to Rust",
             NATIVE_STILL,
         )
 

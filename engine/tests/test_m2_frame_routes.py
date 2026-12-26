@@ -1,10 +1,11 @@
 """Shipped Quorum and Relay Compact Frame play on the pinned Rust route."""
+import json
 from copy import deepcopy
 from unittest.mock import patch
 
 import pytest
 
-from dmcore import core_bridge, engines, systems
+from dmcore import core_bridge, engines, kernels, systems
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.scenario import Scenario
@@ -148,3 +149,69 @@ def test_retrieve_miss_and_success_stay_on_the_pinned_check(name):
     assert not hit._quorum_state()["cache"]
     assert any(row["id"] == "note" for row in hit._quorum_state()["ledger"])
     assert miss.campaign.entities["bo"].data["attention"] == 5
+
+
+def _custom_protocol(tmp_path, monkeypatch, *, retrieve=2, propose=3):
+    monkeypatch.setattr(systems, "OVERLAY_DIR", tmp_path / "overlays")
+    spec = kernels.protocol_starter()
+    protocol = spec["protocol"]
+    next(row for row in protocol["moves"] if row["id"] == "propose").update(
+        cost={"Attention": propose}, discounts={"scout": 2})
+    next(row for row in protocol["moves"] if row["id"] == "retrieve")["cost"]["Attention"] = retrieve
+    protocol["win"].update(min_seals=1, max_open_challenges=0)
+    protocol["lose"].update(ticks_lte=2, drift_gte=2)
+    return systems.save_profile({"name": "Custom Relay", "family": "blank", "kernels": spec})
+
+
+def test_custom_protocol_overlay_pins_frame_and_keeps_authored_costs(tmp_path, monkeypatch):
+    profile = _custom_protocol(tmp_path, monkeypatch)
+    overlay = systems._read_overlay(profile["id"])
+    assert overlay["check_program"] == "absorb"
+    assert overlay["frame_program"] == "frame-v1"
+    source = scene(profile["id"])
+    source["party"][0].update(role="scout", attention=2)
+    source["party"][1].update(role="composer", attention=3)
+    campaign = Scenario.from_dict(source).build_campaign("custom")
+    pin = pin_of(campaign)
+    assert pin["kind"] == "checks" and pin["spec"]["frame"]["ordered_batch"] is True
+    retrieve = next(move for move in pin["spec"]["frame"]["moves"] if move["id"] == "retrieve")
+    propose = next(move for move in pin["spec"]["frame"]["moves"] if move["id"] == "propose")
+    assert retrieve["cost"] == 2 and propose["cost"] == 3
+    engine = Engine(campaign, roller=FakeRoller([6]))
+    with core_bridge.python_gameplay_disabled(), patch(
+        "dmcore.engines.quorum.attention_cost", side_effect=AssertionError,
+    ), patch("dmcore.engines.quorum.retrieve", side_effect=AssertionError):
+        proposed = engine.quorum_move("ada", "propose", text="Carrier holds", cites=[SEED])
+        retrieved = engine.quorum_move("bo", "retrieve")
+    assert proposed["attention_spent"] == 1
+    assert retrieved["check"]["success"] is True
+    assert engine.campaign.entities["bo"].data["attention"] == 1
+
+
+def test_an_older_custom_overlay_without_program_keys_still_pins_new_tables(tmp_path, monkeypatch):
+    profile = _custom_protocol(tmp_path, monkeypatch)
+    path = systems.OVERLAY_DIR / f"{profile['id']}.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved.pop("check_program")
+    saved.pop("frame_program")
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    campaign = Scenario.from_dict(scene(profile["id"])).build_campaign("legacy-overlay")
+    pin = pin_of(campaign)
+    assert pin["spec"]["frame"]["version"] == 1
+    engine = Engine(campaign, roller=FakeRoller([]))
+    with core_bridge.python_gameplay_disabled():
+        engine.quorum_move("ada", "propose", text="Carrier holds", cites=[SEED])
+    assert engine._quorum_state()["frame"][0]["cites"] == [SEED]
+
+
+def test_a_saved_custom_pin_without_a_frame_program_stays_on_python(tmp_path, monkeypatch):
+    profile = _custom_protocol(tmp_path, monkeypatch)
+    runtime = systems.resolve_runtime(profile["id"])
+    legacy = pin_declarative_runtime(runtime["spec"], runtime["revision"])
+    campaign = Scenario.from_dict(scene(profile["id"])).build_campaign(
+        "old-custom", pinned_runtime=legacy)
+    engine = Engine(campaign, roller=FakeRoller([]))
+    assert "frame" not in ((pin_of(campaign) or {}).get("spec") or {})
+    with patch("dmcore.frame_play.move", side_effect=AssertionError):
+        engine.quorum_move("ada", "propose", text="Carrier holds", cites=[SEED])
+    assert engine._quorum_state()["frame"][0]["text"] == "Carrier holds"
