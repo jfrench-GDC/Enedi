@@ -251,6 +251,11 @@
     const readouts = section("Resources", meters) + section("Tracks & clocks", tracks);
     if (!showActions) return { authored_resources: readouts };
 
+    const waiting = String(authored.waiting || state.waiting || "").trim();
+    const waitLine = waiting
+      ? `<p class="wait-line" role="status" aria-live="polite">${esc(waiting)}</p>`
+      : "";
+
     const hand = new Map((authored.hand || []).map((card) => [card.id, card.label || card.id]));
     const actionLabels = new Map((authored.actions || []).map((a) => [a.id, a.label || a.id]));
     const icons = authored.icons || [];
@@ -271,7 +276,7 @@
       const spec = { type: "kernel_action", action: a.id };
       const targeted = a.target === "actor";
       const targets = (a.targets || []).filter((t) => t.id);
-      const blocked = a.blocked || (targeted && !targets.length ? "No available target" : "");
+      const blocked = a.blocked || waiting || (targeted && !targets.length ? "No available target" : "");
       const buttons = targeted ? targets.map((t) => chip(`${label} · ${t.name || t.id}`, "", {
         act: { ...spec, target: t.id }, hint: t.kind, disabled: !!blocked,
       })).join("") : a.target === "self" ? chip(label, "", { act: spec, disabled: !!blocked }) : "";
@@ -284,7 +289,7 @@
     }).join("");
     return {
       authored_resources: readouts,
-      authored_actions: vocabulary + cards + section("Actions", actions ? `<div class="hand">${actions}</div>` : ""),
+      authored_actions: waitLine + vocabulary + cards + section("Actions", actions ? `<div class="hand">${actions}</div>` : ""),
     };
   }
 

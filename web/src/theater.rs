@@ -31,6 +31,12 @@ pub fn theater_should_animate(previous_key: &str, next_key: &str) -> bool {
     previous_key != next_key
 }
 
+/// Continue hides the settled roll. The next poll still carries that gate, so
+/// the same face stays dismissed until a different roll arrives.
+pub fn theater_stays_dismissed(dismissed_key: &str, next_key: &str) -> bool {
+    !dismissed_key.is_empty() && dismissed_key == next_key
+}
+
 /// An older tumble must stop writing once a later render has taken the theater.
 pub fn theater_tick_applies(tick_gen: u64, current_gen: u64) -> bool {
     tick_gen == current_gen
@@ -328,6 +334,16 @@ mod tests {
         );
         let later = face_key(&json!({"d20": 4, "outcome": "fail", "action": "search"}));
         assert!(theater_should_animate(&key, &later));
+    }
+
+    #[test]
+    fn continue_keeps_the_same_roll_dismissed() {
+        let key = face_key(&serde_json::json!({"d20": 4, "outcome": "fail", "action": "check"}));
+        let later =
+            face_key(&serde_json::json!({"d20": 18, "outcome": "success", "action": "check"}));
+        assert!(theater_stays_dismissed(&key, &key));
+        assert!(!theater_stays_dismissed(&key, &later));
+        assert!(!theater_stays_dismissed("", &key));
     }
 
     #[test]

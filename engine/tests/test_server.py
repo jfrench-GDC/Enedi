@@ -165,6 +165,20 @@ class TestServer(unittest.TestCase):
         self.assertEqual(townsman["hp"], 2)                        # 6 - 4 damage
         self.assertIsNone(state["pc"]["pending_attack"])
 
+    def test_a_parked_roll_publishes_the_wait_line(self) -> None:
+        self._login()
+        self.app.engine.stop_at_roll_pause = True
+        code, paused = self._post("/api/act", {
+            "type": "roll_round", "actor": "pc", "command_id": "hold-pool",
+        })
+        self.assertEqual(code, 200, paused)
+        pending = (self.app.engine.campaign.procedure_state or {}).get("pending") or {}
+        self.assertEqual(pending.get("kind"), "waiting_roll")
+        self.assertEqual(paused.get("waiting"), "Waiting for the roll")
+        state = self._get_json("/api/state")
+        self.assertEqual(state.get("waiting"), "Waiting for the roll")
+        self.assertIsNone(state.get("authored"))
+
     def test_partial_band_is_visible_on_the_phone(self) -> None:
         self._login()
         # Dock starts lit; force fog so lantern mitigation is what the gate measures.
