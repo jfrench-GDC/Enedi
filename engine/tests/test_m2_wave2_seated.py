@@ -12,7 +12,7 @@ import unittest
 from dmcore import core_bridge, systems
 from dmcore.coc import opposed
 from dmcore.dice import Roller, roller_from_campaign
-from dmcore.engine import Engine, EngineError
+from dmcore.engine import Engine, EngineError, RollParked
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
@@ -1086,3 +1086,70 @@ class Wave2SeatedRoute(unittest.TestCase):
         self.assertEqual(engine._resolve("ada").data["physical_stress"], [1])
         self.assertEqual(engine._resolve("ada").data["mental_stress"], [])
         self.assertEqual(engine._resolve("ada").data["fate_points"], 1)
+
+    @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+    def test_defence_opposed_resume_keeps_the_saved_roll(self):
+        """A defence that parks on the opposed draw finishes that saved roll.
+
+        The pinned mode check must not consume the opposed request. Resume
+        keeps the uninterrupted faces, and a refused command leaves the pause.
+        """
+        party = [
+            {"id": "ada", "name": "Ada", "hp": 10, "skills": {"Fighting": 65}},
+            {"id": "bo", "name": "Bo", "hp": 10, "skills": {"Fighting": 40}},
+        ]
+        spec = {
+            "type": "defence", "actor": "ada", "target": "bo", "ability": "Fighting",
+            "mode": "dodge", "command_id": "dodge-opposed",
+        }
+        faces = [2, 0, 4, 0, 9, 9, 1, 1]
+        live = self._open("coc-defence-live", "coc7", party)
+        with core_bridge.python_gameplay_disabled():
+            live.roller = FakeRoller(faces)
+            uninterrupted = execute_action(dict(spec, command_id="dodge-live"), live)
+            self.assertEqual(uninterrupted["result"]["roll"], 20)
+            self.assertEqual(uninterrupted["result"]["opposition_roll"], 40)
+            self.assertEqual(uninterrupted["result"]["defence"], "attacker")
+
+            engine = self._open("coc-defence-opposed", "coc7", party)
+            engine.roller = FakeRoller(faces)
+            engine.stop_at_roll_pause = True
+            paused = execute_action(dict(spec), engine)
+            self.assertEqual(paused["status"], "waiting_roll")
+            pending = engine.campaign.procedure_state["pending"]
+            self.assertEqual(pending["route"], "pinned")
+            self.assertEqual(pending["name"], "defence")
+
+            # Finish the mode pause with the hold still on, so the opposed
+            # draw parks as the same defence command.
+            engine.hold_roll_pause = True
+            with self.assertRaises(RollParked):
+                engine._finish_parked_pinned(pending, pending.get("resume") or {})
+            held = engine.campaign.procedure_state["pending"]
+            self.assertEqual(held["route"], "check")
+            self.assertEqual(held["name"], "Fighting")
+            self.assertEqual((held.get("resume") or {}).get("inputs", {}).get("versus"), "bo")
+            self.assertEqual((held.get("spec") or {}).get("type"), "defence")
+            self.assertEqual((held.get("spec") or {}).get("command_id"), "dodge-opposed")
+
+            before = engine.campaign.state_signature()
+            with self.assertRaises(EngineError) as refused:
+                execute_action(
+                    {"type": "check", "actor": "ada", "ability": "Fighting",
+                     "command_id": "other-while-opposed"},
+                    engine,
+                )
+            self.assertIn("Waiting for the roll", str(refused.exception))
+            self.assertEqual(engine.campaign.state_signature(), before)
+
+            restored = self._reload(engine)
+            restored.roller = FakeRoller(faces)
+            finished = execute_action(dict(spec), restored)
+            self.assertEqual(finished["result"]["roll"], 20)
+            self.assertEqual(finished["result"]["opposition_roll"], 40)
+            self.assertEqual(finished["result"]["defence"], "attacker")
+            self.assertEqual(finished["result"], uninterrupted["result"])
+            self.assertEqual([row.dice for row in restored.campaign.roll_log], [[2, 0]])
+            self.assertNotIn("pending", restored.campaign.procedure_state or {})
+            replayed = replay_playthrough(self.store, restored.campaign.id)
+            self.assertTrue(replayed["ok"], replayed.get("divergences"))

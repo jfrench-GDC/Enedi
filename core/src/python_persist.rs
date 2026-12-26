@@ -501,6 +501,57 @@ impl NativeStore {
             .map_err(fail)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (campaign_id, seq, spec, state=None, receipt=None, command_id=None, kind=None, digest=None, result=None))]
+    fn finish_waiting_step(
+        &self,
+        campaign_id: &str,
+        seq: i64,
+        spec: &str,
+        state: Option<&str>,
+        receipt: Option<&str>,
+        command_id: Option<&str>,
+        kind: Option<&str>,
+        digest: Option<&str>,
+        result: Option<&str>,
+    ) -> PyResult<()> {
+        let spec: Value = decode(spec)?;
+        let state = match state {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
+        let receipt = match receipt {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
+        let result = match result {
+            Some(raw) => Some(decode::<Value>(raw)?),
+            None => None,
+        };
+        let identity = match (command_id, digest, result.as_ref()) {
+            (Some(command_id), Some(digest), Some(result)) if !command_id.is_empty() => {
+                Some(SeatedIdentity {
+                    campaign_id,
+                    command_id,
+                    kind: kind.unwrap_or(""),
+                    digest,
+                    result,
+                })
+            }
+            _ => None,
+        };
+        self.lock_mut()?
+            .finish_waiting_step(
+                campaign_id,
+                seq,
+                &spec,
+                state.as_ref(),
+                receipt.as_ref(),
+                identity,
+            )
+            .map_err(fail)
+    }
+
     fn install_abort_trigger(&self, table: &str, message: &str) -> PyResult<()> {
         self.lock_mut()?
             .install_abort_trigger(table, message)

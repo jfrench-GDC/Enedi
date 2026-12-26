@@ -116,7 +116,7 @@ class SessionHost:
         return body
 
     def apply_procedure(self, connection_id: str, command: dict, session: dict, *,
-                        roller=None, drawn=None, role: str = "player") -> dict:
+                        roller=None, drawn=None, role: str = "player", hold: bool = False) -> dict:
         """Publish the command session, apply it on the native host, then finish rolls.
 
         The host adapter reads the unredacted session from the saved campaign.
@@ -161,13 +161,14 @@ class SessionHost:
             return applied
         result = _unredacted_result(applied, str(campaign_id))
         if roller is not None and not result.get("duplicate"):
-            try:
-                result = core_bridge._supply_faces(
-                    result, roller, command, list(drawn or []),
-                )
-            except ProcedureError:
-                self.state = held
-                raise
+            if not (hold and result.get("status") == "waiting_roll"):
+                try:
+                    result = core_bridge._supply_faces(
+                        result, roller, command, list(drawn or []),
+                    )
+                except ProcedureError:
+                    self.state = held
+                    raise
             campaign = dict(self.state.get("campaigns", {}).get(campaign_id) or {})
             if isinstance(result.get("session"), dict):
                 campaign["session"] = result["session"]

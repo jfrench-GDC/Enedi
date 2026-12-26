@@ -376,9 +376,19 @@ class MechanicalNeutrality(unittest.TestCase):
                             result = json.loads(json.dumps(result))
                         return supply(result, roller, command, draws)
 
+                    with patch.object(engine.roller, "roll", side_effect=InterruptedError):
+                        with self.assertRaises(InterruptedError):
+                            execute_action(spec, engine)
+                    paused = store.load_campaign(key)
+                    self.assertEqual(paused.procedure_state["pending"]["kind"], "waiting_roll")
+                    self.assertEqual(paused.roll_log, [])
+                    paused_replay = replay_playthrough(store, key)
+                    self.assertTrue(paused_replay["ok"], paused_replay)
+                    engine = Engine(paused, store=store, roller=Roller(seed=seed))
                     with patch.object(core_bridge, "_supply_faces", side_effect=reopen_draw):
                         result = execute_action(spec, engine)
                     self.assertEqual(pauses, [20])
+                    self.assertNotIn("pending", store.load_campaign(key).procedure_state)
                     self.assertEqual((result["roll"], result["hit"]), (face, success))
                     restored = Engine(store.load_campaign(key), store=store)
                     self.assertEqual(restored.campaign.procedure_state["executor"], core_bridge.RUST)

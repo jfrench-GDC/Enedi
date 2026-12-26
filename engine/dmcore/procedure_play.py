@@ -279,7 +279,11 @@ def _blocked(engine, runner, actor, row):
 def _waiting(pending, actor):
     if not pending:
         return ""
-    pause = pending["session"]["pause"]
+    if pending.get("kind") == "waiting_roll" or pending.get("route"):
+        if pending.get("actor") == actor:
+            return "Waiting for the roll"
+        return "Waiting for the acting player"
+    pause = ((pending.get("session") or {}).get("pause") or {})
     if pause.get("participant") == "gm":
         return "Waiting for the GM"
     if pending["actor"] == actor:
@@ -604,7 +608,7 @@ def ensure_executor(engine, *, persist: bool = True) -> str:
     return pinned
 
 
-def _rust_apply(engine, session, command, *, roller=None, drawn=None) -> dict:
+def _rust_apply(engine, session, command, *, roller=None, drawn=None, hold=False) -> dict:
     """Apply a rust-pinned command. A live session host owns that apply."""
     host = getattr(engine, "session_host", None)
     connection_id = getattr(engine, "session_connection_id", None)
@@ -619,6 +623,7 @@ def _rust_apply(engine, session, command, *, roller=None, drawn=None) -> dict:
                 roller=roller,
                 drawn=drawn,
                 role=str(getattr(engine, "session_role", "player") or "player"),
+                hold=hold,
             )
             if applied.get("duplicate") or applied.get("session") or applied.get("status"):
                 return applied
@@ -626,7 +631,7 @@ def _rust_apply(engine, session, command, *, roller=None, drawn=None) -> dict:
                 str(applied.get("message") or applied.get("code") or "REFUSED")
             )
     return core_bridge.apply_command(
-        core_bridge.RUST, session, command, roller=roller, drawn=drawn,
+        core_bridge.RUST, session, command, roller=roller, drawn=drawn, hold=hold,
     )
 
 
@@ -800,6 +805,8 @@ def perform(engine, actor, name, command_id=None, target=None):
     if name == END_TURN_ACTION:
         return _apply_turn(engine, command_id=command_id)
     pending = engine.campaign.procedure_state.get("pending")
+    if isinstance(pending, dict) and pending.get("kind") == "waiting_roll":
+        raise EngineError(_waiting(pending, actor))
     if executor == core_bridge.RUST and pending and isinstance(name, str):
         pause = (pending.get("session") or {}).get("pause") or {}
         # Rust accepts or refuses the answer. This path does not recompute
@@ -890,6 +897,7 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
     try:
         result = _rust_apply(
             engine, session, command, roller=engine.roller,
+            hold=bool(getattr(engine, "hold_roll_pause", False)),
         )
     except ProcedureError as exc:
         raise EngineError(str(exc)) from exc
@@ -910,7 +918,7 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
         }
     if not row or row.get("player_action") is not True:
         raise EngineError("Unknown action")
-    return _settle(engine, runner, row, actor, result, core_bridge.RUST)
+    return _settle(engine, runner, row, actor, result, core_bridge.RUST, command=command)
 
 
 def gm_prompt(campaign):
@@ -1117,19 +1125,25 @@ def _resume(engine, pending, choice, command_id=None):
         if command_id:
             command["id"] = str(command_id)
         try:
+            hold = bool(getattr(engine, "hold_roll_pause", False))
             result = (
                 _rust_apply(
                     engine, session, command, roller=engine.roller, drawn=runner.draws,
+                    hold=hold,
                 )
                 if executor == core_bridge.RUST
                 else core_bridge.apply_command(
                     executor, session, command, roller=engine.roller, drawn=runner.draws,
+                    hold=hold,
                 )
             )
         except ProcedureError as exc:
             from .engine import EngineError
             raise EngineError(str(exc)) from exc
-        return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], result, executor)
+        return _settle(
+            engine, runner, runner.procedures[pending["name"]], pending["actor"],
+            result, executor, command=command,
+        )
     runner = TableRunner(engine)
     runner.__dict__.update(procedures.Runner.from_dict(session).__dict__)
     runner.draws = list(pending["draws"])
@@ -1139,7 +1153,7 @@ def _resume(engine, pending, choice, command_id=None):
     return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], runner._drive(), executor)
 
 
-def _settle(engine, runner, row, actor, result, executor):
+def _settle(engine, runner, row, actor, result, executor, command=None):
     from .engine import EngineError
     from .state import EventRecord, RollRecord, new_id, now
 
@@ -1152,10 +1166,27 @@ def _settle(engine, runner, row, actor, result, executor):
              if isinstance(receipt.get("rolls"), list) else list(runner.draws))
     state = _state_patch(session, receipt, executor)
     _keep_command_log(state, session, result)
-    if result["status"] in ("waiting_choice", "waiting_participant", "waiting_reaction"):
+    if result["status"] in ("waiting_choice", "waiting_participant", "waiting_reaction", "waiting_roll"):
         state["pending"] = {"decision": new_id("decision"), "actor": actor, "name": name,
                             "draws": drawn,
                             "session": {k: v for k, v in session.items() if k != "document"}}
+        if result["status"] == "waiting_roll":
+            state["pending"]["kind"] = "waiting_roll"
+            state["pending"]["route"] = "procedure"
+            pause = state["pending"]["session"].get("pause")
+            if not isinstance(pause, dict):
+                state["pending"]["session"]["pause"] = {
+                    "kind": "waiting_roll", "prompt": "Waiting for the roll",
+                    "participant": actor,
+                }
+            else:
+                pause.setdefault("kind", "waiting_roll")
+            held = {key: value for key, value in result.items() if key != "command"}
+            held["session"] = state["pending"]["session"]
+            resume = {"result": held}
+            if isinstance(command, dict):
+                resume["command"] = deepcopy(command)
+            state["pending"]["resume"] = resume
         previous = campaign.procedure_state
         campaign.procedure_state = state
         try:
