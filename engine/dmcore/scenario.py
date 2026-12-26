@@ -853,9 +853,10 @@ class Scenario:
                 snapshot = pin(runtime["document"], runtime["revision"])
 
         runtime_pin = check_pin or snapshot
-        # New Dicebound tables keep the check pin and add the pool/face/fist
-        # document. A replay supplies the saved runtime, so an older save
-        # without that document is not rewritten.
+        # New Dicebound tables keep the check pin and add the procedure
+        # document for the pool, faces, marks, hands, clock, and blows.
+        # A replay supplies the saved runtime, so an older save without
+        # that document is not rewritten.
         if (
             pinned_runtime is None
             and self.ruleset == "dicebound"
