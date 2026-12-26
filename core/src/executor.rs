@@ -716,6 +716,13 @@ fn check_live_pause(
     if pause["kind"] == "waiting_roll" {
         return Err("Waiting for the roll".into());
     }
+    if pause
+        .get("participants")
+        .and_then(Value::as_array)
+        .is_some_and(|seats| seats.len() >= 2)
+    {
+        return check_simultaneous_pause(pause, command, choice, kind);
+    }
     if pause["kind"] != "waiting_reaction" {
         return Ok(());
     }
@@ -1050,7 +1057,7 @@ pub fn resume_value(
         session
     };
     let pause = data.get("pause").cloned().unwrap_or(Value::Null);
-    let token = format!(
+    let mut token = format!(
         "{}:{}:{}",
         json_str(data.get("revision").unwrap_or(&Value::Null)),
         json_str(pause.get("key").unwrap_or(&Value::Null)),
@@ -1059,6 +1066,23 @@ pub fn resume_value(
             .map(Vec::len)
             .unwrap_or(0)
     );
+    if pause
+        .get("participants")
+        .and_then(Value::as_array)
+        .is_some_and(|seats| seats.len() >= 2)
+    {
+        let answered = pause
+            .get("answers")
+            .and_then(Value::as_object)
+            .map(|rows| rows.len())
+            .unwrap_or(0);
+        let seat = choice
+            .get("actor")
+            .or_else(|| choice.get("seat"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        token = format!("{token}:{answered}:{seat}");
+    }
     if let Some(prior) = data
         .get("applied")
         .and_then(Value::as_object)
@@ -1076,6 +1100,14 @@ pub fn resume_value(
         return runner.cancel_window(choice);
     }
     if !runner.stack.is_empty() && !choice.is_null() {
+        if runner
+            .pause
+            .get("participants")
+            .and_then(Value::as_array)
+            .is_some_and(|seats| seats.len() >= 2)
+        {
+            return runner.resume_simultaneous(choice.clone());
+        }
         // A before or after window accepts play or pass from its one seat.
         // Anything else is refused before the choice is stored.
         accept_timing_answer(&runner.pause, choice)?;
@@ -2505,6 +2537,15 @@ impl Runner {
                 self.pause_choice(step, &key);
                 return Ok("wait");
             }
+        }
+        if simultaneous_seats(step).len() >= 2 {
+            let raw = self.mem_get(&key, "value").cloned().unwrap_or(Value::Null);
+            let answers = raw.get("answers").cloned().unwrap_or(raw);
+            if let Some(name) = step.get("as").and_then(Value::as_str) {
+                self.bind(name, answers, "text", "procedure", "temporary", "public");
+            }
+            self.mem_set(&key, "phase", json!("done"));
+            return Ok("next");
         }
         let raw = self.mem_get(&key, "value").cloned().unwrap_or(Value::Null);
         let value = if step.get("external").is_some() {
@@ -5177,7 +5218,8 @@ impl Runner {
     }
 
     fn pause_choice(&mut self, step: &Value, key: &str) {
-        let kind = if step.get("participant").is_some() {
+        let seats = simultaneous_seats(step);
+        let kind = if step.get("participant").is_some() && seats.len() < 2 {
             "waiting_participant"
         } else {
             "waiting_choice"
@@ -5189,12 +5231,87 @@ impl Runner {
             "participant": step.get("participant").cloned().unwrap_or(Value::Null),
             "key": key
         });
+        if seats.len() >= 2 {
+            pause["participants"] = json!(seats);
+            pause["answers"] = json!({});
+            pause["prompt"] = step
+                .get("prompt")
+                .cloned()
+                .filter(|value| value.as_str().is_some_and(|text| !text.is_empty()))
+                .unwrap_or_else(|| json!("Choose at the same time."));
+        }
         if step.get("external").map(|v| v.is_object()).unwrap_or(false) {
             pause["external"] = step["external"].clone();
             pause["type"] = step.get("type").cloned().unwrap_or(Value::Null);
         }
         self.pause = self.offer(step, pause);
         self.top_mut().map.insert("waiting_key".into(), json!(key));
+    }
+
+    fn resume_simultaneous(&mut self, choice: Value) -> Result<Value, String> {
+        let pause = self.pause.clone();
+        let seats = pause
+            .get("participants")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let seat = choice
+            .get("actor")
+            .or_else(|| choice.get("seat"))
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| "Wrong seat".to_string())?
+            .to_string();
+        if !seats.iter().any(|row| row.as_str() == Some(seat.as_str())) {
+            return Err("Wrong seat".into());
+        }
+        let mut answers = pause
+            .get("answers")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if answers.contains_key(&seat) {
+            return Err("That seat already answered".into());
+        }
+        let picked = choice_value(
+            &json!({"options": pause.get("options").cloned().unwrap_or(json!([]))}),
+            &choice,
+        );
+        if picked.is_null() {
+            return Err("Unknown option".into());
+        }
+        answers.insert(seat, picked);
+        let key = self
+            .stack
+            .last()
+            .and_then(|frame| frame.map.get("waiting_key"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if answers.len() < seats.len() {
+            let mut held = pause;
+            held["answers"] = Value::Object(answers);
+            self.pause = held;
+            let frame = self.stack.last().unwrap().clone_frame();
+            return Ok(self.result(&frame));
+        }
+        if !key.is_empty() {
+            let mem = self
+                .stack
+                .last_mut()
+                .unwrap()
+                .map
+                .entry("mem")
+                .or_insert_with(|| json!({}));
+            let slot = mem
+                .as_object_mut()
+                .unwrap()
+                .entry(key)
+                .or_insert_with(|| json!({"phase": "ready"}));
+            slot["value"] = json!({"answers": answers});
+        }
+        self.pause = Value::Null;
+        self.drive()
     }
 
     fn offer(&mut self, step: &Value, mut pause: Value) -> Value {
@@ -6261,6 +6378,61 @@ fn is_timing_window(kind: Option<&str>) -> bool {
 
 /// Play or pass, from the seat the window is waiting on.
 /// A reaction pause is left to the existing procedure-name answer.
+fn simultaneous_seats(step: &Value) -> Vec<String> {
+    step.get("participants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|seat| !seat.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn check_simultaneous_pause(
+    pause: &Value,
+    command: &Value,
+    choice: &Value,
+    kind: &str,
+) -> Result<(), String> {
+    if kind != "answer" {
+        return Ok(());
+    }
+    let seats: Vec<&str> = pause
+        .get("participants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut seat = "";
+    for supplied in [command, choice] {
+        for field in ["actor", "seat"] {
+            if let Some(name) = supplied[field].as_str().filter(|name| !name.is_empty()) {
+                seat = name;
+            }
+        }
+    }
+    if seat.is_empty() || !seats.contains(&seat) {
+        return Err("Wrong seat".into());
+    }
+    if pause
+        .get("answers")
+        .and_then(Value::as_object)
+        .is_some_and(|rows| rows.contains_key(seat))
+    {
+        return Err("That seat already answered".into());
+    }
+    let picked = choice_value(
+        &json!({"options": pause.get("options").cloned().unwrap_or(json!([]))}),
+        choice,
+    );
+    if picked.is_null() {
+        return Err("Unknown option".into());
+    }
+    Ok(())
+}
+
 fn accept_timing_answer(pause: &Value, choice: &Value) -> Result<(), String> {
     if !is_timing_window(pause.get("window").and_then(Value::as_str)) {
         return Ok(());

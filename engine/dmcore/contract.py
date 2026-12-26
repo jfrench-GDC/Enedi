@@ -91,6 +91,7 @@ _FIELDS = {
     "options": ("list", "list"),
     "external": ("map", "list"),
     "participant": ("entity", "reference"),
+    "participants": ("list", "list"),
     "prompt": ("text", "text"),
     "kind": ("enum", "choice"),
     "procedure": ("procedure", "reference"),

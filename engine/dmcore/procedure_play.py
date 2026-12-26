@@ -339,6 +339,11 @@ def _waiting(pending, actor):
         return "Waiting for the GM"
     if pending["actor"] == actor:
         return pause.get("prompt") or "Choose how to continue"
+    seats = pause.get("participants") or []
+    if actor in seats:
+        if actor in (pause.get("answers") or {}):
+            return "Waiting for the other seats"
+        return pause.get("prompt") or "Choose at the same time."
     return "Waiting for the acting player"
 
 
@@ -399,10 +404,14 @@ def _reaction_rows(pending, actor):
 
 
 def _options(pending, actor):
-    if not pending or pending["actor"] != actor:
+    if not pending:
         return {}
     pause = pending["session"]["pause"]
-    if pause.get("participant"):
+    seats = pause.get("participants") or []
+    outstanding = actor in seats and actor not in (pause.get("answers") or {})
+    if pending["actor"] != actor and not outstanding:
+        return {}
+    if pause.get("participant") and not outstanding:
         return {}
     return {f'answer-{pending["decision"]}-{i}': item for i, item in enumerate(pause.get("options") or [])}
 
@@ -929,7 +938,11 @@ def perform(engine, actor, name, command_id=None, target=None):
         item = _options(pending, actor).get(name) if isinstance(name, str) else None
         if not item:
             raise EngineError(_waiting(pending, actor))
-        return _resume(engine, pending, {"option": item["id"]}, command_id=command_id)
+        choice = {"option": item["id"]}
+        pause = (pending.get("session") or {}).get("pause") or {}
+        if pause.get("participants"):
+            choice["actor"] = actor
+        return _resume(engine, pending, choice, command_id=command_id)
     runner = TableRunner(engine)
     row = runner.procedures.get(name) if isinstance(name, str) else None
     if executor == core_bridge.RUST:
@@ -1125,7 +1138,7 @@ def cancel(engine, decision, command_id=None, *, record=True):
         raise
 
 
-def answer(engine, decision, value, command_id=None, *, record=True):
+def answer(engine, decision, value, command_id=None, *, record=True, actor=None):
     """Called by the GM action handler, under the table mutation lock.
 
     ``record`` is false when ``execute_action`` already owns the command id, so
@@ -1155,8 +1168,12 @@ def answer(engine, decision, value, command_id=None, *, record=True):
         pause = pending["session"]["pause"]
         executor = ensure_executor(engine)
         with atomic_play(engine):
+            choice = {"value": value}
+            pause = pending["session"]["pause"]
+            if actor and pause.get("participants"):
+                choice = {"option": value, "actor": actor}
             if executor == core_bridge.RUST:
-                result = _resume(engine, pending, {"value": value}, command_id=command_id)
+                result = _resume(engine, pending, choice, command_id=command_id)
             elif pause.get("automation"):
                 if pause.get("participant") != "gm":
                     raise EngineError("The acting player resolves this")
@@ -1227,10 +1244,12 @@ def _resume(engine, pending, choice, command_id=None):
             "choice": choice,
             "facts": _fact_ids(engine),
         }
-        if session.get("aim") and kind == "answer":
-            command["view"] = _offer_view(engine, runner, pending["actor"], pending)
+        view_actor = pending["actor"]
         if isinstance(choice, dict) and choice.get("actor"):
+            view_actor = choice["actor"]
             command["actor"] = choice["actor"]
+        if session.get("aim") and kind == "answer":
+            command["view"] = _offer_view(engine, runner, view_actor, pending)
         if command_id:
             command["id"] = str(command_id)
         try:
@@ -1276,7 +1295,19 @@ def _settle(engine, runner, row, actor, result, executor, command=None):
     state = _state_patch(session, receipt, executor)
     _keep_command_log(state, session, result)
     if result["status"] in ("waiting_choice", "waiting_participant", "waiting_reaction", "waiting_roll"):
-        state["pending"] = {"decision": new_id("decision"), "actor": actor, "name": name,
+        previous_pending = (campaign.procedure_state or {}).get("pending") if isinstance(
+            campaign.procedure_state, dict) else None
+        decision = new_id("decision")
+        pause = session.get("pause") if isinstance(session.get("pause"), dict) else {}
+        if (
+            isinstance(previous_pending, dict)
+            and previous_pending.get("decision")
+            and (pause.get("participants") or [])
+            and ((previous_pending.get("session") or {}).get("pause") or {}).get("key") == pause.get("key")
+        ):
+            decision = previous_pending["decision"]
+            actor = previous_pending.get("actor") or actor
+        state["pending"] = {"decision": decision, "actor": actor, "name": name,
                             "draws": drawn,
                             "session": {k: v for k, v in session.items() if k != "document"}}
         if result["status"] == "waiting_roll":

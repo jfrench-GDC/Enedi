@@ -76,7 +76,7 @@ _STEP_KEYS = {
     "set": _STEP_COMMON | {"name", "value", "type"},
     "adjust": _STEP_COMMON | {"resource", "track", "amount", "set", "target"},
     "condition": _STEP_COMMON | {"id", "target", "duration", "remove"},
-    "choice": _STEP_COMMON | {"options", "type", "participant", "prompt", "external"},
+    "choice": _STEP_COMMON | {"options", "type", "participant", "participants", "prompt", "external"},
     "wait": _STEP_COMMON | {"kind", "procedure", "optional", "prompt"},
     "call": _STEP_COMMON | {"procedure", "inputs", "max_depth"},
     "repeat": _STEP_COMMON | {"max", "steps", "stop_when", "over"},
@@ -668,6 +668,12 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
             if step.get("as"):
                 env[str(step["as"])] = kind
                 assigned.add(str(step["as"]))
+            seats = step.get("participants")
+            if seats is not None and (
+                not isinstance(seats, list) or len(seats) < 2
+                or any(not isinstance(seat, str) or not seat.strip() for seat in seats)
+            ):
+                diags.append(_diag(at + ".participants", "a simultaneous choice names at least two seats"))
         elif op == "call":
             callee = str(step.get("procedure") or "")
             calls.append((callee, bool(step.get("max_depth"))))
@@ -2425,6 +2431,14 @@ class Runner:
             else:
                 self._pause_choice(frame, step, key)
                 return "wait"
+        seats = [str(seat) for seat in (step.get("participants") or []) if str(seat).strip()]
+        if len(seats) >= 2:
+            raw = state["value"]
+            answers = raw.get("answers") if isinstance(raw, dict) and "answers" in raw else raw
+            if step.get("as"):
+                self._bind(frame, step["as"], answers, "text", visibility="public")
+            state["phase"] = "done"
+            return "next"
         if step.get("external"):
             value = _external_value(step, state["value"])
             if value is None:
@@ -2444,17 +2458,46 @@ class Runner:
         return "next"
 
     def _pause_choice(self, frame, step, key) -> None:
-        kind = "waiting_participant" if step.get("participant") else "waiting_choice"
+        seats = [str(seat) for seat in (step.get("participants") or []) if str(seat).strip()]
+        kind = "waiting_participant" if step.get("participant") and len(seats) < 2 else "waiting_choice"
         pause = {
             "kind": kind, "options": step.get("options") or [],
             "prompt": step.get("prompt") or "", "procedure": frame["id"],
             "participant": step.get("participant"), "key": key,
         }
+        if len(seats) >= 2:
+            pause["participants"] = seats
+            pause["answers"] = {}
+            pause["prompt"] = step.get("prompt") or "Choose at the same time."
         if isinstance(step.get("external"), dict):
             pause["external"] = copy.deepcopy(step["external"])
             pause["type"] = step.get("type")
         self.pause = self._offer(frame, step, pause)
         frame["waiting_key"] = key
+
+    def _resume_simultaneous(self, choice: dict) -> dict:
+        pause = dict(self.pause or {})
+        seats = [str(seat) for seat in (pause.get("participants") or []) if str(seat).strip()]
+        seat = str(choice.get("actor") or choice.get("seat") or "").strip()
+        if not seat or seat not in seats:
+            raise ProcedureError("Wrong seat")
+        answers = dict(pause.get("answers") or {})
+        if seat in answers:
+            raise ProcedureError("That seat already answered")
+        picked = _choice_value({"options": pause.get("options") or []}, choice)
+        if picked in (None, ""):
+            raise ProcedureError("Unknown option")
+        answers[seat] = picked
+        frame = self.stack[-1]
+        key = frame.get("waiting_key")
+        if len(answers) < len(seats):
+            pause["answers"] = answers
+            self.pause = pause
+            return self._result(frame)
+        if key:
+            frame["mem"].setdefault(key, {"phase": "ready"})["value"] = {"answers": answers}
+        self.pause = None
+        return self._drive()
 
     def _offer(self, frame, step, pause: dict) -> dict:
         """Name this prompt. The answer has to match the seat, the epoch, and a handle."""
@@ -3821,11 +3864,21 @@ def resume(session: dict, choice: dict | None = None, *, break_after_pay: bool =
         data = session["session"]
     pause = data.get("pause") or {}
     token = f"{data.get('revision')}:{pause.get('key')}:{len(data.get('mutations') or [])}"
+    seats = [str(seat) for seat in (pause.get("participants") or []) if str(seat).strip()]
+    if len(seats) >= 2 and isinstance(choice, dict):
+        answered = pause.get("answers") if isinstance(pause.get("answers"), dict) else {}
+        token = f"{token}:{len(answered)}:{choice.get('actor') or choice.get('seat') or ''}"
     applied = data.setdefault("applied", {})
     if token in applied:
         return applied[token]
     runner = Runner.from_dict(copy.deepcopy(data))
     runner.break_after_pay = break_after_pay
+    if runner.stack and choice is not None and len(seats) >= 2:
+        result = runner._resume_simultaneous(choice)
+        stored = {key: value for key, value in result.items() if key != "session"}
+        stored["session"] = runner.to_dict()
+        applied[token] = stored
+        return result
     if runner.stack and choice is not None:
         frame = runner.stack[-1]
         key = frame.get("waiting_key")

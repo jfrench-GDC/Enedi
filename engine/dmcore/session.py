@@ -798,6 +798,15 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
     """
     # Serialize from the receipt lookup through rollback and refusal recording.
     # A nested action on this thread still belongs to its enclosing turn.
+    previous = getattr(engine, "_in_seated_command", False)
+    engine._in_seated_command = True
+    try:
+        return _execute_action_command(spec, engine, chooser=chooser)
+    finally:
+        engine._in_seated_command = previous
+
+
+def _execute_action_command(spec: dict, engine: Engine, *, chooser: str | None = None) -> dict:
     store = getattr(engine, "store", None)
     with getattr(store, "_writer", nullcontext()):
         command_id, digest = _command_identity(spec)
@@ -1328,6 +1337,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         return {"ok": True, **answer(
             engine, pending.get("decision"), spec.get("value"),
             command_id=spec.get("command_id"), record=False,
+            actor=spec.get("actor"),
         )}
     if t == "procedure_cancel":
         from .procedure_play import cancel
@@ -1344,6 +1354,35 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
                         purpose=spec.get("purpose"))
         return {"ok": True, "kind": "roll", "formula": r.formula, "total": r.total,
                 "dice": r.dice}
+    if t == "system_check":
+        o = engine.system_check(
+            spec["actor"], spec["ability"],
+            difficulty=spec.get("difficulty"),
+            dc=spec.get("dc"),
+            bonus=int(spec.get("bonus") or 0),
+            penalty=int(spec.get("penalty") or 0),
+            spend=int(spec.get("spend") or 0),
+            invokes=int(spec.get("invokes") or 0),
+            pool=spec.get("pool"),
+            position=str(spec.get("position") or "risky"),
+            effect=str(spec.get("effect") or "standard"),
+            focus=bool(spec.get("focus")),
+            footing_changed=bool(spec.get("footing_changed")),
+            target_rank=spec.get("target_rank"),
+            purpose=spec.get("purpose"),
+            versus=spec.get("versus"),
+            aspect=spec.get("aspect"),
+        )
+        out = o.to_dict()
+        out["ability"] = spec["ability"]
+        recorded = engine._results[-1]["result"] if engine._results else {}
+        if isinstance(recorded, dict):
+            for key in ("opposed", "winner", "degree", "opposition",
+                        "opposition_roll", "opposition_value"):
+                if key in recorded:
+                    out[key] = recorded[key]
+        engine._direct_native = o
+        return {"ok": True, "kind": "check", "result": out}
     if t == "check":
         engine.prepare_seated_check(
             spec["actor"], spec["ability"], aspect=spec.get("aspect"),
@@ -1406,6 +1445,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
     if t == "attack":
         o = engine.attack(spec["actor"], spec["target"],
                           damage_formula=spec.get("damage"), purpose=spec.get("purpose"))
+        engine._direct_native = o
         return {"ok": True, "kind": "attack", "result": o.to_dict()}
     if t == "defence":
         result = engine.defence(
@@ -1422,6 +1462,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         return {"ok": True, "kind": t, "result": result}
     if t == "damage":
         new = engine.apply_damage(spec["target"], int(spec["amount"]), source=spec.get("source"))
+        engine._direct_native = new
         return {"ok": True, "kind": "damage", "new_hp": new}
     if t == "heal":
         new = engine.heal(spec["target"], int(spec["amount"]), source=spec.get("source"))
@@ -1552,6 +1593,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         return {"ok": True, **dealt}
     if t == "react":  # dicebound: spend a reaction die against the pending attack
         pending = engine.react(spec.get("actor", "pc"), spec.get("reaction", ""))
+        engine._direct_native = pending
         counter = pending.get("last_counter") if isinstance(pending, dict) else None
         out = {"ok": True, "kind": "react", "reaction": spec.get("reaction"),
                "pending_attack": pending, "counter": counter}
@@ -1615,8 +1657,9 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
     if t in QUORUM_MOVES:
         actor = spec.get("actor", "pc")
         r = engine.quorum_move(actor, t, **{
-            k: v for k, v in spec.items() if k not in ("type", "actor")
+            k: v for k, v in spec.items() if k not in ("type", "actor", "command_id")
         })
+        engine._direct_native = r
         return {"ok": True, **r}
     raise EngineError(f"Unknown action type: {t!r}")
 
