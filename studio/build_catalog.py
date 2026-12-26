@@ -628,6 +628,63 @@ def main() -> None:
     json.dump({"families": families, "books": books, "kernel_catalog": kernels.vocabulary(),
                "component_catalog": component_catalog(), "layout_zones": layout_zones()}, sys.stdout)
 
+
+def runtime_dump() -> dict:
+    """Built-in profiles and family books Studio can project without Python."""
+    import hashlib
+    import tempfile
+    from pathlib import Path
+
+    from dmcore.book import compose, family_sheet
+    from dmcore.creation import premades, schema
+    from dmcore.systems import OVERLAY_DIR, PROFILES, _SHEETS, rules_catalog
+
+    families = [
+        {"id": row["id"], "name": row["name"], "says": row["says"],
+         "sheet": row["sheet"],
+         "chapters": project_chapters(compose(row["id"], row["sheet"], False), row["id"])}
+        for row in family_list()
+    ]
+    says = {row["id"]: row["says"] for row in families}
+    overlay_hashes = {}
+    if OVERLAY_DIR.is_dir():
+        for path in sorted(OVERLAY_DIR.glob("*.json")):
+            overlay_hashes[path.stem] = hashlib.sha256(path.read_bytes()).hexdigest()
+    projected = [project(profile, says) for profile in list_profiles()]
+    projected.sort(key=lambda book: (not book["runs"], book["name"].lower()))
+    from dmcore import systems
+    previous = systems.OVERLAY_DIR
+    with tempfile.TemporaryDirectory() as empty:
+        systems.OVERLAY_DIR = Path(empty)
+        try:
+            profiles = {key: profile_for(key, book=True) for key in sorted(PROFILES)}
+            creation = {}
+            shipped = {}
+            for key, profile in profiles.items():
+                creation[key] = schema(key, profile)
+                shipped[key] = premades(key, {**profile, "characters": []})
+        finally:
+            systems.OVERLAY_DIR = previous
+    return {
+        "profiles": profiles,
+        "families": families,
+        "says": says,
+        "family_books": {
+            row["id"]: compose(row["id"], family_sheet(row["id"]), False)
+            for row in family_list()
+        },
+        "kernel_catalog": kernels.vocabulary(),
+        "component_catalog": component_catalog(),
+        "layout_zones": layout_zones(),
+        "creation": creation,
+        "shipped": shipped,
+        "builtin_ids": sorted(PROFILES),
+        "rulings": {sheet: rules_catalog(sheet) for sheet in sorted(_SHEETS)},
+        "presentation": list(PRESENTATION),
+        "overlay_hashes": overlay_hashes,
+        "books": projected,
+    }
+
 def preview_quorum(draft: dict) -> dict:
     """One Quorum move on an isolated sample Pulse, with the draft pinned directly onto it.
     The catalog's pool preview has no campaign, so the real engine runs on sample seats."""
@@ -688,4 +745,7 @@ def reset_studio_book(draft: dict, says: dict) -> dict:
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--runtime-dump"]:
+        json.dump(runtime_dump(), sys.stdout)
+    else:
+        main()

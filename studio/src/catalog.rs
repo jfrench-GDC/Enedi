@@ -9,8 +9,6 @@ use std::io::{Read, Write};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::process::Command;
-#[cfg(not(target_arch = "wasm32"))]
-use std::process::Stdio;
 
 use serde::Deserialize;
 use serde_yaml::Value;
@@ -89,53 +87,107 @@ fn shelved(mut scenarios: Vec<Scenario>) -> Vec<Scenario> {
 }
 
 pub fn rules() -> (Vec<Family>, Vec<Book>, KernelCatalog) {
-    let file: RulesFile = studio_catalog(None::<(&str, &Book)>).unwrap_or_else(|_| {
-        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/rules.json")))
-            .expect("rules catalog")
-    });
-    (file.families, file.books, file.kernel_catalog)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::rules_catalog::load().unwrap_or_else(|_| {
+            let file: RulesFile =
+                serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/rules.json")))
+                    .expect("rules catalog");
+            (file.families, file.books, file.kernel_catalog)
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let file: RulesFile = studio_catalog(None::<(&str, &Book)>).unwrap_or_else(|_| {
+            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/rules.json")))
+                .expect("rules catalog")
+        });
+        (file.families, file.books, file.kernel_catalog)
+    }
 }
 
 pub fn save_rules(book: &Book, as_owner: bool) -> Result<Book, String> {
-    if !as_owner {
-        return studio_catalog(Some(("--save", book)));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::rules_catalog::save(book, as_owner)
     }
-    let mut value = serde_json::to_value(book).map_err(|err| err.to_string())?;
-    if let Some(map) = value.as_object_mut() {
-        map.insert("as_owner".into(), serde_json::json!(true));
+    #[cfg(target_arch = "wasm32")]
+    {
+        if !as_owner {
+            return studio_catalog(Some(("--save", book)));
+        }
+        let mut value = serde_json::to_value(book).map_err(|err| err.to_string())?;
+        if let Some(map) = value.as_object_mut() {
+            map.insert("as_owner".into(), serde_json::json!(true));
+        }
+        studio_catalog(Some(("--save", &value)))
     }
-    studio_catalog(Some(("--save", &value)))
 }
 
 pub fn reset_rules(book: &Book) -> Result<Book, String> {
-    studio_catalog(Some(("--reset", book)))
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::rules_catalog::reset(book)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        studio_catalog(Some(("--reset", book)))
+    }
 }
 
 /// Run a ruleset's creation rules over a builder draft (`{id, sheet, roll?, rev}`).
 pub fn check_character(request: &serde_json::Value) -> Result<serde_json::Value, String> {
-    studio_catalog(Some(("--check-character", request)))
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::rules_catalog::check_character(request)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        studio_catalog(Some(("--check-character", request)))
+    }
 }
 
 /// What a place plays at under a climate, weather and a held light, by the engine's own rules
 /// (`{world, status, weather, held}`).
 pub fn light_reading(request: &serde_json::Value) -> Result<serde_json::Value, String> {
-    studio_catalog(Some(("--light-reading", request)))
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::rules_catalog::light_reading(request)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        studio_catalog(Some(("--light-reading", request)))
+    }
 }
 
 pub fn check_kernel(spec: &EngineSpec) -> Result<EngineSpec, String> {
-    studio_catalog(Some((
-        "--check-kernels",
-        &serde_json::json!({ "kernels": spec }),
-    )))
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::rules_catalog::check_kernel(spec)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        studio_catalog(Some((
+            "--check-kernels",
+            &serde_json::json!({ "kernels": spec }),
+        )))
+    }
 }
 
 pub fn preview_kernel(spec: &KernelSpec, action: &str, face: i64) -> Result<KernelPreview, String> {
-    studio_catalog(Some((
-        "--preview-kernels",
-        &serde_json::json!({
-            "kernels": spec, "action": action, "face": face,
-        }),
-    )))
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::rules_catalog::preview_kernel(spec, action, face)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        studio_catalog(Some((
+            "--preview-kernels",
+            &serde_json::json!({
+                "kernels": spec, "action": action, "face": face,
+            }),
+        )))
+    }
 }
 
 pub fn preview_quorum(
@@ -143,16 +195,30 @@ pub fn preview_quorum(
     action: &str,
     role: &str,
 ) -> Result<QuorumPreview, String> {
-    studio_catalog(Some((
-        "--preview-quorum",
-        &serde_json::json!({
-            "kernels": spec, "action": action, "role": role,
-        }),
-    )))
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::rules_catalog::preview_quorum(spec, action, role)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        studio_catalog(Some((
+            "--preview-quorum",
+            &serde_json::json!({
+                "kernels": spec, "action": action, "role": role,
+            }),
+        )))
+    }
 }
 
 pub fn save_kernel(working: &Book, spec: &EngineSpec) -> Result<Book, String> {
-    save_kernel_with(working, spec, studio_command)
+    #[cfg(target_arch = "wasm32")]
+    {
+        save_kernel_with(working, spec, studio_command)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        save_kernel_with(working, spec, || Command::new("true"))
+    }
 }
 
 fn save_kernel_with(
@@ -164,24 +230,33 @@ fn save_kernel_with(
         working.clone()
     } else {
         // Use the published document so Engine Save doesn't publish open
-        // Screen/Book drafts. --save checks the revision again under its lock.
-        let current: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>)?;
-        current
-            .books
+        // Screen/Book drafts. Save checks the revision again.
+        let (_, books, _) = rules();
+        books
             .into_iter()
             .find(|book| book.id == working.id && book.revision == working.revision)
             .ok_or("This ruleset changed on disk. Reopen Studio to load the latest version.")?
     };
     book.kernels = Some(serde_json::to_value(spec).map_err(|error| error.to_string())?);
-    studio_catalog_with(command(), Some(("--save", &book)))
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = command;
+        crate::rules_catalog::save(&book, false)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        studio_catalog_with(command(), Some(("--save", &book)))
+    }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn studio_command() -> Command {
     let mut command = crate::hold::python_command();
     command.arg(crate::hold::studio_script("build_catalog.py"));
     command
 }
 
+#[cfg(target_arch = "wasm32")]
 fn studio_catalog<T: serde::de::DeserializeOwned, P: serde::Serialize>(
     payload: Option<(&str, &P)>,
 ) -> Result<T, String> {
@@ -207,21 +282,6 @@ fn studio_catalog_with<T: serde::de::DeserializeOwned, P: serde::Serialize>(
             )
         }
     }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn studio_catalog_with<T: serde::de::DeserializeOwned, P: serde::Serialize>(
-    mut command: Command,
-    payload: Option<(&str, &P)>,
-) -> Result<T, String> {
-    if let Some((action, _)) = payload {
-        command.arg(action);
-    }
-    let payload = payload
-        .map(|(_, body)| serde_json::to_vec(body))
-        .transpose()
-        .map_err(|err| err.to_string())?;
-    run_author(&mut command, payload.as_deref())
 }
 
 /// Create a minimal scenario YAML through the Rust writer and return the reloaded shelf entry.
@@ -591,37 +651,6 @@ fn author(body: &serde_json::Value, root: &std::path::Path) -> Result<serde_json
         return Err("Choose a scenario from the local library.".into());
     }
     crate::scenario_author::apply_board(&path, body)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn run_author<T: serde::de::DeserializeOwned>(
-    command: &mut Command,
-    payload: Option<&[u8]>,
-) -> Result<T, String> {
-    let engine_dir = crate::hold::engine_root();
-    command
-        .env("PYTHONPATH", &engine_dir)
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .current_dir(&engine_dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if payload.is_some() {
-        command.stdin(Stdio::piped());
-    }
-    let mut child = command.spawn().map_err(|err| err.to_string())?;
-    if let Some(payload) = payload {
-        if let Some(mut input) = child.stdin.take() {
-            if let Err(err) = input.write_all(payload) {
-                let _ = child.wait();
-                return Err(err.to_string());
-            }
-        }
-    }
-    let output = child.wait_with_output().map_err(|err| err.to_string())?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-    }
-    serde_json::from_slice(&output.stdout).map_err(|err| err.to_string())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1563,37 +1592,41 @@ fn scalar(value: &Value) -> String {
 mod tests {
     use super::*;
 
-    struct Overlay(PathBuf);
+    struct Overlay {
+        root: PathBuf,
+        previous: Option<String>,
+        _guard: std::sync::MutexGuard<'static, ()>,
+    }
+
+    static OVERLAY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     impl Overlay {
         fn new(name: &str) -> Self {
+            let guard = OVERLAY_LOCK.lock().unwrap_or_else(|err| err.into_inner());
             let root = std::env::temp_dir().join(format!("studio-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
             fs::create_dir(&root).unwrap();
-            Self(root)
+            let previous = std::env::var("DM_RULESETS").ok();
+            unsafe { std::env::set_var("DM_RULESETS", &root) };
+            Self {
+                root,
+                previous,
+                _guard: guard,
+            }
         }
 
         fn command(&self) -> Command {
-            let mut command = crate::hold::python_command();
-            command.args([
-                "-c",
-                r#"
-import runpy, sys
-from pathlib import Path
-from dmcore import systems
-systems.OVERLAY_DIR = Path(sys.argv.pop(1))
-runpy.run_path(sys.argv.pop(1), run_name="__main__")
-"#,
-            ]);
-            command
-                .arg(&self.0)
-                .arg(crate::hold::source_tree().join("build_catalog.py"));
-            command
+            Command::new("true")
         }
     }
 
     impl Drop for Overlay {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            match &self.previous {
+                Some(path) => unsafe { std::env::set_var("DM_RULESETS", path) },
+                None => unsafe { std::env::remove_var("DM_RULESETS") },
+            }
+            let _ = fs::remove_dir_all(&self.root);
         }
     }
 
@@ -1601,10 +1634,9 @@ runpy.run_path(sys.argv.pop(1), run_name="__main__")
     fn engine_save_checks_revision_and_keeps_other_drafts_out_of_the_profile() {
         let overlay = Overlay::new("engine-save");
         let command = || overlay.command();
-        let catalog: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>).unwrap();
+        let (_, _, kernel_catalog) = rules();
         let spec: EngineSpec =
-            serde_json::from_value(catalog.kernel_catalog.templates[KernelSpec::HOST].clone())
-                .unwrap();
+            serde_json::from_value(kernel_catalog.templates[KernelSpec::HOST].clone()).unwrap();
         let mut working: Book = serde_json::from_value(serde_json::json!({
             "id": "studio-engine-test", "name": "Engine Sample", "family": "ember",
             "runs": false, "says": "", "chapters": [],
@@ -1666,16 +1698,15 @@ runpy.run_path(sys.argv.pop(1), run_name="__main__")
     fn quorum_engine_save_returns_the_new_family_and_protocol_components() {
         let overlay = Overlay::new("quorum-save");
         let command = || overlay.command();
-        let catalog: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>).unwrap();
+        let (_, _, kernel_catalog) = rules();
         let spec: EngineSpec =
-            serde_json::from_value(catalog.kernel_catalog.templates[EngineSpec::QUORUM].clone())
-                .unwrap();
+            serde_json::from_value(kernel_catalog.templates[EngineSpec::QUORUM].clone()).unwrap();
         let draft: Book = serde_json::from_value(serde_json::json!({
             "id": "studio-quorum-test", "name": "Quorum Sample", "family": "blank",
             "runs": false, "says": "", "chapters": [],
         }))
         .unwrap();
-        let published: Book = studio_catalog_with(command(), Some(("--save", &draft))).unwrap();
+        let published = save_rules(&draft, false).unwrap();
         let saved = save_kernel_with(&published, &spec, command).unwrap();
         assert_eq!(saved.family, "quorum");
         assert!(saved.runs && !saved.built_in);
@@ -1708,14 +1739,27 @@ runpy.run_path(sys.argv.pop(1), run_name="__main__")
         });
         let edited = serde_json::from_value(edited_wire.clone()).unwrap();
         let saved = save_kernel_with(&saved, &edited, command).unwrap();
-        let reloaded: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>).unwrap();
-        let book = reloaded
-            .books
-            .iter()
-            .find(|book| book.id == saved.id)
-            .unwrap();
+        let (_, books, _) = rules();
+        let book = books.iter().find(|book| book.id == saved.id).unwrap();
         assert_eq!(book.revision, saved.revision);
         assert_eq!(book.kernels.as_ref(), Some(&edited_wire));
+    }
+
+    #[test]
+    fn rules_shelf_loads_without_starting_the_catalog_script() {
+        let _guard = OVERLAY_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        unsafe { std::env::remove_var("DM_RULESETS") };
+        let (_, books, catalog) = rules();
+        assert!(
+            books.iter().any(|book| book.id == "dicebound"),
+            "{:?}",
+            books.iter().map(|book| &book.id).collect::<Vec<_>>()
+        );
+        assert!(
+            books.iter().any(|book| book.id == "ash-ledger"),
+            "overlay-only books stay on the shelf"
+        );
+        assert!(catalog.templates.contains_key(KernelSpec::HOST));
     }
 
     #[test]

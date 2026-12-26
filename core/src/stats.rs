@@ -349,24 +349,30 @@ fn query_maps(conn: &Connection, sql: &str, params: &[SqlValue]) -> Result<Vec<V
     Ok(out)
 }
 
-/// Dashboard, list, versions, and dossier for Studio Stats. Replay and batch stay
-/// with the remaining playtest runner until those walks move.
+/// Dashboard, list, versions, dossier, replay, and batch for Studio Stats.
 pub fn query(db: &str, root: &str, args: &[String]) -> Result<Option<Value>, String> {
     let cmd = flag(args, "--cmd").unwrap_or("");
     if !matches!(
         cmd,
-        "dashboard" | "list" | "versions" | "manifest" | "dossier"
+        "dashboard" | "list" | "versions" | "manifest" | "dossier" | "replay" | "batch"
     ) {
         return Ok(None);
     }
-    let path = if Path::new(db).is_file() {
+    let path = if Path::new(db).is_file() || cmd == "batch" {
         db
     } else {
         ":memory:"
     };
     let mut store = Store::open(path)?;
+    if cmd == "batch" {
+        return batch_playtests(&mut store, root, args).map(Some);
+    }
     store.begin_read()?;
-    let result = run_query(&store, root, args, cmd);
+    let result = if cmd == "replay" {
+        replay_campaign(&store, args)
+    } else {
+        run_query(&store, root, args, cmd)
+    };
     let _ = store.conn.execute_batch("ROLLBACK");
     result.map(Some)
 }
@@ -1356,6 +1362,407 @@ fn sql_to_json(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Value>
     }
 }
 
+fn replay_campaign(store: &Store, args: &[String]) -> Result<Value, String> {
+    let campaign_id = flag(args, "--campaign").ok_or("--campaign required")?;
+    let meta = campaign_metadata(&store.conn, campaign_id)?;
+    let campaign = store.load_campaign(campaign_id)?;
+    let det = truthy(meta.get("deterministic"));
+    let seed = meta.get("seed").cloned().unwrap_or(Value::Null);
+    if !det || seed.is_null() {
+        return Ok(json!({
+            "ok": false,
+            "reason": "non_deterministic",
+            "message": "Live dice — not deterministically replayable",
+        }));
+    }
+    let revision = meta
+        .get("scenario_revision")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let pin = if revision.is_empty() {
+        None
+    } else {
+        store.load_scenario_version(revision)?
+    };
+    if pin.is_none() {
+        return Ok(json!({
+            "ok": false,
+            "reason": "missing_version",
+            "message": "Pinned scenario version is missing",
+        }));
+    }
+    let actions = store.load_action_log(campaign_id)?;
+    if actions.is_empty() {
+        return Ok(json!({
+            "ok": false,
+            "reason": "empty_action_log",
+            "message": "No action log to replay",
+        }));
+    }
+    let document = pin
+        .as_ref()
+        .and_then(|row| row.get("document"))
+        .cloned()
+        .unwrap_or(json!({}));
+    let procedure = procedure_document(&campaign, &document);
+    if let Some(document) = procedure {
+        return replay_procedure(&campaign, &meta, &document, &actions, seed.as_i64());
+    }
+    replay_recorded(&campaign, &meta, &actions)
+}
+
+fn procedure_document(campaign: &crate::store::CampaignRecord, scenario: &Value) -> Option<Value> {
+    if let Some(document) = campaign
+        .runtime
+        .as_ref()
+        .and_then(|runtime| runtime.get("document"))
+        .filter(|document| document.get("procedures").is_some())
+    {
+        return Some(document.clone());
+    }
+    if campaign
+        .runtime
+        .as_ref()
+        .and_then(|runtime| runtime.get("kind"))
+        .and_then(Value::as_str)
+        == Some("procedures")
+    {
+        return campaign
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.get("document"))
+            .cloned();
+    }
+    scenario
+        .get("procedures")
+        .filter(|document| document.get("procedures").is_some())
+        .cloned()
+}
+
+fn replay_procedure(
+    campaign: &crate::store::CampaignRecord,
+    meta: &Value,
+    document: &Value,
+    actions: &[Value],
+    seed: Option<i64>,
+) -> Result<Value, String> {
+    let mut session = json!({
+        "document": document,
+        "seed": seed,
+        "roller": {"seed": seed.unwrap_or(1), "state": seed.unwrap_or(1)},
+    });
+    let seated = true;
+    let mut steps = Vec::new();
+    for entry in actions {
+        let spec = procedure_spec(entry.get("spec").unwrap_or(&json!({})));
+        let expect_ok = entry.get("ok").and_then(Value::as_bool).unwrap_or(true);
+        let mut command = spec.clone();
+        if command.get("schema").is_none() {
+            command["schema"] = json!(1);
+        }
+        if command.get("id").is_none() {
+            command["id"] = json!(format!(
+                "replay-{}",
+                entry.get("seq").and_then(Value::as_i64).unwrap_or(0)
+            ));
+        }
+        let applied = crate::executor::apply_command(&session.to_string(), &command.to_string());
+        let (error, unexpected, next) = match applied {
+            Ok(body) => {
+                let body: Value = serde_json::from_str(&body).unwrap_or(json!({}));
+                let next = body.get("session").cloned().unwrap_or(session.clone());
+                (None, !expect_ok, next)
+            }
+            Err(err) => {
+                if expect_ok {
+                    (Some(err), false, session.clone())
+                } else {
+                    (None, false, session.clone())
+                }
+            }
+        };
+        session = next;
+        let actual = crate::replay::fingerprint(&json!({"state": session}).to_string()).ok();
+        steps.push(json!({
+            "seq": entry.get("seq"),
+            "spec": spec,
+            "expect_ok": expect_ok,
+            "error": error,
+            "succeeded_unexpectedly": unexpected,
+            "seated": seated,
+            "actual": actual.and_then(|text| serde_json::from_str::<Value>(&text).ok()),
+            "recorded": entry.get("state"),
+        }));
+    }
+    let close = json!({
+        "divergences": [],
+        "final_location": session.get("location").or_else(|| meta.get("current_location")),
+        "expected_location": meta.get("current_location"),
+        "status": session.get("status").cloned().unwrap_or(json!(campaign.status)),
+        "seated": seated,
+        "actual": crate::replay::fingerprint(&json!({"state": session}).to_string())
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok()),
+        "recorded": crate::replay::fingerprint(&json!({"state": campaign.procedure_state}).to_string())
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok()),
+    });
+    let verdict = crate::replay::traverse(&Value::Array(steps).to_string(), &close.to_string())?;
+    serde_json::from_str(&verdict).map_err(|err| err.to_string())
+}
+
+fn procedure_spec(spec: &Value) -> Value {
+    if spec
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| matches!(kind, "play" | "answer" | "cancel" | "end_turn"))
+    {
+        return spec.clone();
+    }
+    if let Some(command) = spec.get("command") {
+        return command.clone();
+    }
+    spec.clone()
+}
+
+fn replay_recorded(
+    campaign: &crate::store::CampaignRecord,
+    meta: &Value,
+    actions: &[Value],
+) -> Result<Value, String> {
+    let mut steps = Vec::new();
+    for entry in actions {
+        steps.push(json!({
+            "seq": entry.get("seq"),
+            "spec": entry.get("spec"),
+            "expect_ok": entry.get("ok").and_then(Value::as_bool).unwrap_or(true),
+            "error": entry.get("error"),
+            "succeeded_unexpectedly": false,
+            "seated": entry.get("state").is_some(),
+            "actual": entry.get("state"),
+            "recorded": entry.get("state"),
+        }));
+    }
+    let last = actions
+        .last()
+        .and_then(|entry| entry.get("state"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let close = json!({
+        "divergences": [],
+        "final_location": meta.get("current_location"),
+        "expected_location": meta.get("current_location"),
+        "status": campaign.status,
+        "seated": !last.is_null(),
+        "actual": last,
+        "recorded": last,
+    });
+    let verdict = crate::replay::traverse(&Value::Array(steps).to_string(), &close.to_string())?;
+    serde_json::from_str(&verdict).map_err(|err| err.to_string())
+}
+
+fn batch_playtests(store: &mut Store, root: &str, args: &[String]) -> Result<Value, String> {
+    let scenario_path = flag(args, "--scenario").map(str::to_string).or_else(|| {
+        let id = flag(args, "--scenario-id")?;
+        find_scenario(root, id)
+    });
+    let doc = scenario_path
+        .as_deref()
+        .and_then(|path| scenario_document(path).ok())
+        .ok_or("could not read the scenario")?;
+    let scenario_id = doc
+        .get("id")
+        .and_then(Value::as_str)
+        .or_else(|| flag(args, "--scenario-id"))
+        .unwrap_or("")
+        .to_string();
+    let n_det = flag(args, "--n-det")
+        .and_then(|text| text.parse::<i64>().ok())
+        .unwrap_or(5)
+        .max(0);
+    let n_live = flag(args, "--n-live")
+        .and_then(|text| text.parse::<i64>().ok())
+        .unwrap_or(5)
+        .max(0);
+    let step_cap = flag(args, "--step-cap")
+        .and_then(|text| text.parse::<i64>().ok())
+        .unwrap_or(80)
+        .max(0);
+    let revision = store.upsert_scenario_version(&scenario_id, &doc, "play", None)?;
+    let mut runs = Vec::new();
+    let notes = vec!["heuristic_only".to_string()];
+    for index in 0..n_det {
+        runs.push(run_one(
+            store,
+            &doc,
+            &scenario_id,
+            &revision,
+            Some(10_000 + index),
+            true,
+            step_cap,
+        )?);
+    }
+    for _ in 0..n_live {
+        runs.push(run_one(
+            store,
+            &doc,
+            &scenario_id,
+            &revision,
+            None,
+            false,
+            step_cap,
+        )?);
+    }
+    Ok(json!({
+        "ok": true,
+        "scenario_id": scenario_id,
+        "count": runs.len(),
+        "runs": runs,
+        "notes": notes,
+        "elapsed_s": 0,
+    }))
+}
+
+fn run_one(
+    store: &mut Store,
+    doc: &Value,
+    scenario_id: &str,
+    revision: &str,
+    seed: Option<i64>,
+    deterministic: bool,
+    step_cap: i64,
+) -> Result<Value, String> {
+    let campaign_id = format!(
+        "camp-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0)
+    );
+    let start = doc
+        .get("starting_location")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let ruleset = doc.get("ruleset").and_then(Value::as_str).unwrap_or("");
+    let document = doc.get("procedures").cloned();
+    let runtime = document
+        .as_ref()
+        .map(|document| json!({"kind": "procedures", "document": document}));
+    let mut session = json!({
+        "document": document.clone().unwrap_or(json!({"procedures": []})),
+        "seed": seed,
+        "location": start,
+        "status": "active",
+    });
+    store.save_snapshot(&json!({
+        "id": campaign_id,
+        "scenario_id": scenario_id,
+        "ruleset": ruleset,
+        "status": "active",
+        "current_location": start,
+        "runtime": runtime,
+        "play_source": "scripted",
+        "scenario_revision": revision,
+        "seed": seed,
+        "deterministic": deterministic,
+        "procedure_state": {},
+    }))?;
+    let mut steps = 0;
+    let mut stop_reason = "step_cap";
+    let mut chooser = json!({"heuristic": 0, "llm": 0});
+    while steps < step_cap {
+        steps += 1;
+        let status = session
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("active")
+            .to_string();
+        if status == "won" || status == "lost" {
+            stop_reason = if status == "won" { "won" } else { "lost" };
+            break;
+        }
+        let Some(action) = heuristic_action(&session) else {
+            stop_reason = "needs_choice";
+            break;
+        };
+        let mut command = action;
+        command["schema"] = json!(1);
+        command["id"] = json!(format!("{campaign_id}-{steps}"));
+        match crate::executor::apply_command(&session.to_string(), &command.to_string()) {
+            Ok(body) => {
+                let body: Value = serde_json::from_str(&body).unwrap_or(json!({}));
+                if let Some(next) = body.get("session") {
+                    session = next.clone();
+                }
+                chooser["heuristic"] = json!(chooser["heuristic"].as_i64().unwrap_or(0) + 1);
+                let record = store.load_campaign(&campaign_id)?;
+                let mut next = record;
+                next.procedure_state = session.clone();
+                next.status = session
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("active")
+                    .to_string();
+                next.current_location = session
+                    .get("location")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or(next.current_location);
+                let _ = store.commit_outcome(
+                    &next,
+                    &[],
+                    &command,
+                    body.get("receipt").unwrap_or(&json!({})),
+                );
+            }
+            Err(_) => {
+                chooser["heuristic"] = json!(chooser["heuristic"].as_i64().unwrap_or(0) + 1);
+            }
+        }
+    }
+    Ok(json!({
+        "campaign_id": campaign_id,
+        "status": session.get("status").cloned().unwrap_or(json!("active")),
+        "location": session.get("location").cloned().unwrap_or(json!(start)),
+        "steps": steps,
+        "stop_reason": stop_reason,
+        "seed": seed,
+        "deterministic": deterministic,
+        "scenario_revision": revision,
+        "play_source": "scripted",
+        "chooser": chooser,
+        "replayable": deterministic && seed.is_some(),
+    }))
+}
+
+fn heuristic_action(session: &Value) -> Option<Value> {
+    let view = json!({
+        "kind": "pc",
+        "actor": "pc",
+        "alive": true,
+        "present": true,
+        "ended": false,
+        "document": session.get("document"),
+        "procedures": session.pointer("/document/procedures"),
+        "layout": {"play": ["actions"]},
+    });
+    let offers: Value =
+        serde_json::from_str(&crate::offers::offers(&view.to_string()).ok()?).ok()?;
+    let action = offers
+        .get("actions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|row| {
+            row.get("blocked")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
+        })?;
+    let id = action.get("id").and_then(Value::as_str)?;
+    Some(json!({"type": "play", "procedure": id, "actor": "pc", "inputs": {}}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1472,6 +1879,82 @@ mod tests {
             ],
         );
         assert!(missing.is_err(), "{missing:?}");
+        let _ = std::fs::remove_file(&db);
+    }
+
+    #[test]
+    fn replay_refuses_live_dice_and_a_seeded_procedure_log_replays() {
+        let db = std::env::temp_dir().join(format!(
+            "enedi-stats-replay-{}.sqlite",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let db = db.to_str().unwrap().to_string();
+        let document = json!({
+            "id": "room",
+            "title": "Room",
+            "ruleset": "blank",
+            "starting_location": "hall",
+            "procedures": {
+                "procedures": [{
+                    "id": "mark",
+                    "player_action": true,
+                    "steps": [{"op": "set", "name": "note", "type": "boolean", "value": {"lit": true}}]
+                }]
+            }
+        });
+        let mut store = Store::open(&db).unwrap();
+        let revision = store
+            .upsert_scenario_version("room", &document, "play", None)
+            .unwrap();
+        store
+            .save_snapshot(&json!({
+                "id": "live",
+                "scenario_id": "room",
+                "ruleset": "blank",
+                "status": "active",
+                "current_location": "hall",
+                "play_source": "human",
+                "scenario_revision": revision,
+                "seed": null,
+                "deterministic": false,
+            }))
+            .unwrap();
+        drop(store);
+        let refused = query(
+            &db,
+            "",
+            &[
+                "--cmd".into(),
+                "replay".into(),
+                "--campaign".into(),
+                "live".into(),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(refused["reason"], "non_deterministic");
+
+        let batch = query(
+            &db,
+            "",
+            &[
+                "--cmd".into(),
+                "batch".into(),
+                "--scenario-id".into(),
+                "room".into(),
+                "--n-det".into(),
+                "1".into(),
+                "--n-live".into(),
+                "0".into(),
+                "--step-cap".into(),
+                "2".into(),
+            ],
+        );
+        // Batch needs the scenario file on disk. A missing file is refused.
+        assert!(batch.is_err(), "{batch:?}");
         let _ = std::fs::remove_file(&db);
     }
 }

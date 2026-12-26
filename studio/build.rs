@@ -6,7 +6,9 @@ fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let engine_dir = manifest.join("../engine");
     let script = manifest.join("build_catalog.py");
-    let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("rules.json");
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let out = out_dir.join("rules.json");
+    let runtime = out_dir.join("catalog_runtime.json");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=Info.plist");
         println!(
@@ -39,6 +41,22 @@ fn main() {
         );
     }
     std::fs::write(&out, &output.stdout).unwrap_or_else(|err| panic!("write {out:?}: {err}"));
+    let dumped = Command::new(&python)
+        .arg(&script)
+        .arg("--runtime-dump")
+        .env("PYTHONPATH", &engine_dir)
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
+        .output()
+        .unwrap_or_else(|err| panic!("{python} failed to start: {err}"));
+    if !dumped.status.success() {
+        panic!(
+            "rules runtime dump failed:\n{}",
+            String::from_utf8_lossy(&dumped.stderr)
+        );
+    }
+    std::fs::write(&runtime, &dumped.stdout)
+        .unwrap_or_else(|err| panic!("write {runtime:?}: {err}"));
 }
 
 fn python_program() -> String {

@@ -116,6 +116,7 @@ pub fn is_packaged() -> bool {
 }
 
 /// A Studio-side Python script: bundled beside the engine, or in `studio/` in a checkout.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn studio_script(name: &str) -> PathBuf {
     let engine_dir = engine_root();
     let bundled = engine_dir.join(name);
