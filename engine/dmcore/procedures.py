@@ -4117,12 +4117,19 @@ def run_chain(doc: dict, calls: list, *, seed: int = 1, force: dict | None = Non
 
 def storyteller_attack_numbers(spec: dict, attack_faces: list, soak_faces: list, *, difficulty: int) -> dict:
     """Attack pool, soak pool, and the damage that remains. Faces are already rolled."""
+    from . import core_bridge
+
     doc = storyteller_document(spec)
-    result = run(
-        doc, "attack",
-        {"attack_pool": len(attack_faces), "soak_pool": len(soak_faces), "difficulty": int(difficulty)},
-        force={"attack": list(attack_faces), "soak": list(soak_faces)},
-    )
+    inputs = {
+        "attack_pool": len(attack_faces),
+        "soak_pool": len(soak_faces),
+        "difficulty": int(difficulty),
+    }
+    force = {"attack": list(attack_faces), "soak": list(soak_faces)}
+    if core_bridge.rust_available():
+        result = core_bridge.run(core_bridge.RUST, doc, "attack", inputs, force=force)
+    else:
+        result = run(doc, "attack", inputs, force=force)
     attack = (result.get("captures") or {}).get("attack") or {}
     soak = (result.get("captures") or {}).get("soak") or {}
     return {

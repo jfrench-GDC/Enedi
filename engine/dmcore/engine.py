@@ -585,7 +585,10 @@ class Engine:
                 return self._finish_parked_retrieve(pending, resume)
             if route == "procedure":
                 return self._finish_parked_procedure(pending)
-            if route in ("pinned", "attack", "react", "roll_round", "strike"):
+            if route in (
+                "pinned", "attack", "react", "roll_round", "strike",
+                "use_ability", "look", "improvise", "study",
+            ):
                 return self._finish_parked_pinned(pending, resume)
             raise EngineError("That roll is no longer waiting")
         finally:
@@ -778,6 +781,9 @@ class Engine:
         return {key: value for key, value in result.items() if key != "ok"}
 
     def _face_from_result(self, result: dict):
+        return {key: value for key, value in result.items() if key != "ok"}
+
+    def _card_from_result(self, result: dict):
         return {key: value for key, value in result.items() if key != "ok"}
 
     def _procedure_action_ids(self) -> set[str]:
@@ -3495,7 +3501,8 @@ class Engine:
 
     @_phased("use_ability")
     def use_ability(self, actor: str, item: str, ability: str, target: str | None = None,
-                    purpose: str | None = None, spend: dict | None = None):
+                    purpose: str | None = None, spend: dict | None = None,
+                    command_id: str | None = None):
         """Play a card: spend its ability's dice-cost from the actor's pool and apply
         the effect. **Validates before mutating**, so a rejected play (not in hand, no
         such ability, or unaffordable) leaves the world unchanged — the same boundary as
@@ -3508,6 +3515,15 @@ class Engine:
         In combat the card must be in an *active* hand: the pack is out of reach, and a
         card readied this round is not active until the next one (D-019).
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {
+                "type": "use_ability", "actor": actor, "item": item,
+                "ability": ability, "target": target, "purpose": purpose,
+                "spend": spend,
+            }
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._card_from_result)
         ent = self._resolve(actor)
         self._require_alive(ent)
         if ent.data.get("pending_attack"):
@@ -3576,6 +3592,30 @@ class Engine:
             self._results.append({"kind": kind, "actor": actor, "item": item_label,
                                   "rejected": True, "reason": "unaffordable", "missing": missing})
             raise UnaffordableError(actor, item_label, ability, missing)
+        # A damage card aimed at "the foe" with only one enemy here picks them.
+        wants_target = any("damage" in (ab.get(k) or {}) for k in
+                           ("effect", "partial_effect", "fail_effect"))
+        if wants_target and not target:
+            target = self._sole_foe_ref(ent)
+        aim_point: dict | None = None
+        # Hostile targets must share the actor's place — no dock→square telefrag.
+        # A weak-point name resolves to the foe and marks the aimed seal/eye/…
+        if target and wants_target:
+            foe, aim_point = self._resolve_combat_aim(ent, target)
+            target = foe.id
+        if self.hold_roll_pause and isinstance(ab, dict) and ab.get("check"):
+            self._park_roll({
+                "kind": "waiting_roll", "route": kind, "actor": ent.id,
+                "name": str(ability),
+                "session": {"pause": {"kind": "waiting_roll",
+                                      "prompt": "Waiting for the roll",
+                                      "participant": ent.id}},
+                "resume": {
+                    "actor": ent.id, "item": item_label, "ability": ability,
+                    "target": target, "purpose": purpose, "spend": spend,
+                },
+            })
+            raise RollParked()
         # Commit the cost: the dice are spent whether the attempt succeeds or not.
         for attr, n in commit.items():
             pool[attr] = pool.get(attr, 0) - n
@@ -3589,17 +3629,6 @@ class Engine:
         # success vs failure, with an optional near-miss 'partial' band. The dice were
         # already committed above, so the gate only decides *which* effect lands; the
         # cost is paid whichever way it comes down.
-        # A damage card aimed at "the foe" with only one enemy here picks them.
-        wants_target = any("damage" in (ab.get(k) or {}) for k in
-                           ("effect", "partial_effect", "fail_effect"))
-        if wants_target and not target:
-            target = self._sole_foe_ref(ent)
-        aim_point: dict | None = None
-        # Hostile targets must share the actor's place — no dock→square telefrag.
-        # A weak-point name resolves to the foe and marks the aimed seal/eye/…
-        if target and wants_target:
-            foe, aim_point = self._resolve_combat_aim(ent, target)
-            target = foe.id
         check = ab.get("check")
         force = 0
         if check:
@@ -3793,7 +3822,7 @@ class Engine:
     @_phased("improvise")
     def improvise(self, actor: str, item: str, ability: str | None = None,
                   target: str | None = None, purpose: str | None = None,
-                  spend: dict | None = None) -> dict:
+                  spend: dict | None = None, command_id: str | None = None) -> dict:
         """Grab an object in the room and use it this round — a quick action (D-019).
 
         A bottle, a glass, a chair: improvised things are *not* pack items. They are
@@ -3801,6 +3830,15 @@ class Engine:
         readied card. They are spent by the act: an improvised object has ``uses``
         (default 1) and, when the last use is gone, it breaks and leaves the room.
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {
+                "type": "improvise", "actor": actor, "item": item,
+                "ability": ability, "target": target, "purpose": purpose,
+                "spend": spend,
+            }
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._card_from_result)
         ent = self._resolve(actor)
         self._require_alive(ent)
         if ent.data.get("pending_attack"):
@@ -5541,7 +5579,7 @@ class Engine:
         return heal
 
     @_phased("look")
-    def look(self, actor: str = "pc") -> dict:
+    def look(self, actor: str = "pc", command_id: str | None = None) -> dict:
         """Spend one Vision to look harder: find what the place (or foe) is hiding.
 
         Standing somewhere already shows what is openly beside you (D-018). This
@@ -5554,6 +5592,11 @@ class Engine:
         same look can unlock those marks (partial: one; success: all remaining).
         Any foe can carry marks; their hit effects are authored per enemy.
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {"type": "look", "actor": actor}
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._card_from_result)
         ent = self._resolve(actor)
         self._require_alive(ent)
         scene = self._scene(ent, create=True)
@@ -5564,6 +5607,16 @@ class Engine:
         pool = dict(ent.data.get("pool") or {})
         if int(pool.get("Vision", 0) or 0) < 1:
             raise UnaffordableError(actor, where, "look", ["Vision"])
+        if self.hold_roll_pause:
+            self._park_roll({
+                "kind": "waiting_roll", "route": "look", "actor": ent.id,
+                "name": "look",
+                "session": {"pause": {"kind": "waiting_roll",
+                                      "prompt": "Waiting for the roll",
+                                      "participant": ent.id}},
+                "resume": {"actor": ent.id},
+            })
+            raise RollParked()
         pool["Vision"] = int(pool["Vision"]) - 1
         if pool["Vision"] <= 0:
             del pool["Vision"]
@@ -5679,13 +5732,19 @@ class Engine:
         return None
 
     @_phased("study_mark")
-    def study_mark(self, actor: str = "pc", feature: str = "barrel") -> dict:
+    def study_mark(self, actor: str = "pc", feature: str = "barrel",
+                   command_id: str | None = None) -> dict:
         """Spend 1 Vision to read a mark the glance does not show.
 
         Success writes the mark into the scene. Failure still spends the Vision
         and leaves the mark hidden. A second look at a mark already seen does
         not spend again. Opening the place is a separate examine.
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {"type": "study", "actor": actor, "feature": feature}
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._card_from_result)
         ent = self._resolve(actor)
         self._require_alive(ent)
         scene = self._scene(ent, create=True)
@@ -5717,6 +5776,16 @@ class Engine:
         missing = affordability_gaps(pool, cost)
         if missing:
             raise UnaffordableError(ent.id, fid or "the mark", "study", missing)
+        if self.hold_roll_pause:
+            self._park_roll({
+                "kind": "waiting_roll", "route": "study", "actor": ent.id,
+                "name": fid or "study",
+                "session": {"pause": {"kind": "waiting_roll",
+                                      "prompt": "Waiting for the roll",
+                                      "participant": ent.id}},
+                "resume": {"actor": ent.id, "feature": fid or feature},
+            })
+            raise RollParked()
         for attr, n in cost.items():
             pool[attr] = int(pool.get(attr, 0) or 0) - n
             if pool[attr] <= 0:
@@ -5757,12 +5826,18 @@ class Engine:
         return out
 
     @_phased("recall_mark")
-    def recall_mark(self, actor: str = "pc", feature: str = "barrel") -> dict:
+    def recall_mark(self, actor: str = "pc", feature: str = "barrel",
+                    command_id: str | None = None) -> dict:
         """Spend 1 Insight, once the mark has been seen, and write the journal clue.
 
         No second roll. The authored journal passage is the memory. A second
         recall does not spend again. The mark must already be in the scene.
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {"type": "recall", "actor": actor, "feature": feature}
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._card_from_result)
         ent = self._resolve(actor)
         self._require_alive(ent)
         scene = self._scene(ent, create=True)
