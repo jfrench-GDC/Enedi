@@ -24,7 +24,7 @@ from .engine import Engine, EngineError, RollParked
 from .engines.quorum import MOVES as QUORUM_MOVES
 from .gm import GM
 from .provider import (KNOWN_ACTION_TYPES, Provider, ProviderResponse, build_provider,
-                       player_wants_to_glance, player_wants_to_look,
+                       gate_actions, player_wants_to_glance, player_wants_to_look,
                        player_wants_to_move, player_wants_to_search,
                        player_wants_to_take, text_names_item)
 from .scenario import Scenario
@@ -1783,8 +1783,21 @@ class Session:
         else:
             assert self.gm is not None, "AI mode needs a GM/provider"
             resp = self.gm.turn(player_text, log_player=log_player, phase="decide")
+            if getattr(resp, "error", None):
+                tr = TurnResult(
+                    player_text=player_text,
+                    narration="",
+                    actions=[],
+                    results=[],
+                    rejections=[{
+                        "action": {"type": "provider"},
+                        "reason": str(resp.error),
+                    }],
+                )
+                self.turns.append(tr)
+                return tr
             narration = resp.narration
-            actions = list(resp.actions)
+            actions = gate_actions(list(resp.actions))
 
         # Multi-seat tables: rewrite bare / legacy ``pc`` actors onto the seated PC.
         for a in actions:
@@ -1986,7 +1999,7 @@ class Session:
             follow = self.gm.turn(
                 _consequence(results, rejections, voice=voice),
                 log_player=False, phase="narrate")
-            follow_text = follow.narration or ""
+            follow_text = "" if getattr(follow, "error", None) else (follow.narration or "")
             if looked:
                 # The model's reply was a guess. Keep only the scene it set
                 # before the action, then the line that follows the real roll.

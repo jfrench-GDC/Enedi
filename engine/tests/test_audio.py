@@ -43,6 +43,7 @@ def tone() -> bytes:
 class TestLoopNames(unittest.TestCase):
     def test_a_name_stays_inside_the_audio_folder(self):
         self.assertEqual(safe_name("Slipway Fog.wav"), "Slipway-Fog.wav")
+        self.assertEqual(safe_name("Bell (loop).ogg"), "Bell-loop.ogg")
         self.assertEqual(safe_name("../../etc/passwd.mp3"), "passwd.mp3")
         self.assertIsNone(safe_name("../secrets.txt"))
         self.assertIsNone(safe_name("notes.pdf"))

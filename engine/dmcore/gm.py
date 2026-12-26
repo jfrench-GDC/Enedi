@@ -19,6 +19,27 @@ from .graph import describe, ground_text
 from .scenario import Scenario
 from .provider import Provider, ProviderResponse
 
+
+def _assemble_messages(system, context, history, player_text, phase, decision_system):
+    try:
+        import json
+        import enedi_core
+    except ImportError:
+        return None
+    call = getattr(enedi_core, "assemble_gm_messages", None)
+    if not callable(call):
+        return None
+    report = json.loads(call(json.dumps({
+        "system": system,
+        "context": context,
+        "history": history,
+        "player_text": player_text,
+        "phase": phase,
+        "decision_system": decision_system,
+    })))
+    messages = report.get("messages")
+    return list(messages) if isinstance(messages, list) else None
+
 GM_SYSTEM = """You are the Dungeon Master for a tabletop role-play game.
 
 RULES OF PLAY
@@ -694,6 +715,11 @@ class GM:
         return "\n".join(line for line in lines if line is not None)
 
     def _messages(self, player_text: str) -> list[dict]:
+        history = [self._grounded(h) for h in self.history]
+        assembled = _assemble_messages(
+            self.system, self.context_block(), history, player_text, "narrate", "")
+        if assembled is not None:
+            return assembled
         msgs = [{"role": "system", "content": self.system}]
         msgs.append({"role": "system", "content": "GAME STATE\n" + self.context_block()})
         for h in self.history[-8:]:  # bounded window
@@ -708,6 +734,12 @@ class GM:
         model is fast with less to read, and the engine is the source of truth, not
         recall.
         """
+        history = [self._grounded(h) for h in self.history]
+        assembled = _assemble_messages(
+            self.system, self.context_block(), history, player_text,
+            "decide", self.decision_system)
+        if assembled is not None:
+            return assembled
         msgs = [{"role": "system", "content": self.decision_system + "\n\n"
                                      + "GAME STATE\n" + self.context_block()}]
         for h in self.history[-3:]:

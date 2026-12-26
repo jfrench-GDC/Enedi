@@ -31,6 +31,17 @@ from . import world as worlds
 from .filelock import exclusive
 from .rulings import catalog_for, merge_rules
 
+
+def _assist_gate(kind: str, ops) -> dict | None:
+    try:
+        import enedi_core
+    except ImportError:
+        return None
+    call = getattr(enedi_core, "assist_call", None)
+    if not callable(call):
+        return None
+    return json.loads(call(json.dumps({"op": "gate_ops", "kind": kind, "ops": ops or []})))
+
 # Every profile has the same keys, so the client can read them without guessing.
 # ``sheet`` picks the character block: a dice-bound pool, a percentile sheet, or
 # the simple d20 attributes of Ember-Lite.
@@ -2014,6 +2025,19 @@ def apply_ruleset_ops(
     Never writes when ops are malformed, locked/runs content is mutated (except
     ``{\"ref\": id}``), unknown effect/icon/clock verbs appear, or validation fails.
     """
+    gated = _assist_gate("ruleset", ops)
+    if gated is not None and not gated.get("ok"):
+        current = profile
+        if current is None:
+            key = str(ruleset_id or "").strip().lower()
+            if key and (_exists(key) or key in PROFILES):
+                current = profile_for(key, book=True)
+        return {
+            "ok": False,
+            "issues": list(gated.get("issues") or []),
+            "warnings": [],
+            "profile": dict(current or {}),
+        }
     if profile is not None:
         if not isinstance(profile, dict):
             return {
