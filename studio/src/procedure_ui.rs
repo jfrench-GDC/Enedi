@@ -1393,7 +1393,7 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
                 .is_some_and(|edit| edit.text == index.to_string());
             page = page.child(step_row(s, k, index, step));
             if selected && step.get("op").and_then(Value::as_str) != Some("note") {
-                page = page.child(step_controls(s, k, step));
+                page = page.child(step_controls(s, k, index, step));
             }
             if step.get("op").and_then(Value::as_str) == Some("branch") && branch_open(s, index) {
                 page = page.child(branch_children(k, index, step));
@@ -1438,6 +1438,24 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
                 }));
                 add_step(studio, json!({"op":"branch","when":{"ref":name},
                     "then":[{"op":"commit"}],"else":[]}));
+            }))
+            .child(press(k, "Simultaneous choice", "procedure-add-simultaneous", false, |studio| {
+                let names = procedures(studio).into_iter().find(|p| pid(p) == open_id(studio))
+                    .and_then(|p| p["steps"].as_array().cloned()).unwrap_or_default();
+                let mut index = 1;
+                while names.iter().any(|step| step["as"] == format!("votes_{index}").as_str()) {
+                    index += 1;
+                }
+                add_step(studio, json!({
+                    "op": "choice",
+                    "as": format!("votes_{index}"),
+                    "prompt": "Choose at the same time.",
+                    "participants": [],
+                    "options": [
+                        {"id": "yes", "label": "Yes"},
+                        {"id": "no", "label": "No"}
+                    ]
+                }));
             }))
             .child(press(k, "Add a call", "procedure-add-call", false, |studio| add_call(studio)))
             .child(press(k, "Add a loop", "procedure-add-loop", false, |studio| {
@@ -3829,6 +3847,129 @@ fn add_call(s: &mut Studio) {
     );
 }
 
+fn named_seats(step: &Value) -> Vec<String> {
+    step.get("participants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn character_seats(s: &Studio) -> Vec<(String, String)> {
+    s.open_book_doc()
+        .map(|book| {
+            book.characters
+                .iter()
+                .filter_map(|person| {
+                    let id = person.get("id").and_then(Value::as_str)?.to_string();
+                    if id.is_empty() {
+                        return None;
+                    }
+                    let name = person
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or(&id)
+                        .to_string();
+                    Some((id, name))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn write_choice_seats(s: &mut Studio, at: usize, seats: Vec<String>) {
+    let mut doc = document_map(s);
+    let Some(current) = current_id(s) else {
+        return;
+    };
+    let Some(step) = doc
+        .get_mut("procedures")
+        .and_then(Value::as_array_mut)
+        .and_then(|rows| {
+            rows.iter_mut()
+                .find(|row| row.get("id").and_then(Value::as_str) == Some(current.as_str()))
+        })
+        .and_then(|proc| proc.get_mut("steps"))
+        .and_then(Value::as_array_mut)
+        .and_then(|steps| steps.get_mut(at))
+    else {
+        return;
+    };
+    if seats.is_empty() {
+        if let Some(object) = step.as_object_mut() {
+            object.remove("participants");
+        }
+    } else {
+        step["participants"] = json!(seats);
+    }
+    save_document(s, doc);
+}
+
+/// Name the seats that answer this choice. The buttons show character names.
+pub(crate) fn choice_seats(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
+    let people = character_seats(s);
+    let chosen = named_seats(step);
+    let mut body = col().w_full().gap(6.0).key("engine-choice-seats");
+    body = body.child(shell::kicker(k, "Who answers"));
+    if people.len() < 2 {
+        return body.child(shell::prose(
+            k,
+            "Add two characters before this choice can name the seats that answer together.",
+        ));
+    }
+    body = body.child(shell::prose(
+        k,
+        "Leave every name off for one player. Name two or more to wait until each of them answers.",
+    ));
+    let mut choices = row().w_full().gap(8.0).flex_wrap();
+    for (id, name) in people {
+        let on = chosen.iter().any(|seat| seat == &id);
+        let pick = id.clone();
+        let current = chosen.clone();
+        choices = choices.child(press(
+            k,
+            &name,
+            format!("engine-choice-seat-{id}"),
+            on,
+            move |studio| {
+                let mut next = current.clone();
+                if let Some(index) = next.iter().position(|seat| seat == &pick) {
+                    next.remove(index);
+                } else {
+                    next.push(pick.clone());
+                }
+                write_choice_seats(studio, at, next);
+            },
+        ));
+    }
+    body = body.child(choices);
+    if chosen.len() == 1 {
+        body = body.child(shell::prose(
+            k,
+            "Name at least two seats, or leave this as one player's choice.",
+        ));
+    }
+    if chosen.len() >= 2 {
+        if let Some(proc) = procedures(s).into_iter().find(|row| pid(row) == open_id(s)) {
+            let follows = proc["steps"]
+                .as_array()
+                .and_then(|steps| steps.get(at + 1))
+                .is_some_and(|next| next["op"] == "branch" && next["when"]["ref"] == step["as"]);
+            if follows {
+                body = body.child(shell::prose(
+                    k,
+                    "A simultaneous choice continues after every seat answers. Remove the following branch, or leave this as one player's choice.",
+                ));
+            }
+        }
+    }
+    body
+}
+
 fn edit_selected(s: &mut Studio, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) {
     let Some(current) = current_id(s) else { return };
     let Some(at) = s
@@ -3917,7 +4058,7 @@ fn choice_row(
     line
 }
 
-fn step_controls(s: &Studio, k: &Kit, step: &Value) -> El {
+fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
     let op = step.get("op").and_then(Value::as_str).unwrap_or("step");
     let mut panel = col().w_full().gap(6.0).key(format!("engine-bound-{op}"));
     if !s.book_editable() {
@@ -3961,33 +4102,36 @@ fn step_controls(s: &Studio, k: &Kit, step: &Value) -> El {
             ));
         }
         "choice" => {
-            let kind = step
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or("boolean");
-            panel = panel
-                .child(press(
-                    k,
-                    "Yes or no",
-                    "engine-choice-boolean",
-                    kind == "boolean",
-                    |studio| {
-                        edit_selected(studio, |object| {
-                            object.insert("type".into(), json!("boolean"));
-                        });
-                    },
-                ))
-                .child(press(
-                    k,
-                    "A number",
-                    "engine-choice-number",
-                    kind == "number",
-                    |studio| {
-                        edit_selected(studio, |object| {
-                            object.insert("type".into(), json!("number"));
-                        });
-                    },
-                ));
+            if step.get("participants").is_none() {
+                let kind = step
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("boolean");
+                panel = panel
+                    .child(press(
+                        k,
+                        "Yes or no",
+                        "engine-choice-boolean",
+                        kind == "boolean",
+                        |studio| {
+                            edit_selected(studio, |object| {
+                                object.insert("type".into(), json!("boolean"));
+                            });
+                        },
+                    ))
+                    .child(press(
+                        k,
+                        "A number",
+                        "engine-choice-number",
+                        kind == "number",
+                        |studio| {
+                            edit_selected(studio, |object| {
+                                object.insert("type".into(), json!("number"));
+                            });
+                        },
+                    ));
+            }
+            panel = panel.child(choice_seats(s, k, at, step));
         }
         "commit" => {
             panel = panel.child(shell::prose(k, "Commit stores the changes made so far."));

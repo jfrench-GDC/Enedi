@@ -4462,6 +4462,112 @@ mod tests {
         );
     }
 
+    fn simultaneous_editor() -> Runtime<Studio> {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Together");
+        rt.state.write_ruleset();
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@character.person", "Ada");
+        click(&mut rt, "character-add-person");
+        rt.state.set_draft("@character.person", "Bo");
+        click(&mut rt, "character-add-person");
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "procedure-add-simultaneous");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-2");
+        settle(&mut rt);
+        rt
+    }
+
+    #[test]
+    fn studio_names_the_seats_on_a_simultaneous_choice() {
+        let mut rt = simultaneous_editor();
+        assert!(rt.find("engine-choice-seat-ada").is_some());
+        assert!(rt.find("engine-choice-seat-bo").is_some());
+        click(&mut rt, "engine-choice-seat-ada");
+        settle(&mut rt);
+        click(&mut rt, "engine-choice-seat-bo");
+        settle(&mut rt);
+        let doc = rt.state.mechanic("procedures").unwrap();
+        let step = &doc["procedures"][0]["steps"][2];
+        assert_eq!(step["participants"], serde_json::json!(["ada", "bo"]));
+        assert_eq!(step["prompt"], "Choose at the same time.");
+
+        rt.state.show_try_it();
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        let key = "@try.together.check-1.native";
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Waiting · Choose at the same time."),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        click(&mut rt, "native-option-ada-yes");
+        settle(&mut rt);
+        click(&mut rt, "native-option-bo-no");
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        assert!(
+            !rt.state.drafts[key].text.contains("Waiting"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        assert!(
+            rt.state.drafts[key].text.contains("rolled"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+    }
+
+    fn simultaneous_empty_editor() -> Runtime<Studio> {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Alone");
+        rt.state.write_ruleset();
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "procedure-add-simultaneous");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-2");
+        settle(&mut rt);
+        rt
+    }
+
+    #[test]
+    #[ignore]
+    fn shoot_simultaneous_choice() {
+        capture_inspector("simultaneous", simultaneous_named_editor, |doc| {
+            doc["procedures"][0]["steps"][2]["participants"] = serde_json::json!(["ada"]);
+        });
+        capture_inspector("simultaneous-empty", simultaneous_empty_editor, |_| {});
+    }
+
+    fn simultaneous_named_editor() -> Runtime<Studio> {
+        let mut rt = simultaneous_editor();
+        click(&mut rt, "engine-choice-seat-ada");
+        settle(&mut rt);
+        click(&mut rt, "engine-choice-seat-bo");
+        settle(&mut rt);
+        rt
+    }
+
     #[test]
     fn native_compiler_counts_actions_and_field_errors() {
         use model::DesignTool;

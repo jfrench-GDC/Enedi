@@ -2723,6 +2723,8 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                         ));
                     }
                 }
+            } else {
+                body = body.child(super::choice_seats(s, k, at, step));
             }
         }
         "roll" => {

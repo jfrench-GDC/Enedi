@@ -68,7 +68,60 @@ fn inputs(s: &Studio, id: &str) -> Result<Value, String> {
         .get(&preview_key(s, id, "choice"))
         .map(|edit| edit.text.clone())
         .filter(|text| !text.is_empty());
-    Ok(json!({"document":doc,"procedure":id,"face":face,"option":option}))
+    let mut answers = serde_json::Map::new();
+    if let Some(step) = choice_step(proc) {
+        for seat in named_choice_seats(step) {
+            if let Some(option) = s
+                .drafts
+                .get(&preview_key(s, id, &format!("choice-{seat}")))
+                .map(|edit| edit.text.clone())
+                .filter(|text| !text.is_empty())
+            {
+                answers.insert(seat, json!(option));
+            }
+        }
+    }
+    Ok(json!({"document":doc,"procedure":id,"face":face,"option":option,"answers":answers}))
+}
+
+fn named_choice_seats(step: &Value) -> Vec<String> {
+    step.get("participants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn rehearsal_seat(name: &str) -> String {
+    if name.contains(".seat.") {
+        name.to_string()
+    } else {
+        format!("{name}.seat.player")
+    }
+}
+
+fn seat_label(s: &Studio, seat: &str) -> String {
+    s.open_book_doc()
+        .and_then(|book| {
+            book.characters.iter().find_map(|person| {
+                let id = person.get("id").and_then(Value::as_str)?;
+                if id != seat {
+                    return None;
+                }
+                Some(
+                    person
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or(id)
+                        .to_string(),
+                )
+            })
+        })
+        .unwrap_or_else(|| seat.to_string())
 }
 
 fn face_text(value: &Value) -> String {
@@ -155,7 +208,26 @@ fn resolve(input: &Value) -> Result<String, String> {
     };
     let mut commands = vec![json!({"kind":"play","seat":"actor.seat.player",
         "action":format!("actor.action.{id}"),"positions":positions})];
-    if let Some(option) = input["option"].as_str().filter(|text| !text.is_empty()) {
+    let together = input["document"]["procedures"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| pid(row) == id))
+        .and_then(choice_step)
+        .map(named_choice_seats)
+        .unwrap_or_default();
+    if together.len() >= 2 {
+        if let Some(answers) = input["answers"].as_object() {
+            for seat in &together {
+                if let Some(option) = answers.get(seat).and_then(Value::as_str) {
+                    commands.push(json!({
+                        "kind":"answer",
+                        "seat": rehearsal_seat(seat),
+                        "ticket":1,
+                        "option": option
+                    }));
+                }
+            }
+        }
+    } else if let Some(option) = input["option"].as_str().filter(|text| !text.is_empty()) {
         commands
             .push(json!({"kind":"answer","seat":"actor.seat.player","ticket":1,"option":option}));
     }
@@ -263,22 +335,46 @@ pub(super) fn controls(s: &Studio, k: &Kit, proc: &Value) -> Option<El> {
         }
     }
     if let Some(step) = choice {
-        let key = preview_key(s, &id, "choice");
-        panel = panel.child(shell::kicker(k, "Answer"));
-        for option in step["options"].as_array().into_iter().flatten() {
-            let Some(value) = option["id"].as_str().map(str::to_owned) else {
-                continue;
-            };
-            let label = option["label"].as_str().unwrap_or(&value).to_string();
-            let draft = key.clone();
-            let selected = s.drafts.get(&key).is_some_and(|edit| edit.text == value);
-            panel = panel.child(crate::paper::side_button(
-                k,
-                &label,
-                format!("native-option-{value}"),
-                selected,
-                move |s| remember(s, &draft, if selected { "" } else { &value }),
-            ));
+        let together = named_choice_seats(step);
+        if together.len() >= 2 {
+            for seat in together {
+                let key = preview_key(s, &id, &format!("choice-{seat}"));
+                panel = panel.child(shell::kicker(k, &seat_label(s, &seat)));
+                for option in step["options"].as_array().into_iter().flatten() {
+                    let Some(value) = option["id"].as_str().map(str::to_owned) else {
+                        continue;
+                    };
+                    let label = option["label"].as_str().unwrap_or(&value).to_string();
+                    let draft = key.clone();
+                    let selected = s.drafts.get(&key).is_some_and(|edit| edit.text == value);
+                    let seat_key = seat.clone();
+                    panel = panel.child(crate::paper::side_button(
+                        k,
+                        &label,
+                        format!("native-option-{seat_key}-{value}"),
+                        selected,
+                        move |s| remember(s, &draft, if selected { "" } else { &value }),
+                    ));
+                }
+            }
+        } else {
+            let key = preview_key(s, &id, "choice");
+            panel = panel.child(shell::kicker(k, "Answer"));
+            for option in step["options"].as_array().into_iter().flatten() {
+                let Some(value) = option["id"].as_str().map(str::to_owned) else {
+                    continue;
+                };
+                let label = option["label"].as_str().unwrap_or(&value).to_string();
+                let draft = key.clone();
+                let selected = s.drafts.get(&key).is_some_and(|edit| edit.text == value);
+                panel = panel.child(crate::paper::side_button(
+                    k,
+                    &label,
+                    format!("native-option-{value}"),
+                    selected,
+                    move |s| remember(s, &draft, if selected { "" } else { &value }),
+                ));
+            }
         }
     }
     let pick = id.clone();

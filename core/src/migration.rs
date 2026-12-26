@@ -1013,6 +1013,7 @@ enum Piece {
         name: String,
         prompt: String,
         options: Vec<OptionDraft>,
+        participants: Vec<String>,
     },
     Branch {
         gate: String,
@@ -1550,6 +1551,75 @@ fn same_effects(left: &[Effect], right: &[Effect]) -> bool {
     serde_json::to_value(left).ok() == serde_json::to_value(right).ok()
 }
 
+/// A procedure names a seat by the character id live play uses, or by the
+/// authoring seat that import already wrote.
+fn participant_owner(name: &str, path: &str) -> Result<String, String> {
+    let owner = name
+        .strip_suffix(".seat.player")
+        .filter(|owner| atom(owner))
+        .unwrap_or(name);
+    if !atom(owner) {
+        return Err(format!("{path}: expected a seat"));
+    }
+    Ok(owner.into())
+}
+
+fn ensure_player_seat(doc: &mut Ruleset, owner: &str) {
+    if !doc.rules.owners.iter().any(|row| row.id == owner) {
+        doc.rules.owners.push(Owner {
+            id: owner.into(),
+            scope: Scope::Character,
+        });
+    }
+    if !doc
+        .rules
+        .seats
+        .iter()
+        .any(|seat| seat.owner == owner && seat.id == "player")
+    {
+        doc.rules.seats.push(Seat {
+            id: "player".into(),
+            owner: owner.into(),
+            role: Access::Player,
+        });
+    }
+}
+
+fn read_participants(step: &Value, path: &str) -> Result<Vec<String>, String> {
+    let Some(rows) = step.get("participants") else {
+        return Ok(Vec::new());
+    };
+    if rows.is_null() {
+        return Ok(Vec::new());
+    }
+    let rows = rows
+        .as_array()
+        .ok_or_else(|| format!("{path}/participants: expected a list of seats"))?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    if rows.len() < 2 {
+        return Err(format!(
+            "{path}/participants: a simultaneous choice names at least two seats"
+        ));
+    }
+    let mut owners = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        let name = row
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(|| format!("{path}/participants/{index}: expected a seat"))?;
+        let owner = participant_owner(name, &format!("{path}/participants/{index}"))?;
+        if owners.iter().any(|have| have == &owner) {
+            return Err(format!(
+                "{path}/participants/{index}: that seat is already named"
+            ));
+        }
+        owners.push(owner);
+    }
+    Ok(owners)
+}
+
 fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Result<(), String> {
     keys(
         row,
@@ -1728,6 +1798,7 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                         "prompt",
                         "options",
                         "participant",
+                        "participants",
                         "label",
                     ],
                     &path,
@@ -1737,7 +1808,15 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                         "{path}/participant: a GM ruling stays on the live desk"
                     ));
                 }
-                if step.get("type").is_some_and(|t| t != "boolean") {
+                let participants = read_participants(step, &path)?;
+                if participants.len() < 2 && step.get("type").is_some_and(|t| t != "boolean") {
+                    return Err(format!("{path}/type: expected a boolean choice"));
+                }
+                if participants.len() >= 2
+                    && step
+                        .get("type")
+                        .is_some_and(|t| t != "boolean" && !t.is_null())
+                {
                     return Err(format!("{path}/type: expected a boolean choice"));
                 }
                 let name = ident(&step["as"], &format!("{path}/as"))?;
@@ -1754,10 +1833,20 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                     .enumerate()
                     .map(|(i, option)| option_draft(option, &format!("{path}/options/{i}"), owned))
                     .collect::<Result<Vec<_>, _>>()?;
+                if participants.len() >= 2 {
+                    for (index, option) in options.iter().enumerate() {
+                        if !option.effects.is_empty() {
+                            return Err(format!(
+                                "{path}/options/{index}/effects: a simultaneous choice continues after every seat answers"
+                            ));
+                        }
+                    }
+                }
                 pieces.push(Piece::Choice {
                     name: name.into(),
                     prompt: prompt.into(),
                     options,
+                    participants,
                 });
                 cursor += 1;
             }
@@ -1887,9 +1976,19 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                 name,
                 prompt,
                 options,
+                participants,
             } => {
                 let mut options = options.clone();
-                if let Some(Piece::Branch { gate, then, fail }) = pieces.get(index + 1) {
+                let together = participants.len() >= 2;
+                if together {
+                    if let Some(Piece::Branch { gate, .. }) = pieces.get(index + 1) {
+                        if gate == name {
+                            return Err(format!(
+                                "{at}/steps: a simultaneous choice continues after every seat answers"
+                            ));
+                        }
+                    }
+                } else if let Some(Piece::Branch { gate, then, fail }) = pieces.get(index + 1) {
                     if gate == name {
                         let mut saw_true = false;
                         let mut saw_false = false;
@@ -1925,8 +2024,19 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                         index += 1;
                     }
                 }
+                let seats: Vec<String> = participants
+                    .iter()
+                    .map(|owner| format!("{owner}.seat.player"))
+                    .collect();
+                for owner in participants {
+                    ensure_player_seat(doc, owner);
+                }
+                let seat = seats
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "actor.seat.player".into());
                 typed.push(Step::Choice {
-                    seat: "actor.seat.player".into(),
+                    seat,
                     prompt: prompt.clone(),
                     options: options
                         .into_iter()
@@ -1936,7 +2046,7 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                             effects: option.effects,
                         })
                         .collect(),
-                    participants: Vec::new(),
+                    participants: if together { seats } else { Vec::new() },
                 });
             }
             Piece::Branch { gate, then, fail } => {

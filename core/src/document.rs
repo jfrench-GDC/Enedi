@@ -1333,6 +1333,67 @@ fn lower_effect(path: &str, effect: &Effect) -> Result<Value, Fault> {
     }
 }
 
+/// Live play names a seat by the character the table seated. Authoring names
+/// the same person as `owner.seat.player`.
+fn seat_actor(path: &str, seat: &str) -> Result<String, Fault> {
+    seat.split_once(".seat.")
+        .map(|(owner, _)| owner.to_string())
+        .filter(|owner| !owner.is_empty())
+        .ok_or_else(|| fault(path, "INVALID_REFERENCE", seat.to_string()))
+}
+
+fn lower_choice(
+    path: &str,
+    index: usize,
+    seat: &str,
+    prompt: &str,
+    options: &[ChoiceOption],
+    participants: &[String],
+) -> Result<Vec<Value>, Fault> {
+    let capture = format!("choice_{index}");
+    seat_actor(path, seat)?;
+    let mut row = json!({
+        "op": "choice",
+        "as": capture,
+        "prompt": prompt,
+        "options": options
+            .iter()
+            .map(|option| json!({"id": option.id, "label": option.label}))
+            .collect::<Vec<_>>(),
+    });
+    if participants.len() >= 2 {
+        let seats = participants
+            .iter()
+            .map(|who| seat_actor(path, who))
+            .collect::<Result<Vec<_>, _>>()?;
+        row["participants"] = json!(seats);
+        return Ok(vec![row]);
+    }
+    let mut steps = vec![row];
+    let mut applied = false;
+    for option in options {
+        if option.effects.is_empty() {
+            continue;
+        }
+        let then = option
+            .effects
+            .iter()
+            .map(|effect| lower_effect(path, effect))
+            .collect::<Result<Vec<_>, _>>()?;
+        steps.push(json!({
+            "op": "branch",
+            "when": {"calc": "eq", "of": [{"ref": capture}, {"lit": option.id}]},
+            "then": then,
+            "else": [],
+        }));
+        applied = true;
+    }
+    if applied {
+        steps.push(json!({"op": "commit"}));
+    }
+    Ok(steps)
+}
+
 fn lower_step(procedure: &Procedure, index: usize, step: &Step) -> Result<Value, Fault> {
     let path = format!("/rules/procedures/{}/steps/{index}", procedure.id);
     match step {
@@ -1407,6 +1468,21 @@ fn lower_procedure(ruleset: &Ruleset, procedure: &Procedure) -> Result<Value, Fa
                         .collect::<Result<Vec<_>, _>>()
                 };
                 steps.push(json!({"op":"branch","when":{"ref":output},"then":lower(pass)?,"else":lower(fail)?}));
+            }
+            Step::Choice {
+                seat,
+                prompt,
+                options,
+                participants,
+            } => {
+                steps.extend(lower_choice(
+                    &path,
+                    index,
+                    seat,
+                    prompt,
+                    options,
+                    participants,
+                )?);
             }
             _ => steps.push(lower_step(procedure, index, step)?),
         }
