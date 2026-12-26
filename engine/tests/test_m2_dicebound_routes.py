@@ -20,7 +20,7 @@ PINNED = [
     "study_mark", "recall_mark", "equip", "react", "count_round",
     "hurt_shown", "stage_blow", "choose_attack", "land_blow",
     "play_card", "play_card_plain", "keep_bargain", "charge_sanity",
-    "fire_clock", "match_hurt", "preview_blow",
+    "fire_clock", "match_hurt", "preview_blow", "deal_damage", "read_table",
 ]
 
 
@@ -43,7 +43,7 @@ class DiceboundRoutes(unittest.TestCase):
         held = engine.campaign.runtime.get("dicebound")
         self.assertEqual(engine.campaign.runtime.get("kind"), "checks")
         self.assertEqual(held.get("kind"), "procedures")
-        self.assertEqual(held.get("revision"), "dicebound-routes-4")
+        self.assertEqual(held.get("revision"), "dicebound-routes-5")
         ids = [row["id"] for row in held["document"]["procedures"]]
         self.assertEqual(ids, PINNED)
 
@@ -572,6 +572,93 @@ class DiceboundRoutes(unittest.TestCase):
         landed = execute_action({"type": "resolve", "actor": "pc"}, engine)
         self.assertFalse(landed["hit"])
         self.assertEqual(engine._resolve("pc").hp, before)
+
+    def test_the_pin_holds_the_bargain_die_and_journal_zone(self):
+        _, engine, _ = dock()
+        document = engine.campaign.runtime["dicebound"]["document"]
+        ids = [row["id"] for row in document.get("dice") or []]
+        self.assertIn("ember", ids)
+        self.assertEqual(len(engine._resolve("pc").data.get("dice") or []), 4)
+        zones = [row["id"] for row in document.get("zones") or []]
+        self.assertIn("journal", zones)
+        self.assertIn("closed", zones)
+
+    def test_recall_unlocks_the_journal_from_the_written_zone(self):
+        _, engine, _ = dock(armed=True)
+        engine.glance("pc")
+        pc = engine._resolve("pc")
+        pc.data["pool"] = {"Vision": 1, "Insight": 1}
+        engine.roller = FakeRoller(faces=[20])
+        execute_action({"type": "study", "actor": "pc", "feature": "barrel"}, engine)
+        execute_action({"type": "recall", "actor": "pc", "feature": "barrel"}, engine)
+        written = (engine.campaign.procedure_state or {}).get("zones") or {}
+        held = written.get("pc/journal") or written.get("journal") or []
+        self.assertIn("dock-barrel", [str(item) for item in held])
+        self.assertIn("dock-barrel", {row["id"] for row in engine.journal_for("pc")})
+
+    def test_an_authored_fog_toll_is_looked_up_on_the_pin(self):
+        from unittest.mock import patch
+        from tests.test_dicebound import warp
+
+        _, engine, _ = dock()
+        warp(engine, "the-causeway")
+        engine.roller = FakeRoller(faces=[1, 1, 1, 1])
+        with patch("dmcore.environment.sanity_per_round", return_value=0):
+            execute_action({"type": "roll_round", "actor": "pc", "tick_clock": False}, engine)
+        self.assertEqual(engine._resolve("pc").data["sanity"], 9)
+        charge = next(
+            row for row in engine.campaign.runtime["dicebound"]["document"]["procedures"]
+            if row["id"] == "charge_sanity"
+        )
+        amounts = [step.get("amount") for step in charge["steps"] if step.get("op") == "adjust"]
+        self.assertEqual(amounts, [{"ref": "toll"}])
+        fog = next(
+            row for row in engine.campaign.runtime["dicebound"]["document"]["values"]
+            if row["id"] == "sanity_fog"
+        )
+        self.assertEqual(fog["initial"], -1)
+
+    def test_the_third_clock_round_writes_captain_left_on_the_pin(self):
+        _, engine, _ = dock(armed=True)
+        execute_action({"type": "equip", "actor": "pc", "item": "lantern"}, engine)
+        for _ in range(3):
+            engine.roller = FakeRoller(faces=[1, 1, 1, 1])
+            execute_action({"type": "roll_round", "actor": "pc"}, engine)
+        self.assertEqual(engine.captain_state("pc"), "left")
+        self.assertEqual(
+            engine.campaign.procedure_state["values"]['["pc", "captain_left"]'],
+            1,
+        )
+
+    def test_a_hurt_face_writes_hit_points_on_the_pin(self):
+        _, engine, _ = dock(armed=True)
+        execute_action({"type": "equip", "actor": "pc", "item": "lantern"}, engine)
+        pc = engine._resolve("pc")
+        glass = next(die for die in pc.data["dice"] if die.get("id") == "glass")
+        index = next(i for i, face in enumerate(glass["faces"]) if not normalise_face(face))
+        pc.data["hurt_faces"] = [{"die": "glass", "index": index}]
+        engine.roller = FakeRoller(faces=[1, index + 1, 18])
+        execute_action({"type": "roll_round", "actor": "pc", "tick_clock": False}, engine)
+        self.assertEqual(pc.hp, 14)
+        self.assertEqual(engine.campaign.procedure_state["values"]['["pc", "hp"]'], 14)
+
+    def test_the_bargain_die_faces_come_from_the_pin(self):
+        from tests.test_dicebound import go
+
+        _, engine, _ = dock()
+        engine.campaign.current_location = "the-town-square"
+        engine.campaign.entity("the-curio-shop-keeper").data["location"] = "the-town-square"
+        engine.campaign.entity("pc").data["location"] = "the-town-square"
+        engine.add_item("pc", "red-seal-scrap")
+        execute_action({"type": "quilp_bargain", "actor": "pc"}, engine)
+        document = engine.campaign.runtime["dicebound"]["document"]
+        authored = next(row for row in document["dice"] if row["id"] == "ember")
+        held = engine._resolve("pc").data["dice"][4]
+        self.assertEqual(held["id"], "ember")
+        self.assertEqual(
+            [normalise_face(face) for face in held["faces"]],
+            [normalise_face(face) for face in authored["faces"]],
+        )
 
 
 def json_view(view, document):
