@@ -1097,6 +1097,12 @@ mod tests {
         conn.execute_batch(
             r#"
             PRAGMA user_version=3;
+            CREATE TABLE session_host (
+                campaign_id TEXT PRIMARY KEY,
+                state TEXT NOT NULL
+            );
+            INSERT INTO session_host (campaign_id, state)
+            VALUES ('played', '{"connections":{"ada":"played"}}');
             CREATE TABLE campaigns (
                 id TEXT PRIMARY KEY,
                 scenario_id TEXT NOT NULL,
@@ -1198,6 +1204,10 @@ mod tests {
         let other = store.load_campaign("other").unwrap();
         assert_eq!(other.procedure_state, json!({}));
         assert!(other.roller_state.is_none());
+        assert_eq!(
+            store.load_session_host("played").unwrap().as_deref(),
+            Some(r#"{"connections":{"ada":"played"}}"#)
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -1245,6 +1255,12 @@ mod tests {
         conn.execute_batch(
             r#"
             PRAGMA user_version=3;
+            CREATE TABLE session_host (
+                campaign_id TEXT PRIMARY KEY,
+                state TEXT NOT NULL
+            );
+            INSERT INTO session_host (campaign_id, state)
+            VALUES ('played', '{"connections":{"ada":"played"}}');
             CREATE TABLE campaigns (
                 id TEXT PRIMARY KEY,
                 scenario_id TEXT NOT NULL,

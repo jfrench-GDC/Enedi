@@ -1674,12 +1674,13 @@ class RustAuthority(unittest.TestCase):
             _light_book(), "seated-ids",
             party=[{"id": "ada", "name": "Ada", "hp": 10}, {"id": "bo", "name": "Bo", "hp": 10}],
         )
+        from dmcore.session_host import campaign_snapshot
         presence = SessionHost(store=self.store, path=live_path, campaign_id=engine.campaign.id)
-        presence.save(engine.campaign.id, {"id": engine.campaign.id})
+        presence.save(engine.campaign.id, campaign_snapshot(engine))
         presence.attach("ada", engine.campaign.id)
         presence.attach("bo", engine.campaign.id)
-        presence.claim("ada", "ada", "claim-ada")
-        presence.claim("bo", "bo", "claim-bo")
+        self.assertTrue(presence.claim("ada", "ada", "claim-ada").get("ok"))
+        self.assertTrue(presence.claim("bo", "bo", "claim-bo").get("ok"))
         with core_bridge.python_gameplay_disabled():
             desk = self._desk(engine, "ada")
             ok, error, _state = desk.run_act({
@@ -1734,63 +1735,133 @@ class RustAuthority(unittest.TestCase):
             self.assertEqual(_seat_resource(engine, "bo", "light"), 1)
             self.assertEqual(_seat_resource(engine, "ada", "light"), 1)
             campaign_id = engine.campaign.id
+            scenario = Scenario.from_dict({
+                "id": campaign_id, "title": "Room", "ruleset": "authority",
+                "starting_location": "hall",
+                "locations": [{"id": "hall", "name": "Hall"}],
+                "party": [
+                    {"id": "ada", "name": "Ada", "hp": 10},
+                    {"id": "bo", "name": "Bo", "hp": 10},
+                ],
+                "facts": [],
+            })
+            from dmcore.provider import ScriptedProvider
+            from dmcore.serve import App, NoSession, TABLE_CONNECTION, _request_ctx
+
+            def clear_request():
+                for name in ("connection_id", "seat", "gm", "command"):
+                    if hasattr(_request_ctx, name):
+                        delattr(_request_ctx, name)
+
+            self.addCleanup(clear_request)
+
+            def live_table(store, live_engine):
+                return App(
+                    scenario, live_engine, store,
+                    ScriptedProvider(["The room stays still."]),
+                    "table-token", campaign_id, seed=7, manual=True,
+                )
+
+            def as_seat(seat):
+                _request_ctx.connection_id = seat
+                _request_ctx.seat = seat
+                _request_ctx.gm = False
+
+            def as_table():
+                _request_ctx.connection_id = TABLE_CONNECTION
+                _request_ctx.seat = None
+                _request_ctx.gm = True
+
+            app = live_table(self.store, engine)
+            ada_ok, ada_err, ada_claim = app.claim_seat("ada")
+            self.assertTrue(ada_ok, ada_err)
+            bo_ok, bo_err, bo_claim = app.claim_seat("bo")
+            self.assertTrue(bo_ok, bo_err)
+            app.detach_connection("ada")
+            app.detach_connection("bo")
+            as_seat("ada")
+            with self.assertRaises(NoSession) as refused:
+                app.commit_action(App.run_act, {
+                    "type": "kernel_action", "action": "gain", "command_id": "retry",
+                })
+            self.assertEqual(refused.exception.body["code"], "NO_SESSION")
+            self.assertEqual(_seat_resource(app.engine, "ada", "light"), 1)
             self.store.close()
             self.store = StateStore(live_path, enable_mirror=False)
             self.addCleanup(self.store.close)
-            restored = SessionHost(store=self.store, path=live_path, campaign_id=campaign_id)
-            restored.restore(campaign_id)
-            self.assertEqual(restored.state["connections"].get("ada"), campaign_id)
-            self.assertEqual(restored.state["connections"].get("bo"), campaign_id)
             engine = Engine(
                 self.store.load_campaign(campaign_id),
                 store=self.store,
                 roller=roller_from_campaign(self.store.load_campaign(campaign_id)),
             )
-            execute_action({
-                "type": "kernel_action", "actor": "ada", "action": "gain",
-                "command_id": "retry",
-            }, engine)
-            execute_action({
-                "type": "kernel_action", "actor": "bo", "action": "gain",
-                "command_id": "bo-gain",
-            }, engine)
-            self.assertEqual(_seat_resource(engine, "ada", "light"), 1)
-            self.assertEqual(_seat_resource(engine, "bo", "light"), 1)
-            before = len(self.store.load_action_log(engine.campaign.id))
-            execute_action({
-                "type": "kernel_action", "actor": "ada", "action": "gain",
-            }, engine)
-            self.assertEqual(_seat_resource(engine, "ada", "light"), 2)
-            execute_action({
-                "type": "kernel_action", "actor": "ada", "action": "gain",
-            }, engine)
-            added = self.store.load_action_log(engine.campaign.id)[before:]
+            app = live_table(self.store, engine)
+            self.assertFalse(app.presence.gate("ada").get("ok"))
+            self.assertFalse(app.presence.gate("bo").get("ok"))
+            as_seat("ada")
+            with self.assertRaises(NoSession) as refused:
+                app.commit_action(App.run_act, {
+                    "type": "kernel_action", "action": "gain", "command_id": "retry",
+                })
+            self.assertEqual(refused.exception.body["code"], "NO_SESSION")
+            self.assertEqual(_seat_resource(app.engine, "ada", "light"), 1)
+            self.assertEqual(
+                [row["spec"].get("command_id") for row in self.store.load_action_log(campaign_id)].count("retry"),
+                1,
+            )
+            ada_ok, ada_err, _claimed = app.claim_seat("ada", reclaim_id=ada_claim["claim_id"])
+            self.assertTrue(ada_ok, ada_err)
+            bo_ok, bo_err, _claimed = app.claim_seat("bo", reclaim_id=bo_claim["claim_id"])
+            self.assertTrue(bo_ok, bo_err)
+            self.assertTrue(app.presence.gate("ada").get("ok"))
+            self.assertTrue(app.presence.gate("bo").get("ok"))
+            as_seat("ada")
+            ok, error, _state = app.commit_action(App.run_act, {
+                "type": "kernel_action", "action": "gain", "command_id": "retry",
+            })
+            self.assertTrue(ok, error)
+            as_seat("bo")
+            ok, error, _state = app.commit_action(App.run_act, {
+                "type": "kernel_action", "action": "gain", "command_id": "bo-gain",
+            })
+            self.assertTrue(ok, error)
+            self.assertEqual(_seat_resource(app.engine, "ada", "light"), 1)
+            self.assertEqual(_seat_resource(app.engine, "bo", "light"), 1)
+            as_seat("ada")
+            before = len(self.store.load_action_log(campaign_id))
+            ok, error, _state = app.commit_action(App.run_act, {
+                "type": "kernel_action", "action": "gain",
+            })
+            self.assertTrue(ok, error)
+            self.assertEqual(_seat_resource(app.engine, "ada", "light"), 2)
+            ok, error, _state = app.commit_action(App.run_act, {
+                "type": "kernel_action", "action": "gain",
+            })
+            self.assertTrue(ok, error)
+            added = self.store.load_action_log(campaign_id)[before:]
             self.assertEqual([row["spec"].get("command_id") for row in added], [None, None])
             self.assertTrue(all(row["ok"] for row in added))
-            self.assertEqual(_seat_resource(engine, "ada", "light"), 2)
-            ended = gm_desk.act(Mock(engine=engine), {
+            self.assertEqual(_seat_resource(app.engine, "ada", "light"), 2)
+            as_table()
+            ended = app.commit_action(App.gm_act, {
                 "op": "end_turn", "command_id": "gm-1",
             })["result"]
             self.assertEqual(ended["outcome"]["id"], "turn")
-            again = gm_desk.act(Mock(engine=engine), {
+            again = app.commit_action(App.gm_act, {
                 "op": "end_turn", "command_id": "gm-1",
             })["result"]
             self.assertTrue(again.get("duplicate"))
             self.assertEqual(
-                [row["spec"].get("command_id") for row in self.store.load_action_log(engine.campaign.id)].count("gm-1"),
+                [row["spec"].get("command_id") for row in self.store.load_action_log(campaign_id)].count("gm-1"),
                 1,
             )
             self.assertEqual(
-                [row["spec"].get("command_id") for row in self.store.load_action_log(engine.campaign.id)].count("retry"),
+                [row["spec"].get("command_id") for row in self.store.load_action_log(campaign_id)].count("retry"),
                 1,
             )
-            replayed = replay_playthrough(self.store, engine.campaign.id)
+            replayed = replay_playthrough(self.store, campaign_id)
             self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
-        self.store.close()
-        self.store = memory
-        held = self._open(_held("adjudicated"), "stale-replay")
-        with core_bridge.python_gameplay_disabled():
+            held = self._open(_held("adjudicated"), "stale-replay")
             started = execute_action({
                 "type": "kernel_action", "actor": "pc", "action": "mark",
             }, held)
@@ -1813,6 +1884,9 @@ class RustAuthority(unittest.TestCase):
             replayed = replay_playthrough(self.store, held.campaign.id)
             self.assertTrue(replayed["ok"], replayed.get("divergences"))
             self.assertEqual(_turns(held), 2)
+
+        self.store.close()
+        self.store = memory
 
 
 def _resource(engine, rid):

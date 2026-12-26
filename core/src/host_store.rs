@@ -2167,6 +2167,30 @@ mod tests {
             digest: "digest-wait-1",
             result: &result,
         };
+        let err = store
+            .finish_waiting_step_with_crash(
+                "played",
+                seq,
+                &finished,
+                None,
+                Some(&receipt),
+                Some(identity),
+                Some("identity"),
+            )
+            .unwrap_err();
+        assert!(err.contains("crash after identity write"), "{err}");
+        assert_eq!(
+            store.load_action_log("played").unwrap()[0]["receipt"]["status"],
+            "waiting_roll"
+        );
+        assert!(store.seated_command("played", "wait-1").unwrap().is_none());
+        let identity = SeatedIdentity {
+            campaign_id: "played",
+            command_id: "wait-1",
+            kind: "kernel_action",
+            digest: "digest-wait-1",
+            result: &result,
+        };
         store
             .finish_waiting_step(
                 "played",

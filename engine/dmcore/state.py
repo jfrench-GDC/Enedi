@@ -621,6 +621,7 @@ def restore_campaign_files(backup_dir: str, dest_sqlite: str) -> dict:
     # Drop live WAL/SHM so a stale journal cannot resurrect pre-restore rows.
     _remove_sqlite_tree(dest_sqlite)
     _copy_sqlite_tree(src_sqlite, dest_sqlite)
+    _assert_sqlite_integrity(dest_sqlite)
 
     src_mirror = os.path.join(backup_dir, _BACKUP_SQLITE_NAME + ".mnestic.db")
     dest_mirror = mirror_sidecar_path(dest_sqlite)

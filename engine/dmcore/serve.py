@@ -53,7 +53,7 @@ import sys
 import threading
 import time
 import traceback
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import copy, deepcopy
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -110,6 +110,64 @@ GM_COOKIE = "dm_gm"
 TABLE_CONNECTION = "table"
 ATTRS = ("Brawn", "Finesse", "Vision", "Insight")
 _request_ctx = threading.local()
+
+
+class _DraftStore:
+    """Read the live store during a draft. Writes wait for the campaign commit."""
+
+    def __init__(self, store):
+        self._store = store
+        self._writer = nullcontext()
+        self._tx_depth = 0
+
+    def transaction(self):
+        return nullcontext()
+
+    def seated_command(self, campaign_id: str, command_id: str):
+        return self._store.seated_command(campaign_id, command_id)
+
+    def load_action_log(self, campaign_id: str):
+        return self._store.load_action_log(campaign_id)
+
+
+def _flush_deferred_play_commits(store, campaign_id: str, pending: list) -> None:
+    """Write draft receipts with the campaign snapshot. A parked roll finishes in place."""
+    for step in pending:
+        spec = step.get("spec") if isinstance(step.get("spec"), dict) else {}
+        receipt = step.get("receipt") if isinstance(step.get("receipt"), dict) else None
+        command_id = step.get("command_id")
+        waiting_seq = None
+        if (
+            step.get("ok")
+            and isinstance(receipt, dict)
+            and receipt.get("status") != "waiting_roll"
+            and hasattr(store, "load_action_log")
+        ):
+            for row in reversed(store.load_action_log(campaign_id)):
+                row_receipt = row.get("receipt") if isinstance(row.get("receipt"), dict) else {}
+                row_spec = row.get("spec") if isinstance(row.get("spec"), dict) else {}
+                if row_receipt.get("status") != "waiting_roll":
+                    continue
+                if command_id and command_id not in {
+                    row_spec.get("command_id"), row_receipt.get("id"),
+                }:
+                    continue
+                waiting_seq = int(row["seq"])
+                break
+        if waiting_seq is not None and hasattr(store, "finish_waiting_step"):
+            store.finish_waiting_step(
+                campaign_id, waiting_seq, spec,
+                state=step.get("state"), receipt=receipt,
+                command_id=command_id, kind=spec.get("type") or "",
+                digest=step.get("digest"), result=step.get("result"),
+            )
+            continue
+        store.commit_play_step(
+            campaign_id, spec, ok=bool(step.get("ok")), error=step.get("error"),
+            chooser=step.get("chooser"), state=step.get("state"), receipt=receipt,
+            command_id=command_id, kind=spec.get("type") or "",
+            digest=step.get("digest"), result=step.get("result"),
+        )
 
 
 class NoSession(Exception):
@@ -3197,7 +3255,9 @@ class App:
         draft.engine.campaign = deepcopy(self.engine.campaign)
         draft.engine.roller = deepcopy(self.engine.roller)
         draft.engine._results = deepcopy(self.engine._results)
-        draft.engine.store = None
+        draft.engine.persist = False
+        draft.engine.store = _DraftStore(self.store)
+        draft.engine._deferred_play_commits = []
         draft.session = copy(self.session)
         draft.session.engine = draft.engine
         draft.session.turns = list(self.session.turns)
@@ -3223,11 +3283,19 @@ class App:
                 and contents == self._dump_transcript()
                 and draft.engine.campaign.roller_state == self.engine.campaign.roller_state
             )
+            pending = list(getattr(draft.engine, "_deferred_play_commits", []) or [])
+            if unchanged and not pending:
+                self.presence.state = held_presence
+                self.presence.persist()
+                return result
+            with self.store.transaction():
+                if not unchanged:
+                    self.store.create_campaign(draft.engine.campaign, transcript=contents)
+                _flush_deferred_play_commits(self.store, draft.engine.campaign.id, pending)
             if unchanged:
                 self.presence.state = held_presence
                 self.presence.persist()
                 return result
-            self.store.create_campaign(draft.engine.campaign, transcript=contents)
             draft.engine.store = self.store
             self.engine = draft.engine
             self.session = draft.session

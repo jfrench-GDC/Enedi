@@ -936,7 +936,7 @@ def _remember_host_settled(engine: Engine, command_id: str | None, spec: dict, r
 
 
 def _replay_host_settled(engine: Engine, spec: dict) -> dict | None:
-    """A live table draft has no store. The committed host receipt still replays."""
+    """The committed host receipt still replays when the stored digest omitted a field."""
     command_id, _digest = _command_identity(spec)
     host = getattr(engine, "session_host", None)
     replay = getattr(host, "replay_settled", None)
@@ -959,6 +959,19 @@ def replay_seated(engine: Engine, spec: dict) -> dict | None:
     if prior is None:
         return None
     if prior["digest"] != digest:
+        # A desk answer names the decision. A later execute_action retry may omit
+        # it. The host receipt treats that omission as the same command.
+        settled = _replay_host_settled(engine, spec)
+        if settled is not None:
+            if isinstance(settled, dict) and settled.get("ok") is False:
+                raise EngineError(str(settled.get("error") or "refused"))
+            if not isinstance(settled, dict):
+                return settled
+            delivered = dict(settled)
+            delivered["duplicate"] = True
+            if "ok" not in delivered:
+                delivered["ok"] = True
+            return delivered
         raise EngineError("command payload conflict")
     result = prior["result"]
     if isinstance(result, dict) and result.get("ok") is False:
@@ -1032,7 +1045,17 @@ def _commit_refusal(
     """
     store = getattr(engine, "store", None)
     campaign = getattr(engine, "campaign", None)
-    if store is None or campaign is None or not hasattr(store, "transaction"):
+    if campaign is None:
+        return
+    if store is None or isinstance(getattr(engine, "_deferred_play_commits", None), list):
+        _defer_play_commit(
+            engine, spec, ok=False, error=message, chooser=chooser,
+            receipt={"ok": False, "error": message},
+            command_id=command_id, digest=digest,
+            result={"ok": False, "error": message} if command_id and digest else None,
+        )
+        return
+    if not hasattr(store, "transaction"):
         return
     with store.transaction():
         _commit_play_step(
@@ -1066,6 +1089,29 @@ def _stored_receipt(engine: Engine, result: dict, command_id: str | None = None)
     return receipt
 
 
+def _defer_play_commit(
+    engine: Engine, spec: dict, *, ok: bool, error: str | None = None,
+    chooser: str | None = None, receipt: dict | None = None,
+    command_id: str | None = None, digest: str | None = None,
+    result: dict | None = None,
+) -> None:
+    """Keep a live-table draft receipt until the campaign commit publishes it."""
+    pending = getattr(engine, "_deferred_play_commits", None)
+    if not isinstance(pending, list):
+        return
+    pending.append({
+        "spec": dict(spec) if isinstance(spec, dict) else spec,
+        "ok": ok,
+        "error": error,
+        "chooser": chooser,
+        "receipt": dict(receipt) if isinstance(receipt, dict) else receipt,
+        "command_id": command_id,
+        "digest": digest,
+        "result": dict(result) if isinstance(result, dict) else result,
+        "state": _fingerprint(getattr(engine, "campaign", None)),
+    })
+
+
 def _commit_play_step(
     engine: Engine, spec: dict, *, ok: bool, error: str | None = None,
     chooser: str | None = None, receipt: dict | None = None,
@@ -1075,7 +1121,13 @@ def _commit_play_step(
     """Write the receipt, replay entry, and command identity together."""
     store = getattr(engine, "store", None)
     campaign = getattr(engine, "campaign", None)
-    if store is None or campaign is None:
+    if campaign is None:
+        return
+    if store is None or isinstance(getattr(engine, "_deferred_play_commits", None), list):
+        _defer_play_commit(
+            engine, spec, ok=ok, error=error, chooser=chooser, receipt=receipt,
+            command_id=command_id, digest=digest, result=result,
+        )
         return
     stored = receipt
     if stored is not None:
