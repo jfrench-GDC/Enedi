@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use crate::html::{esc, json_i64, json_text, signed};
-use crate::ui::{self, chip, pack, ratings, stat, track};
+use crate::ui::{self, chip, pack, ratings, stat, suggest_chip, track};
 
 pub const FAMILIES: [&str; 18] = [
     "dicebound",
@@ -1022,17 +1022,25 @@ fn quorum_play(state: &Value) -> String {
     } else {
         serde_json::json!({"type": challenge, "warrant": first_warrant})
     };
+    let revise_line = if first_warrant.is_empty() {
+        format!("I {revise} a warrant on the Frame")
+    } else {
+        format!("I {revise} warrant {first_warrant}")
+    };
     section(
         "Protocol moves",
         &plays_block(
-            &(chip(&quorum_move_label(&insert), &serde_json::json!({}), true)
-                + &chip(
-                    &quorum_move_label(&challenge),
-                    &challenge_spec,
-                    first_warrant.is_empty(),
-                )
-                + &chip(&quorum_move_label(&cite), &serde_json::json!({}), true)
-                + &chip(&quorum_move_label(&revise), &serde_json::json!({}), true)
+            &(suggest_chip(
+                &quorum_move_label(&insert),
+                &format!("I {insert} a warrant on the Frame with cites from the Ledger"),
+            ) + &chip(
+                &quorum_move_label(&challenge),
+                &challenge_spec,
+                first_warrant.is_empty(),
+            ) + &suggest_chip(
+                &quorum_move_label(&cite),
+                &format!("I {cite} Ledger facts onto a warrant"),
+            ) + &suggest_chip(&quorum_move_label(&revise), &revise_line)
                 + &chip(
                     &quorum_move_label(&retrieve),
                     &serde_json::json!({"type": retrieve}),
@@ -1160,6 +1168,17 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn button_for(html: &str, label: &str) -> String {
+        let needle = format!(">{label}</div>");
+        let end = html
+            .find(&needle)
+            .unwrap_or_else(|| panic!("{label} missing from {html}"));
+        let start = html[..end]
+            .rfind("<button")
+            .unwrap_or_else(|| panic!("{label} has no button in {html}"));
+        html[start..=end + needle.len()].to_string()
+    }
+
     #[test]
     fn every_catalogue_family_resolves() {
         for family in FAMILIES {
@@ -1199,6 +1218,29 @@ mod tests {
             "",
         );
         assert!(shipped.contains("Revise"), "{shipped}");
+        let propose = button_for(&shipped, "Propose");
+        let cite = button_for(&shipped, "Cite");
+        let revise = button_for(&shipped, "Revise");
+        assert!(
+            propose.contains(
+                "data-suggest=\"I propose a warrant on the Frame with cites from the Ledger\""
+            ),
+            "{propose}"
+        );
+        assert!(
+            propose.contains("data-suggest") && !propose.contains("disabled"),
+            "{propose}"
+        );
+        assert!(
+            cite.contains("data-suggest=\"I cite Ledger facts onto a warrant\""),
+            "{cite}"
+        );
+        assert!(!cite.contains("disabled"), "{cite}");
+        assert!(
+            revise.contains("data-suggest=\"I revise warrant w1\""),
+            "{revise}"
+        );
+        assert!(!revise.contains("disabled"), "{revise}");
         let renamed = play(
             &json!({
                 "system": {"family": "quorum"},
@@ -1218,7 +1260,26 @@ mod tests {
             "",
         );
         assert!(renamed.contains("Rewrite"), "{renamed}");
-        assert!(!renamed.contains("Revise"), "{renamed}");
+        assert!(!renamed.contains(">Revise</div>"), "{renamed}");
+        let lodge = button_for(&renamed, "Lodge");
+        let ground = button_for(&renamed, "Ground");
+        let rewrite = button_for(&renamed, "Rewrite");
+        assert!(
+            lodge.contains(
+                "data-suggest=\"I lodge a warrant on the Frame with cites from the Ledger\""
+            ),
+            "{lodge}"
+        );
+        assert!(!lodge.contains("disabled"), "{lodge}");
+        assert!(
+            ground.contains("data-suggest=\"I ground Ledger facts onto a warrant\""),
+            "{ground}"
+        );
+        assert!(
+            rewrite.contains("data-suggest=\"I rewrite warrant w1\""),
+            "{rewrite}"
+        );
+        assert!(!rewrite.contains("disabled"), "{rewrite}");
         let gumshoe = json!({
             "system": {"family": "gumshoe", "hands": true},
             "pc": {"investigative": {"Notice": 1}}

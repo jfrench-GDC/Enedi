@@ -1254,6 +1254,22 @@ fn bind_rail() {
 }
 
 fn bind_player_chips() {
+    for button in query_all("[data-suggest]") {
+        let line = button.get_attribute("data-suggest").unwrap_or_default();
+        let handler = Closure::wrap(Box::new(move |_event: Event| {
+            if PLAYER.with(|desk| desk.borrow().busy || desk.borrow().blocked.is_some()) {
+                return;
+            }
+            bind::set_input("input", &line);
+            if let Some(el) = by_id("input") {
+                if let Ok(element) = el.dyn_into::<HtmlElement>() {
+                    let _ = element.focus();
+                }
+            }
+        }) as Box<dyn FnMut(Event)>);
+        let _ = button.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
+        handler.forget();
+    }
     for button in query_all("[data-act]") {
         let spec = button.get_attribute("data-act").unwrap_or_default();
         let handler = Closure::wrap(Box::new(move |_event: Event| {
