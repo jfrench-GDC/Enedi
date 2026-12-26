@@ -92,8 +92,8 @@ class RustOpenPool(unittest.TestCase):
         self.addCleanup(overlay.stop)
         self.store = StateStore(enable_mirror=False)
 
-    def _open(self, campaign):
-        doc = open_pool_document()
+    def _open(self, campaign, doc=None):
+        doc = open_pool_document() if doc is None else doc
         systems.save_profile({
             "id": "open-pool", "name": "Open the pool", "family": "blank",
             "procedures": doc, "procedures_intent": "replace",
@@ -144,6 +144,19 @@ class RustOpenPool(unittest.TestCase):
         self.assertEqual(imported["scope"], "procedure_document")
         self.assertEqual(procedures.diagnose(branched), [])
         self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "pool")
+        engine = self._open("pool-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                opened = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "open_pool",
+                     "command_id": "pool-branched"},
+                    engine,
+                )
+                self.assertEqual(opened["outcome"]["id"], "resolved")
+                faces = [{"Brawn": 1}, {}, {"Finesse": 1}, {"Insight": 1}]
+                first = faces[int(engine.roller.history[-1].dice[0]) - 1]
+                self.assertEqual(_pool(engine, "ada"), first)
+                self.assertIsNone(_pool(engine, "bo"))
 
     def test_a_new_campaign_replaces_one_pool_and_leaves_the_other_seat(self):
         engine = self._open("pool-rust")

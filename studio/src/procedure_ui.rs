@@ -507,6 +507,7 @@ fn follow(k: &Kit, key: String, label: &str, open: impl Fn(&mut Studio) + 'stati
         .build(k)
         .w_full()
         .key(key)
+        .press_on_return()
 }
 
 pub fn inspector(s: &Studio, k: &Kit) -> El {

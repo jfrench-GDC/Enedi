@@ -521,22 +521,21 @@ fn a_sum_roll_without_the_separate_comparison_still_needs_a_difficulty() {
         }]
     });
     let err = import_checks(&profile(body.clone())).unwrap_err();
-    assert!(
-        err.contains("a roll without a difficulty cannot carry other steps"),
-        "{err}"
-    );
+    assert!(err.contains("a ruleset revision is required"), "{err}");
     assert!(!err.contains("/mode:"), "{err}");
 
-    let mut plain = body;
+    let mut plain = body.clone();
     plain["procedures"][0]["steps"][0]
         .as_object_mut()
         .unwrap()
         .remove("mode");
     let err = import_checks(&profile(plain)).unwrap_err();
-    assert!(
-        err.contains("a roll without a difficulty cannot carry other steps"),
-        "{err}"
-    );
+    assert!(err.contains("a ruleset revision is required"), "{err}");
+
+    let mut revised = body;
+    revised["revision"] = json!("1");
+    let imported = import_checks(&profile(revised)).expect("procedure document");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 #[test]
@@ -702,7 +701,7 @@ fn a_declared_fact_can_be_granted_and_a_branch_cannot() {
     let mut branched = check(json!([
         {"op": "branch", "when": {"ref": "success"}, "then": [
             {"op": "emit", "event": "learn", "for": "scenario", "payload": {"fact": "dock-barrel"}}
-        ], "else": []}
+        ]}
     ]));
     branched["facts"] = json!(["dock-barrel"]);
     let imported = import_checks(&profile(branched)).expect("branched fact");
@@ -775,7 +774,6 @@ fn a_placed_card_moves_from_the_pack_to_the_hand() {
         "op": "branch",
         "when": {"lit": true, "type": "boolean"},
         "then": [{"op": "move", "card": "lantern", "from": "pack", "to": "hand"}],
-        "else": []
     }]);
     let imported = import_checks(&profile(branched)).expect("branched move");
     assert_eq!(imported["scope"], json!("procedure_document"));
@@ -886,7 +884,6 @@ fn a_face_point_writes_brawn_on_a_blank_face() {
         "op": "branch",
         "when": {"lit": true, "type": "boolean"},
         "then": [{"op": "face", "resource": "brawn", "die": "iron", "index": 0, "attribute": "Brawn"}],
-        "else": []
     }]);
     let imported = import_checks(&profile(branched)).expect("branched face");
     assert_eq!(imported["scope"], json!("procedure_document"));
@@ -939,7 +936,6 @@ fn a_roll_replaces_the_pool_and_a_blank_face_adds_nothing() {
         "op": "branch",
         "when": {"lit": true, "type": "boolean"},
         "then": [{"op": "pool"}],
-        "else": []
     }]);
     let imported = import_checks(&profile(branched)).expect("branched pool");
     assert_eq!(imported["scope"], json!("procedure_document"));
@@ -1256,7 +1252,6 @@ fn a_reaction_meets_the_standing_face_and_a_short_pool_spends_nothing() {
         "op": "branch",
         "when": {"lit": true, "type": "boolean"},
         "then": [{"op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2}],
-        "else": []
     }]);
     let imported = import_checks(&profile(branched)).expect("branched react");
     assert_eq!(imported["scope"], json!("procedure_document"));
@@ -1356,7 +1351,6 @@ fn a_strike_spends_one_point_and_a_natural_twenty_is_not_doubled() {
         "op": "branch",
         "when": {"lit": true, "type": "boolean"},
         "then": [{"op": "strike", "attribute": "Brawn", "damage": 1, "ac": 10}],
-        "else": []
     }]);
     let imported = import_checks(&profile(branched)).expect("branched strike");
     assert_eq!(imported["scope"], json!("procedure_document"));
@@ -1666,6 +1660,7 @@ fn assigning_a_setting_overwrites_an_existing_balance_on_every_play() {
 fn shared_visibility_and_sheet_policy_import() {
     let body = json!({
         "version": 1,
+        "revision": "1",
         "resources": [
             {
                 "id": "hope",
@@ -1713,6 +1708,7 @@ fn shared_visibility_and_sheet_policy_import() {
 fn a_shared_resource_publishes_when_other_write_is_false() {
     let body = json!({
         "version": 1,
+        "revision": "1",
         "resources": [{
             "id": "alarm",
             "label": "Alarm",
@@ -1798,4 +1794,47 @@ fn a_combined_face_adds_every_attribute_to_the_pool() {
     over["dice"][0]["faces"][0] = json!({"Brawn": 2, "Insight": 2});
     let err = import_checks(&profile(over)).unwrap_err();
     assert!(err.contains("at most 3"), "{err}");
+}
+
+#[test]
+fn import_and_compile_refuse_a_procedure_diagnose_fault() {
+    let body = json!({
+        "version": 1,
+        "revision": "1",
+        "procedures": [{
+            "id": "search",
+            "player_action": true,
+            "steps": [
+                {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "pool"},
+                {"op": "commit"}
+            ]
+        }]
+    });
+    let err = import_checks(&profile(body.clone())).unwrap_err();
+    assert!(err.contains("a procedure needs a label"), "{err}");
+    let compiled = compile_bundle(&profile(body));
+    assert_eq!(compiled["ok"], json!(false), "{compiled}");
+    let messages: Vec<&str> = compiled["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["message"].as_str().unwrap_or(""))
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("a procedure needs a label")),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn diagnose_accepts_every_wave3_overlay() {
+    for family in [
+        "d20", "fifth", "fourth", "osr", "tiny", "icrpg", "gurps", "ore",
+    ] {
+        let document = enedi_core::wave3::document(family).expect(family);
+        let faults = enedi_core::procedure_diagnose::diagnose(&document);
+        assert!(faults.is_empty(), "{family}: {faults:?}");
+    }
 }

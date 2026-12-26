@@ -1148,6 +1148,21 @@ pub fn compile_bundle(source: &Value) -> Value {
         });
     }
     if let Some(document) = procedure_document {
+        let diagnosed = crate::procedure_diagnose::diagnose(&document);
+        if !diagnosed.is_empty() {
+            return json!({
+                "ok": false,
+                "diagnostics": diagnosed.iter().map(|row| json!({
+                    "path": row.path,
+                    "code": "INVALID",
+                    "message": row.message,
+                })).collect::<Vec<_>>(),
+                "draft": ruleset,
+                "report": Value::Null,
+                "actions": [],
+                "counts": {"procedures": 0, "values": 0},
+            });
+        }
         return procedure_bundle(source, &document, ruleset);
     }
     let report = compile(&ruleset);

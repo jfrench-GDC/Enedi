@@ -1325,6 +1325,7 @@ mod tests {
             "procedures",
             json!({
                 "version": 1,
+                "revision": "1",
                 "procedures": [{
                     "id": "keep",
                     "label": "Keep",

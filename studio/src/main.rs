@@ -4374,9 +4374,47 @@ mod tests {
         (id, next)
     }
 
+    fn overlay_preview_procedure(family: &str) -> &'static str {
+        match family {
+            "d20" => "save",
+            "fifth" | "fourth" | "osr" => "attack",
+            "tiny" => "advantage",
+            "icrpg" => "hard",
+            "gurps" => "defense",
+            "ore" => "strike",
+            other => panic!("no preview procedure for {other}"),
+        }
+    }
+
+    fn preview_opened_overlay(rt: &mut Runtime<Studio>, family: &str) {
+        use model::DesignTool;
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(rt);
+        let procedure = overlay_preview_procedure(family);
+        click(rt, &format!("procedure-{procedure}"));
+        settle(rt);
+        assert!(
+            rt.find("native-run").is_some(),
+            "{family} native preview stayed hidden"
+        );
+        click(rt, "native-run");
+        settle(rt);
+        let preview = rt
+            .state
+            .drafts
+            .values()
+            .map(|edit| edit.text.clone())
+            .find(|text| text.contains("Ran ·") || text.contains("Waiting ·"))
+            .unwrap_or_default();
+        assert!(
+            preview.contains("Ran · completed"),
+            "{family} native preview did not complete: {preview}"
+        );
+    }
+
     #[test]
     fn a_catalog_wave3_overlay_opens_as_an_editable_blank_book() {
-        use model::DesignTool;
         for family in [
             "d20", "fifth", "fourth", "osr", "tiny", "icrpg", "gurps", "ore",
         ] {
@@ -4403,30 +4441,7 @@ mod tests {
                 }
                 other => panic!("{family} overlay book was not ready: {other:?}"),
             }
-            if family == "d20" {
-                rt.state.show_design(DesignTool::Engine);
-                rt.invalidate();
-                settle(&mut rt);
-                click(&mut rt, "procedure-save");
-                settle(&mut rt);
-                assert!(
-                    rt.find("native-run").is_some(),
-                    "native preview stayed hidden"
-                );
-                click(&mut rt, "native-run");
-                settle(&mut rt);
-                let preview = rt
-                    .state
-                    .drafts
-                    .values()
-                    .map(|edit| edit.text.clone())
-                    .find(|text| text.contains("Ran ·") || text.contains("Waiting ·"))
-                    .unwrap_or_default();
-                assert!(
-                    preview.contains("Ran ·") || preview.contains("Waiting ·"),
-                    "native preview did not run the overlay: {preview}"
-                );
-            }
+            preview_opened_overlay(&mut rt, family);
             let shipped = enedi_core::wave3::document(family).expect("shipped overlay");
             let (edited_id, edited_initial) = edit_opened_overlay(&mut rt, family);
             let reopened = save_book(&rt.state.open_book_doc().unwrap().clone());
@@ -4471,12 +4486,6 @@ mod tests {
     #[test]
     fn keyboard_opens_a_catalog_overlay_and_edits_its_value() {
         use rune::{Key, KeyEvent, Mods};
-        let mut rt = studio();
-        rt.set_full_keyboard_access(true);
-        rt.on_key = Some(on_key);
-        rt.state.show_my_rules();
-        rt.invalidate();
-        settle(&mut rt);
         fn press_key(rt: &mut Runtime<Studio>, key: Key) {
             rt.key(KeyEvent {
                 key,
@@ -4485,7 +4494,7 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         fn tab_to(rt: &mut Runtime<Studio>, key: &str) {
-            for _ in 0..240 {
+            for _ in 0..320 {
                 if rt.presented_focus_key() == Some(key) {
                     for _ in 0..40 {
                         let Some((x, y)) = rt.find(key) else { break };
@@ -4493,7 +4502,8 @@ mod tests {
                             break;
                         }
                         let dy = if y >= 752.0 { -480.0 } else { 480.0 };
-                        rt.wheel(x.clamp(360.0, 860.0), 420.0, dy);
+                        let at = if x < 240.0 { x } else { x.clamp(360.0, 860.0) };
+                        rt.wheel(at, 420.0, dy);
                         rt.frame(1.0 / 60.0);
                     }
                     return;
@@ -4505,54 +4515,150 @@ mod tests {
                 rt.presented_focus_key()
             );
         }
-        tab_to(&mut rt, "wave3-overlay-d20");
-        press_key(&mut rt, Key::Enter);
-        settle(&mut rt);
-        assert_eq!(
-            rt.state
-                .mechanic("procedures")
-                .and_then(|doc| doc["revision"].as_str().map(str::to_owned)),
-            Some("m2-d20-wave3".into())
-        );
-        tab_to(&mut rt, "engine-side-values");
-        press_key(&mut rt, Key::Text(" ".into()));
-        settle(&mut rt);
-        for _ in 0..40 {
-            let Some((x, y)) = rt.find("ev:target") else {
-                break;
-            };
-            if (8.0..1192.0).contains(&x) && (8.0..752.0).contains(&y) {
-                break;
-            }
-            let dy = if y >= 752.0 { -480.0 } else { 480.0 };
-            rt.wheel(x.clamp(360.0, 860.0), 420.0, dy);
-            rt.frame(1.0 / 60.0);
-        }
-        let mut edited = false;
-        for _ in 0..240 {
-            if rt.presented_focus_key() == Some("input") {
-                let before = rt.state.mechanic("target").and_then(|value| value.as_i64());
-                press_key(&mut rt, Key::Down);
-                settle(&mut rt);
-                let after = rt.state.mechanic("target").and_then(|value| value.as_i64());
-                if after == before.map(|value| value - 1) {
-                    edited = true;
-                    break;
+        fn nudge_focused_number(
+            rt: &mut Runtime<Studio>,
+            family: &str,
+            id: &str,
+            down: bool,
+        ) -> bool {
+            for _ in 0..320 {
+                if rt.presented_focus_key() == Some("input") {
+                    let before = if family == "tiny" {
+                        overlay_resource_initial(
+                            &rt.state.mechanic("procedures").unwrap_or_default(),
+                            id,
+                        )
+                    } else {
+                        rt.state.mechanic(id).and_then(|value| value.as_i64())
+                    };
+                    press_key(rt, if down { Key::Down } else { Key::Up });
+                    settle(rt);
+                    let after = if family == "tiny" {
+                        overlay_resource_initial(
+                            &rt.state.mechanic("procedures").unwrap_or_default(),
+                            id,
+                        )
+                    } else {
+                        rt.state.mechanic(id).and_then(|value| value.as_i64())
+                    };
+                    let expected = if down {
+                        before.map(|value| value - 1)
+                    } else {
+                        before.map(|value| value + 1)
+                    };
+                    if after == expected {
+                        return true;
+                    }
+                    if after != before {
+                        press_key(rt, if down { Key::Up } else { Key::Down });
+                        settle(rt);
+                    }
                 }
-                if after != before {
-                    press_key(&mut rt, Key::Up);
+                press_key(rt, Key::Tab);
+            }
+            false
+        }
+        for family in [
+            "d20", "fifth", "fourth", "osr", "tiny", "icrpg", "gurps", "ore",
+        ] {
+            let mut rt = studio();
+            rt.set_full_keyboard_access(true);
+            rt.on_key = Some(on_key);
+            rt.state.show_my_rules();
+            rt.invalidate();
+            settle(&mut rt);
+            tab_to(&mut rt, &format!("wave3-overlay-{family}"));
+            press_key(&mut rt, Key::Enter);
+            settle(&mut rt);
+            assert_eq!(
+                rt.state
+                    .mechanic("procedures")
+                    .and_then(|doc| doc["revision"].as_str().map(str::to_owned)),
+                Some(format!("m2-{family}-wave3")),
+                "{family}"
+            );
+            tab_to(&mut rt, "nav-design-values");
+            press_key(&mut rt, Key::Enter);
+            settle(&mut rt);
+            let (edited_id, edited_initial) = if family == "tiny" {
+                tab_to(&mut rt, "values-tab-tracks");
+                press_key(&mut rt, Key::Enter);
+                settle(&mut rt);
+                tab_to(&mut rt, "definition-resources-hp");
+                press_key(&mut rt, Key::Enter);
+                settle(&mut rt);
+                assert!(
+                    nudge_focused_number(&mut rt, family, "hp", false),
+                    "keyboard did not edit tiny hp"
+                );
+                let procedures = rt.state.mechanic("procedures").expect("tiny procedures");
+                let next = overlay_resource_initial(&procedures, "hp").expect("hp starting value");
+                assert_eq!(next, 3, "tiny hp starts at 2");
+                ("hp".to_string(), next)
+            } else {
+                if rt.find("values-tab-rules").is_some() {
+                    tab_to(&mut rt, "values-tab-rules");
+                    press_key(&mut rt, Key::Enter);
                     settle(&mut rt);
                 }
+                let procedures = rt.state.mechanic("procedures").expect("overlay procedures");
+                let id = procedures["values"][0]["id"]
+                    .as_str()
+                    .expect("overlay value id")
+                    .to_string();
+                let before = overlay_value_initial(&procedures, &id).expect("overlay value");
+                assert!(
+                    nudge_focused_number(&mut rt, family, &id, true),
+                    "{family} keyboard did not edit {id}"
+                );
+                let procedures = rt.state.mechanic("procedures").expect("edited procedures");
+                let next = overlay_value_initial(&procedures, &id).expect("edited overlay value");
+                assert_eq!(next, before - 1, "{family}");
+                (id, next)
+            };
+            tab_to(&mut rt, "save");
+            press_key(&mut rt, Key::Enter);
+            settle(&mut rt);
+            let reopened = save_book(&rt.state.open_book_doc().unwrap().clone());
+            if family == "tiny" {
+                assert_eq!(
+                    overlay_resource_initial(
+                        &reopened["book"]["mechanics"]["procedures"],
+                        &edited_id
+                    ),
+                    Some(edited_initial),
+                    "{family}"
+                );
+            } else {
+                assert_eq!(
+                    overlay_value_initial(&reopened["book"]["mechanics"]["procedures"], &edited_id),
+                    Some(edited_initial),
+                    "{family}"
+                );
             }
-            press_key(&mut rt, Key::Tab);
+            assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
+            tab_to(&mut rt, "nav-design-engine");
+            press_key(&mut rt, Key::Enter);
+            settle(&mut rt);
+            let procedure = overlay_preview_procedure(family);
+            tab_to(&mut rt, &format!("procedure-{procedure}"));
+            press_key(&mut rt, Key::Enter);
+            settle(&mut rt);
+            tab_to(&mut rt, "native-run");
+            press_key(&mut rt, Key::Enter);
+            settle(&mut rt);
+            let preview = rt
+                .state
+                .drafts
+                .values()
+                .map(|edit| edit.text.clone())
+                .find(|text| text.contains("Ran ·") || text.contains("Waiting ·"))
+                .unwrap_or_default();
+            assert!(
+                preview.contains("Ran · completed"),
+                "{family} keyboard native preview did not complete: {preview}"
+            );
         }
-        assert!(edited, "keyboard did not edit the overlay target");
-        let procedures = rt.state.mechanic("procedures").expect("keyboard overlay");
-        assert_eq!(overlay_value_initial(&procedures, "target"), Some(14));
-        assert_eq!(
-            rt.state.mechanic("target").and_then(|value| value.as_i64()),
-            Some(14)
-        );
     }
 
     /// `cargo test shoot_m2_wave3_overlay -- --ignored`.
@@ -5159,6 +5265,7 @@ mod tests {
             "procedures",
             serde_json::json!({
                 "version": 1,
+                "revision": "1",
                 "procedures": [{
                     "id": "glance",
                     "label": "Glance",
@@ -5196,6 +5303,7 @@ mod tests {
             "procedures",
             serde_json::json!({
                 "version": 1,
+                "revision": "1",
                 "instruments": [{
                     "id": "omen",
                     "faces": [

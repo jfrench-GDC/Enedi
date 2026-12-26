@@ -1,0 +1,1672 @@
+//! Static checks for a version-1 procedure document.
+//!
+//! The messages name the control that owns the fault. Import and compile call
+//! this before they treat a document as runnable.
+
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+const TYPES: &[&str] = &[
+    "number",
+    "boolean",
+    "entity",
+    "collection",
+    "roll",
+    "card",
+    "token",
+    "condition",
+];
+const SCOPES: &[&str] = &[
+    "procedure",
+    "parent",
+    "turn",
+    "encounter",
+    "session",
+    "campaign",
+];
+const LIFETIMES: &[&str] = &["temporary", "retained", "persistent"];
+const VISIBILITY: &[&str] = &["public", "owner", "selected", "gm"];
+const OWNERS: &[&str] = &[
+    "personal", "shared", "party", "opponent", "location", "global",
+];
+const TARGETS: &[&str] = &["self", "ally", "opponent", "object", "everyone", "random"];
+const OPS: &[&str] = &[
+    "roll",
+    "read",
+    "compare",
+    "set",
+    "adjust",
+    "condition",
+    "choice",
+    "wait",
+    "call",
+    "repeat",
+    "branch",
+    "commit",
+    "cancel",
+    "draw",
+    "shuffle",
+    "move",
+    "place",
+    "amend",
+    "face",
+    "pool",
+    "react",
+    "strike",
+    "reveal",
+    "search",
+    "exchange",
+    "exhaust",
+    "ready",
+    "token_draw",
+    "token_transfer",
+    "token_face",
+    "token_return",
+    "effect",
+    "emit",
+    "end",
+    "advance",
+    "unlock",
+    "target",
+    "reroll",
+];
+const MODES: &[&str] = &["sum", "highest", "lowest", "successes", "pool"];
+const ROUNDS: &[&str] = &["floor", "ceil", "nearest", "zero"];
+const CALCS: &[&str] = &[
+    "add", "sub", "mul", "div", "half", "cap", "min", "max", "eq", "gt", "lt", "gte", "lte",
+];
+const READINGS: &[&str] = &[
+    "highest",
+    "lowest",
+    "sum",
+    "difference",
+    "count",
+    "successes",
+    "margin",
+    "faces",
+    "hit",
+    "width",
+    "height",
+];
+const PILE_READINGS: &[&str] = &["count", "digest", "icons", "ungrounded"];
+const DOC_KEYS: &[&str] = &[
+    "version",
+    "revision",
+    "resources",
+    "tracks",
+    "conditions",
+    "zones",
+    "dice",
+    "pools",
+    "pool",
+    "blows",
+    "cards",
+    "tokens",
+    "procedures",
+    "time",
+    "ends",
+    "events",
+    "sheet",
+    "presents",
+    "facts",
+    "values",
+    "instruments",
+];
+const PROC_KEYS: &[&str] = &[
+    "id",
+    "label",
+    "player_action",
+    "automation_level",
+    "inputs",
+    "outputs",
+    "actor",
+    "available",
+    "cost",
+    "reads",
+    "steps",
+    "visibility",
+    "group",
+    "when",
+    "sources",
+];
+const STEP_COMMON: &[&str] = &[
+    "op",
+    "as",
+    "scope",
+    "lifetime",
+    "visibility",
+    "label",
+    "source",
+    "version",
+];
+const SHEET_NAMED: &[&str] = &[
+    "field",
+    "track",
+    "skill",
+    "action",
+    "investigative",
+    "modifier",
+    "stat",
+    "attribute",
+];
+const SHEET_FLAGS: &[&str] = &["fate_points", "stress", "retrieve_bonus"];
+const FAMILY_IGNORED: &[&str] = &[
+    "difficulty",
+    "again",
+    "cancel_ones",
+    "botch",
+    "marginal_at",
+    "complete_at",
+    "exceptional_at",
+    "success_at",
+    "modifiers",
+    "extra",
+    "keep",
+    "keep_n",
+    "explode",
+];
+const DIFFICULTY_KEYS: &[&str] = &["dc", "difficulty", "ac", "target"];
+const EXTERNAL_KEYS: &[&str] = &["domain", "allowed", "audience", "timeout", "continuation"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub path: String,
+    pub message: String,
+}
+
+/// Every static problem in a procedure document.
+pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
+    let mut diags = Vec::new();
+    let Some(object) = document.as_object() else {
+        diags.push(diag("procedures", "a ruleset is a procedure document"));
+        return diags;
+    };
+    unknown(object, "procedures", DOC_KEYS, &mut diags);
+    if document.get("version").and_then(Value::as_i64) != Some(1) {
+        diags.push(diag("procedures.version", "version 1 is required"));
+    }
+    if document
+        .get("revision")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|revision| !revision.is_empty())
+        .is_none()
+    {
+        diags.push(diag(
+            "procedures.revision",
+            "a ruleset revision is required",
+        ));
+    }
+
+    let mut resources: BTreeMap<String, &Value> = BTreeMap::new();
+    for (index, row) in rows(document, "resources").iter().enumerate() {
+        let path = format!("resources.{index}");
+        let Some(map) = row.as_object() else {
+            diags.push(diag(&path, "a resource needs an id"));
+            continue;
+        };
+        unknown(
+            map,
+            &path,
+            &[
+                "id",
+                "label",
+                "min",
+                "max",
+                "initial",
+                "owner",
+                "sheet",
+                "other_write",
+                "type",
+                "visibility",
+                "missing",
+                "read",
+            ],
+            &mut diags,
+        );
+        let rid = ident(row.get("id"), &format!("{path}.id"), &mut diags);
+        if resources.contains_key(&rid) {
+            diags.push(diag(&path, "duplicate resource"));
+        }
+        resources.insert(rid, row);
+        let owner = row
+            .get("owner")
+            .and_then(Value::as_str)
+            .unwrap_or("personal");
+        if !OWNERS.contains(&owner) {
+            diags.push(diag(&format!("{path}.owner"), "unknown ownership"));
+        }
+        if row.get("type").is_some_and(|value| value != "number") {
+            diags.push(diag(&format!("{path}.type"), "expected a number"));
+        }
+        if let Some(visibility) = row.get("visibility") {
+            if !matches!(visibility.as_str(), Some("public" | "owner" | "gm")) {
+                diags.push(diag(
+                    &format!("{path}.visibility"),
+                    "choose everyone, this character, or the GM",
+                ));
+            }
+        }
+        let initial = row.get("initial").cloned().unwrap_or(Value::from(0));
+        let maximum = row.get("max").cloned().unwrap_or_else(|| initial.clone());
+        let minimum = row.get("min").cloned().unwrap_or(Value::from(0));
+        if !is_int(&initial) || !is_int(&maximum) || !is_int(&minimum) {
+            diags.push(diag(&path, "amounts are whole numbers"));
+        } else if initial.as_i64() > maximum.as_i64()
+            || initial.as_i64() < Some(minimum.as_i64().unwrap_or(0))
+        {
+            diags.push(diag(
+                &format!("{path}.initial"),
+                "the starting amount does not fit",
+            ));
+        }
+        if let Some(flag) = row.get("other_write") {
+            if !flag.is_boolean() || (flag == &Value::Bool(true) && owner != "personal") {
+                diags.push(diag(
+                    &format!("{path}.other_write"),
+                    "choose a personal resource and a boolean permission",
+                ));
+            }
+        }
+        sheet_binding(row.get("sheet"), &format!("{path}.sheet"), &mut diags);
+        if row.get("sheet").is_some() && owner != "personal" {
+            diags.push(diag(
+                &format!("{path}.sheet"),
+                "a sheet binding requires a personal resource",
+            ));
+        }
+        if let Some(missing) = row.get("missing") {
+            if !matches!(missing.as_str(), Some("optional" | "required")) {
+                diags.push(diag(
+                    &format!("{path}.missing"),
+                    "keep the starting value or require the sheet",
+                ));
+            }
+        }
+        if let Some(read) = row.get("read") {
+            if !matches!(read.as_str(), Some("seed" | "execution")) {
+                diags.push(diag(
+                    &format!("{path}.read"),
+                    "seed once or read the sheet at execution",
+                ));
+            }
+        }
+        if (row.get("missing").is_some() || row.get("read").is_some()) && row.get("sheet").is_none()
+        {
+            diags.push(diag(&path, "missing and read need a sheet binding"));
+        }
+    }
+
+    for (index, row) in rows(document, "facts").iter().enumerate() {
+        let path = format!("facts.{index}");
+        if let Some(name) = row.as_str() {
+            ident(Some(&Value::String(name.to_string())), &path, &mut diags);
+        } else if let Some(map) = row.as_object() {
+            unknown(map, &path, &["id", "label", "type"], &mut diags);
+            ident(row.get("id"), &format!("{path}.id"), &mut diags);
+            if row.get("type").is_some_and(|value| value != "fact") {
+                diags.push(diag(&format!("{path}.type"), "expected a fact"));
+            }
+        } else {
+            diags.push(diag(&path, "a fact needs a name"));
+        }
+    }
+
+    let mut tracks: BTreeMap<String, &Value> = BTreeMap::new();
+    for (index, row) in rows(document, "tracks").iter().enumerate() {
+        let path = format!("tracks.{index}");
+        if row.get("id").is_some() {
+            let tid = ident(row.get("id"), &format!("{path}.id"), &mut diags);
+            if tracks.contains_key(&tid) {
+                diags.push(diag(&path, "duplicate track"));
+            }
+            tracks.insert(tid, row);
+            let lo = row.get("min").cloned().unwrap_or(Value::from(0));
+            let start = row.get("initial").cloned().unwrap_or(Value::from(0));
+            let hi = row.get("max");
+            if !is_int(&lo)
+                || !is_int(&start)
+                || start.as_i64() < lo.as_i64()
+                || hi.is_some_and(|value| !is_int(value) || start.as_i64() > value.as_i64())
+            {
+                diags.push(diag(&path, "check the starting value and track bounds"));
+            }
+        } else {
+            diags.push(diag(&path, "a track needs an id"));
+        }
+    }
+
+    for (index, row) in rows(document, "zones").iter().enumerate() {
+        let path = format!("zones.{index}");
+        let Some(map) = row.as_object() else {
+            diags.push(diag(&path, "a zone needs an id"));
+            continue;
+        };
+        unknown(
+            map,
+            &path,
+            &["id", "initial", "owner", "visibility"],
+            &mut diags,
+        );
+        ident(row.get("id"), &format!("{path}.id"), &mut diags);
+        if row
+            .get("owner")
+            .is_some_and(|owner| owner.as_str().map(str::trim).unwrap_or("").is_empty())
+        {
+            diags.push(diag(&format!("{path}.owner"), "unknown ownership"));
+        }
+        if let Some(visibility) = row.get("visibility") {
+            if visibility
+                .as_str()
+                .is_none_or(|name| !VISIBILITY.contains(&name))
+            {
+                diags.push(diag(&format!("{path}.visibility"), "unknown visibility"));
+            }
+        }
+    }
+    for (index, row) in rows(document, "cards").iter().enumerate() {
+        let path = format!("cards.{index}");
+        if row.as_str().is_some() {
+            ident(Some(row), &path, &mut diags);
+            continue;
+        }
+        let Some(map) = row.as_object() else {
+            diags.push(diag(&path, "a card needs an id"));
+            continue;
+        };
+        unknown(
+            map,
+            &path,
+            &["id", "label", "icons", "cites", "gap", "text", "plays"],
+            &mut diags,
+        );
+        ident(row.get("id"), &format!("{path}.id"), &mut diags);
+    }
+
+    let mut dice_ids = BTreeSet::new();
+    for (index, row) in rows(document, "dice").iter().enumerate() {
+        let path = format!("dice.{index}");
+        let Some(map) = row.as_object() else {
+            diags.push(diag(&path, "a die needs an id, a cap, and faces"));
+            continue;
+        };
+        unknown(map, &path, &["id", "cap", "faces"], &mut diags);
+        let did = ident(row.get("id"), &format!("{path}.id"), &mut diags);
+        if !dice_ids.insert(did) {
+            diags.push(diag(&path, "duplicate die"));
+        }
+        let cap = row.get("cap");
+        let mut cap_n = 0;
+        if cap.is_none_or(|value| !is_int(value) || value.as_i64().unwrap_or(0) < 1) {
+            diags.push(diag(&format!("{path}.cap"), "a die needs a positive cap"));
+        } else {
+            cap_n = cap.and_then(Value::as_i64).unwrap_or(0);
+        }
+        let Some(faces) = row.get("faces").and_then(Value::as_array) else {
+            diags.push(diag(
+                &format!("{path}.faces"),
+                "a die needs at least one face",
+            ));
+            continue;
+        };
+        if faces.is_empty() {
+            diags.push(diag(
+                &format!("{path}.faces"),
+                "a die needs at least one face",
+            ));
+            continue;
+        }
+        for (face_index, face) in faces.iter().enumerate() {
+            let face_path = format!("{path}.faces.{face_index}");
+            let Some(map) = face.as_object() else {
+                diags.push(diag(&face_path, "a face is blank or a map of attributes"));
+                continue;
+            };
+            let mut total = 0;
+            for (name, count) in map {
+                if name.trim().is_empty() || name.chars().any(char::is_whitespace) {
+                    diags.push(diag(&face_path, "a face attribute needs a short name"));
+                }
+                if !is_int(count) || count.as_i64().unwrap_or(0) < 1 {
+                    diags.push(diag(
+                        &format!("{face_path}.{name}"),
+                        "a face shows a positive pip count",
+                    ));
+                } else {
+                    total += count.as_i64().unwrap_or(0);
+                }
+            }
+            if cap_n > 0 && total > cap_n {
+                diags.push(diag(
+                    &face_path,
+                    &format!("a face may hold at most {cap_n} points"),
+                ));
+            }
+        }
+    }
+
+    let Some(procedures) = document.get("procedures").and_then(Value::as_array) else {
+        diags.push(diag("procedures", "a ruleset needs a procedure"));
+        return diags;
+    };
+    if procedures.is_empty() {
+        diags.push(diag("procedures", "a ruleset needs a procedure"));
+        return diags;
+    }
+
+    let mut known: BTreeMap<String, &Value> = BTreeMap::new();
+    for row in procedures {
+        if let Some(id) = row.get("id").and_then(Value::as_str) {
+            known.insert(id.to_string(), row);
+        }
+    }
+    let mut by_id = BTreeSet::new();
+    let mut calls: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
+    for (index, proc) in procedures.iter().enumerate() {
+        let mut path = format!("procedures.{index}");
+        let Some(map) = proc.as_object() else {
+            diags.push(diag(&path, "a procedure is a document"));
+            continue;
+        };
+        unknown(map, &path, PROC_KEYS, &mut diags);
+        if proc
+            .get("player_action")
+            .is_some_and(|value| !value.is_boolean())
+        {
+            diags.push(diag(
+                &format!("{path}.player_action"),
+                "choose player action or internal call",
+            ));
+        }
+        let pid = ident(proc.get("id"), &format!("{path}.id"), &mut diags);
+        path = format!(
+            "procedures.{}",
+            if pid.is_empty() {
+                index.to_string()
+            } else {
+                pid.clone()
+            }
+        );
+        if !pid.is_empty() && !by_id.insert(pid.clone()) {
+            diags.push(diag(
+                &format!("{path}.id"),
+                "a procedure name is used twice",
+            ));
+        }
+        if proc
+            .get("label")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+            .is_none()
+        {
+            diags.push(diag(&format!("{path}.label"), "a procedure needs a label"));
+        }
+        if let Some(level) = proc.get("automation_level") {
+            if !matches!(
+                level.as_str(),
+                Some("automated" | "assisted" | "adjudicated" | "manual")
+            ) {
+                diags.push(diag(
+                    &format!("{path}.automation_level"),
+                    "automation is automated, assisted, adjudicated or manual",
+                ));
+            }
+        }
+        for field in ["group", "when"] {
+            if proc.get(field).is_some_and(|value| !value.is_string()) {
+                diags.push(diag(
+                    &format!("{path}.{field}"),
+                    &format!("a procedure {field} is text"),
+                ));
+            }
+        }
+        if proc.get("available").is_some_and(contradicts) {
+            diags.push(diag(
+                &format!("{path}.available"),
+                "these conditions contradict each other",
+            ));
+        }
+        let mut env: BTreeMap<String, String> = BTreeMap::new();
+        for inp in proc
+            .get("inputs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(_) = inp.as_object() else {
+                diags.push(diag(
+                    &format!("{path}.inputs"),
+                    "an input needs a name and a type",
+                ));
+                continue;
+            };
+            let name = inp.get("name").and_then(Value::as_str).unwrap_or("");
+            let mut kind = inp.get("type").and_then(Value::as_str).unwrap_or("");
+            if !TYPES.contains(&kind) {
+                diags.push(diag(
+                    &format!("{path}.inputs.{}", if name.is_empty() { "?" } else { name }),
+                    "unknown input type",
+                ));
+                kind = "number";
+            }
+            if let Some(scope) = inp.get("scope") {
+                if scope.as_str().is_none_or(|value| !SCOPES.contains(&value)) {
+                    diags.push(diag(
+                        &format!("{path}.inputs.{name}.scope"),
+                        "unknown scope",
+                    ));
+                }
+            }
+            if let Some(lifetime) = inp.get("lifetime") {
+                if lifetime
+                    .as_str()
+                    .is_none_or(|value| !LIFETIMES.contains(&value))
+                {
+                    diags.push(diag(
+                        &format!("{path}.inputs.{name}.lifetime"),
+                        "unknown lifetime",
+                    ));
+                }
+            }
+            if let Some(visibility) = inp.get("visibility") {
+                if visibility
+                    .as_str()
+                    .is_none_or(|value| !VISIBILITY.contains(&value))
+                {
+                    diags.push(diag(
+                        &format!("{path}.inputs.{name}.visibility"),
+                        "unknown visibility",
+                    ));
+                }
+            }
+            env.insert(format!("input.{name}"), kind.to_string());
+            env.insert(name.to_string(), kind.to_string());
+        }
+        for read in proc
+            .get("reads")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(name) = read.get("name").and_then(Value::as_str) {
+                let kind = read
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("number")
+                    .to_string();
+                env.insert(format!("parent.{name}"), kind.clone());
+                env.insert(name.to_string(), kind);
+            }
+        }
+        for rid in resources.keys() {
+            env.insert(format!("resource.{rid}"), "number".into());
+            env.insert(format!("aim.resource.{rid}"), "number".into());
+        }
+        for row in rows(document, "values") {
+            if let Some(id) = row.get("id").and_then(Value::as_str) {
+                let kind = match row.get("type").and_then(Value::as_str) {
+                    Some("switch") => "boolean",
+                    Some("list" | "table") => "collection",
+                    Some("dice") => "entity",
+                    _ => "number",
+                };
+                env.insert(format!("value.{id}"), kind.into());
+            }
+        }
+        for tid in tracks.keys() {
+            env.insert(format!("track.{tid}"), "number".into());
+        }
+        for zone in rows(document, "zones") {
+            if let Some(id) = zone.get("id").and_then(Value::as_str) {
+                env.insert(format!("zone.{id}"), "collection".into());
+            }
+        }
+        for card in rows(document, "cards") {
+            if let Some(id) = card
+                .as_str()
+                .or_else(|| card.get("id").and_then(Value::as_str))
+            {
+                env.insert(format!("card.{id}"), "card".into());
+            }
+        }
+        if proc.get("player_action").and_then(Value::as_bool) == Some(true) {
+            if let Some(guard) = proc.get("available") {
+                if guard.as_object().is_some_and(|map| {
+                    map.contains_key("calc") || map.contains_key("all") || map.contains_key("any")
+                }) && value_type(guard, &env, &format!("{path}.available"), &mut diags)
+                    != "boolean"
+                {
+                    diags.push(diag(
+                        &format!("{path}.available"),
+                        "a requirement must be boolean",
+                    ));
+                }
+            }
+        }
+        for cost in proc
+            .get("cost")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let cpath = format!("{path}.cost");
+            let Some(resource) = cost.get("resource").and_then(Value::as_str) else {
+                diags.push(diag(
+                    &cpath,
+                    "the cost names a resource that does not exist",
+                ));
+                continue;
+            };
+            let Some(row) = resources.get(resource) else {
+                diags.push(diag(
+                    &cpath,
+                    "the cost names a resource that does not exist",
+                ));
+                continue;
+            };
+            let amount = cost.get("amount").cloned().unwrap_or(Value::from(1));
+            if !is_int(&amount) || amount.as_i64().unwrap_or(0) < 1 {
+                diags.push(diag(
+                    &format!("{cpath}.amount"),
+                    "a cost is a positive amount",
+                ));
+            } else {
+                let maximum = row
+                    .get("max")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_else(|| amount.as_i64().unwrap_or(1));
+                if amount.as_i64().unwrap_or(0) > maximum {
+                    diags.push(diag(&cpath, "this cost can never be paid"));
+                }
+            }
+        }
+        let steps = proc.get("steps").and_then(Value::as_array);
+        if steps.is_none_or(|rows| rows.is_empty()) {
+            diags.push(diag(&format!("{path}.steps"), "a procedure has no steps"));
+        }
+        let mut assigned = BTreeSet::new();
+        let mut proc_calls = Vec::new();
+        walk_steps(
+            steps.map(Vec::as_slice).unwrap_or(&[]),
+            &mut env,
+            &mut assigned,
+            &mut proc_calls,
+            &format!("{path}.steps"),
+            &mut diags,
+            &resources,
+            &known,
+        );
+        calls.insert(pid, proc_calls);
+        for out in proc
+            .get("outputs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if out
+                .get("type")
+                .and_then(Value::as_str)
+                .is_none_or(|kind| !TYPES.contains(&kind))
+            {
+                diags.push(diag(
+                    &format!("{path}.outputs"),
+                    "an output needs a name and a type",
+                ));
+                continue;
+            }
+            let name = out.get("name").and_then(Value::as_str).unwrap_or("");
+            let kind = out.get("type").and_then(Value::as_str).unwrap_or("");
+            if !assigned.contains(name) && !env.contains_key(name) {
+                diags.push(diag(
+                    &format!("{path}.outputs.{name}"),
+                    "this output is never produced",
+                ));
+            } else if env.get(name).is_some_and(|have| have != kind)
+                && !(kind == "number" && env.get(name).map(String::as_str) == Some("boolean"))
+                && env.get(name).map(String::as_str) != Some(kind)
+            {
+                diags.push(diag(
+                    &format!("{path}.outputs.{name}"),
+                    &format!(
+                        "this output is {}, and the procedure says {kind}",
+                        env.get(name).map(String::as_str).unwrap_or("missing")
+                    ),
+                ));
+            }
+        }
+    }
+    cycles(&calls, &mut diags);
+    diags
+}
+
+#[allow(clippy::too_many_arguments)]
+fn walk_steps(
+    steps: &[Value],
+    env: &mut BTreeMap<String, String>,
+    assigned: &mut BTreeSet<String>,
+    calls: &mut Vec<(String, bool)>,
+    path: &str,
+    diags: &mut Vec<Diagnostic>,
+    resources: &BTreeMap<String, &Value>,
+    procedures: &BTreeMap<String, &Value>,
+) {
+    for (index, step) in steps.iter().enumerate() {
+        let at = format!("{path}.{index}");
+        let Some(map) = step.as_object() else {
+            diags.push(diag(&format!("{at}.op"), "unknown operation"));
+            continue;
+        };
+        let op = step.get("op").and_then(Value::as_str).unwrap_or("");
+        if !OPS.contains(&op) {
+            diags.push(diag(&format!("{at}.op"), "unknown operation"));
+            continue;
+        }
+        unknown(map, &at, &step_keys(op), diags);
+        match op {
+            "roll" => {
+                let count = step
+                    .get("count")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({"lit": 1}));
+                value_type(&count, env, &format!("{at}.count"), diags);
+                if let Some(mode) = step.get("mode") {
+                    let family = step.get("instrument").and_then(Value::as_str) == Some("family");
+                    if mode.as_str().is_none_or(|name| !MODES.contains(&name)) && !family {
+                        diags.push(diag(&format!("{at}.mode"), "unknown die reading"));
+                    }
+                }
+                if step.get("instrument").and_then(Value::as_str) == Some("family") {
+                    if step
+                        .get("family")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .is_none()
+                        || step
+                            .get("call")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|name| !name.is_empty())
+                            .is_none()
+                    {
+                        diags.push(diag(&at, "a family roll names its ruleset and its call"));
+                    }
+                    let passed = step.get("with");
+                    if passed.is_some_and(|value| !value.is_object()) {
+                        diags.push(diag(
+                            &format!("{at}.with"),
+                            "a family roll passes named values",
+                        ));
+                    } else if let Some(map) = passed.and_then(Value::as_object) {
+                        for (key, node) in map {
+                            value_type(node, env, &format!("{at}.with.{key}"), diags);
+                        }
+                    }
+                    for key in FAMILY_IGNORED {
+                        if step.get(*key).is_some() {
+                            diags.push(diag(
+                                &format!("{at}.{key}"),
+                                &format!("ignored argument {key}"),
+                            ));
+                        }
+                    }
+                    let named = passed.and_then(Value::as_object);
+                    if step.get("against").is_some()
+                        && named.is_none_or(|map| {
+                            DIFFICULTY_KEYS.iter().all(|key| !map.contains_key(*key))
+                        })
+                    {
+                        diags.push(diag(&format!("{at}.against"), "ignored argument against"));
+                    }
+                }
+                let name = step.get("as").and_then(Value::as_str).unwrap_or("");
+                if name.is_empty() {
+                    diags.push(diag(&format!("{at}.as"), "a roll needs a name"));
+                } else {
+                    env.insert(name.to_string(), "roll".into());
+                    assigned.insert(name.to_string());
+                }
+                for (mod_index, modifier) in step
+                    .get("modifiers")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    if modifier.is_object() {
+                        value_type(
+                            modifier.get("value").unwrap_or(&Value::Null),
+                            env,
+                            &format!("{at}.modifiers.{mod_index}"),
+                            diags,
+                        );
+                    }
+                }
+                if let Some(against) = step.get("against") {
+                    value_type(against, env, &format!("{at}.against"), diags);
+                }
+            }
+            "set" => {
+                let inferred = if step.get("type").is_none() {
+                    value_type(
+                        step.get("value").unwrap_or(&Value::Null),
+                        env,
+                        &format!("{at}.value"),
+                        diags,
+                    )
+                } else {
+                    String::new()
+                };
+                let kind = step
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or(inferred.as_str());
+                if step
+                    .get("type")
+                    .is_some_and(|value| value.as_str().is_none_or(|name| !TYPES.contains(&name)))
+                {
+                    diags.push(diag(&format!("{at}.type"), "unknown value type"));
+                } else {
+                    value_type(
+                        step.get("value").unwrap_or(&Value::Null),
+                        env,
+                        &format!("{at}.value"),
+                        diags,
+                    );
+                }
+                let name = step
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .or_else(|| step.get("as").and_then(Value::as_str))
+                    .unwrap_or("");
+                if !name.is_empty() {
+                    env.insert(
+                        name.to_string(),
+                        if TYPES.contains(&kind) {
+                            kind.to_string()
+                        } else {
+                            "number".into()
+                        },
+                    );
+                    assigned.insert(name.to_string());
+                }
+            }
+            "read" => {
+                value_type(
+                    &serde_json::json!({
+                        "read": step.get("roll"),
+                        "reading": step.get("reading").cloned().unwrap_or(Value::from("sum")),
+                    }),
+                    env,
+                    &at,
+                    diags,
+                );
+                if let Some(name) = step.get("as").and_then(Value::as_str) {
+                    env.insert(name.to_string(), "number".into());
+                    assigned.insert(name.to_string());
+                }
+            }
+            "compare" => {
+                let left = value_type(
+                    step.get("left").unwrap_or(&Value::Null),
+                    env,
+                    &format!("{at}.left"),
+                    diags,
+                );
+                let right = value_type(
+                    step.get("right").unwrap_or(&Value::Null),
+                    env,
+                    &format!("{at}.right"),
+                    diags,
+                );
+                if left != right {
+                    diags.push(diag(&at, "the two sides are different kinds of value"));
+                }
+                if let Some(name) = step.get("as").and_then(Value::as_str) {
+                    env.insert(name.to_string(), "number".into());
+                    assigned.insert(name.to_string());
+                }
+            }
+            "choice" => {
+                if let Some(external) = step.get("external") {
+                    if !external.is_object() {
+                        diags.push(diag(
+                            &format!("{at}.external"),
+                            "an external decision is typed",
+                        ));
+                    } else if let Some(map) = external.as_object() {
+                        unknown(map, &format!("{at}.external"), EXTERNAL_KEYS, diags);
+                        if external
+                            .get("domain")
+                            .is_some_and(|domain| !declared_domain(domain))
+                        {
+                            diags.push(diag(
+                                &format!("{at}.external.domain"),
+                                "a domain is a declared set of answers",
+                            ));
+                        }
+                        if !answer_space(step) {
+                            diags.push(diag(
+                                &format!("{at}.external"),
+                                "an external decision names allowed results or a declared domain",
+                            ));
+                        }
+                    }
+                } else if step
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .is_none_or(Vec::is_empty)
+                {
+                    diags.push(diag(&format!("{at}.options"), "a choice needs options"));
+                }
+                let kind = step
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("boolean");
+                if !TYPES.contains(&kind) {
+                    diags.push(diag(&format!("{at}.type"), "unknown value type"));
+                }
+                if let Some(name) = step.get("as").and_then(Value::as_str) {
+                    env.insert(name.to_string(), kind.to_string());
+                    assigned.insert(name.to_string());
+                }
+            }
+            "call" => {
+                let callee = step
+                    .get("procedure")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                calls.push((callee.clone(), step.get("max_depth").is_some()));
+                if callee.is_empty() {
+                    diags.push(diag(
+                        &format!("{at}.procedure"),
+                        "name the procedure to run",
+                    ));
+                }
+                let inputs = step.get("inputs");
+                if inputs.is_some_and(|value| !value.is_object()) {
+                    diags.push(diag(&format!("{at}.inputs"), "inputs are named values"));
+                } else if let Some(map) = inputs.and_then(Value::as_object) {
+                    for (key, value) in map {
+                        value_type(value, env, &format!("{at}.inputs.{key}"), diags);
+                    }
+                }
+                if let Some(callee_proc) = procedures.get(&callee) {
+                    let mapped = inputs.and_then(Value::as_object);
+                    for spec in callee_proc
+                        .get("inputs")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Some(name) = spec.get("name").and_then(Value::as_str) {
+                            if mapped.is_none_or(|map| !map.contains_key(name)) {
+                                diags.push(diag(
+                                    &format!("{at}.inputs.{name}"),
+                                    &format!("map the input {name}"),
+                                ));
+                            }
+                        }
+                    }
+                    for out in callee_proc
+                        .get("outputs")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Some(name) = out.get("name").and_then(Value::as_str) {
+                            env.insert(
+                                name.to_string(),
+                                out.get("type")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("number")
+                                    .to_string(),
+                            );
+                            assigned.insert(name.to_string());
+                        }
+                    }
+                    if let Some(name) = step.get("as").and_then(Value::as_str) {
+                        env.insert(name.to_string(), "number".into());
+                        assigned.insert(name.to_string());
+                    }
+                }
+                if let Some(depth) = step.get("max_depth") {
+                    if !is_int(depth) || !(1..=32).contains(&depth.as_i64().unwrap_or(0)) {
+                        diags.push(diag(&format!("{at}.max_depth"), "depth is from 1 to 32"));
+                    }
+                }
+            }
+            "repeat" => {
+                let max = step.get("max");
+                if max.is_none_or(|value| {
+                    !is_int(value) || !(1..=32).contains(&value.as_i64().unwrap_or(0))
+                }) {
+                    diags.push(diag(
+                        &format!("{at}.max"),
+                        "repetition needs a bound from 1 to 32",
+                    ));
+                }
+                if let Some(stop) = step.get("stop_when") {
+                    value_type(stop, env, &format!("{at}.stop_when"), diags);
+                }
+                if let Some(over) = step.get("over") {
+                    if value_type(over, env, &format!("{at}.over"), diags) != "collection" {
+                        diags.push(diag(&format!("{at}.over"), "repeat over a collection"));
+                    }
+                    if let Some(name) = step.get("as").and_then(Value::as_str) {
+                        env.insert(name.to_string(), "entity".into());
+                        assigned.insert(name.to_string());
+                    }
+                }
+                walk_steps(
+                    step.get("steps")
+                        .and_then(Value::as_array)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]),
+                    env,
+                    assigned,
+                    calls,
+                    &format!("{at}.steps"),
+                    diags,
+                    resources,
+                    procedures,
+                );
+            }
+            "branch" => {
+                let when = step.get("when");
+                if when.is_none_or(|value| !value.is_object() || value.get("fact").is_none()) {
+                    value_type(
+                        when.unwrap_or(&Value::Null),
+                        env,
+                        &format!("{at}.when"),
+                        diags,
+                    );
+                }
+                if when.is_some_and(|value| value.get("lit") == Some(&Value::Bool(false)))
+                    && step.get("then").is_some()
+                {
+                    diags.push(diag(&format!("{at}.then"), "this branch can never run"));
+                }
+                if when.is_some_and(|value| value.get("lit") == Some(&Value::Bool(true)))
+                    && step.get("else").is_some()
+                {
+                    diags.push(diag(&format!("{at}.else"), "this branch can never run"));
+                }
+                walk_steps(
+                    step.get("then")
+                        .and_then(Value::as_array)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]),
+                    env,
+                    assigned,
+                    calls,
+                    &format!("{at}.then"),
+                    diags,
+                    resources,
+                    procedures,
+                );
+                walk_steps(
+                    step.get("else")
+                        .and_then(Value::as_array)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]),
+                    env,
+                    assigned,
+                    calls,
+                    &format!("{at}.else"),
+                    diags,
+                    resources,
+                    procedures,
+                );
+            }
+            "adjust" | "advance" => {
+                if step.get("target").and_then(Value::as_str) == Some("other") {
+                    let target = step
+                        .get("resource")
+                        .and_then(Value::as_str)
+                        .and_then(|id| resources.get(id));
+                    let personal = target
+                        .and_then(|row| row.get("owner"))
+                        .and_then(Value::as_str)
+                        == Some("personal");
+                    let writable = target
+                        .and_then(|row| row.get("other_write"))
+                        .and_then(Value::as_bool)
+                        == Some(true);
+                    if op != "adjust" || step.get("track").is_some() || !personal || !writable {
+                        diags.push(diag(
+                            &format!("{at}.target"),
+                            "allow another seat to write this personal resource",
+                        ));
+                    }
+                }
+                if op == "advance" && step.get("track").is_none() {
+                    diags.push(diag(&format!("{at}.track"), "choose a track"));
+                }
+                if let Some(track) = step.get("track").and_then(Value::as_str) {
+                    if !env.contains_key(&format!("track.{track}")) {
+                        diags.push(diag(
+                            &format!("{at}.track"),
+                            &format!("missing reference {track}"),
+                        ));
+                    }
+                }
+                if let Some(resource) = step.get("resource").and_then(Value::as_str) {
+                    if !resources.contains_key(resource) {
+                        diags.push(diag(
+                            &format!("{at}.resource"),
+                            &format!("missing reference {resource}"),
+                        ));
+                    }
+                }
+                if let Some(amount) = step.get("amount") {
+                    if !(op == "advance" && is_int(amount)) {
+                        value_type(amount, env, &format!("{at}.amount"), diags);
+                    }
+                }
+            }
+            "reroll" => {
+                value_type(
+                    &serde_json::json!({"read": step.get("roll"), "reading": "sum"}),
+                    env,
+                    &at,
+                    diags,
+                );
+            }
+            "target" => {
+                if step
+                    .get("who")
+                    .and_then(Value::as_str)
+                    .is_none_or(|who| !TARGETS.contains(&who))
+                {
+                    diags.push(diag(&format!("{at}.who"), "unknown target"));
+                }
+                if let Some(name) = step.get("as").and_then(Value::as_str) {
+                    let kind = if step.get("who").and_then(Value::as_str) == Some("everyone") {
+                        "collection"
+                    } else {
+                        "entity"
+                    };
+                    env.insert(name.to_string(), kind.into());
+                    assigned.insert(name.to_string());
+                }
+            }
+            "wait" => {
+                if !matches!(
+                    step.get("kind").and_then(Value::as_str),
+                    Some("reaction" | "participant" | "choice" | "before" | "after")
+                ) {
+                    diags.push(diag(
+                        &format!("{at}.kind"),
+                        "a wait is a choice, a participant, a reaction, or a before or after window",
+                    ));
+                }
+                if let Some(procedure) = step.get("procedure").and_then(Value::as_str) {
+                    calls.push((procedure.to_string(), true));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn cycles(calls: &BTreeMap<String, Vec<(String, bool)>>, diags: &mut Vec<Diagnostic>) {
+    let mut visiting = BTreeSet::new();
+    let mut done = BTreeSet::new();
+    fn walk(
+        pid: &str,
+        calls: &BTreeMap<String, Vec<(String, bool)>>,
+        visiting: &mut BTreeSet<String>,
+        done: &mut BTreeSet<String>,
+        diags: &mut Vec<Diagnostic>,
+    ) {
+        if done.contains(pid) || !calls.contains_key(pid) {
+            return;
+        }
+        if visiting.contains(pid) {
+            return;
+        }
+        visiting.insert(pid.to_string());
+        for (callee, bounded) in calls.get(pid).into_iter().flatten() {
+            if callee.is_empty() {
+                continue;
+            }
+            if !calls.contains_key(callee) {
+                diags.push(diag(
+                    &format!("procedures.{pid}"),
+                    &format!("missing reference {callee}"),
+                ));
+                continue;
+            }
+            if visiting.contains(callee) && !bounded {
+                diags.push(diag(
+                    &format!("procedures.{pid}"),
+                    &format!("{pid} calls {callee} with no depth bound"),
+                ));
+            } else if !done.contains(callee) {
+                walk(callee, calls, visiting, done, diags);
+            }
+        }
+        visiting.remove(pid);
+        done.insert(pid.to_string());
+    }
+    for pid in calls.keys() {
+        walk(pid, calls, &mut visiting, &mut done, diags);
+    }
+}
+
+fn value_type(
+    node: &Value,
+    env: &BTreeMap<String, String>,
+    path: &str,
+    diags: &mut Vec<Diagnostic>,
+) -> String {
+    let Some(map) = node.as_object() else {
+        diags.push(diag(
+            path,
+            "a value is a literal, a reference, a reading, or arithmetic",
+        ));
+        return "number".into();
+    };
+    if let Some(lit) = map.get("lit") {
+        if let Some(declared) = map.get("type") {
+            if declared.as_str().is_none_or(|kind| !TYPES.contains(&kind)) {
+                diags.push(diag(&format!("{path}.type"), "unknown value type"));
+            }
+            if let Some(kind) = declared.as_str() {
+                return kind.to_string();
+            }
+        }
+        if lit.is_boolean() {
+            return "boolean".into();
+        }
+        if is_int(lit) || lit.is_f64() {
+            return "number".into();
+        }
+        if lit.is_string() {
+            return "entity".into();
+        }
+        if lit.is_array() {
+            return "collection".into();
+        }
+        diags.push(diag(path, "this literal needs a type"));
+        return "number".into();
+    }
+    if let Some(name) = map.get("ref").and_then(Value::as_str) {
+        let Some(kind) = env.get(name) else {
+            diags.push(diag(path, &format!("missing reference {name}")));
+            return "number".into();
+        };
+        if let Some(reading) = map.get("reading") {
+            if reading.as_str() == Some("matching") {
+                if !name.starts_with("resource.") {
+                    diags.push(diag(path, "a matching reading needs a resource"));
+                }
+                if map.get("at").is_none() {
+                    diags.push(diag(
+                        &format!("{path}.at"),
+                        "a matching reading needs the digest",
+                    ));
+                }
+            } else {
+                if reading
+                    .as_str()
+                    .is_none_or(|value| !PILE_READINGS.contains(&value))
+                {
+                    diags.push(diag(&format!("{path}.reading"), "unknown reading"));
+                }
+                if !(name.starts_with("zone.") || name.starts_with("card.")) {
+                    diags.push(diag(path, "a pile reading needs a zone or a card"));
+                }
+                if reading.as_str() == Some("icons") && map.get("at").is_none() {
+                    diags.push(diag(
+                        &format!("{path}.at"),
+                        "an icon reading needs the icon name",
+                    ));
+                }
+            }
+            return "number".into();
+        }
+        return kind.clone();
+    }
+    if map.contains_key("read") {
+        let roll = map.get("read").and_then(Value::as_str).unwrap_or("");
+        let have = env.get(roll).map(String::as_str);
+        if have != Some("roll") && !have.is_some_and(|kind| kind.starts_with("roll")) {
+            if !env.contains_key(roll) {
+                diags.push(diag(path, &format!("missing reference {roll}")));
+            } else if !matches!(have, Some("roll" | "card" | "token")) {
+                diags.push(diag(path, &format!("{roll} is not a captured result")));
+            }
+        }
+        let reading = map.get("reading").and_then(Value::as_str).unwrap_or("sum");
+        if !READINGS.contains(&reading) {
+            diags.push(diag(&format!("{path}.reading"), "unknown reading"));
+        }
+        return if reading == "faces" {
+            "collection".into()
+        } else {
+            "number".into()
+        };
+    }
+    if map.contains_key("all") || map.contains_key("any") {
+        let key = if map.contains_key("all") {
+            "all"
+        } else {
+            "any"
+        };
+        let parts = map.get(key).and_then(Value::as_array);
+        if parts.is_none_or(Vec::is_empty) {
+            diags.push(diag(
+                &format!("{path}.{key}"),
+                "a requirement needs a condition",
+            ));
+        } else if let Some(parts) = parts {
+            for (index, part) in parts.iter().enumerate() {
+                if value_type(part, env, &format!("{path}.{key}.{index}"), diags) != "boolean" {
+                    diags.push(diag(
+                        &format!("{path}.{key}.{index}"),
+                        "a requirement must be boolean",
+                    ));
+                }
+            }
+        }
+        return "boolean".into();
+    }
+    if map.contains_key("calc") {
+        let op = map.get("calc").and_then(Value::as_str).unwrap_or("");
+        if !CALCS.contains(&op) {
+            diags.push(diag(&format!("{path}.calc"), "unknown arithmetic"));
+        }
+        let args = map.get("of").and_then(Value::as_array);
+        if args.is_none_or(Vec::is_empty) {
+            diags.push(diag(&format!("{path}.of"), "arithmetic needs a value"));
+        } else if let Some(args) = args {
+            for (index, arg) in args.iter().enumerate() {
+                let kind = value_type(arg, env, &format!("{path}.of.{index}"), diags);
+                if matches!(op, "eq" | "gt" | "lt" | "gte" | "lte") {
+                    continue;
+                }
+                if kind != "number" {
+                    diags.push(diag(
+                        &format!("{path}.of.{index}"),
+                        "arithmetic takes numbers",
+                    ));
+                }
+            }
+        }
+        if let Some(rounding) = map.get("round") {
+            if rounding
+                .as_str()
+                .is_none_or(|value| !ROUNDS.contains(&value))
+            {
+                diags.push(diag(
+                    &format!("{path}.round"),
+                    "rounding is floor, ceil, nearest, or zero",
+                ));
+            }
+        }
+        return if matches!(op, "eq" | "gt" | "lt" | "gte" | "lte") {
+            "boolean".into()
+        } else {
+            "number".into()
+        };
+    }
+    if map.contains_key("not") || map.contains_key("fact") || map.contains_key("below") {
+        return "boolean".into();
+    }
+    diags.push(diag(
+        path,
+        "a value is a literal, a reference, a reading, or arithmetic",
+    ));
+    "number".into()
+}
+
+fn contradicts(node: &Value) -> bool {
+    let mut found = Vec::new();
+    facts(node, true, &mut found);
+    let yes: BTreeSet<_> = found
+        .iter()
+        .filter(|(_, sign)| *sign)
+        .map(|(name, _)| name.clone())
+        .collect();
+    let no: BTreeSet<_> = found
+        .iter()
+        .filter(|(_, sign)| !*sign)
+        .map(|(name, _)| name.clone())
+        .collect();
+    yes.intersection(&no).next().is_some()
+}
+
+fn facts(node: &Value, sign: bool, found: &mut Vec<(String, bool)>) {
+    let Some(map) = node.as_object() else {
+        return;
+    };
+    if let Some(parts) = map.get("all").and_then(Value::as_array) {
+        for part in parts {
+            facts(part, sign, found);
+        }
+    } else if let Some(parts) = map.get("any").and_then(Value::as_array) {
+        for part in parts {
+            facts(part, sign, found);
+        }
+    } else if let Some(inner) = map.get("not") {
+        facts(inner, !sign, found);
+    } else if let Some(name) = map.get("fact").and_then(Value::as_str) {
+        found.push((name.to_string(), sign));
+    }
+}
+
+fn declared_domain(domain: &Value) -> bool {
+    if domain.as_str() == Some("integer") {
+        return true;
+    }
+    let Some(map) = domain.as_object() else {
+        return false;
+    };
+    if map.get("type").and_then(Value::as_str) != Some("integer") {
+        return false;
+    }
+    if map
+        .keys()
+        .any(|key| !matches!(key.as_str(), "type" | "min" | "max"))
+    {
+        return false;
+    }
+    if map.get("min").is_some_and(|value| !is_int(value)) {
+        return false;
+    }
+    if map.get("max").is_some_and(|value| !is_int(value)) {
+        return false;
+    }
+    true
+}
+
+fn answer_space(step: &Value) -> bool {
+    if step
+        .get("options")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| !rows.is_empty())
+    {
+        return true;
+    }
+    let Some(external) = step.get("external").and_then(Value::as_object) else {
+        return false;
+    };
+    if external
+        .get("allowed")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| !rows.is_empty())
+    {
+        return true;
+    }
+    external.get("domain").is_some_and(declared_domain)
+}
+
+fn sheet_binding(sheet: Option<&Value>, path: &str, diags: &mut Vec<Diagnostic>) {
+    let Some(sheet) = sheet else {
+        return;
+    };
+    let Some(map) = sheet.as_object() else {
+        diags.push(diag(path, "sheet needs one binding"));
+        return;
+    };
+    if map.len() != 1 {
+        diags.push(diag(path, "sheet needs one binding"));
+        return;
+    }
+    let (kind, value) = map.iter().next().unwrap();
+    if SHEET_NAMED.contains(&kind.as_str()) {
+        if value
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .is_none()
+        {
+            diags.push(diag(path, "sheet needs a named field"));
+        }
+        return;
+    }
+    if SHEET_FLAGS.contains(&kind.as_str()) {
+        if value != &Value::Bool(true) {
+            diags.push(diag(path, "sheet flag must be true"));
+        }
+        return;
+    }
+    diags.push(diag(path, "unknown sheet binding"));
+}
+
+fn step_keys(op: &str) -> Vec<&'static str> {
+    let extra: &[&str] = match op {
+        "roll" => &[
+            "count",
+            "sides",
+            "mode",
+            "instrument",
+            "difficulty",
+            "again",
+            "cancel_ones",
+            "botch",
+            "marginal_at",
+            "complete_at",
+            "exceptional_at",
+            "success_at",
+            "modifiers",
+            "against",
+            "extra",
+            "keep",
+            "keep_n",
+            "explode",
+            "zero",
+            "family",
+            "call",
+            "with",
+        ],
+        "read" => &["roll", "reading", "at"],
+        "compare" => &["left", "right", "lower_wins"],
+        "set" => &["name", "value", "type"],
+        "adjust" => &["resource", "track", "amount", "set", "target"],
+        "condition" => &["id", "target", "duration", "remove"],
+        "choice" => &["options", "type", "participant", "prompt", "external"],
+        "wait" => &["kind", "procedure", "optional", "prompt"],
+        "call" => &["procedure", "inputs", "max_depth"],
+        "repeat" => &["max", "steps", "stop_when", "over"],
+        "branch" => &["when", "then", "else"],
+        "commit" => &[],
+        "cancel" => &["refund", "stop"],
+        "draw" => &["from", "to", "count", "reshuffle_from"],
+        "shuffle" => &["zone", "into"],
+        "move" => &["card", "from", "to"],
+        "place" => &["card", "zone", "label", "text", "cites", "gap", "icons"],
+        "amend" => &["card", "label", "text", "cites", "gap", "icons"],
+        "face" => &["die", "index", "attribute", "resource"],
+        "pool" => &[],
+        "react" => &["die", "blow", "attribute", "cost", "defence"],
+        "strike" => &[
+            "attribute",
+            "damage",
+            "ac",
+            "sides",
+            "cost",
+            "auto_hit",
+            "auto_miss",
+        ],
+        "reveal" => &["card", "zone"],
+        "search" => &["zone", "card"],
+        "exchange" => &["left", "right"],
+        "exhaust" | "ready" => &["card"],
+        "token_draw" => &["from", "reveal"],
+        "token_transfer" => &["token", "to"],
+        "token_face" => &["token", "face"],
+        "token_return" => &["token", "to"],
+        "effect" => &[
+            "id",
+            "priority",
+            "while",
+            "listen",
+            "resource",
+            "add",
+            "duration",
+            "when_other",
+            "owner",
+            "on_expire",
+        ],
+        "emit" => &["event", "for", "payload"],
+        "end" => &["outcome"],
+        "advance" => &["track", "amount"],
+        "unlock" => &["ability", "target"],
+        "target" => &["who", "of"],
+        "reroll" => &["roll", "count", "indices", "success_at", "sides"],
+        _ => &[],
+    };
+    STEP_COMMON.iter().chain(extra.iter()).copied().collect()
+}
+
+fn rows<'a>(document: &'a Value, key: &str) -> Vec<&'a Value> {
+    document
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|rows| rows.iter().collect())
+        .unwrap_or_default()
+}
+
+fn unknown(
+    row: &serde_json::Map<String, Value>,
+    path: &str,
+    allowed: &[&str],
+    diags: &mut Vec<Diagnostic>,
+) {
+    for key in row.keys() {
+        if !allowed.contains(&key.as_str()) {
+            diags.push(diag(
+                &format!("{path}.{key}"),
+                &format!("unknown field {key}"),
+            ));
+        }
+    }
+}
+
+fn ident(value: Option<&Value>, path: &str, diags: &mut Vec<Diagnostic>) -> String {
+    let text = value
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if text.is_empty() || text.len() > 64 || text.chars().any(char::is_whitespace) {
+        diags.push(diag(path, "needs a short name with no spaces"));
+    }
+    text
+}
+
+fn is_int(value: &Value) -> bool {
+    value.as_i64().is_some() || value.as_u64().is_some()
+}
+
+fn diag(path: &str, message: &str) -> Diagnostic {
+    Diagnostic {
+        path: path.to_string(),
+        message: message.to_string(),
+    }
+}

@@ -351,6 +351,18 @@ class RustLanternIcons(unittest.TestCase):
         self.assertEqual(imported["scope"], "procedure_document")
         self.assertEqual(procedures.diagnose(branched), [])
         self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "move")
+        engine = self._open("lantern-icons-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                held = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "interpret",
+                     "command_id": "lantern-icons-branched"},
+                    engine,
+                )
+                self.assertEqual(held["outcome"]["id"], "success")
+                self.assertEqual(_pile(engine, "ada", "spent"), ["lantern_notes"])
+                self.assertEqual(_current(engine, "ada", "mark"), 1)
+                self.assertEqual(_current(engine, "bo", "mark"), 0)
 
     def test_a_new_campaign_cancels_icons_and_refuses_a_missing_card(self):
         engine = self._open("lantern-icons-rust")

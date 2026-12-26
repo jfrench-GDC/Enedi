@@ -28,6 +28,7 @@ pub mod pack_harvest;
 pub mod pack_launch;
 pub mod piles;
 pub mod platform;
+pub mod procedure_diagnose;
 pub mod protocol;
 #[cfg(feature = "python")]
 mod python_persist;

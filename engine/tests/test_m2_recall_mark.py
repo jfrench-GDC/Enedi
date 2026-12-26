@@ -168,8 +168,8 @@ class RustRecallMark(unittest.TestCase):
         self.addCleanup(overlay.stop)
         self.store = StateStore(enable_mirror=False)
 
-    def _open(self, *, insight, campaign, sigil=0):
-        doc = recall_mark_document(insight=insight, sigil=sigil)
+    def _open(self, *, insight, campaign, sigil=0, doc=None):
+        doc = recall_mark_document(insight=insight, sigil=sigil) if doc is None else doc
         systems.save_profile({
             "id": "mark-recall", "name": "Recall the mark", "family": "blank",
             "procedures": doc, "procedures_intent": "replace",
@@ -254,6 +254,20 @@ class RustRecallMark(unittest.TestCase):
         self.assertEqual(imported["scope"], "procedure_document")
         self.assertEqual(procedures.diagnose(branched), [])
         self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "emit")
+        seen = recall_mark_document(insight=1, sigil=1)
+        seen["procedures"][0]["steps"] = branched["procedures"][0]["steps"]
+        engine = self._open(insight=1, sigil=1, campaign="recall-branched", doc=seen)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                granted = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "recall_mark",
+                     "command_id": "recall-branched"},
+                    engine,
+                )
+                self.assertEqual(granted["outcome"]["id"], "resolved")
+                self.assertTrue(_knows(engine, "ada"))
+                self.assertFalse(_knows(engine, "bo"))
+                self.assertEqual(_pages(engine, "ada"), ["dock-barrel"])
 
     def test_an_unseen_mark_is_refused_before_it_spends(self):
         engine = self._open(insight=1, sigil=0, campaign="recall-unseen")

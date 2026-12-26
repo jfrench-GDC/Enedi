@@ -549,6 +549,7 @@ mod tests {
     fn glance() -> Value {
         json!({
             "version": 1,
+            "revision": "1",
             "procedures": [{
                 "id": "glance",
                 "label": "Glance",

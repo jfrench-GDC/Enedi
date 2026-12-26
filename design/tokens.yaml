@@ -38,3 +38,6 @@ pairs:
   - name: text.muted.on-ink
     fg: "C9BBA8"
     bg: ink
+  - name: text.kicker.on-ink
+    fg: "C4AA88"
+    bg: ink

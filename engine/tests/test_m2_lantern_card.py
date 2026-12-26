@@ -260,6 +260,17 @@ class RustLanternCard(unittest.TestCase):
         self.assertEqual(imported["scope"], "procedure_document")
         self.assertEqual(procedures.diagnose(branched), [])
         self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "move")
+        engine = self._open("lantern-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                held = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "interpret",
+                     "command_id": "lantern-branched"},
+                    engine,
+                )
+                self.assertEqual(held["outcome"]["id"], "resolved")
+                self.assertEqual(_pile(engine, "ada", "spent"), ["lantern_notes"])
+                self.assertEqual(len(_pile(engine, "bo", "hand") or []), 1)
 
     def test_a_new_campaign_commits_the_card_and_refuses_a_missing_one(self):
         engine = self._open("lantern-rust")

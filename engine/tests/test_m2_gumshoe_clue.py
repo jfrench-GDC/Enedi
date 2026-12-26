@@ -260,8 +260,8 @@ class RustGumshoeClue(unittest.TestCase):
         self.addCleanup(overlay.stop)
         self.store = StateStore(enable_mirror=False)
 
-    def _open(self, campaign, *, ada_rating=ADA_RATING, bo_rating=BO_RATING):
-        doc = gumshoe_clue_document()
+    def _open(self, campaign, *, ada_rating=ADA_RATING, bo_rating=BO_RATING, doc=None):
+        doc = gumshoe_clue_document() if doc is None else doc
         systems.save_profile({
             "id": "gumshoe-clue", "name": "Find the clue", "family": "blank",
             "procedures": doc, "procedures_intent": "replace",
@@ -330,6 +330,18 @@ class RustGumshoeClue(unittest.TestCase):
         self.assertEqual(imported["scope"], "procedure_document")
         self.assertEqual(procedures.diagnose(branched), [])
         self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "emit")
+        engine = self._open("gumshoe-branched", doc=branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                found = execute_action(
+                    {"type": "kernel_action", "actor": "bo", "action": "clue",
+                     "command_id": "clue-branched"},
+                    engine,
+                )
+                self.assertEqual(found["outcome"]["id"], "resolved")
+                self.assertTrue(_knows(engine, "bo"))
+                self.assertFalse(_knows(engine, "ada"))
+                self.assertEqual(_pages(engine, "bo"), [CLUE_FACT])
 
     def test_a_new_campaign_grants_one_seat_and_refuses_the_untrained(self):
         engine = self._open("gumshoe-rust")

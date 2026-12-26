@@ -100,8 +100,8 @@ class RustEquip(unittest.TestCase):
         self.addCleanup(overlay.stop)
         self.store = StateStore(enable_mirror=False)
 
-    def _open(self, campaign):
-        doc = equip_document()
+    def _open(self, campaign, doc=None):
+        doc = equip_document() if doc is None else doc
         systems.save_profile({
             "id": "ready-lantern", "name": "Equip", "family": "blank",
             "procedures": doc, "procedures_intent": "replace",
@@ -161,6 +161,17 @@ class RustEquip(unittest.TestCase):
         self.assertEqual(imported["scope"], "procedure_document")
         self.assertEqual(procedures.diagnose(branched), [])
         self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "move")
+        engine = self._open("equip-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                held = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "equip",
+                     "command_id": "equip-branched"},
+                    engine,
+                )
+                self.assertEqual(held["outcome"]["id"], "resolved")
+                self.assertEqual(_zones(engine).get("hand"), ["lantern"])
+                self.assertEqual(_zones(engine).get("pack"), [])
 
     def test_a_new_campaign_readies_the_lantern_and_a_second_equip_moves_nothing(self):
         engine = self._open("equip-rust")

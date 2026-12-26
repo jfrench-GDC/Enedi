@@ -556,6 +556,17 @@ class RustStrike(unittest.TestCase):
         self.assertEqual(imported["scope"], "procedure_document")
         self.assertEqual(procedures.diagnose(branched), [])
         self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "strike")
+        engine = self._open("strike-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                struck = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "strike",
+                     "target": "bo", "command_id": "strike-branched"},
+                    engine,
+                )
+                self.assertEqual(struck["outcome"]["id"], "resolved")
+                self.assertEqual(_wounds(engine, "bo"), 1)
+                self.assertEqual(_wounds(engine, "ada"), 0)
 
     def test_a_new_campaign_wounds_the_other_seat_and_leaves_their_pool(self):
         engine = self._open("strike-rust")

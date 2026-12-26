@@ -2001,16 +2001,46 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
 
 pub fn import_checks(source: &Value) -> Result<Value, String> {
     match import_narrow_checks(source) {
-        Ok(imported) => Ok(imported),
+        Ok(imported) => {
+            refuse_diagnosed(source)?;
+            Ok(imported)
+        }
         Err(narrow) if unsupported_shape(&narrow) => match accept_procedure_document(source) {
-            Some(Ok(imported)) => Ok(imported),
+            Some(Ok(imported)) => {
+                refuse_diagnosed(source)?;
+                Ok(imported)
+            }
             Some(Err(reason)) if reason.contains("/mode:") || reason.contains("/op:") => {
                 Err(reason)
             }
-            _ => Err(narrow),
+            Some(Err(reason)) => {
+                if let Err(diagnosed) = refuse_diagnosed(source) {
+                    Err(diagnosed)
+                } else {
+                    Err(reason)
+                }
+            }
+            None => {
+                if let Err(diagnosed) = refuse_diagnosed(source) {
+                    Err(diagnosed)
+                } else {
+                    Err(narrow)
+                }
+            }
         },
         Err(narrow) => Err(narrow),
     }
+}
+
+fn refuse_diagnosed(source: &Value) -> Result<(), String> {
+    let Some(document) = source.get("procedures") else {
+        return Ok(());
+    };
+    let faults = crate::procedure_diagnose::diagnose(document);
+    if let Some(first) = faults.first() {
+        return Err(format!("{}: {}", first.path, first.message));
+    }
+    Ok(())
 }
 
 fn unsupported_shape(message: &str) -> bool {
