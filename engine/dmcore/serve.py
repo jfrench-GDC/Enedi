@@ -732,11 +732,11 @@ class App:
         return self.presence.detach(str(connection_id))
 
     def hold_presence(self, connection_id: str) -> dict:
-        """A live stream keeps this claimed seat attached until that socket drops."""
+        """A live stream keeps this connection attached until that socket drops."""
         connection_id = str(connection_id)
         self._presence_holds[connection_id] = self._presence_holds.get(connection_id, 0) + 1
         attached = self.attach_connection(connection_id)
-        if attached.get("ok"):
+        if attached.get("ok") and connection_id != TABLE_CONNECTION:
             self.record_host_claim(connection_id)
         return attached
 
@@ -748,9 +748,23 @@ class App:
             self._presence_holds[connection_id] = count
             return None
         self._presence_holds.pop(connection_id, None)
+        return self.drop_unheld_presence(connection_id)
+
+    def drop_unheld_presence(self, connection_id: str) -> dict | None:
+        """A claimed seat with no live stream does not stay attached."""
+        connection_id = str(connection_id)
+        if not connection_id or connection_id == TABLE_CONNECTION:
+            return None
+        if self._presence_holds.get(connection_id, 0) > 0:
+            return None
         if connection_id not in (self.presence.state.get("connections") or {}):
             return None
         return self.detach_connection(connection_id)
+
+    def drop_all_unheld_presence(self) -> None:
+        """Ordinary HTTP leaves only seats that still hold a live stream."""
+        for seat_id in list(self.seats.claims):
+            self.drop_unheld_presence(seat_id)
 
     def _bind_request_session(self, engine) -> None:
         """The applying connection is the seat or table this request already proved."""
@@ -759,7 +773,6 @@ class App:
             connection_id = TABLE_CONNECTION
         role = "gm" if getattr(_request_ctx, "gm", False) or connection_id == TABLE_CONNECTION else "player"
         if connection_id != TABLE_CONNECTION:
-            self.attach_connection(connection_id)
             self.record_host_claim(connection_id)
         bind_engine_session(engine, self.presence, connection_id, role=role)
 
@@ -1028,6 +1041,8 @@ class App:
             self.seats.release(claim.seat_id)
             self.detach_connection(claim.seat_id)
             return False, str(hosted.get("message") or "could not claim the seat"), None
+        if self._presence_holds.get(claim.seat_id, 0) <= 0:
+            self.detach_connection(claim.seat_id)
         if not was_reclaim:
             self.bump_state_revision()
         return True, None, {"seat": claim.seat_id, "claim_id": claim.claim_id, "name": claim.label}
@@ -3773,6 +3788,17 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
         server_version = "DungeonMaster/0.1"
 
         # -- plumbing --
+        def handle_one_request(self) -> None:  # noqa: N802
+            try:
+                super().handle_one_request()
+            finally:
+                self._drop_unheld_request_presence()
+
+        def _drop_unheld_request_presence(self) -> None:
+            """Ordinary HTTP does not keep a seat attached without a live stream."""
+            with app.lock:
+                app.drop_all_unheld_presence()
+
         def _cookies(self) -> SimpleCookie:
             cookie = SimpleCookie()
             cookie.load(self.headers.get("Cookie", ""))
@@ -3849,7 +3875,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             return len(app._party_pcs()) <= 1 and (not app.guest_token or self._auth_role() == "host")
 
         def _hold_presence_stream(self, event: bytes, extra: dict | None = None) -> None:
-            """Keep the claimed seat's stream open until the client drops the socket."""
+            """Keep the presence stream open until the client drops the socket."""
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")
@@ -4153,11 +4179,10 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     with app.lock:
                         solo = app.seats.auto_solo(app.engine.campaign)
                         if solo is not None and not self._seat_claim()[0]:
-                            if app.attach_connection(solo.seat_id).get("ok"):
-                                app.record_host_claim(solo.seat_id)
-                                cookies.extend(self._set_auth_cookies(
-                                    seat=solo.seat_id, claim_id=solo.claim_id,
-                                    include_token=False))
+                            app.record_host_claim(solo.seat_id)
+                            cookies.extend(self._set_auth_cookies(
+                                seat=solo.seat_id, claim_id=solo.claim_id,
+                                include_token=False))
                 # Role cookie: /gm and /edit mark the host; player faces clear it
                 # so a prior master-screen visit cannot leak GM APIs to a phone.
                 if not is_asset and role:
@@ -4250,7 +4275,10 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 revision = int(getattr(app, "state_revision", 1) or 1)
                 event = table_host.stream_event(revision)
                 seat_id, _claim = self._seat_claim()
-                if not seat_id:
+                hold_id = seat_id
+                if not hold_id and self._is_gm():
+                    hold_id = TABLE_CONNECTION
+                if not hold_id:
                     self._send(
                         200,
                         event.encode("utf-8"),
@@ -4261,7 +4289,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 held = False
                 try:
                     with app.lock:
-                        app.hold_presence(seat_id)
+                        app.hold_presence(hold_id)
                     held = True
                     self._hold_presence_stream(
                         event.encode("utf-8"),
@@ -4270,7 +4298,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 finally:
                     if held:
                         with app.lock:
-                            app.release_presence_hold(seat_id)
+                            app.release_presence_hold(hold_id)
                 return
             if parsed.path == "/api/state":
                 if not self._token_ok():
@@ -4285,7 +4313,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     screen = self._gm_screen(view)
                     if not seat_id and view is app and (host or not app.guest_token):
                         solo = app.seats.auto_solo(app.engine.campaign)
-                        if solo is not None and app.attach_connection(solo.seat_id).get("ok"):
+                        if solo is not None:
                             app.record_host_claim(solo.seat_id)
                             cookies = self._set_auth_cookies(
                                 seat=solo.seat_id, claim_id=solo.claim_id,

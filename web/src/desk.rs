@@ -21,7 +21,7 @@ thread_local! {
     static PRESENCE: std::cell::RefCell<Option<EventSource>> = const { std::cell::RefCell::new(None) };
 }
 
-fn hold_player_presence() {
+fn hold_desk_presence() {
     PRESENCE.with(|slot| {
         if slot.borrow().is_some() {
             return;
@@ -121,7 +121,10 @@ pub fn start_gm() {
     wire_gm();
     spawn_local(async {
         match check_protocol().await {
-            Ok(()) => load_gm().await,
+            Ok(()) => {
+                hold_desk_presence();
+                load_gm().await
+            }
             Err(message) => {
                 GM.with(|desk| desk.borrow_mut().blocked = Some(message.clone()));
                 gm_error(&message);
@@ -144,7 +147,10 @@ pub fn start_player() {
     crate::design::boot();
     spawn_local(async {
         match check_protocol().await {
-            Ok(()) => load_player().await,
+            Ok(()) => {
+                hold_desk_presence();
+                load_player().await
+            }
             Err(message) => {
                 PLAYER.with(|desk| desk.borrow_mut().blocked = Some(message.clone()));
                 player_error(&message);
@@ -946,7 +952,7 @@ async fn load_player() {
                 desk.state = Some(state);
             });
             if seated || party_len <= 1 {
-                hold_player_presence();
+                hold_desk_presence();
             }
             render_player();
         }

@@ -301,6 +301,7 @@ impl Store {
             self.conn
                 .execute_batch("BEGIN IMMEDIATE")
                 .map_err(|err| err.to_string())?;
+            note_native_write();
         }
         self.writer = Some(std::thread::current().id());
         self.tx_hold += 1;
@@ -342,6 +343,7 @@ impl Store {
             self.conn
                 .execute_batch("BEGIN IMMEDIATE")
                 .map_err(|err| err.to_string())?;
+            note_native_write();
         }
         match work(&self.conn) {
             Ok(value) => {
@@ -1832,6 +1834,16 @@ fn json_to_sql(value: &Value) -> rusqlite::types::Value {
         }
         Value::String(text) => rusqlite::types::Value::Text(text.clone()),
         other => rusqlite::types::Value::Text(other.to_string()),
+    }
+}
+
+/// Record that a native write transaction has started. Tests set
+/// `ENEDI_WRITE_MARKER` to a marker path. Production never sets that variable.
+fn note_native_write() {
+    if let Ok(path) = std::env::var("ENEDI_WRITE_MARKER") {
+        if !path.is_empty() {
+            let _ = std::fs::write(&path, "in-write");
+        }
     }
 }
 

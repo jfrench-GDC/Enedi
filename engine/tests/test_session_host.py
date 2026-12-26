@@ -150,6 +150,9 @@ class SessionHostTests(unittest.TestCase):
         opener.open(f"http://127.0.0.1:{port}/?k={token}").read()
 
         live = next(iter(app.seats.claims))
+        self.assertFalse(app.presence.gate(live).get("ok"))
+        stream = _hold_stream(opener, port)
+        self.addCleanup(stream.close)
         first = app.presence.view(TABLE_CONNECTION)
         phone = app.presence.view(live)
         self.assertEqual(phone["code"], "VISIBLE")
@@ -203,7 +206,9 @@ class SessionHostTests(unittest.TestCase):
         again = app.attach_connection("bram")
         self.assertEqual(again["view"], second["view"])
 
-        app.attach_connection(live)
+        stream.close()
+        stream = _hold_stream(opener, port)
+        self.addCleanup(stream.close)
         allowed, played = _post(opener, port, "/api/take", {"item": "lantern"})
         self.assertNotEqual(played.get("code"), "NO_SESSION")
         self.assertNotEqual(
@@ -1251,6 +1256,17 @@ class SessionHostTests(unittest.TestCase):
         self.assertNotEqual(cli_store.load_campaign(campaign.id).state_signature(), before)
         publish_cli_campaign(presence, engine)
         self.assertIn("cli-spend-1", presence.state.get("receipts") or {})
+
+
+def _hold_stream(opener, port: int):
+    response = opener.open(f"http://127.0.0.1:{port}/api/stream", timeout=5)
+    while True:
+        line = response.fp.readline()
+        if not line:
+            raise AssertionError("presence stream closed before the first event")
+        if line in (b"\n", b"\r\n"):
+            break
+    return response
 
 
 def _post(opener, port: int, path: str, obj: dict) -> tuple[int, dict]:

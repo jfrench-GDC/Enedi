@@ -1550,13 +1550,10 @@ from dmcore.session import execute_action
 from dmcore.state import StateStore
 
 path = os.environ["ENEDI_KILL_DB"]
-marker = os.environ["ENEDI_KILL_MARKER"]
 store = StateStore(path, enable_mirror=False)
 engine = Engine(store.load_campaign("played"), store=store, roller=Roller(seed=3))
 index = 0
 while True:
-    with open(marker, "w", encoding="utf-8") as handle:
-        handle.write(f"writing-{index}")
     execute_action(
         {"type": "heal", "target": "pc", "amount": 1, "command_id": f"rand-{index}"},
         engine,
@@ -1567,6 +1564,7 @@ while True:
             env.pop("ENEDI_CRASH_HOLD", None)
             env["ENEDI_KILL_DB"] = path
             env["ENEDI_KILL_MARKER"] = marker
+            env["ENEDI_WRITE_MARKER"] = marker
             engine_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
             env["PYTHONPATH"] = engine_root + os.pathsep + env.get("PYTHONPATH", "")
             proc = subprocess.Popen(
@@ -1583,11 +1581,12 @@ while True:
                     _out, err = proc.communicate()
                     self.fail(f"writer exited before a write started: {err.decode()}")
                 time.sleep(0.02)
-            self.assertTrue(os.path.exists(marker), "writer never started a write")
+            self.assertTrue(os.path.exists(marker), "writer never entered a native write")
             with open(marker, encoding="utf-8") as handle:
                 started = handle.read()
-            self.assertTrue(started.startswith("writing-"), started)
+            self.assertEqual(started, "in-write")
             self.assertIsNone(proc.poll(), "writer finished before the unheld kill")
+            self.assertNotIn("ENEDI_CRASH_HOLD", env)
             os.kill(proc.pid, signal.SIGKILL)
             proc.wait(timeout=10)
             self.assertEqual(proc.returncode, -signal.SIGKILL)

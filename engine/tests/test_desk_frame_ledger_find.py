@@ -17,6 +17,8 @@ import urllib.request
 from dmcore.provider import ScriptedProvider
 from dmcore.serve import build_app, make_server
 
+from ._util import hold_presence_stream
+
 HERE = os.path.dirname(__file__)
 SCENARIO = os.path.join(HERE, "..", "scenarios", "signal_accord.yaml")
 TOKEN = "frame-ledger-find"
@@ -134,6 +136,8 @@ class DeskFrameLedgerFind(unittest.TestCase):
         code, claimed = self._post(phone, "/api/seats/claim", {"seat": "composer"})
         self.assertEqual(code, 200, claimed)
         self.assertTrue(claimed["state"]["seated"])
+        held = hold_presence_stream(phone, self._url("/api/stream"))
+        self.addCleanup(held.close)
 
         code, state = self._get(phone, "/api/state")
         self.assertEqual(code, 200)

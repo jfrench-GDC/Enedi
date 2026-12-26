@@ -225,6 +225,8 @@ class SessionHost:
                     from .state import _hold_crash_if_asked
                     _hold_crash_if_asked(hook or "session")
                     raise OSError(str(exc)) from exc
+                if "store is closed" in str(exc):
+                    return None
                 raise
             return {"ok": True, "code": "PERSISTED", "state": self.state}
         path = self.path

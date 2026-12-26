@@ -218,6 +218,9 @@ class TestTheHauntingPlaysThroughTheAiGm(unittest.TestCase):
             urllib.request.HTTPCookieProcessor(self.jar))
 
     def tearDown(self) -> None:
+        stream = getattr(self, "_presence", None)
+        if stream is not None:
+            stream.close()
         self.httpd.shutdown()
         self.httpd.server_close()
         self.app.store.close()
@@ -236,6 +239,11 @@ class TestTheHauntingPlaysThroughTheAiGm(unittest.TestCase):
             headers={"Content-Type": "application/json"}, method="POST")
         with self.opener.open(req) as r:
             r.read()
+        from ._util import hold_presence_stream
+        stream = getattr(self, "_presence", None)
+        if stream is not None:
+            stream.close()
+        self._presence = hold_presence_stream(self.opener, self._url("/api/stream"))
 
     def _post_turn(self, text: str) -> dict:
         req = urllib.request.Request(

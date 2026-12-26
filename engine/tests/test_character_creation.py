@@ -19,6 +19,8 @@ import urllib.request
 from dmcore import creation
 from dmcore.provider import ScriptedProvider
 from dmcore.serve import build_app, make_server
+
+from ._util import hold_presence_stream
 from dmcore.systems import PROFILES, list_profiles
 
 HERE = os.path.dirname(__file__)
@@ -166,8 +168,13 @@ class TestCharacterChoice(unittest.TestCase):
         if len(party) > 1:
             code, _ = self._post("/api/seats/claim", {"seat": party[0].id})
             self.assertEqual(code, 200)
+        self._presence = hold_presence_stream(
+            self.opener, f"http://127.0.0.1:{self.port}/api/stream")
 
     def tearDown(self) -> None:
+        stream = getattr(self, "_presence", None)
+        if stream is not None:
+            stream.close()
         self.httpd.shutdown()
         self.httpd.server_close()
         self.app.store.close()

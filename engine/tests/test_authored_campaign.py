@@ -282,6 +282,12 @@ def test_expanded_host_routes_preview_and_authenticated_card_actions(authored, t
                        "actor": "ally", "cost": {}, "hand": ["lantern_notes"], "strength": 0}
             assert post(guest, "/api/act", request)[0] == 403
             assert post(guest, "/api/seats/claim", {"seat": "pc"})[0] == 200
+            stream = guest.open(base + "/api/stream", timeout=5)
+            while True:
+                line = stream.fp.readline()
+                assert line, "presence stream closed before the first event"
+                if line in (b"\n", b"\r\n"):
+                    break
             with guest.open(base + "/api/state") as response:
                 panel = json.load(response)["authored"]
             assert panel["icons"] == ["scroll", "tentacle"]
@@ -321,6 +327,7 @@ def test_expanded_host_routes_preview_and_authenticated_card_actions(authored, t
             assert {row.outcome for row in app.engine.campaign.roll_log} <= {"setback", "opening", "clear"}
             assert len(app.engine.campaign.roll_log) == 8
         finally:
+            stream.close()
             server.shutdown()
             thread.join()
             app.store.close()

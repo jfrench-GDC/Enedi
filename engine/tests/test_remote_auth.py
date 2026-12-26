@@ -12,6 +12,8 @@ import urllib.request
 from dmcore.provider import ScriptedProvider
 from dmcore.serve import build_app, make_server
 
+from tests._util import hold_presence_stream
+
 HOST = "remote-host-token"
 GUEST = "remote-guest-token"
 
@@ -111,6 +113,8 @@ class TestGuestCannotHitGMRoutes(RemoteAuthHTTP):
         guest = self._opener()
         self._get(guest, f"/join?k={GUEST}")
         self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "alpha"})[0], 200)
+        held = hold_presence_stream(guest, self._url("/api/stream"))
+        self.addCleanup(held.close)
 
         for path in ("/gm", "/edit", "/app", "/rules"):
             with self.subTest(path=path):
@@ -203,6 +207,8 @@ class TestStateRevision(RemoteAuthHTTP):
         guest = self._opener()
         self._get(guest, f"/join?k={GUEST}")
         self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "alpha"})[0], 200)
+        held = hold_presence_stream(guest, self._url("/api/stream"))
+        self.addCleanup(held.close)
 
         code, state, headers = self._get(guest, "/api/state")
         self.assertEqual(code, 200)

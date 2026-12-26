@@ -18,6 +18,18 @@ from dmcore.scenario import load_scenario
 from dmcore.state import StateStore
 
 
+def hold_presence_stream(opener, url: str):
+    """Keep a claimed seat or GM desk attached for the rest of an HTTP test."""
+    response = opener.open(url, timeout=5)
+    while True:
+        line = response.fp.readline()
+        if not line:
+            raise AssertionError("presence stream closed before the first event")
+        if line in (b"\n", b"\r\n"):
+            break
+    return response
+
+
 def copy_scenario(src: str, dest_dir: str, name: str | None = None) -> str:
     """Copy a scenario YAML into ``dest_dir``, including a sibling ``journal_file``.
 

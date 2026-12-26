@@ -18,6 +18,8 @@ import urllib.request
 from dmcore.provider import ScriptedProvider
 from dmcore.serve import build_app, make_server
 
+from ._util import hold_presence_stream
+
 HERE = os.path.dirname(__file__)
 SCENARIO = os.path.join(HERE, "..", "scenarios", "signal_accord.yaml")
 TOKEN = "signal-accord-smoke"
@@ -133,6 +135,8 @@ class SignalAccordDeskSmoke(unittest.TestCase):
             self.assertEqual(claimed["seat"], seat)
             self.assertEqual(claimed["state"]["pc"]["id"], seat)
             self.assertTrue(claimed["state"]["seated"])
+            held = hold_presence_stream(opener, self._url("/api/stream"))
+            self.addCleanup(held.close)
 
         code, roster = self._get(host, "/api/seats")
         self.assertEqual(code, 200)
