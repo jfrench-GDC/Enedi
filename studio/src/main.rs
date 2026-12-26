@@ -13,6 +13,7 @@ mod chargen;
 mod checks;
 mod community;
 mod compiler_status;
+mod creation_check;
 mod demo;
 mod design;
 mod desk;
@@ -55,7 +56,6 @@ mod recording;
 mod recording;
 mod review;
 mod rules;
-#[cfg(not(target_arch = "wasm32"))]
 mod rules_catalog;
 #[cfg(not(target_arch = "wasm32"))]
 mod scenario_author;

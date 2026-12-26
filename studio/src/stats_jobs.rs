@@ -9,15 +9,23 @@ use std::thread;
 pub type Result = std::result::Result<Value, String>;
 
 fn native_query(args: &[String]) -> Result {
-    let db = crate::hold::data_root().join("studio.sqlite");
-    match enedi_core::stats::query(
-        db.to_str().unwrap_or(""),
-        crate::hold::scenarios_dir().to_str().unwrap_or(""),
-        args,
-    ) {
-        Ok(Some(value)) => Ok(value),
-        Ok(None) => Err("Stats does not know that command.".into()),
-        Err(error) => Err(error),
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = args;
+        Err("Stats reads the native campaign file.".into())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let db = crate::hold::data_root().join("studio.sqlite");
+        match enedi_core::stats::query(
+            db.to_str().unwrap_or(""),
+            crate::hold::scenarios_dir().to_str().unwrap_or(""),
+            args,
+        ) {
+            Ok(Some(value)) => Ok(value),
+            Ok(None) => Err("Stats does not know that command.".into()),
+            Err(error) => Err(error),
+        }
     }
 }
 

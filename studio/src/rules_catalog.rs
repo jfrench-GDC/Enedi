@@ -4,8 +4,12 @@
 //! the rulesets folder and projected into the same book the editor already opens.
 
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
+#[cfg(target_arch = "wasm32")]
+use std::sync::Mutex;
 use std::sync::OnceLock;
 
 use serde_json::{Map, Value, json};
@@ -47,6 +51,7 @@ fn runtime() -> &'static Value {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn overlay_dir() -> PathBuf {
     if let Ok(path) = std::env::var("DM_RULESETS") {
         if !path.is_empty() {
@@ -84,25 +89,7 @@ fn overlays_match_dump() -> bool {
         .as_object()
         .cloned()
         .unwrap_or_default();
-    let mut current = Map::new();
-    if let Ok(entries) = fs::read_dir(overlay_dir()) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
-                continue;
-            }
-            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-                continue;
-            };
-            let Ok(bytes) = fs::read(&path) else {
-                return false;
-            };
-            current.insert(
-                stem.to_string(),
-                json!(format!("{:x}", Sha256::digest(&bytes))),
-            );
-        }
-    }
+    let current = overlay_hashes();
     current.len() == dumped.len()
         && dumped
             .iter()
@@ -123,28 +110,22 @@ pub fn reset(book: &Book) -> Result<Book, String> {
     if current.get("revision").and_then(Value::as_str) != Some(book.revision.as_str()) {
         return Err("This ruleset changed on disk. Reload it before restoring defaults.".into());
     }
-    let path = overlay_dir().join(format!("{id}.json"));
-    if path.is_file() {
-        fs::remove_file(&path).map_err(|err| err.to_string())?;
-    }
+    remove_overlay(&id)?;
     project(&profile_for(&id)?)
 }
 
 pub fn check_character(request: &Value) -> Result<Value, String> {
     let id = request.get("id").and_then(Value::as_str).unwrap_or("");
-    if !overlay_dir().join(format!("{id}.json")).is_file() && !builtin(id) {
+    if read_overlay(id).is_none() && !builtin(id) {
         return Err("Save this ruleset before building characters for it.".into());
     }
     let profile = profile_for(id)?;
-    let schema = creation_schema(id, &profile);
-    let mut draft = request.get("sheet").cloned().unwrap_or(json!({}));
-    if let Some(section) = request.get("roll").and_then(Value::as_str) {
-        roll_section(&schema, section, &mut draft);
-    }
-    let result = check_draft(&schema, &draft);
+    let roll = request.get("roll").and_then(Value::as_str);
+    let sheet = request.get("sheet").cloned().unwrap_or(json!({}));
+    let (draft, result) = crate::creation_check::check_draft(id, &profile, &sheet, roll);
     Ok(json!({
         "rev": request.get("rev").and_then(Value::as_i64).unwrap_or(0),
-        "rolled": request.get("roll").and_then(Value::as_str).is_some(),
+        "rolled": roll.is_some(),
         "sheet": draft,
         "result": result,
     }))
@@ -532,16 +513,9 @@ fn shelf_ids() -> Vec<String> {
         .flatten()
         .filter_map(|row| row.as_str().map(str::to_string))
         .collect();
-    if let Ok(entries) = fs::read_dir(overlay_dir()) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) == Some("json") {
-                if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
-                    if valid_id(stem) {
-                        ids.insert(stem.to_string());
-                    }
-                }
-            }
+    for stem in overlay_ids() {
+        if valid_id(&stem) {
+            ids.insert(stem);
         }
     }
     ids.into_iter().collect()
@@ -997,81 +971,6 @@ fn creation_schema(id: &str, profile: &Value) -> Value {
                 .and_then(|family| runtime()["creation"].get(family).cloned())
         })
         .unwrap_or(json!({"title": "Character", "sections": []}))
-}
-
-fn check_draft(schema: &Value, draft: &Value) -> Value {
-    let mut issues = Vec::new();
-    if draft
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .is_empty()
-    {
-        issues.push("Name your character.".to_string());
-    }
-    for section in schema
-        .get("sections")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        if section.get("kind").and_then(Value::as_str) == Some("ratings") {
-            let key = section.get("key").and_then(Value::as_str).unwrap_or("");
-            let rated = draft.get(key).and_then(Value::as_object);
-            for item in section
-                .get("items")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let name = item.get("name").and_then(Value::as_str).unwrap_or("");
-                let min = item.get("min").and_then(Value::as_i64).unwrap_or(0);
-                let max = item.get("max").and_then(Value::as_i64).unwrap_or(0);
-                let value = rated
-                    .and_then(|map| map.get(name))
-                    .and_then(Value::as_i64)
-                    .unwrap_or(min);
-                if value < min || value > max {
-                    issues.push(format!("{name} must be between {min} and {max}."));
-                }
-            }
-        }
-    }
-    json!({"ok": issues.is_empty(), "sheet": draft, "issues": issues, "budgets": []})
-}
-
-fn roll_section(schema: &Value, section_id: &str, draft: &mut Value) {
-    let Some(section) = schema
-        .get("sections")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|row| row.get("id").and_then(Value::as_str) == Some(section_id))
-    else {
-        return;
-    };
-    if section.get("kind").and_then(Value::as_str) != Some("ratings") {
-        return;
-    }
-    let key = section.get("key").and_then(Value::as_str).unwrap_or("");
-    let mut rated = Map::new();
-    for item in section
-        .get("items")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let name = item.get("name").and_then(Value::as_str).unwrap_or("");
-        let min = item.get("min").and_then(Value::as_i64).unwrap_or(0);
-        let max = item.get("max").and_then(Value::as_i64).unwrap_or(min);
-        let span = (max - min + 1).max(1) as u64;
-        let mut bytes = [0u8; 8];
-        let _ = getrandom::fill(&mut bytes);
-        let value = min + (u64::from_le_bytes(bytes) % span) as i64;
-        rated.insert(name.to_string(), json!(value));
-    }
-    draft[key] = Value::Object(rated);
 }
 
 fn climate_tables(
@@ -2067,10 +1966,7 @@ fn chapter_ids(book: &Value) -> Vec<String> {
         .collect()
 }
 
-fn write_overlay(id: &str, profile: &Value) -> Result<(), String> {
-    let dir = overlay_dir();
-    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-    let path = dir.join(format!("{id}.json"));
+fn stored_overlay(profile: &Value) -> Result<String, String> {
     let mut stored = profile.clone();
     if let Some(map) = stored.as_object_mut() {
         map.remove("revision");
@@ -2081,15 +1977,132 @@ fn write_overlay(id: &str, profile: &Value) -> Result<(), String> {
         map.remove("mechanic_catalogue");
     }
     let text = serde_json::to_string_pretty(&stored).map_err(|err| err.to_string())?;
-    fs::write(path, text + "\n").map_err(|err| err.to_string())
+    Ok(text + "\n")
+}
+
+#[cfg(target_arch = "wasm32")]
+const WASM_OVERLAY_KEY: &str = "enedi.studio.catalog.overlays";
+
+#[cfg(target_arch = "wasm32")]
+fn wasm_overlays() -> &'static Mutex<BTreeMap<String, String>> {
+    static OVERLAYS: OnceLock<Mutex<BTreeMap<String, String>>> = OnceLock::new();
+    OVERLAYS.get_or_init(|| Mutex::new(seed_wasm_overlays()))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn seed_wasm_overlays() -> BTreeMap<String, String> {
+    let mut overlays = BTreeMap::new();
+    if let Some(rows) = runtime()["overlay_text"].as_object() {
+        for (id, text) in rows {
+            if let Some(text) = text.as_str() {
+                overlays.insert(id.clone(), text.to_string());
+            }
+        }
+    }
+    if let Some(stored) = crate::net::stored(WASM_OVERLAY_KEY) {
+        if let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&stored) {
+            overlays.clear();
+            for (id, text) in saved {
+                if let Some(text) = text.as_str() {
+                    overlays.insert(id, text.to_string());
+                }
+            }
+        }
+    }
+    overlays
+}
+
+#[cfg(target_arch = "wasm32")]
+fn persist_wasm_overlays(overlays: &BTreeMap<String, String>) -> Result<(), String> {
+    let body = serde_json::to_string(overlays).map_err(|err| err.to_string())?;
+    crate::net::store(WASM_OVERLAY_KEY, Some(&body))
+}
+
+fn overlay_hashes() -> Map<String, Value> {
+    let mut current = Map::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(entries) = fs::read_dir(overlay_dir()) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+            current.insert(
+                stem.to_string(),
+                json!(format!("{:x}", Sha256::digest(&bytes))),
+            );
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Ok(overlays) = wasm_overlays().lock() {
+        for (stem, text) in overlays.iter() {
+            current.insert(
+                stem.clone(),
+                json!(format!("{:x}", Sha256::digest(text.as_bytes()))),
+            );
+        }
+    }
+    current
+}
+
+fn overlay_ids() -> Vec<String> {
+    overlay_hashes().keys().cloned().collect()
+}
+
+fn write_overlay(id: &str, profile: &Value) -> Result<(), String> {
+    let text = stored_overlay(profile)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let dir = overlay_dir();
+        fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+        fs::write(dir.join(format!("{id}.json")), text).map_err(|err| err.to_string())?;
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut overlays = wasm_overlays().lock().map_err(|err| err.to_string())?;
+        overlays.insert(id.to_string(), text);
+        persist_wasm_overlays(&overlays)?;
+    }
+    Ok(())
+}
+
+fn remove_overlay(id: &str) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let path = overlay_dir().join(format!("{id}.json"));
+        if path.is_file() {
+            fs::remove_file(&path).map_err(|err| err.to_string())?;
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut overlays = wasm_overlays().lock().map_err(|err| err.to_string())?;
+        overlays.remove(id);
+        persist_wasm_overlays(&overlays)?;
+    }
+    Ok(())
 }
 
 fn read_overlay(id: &str) -> Option<Value> {
     if !valid_id(id) {
         return None;
     }
-    let text = fs::read_to_string(overlay_dir().join(format!("{id}.json"))).ok()?;
-    serde_json::from_str(&text).ok()
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let text = fs::read_to_string(overlay_dir().join(format!("{id}.json"))).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let text = wasm_overlays().lock().ok()?.get(id)?.clone();
+        serde_json::from_str(&text).ok()
+    }
 }
 
 fn revision_of(profile: &Value) -> String {

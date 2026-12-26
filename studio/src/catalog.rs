@@ -87,107 +87,39 @@ fn shelved(mut scenarios: Vec<Scenario>) -> Vec<Scenario> {
 }
 
 pub fn rules() -> (Vec<Family>, Vec<Book>, KernelCatalog) {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        crate::rules_catalog::load().unwrap_or_else(|_| {
-            let file: RulesFile =
-                serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/rules.json")))
-                    .expect("rules catalog");
-            (file.families, file.books, file.kernel_catalog)
-        })
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let file: RulesFile = studio_catalog(None::<(&str, &Book)>).unwrap_or_else(|_| {
+    crate::rules_catalog::load().unwrap_or_else(|_| {
+        let file: RulesFile =
             serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/rules.json")))
-                .expect("rules catalog")
-        });
+                .expect("rules catalog");
         (file.families, file.books, file.kernel_catalog)
-    }
+    })
 }
 
 pub fn save_rules(book: &Book, as_owner: bool) -> Result<Book, String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        crate::rules_catalog::save(book, as_owner)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        if !as_owner {
-            return studio_catalog(Some(("--save", book)));
-        }
-        let mut value = serde_json::to_value(book).map_err(|err| err.to_string())?;
-        if let Some(map) = value.as_object_mut() {
-            map.insert("as_owner".into(), serde_json::json!(true));
-        }
-        studio_catalog(Some(("--save", &value)))
-    }
+    crate::rules_catalog::save(book, as_owner)
 }
 
 pub fn reset_rules(book: &Book) -> Result<Book, String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        crate::rules_catalog::reset(book)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        studio_catalog(Some(("--reset", book)))
-    }
+    crate::rules_catalog::reset(book)
 }
 
 /// Run a ruleset's creation rules over a builder draft (`{id, sheet, roll?, rev}`).
 pub fn check_character(request: &serde_json::Value) -> Result<serde_json::Value, String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        crate::rules_catalog::check_character(request)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        studio_catalog(Some(("--check-character", request)))
-    }
+    crate::rules_catalog::check_character(request)
 }
 
 /// What a place plays at under a climate, weather and a held light, by the engine's own rules
 /// (`{world, status, weather, held}`).
 pub fn light_reading(request: &serde_json::Value) -> Result<serde_json::Value, String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        crate::rules_catalog::light_reading(request)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        studio_catalog(Some(("--light-reading", request)))
-    }
+    crate::rules_catalog::light_reading(request)
 }
 
 pub fn check_kernel(spec: &EngineSpec) -> Result<EngineSpec, String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        crate::rules_catalog::check_kernel(spec)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        studio_catalog(Some((
-            "--check-kernels",
-            &serde_json::json!({ "kernels": spec }),
-        )))
-    }
+    crate::rules_catalog::check_kernel(spec)
 }
 
 pub fn preview_kernel(spec: &KernelSpec, action: &str, face: i64) -> Result<KernelPreview, String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        crate::rules_catalog::preview_kernel(spec, action, face)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        studio_catalog(Some((
-            "--preview-kernels",
-            &serde_json::json!({
-                "kernels": spec, "action": action, "face": face,
-            }),
-        )))
-    }
+    crate::rules_catalog::preview_kernel(spec, action, face)
 }
 
 pub fn preview_quorum(
@@ -195,30 +127,11 @@ pub fn preview_quorum(
     action: &str,
     role: &str,
 ) -> Result<QuorumPreview, String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        crate::rules_catalog::preview_quorum(spec, action, role)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        studio_catalog(Some((
-            "--preview-quorum",
-            &serde_json::json!({
-                "kernels": spec, "action": action, "role": role,
-            }),
-        )))
-    }
+    crate::rules_catalog::preview_quorum(spec, action, role)
 }
 
 pub fn save_kernel(working: &Book, spec: &EngineSpec) -> Result<Book, String> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        save_kernel_with(working, spec, studio_command)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        save_kernel_with(working, spec, || Command::new("true"))
-    }
+    save_kernel_with(working, spec, || Command::new("true"))
 }
 
 fn save_kernel_with(
@@ -238,50 +151,8 @@ fn save_kernel_with(
             .ok_or("This ruleset changed on disk. Reopen Studio to load the latest version.")?
     };
     book.kernels = Some(serde_json::to_value(spec).map_err(|error| error.to_string())?);
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = command;
-        crate::rules_catalog::save(&book, false)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        studio_catalog_with(command(), Some(("--save", &book)))
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn studio_command() -> Command {
-    let mut command = crate::hold::python_command();
-    command.arg(crate::hold::studio_script("build_catalog.py"));
-    command
-}
-
-#[cfg(target_arch = "wasm32")]
-fn studio_catalog<T: serde::de::DeserializeOwned, P: serde::Serialize>(
-    payload: Option<(&str, &P)>,
-) -> Result<T, String> {
-    studio_catalog_with(studio_command(), payload)
-}
-
-/// In the browser the host runs `build_catalog.py` for the page; `command` is always [`studio_command`].
-#[cfg(target_arch = "wasm32")]
-fn studio_catalog_with<T: serde::de::DeserializeOwned, P: serde::Serialize>(
-    _command: Command,
-    payload: Option<(&str, &P)>,
-) -> Result<T, String> {
-    match payload {
-        None => crate::net::table_json("GET", "/api/studio/rules", None),
-        Some((action, body)) => {
-            let body = serde_json::to_value(body).map_err(|err| err.to_string())?;
-            crate::net::table_json(
-                "POST",
-                "/api/studio/catalog",
-                Some(&serde_json::json!({
-                    "action": action, "payload": body,
-                })),
-            )
-        }
-    }
+    let _ = command;
+    crate::rules_catalog::save(&book, false)
 }
 
 /// Create a minimal scenario YAML through the Rust writer and return the reloaded shelf entry.

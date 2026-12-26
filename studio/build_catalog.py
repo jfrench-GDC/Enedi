@@ -647,9 +647,12 @@ def runtime_dump() -> dict:
     ]
     says = {row["id"]: row["says"] for row in families}
     overlay_hashes = {}
+    overlay_text = {}
     if OVERLAY_DIR.is_dir():
         for path in sorted(OVERLAY_DIR.glob("*.json")):
-            overlay_hashes[path.stem] = hashlib.sha256(path.read_bytes()).hexdigest()
+            raw = path.read_bytes()
+            overlay_hashes[path.stem] = hashlib.sha256(raw).hexdigest()
+            overlay_text[path.stem] = raw.decode("utf-8")
     projected = [project(profile, says) for profile in list_profiles()]
     projected.sort(key=lambda book: (not book["runs"], book["name"].lower()))
     from dmcore import systems
@@ -682,6 +685,7 @@ def runtime_dump() -> dict:
         "rulings": {sheet: rules_catalog(sheet) for sheet in sorted(_SHEETS)},
         "presentation": list(PRESENTATION),
         "overlay_hashes": overlay_hashes,
+        "overlay_text": overlay_text,
         "books": projected,
     }
 

@@ -1408,7 +1408,11 @@ fn replay_campaign(store: &Store, args: &[String]) -> Result<Value, String> {
     if let Some(document) = procedure {
         return replay_procedure(&campaign, &meta, &document, &actions, seed.as_i64());
     }
-    replay_recorded(&campaign, &meta, &actions)
+    Ok(json!({
+        "ok": false,
+        "reason": "catalog_engine_unavailable",
+        "message": "Catalog campaigns cannot be replayed until the catalog engine runs in Rust",
+    }))
 }
 
 fn procedure_document(campaign: &crate::store::CampaignRecord, scenario: &Value) -> Option<Value> {
@@ -1525,42 +1529,6 @@ fn procedure_spec(spec: &Value) -> Value {
     spec.clone()
 }
 
-fn replay_recorded(
-    campaign: &crate::store::CampaignRecord,
-    meta: &Value,
-    actions: &[Value],
-) -> Result<Value, String> {
-    let mut steps = Vec::new();
-    for entry in actions {
-        steps.push(json!({
-            "seq": entry.get("seq"),
-            "spec": entry.get("spec"),
-            "expect_ok": entry.get("ok").and_then(Value::as_bool).unwrap_or(true),
-            "error": entry.get("error"),
-            "succeeded_unexpectedly": false,
-            "seated": entry.get("state").is_some(),
-            "actual": entry.get("state"),
-            "recorded": entry.get("state"),
-        }));
-    }
-    let last = actions
-        .last()
-        .and_then(|entry| entry.get("state"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let close = json!({
-        "divergences": [],
-        "final_location": meta.get("current_location"),
-        "expected_location": meta.get("current_location"),
-        "status": campaign.status,
-        "seated": !last.is_null(),
-        "actual": last,
-        "recorded": last,
-    });
-    let verdict = crate::replay::traverse(&Value::Array(steps).to_string(), &close.to_string())?;
-    serde_json::from_str(&verdict).map_err(|err| err.to_string())
-}
-
 fn batch_playtests(store: &mut Store, root: &str, args: &[String]) -> Result<Value, String> {
     let scenario_path = flag(args, "--scenario").map(str::to_string).or_else(|| {
         let id = flag(args, "--scenario-id")?;
@@ -1576,6 +1544,15 @@ fn batch_playtests(store: &mut Store, root: &str, args: &[String]) -> Result<Val
         .or_else(|| flag(args, "--scenario-id"))
         .unwrap_or("")
         .to_string();
+    if doc
+        .get("procedures")
+        .and_then(|document| document.get("procedures"))
+        .is_none()
+    {
+        return Err(
+            "Catalog scenarios cannot be batch-played until the catalog engine runs in Rust".into(),
+        );
+    }
     let n_det = flag(args, "--n-det")
         .and_then(|text| text.parse::<i64>().ok())
         .unwrap_or(5)
@@ -1645,6 +1622,10 @@ fn run_one(
         .unwrap_or("");
     let ruleset = doc.get("ruleset").and_then(Value::as_str).unwrap_or("");
     let document = doc.get("procedures").cloned();
+    let catalog = document
+        .as_ref()
+        .and_then(|document| document.get("procedures"))
+        .is_none();
     let runtime = document
         .as_ref()
         .map(|document| json!({"kind": "procedures", "document": document}));
@@ -1668,9 +1649,13 @@ fn run_one(
         "procedure_state": {},
     }))?;
     let mut steps = 0;
-    let mut stop_reason = "step_cap";
+    let mut stop_reason = if catalog {
+        "catalog_engine_unavailable"
+    } else {
+        "step_cap"
+    };
     let mut chooser = json!({"heuristic": 0, "llm": 0});
-    while steps < step_cap {
+    while !catalog && steps < step_cap {
         steps += 1;
         let status = session
             .get("status")
@@ -1956,5 +1941,88 @@ mod tests {
         // Batch needs the scenario file on disk. A missing file is refused.
         assert!(batch.is_err(), "{batch:?}");
         let _ = std::fs::remove_file(&db);
+    }
+
+    #[test]
+    fn catalog_replay_and_batch_refuse_until_the_catalog_engine_runs_in_rust() {
+        let db = temp_db("catalog-replay");
+        let mut store = Store::open(&db).unwrap();
+        let document = json!({
+            "id": "hollow",
+            "title": "Hollow",
+            "ruleset": "ember-lite",
+            "starting_location": "yard",
+            "locations": [{"id": "yard", "name": "Yard"}]
+        });
+        let revision = store
+            .upsert_scenario_version("hollow", &document, "play", None)
+            .unwrap();
+        store
+            .save_snapshot(&json!({
+                "id": "catalog",
+                "scenario_id": "hollow",
+                "ruleset": "ember-lite",
+                "status": "active",
+                "current_location": "yard",
+                "play_source": "scripted",
+                "scenario_revision": revision,
+                "seed": 7,
+                "deterministic": true,
+            }))
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO action_log (campaign_id, seq, ts, spec, ok, error, state)
+                 VALUES ('catalog', 1, '1', '{\"type\":\"look\"}', 1, NULL, '{}')",
+                [],
+            )
+            .unwrap();
+        drop(store);
+        let replayed = query(
+            &db,
+            "",
+            &[
+                "--cmd".into(),
+                "replay".into(),
+                "--campaign".into(),
+                "catalog".into(),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(replayed["ok"], false, "{replayed}");
+        assert_eq!(replayed["reason"], "catalog_engine_unavailable");
+
+        let scenario =
+            std::env::temp_dir().join(format!("enedi-stats-catalog-{}.yaml", std::process::id()));
+        std::fs::write(
+            &scenario,
+            "id: hollow\ntitle: Hollow\nruleset: ember-lite\nstarting_location: yard\nlocations:\n  - id: yard\n    name: Yard\n",
+        )
+        .unwrap();
+        let batch = query(
+            &db,
+            "",
+            &[
+                "--cmd".into(),
+                "batch".into(),
+                "--scenario".into(),
+                scenario.to_string_lossy().into_owned(),
+                "--n-det".into(),
+                "1".into(),
+                "--n-live".into(),
+                "0".into(),
+            ],
+        );
+        assert!(
+            batch
+                .as_ref()
+                .err()
+                .is_some_and(|err| err.contains("catalog engine")),
+            "{batch:?}"
+        );
+        let _ = std::fs::remove_file(&db);
+        let _ = std::fs::remove_file(&scenario);
     }
 }

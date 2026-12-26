@@ -45,8 +45,8 @@ pub struct Chargen {
     stash: Option<Box<Chargen>>,
 }
 
-/// A character being written into a ruleset's library. The rules run in the
-/// catalog (`build_catalog.py --check-character`) on a worker thread.
+/// A character being written into a ruleset's library. The rules run in process
+/// on a worker thread.
 pub struct Author {
     pub book: String,
     /// Which of the ruleset's own characters this replaces; `None` adds one.

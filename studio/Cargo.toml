@@ -42,6 +42,9 @@ js-sys = "0.3"
 base64 = "0.22"
 web-sys = { version = "0.3", features = ["Window", "Location", "Storage", "Headers", "Request", "RequestInit", "RequestMode", "RequestCredentials", "Response", "XmlHttpRequest", "XmlHttpRequestResponseType"] }
 
+[build-dependencies]
+flate2 = "1"
+
 # Cargo does not inherit patches from a git dependency. Keep this list and rev
 # aligned with Rune's workspace Cargo.toml when the pin moves.
 [patch.crates-io]

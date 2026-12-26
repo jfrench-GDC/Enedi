@@ -4664,6 +4664,7 @@ dependencies = [
  "cpal",
  "enedi-core",
  "flacenc",
+ "flate2",
  "getrandom 0.4.3",
  "js-sys",
  "keyring",
