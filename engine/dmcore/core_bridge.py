@@ -63,6 +63,18 @@ def rust_available() -> bool:
     return all(callable(getattr(enedi_core, name, None)) for name in ("start", "resume"))
 
 
+def wave3_document(family: str) -> dict:
+    """Load an authored wave 3 overlay from the Rust core.
+
+    The overlay is data. This caller does not evaluate a check.
+    """
+    try:
+        from enedi_core import wave3_document as load
+    except ImportError as exc:
+        raise ProcedureError("COMPILER_UNAVAILABLE: install the Rust authoring module") from exc
+    return _call(load, str(family))
+
+
 def compile_authoring(document: dict) -> dict:
     """Compile a document in ``AUTHORING_FORMAT``.
 

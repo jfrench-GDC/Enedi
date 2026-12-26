@@ -812,6 +812,9 @@ def _offers(campaign, *, raw=False) -> dict:
     """What each player can do, including actions the table is currently withholding."""
     runtime = campaign.runtime if isinstance(campaign.runtime, dict) else {}
     document = runtime.get("document") if runtime.get("kind") == "procedures" else None
+    if not isinstance(document, dict) and campaign.procedure_state:
+        from .wave3_play import procedure_document
+        document = procedure_document(runtime)
     if not isinstance(document, dict):
         return {}
     from . import core_bridge
@@ -1019,12 +1022,14 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
     engine = open_replay(store, c, persist=False)
     state = c.procedure_state if isinstance(c.procedure_state, dict) else {}
     pending = state.get("pending") if isinstance(state.get("pending"), dict) else {}
+    runtime = c.runtime if isinstance(c.runtime, dict) else {}
+    nested = isinstance(runtime.get("procedures"), dict)
     seated = (
-        (c.runtime or {}).get("kind") == "procedures"
-        or bool(state.get("executor"))
+        runtime.get("kind") == "procedures"
+        or bool(state)
         or pending.get("kind") == "waiting_roll"
     )
-    if (c.runtime or {}).get("kind") == "procedures" or state.get("executor"):
+    if runtime.get("kind") == "procedures" or (state.get("executor") and not nested):
         from . import procedure_play
 
         try:
@@ -1039,6 +1044,9 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
                 "status": engine.campaign.status,
                 "divergences": [{"note": str(exc)}],
             }
+    elif (nested or state) and pending.get("kind") != "waiting_roll":
+        # A catalog check can land before the first leftover pins an executor.
+        engine.campaign.procedure_state = {}
     # Host applies each logged command so the roller stream matches (R5).
     # Rust owns the walk: `replay_traverse` steps the apply results in seq order
     # and returns the close verdict.

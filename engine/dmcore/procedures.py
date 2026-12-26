@@ -2291,8 +2291,19 @@ class Runner:
                 self._op_adjust(frame, copy_step)
             return "next"
         if step.get("target") == "other":
-            raise ProcedureError("Other-seat adjustments require the Rust executor")
-        actor = self._target_actor(frame, step.get("target"))
+            resource = step.get("resource")
+            meta = self.resources.get(resource) or {}
+            if (
+                not self.aim
+                or self.aim == frame["actor"]
+                or step.get("track")
+                or meta.get("owner", "personal") != "personal"
+                or meta.get("other_write") is not True
+            ):
+                raise ProcedureError("This resource cannot be changed by another seat")
+            actor = self.aim
+        else:
+            actor = self._target_actor(frame, step.get("target"))
         if step.get("track"):
             tid = step["track"]
             before = int(self.values.get(("track", tid), 0))

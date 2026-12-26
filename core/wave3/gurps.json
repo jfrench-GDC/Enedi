@@ -1,0 +1,1738 @@
+{
+  "version": 1,
+  "revision": "m2-gurps-wave3",
+  "procedures": [
+    {
+      "id": "defense",
+      "label": "Active defence",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 3
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "ref": "resource.dodge"
+          },
+          "lower_wins": true
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "name": "grade",
+          "type": "number",
+          "value": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "grade",
+              "type": "number",
+              "value": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "lte",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 4
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "success",
+              "type": "boolean",
+              "value": {
+                "lit": true,
+                "type": "boolean"
+              }
+            },
+            {
+              "op": "set",
+              "name": "grade",
+              "type": "number",
+              "value": {
+                "lit": 2
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "resource.dodge"
+              },
+              {
+                "lit": 16
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "lte",
+                "of": [
+                  {
+                    "ref": "total"
+                  },
+                  {
+                    "lit": 6
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "success",
+                  "type": "boolean",
+                  "value": {
+                    "lit": true,
+                    "type": "boolean"
+                  }
+                },
+                {
+                  "op": "set",
+                  "name": "grade",
+                  "type": "number",
+                  "value": {
+                    "lit": 2
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "resource.dodge"
+              },
+              {
+                "lit": 15
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "lte",
+                "of": [
+                  {
+                    "ref": "total"
+                  },
+                  {
+                    "lit": 5
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "success",
+                  "type": "boolean",
+                  "value": {
+                    "lit": true,
+                    "type": "boolean"
+                  }
+                },
+                {
+                  "op": "set",
+                  "name": "grade",
+                  "type": "number",
+                  "value": {
+                    "lit": 2
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 18
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "success",
+              "type": "boolean",
+              "value": {
+                "lit": false,
+                "type": "boolean"
+              }
+            },
+            {
+              "op": "set",
+              "name": "grade",
+              "type": "number",
+              "value": {
+                "lit": -1
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 17
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "lte",
+                "of": [
+                  {
+                    "ref": "resource.dodge"
+                  },
+                  {
+                    "lit": 15
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "success",
+                  "type": "boolean",
+                  "value": {
+                    "lit": false,
+                    "type": "boolean"
+                  }
+                },
+                {
+                  "op": "set",
+                  "name": "grade",
+                  "type": "number",
+                  "value": {
+                    "lit": -1
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "calc": "sub",
+                "of": [
+                  {
+                    "ref": "total"
+                  },
+                  {
+                    "ref": "resource.dodge"
+                  }
+                ]
+              },
+              {
+                "lit": 10
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "success",
+              "type": "boolean",
+              "value": {
+                "lit": false,
+                "type": "boolean"
+              }
+            },
+            {
+              "op": "set",
+              "name": "grade",
+              "type": "number",
+              "value": {
+                "lit": -1
+              }
+            }
+          ]
+        },
+        {
+          "op": "adjust",
+          "resource": "grade",
+          "set": {
+            "ref": "grade"
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        },
+        {
+          "name": "grade",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "success",
+      "label": "Success roll",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 3
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "ref": "resource.skill"
+          },
+          "lower_wins": true
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "name": "grade",
+          "type": "number",
+          "value": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "grade",
+              "type": "number",
+              "value": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "lte",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 4
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "success",
+              "type": "boolean",
+              "value": {
+                "lit": true,
+                "type": "boolean"
+              }
+            },
+            {
+              "op": "set",
+              "name": "grade",
+              "type": "number",
+              "value": {
+                "lit": 2
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "resource.skill"
+              },
+              {
+                "lit": 16
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "lte",
+                "of": [
+                  {
+                    "ref": "total"
+                  },
+                  {
+                    "lit": 6
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "success",
+                  "type": "boolean",
+                  "value": {
+                    "lit": true,
+                    "type": "boolean"
+                  }
+                },
+                {
+                  "op": "set",
+                  "name": "grade",
+                  "type": "number",
+                  "value": {
+                    "lit": 2
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "resource.skill"
+              },
+              {
+                "lit": 15
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "lte",
+                "of": [
+                  {
+                    "ref": "total"
+                  },
+                  {
+                    "lit": 5
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "success",
+                  "type": "boolean",
+                  "value": {
+                    "lit": true,
+                    "type": "boolean"
+                  }
+                },
+                {
+                  "op": "set",
+                  "name": "grade",
+                  "type": "number",
+                  "value": {
+                    "lit": 2
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 18
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "success",
+              "type": "boolean",
+              "value": {
+                "lit": false,
+                "type": "boolean"
+              }
+            },
+            {
+              "op": "set",
+              "name": "grade",
+              "type": "number",
+              "value": {
+                "lit": -1
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 17
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "lte",
+                "of": [
+                  {
+                    "ref": "resource.skill"
+                  },
+                  {
+                    "lit": 15
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "success",
+                  "type": "boolean",
+                  "value": {
+                    "lit": false,
+                    "type": "boolean"
+                  }
+                },
+                {
+                  "op": "set",
+                  "name": "grade",
+                  "type": "number",
+                  "value": {
+                    "lit": -1
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "calc": "sub",
+                "of": [
+                  {
+                    "ref": "total"
+                  },
+                  {
+                    "ref": "resource.skill"
+                  }
+                ]
+              },
+              {
+                "lit": 10
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "success",
+              "type": "boolean",
+              "value": {
+                "lit": false,
+                "type": "boolean"
+              }
+            },
+            {
+              "op": "set",
+              "name": "grade",
+              "type": "number",
+              "value": {
+                "lit": -1
+              }
+            }
+          ]
+        },
+        {
+          "op": "adjust",
+          "resource": "grade",
+          "set": {
+            "ref": "grade"
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        },
+        {
+          "name": "grade",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "contest",
+      "label": "Quick contest",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "ours",
+          "count": {
+            "lit": 3
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "ours_total",
+          "type": "number",
+          "value": {
+            "read": "ours",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "compare",
+          "as": "ours_margin",
+          "left": {
+            "ref": "ours_total"
+          },
+          "right": {
+            "ref": "resource.skill"
+          },
+          "lower_wins": true
+        },
+        {
+          "op": "roll",
+          "as": "theirs",
+          "count": {
+            "lit": 3
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "theirs_total",
+          "type": "number",
+          "value": {
+            "read": "theirs",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "compare",
+          "as": "theirs_margin",
+          "left": {
+            "ref": "theirs_total"
+          },
+          "right": {
+            "ref": "aim.resource.skill"
+          },
+          "lower_wins": true
+        },
+        {
+          "op": "set",
+          "name": "ours_ok",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "ours_margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "lte",
+            "of": [
+              {
+                "ref": "ours_total"
+              },
+              {
+                "lit": 4
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "ours_ok",
+              "type": "boolean",
+              "value": {
+                "lit": true,
+                "type": "boolean"
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "resource.skill"
+              },
+              {
+                "lit": 16
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "lte",
+                "of": [
+                  {
+                    "ref": "ours_total"
+                  },
+                  {
+                    "lit": 6
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "ours_ok",
+                  "type": "boolean",
+                  "value": {
+                    "lit": true,
+                    "type": "boolean"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "resource.skill"
+              },
+              {
+                "lit": 15
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "lte",
+                "of": [
+                  {
+                    "ref": "ours_total"
+                  },
+                  {
+                    "lit": 5
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "ours_ok",
+                  "type": "boolean",
+                  "value": {
+                    "lit": true,
+                    "type": "boolean"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "ours_total"
+              },
+              {
+                "lit": 18
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "ours_ok",
+              "type": "boolean",
+              "value": {
+                "lit": false,
+                "type": "boolean"
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "ours_total"
+              },
+              {
+                "lit": 17
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "lte",
+                "of": [
+                  {
+                    "ref": "resource.skill"
+                  },
+                  {
+                    "lit": 15
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "ours_ok",
+                  "type": "boolean",
+                  "value": {
+                    "lit": false,
+                    "type": "boolean"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "calc": "sub",
+                "of": [
+                  {
+                    "ref": "ours_total"
+                  },
+                  {
+                    "ref": "resource.skill"
+                  }
+                ]
+              },
+              {
+                "lit": 10
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "ours_ok",
+              "type": "boolean",
+              "value": {
+                "lit": false,
+                "type": "boolean"
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "theirs_ok",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "theirs_margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "lte",
+            "of": [
+              {
+                "ref": "theirs_total"
+              },
+              {
+                "lit": 4
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "theirs_ok",
+              "type": "boolean",
+              "value": {
+                "lit": true,
+                "type": "boolean"
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "aim.resource.skill"
+              },
+              {
+                "lit": 16
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "lte",
+                "of": [
+                  {
+                    "ref": "theirs_total"
+                  },
+                  {
+                    "lit": 6
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "theirs_ok",
+                  "type": "boolean",
+                  "value": {
+                    "lit": true,
+                    "type": "boolean"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "aim.resource.skill"
+              },
+              {
+                "lit": 15
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "lte",
+                "of": [
+                  {
+                    "ref": "theirs_total"
+                  },
+                  {
+                    "lit": 5
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "theirs_ok",
+                  "type": "boolean",
+                  "value": {
+                    "lit": true,
+                    "type": "boolean"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "theirs_total"
+              },
+              {
+                "lit": 18
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "theirs_ok",
+              "type": "boolean",
+              "value": {
+                "lit": false,
+                "type": "boolean"
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "theirs_total"
+              },
+              {
+                "lit": 17
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "lte",
+                "of": [
+                  {
+                    "ref": "aim.resource.skill"
+                  },
+                  {
+                    "lit": 15
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "theirs_ok",
+                  "type": "boolean",
+                  "value": {
+                    "lit": false,
+                    "type": "boolean"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "calc": "sub",
+                "of": [
+                  {
+                    "ref": "theirs_total"
+                  },
+                  {
+                    "ref": "aim.resource.skill"
+                  }
+                ]
+              },
+              {
+                "lit": 10
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "theirs_ok",
+              "type": "boolean",
+              "value": {
+                "lit": false,
+                "type": "boolean"
+              }
+            }
+          ]
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "ours_margin"
+          },
+          "right": {
+            "ref": "theirs_margin"
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "lit": false,
+            "type": "boolean"
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "ours_ok"
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "ref": "theirs_ok"
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "success",
+                  "type": "boolean",
+                  "value": {
+                    "calc": "gt",
+                    "of": [
+                      {
+                        "ref": "margin"
+                      },
+                      {
+                        "lit": 0
+                      }
+                    ]
+                  }
+                }
+              ],
+              "else": [
+                {
+                  "op": "set",
+                  "name": "success",
+                  "type": "boolean",
+                  "value": {
+                    "lit": true,
+                    "type": "boolean"
+                  }
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "op": "branch",
+              "when": {
+                "ref": "theirs_ok"
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "success",
+                  "type": "boolean",
+                  "value": {
+                    "lit": false,
+                    "type": "boolean"
+                  }
+                }
+              ],
+              "else": [
+                {
+                  "op": "set",
+                  "name": "success",
+                  "type": "boolean",
+                  "value": {
+                    "calc": "gt",
+                    "of": [
+                      {
+                        "ref": "margin"
+                      },
+                      {
+                        "lit": 0
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "ref": "ours_total"
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "injury",
+      "label": "Injury after DR",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "set",
+          "name": "penetrating",
+          "type": "number",
+          "value": {
+            "calc": "max",
+            "of": [
+              {
+                "lit": 0
+              },
+              {
+                "calc": "sub",
+                "of": [
+                  {
+                    "ref": "value.blow"
+                  },
+                  {
+                    "ref": "value.dr"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "name": "dealt",
+          "type": "number",
+          "value": {
+            "ref": "penetrating"
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "penetrating"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "dealt",
+              "type": "number",
+              "value": {
+                "calc": "max",
+                "of": [
+                  {
+                    "lit": 1
+                  },
+                  {
+                    "ref": "penetrating"
+                  }
+                ]
+              }
+            },
+            {
+              "op": "set",
+              "name": "loss",
+              "type": "number",
+              "value": {
+                "calc": "sub",
+                "of": [
+                  {
+                    "lit": 0
+                  },
+                  {
+                    "ref": "dealt"
+                  }
+                ]
+              }
+            },
+            {
+              "op": "adjust",
+              "resource": "hp",
+              "target": "other",
+              "amount": {
+                "ref": "loss"
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "dealt"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        },
+        {
+          "name": "dealt",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "spend_fp",
+      "label": "Spend fatigue",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "set",
+          "name": "fp",
+          "type": "number",
+          "value": {
+            "ref": "resource.fp"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "fp",
+          "type": "number"
+        }
+      ],
+      "cost": [
+        {
+          "resource": "fp",
+          "amount": 1
+        }
+      ],
+      "available": {
+        "calc": "gte",
+        "of": [
+          {
+            "ref": "resource.fp"
+          },
+          {
+            "lit": 1
+          }
+        ]
+      },
+      "player_action": true
+    },
+    {
+      "id": "award_points",
+      "label": "Award a character point",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "adjust",
+          "resource": "points",
+          "amount": {
+            "lit": 1
+          }
+        },
+        {
+          "op": "set",
+          "name": "points",
+          "type": "number",
+          "value": {
+            "ref": "resource.points"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "points",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    }
+  ],
+  "resources": [
+    {
+      "id": "skill",
+      "label": "Guns",
+      "min": 0,
+      "max": 30,
+      "initial": 10,
+      "owner": "personal",
+      "sheet": {
+        "skill": "Guns"
+      }
+    },
+    {
+      "id": "dodge",
+      "label": "Dodge",
+      "min": 0,
+      "max": 30,
+      "initial": 0,
+      "owner": "personal",
+      "sheet": {
+        "stat": "Dodge"
+      }
+    },
+    {
+      "id": "mark",
+      "label": "Mark",
+      "min": 0,
+      "max": 9,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "fp",
+      "label": "Fatigue",
+      "min": 0,
+      "max": 99,
+      "initial": 1,
+      "owner": "personal"
+    },
+    {
+      "id": "points",
+      "label": "Character points",
+      "min": 0,
+      "max": 99,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "grade",
+      "label": "Critical grade",
+      "min": -1,
+      "max": 2,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "hp",
+      "label": "Hit points",
+      "min": 0,
+      "max": 99,
+      "initial": 10,
+      "owner": "personal",
+      "other_write": true
+    }
+  ],
+  "values": [
+    {
+      "id": "blow",
+      "label": "Blow",
+      "type": "number",
+      "initial": 6
+    },
+    {
+      "id": "dr",
+      "label": "Damage resistance",
+      "type": "number",
+      "initial": 2
+    }
+  ]
+}
