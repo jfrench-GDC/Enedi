@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import resource
 import signal
 import sqlite3
 import subprocess
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from dmcore import core_bridge
@@ -240,6 +242,19 @@ def _played(campaign_id: str = "played", hp: int = 10) -> Campaign:
     ))
     campaign.roller_state = {"seed": 7, "version": 3, "state": [4], "gauss": None}
     return campaign
+
+
+@contextmanager
+def _disk_write_limit(path: str):
+    """Refuse further file growth so the next SQLite write fails for real."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    wal = path + "-wal"
+    limit = os.path.getsize(wal) if os.path.exists(wal) else os.path.getsize(path)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (limit, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
 
 
 class M3LiveHostPersistence(unittest.TestCase):
@@ -547,11 +562,11 @@ class M3RemainingGaps(unittest.TestCase):
 
     def test_backup_and_restore_probe_the_mnestic_sidecar(self):
         """28. Backup and restore probe the Mnestic sidecar with the native SQLite check."""
+        from dmcore import state as state_mod
         from dmcore.mnestic_store import mnestic_available
         from dmcore.state import mirror_sidecar_path
 
-        if not mnestic_available():
-            self.skipTest("mnestic is not installed")
+        self.assertTrue(mnestic_available(), "Mnestic is required to write the sidecar this test probes")
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "live.sqlite")
             backup_dir = os.path.join(folder, "backup")
@@ -582,6 +597,22 @@ class M3RemainingGaps(unittest.TestCase):
                 StateStore.restore_from_backup(
                     backup_dir, os.path.join(folder, "corrupt-copy.sqlite"),
                 )
+            with open(meta["mnestic"], "wb") as handle:
+                handle.write(open(sidecar, "rb").read())
+            real_copy = state_mod._copy_sqlite_tree
+
+            def copy_then_corrupt_dest(src, dest):
+                real_copy(src, dest)
+                if str(dest).endswith(".mnestic.db"):
+                    with open(dest, "r+b") as handle:
+                        handle.seek(0)
+                        handle.write(b"CORRUPT")
+
+            with patch.object(state_mod, "_copy_sqlite_tree", copy_then_corrupt_dest):
+                with self.assertRaisesRegex(RuntimeError, "Backup integrity check failed"):
+                    StateStore.restore_from_backup(
+                        backup_dir, os.path.join(folder, "corrupt-dest.sqlite"),
+                    )
 
     def test_archive_refuses_a_future_schema_without_changing_the_file(self):
         from pathlib import Path
@@ -829,9 +860,10 @@ class M3RemainingGaps(unittest.TestCase):
             engine.roller.roll("1d6")
             rolled = engine.roller.capture()
             self.assertNotEqual(rolled, before)
-            with patch.object(store, "save", side_effect=OSError("no space")):
-                with self.assertRaises(OSError):
+            with _disk_write_limit(path):
+                with self.assertRaises(ValueError) as failed:
                     engine.record_event("noted", {"n": 1})
+            self.assertIn("disk I/O error", str(failed.exception))
             self.assertEqual(engine.roller.capture(), rolled)
             self.assertEqual(store.load_campaign("played").entities["pc"].hp, 10)
 
@@ -1260,20 +1292,40 @@ class M3RemainingGaps(unittest.TestCase):
                 "waiting_roll",
             )
 
+    def _kill_held_writer(self, path, marker, child, boundary):
+        env = os.environ.copy()
+        env["ENEDI_CRASH_HOLD"] = marker
+        env["ENEDI_KILL_DB"] = path
+        env["ENEDI_KILL_BOUNDARY"] = boundary
+        engine_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        env["PYTHONPATH"] = engine_root + os.pathsep + env.get("PYTHONPATH", "")
+        proc = subprocess.Popen(
+            [sys.executable, "-c", child],
+            cwd=engine_root,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        deadline = time.time() + 20
+        while time.time() < deadline and not os.path.exists(marker):
+            if proc.poll() is not None:
+                _out, err = proc.communicate()
+                self.fail(f"writer exited before the {boundary} crash hold: {err.decode()}")
+            time.sleep(0.05)
+        self.assertTrue(os.path.exists(marker), f"writer never reached the {boundary} crash hold")
+        self.assertEqual(open(marker, encoding="utf-8").read(), boundary)
+        os.kill(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=10)
+        self.assertEqual(proc.returncode, -signal.SIGKILL)
+
     def test_a_killed_process_crash_leaves_the_previous_campaign(self):
         """A killed writer cannot commit a partial campaign, receipt, or identity."""
         from dmcore.dice import Roller
         from dmcore.engine import Engine
         from dmcore.session import execute_action
 
-        with tempfile.TemporaryDirectory() as folder:
-            path = os.path.join(folder, "killed.sqlite")
-            marker = os.path.join(folder, "crash-hold")
-            store = StateStore(path, enable_mirror=False)
-            campaign = _played()
-            store.create_campaign(campaign, transcript="Ada waits.")
-            store.close()
-            child = r"""
+        child = r"""
 import os
 from dmcore.dice import Roller
 from dmcore.engine import Engine
@@ -1282,59 +1334,160 @@ from dmcore.state import StateStore
 
 path = os.environ["ENEDI_KILL_DB"]
 store = StateStore(path, enable_mirror=False)
-store.crash_after = "identity"
+store.crash_after = os.environ["ENEDI_KILL_BOUNDARY"]
 engine = Engine(store.load_campaign("played"), store=store, roller=Roller(seed=3))
 execute_action(
     {"type": "heal", "target": "pc", "amount": 1, "command_id": "kill-1"},
     engine,
 )
 """
-            env = os.environ.copy()
-            env["ENEDI_CRASH_HOLD"] = marker
-            env["ENEDI_KILL_DB"] = path
-            engine_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-            env["PYTHONPATH"] = engine_root + os.pathsep + env.get("PYTHONPATH", "")
-            proc = subprocess.Popen(
-                [sys.executable, "-c", child],
-                cwd=engine_root,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            self.addCleanup(lambda: proc.poll() is None and proc.kill())
-            deadline = time.time() + 20
-            while time.time() < deadline and not os.path.exists(marker):
-                if proc.poll() is not None:
-                    _out, err = proc.communicate()
-                    self.fail(f"writer exited before the crash hold: {err.decode()}")
-                time.sleep(0.05)
-            self.assertTrue(os.path.exists(marker), "writer never reached the identity crash hold")
-            self.assertEqual(open(marker, encoding="utf-8").read(), "identity")
-            os.kill(proc.pid, signal.SIGKILL)
-            proc.wait(timeout=10)
-            self.assertEqual(proc.returncode, -signal.SIGKILL)
+        for boundary in ("campaign", "receipt", "identity"):
+            with self.subTest(boundary=boundary):
+                with tempfile.TemporaryDirectory() as folder:
+                    path = os.path.join(folder, "killed.sqlite")
+                    marker = os.path.join(folder, "crash-hold")
+                    store = StateStore(path, enable_mirror=False)
+                    campaign = _played()
+                    store.create_campaign(campaign, transcript="Ada waits.")
+                    store.close()
+                    self._kill_held_writer(path, marker, child, boundary)
 
+                    recovered = StateStore(path, enable_mirror=False)
+                    self.addCleanup(recovered.close)
+                    self.assertEqual(recovered.load_campaign("played").entities["pc"].hp, 10)
+                    self.assertEqual(recovered.load_action_log("played"), [])
+                    self.assertIsNone(recovered.seated_command("played", "kill-1"))
+                    engine = Engine(
+                        recovered.load_campaign("played"), store=recovered, roller=Roller(seed=3),
+                    )
+                    played = execute_action(
+                        {"type": "heal", "target": "pc", "amount": 1, "command_id": "kill-1"},
+                        engine,
+                    )
+                    self.assertTrue(played.get("ok", True))
+                    self.assertEqual(recovered.load_campaign("played").entities["pc"].hp, 11)
+                    self.assertIsNotNone(recovered.seated_command("played", "kill-1"))
+                    retry = execute_action(
+                        {"type": "heal", "target": "pc", "amount": 1, "command_id": "kill-1"},
+                        engine,
+                    )
+                    self.assertTrue(retry.get("duplicate"))
+                    self.assertEqual(recovered.load_campaign("played").entities["pc"].hp, 11)
+
+    def test_a_killed_parked_finish_keeps_the_waiting_row(self):
+        """A killed writer at the waiting boundary leaves the parked roll."""
+        from pathlib import Path
+
+        from dmcore import procedures, systems
+        from dmcore.dice import Roller
+        from dmcore.engine import Engine
+        from dmcore.scenario import Scenario
+        from dmcore.session import execute_action
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        cast = procedures.construct("cast", "Cast", [
+            {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6},
+            {"op": "set", "name": "face", "type": "number", "value": {"read": "die", "reading": "sum"}},
+        ])
+        cast["player_action"] = True
+        systems.save_profile({
+            "id": "parked", "name": "Parked", "family": "blank",
+            "procedures": procedures.document([cast], revision="parked"),
+            "procedures_intent": "replace",
+        })
+        path = os.path.join(folder.name, "parked-kill.sqlite")
+        store = StateStore(path, enable_mirror=False)
+        document = {
+            "id": "parked-room", "title": "Room", "ruleset": "parked",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "pc", "name": "Ada", "hp": 10}],
+            "facts": [],
+        }
+        built = Scenario.from_dict(document).build_campaign("parked-room", seed=7)
+        built.seed = 7
+        built.deterministic = True
+        built.play_source = "human"
+        built.scenario_revision = store.upsert_scenario_version(
+            "parked-room", document, source="play",
+        )
+        store.create_campaign(built)
+        engine = Engine(built, store=store, roller=Roller(seed=7))
+        spec = {"type": "kernel_action", "actor": "pc", "action": "cast", "command_id": "cast-1"}
+        with core_bridge.python_gameplay_disabled():
+            engine.stop_at_roll_pause = True
+            paused = execute_action(spec, engine)
+            self.assertEqual(paused.get("outcome", {}).get("id"), "waiting")
+        before_log = store.load_action_log("parked-room")
+        store.close()
+        marker = os.path.join(folder.name, "crash-hold")
+        child = r"""
+import os
+from dmcore import core_bridge
+from dmcore.dice import Roller, roller_from_campaign
+from dmcore.engine import Engine
+from dmcore.session import execute_action
+from dmcore.state import StateStore
+
+path = os.environ["ENEDI_KILL_DB"]
+store = StateStore(path, enable_mirror=False)
+store.crash_after = os.environ["ENEDI_KILL_BOUNDARY"]
+campaign = store.load_campaign("parked-room")
+engine = Engine(campaign, store=store, roller=roller_from_campaign(campaign))
+with core_bridge.python_gameplay_disabled():
+    execute_action(
+        {"type": "kernel_action", "actor": "pc", "action": "cast", "command_id": "cast-1"},
+        engine,
+    )
+"""
+        self._kill_held_writer(path, marker, child, "waiting")
+        recovered = StateStore(path, enable_mirror=False)
+        self.addCleanup(recovered.close)
+        parked = recovered.load_action_log("parked-room")
+        self.assertEqual(parked, before_log)
+        self.assertEqual(parked[-1]["receipt"]["status"], "waiting_roll")
+        self.assertIsNone(recovered.seated_command("parked-room", "cast-1"))
+        self.assertEqual(
+            (recovered.load_campaign("parked-room").procedure_state or {}).get("pending", {}).get("kind"),
+            "waiting_roll",
+        )
+
+    def test_a_killed_session_host_write_keeps_the_previous_presence(self):
+        """A killed writer at the session boundary leaves the last committed presence."""
+        from dmcore.session_host import SessionHost
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "presence-kill.sqlite")
+            marker = os.path.join(folder, "crash-hold")
+            store = StateStore(path, enable_mirror=False)
+            store.create_campaign(_played())
+            host = SessionHost(store=store, path=path, campaign_id="played")
+            host.save("played", {"id": "played", "hp": 10})
+            host.attach("ada", "played")
+            store.close()
+            child = r"""
+import os
+from dmcore.session_host import SessionHost
+from dmcore.state import StateStore
+
+path = os.environ["ENEDI_KILL_DB"]
+store = StateStore(path, enable_mirror=False)
+store.crash_after = os.environ["ENEDI_KILL_BOUNDARY"]
+host = SessionHost(store=store, path=path, campaign_id="played")
+host.restore("played")
+host.attach("bo", "played")
+"""
+            self._kill_held_writer(path, marker, child, "session")
             recovered = StateStore(path, enable_mirror=False)
             self.addCleanup(recovered.close)
-            self.assertEqual(recovered.load_campaign("played").entities["pc"].hp, 10)
-            self.assertEqual(recovered.load_action_log("played"), [])
-            self.assertIsNone(recovered.seated_command("played", "kill-1"))
-            engine = Engine(
-                recovered.load_campaign("played"), store=recovered, roller=Roller(seed=3),
-            )
-            played = execute_action(
-                {"type": "heal", "target": "pc", "amount": 1, "command_id": "kill-1"},
-                engine,
-            )
-            self.assertTrue(played.get("ok", True))
-            self.assertEqual(recovered.load_campaign("played").entities["pc"].hp, 11)
-            self.assertIsNotNone(recovered.seated_command("played", "kill-1"))
-            retry = execute_action(
-                {"type": "heal", "target": "pc", "amount": 1, "command_id": "kill-1"},
-                engine,
-            )
-            self.assertTrue(retry.get("duplicate"))
-            self.assertEqual(recovered.load_campaign("played").entities["pc"].hp, 11)
+            restored = SessionHost(store=recovered, path=path, campaign_id="played")
+            restored.restore("played")
+            self.assertEqual(restored.state["connections"].get("ada"), "played")
+            self.assertNotIn("bo", restored.state.get("connections") or {})
 
     def test_a_crash_while_saving_session_host_keeps_the_previous_presence(self):
         """A crash after the session_host write leaves the last committed presence."""

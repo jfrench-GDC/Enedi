@@ -1,7 +1,69 @@
 import { expect, test } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import path from "node:path";
 
 async function commandsReady(page: import("@playwright/test").Page) {
   await page.waitForFunction(() => Boolean((window as unknown as { DMCommands?: unknown }).DMCommands));
+}
+
+function pendingIds(page: import("@playwright/test").Page) {
+  return page.evaluate(() => {
+    const stored = JSON.parse(sessionStorage.getItem("dm-pending-command") || "{}") as Record<string, string>;
+    return Object.values(stored);
+  });
+}
+
+async function enterPlay(page: import("@playwright/test").Page) {
+  const chargen = page.locator("#chargen");
+  await expect(page.getByRole("heading", { name: "Ada" }).first()).toBeVisible();
+  if (!(await chargen.evaluate((el) => el.classList.contains("hidden")))) {
+    await page.locator("#cg-play").click();
+    await expect(chargen).toHaveClass(/hidden/);
+  }
+  const theater = page.locator("#theater");
+  if (await theater.isVisible().catch(() => false)) {
+    await page.locator("#theater-ok").click();
+  }
+}
+
+async function startLiveTable(): Promise<{ base: string; token: string; child: ChildProcess }> {
+  const python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
+  const child = spawn(python, [path.join(__dirname, "..", "live_table.py")], {
+    cwd: path.join(__dirname, "..", "..", "engine"),
+    env: {
+      ...process.env,
+      PYTHONPATH: path.join(__dirname, "..", "..", "engine"),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const started = await new Promise<{ base: string; token: string }>((resolve, reject) => {
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`live table did not start: ${stderr}`));
+    }, 30_000);
+    child.stdout?.on("data", (chunk) => {
+      stdout += String(chunk);
+      const line = stdout.split("\n").find((row) => row.startsWith("{"));
+      if (!line || settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(JSON.parse(line) as { base: string; token: string });
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on("exit", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error(`live table exited ${code}: ${stderr}`));
+    });
+  });
+  return { ...started, child };
 }
 
 test("the player desk offers Send", async ({ page }) => {
@@ -26,45 +88,112 @@ test("the GM copy join control is wired", async ({ page }) => {
 
 // 22. The player desk, the GM desk, and the browser reuse an id, and the browser keeps every outstanding id.
 test("the browser reuses a player id, a GM id, and every outstanding id", async ({ page }) => {
-  await page.goto("/index.html");
-  await commandsReady(page);
-  const player = await page.evaluate(() => {
-    const desk = window as unknown as {
-      DMCommands: {
-        stamp: (path: string, body: Record<string, unknown>) => { command_id: string };
-      };
-    };
-    const first = desk.DMCommands.stamp("/api/act", { type: "kernel_action", action: "mark" });
-    const retry = desk.DMCommands.stamp("/api/act", { type: "kernel_action", action: "mark" });
-    const other = desk.DMCommands.stamp("/api/act", { type: "kernel_action", action: "spend" });
-    const stored = JSON.parse(sessionStorage.getItem("dm-pending-command") || "{}") as Record<string, string>;
-    return {
-      first: first.command_id,
-      retry: retry.command_id,
-      other: other.command_id,
-      pending: Object.values(stored),
-    };
+  test.setTimeout(120_000);
+  const table = await startLiveTable();
+  const seen: Record<string, string[]> = { "/api/act": [], "/api/gm/act": [] };
+  const dropFirst = new Set<string>();
+  await page.route("**/api/act", async (route) => {
+    const body = route.request().postDataJSON() as { command_id?: string; action?: string };
+    const commandId = String(body.command_id || "");
+    seen["/api/act"].push(commandId);
+    const key = `act:${body.action || ""}`;
+    if (dropFirst.has(key)) {
+      dropFirst.delete(key);
+      await route.abort();
+      return;
+    }
+    await route.continue();
   });
-  expect(player.retry).toBe(player.first);
-  expect(player.other).not.toBe(player.first);
-  expect(player.pending).toEqual(expect.arrayContaining([player.first, player.other]));
+  await page.route("**/api/gm/act", async (route) => {
+    const body = route.request().postDataJSON() as { command_id?: string; op?: string };
+    const commandId = String(body.command_id || "");
+    seen["/api/gm/act"].push(commandId);
+    if (dropFirst.has("gm:end_turn")) {
+      dropFirst.delete("gm:end_turn");
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
 
-  await page.goto("/gm.html");
-  await commandsReady(page);
-  const guide = await page.evaluate(() => {
-    const desk = window as unknown as {
-      DMCommands: {
-        stamp: (path: string, body: Record<string, unknown>) => { command_id: string };
+  try {
+    await page.goto(`${table.base}/?k=${table.token}`);
+    await commandsReady(page);
+    await enterPlay(page);
+    const mark = page.getByRole("button", { name: "Mark" });
+    const gain = page.getByRole("button", { name: "Gain" });
+    await expect(mark).toBeVisible();
+    await expect(gain).toBeVisible();
+
+    dropFirst.add("act:mark");
+    await mark.click();
+    await expect.poll(() => seen["/api/act"].length).toBe(1);
+    const playerMark = seen["/api/act"][0];
+    expect(playerMark).toBeTruthy();
+    await expect(page.locator("#error")).toContainText("Can't reach the table.");
+
+    dropFirst.add("act:gain");
+    await expect(gain).toBeEnabled();
+    await gain.click();
+    await expect.poll(() => seen["/api/act"].length).toBe(2);
+    const playerGain = seen["/api/act"][1];
+    expect(playerGain).not.toBe(playerMark);
+    expect(await pendingIds(page)).toEqual(expect.arrayContaining([playerMark, playerGain]));
+
+    await expect(mark).toBeEnabled();
+    await mark.click();
+    await expect.poll(() => seen["/api/act"].length).toBe(3);
+    expect(seen["/api/act"][2]).toBe(playerMark);
+    await enterPlay(page);
+    await expect.poll(async () => await pendingIds(page)).toEqual([playerGain]);
+
+    await page.goto(`${table.base}/gm?k=${table.token}`);
+    await commandsReady(page);
+    dropFirst.add("gm:end_turn");
+    const gmFirst = await page.evaluate(async () => {
+      const desk = window as unknown as {
+        DMCommands: {
+          stamp: (path: string, body: Record<string, unknown>) => { command_id: string };
+        };
       };
-    };
-    const first = desk.DMCommands.stamp("/api/gm/act", { op: "end_turn" });
-    const retry = desk.DMCommands.stamp("/api/gm/act", { op: "end_turn" });
-    const stored = JSON.parse(sessionStorage.getItem("dm-pending-command") || "{}") as Record<string, string>;
-    return { first: first.command_id, retry: retry.command_id, pending: Object.values(stored) };
-  });
-  expect(guide.retry).toBe(guide.first);
-  expect(guide.pending).toEqual(expect.arrayContaining([player.first, player.other, guide.first]));
-  expect(new Set(guide.pending).size).toBe(3);
+      const stamped = desk.DMCommands.stamp("/api/gm/act", { op: "end_turn" });
+      try {
+        await fetch("/api/gm/act", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(stamped),
+        });
+      } catch (_) {
+        /* the first GM submit is dropped so the id stays outstanding */
+      }
+      return stamped.command_id;
+    });
+    await expect.poll(() => seen["/api/gm/act"].length).toBe(1);
+    expect(seen["/api/gm/act"][0]).toBe(gmFirst);
+    expect(await pendingIds(page)).toEqual(expect.arrayContaining([playerGain, gmFirst]));
+    const gmRetry = await page.evaluate(async () => {
+      const desk = window as unknown as {
+        DMCommands: {
+          stamp: (path: string, body: Record<string, unknown>) => { command_id: string };
+        };
+      };
+      const stamped = desk.DMCommands.stamp("/api/gm/act", { op: "end_turn" });
+      const response = await fetch("/api/gm/act", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(stamped),
+      });
+      if (response.ok) desk.DMCommands.settle("/api/gm/act", stamped);
+      return stamped.command_id;
+    });
+    expect(gmRetry).toBe(gmFirst);
+    await expect.poll(() => seen["/api/gm/act"].length).toBe(2);
+    expect(seen["/api/gm/act"][1]).toBe(gmFirst);
+    await expect.poll(async () => await pendingIds(page)).toEqual([playerGain]);
+    expect(new Set([playerMark, playerGain, gmFirst]).size).toBe(3);
+  } finally {
+    table.child.kill();
+  }
 });
 
 test("the player desk sends with the keyboard", async ({ page }) => {

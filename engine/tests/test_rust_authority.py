@@ -5,11 +5,13 @@ decide eligibility, affordability, or whether a repeated command ticks again.
 """
 import json
 import os
+import resource
 import sqlite3
 import sys
 import tempfile
 import threading
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -22,6 +24,19 @@ from dmcore.procedure_play import gm_prompt, panel
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
 from dmcore.state import Entity, StateStore
+
+
+@contextmanager
+def _disk_write_limit(path: str):
+    """Refuse further file growth so the next SQLite write fails for real."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    wal = path + "-wal"
+    limit = os.path.getsize(wal) if os.path.exists(wal) else os.path.getsize(path)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (limit, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
 
 
 def _book():
@@ -1693,12 +1708,13 @@ class RustAuthority(unittest.TestCase):
             })
             self.assertTrue(ok, error)
             self.assertEqual(_turns(engine), 2)
-            with patch.object(self.store, "save", side_effect=OSError("no space")):
-                with self.assertRaises(OSError):
+            with _disk_write_limit(live_path):
+                with self.assertRaises(ValueError) as failed:
                     execute_action({
                         "type": "kernel_action", "actor": "ada", "action": "gain",
                         "command_id": "retry",
                     }, engine)
+            self.assertIn("disk I/O error", str(failed.exception))
             self.assertIsNone(self.store.seated_command(engine.campaign.id, "retry"))
             self.assertEqual(
                 [row["spec"].get("command_id") for row in self.store.load_action_log(engine.campaign.id)],
@@ -1957,31 +1973,27 @@ class RustAuthority(unittest.TestCase):
             self.assertEqual(code, 200, played)
             self.assertEqual(_seat_resource(table.engine, "ada", "light"), ada_light)
             self.assertEqual(_seat_resource(table.engine, "bo", "light"), bo_light)
-            code, released = post(gm, port, "/api/seats/release", {"seat": "ada"})
-            self.assertEqual(code, 200, released)
-            code, released = post(gm, port, "/api/seats/release", {"seat": "bo"})
-            self.assertEqual(code, 200, released)
-            code, refused = post(ada, port, "/api/act", {
-                "type": "kernel_action", "action": "gain", "command_id": "retry",
-            })
-            self.assertEqual(code, 403, refused)
-            self.assertEqual(_seat_resource(table.engine, "ada", "light"), ada_light)
-            stop_table(table, httpd)
-            httpd = None
-            table, httpd = start_table()
-            port = httpd.server_address[1]
-            ada = opener()
-            bo = opener()
-            gm = opener()
-            ada.open(f"http://127.0.0.1:{port}/join?k={token}").read()
-            bo.open(f"http://127.0.0.1:{port}/join?k={token}").read()
-            gm.open(f"http://127.0.0.1:{port}/gm?k={token}").read()
+            table.detach_connection("ada")
+            table.detach_connection("bo")
             self.assertFalse(table.presence.gate("ada").get("ok"))
             self.assertFalse(table.presence.gate("bo").get("ok"))
             code, refused = post(ada, port, "/api/act", {
                 "type": "kernel_action", "action": "gain", "command_id": "retry",
             })
-            self.assertEqual(code, 403, refused)
+            self.assertEqual(code, 400, refused)
+            self.assertEqual(refused.get("code"), "NO_SESSION")
+            self.assertEqual(_seat_resource(table.engine, "ada", "light"), ada_light)
+            stop_table(table, httpd)
+            httpd = None
+            table, httpd = start_table()
+            port = httpd.server_address[1]
+            self.assertFalse(table.presence.gate("ada").get("ok"))
+            self.assertFalse(table.presence.gate("bo").get("ok"))
+            code, refused = post(ada, port, "/api/act", {
+                "type": "kernel_action", "action": "gain", "command_id": "retry",
+            })
+            self.assertEqual(code, 400, refused)
+            self.assertEqual(refused.get("code"), "NO_SESSION")
             self.assertEqual(_seat_resource(table.engine, "ada", "light"), ada_light)
             self.assertEqual(
                 [row["spec"].get("command_id") for row in table.store.load_action_log(campaign_id)].count("retry"),
