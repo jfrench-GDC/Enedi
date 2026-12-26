@@ -129,7 +129,7 @@
         const label = (id) => id ? id.charAt(0).toUpperCase() + id.slice(1) : id;
         const chips = [
           // Fiction-heavy moves stay as suggest lines.
-          P.chip(label(insert), `I ${insert} a warrant on the Frame with cites from the Ledger`),
+          P.chip(label(insert), `I ${insert} a warrant: `),
           firstWarrant
             ? P.chip(label(challenge), `I ${challenge} warrant ${firstWarrant}`, {
               hint: firstWarrant,

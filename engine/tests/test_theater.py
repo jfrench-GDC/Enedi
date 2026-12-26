@@ -107,6 +107,14 @@ class TheaterAdapterTests(unittest.TestCase):
         })
         self.assertEqual(env["mode"], "protocol")
         self.assertEqual(env["action"], "Pass")
+        lodged = from_quorum_move({
+            "kind": "quorum_move", "move": "lodge", "op": "insert_warrant",
+            "actor": "pc", "actor_name": "Relay One",
+            "warrant": {"text": "Carrier holds at 19.2 kHz", "cites": ["seed-carrier"]},
+            "digest": "abc",
+        })
+        self.assertIn("Carrier holds at 19.2 kHz", lodged["bands"]["success"])
+        self.assertNotIn("lodge resolves", lodged["bands"]["success"])
 
     def test_retrieve_d6_from_quorum(self):
         env = from_quorum_move({

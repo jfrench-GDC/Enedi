@@ -408,6 +408,14 @@ impl<'a> Table<'a> {
         let args: Input = read(command["inputs"].clone(), "Frame move inputs")?;
         let seat = &self.party[actor];
         let role = self.plan.role(&seat["sheet"]);
+        let actor_name = {
+            let name = text(&seat["name"]);
+            if name.is_empty() {
+                actor
+            } else {
+                name
+            }
+        };
         let mut state = self.state.clone();
         let mut frame = self.frame.to_vec();
         let mut challenges = self.challenges.to_vec();
@@ -417,8 +425,8 @@ impl<'a> Table<'a> {
         let mut status = Value::Null;
         let pulse = number(&state["pulse"]).max(1);
         let ticks = number(&state["ticks"]);
-        let mut out = json!({"kind":"quorum_move", "move":move_id, "actor":actor, "role":role,
-                             "pulse":pulse, "in_pulse":pulse});
+        let mut out = json!({"kind":"quorum_move", "move":move_id, "op":action.op, "actor":actor,
+                             "actor_name":actor_name, "role":role, "pulse":pulse, "in_pulse":pulse});
         let mut edited = false;
         match action.op {
             Op::Wait => out["note"] = json!("pass"),
@@ -436,7 +444,7 @@ impl<'a> Table<'a> {
                 let cites = args.citations()?;
                 let gap = args.gap.unwrap_or(false);
                 if cites.is_empty() && !gap {
-                    return Err("propose needs cites from the Ledger or gap: true".into());
+                    return Err("the warrant needs a Ledger cite or an honest Gap".into());
                 }
                 check_cites(self.ledger, &cites)?;
                 let replace = args.replace.as_deref().unwrap_or_default().trim();

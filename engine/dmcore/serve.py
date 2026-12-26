@@ -432,34 +432,52 @@ def describe_result(r: dict) -> str:
     return json.dumps(r, ensure_ascii=False)
 
 
+_QUORUM_OPS = {
+    "propose": "insert_warrant",
+    "challenge": "open_challenge",
+    "cite": "add_cites",
+    "revise": "amend_warrant",
+    "retrieve": "reveal_fact",
+    "seal": "seal_frame",
+    "pass": "wait",
+}
+
+
 def _describe_quorum_move(r: dict) -> str:
     """Human line for a Quorum protocol result — never raw JSON in the log."""
     move = str(r.get("move") or "").strip().lower()
-    actor = str(r.get("actor") or "a seat").strip() or "a seat"
+    op = str(r.get("op") or _QUORUM_OPS.get(move) or "").strip()
+    if not op and r.get("warrant"):
+        op = "insert_warrant"
+    actor = str(r.get("actor") or "").strip()
+    name = str(r.get("actor_name") or "").strip()
+    who = name or (actor if actor and actor != "pc" else "A player")
     role = str(r.get("role") or "").strip()
-    who = f"{actor}" + (f" ({role})" if role and role != actor else "")
+    if role and role != who:
+        who = f"{who} ({role})"
     bits: list[str] = []
-    if move == "propose":
+    if op == "insert_warrant":
         warrant = r.get("warrant") or {}
         text = str(warrant.get("text") or "").strip() or "a warrant"
         cites = warrant.get("cites") or []
         cite = ", ".join(str(c) for c in cites if str(c).strip()) if cites else (
             "honest Gap" if warrant.get("gap") else "no cites")
-        bits.append(f"{who} proposes: {text} [{cite}].")
-    elif move == "challenge":
+        verb = "proposes" if move == "propose" else "writes a warrant"
+        bits.append(f"{who} {verb}: {text} [{cite}].")
+    elif op == "open_challenge":
         ch = r.get("challenge") or {}
         bits.append(f"{who} challenges warrant {ch.get('warrant') or '?'}.")
-    elif move == "cite":
+    elif op == "add_cites":
         cites = r.get("cites") or []
         bits.append(
             f"{who} cites {', '.join(str(c) for c in cites) or 'Ledger facts'} "
             f"onto {r.get('warrant_id') or 'a warrant'}.")
-    elif move == "revise":
+    elif op == "amend_warrant":
         if r.get("struck"):
             bits.append(f"{who} strikes warrant {r.get('warrant_id') or '?'} from the Frame.")
         else:
             bits.append(f"{who} revises warrant {r.get('warrant_id') or '?'}.")
-    elif move == "retrieve":
+    elif op == "reveal_fact":
         check = r.get("check") or {}
         if check.get("success") and r.get("fact"):
             fact = r.get("fact") or {}
@@ -468,15 +486,15 @@ def _describe_quorum_move(r: dict) -> str:
                 f"{fact.get('id') or '?'} — {fact.get('text') or 'a fact'}.")
         else:
             bits.append(f"{who} retrieves — cache undisturbed.")
-    elif move == "seal":
+    elif op == "seal_frame":
         dig = r.get("digest") or "?"
         seals = r.get("seals") or {}
         n = len(seals) if isinstance(seals, dict) else 0
         bits.append(f"{who} Seals digest {dig} ({n} Seal{'s' if n != 1 else ''} on the Frame).")
-    elif move == "pass":
+    elif op == "wait":
         bits.append(f"{who} passes this Pulse.")
     else:
-        bits.append(f"{who} plays {move or 'a move'}.")
+        bits.append(f"{who} takes a Frame move.")
     if r.get("attention_spent"):
         bits.append(f"Attention −{r.get('attention_spent')} (now {r.get('attention')}).")
     if r.get("struck"):

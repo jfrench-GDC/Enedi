@@ -46,6 +46,7 @@ struct GmDesk {
 struct TheaterRun {
     gen: u64,
     key: String,
+    dismissed: String,
     timer: i32,
     tick: Option<Closure<dyn FnMut()>>,
 }
@@ -833,6 +834,13 @@ fn wire_player() {
         let _ = skip.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
         handler.forget();
     }
+    if let Some(ok) = by_id("theater-ok") {
+        let handler = Closure::wrap(Box::new(move |_event: Event| {
+            dismiss_theater();
+        }) as Box<dyn FnMut(Event)>);
+        let _ = ok.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
+        handler.forget();
+    }
     for (id, path) in [
         ("look", "/api/look"),
         ("glance", "/api/glance"),
@@ -974,22 +982,8 @@ fn render_player() {
             .and_then(|v| v.as_str())
             .unwrap_or("You"),
     );
-    if let Some(location) = state.get("location") {
-        let desc = location
-            .get("description")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        set_html(
-            "place-brief",
-            &format!(
-                "<div class=\"room-name\">{}</div><p>{}</p>",
-                esc(location
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Here")),
-                esc(desc)
-            ),
-        );
+    if state.get("location").is_some() {
+        set_html("place-brief", &panels::place_brief(&state));
     }
     let system = state.get("system").unwrap_or(&serde_json::Value::Null);
     if let Some(pc) = state.get("pc") {
@@ -1168,18 +1162,37 @@ fn pool_dice(state: &serde_json::Value) -> String {
     format!("<div class=\"dice\">{dice}</div>")
 }
 
+fn dismiss_theater() {
+    THEATER.with(|run| {
+        let mut run = run.borrow_mut();
+        run.dismissed = run.key.clone();
+    });
+    cancel_theater();
+    if let Some(theater) = by_id("theater") {
+        let _ = theater.class_list().add_1("hidden");
+    }
+}
+
 fn paint_theater(state: &serde_json::Value) {
     let Some(gate) = crate::theater::pick_theater(state) else {
         cancel_theater();
+        THEATER.with(|run| run.borrow_mut().dismissed.clear());
         if let Some(theater) = by_id("theater") {
             let _ = theater.class_list().add_1("hidden");
         }
         return;
     };
+    let key = crate::theater::face_key(&gate);
+    let dismissed = THEATER.with(|run| run.borrow().dismissed.clone());
+    if !dismissed.is_empty() && dismissed == key {
+        if let Some(theater) = by_id("theater") {
+            let _ = theater.class_list().add_1("hidden");
+        }
+        return;
+    }
     if let Some(theater) = by_id("theater") {
         let _ = theater.class_list().remove_1("hidden");
     }
-    let key = crate::theater::face_key(&gate);
     let previous = THEATER.with(|run| run.borrow().key.clone());
     if !crate::theater::theater_should_animate(&previous, &key) {
         return;
@@ -1192,6 +1205,9 @@ fn paint_theater(state: &serde_json::Value) {
         }
         run.tick = None;
         run.gen += 1;
+        if run.dismissed != key {
+            run.dismissed.clear();
+        }
         run.key = key;
     });
     set_html("theater-read", &crate::theater::brief_html(&gate, false));
