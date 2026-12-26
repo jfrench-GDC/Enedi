@@ -587,6 +587,56 @@ fn the_http_host_reads_the_body_hides_secrets_and_refuses_a_player_shutdown() {
 }
 
 #[test]
+fn get_join_returns_a_player_page_without_secrets() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Duration;
+
+    let (dir, path) = temp_db("enedi-host-join-page");
+    let host = Arc::new(NativeHost::open(&path, "dock-campaign", procedure_campaign()).unwrap());
+    host.request(json!({"op": "tokens", "host_token": "host-token", "guest_token": "guest-token"}))
+        .unwrap();
+    let listener = enedi_core::native_host::serve(Arc::clone(&host), "127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn({
+        let host = Arc::clone(&host);
+        move || enedi_core::native_host::serve_forever(host, listener)
+    });
+    thread::sleep(Duration::from_millis(20));
+
+    fn get(addr: std::net::SocketAddr, target: &str) -> String {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        let request =
+            format!("GET {target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        reply
+    }
+
+    let page = get(addr, "/join?k=guest-token");
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("Content-Type: text/html"), "{page}");
+    assert!(page.contains("Join the table"), "{page}");
+    assert!(page.contains("Pick an open seat"), "{page}");
+    assert!(!page.contains("the-bell-is-under-the-dock"), "{page}");
+    assert!(!page.contains("the bell is under the dock"), "{page}");
+    assert!(!page.contains("host-token"), "{page}");
+    assert!(!page.contains("guest-token"), "{page}");
+    let denied = get(addr, "/join?k=wrong-token");
+    assert!(denied.starts_with("HTTP/1.1 403"), "{denied}");
+    assert!(
+        denied.contains("That invite does not open this table"),
+        "{denied}"
+    );
+    assert!(denied.contains("#F5E8D0"), "{denied}");
+    assert!(!denied.contains("guest-token"), "{denied}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn an_authored_seed_keeps_the_secret_when_the_snapshot_omits_it() {
     let dir = std::env::temp_dir().join(format!(
         "enedi-native-seed-{}",

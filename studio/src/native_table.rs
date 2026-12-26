@@ -29,8 +29,8 @@ pub struct NativeSeat {
     pub join_url: String,
 }
 
-fn seats() -> &'static Mutex<BTreeMap<(u16, bool), NativeSeat>> {
-    static SEATS: OnceLock<Mutex<BTreeMap<(u16, bool), NativeSeat>>> = OnceLock::new();
+fn seats() -> &'static Mutex<BTreeMap<(u16, String), NativeSeat>> {
+    static SEATS: OnceLock<Mutex<BTreeMap<(u16, String), NativeSeat>>> = OnceLock::new();
     SEATS.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
@@ -38,23 +38,47 @@ pub fn seat_for(port: u16, gm: bool) -> Option<NativeSeat> {
     seats()
         .lock()
         .unwrap_or_else(|err| err.into_inner())
-        .get(&(port, gm))
-        .cloned()
+        .iter()
+        .find(|((held, _), seat)| *held == port && (seat.role == "gm") == gm)
+        .map(|(_, seat)| seat.clone())
 }
 
-pub fn remember(port: u16, seat: NativeSeat) {
-    let gm = seat.role == "gm";
+pub fn seat_for_token(port: u16, token: &str) -> Option<NativeSeat> {
     seats()
         .lock()
         .unwrap_or_else(|err| err.into_inner())
-        .insert((port, gm), seat);
+        .iter()
+        .find(|((held, _), seat)| *held == port && seat.connection_token == token)
+        .map(|(_, seat)| seat.clone())
+}
+
+pub fn seat_for_desk(port: u16, token: &str, gm: bool) -> Option<NativeSeat> {
+    if gm {
+        seat_for(port, true)
+    } else {
+        seat_for_token(port, token)
+    }
+}
+
+pub fn remember(port: u16, seat: NativeSeat) {
+    seats()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .insert((port, seat.connection_id.clone()), seat);
 }
 
 pub fn forget(port: u16, gm: bool) {
     seats()
         .lock()
         .unwrap_or_else(|err| err.into_inner())
-        .remove(&(port, gm));
+        .retain(|(held, _), seat| !(*held == port && (seat.role == "gm") == gm));
+}
+
+pub fn forget_token(port: u16, token: &str) {
+    seats()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .retain(|(held, _), seat| !(*held == port && seat.connection_token == token));
 }
 
 pub fn forget_port(port: u16) {
@@ -311,12 +335,29 @@ pub fn join(invite: &str) -> Result<Desk, String> {
 }
 
 pub fn looks_native(port: u16) -> bool {
-    seat_for(port, true).is_some() || seat_for(port, false).is_some()
+    seats()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .keys()
+        .any(|(held, _)| *held == port)
 }
 
 pub fn project(port: u16, gm: bool) -> Result<Value, String> {
-    let seat =
-        seat_for(port, gm).ok_or_else(|| "This desk is not on the native host.".to_string())?;
+    project_seat(
+        seat_for(port, gm).ok_or_else(|| "This desk is not on the native host.".to_string())?,
+        port,
+    )
+}
+
+pub fn project_desk(port: u16, token: &str, gm: bool) -> Result<Value, String> {
+    project_seat(
+        seat_for_desk(port, token, gm)
+            .ok_or_else(|| "This desk is not on the native host.".to_string())?,
+        port,
+    )
+}
+
+fn project_seat(seat: NativeSeat, port: u16) -> Result<Value, String> {
     let projected = post(
         port,
         &json!({
@@ -344,9 +385,114 @@ pub fn project(port: u16, gm: bool) -> Result<Value, String> {
     Ok(desk_state(&seat, &projected, &lobby))
 }
 
+pub fn reconnect_guest(
+    port: u16,
+    guest_token: &str,
+    connection_id: &str,
+    seat: &str,
+    claim_id: &str,
+) -> Result<Desk, String> {
+    let joined = post(
+        port,
+        &json!({
+            "op": "join",
+            "connection_id": connection_id,
+            "token": guest_token,
+            "seat": seat,
+            "claim_id": claim_id,
+        }),
+    )?;
+    if joined.get("ok") == Some(&json!(true)) {
+        return remember_guest(port, connection_id, &joined, seat);
+    }
+    let recovered = post(
+        port,
+        &json!({
+            "op": "reconnect",
+            "connection_id": connection_id,
+            "seat": seat,
+            "claim_id": claim_id,
+            "token": guest_token,
+        }),
+    )?;
+    if recovered.get("ok") != Some(&json!(true)) {
+        return Err(recovered
+            .get("message")
+            .and_then(Value::as_str)
+            .or_else(|| joined.get("message").and_then(Value::as_str))
+            .unwrap_or("That seat could not reconnect.")
+            .to_string());
+    }
+    remember_guest(port, connection_id, &recovered, seat)
+}
+
+fn remember_guest(
+    port: u16,
+    connection_id: &str,
+    reply: &Value,
+    _seat: &str,
+) -> Result<Desk, String> {
+    let connection_token = reply
+        .get("connection_token")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if connection_token.is_empty() {
+        return Err("The native host did not bind this guest connection.".into());
+    }
+    let gm_campaign = seat_for(port, true).map(|gm| gm.campaign_id);
+    let campaign_id = reply
+        .get("campaign_id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or(gm_campaign)
+        .unwrap_or_default();
+    remember(
+        port,
+        NativeSeat {
+            connection_id: connection_id.to_string(),
+            connection_token: connection_token.clone(),
+            role: "player".into(),
+            campaign_id: campaign_id.clone(),
+            join_url: String::new(),
+        },
+    );
+    Ok(Desk::guest_native(campaign_id, port, connection_token))
+}
+
 pub fn act(port: u16, gm: bool, path: &str, body: &Value) -> Result<Value, String> {
-    let seat =
-        seat_for(port, gm).ok_or_else(|| "This desk is not on the native host.".to_string())?;
+    act_seat(
+        seat_for(port, gm).ok_or_else(|| "This desk is not on the native host.".to_string())?,
+        port,
+        path,
+        body,
+    )
+}
+
+pub fn act_desk(
+    port: u16,
+    token: &str,
+    gm: bool,
+    path: &str,
+    body: &Value,
+) -> Result<Value, String> {
+    act_seat(
+        seat_for_desk(port, token, gm)
+            .ok_or_else(|| "This desk is not on the native host.".to_string())?,
+        port,
+        path,
+        body,
+    )
+}
+
+fn procedure_body(body: &Value) -> bool {
+    matches!(
+        body.get("type").and_then(Value::as_str),
+        Some("play" | "answer" | "cancel" | "end_turn")
+    ) || body.get("procedure").is_some()
+}
+
+fn act_seat(seat: NativeSeat, port: u16, path: &str, body: &Value) -> Result<Value, String> {
     let request = match path {
         "/api/seats/claim" => json!({
             "op": "claim",
@@ -366,16 +512,18 @@ pub fn act(port: u16, gm: bool, path: &str, body: &Value) -> Result<Value, Strin
             "connection_id": seat.connection_id,
             "connection_token": seat.connection_token,
         }),
-        _ if body.get("type").and_then(Value::as_str) == Some("play")
-            || body.get("procedure").is_some() =>
-        {
-            json!({
-                "op": "submit",
-                "connection_id": seat.connection_id,
-                "connection_token": seat.connection_token,
-                "command": body,
-            })
-        }
+        "/api/act" | "/api/gm/act" if procedure_body(body) => json!({
+            "op": "submit",
+            "connection_id": seat.connection_id,
+            "connection_token": seat.connection_token,
+            "command": body,
+        }),
+        _ if procedure_body(body) => json!({
+            "op": "submit",
+            "connection_id": seat.connection_id,
+            "connection_token": seat.connection_token,
+            "command": body,
+        }),
         _ => {
             return Err(
                 "This table is on the native host. That catalog action is not on this host yet."
@@ -391,7 +539,7 @@ pub fn act(port: u16, gm: bool, path: &str, body: &Value) -> Result<Value, Strin
             .unwrap_or("The native host refused that action.")
             .to_string());
     }
-    project(port, seat.role == "gm")
+    project_seat(seat, port)
 }
 
 pub fn shutdown_host(port: u16, child: &mut Child) {
@@ -822,6 +970,18 @@ pub mod tests {
         let invite = gm["join_url"].as_str().expect("join url").to_string();
         assert!(invite.contains("/join?k="));
         assert!(!invite.contains(desk.token()));
+        let page = get_page(
+            desk.port,
+            invite
+                .split_once("/join")
+                .map(|(_, rest)| format!("/join{rest}"))
+                .unwrap_or_default()
+                .as_str(),
+        );
+        assert!(page.contains("HTTP/1.1 200"), "{page}");
+        assert!(page.contains("text/html"), "{page}");
+        assert!(page.contains("Join the table"), "{page}");
+        assert!(!page.contains("the-bell-is-under-the-dock"), "{page}");
 
         let guest = join(&invite).expect("guest join");
         let claimed = post(
@@ -849,6 +1009,14 @@ pub mod tests {
         assert!(player_text.contains("the lantern is lit"), "{player}");
         assert!(player.get("secret").is_none());
         assert!(!player_text.contains(desk.token()));
+        let catalog = act(guest.port, false, "/api/glance", &json!({}));
+        assert!(
+            catalog
+                .as_ref()
+                .err()
+                .is_some_and(|err| err.contains("catalog action")),
+            "{catalog:?}"
+        );
 
         let lobby = post(
             desk.port,
@@ -922,6 +1090,315 @@ pub mod tests {
         )
         .unwrap();
         assert_eq!(lobby["seats"]["ada"]["claimed"], true, "{lobby}");
+        drop(resumed);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn get_page(port: u16, path: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let request =
+            format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        reply
+    }
+
+    fn write_dock(root: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        std::fs::create_dir_all(root).unwrap();
+        let scenario = root.join("dock.yaml");
+        std::fs::write(
+            &scenario,
+            "id: dock\ntitle: Dock\nstarting_location: dock\nsecret: the-bell-is-under-the-dock\nfacts:\n- id: open-fact\n  text: the lantern is lit\n  known_by: [ada]\n- id: hidden-fact\n  text: the bell is under the dock\n  kind: gm_secret\nparty:\n- id: ada\n- id: bram\nprocedures:\n- id: mark\n  steps:\n  - op: set\n    name: note\n    type: boolean\n    value: {lit: true}\n- id: ask\n  steps:\n  - op: choice\n    as: n\n    type: number\n    participant: gm\n    prompt: Approve this action before it runs.\n",
+        )
+        .unwrap();
+        (scenario, root.join("table.sqlite"))
+    }
+
+    fn temp_root(prefix: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    fn claim_guest(guest: &Desk, seat: &str, claim_id: &str) {
+        let held = seat_for_token(guest.port, guest.token()).expect("guest seat");
+        let claimed = post(
+            guest.port,
+            &json!({
+                "op": "claim",
+                "connection_id": held.connection_id,
+                "connection_token": held.connection_token,
+                "seat": seat,
+                "claim_id": claim_id,
+            }),
+        )
+        .unwrap();
+        assert_eq!(claimed["ok"], true, "{claimed}");
+    }
+
+    pub fn two_local_guests_keep_separate_seats() {
+        let bin = host_bin();
+        assert!(bin.is_file(), "build enedi_host before this Studio test");
+        unsafe { std::env::set_var("ENEDI_HOST", &bin) };
+        let root = temp_root("studio-native-guests");
+        let (scenario, db) = write_dock(&root);
+        let desk = start(
+            scenario.to_str().unwrap(),
+            "dock",
+            &launch(),
+            true,
+            db.to_str().unwrap(),
+        )
+        .expect("native host");
+        let invite = project(desk.port, true).unwrap()["join_url"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let ada = join(&invite).expect("ada join");
+        let bram = join(&invite).expect("bram join");
+        assert_ne!(ada.token(), bram.token());
+        claim_guest(&ada, "ada", "claim-ada");
+        claim_guest(&bram, "bram", "claim-bram");
+        let ada_view = project_desk(ada.port, ada.token(), false).expect("ada view");
+        let bram_view = project_desk(bram.port, bram.token(), false).expect("bram view");
+        assert!(
+            ada_view.to_string().contains("the lantern is lit"),
+            "{ada_view}"
+        );
+        assert!(
+            !bram_view.to_string().contains("the lantern is lit"),
+            "{bram_view}"
+        );
+        assert!(!ada_view.to_string().contains("the-bell-is-under-the-dock"));
+        assert!(!bram_view.to_string().contains("the-bell-is-under-the-dock"));
+        drop(ada);
+        let still = project_desk(bram.port, bram.token(), false).expect("bram stays");
+        assert_eq!(still["access"], "guest");
+        drop(bram);
+        drop(desk);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    pub fn studio_procedure_tables_reconnect_across_a_restart() {
+        let bin = host_bin();
+        assert!(bin.is_file(), "build enedi_host before this Studio test");
+        unsafe { std::env::set_var("ENEDI_HOST", &bin) };
+        let root = temp_root("studio-native-reconnect");
+        let (scenario, db) = write_dock(&root);
+        let desk = start(
+            scenario.to_str().unwrap(),
+            "dock",
+            &launch(),
+            true,
+            db.to_str().unwrap(),
+        )
+        .expect("native host");
+        let invite = project(desk.port, true).unwrap()["join_url"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let guest_token = invite.rsplit("k=").next().unwrap().to_string();
+        let ada = join(&invite).expect("ada join");
+        let bram = join(&invite).expect("bram join");
+        let ada_id = seat_for_token(ada.port, ada.token()).unwrap().connection_id;
+        let bram_id = seat_for_token(bram.port, bram.token())
+            .unwrap()
+            .connection_id;
+        claim_guest(&ada, "ada", "claim-ada");
+        claim_guest(&bram, "bram", "claim-bram");
+        let ada_seat = seat_for_token(ada.port, ada.token()).unwrap();
+        let noted = post(
+            ada.port,
+            &json!({
+                "op": "transcript",
+                "connection_id": ada_seat.connection_id,
+                "connection_token": ada_seat.connection_token,
+                "text": "Ada lights the lantern.",
+            }),
+        )
+        .unwrap();
+        assert_eq!(noted["ok"], true, "{noted}");
+        let played = post(
+            ada.port,
+            &json!({
+                "op": "submit",
+                "connection_id": ada_seat.connection_id,
+                "connection_token": ada_seat.connection_token,
+                "command": {
+                    "type": "play",
+                    "schema": 1,
+                    "id": "cmd-mark",
+                    "procedure": "mark",
+                    "actor": "ada",
+                    "inputs": {}
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(played["ok"], true, "{played}");
+        let duplicate = post(
+            ada.port,
+            &json!({
+                "op": "submit",
+                "connection_id": ada_seat.connection_id,
+                "connection_token": ada_seat.connection_token,
+                "command": {
+                    "type": "play",
+                    "schema": 1,
+                    "id": "cmd-mark",
+                    "procedure": "mark",
+                    "actor": "ada",
+                    "inputs": {}
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(duplicate["duplicate"], true, "{duplicate}");
+        let gm = seat_for(desk.port, true).unwrap();
+        let armed = post(
+            desk.port,
+            &json!({
+                "op": "fail_save",
+                "connection_id": gm.connection_id,
+                "connection_token": gm.connection_token,
+            }),
+        )
+        .unwrap();
+        assert_eq!(armed["ok"], true, "{armed}");
+        let bram_seat = seat_for_token(bram.port, bram.token()).unwrap();
+        let failed = post(
+            bram.port,
+            &json!({
+                "op": "submit",
+                "connection_id": bram_seat.connection_id,
+                "connection_token": bram_seat.connection_token,
+                "command": {
+                    "type": "play",
+                    "schema": 1,
+                    "id": "cmd-ask",
+                    "procedure": "ask",
+                    "actor": "bram",
+                    "inputs": {}
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(failed["code"], "SAVE_FAILED", "{failed}");
+        let waiting = post(
+            bram.port,
+            &json!({
+                "op": "submit",
+                "connection_id": bram_seat.connection_id,
+                "connection_token": bram_seat.connection_token,
+                "command": {
+                    "type": "play",
+                    "schema": 1,
+                    "id": "cmd-ask",
+                    "procedure": "ask",
+                    "actor": "bram",
+                    "inputs": {}
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(waiting["ok"], true, "{waiting}");
+
+        drop(ada);
+        drop(bram);
+        drop(desk);
+
+        let resumed = start(
+            scenario.to_str().unwrap(),
+            "dock",
+            &launch(),
+            false,
+            db.to_str().unwrap(),
+        )
+        .expect("restarted host");
+        let ada = reconnect_guest(resumed.port, &guest_token, &ada_id, "ada", "claim-ada")
+            .expect("ada reconnect");
+        let bram = reconnect_guest(resumed.port, &guest_token, &bram_id, "bram", "claim-bram")
+            .expect("bram reconnect");
+        let lobby = post(
+            resumed.port,
+            &json!({
+                "op": "lobby",
+                "connection_id": "studio-gm",
+                "connection_token": seat_for(resumed.port, true).unwrap().connection_token,
+            }),
+        )
+        .unwrap();
+        assert_eq!(lobby["turn_order"], json!(["ada", "bram"]), "{lobby}");
+        assert_eq!(lobby["seats"]["ada"]["claimed"], true, "{lobby}");
+        assert_eq!(lobby["seats"]["bram"]["claimed"], true, "{lobby}");
+        let ada_view = project_desk(ada.port, ada.token(), false).expect("ada after restart");
+        let bram_view = project_desk(bram.port, bram.token(), false).expect("bram after restart");
+        assert!(
+            ada_view.to_string().contains("the lantern is lit"),
+            "{ada_view}"
+        );
+        assert!(
+            !bram_view.to_string().contains("the lantern is lit"),
+            "{bram_view}"
+        );
+        assert!(!ada_view.to_string().contains("the-bell-is-under-the-dock"));
+        assert!(!bram_view.to_string().contains("the bell is under the dock"));
+        let gm_view = project(resumed.port, true).expect("gm after restart");
+        assert_eq!(gm_view["secret"], "the-bell-is-under-the-dock");
+        let prompt = post(
+            resumed.port,
+            &json!({
+                "op": "prompt",
+                "connection_id": "studio-gm",
+                "connection_token": seat_for(resumed.port, true).unwrap().connection_token,
+            }),
+        )
+        .unwrap();
+        let prompt_text = prompt.to_string();
+        assert!(
+            prompt_text.contains("Approve this action before it runs."),
+            "{prompt}"
+        );
+        let replayed = post(
+            ada.port,
+            &json!({
+                "op": "submit",
+                "connection_id": seat_for_token(ada.port, ada.token()).unwrap().connection_id,
+                "connection_token": ada.token(),
+                "command": {
+                    "type": "play",
+                    "schema": 1,
+                    "id": "cmd-mark",
+                    "procedure": "mark",
+                    "actor": "ada",
+                    "inputs": {}
+                }
+            }),
+        )
+        .unwrap();
+        assert_eq!(replayed["duplicate"], true, "{replayed}");
+        let gm_reconnect = post(
+            resumed.port,
+            &json!({
+                "op": "reconnect",
+                "connection_id": "studio-gm",
+                "connection_token": seat_for(resumed.port, true).unwrap().connection_token,
+                "campaign_id": "dock",
+            }),
+        )
+        .unwrap();
+        assert!(
+            gm_reconnect.to_string().contains("Ada lights the lantern."),
+            "{gm_reconnect}"
+        );
+        drop(ada);
+        drop(bram);
         drop(resumed);
         let _ = std::fs::remove_dir_all(&root);
     }

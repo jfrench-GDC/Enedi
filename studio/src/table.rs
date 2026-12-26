@@ -134,7 +134,7 @@ impl Drop for Desk {
                 }
             } else {
                 #[cfg(not(target_arch = "wasm32"))]
-                crate::native_table::forget(self.port, false);
+                crate::native_table::forget_token(self.port, &self.token);
             }
             return;
         }
@@ -886,15 +886,17 @@ fn native_job(job: &Job) -> DeskNote {
     }
     if let Some((path, body)) = &job.action {
         let parsed = serde_json::from_str(body).unwrap_or(Value::Null);
-        if let Err(error) = crate::native_table::act(job.port, job.gm, path, &parsed) {
+        if let Err(error) =
+            crate::native_table::act_desk(job.port, &job.token, job.gm, path, &parsed)
+        {
             return DeskNote {
                 error: Some(error),
-                state: crate::native_table::project(job.port, job.gm).ok(),
+                state: crate::native_table::project_desk(job.port, &job.token, job.gm).ok(),
                 ..DeskNote::default()
             };
         }
     }
-    match crate::native_table::project(job.port, job.gm) {
+    match crate::native_table::project_desk(job.port, &job.token, job.gm) {
         Ok(state) => DeskNote {
             state: Some(state.clone()),
             gm: job.gm.then_some(state),
@@ -1354,6 +1356,18 @@ mod live_tests {
     #[test]
     fn studio_launches_the_native_host_and_keeps_player_secrets_out() {
         crate::native_table::tests::studio_launches_the_native_host_and_keeps_player_secrets_out();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn two_local_guests_keep_separate_seats() {
+        crate::native_table::tests::two_local_guests_keep_separate_seats();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn studio_procedure_tables_reconnect_across_a_restart() {
+        crate::native_table::tests::studio_procedure_tables_reconnect_across_a_restart();
     }
 
     #[test]

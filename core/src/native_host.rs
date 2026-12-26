@@ -89,6 +89,20 @@ impl NativeHost {
             .is_some_and(|token| !token.is_empty())
     }
 
+    pub fn guest_token_matches(&self, token: &str) -> bool {
+        if token.is_empty() {
+            return false;
+        }
+        let Ok(state) = self.state.lock() else {
+            return false;
+        };
+        state
+            .get("tokens")
+            .and_then(|tokens| tokens.get("guest"))
+            .and_then(Value::as_str)
+            == Some(token)
+    }
+
     pub fn request(&self, body: Value) -> Result<Value, String> {
         self.apply(body, false)
     }
@@ -451,21 +465,253 @@ pub fn serve_forever(host: Arc<NativeHost>, listener: TcpListener) {
 }
 
 fn handle(host: Arc<NativeHost>, mut stream: TcpStream) -> Result<(), String> {
-    let request = read_http_request(&mut stream)?;
+    let http = read_http(&mut stream)?;
+    if let Some(page) = join_page(&host, &http) {
+        return write_http(&mut stream, page.status, page.content_type, &page.body);
+    }
+    let request = json_request(&http)?;
     let response = host.client_request(request)?;
     let payload = response.to_string();
+    write_http(&mut stream, 200, "application/json", payload.as_bytes())
+}
+
+struct HttpMessage {
+    method: String,
+    path: String,
+    query: String,
+    body: String,
+}
+
+struct HttpPage {
+    status: u16,
+    content_type: &'static str,
+    body: Vec<u8>,
+}
+
+fn write_http(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+) -> Result<(), String> {
+    let reason = match status {
+        200 => "OK",
+        403 => "Forbidden",
+        _ => "Error",
+    };
     let reply = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        payload.len(),
-        payload
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
     );
     stream
         .write_all(reply.as_bytes())
         .map_err(|err| err.to_string())?;
+    stream.write_all(body).map_err(|err| err.to_string())?;
     Ok(())
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Result<Value, String> {
+fn join_page(host: &NativeHost, http: &HttpMessage) -> Option<HttpPage> {
+    if !http.method.eq_ignore_ascii_case("GET") {
+        return None;
+    }
+    if http.path != "/join" && http.path != "/" && http.path != "/play" {
+        return None;
+    }
+    if http.path != "/join" && query_value(&http.query, "k").is_none() {
+        return None;
+    }
+    let token = query_value(&http.query, "k").unwrap_or("");
+    if !host.guest_token_matches(token) {
+        return Some(HttpPage {
+            status: 403,
+            content_type: "text/html; charset=utf-8",
+            body: DENIED_PAGE.as_bytes().to_vec(),
+        });
+    }
+    Some(HttpPage {
+        status: 200,
+        content_type: "text/html; charset=utf-8",
+        body: PLAYER_PAGE.as_bytes().to_vec(),
+    })
+}
+
+fn query_value<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == name && !value.is_empty()).then_some(value)
+    })
+}
+
+const PLAYER_PAGE: &str = r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join table</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: #F5E8D0; color: #181511; }
+  body { font: 17px/1.45 Alegreya, Georgia, serif; max-width: 28rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+  h1, h2 { font-family: "IM Fell English", Georgia, serif; font-weight: 400; }
+  h1 { font-size: 2rem; margin: 0 0 0.4rem; }
+  p.sub { color: #5C5348; margin: 0 0 1.25rem; }
+  .err { color: #851F1B; margin: 0 0 1rem; }
+  .seats { display: flex; flex-direction: column; gap: 0.6rem; }
+  button.seat { text-align: left; width: 100%; min-height: 44px; border: 1px solid #181511; background: #FBF3E4; color: #181511; padding: 0.75rem 1rem; cursor: pointer; }
+  button.seat:disabled { color: #5C5348; border-color: #5C5348; cursor: default; }
+  button.seat.yours, button.seat.yours:disabled { color: #181511; border-color: #851F1B; }
+  button.seat:focus { outline: 2px solid #851F1B; outline-offset: 2px; }
+  #view { margin-top: 1.5rem; }
+  #view li { margin: 0.35rem 0; }
+</style>
+</head>
+<body>
+  <h1>Join the table</h1>
+  <p class="sub">Pick an open seat. You see only what that seat may know.</p>
+  <p class="err" id="err" hidden></p>
+  <div class="seats" id="seats"></div>
+  <div id="view" hidden>
+    <h2 id="seat-name"></h2>
+    <ul id="facts"></ul>
+  </div>
+<script>
+const token = new URLSearchParams(location.search).get("k") || "";
+const storeKey = "enedi-guest";
+const saved = (() => { try { return JSON.parse(sessionStorage.getItem(storeKey) || "null"); } catch (err) { return null; } })();
+const connectionId = (saved && saved.connectionId) || ("guest-" + (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())));
+let connectionToken = (saved && saved.connectionToken) || "";
+let claimed = (saved && saved.claimed) || "";
+let claimId = (saved && saved.claimId) || ("claim-" + connectionId);
+function remember() {
+  sessionStorage.setItem(storeKey, JSON.stringify({connectionId, connectionToken, claimed, claimId}));
+}
+function showError(message) {
+  const err = document.getElementById("err");
+  err.hidden = !message;
+  err.textContent = message || "";
+}
+async function post(body) {
+  const response = await fetch("/", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body)
+  });
+  return response.json();
+}
+function visibleFacts(view) {
+  const facts = Array.isArray(view && view.facts) ? view.facts : [];
+  return facts.filter(fact => fact && fact.kind !== "gm_secret" && fact.text);
+}
+async function refresh() {
+  const lobby = await post({op: "lobby", connection_id: connectionId, connection_token: connectionToken});
+  if (!lobby.ok) { showError(lobby.message || "The lobby is closed."); return; }
+  const seats = lobby.seats || {};
+  const order = Array.isArray(lobby.turn_order) ? lobby.turn_order : Object.keys(seats);
+  const root = document.getElementById("seats");
+  root.replaceChildren();
+  order.forEach(id => {
+    const held = seats[id] && seats[id].claimed;
+    const button = document.createElement("button");
+    button.className = "seat";
+    button.type = "button";
+    button.textContent = claimed === id ? id + " — yours" : (held ? id + " — taken" : id);
+    button.disabled = Boolean(held);
+    if (claimed === id) button.classList.add("yours");
+    button.addEventListener("click", () => claim(id));
+    root.appendChild(button);
+  });
+  if (claimed) {
+    const projected = await post({op: "project", connection_id: connectionId, connection_token: connectionToken});
+    if (!projected.ok) { showError(projected.message || "This seat cannot see the table."); return; }
+    const view = projected.view || {};
+    document.getElementById("view").hidden = false;
+    document.getElementById("seat-name").textContent = claimed;
+    const facts = document.getElementById("facts");
+    facts.replaceChildren();
+    visibleFacts(view).forEach(fact => {
+      const item = document.createElement("li");
+      item.textContent = fact.text;
+      facts.appendChild(item);
+    });
+  }
+}
+async function claim(seat) {
+  const reply = await post({
+    op: "claim",
+    connection_id: connectionId,
+    connection_token: connectionToken,
+    seat,
+    claim_id: claimId
+  });
+  if (!reply.ok) { showError(reply.message || "That seat is not open."); return; }
+  claimed = seat;
+  remember();
+  showError("");
+  await refresh();
+}
+async function start() {
+  if (!token) { showError("Open the tokenised URL printed by the server."); return; }
+  const joined = await post({
+    op: "join",
+    connection_id: connectionId,
+    token,
+    connection_token: connectionToken || undefined,
+    seat: claimed || undefined,
+    claim_id: claimed ? claimId : undefined
+  });
+  if (!joined.ok) {
+    const recovered = claimed ? await post({
+      op: "reconnect",
+      connection_id: connectionId,
+      connection_token: connectionToken,
+      seat: claimed,
+      claim_id: claimId,
+      token
+    }) : joined;
+    if (!recovered.ok) { showError(joined.message || recovered.message || "That invite does not open this table."); return; }
+    connectionToken = recovered.connection_token || connectionToken;
+    remember();
+    await refresh();
+    return;
+  }
+  connectionToken = joined.connection_token || connectionToken;
+  remember();
+  await refresh();
+}
+start();
+</script>
+</body>
+</html>
+"##;
+
+const DENIED_PAGE: &str = r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join table</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: #F5E8D0; color: #181511; }
+  body { font: 17px/1.45 Alegreya, Georgia, serif; max-width: 28rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+  h1 { font-family: "IM Fell English", Georgia, serif; font-weight: 400; font-size: 2rem; margin: 0 0 0.4rem; }
+  p { color: #851F1B; }
+</style>
+</head>
+<body>
+  <h1>Join the table</h1>
+  <p>That invite does not open this table. Open the tokenised URL printed by the server.</p>
+</body>
+</html>
+"##;
+
+fn json_request(http: &HttpMessage) -> Result<Value, String> {
+    if http.body.trim().is_empty() {
+        Ok(json!({"op": "lobby", "connection_id": "table"}))
+    } else {
+        serde_json::from_str(http.body.trim()).map_err(|err| err.to_string())
+    }
+}
+
+fn read_http(stream: &mut TcpStream) -> Result<HttpMessage, String> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1024];
     let header_end = loop {
@@ -485,7 +731,12 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Value, String> {
         }
     };
     let Some(header_end) = header_end else {
-        return Ok(json!({"op": "lobby", "connection_id": "table"}));
+        return Ok(HttpMessage {
+            method: "GET".into(),
+            path: "/".into(),
+            query: String::new(),
+            body: String::new(),
+        });
     };
     let headers = String::from_utf8_lossy(&buf[..header_end]).into_owned();
     let length = content_length(&headers).unwrap_or(0);
@@ -510,42 +761,20 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Value, String> {
         let end = (header_end + length).min(buf.len());
         String::from_utf8_lossy(&buf[header_end..end]).to_string()
     };
-    if let Some(join) = join_request(&headers) {
-        return Ok(join);
-    }
-    if body.trim().is_empty() {
-        Ok(json!({"op": "lobby", "connection_id": "table"}))
-    } else {
-        serde_json::from_str(body.trim()).map_err(|err| err.to_string())
-    }
-}
-
-/// A guest invite is `GET /join?k=`. The token stays in the query, not a log line.
-fn join_request(headers: &str) -> Option<Value> {
-    let line = headers.lines().next()?;
+    let line = headers.lines().next().unwrap_or("");
     let mut parts = line.split_whitespace();
-    let method = parts.next()?;
-    let target = parts.next()?;
-    if !method.eq_ignore_ascii_case("GET") {
-        return None;
-    }
-    let (path, query) = target.split_once('?')?;
-    if path != "/join" {
-        return None;
-    }
-    let token = query.split('&').find_map(|pair| {
-        let (name, value) = pair.split_once('=')?;
-        (name == "k" && !value.is_empty()).then_some(value)
-    })?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or(0);
-    Some(json!({
-        "op": "join",
-        "connection_id": format!("guest-{stamp}"),
-        "token": token,
-    }))
+    let method = parts.next().unwrap_or("GET").to_string();
+    let target = parts.next().unwrap_or("/");
+    let (path, query) = target
+        .split_once('?')
+        .map(|(path, query)| (path.to_string(), query.to_string()))
+        .unwrap_or_else(|| (target.to_string(), String::new()));
+    Ok(HttpMessage {
+        method,
+        path,
+        query,
+        body,
+    })
 }
 
 fn content_length(headers: &str) -> Option<usize> {
