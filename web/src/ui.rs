@@ -364,6 +364,16 @@ pub fn chip(label: &str, spec: &Value, disabled: bool) -> String {
     )
 }
 
+/// A fiction line the player can edit before sending. Used when the move needs
+/// text the chip cannot send on its own.
+pub fn suggest_chip(label: &str, line: &str) -> String {
+    format!(
+        "<button type=\"button\" class=\"skill panel-chip\" data-suggest=\"{}\"><div class=\"skill-name\">{}</div></button>",
+        esc(line),
+        esc(label)
+    )
+}
+
 pub fn card_plays(hand: &Value) -> String {
     let rows = hand.as_array().cloned().unwrap_or_default();
     rows.iter()
