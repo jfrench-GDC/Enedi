@@ -483,11 +483,9 @@ class M3RemainingGaps(unittest.TestCase):
             self.addCleanup(store.close)
             store.save(_played())
             meta = store.backup(backup_dir)
-            probe = sqlite3.connect(meta["sqlite"])
-            try:
-                self.assertEqual(probe.execute("PRAGMA integrity_check").fetchone()[0], "ok")
-            finally:
-                probe.close()
+            probed = json.loads(__import__("enedi_core").store_probe_sqlite(meta["sqlite"]))
+            self.assertEqual(probed["integrity"], "ok")
+            self.assertEqual(probed["schema_version"], SCHEMA_VERSION)
             with open(meta["sqlite"], "r+b") as handle:
                 handle.seek(0)
                 handle.write(b"CORRUPT")
@@ -495,6 +493,27 @@ class M3RemainingGaps(unittest.TestCase):
                 StateStore.restore_from_backup(
                     backup_dir, os.path.join(folder, "copy.sqlite"), enable_mirror=False,
                 )
+
+    def test_backup_and_restore_stay_on_the_native_probe(self):
+        """28. Live backup and restore probe the copy in Rust, not through Python sqlite3."""
+        def refuse_python_sqlite(*_args, **_kwargs):
+            raise AssertionError("Python sqlite3.connect is disabled for live backup integrity")
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "live.sqlite")
+            backup_dir = os.path.join(folder, "backup")
+            copy_path = os.path.join(folder, "copy.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            store.save(_played())
+            with patch("sqlite3.connect", side_effect=refuse_python_sqlite):
+                meta = store.backup(backup_dir)
+                restored = StateStore.restore_from_backup(
+                    backup_dir, copy_path, enable_mirror=False,
+                )
+                self.addCleanup(restored.close)
+                self.assertEqual(restored.load_campaign("played").entities["pc"].hp, 10)
+            self.assertEqual(meta["schema_version"], SCHEMA_VERSION)
 
     def test_archive_refuses_a_future_schema_without_changing_the_file(self):
         from pathlib import Path
@@ -1048,6 +1067,99 @@ class M3RemainingGaps(unittest.TestCase):
             finally:
                 store.upsert_scenario_version = real_version
             self.assertIsNone(store.load_scenario_version(store.content_revision({"id": "square", "title": "crash"})))
+
+    def test_a_crash_while_finishing_a_waiting_step_leaves_the_parked_row(self):
+        """A crash after the waiting-row update or the identity write keeps the parked command."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "waiting.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            store.create_campaign(_played())
+            seq = store.append_action(
+                "played",
+                {"type": "kernel_action", "action": "search", "command_id": "wait-1"},
+                receipt={"id": "wait-1", "status": "waiting_roll"},
+            )
+            finished = {"type": "kernel_action", "action": "search", "command_id": "wait-1"}
+            receipt = {"id": "wait-1", "ok": True, "status": "completed"}
+            for boundary in ("waiting", "identity"):
+                with self.assertRaises(OSError):
+                    store.finish_waiting_step(
+                        "played", seq, finished,
+                        receipt=receipt,
+                        command_id="wait-1",
+                        kind="kernel_action",
+                        digest="digest-wait-1",
+                        result={"ok": True, "status": "completed"},
+                        crash_after=boundary,
+                    )
+                parked = store.load_action_log("played")[0]
+                self.assertEqual(parked["receipt"]["status"], "waiting_roll")
+                self.assertIsNone(store.seated_command("played", "wait-1"))
+            store.finish_waiting_step(
+                "played", seq, finished,
+                receipt=receipt,
+                command_id="wait-1",
+                kind="kernel_action",
+                digest="digest-wait-1",
+                result={"ok": True, "status": "completed"},
+            )
+            done = store.load_action_log("played")[0]
+            self.assertEqual(done["receipt"]["status"], "completed")
+            self.assertEqual(store.seated_command("played", "wait-1")["digest"], "digest-wait-1")
+
+    def test_a_crash_while_saving_session_host_keeps_the_previous_presence(self):
+        """A crash after the session_host write leaves the last committed presence."""
+        from dmcore.session_host import SessionHost
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "presence.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            store.create_campaign(_played())
+            host = SessionHost(store=store, path=path, campaign_id="played")
+            host.save("played", {"id": "played", "hp": 10})
+            host.attach("ada", "played")
+            store.crash_after = "session"
+            try:
+                with self.assertRaises(OSError):
+                    host.attach("bo", "played")
+            finally:
+                store.crash_after = None
+            restored = SessionHost(store=store, path=path, campaign_id="played")
+            restored.restore("played")
+            self.assertEqual(restored.state["connections"].get("ada"), "played")
+            self.assertNotIn("bo", restored.state.get("connections") or {})
+            host.attach("bo", "played")
+            again = SessionHost(store=store, path=path, campaign_id="played")
+            again.restore("played")
+            self.assertEqual(again.state["connections"].get("bo"), "played")
+
+    def test_a_schema_3_file_migrates_and_keeps_the_campaign(self):
+        """28. A schema 3 campaign stays readable and gains the session_host table."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "schema3.sqlite")
+            seed = StateStore(path, enable_mirror=False)
+            seed.save(_played())
+            seed.close()
+            old = sqlite3.connect(path)
+            try:
+                old.execute("DROP TABLE IF EXISTS session_host")
+                old.execute("PRAGMA user_version=3")
+                old.commit()
+            finally:
+                old.close()
+            migrated = StateStore(path, enable_mirror=False)
+            self.addCleanup(migrated.close)
+            self.assertEqual(migrated.schema_version(), SCHEMA_VERSION)
+            self.assertEqual(migrated.load_campaign("played").entities["pc"].hp, 10)
+            from dmcore.session_host import SessionHost
+            host = SessionHost(store=migrated, path=path, campaign_id="played")
+            host.save("played", {"id": "played", "hp": 10})
+            host.attach("ada", "played")
+            restored = SessionHost(store=migrated, path=path, campaign_id="played")
+            restored.restore("played")
+            self.assertEqual(restored.state["connections"].get("ada"), "played")
 
     def test_a_missing_native_store_cannot_write_a_live_campaign_file(self):
         """26. A missing native store cannot silently write a live campaign through Python."""

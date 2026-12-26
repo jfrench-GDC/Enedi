@@ -39,7 +39,7 @@ KERNEL_ACTOR_KINDS = frozenset({"pc", "npc", "enemy"})
 
 # Bump when applying structural migrations in ``StateStore._migrate``.
 # Open stamps older (incl. pre-version) DBs forward; newer DBs refuse to open.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _BACKUP_SQLITE_NAME = "campaign.sqlite"
 _BACKUP_META_NAME = "backup_meta.json"
@@ -486,8 +486,37 @@ def _remove_sqlite_tree(path: str) -> None:
             os.remove(candidate)
 
 
+def _native_sqlite_probe(path: str) -> "dict | None":
+    """Read a closed campaign file through Rust. None means the native module is absent."""
+    try:
+        import enedi_core
+    except ImportError:
+        return None
+    probe = getattr(enedi_core, "store_probe_sqlite", None)
+    if not callable(probe):
+        return None
+    try:
+        body = json.loads(probe(path))
+    except Exception as exc:
+        raise RuntimeError(f"Backup integrity check failed: {exc}") from exc
+    if not isinstance(body, dict):
+        raise RuntimeError("Backup integrity check failed: native probe returned no report")
+    return body
+
+
 def _assert_sqlite_integrity(path: str) -> None:
     """Refuse a backup or restore whose SQLite file fails ``PRAGMA integrity_check``."""
+    probed = _native_sqlite_probe(path)
+    if probed is not None:
+        result = probed.get("integrity") or ""
+        if result != "ok":
+            raise RuntimeError(f"Backup integrity check failed: {result}")
+        return
+    if path and path != ":memory:":
+        raise RuntimeError(
+            "A file-backed backup needs the native store. "
+            "Python SQLite cannot probe a live campaign file."
+        )
     probe = sqlite3.connect(path)
     try:
         row = probe.execute("PRAGMA integrity_check").fetchone()
@@ -529,23 +558,22 @@ def backup_campaign_files(
         if hasattr(connection, "backup_to"):
             schema_version = connection.backup_to(dest_sqlite)
         else:
-            connection.commit()
-            dest = sqlite3.connect(dest_sqlite)
-            try:
-                connection.backup(dest)
-            finally:
-                dest.close()
-            schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
+            raise RuntimeError(
+                "A live campaign backup needs the native store. "
+                "Python SQLite cannot copy a live campaign file."
+            )
         _assert_sqlite_integrity(dest_sqlite)
     else:
         if not os.path.exists(sqlite_path):
             raise FileNotFoundError(sqlite_path)
         _copy_sqlite_tree(sqlite_path, dest_sqlite)
-        probe = sqlite3.connect(dest_sqlite)
-        try:
-            schema_version = probe.execute("PRAGMA user_version").fetchone()[0]
-        finally:
-            probe.close()
+        probed = _native_sqlite_probe(dest_sqlite)
+        if probed is None:
+            raise RuntimeError(
+                "A file-backed backup needs the native store. "
+                "Python SQLite cannot probe a live campaign file."
+            )
+        schema_version = int(probed.get("schema_version") or 0)
     _assert_sqlite_integrity(dest_sqlite)
 
     mnestic_dest = os.path.join(dest_dir, _BACKUP_SQLITE_NAME + ".mnestic.db")
@@ -916,13 +944,15 @@ class StateStore:
                 self._migrate_to_v2()
             if ver < 3:
                 self._migrate_to_v3()
+            if ver < 4:
+                self._migrate_to_v4()
             self.conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             self.conn.commit()
         self._migrate_procedure_tables()
         self._ensure_action_state()
 
     def _migrate_procedure_tables(self) -> None:
-        """Procedure runtime records on the campaign connection. Schema stays 3."""
+        """Procedure runtime records on the campaign connection. Schema 4 adds session_host."""
         self.conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS procedure_plans (
@@ -1100,6 +1130,17 @@ class StateStore:
                 ON scenario_versions(scenario_id, captured_at DESC);
             CREATE INDEX IF NOT EXISTS event_log_stats ON event_log(campaign_id, type);
             CREATE INDEX IF NOT EXISTS roll_log_stats ON roll_log(campaign_id, outcome);
+            """
+        )
+
+    def _migrate_to_v4(self) -> None:
+        """Session presence lives beside the campaign."""
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS session_host (
+                campaign_id TEXT PRIMARY KEY,
+                state TEXT NOT NULL
+            )
             """
         )
 
@@ -1852,19 +1893,27 @@ class StateStore:
         state: dict | None = None, receipt: dict | None = None,
         command_id: str | None = None, kind: str = "",
         digest: str | None = None, result: dict | None = None,
+        crash_after: str | None = None,
     ) -> None:
         """Turn a stored waiting_roll step into the finished command."""
+        hook = crash_after if crash_after is not None else getattr(self, "crash_after", None)
         if self._native is not None:
             finish = getattr(self._native, "finish_waiting_step", None)
             if not callable(finish):
                 raise RuntimeError("EXECUTOR_UNAVAILABLE: rebuild the core to finish a paused roll")
-            finish(
-                campaign_id, int(seq), json.dumps(spec, sort_keys=True, default=str),
-                None if state is None else json.dumps(state, sort_keys=True, default=str),
-                None if receipt is None else json.dumps(receipt, sort_keys=True, default=str),
-                command_id, kind, digest,
-                None if result is None else json.dumps(result, sort_keys=True, default=str),
-            )
+            try:
+                finish(
+                    campaign_id, int(seq), json.dumps(spec, sort_keys=True, default=str),
+                    None if state is None else json.dumps(state, sort_keys=True, default=str),
+                    None if receipt is None else json.dumps(receipt, sort_keys=True, default=str),
+                    command_id, kind, digest,
+                    None if result is None else json.dumps(result, sort_keys=True, default=str),
+                    hook,
+                )
+            except Exception as exc:
+                if "crash after" in str(exc):
+                    raise OSError(str(exc)) from exc
+                raise
             return
         self.conn.execute(
             """UPDATE action_log SET spec=?, state=?, receipt=?, ok=1, error=NULL

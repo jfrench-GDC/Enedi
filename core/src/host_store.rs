@@ -430,6 +430,15 @@ impl Store {
     }
 
     pub fn save_session_host(&mut self, campaign_id: &str, state: &str) -> Result<(), String> {
+        self.save_session_host_with_crash(campaign_id, state, None)
+    }
+
+    pub fn save_session_host_with_crash(
+        &mut self,
+        campaign_id: &str,
+        state: &str,
+        crash_after: Option<&str>,
+    ) -> Result<(), String> {
         self.with_write(|conn| {
             conn.execute(
                 "INSERT INTO session_host (campaign_id, state) VALUES (?1, ?2)
@@ -437,6 +446,9 @@ impl Store {
                 rusqlite::params![campaign_id, state],
             )
             .map_err(|err| err.to_string())?;
+            if crash_after == Some("session") {
+                return Err("crash after session write".into());
+            }
             Ok(())
         })
     }
@@ -585,8 +597,12 @@ impl Store {
                 .run_to_completion(5, Duration::from_millis(50), None)
                 .map_err(|err| err.to_string())?;
         }
-        dest.query_row("PRAGMA user_version", [], |row| row.get(0))
-            .map_err(|err| err.to_string())
+        drop(dest);
+        let (integrity, version) = probe_sqlite_file(dest_path)?;
+        if integrity != "ok" {
+            return Err(format!("Backup integrity check failed: {integrity}"));
+        }
+        Ok(version)
     }
 
     pub fn execute_sql(&self, sql: &str, params: &[Value]) -> Result<Value, String> {
@@ -625,6 +641,20 @@ impl Store {
         receipt: Option<&Value>,
         identity: Option<SeatedIdentity<'_>>,
     ) -> Result<(), String> {
+        self.finish_waiting_step_with_crash(campaign_id, seq, spec, state, receipt, identity, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn finish_waiting_step_with_crash(
+        &mut self,
+        campaign_id: &str,
+        seq: i64,
+        spec: &Value,
+        state: Option<&Value>,
+        receipt: Option<&Value>,
+        identity: Option<SeatedIdentity<'_>>,
+        crash_after: Option<&str>,
+    ) -> Result<(), String> {
         let spec_text = json_text(spec)?;
         let state_text = match state {
             Some(value) => Some(json_text(value)?),
@@ -645,8 +675,14 @@ impl Store {
             if changed != 1 {
                 return Err("waiting interruption is missing from the action log".into());
             }
+            if crash_after == Some("waiting") {
+                return Err("crash after waiting write".into());
+            }
             if let Some(identity) = identity {
                 remember_seated_on(conn, identity)?;
+            }
+            if crash_after == Some("identity") {
+                return Err("crash after identity write".into());
             }
             Ok(())
         })
@@ -1791,6 +1827,28 @@ fn json_to_sql(value: &Value) -> rusqlite::types::Value {
     }
 }
 
+/// Read a closed SQLite file without migrating it. Backup and restore use this
+/// probe so the host does not open a second Python connection.
+pub fn probe_sqlite_file(path: &str) -> Result<(String, i32), String> {
+    if path.is_empty() || path == ":memory:" {
+        return Err("Cannot probe an in-memory store".into());
+    }
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|err| err.to_string())?;
+    conn.busy_timeout(Duration::from_millis(250))
+        .map_err(|err| err.to_string())?;
+    let integrity: String = conn
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|err| format!("Backup integrity check failed: {err}"))?;
+    if integrity != "ok" {
+        return Err(format!("Backup integrity check failed: {integrity}"));
+    }
+    let version: i32 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|err| err.to_string())?;
+    Ok((integrity, version))
+}
+
 fn sql_to_json(value: rusqlite::types::ValueRef<'_>) -> Value {
     match value {
         rusqlite::types::ValueRef::Null => Value::Null,
@@ -2036,6 +2094,115 @@ mod tests {
         assert_eq!(
             store.seated_command("played", "heal-1").unwrap().unwrap()["digest"],
             "digest-heal-1"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_native_probe_reads_a_backup_without_migrating_it() {
+        let path = temp_db("probe");
+        {
+            let mut store = Store::open(path.to_str().unwrap()).unwrap();
+            store.save_snapshot(&played_campaign(10)).unwrap();
+        }
+        let (integrity, version) = probe_sqlite_file(path.to_str().unwrap()).unwrap();
+        assert_eq!(integrity, "ok");
+        assert_eq!(version, SCHEMA_VERSION);
+        let corrupt = temp_db("probe-corrupt");
+        std::fs::write(&corrupt, b"CORRUPT").unwrap();
+        let err = probe_sqlite_file(corrupt.to_str().unwrap()).unwrap_err();
+        assert!(err.contains("Backup integrity check failed"), "{err}");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&corrupt);
+    }
+
+    #[test]
+    fn a_crash_while_finishing_a_waiting_step_keeps_the_parked_row() {
+        let path = temp_db("waiting-crash");
+        let mut store = Store::open(path.to_str().unwrap()).unwrap();
+        store.save_snapshot(&played_campaign(10)).unwrap();
+        let waiting = json!({"id": "wait-1", "status": "waiting_roll"});
+        let seq = store
+            .append_host_action(HostAction {
+                campaign_id: "played",
+                spec: &json!({"type": "kernel_action", "action": "search", "command_id": "wait-1"}),
+                ok: true,
+                error: None,
+                chooser: None,
+                state: None,
+                receipt: Some(&waiting),
+            })
+            .unwrap();
+        let finished = json!({"type": "kernel_action", "action": "search", "command_id": "wait-1"});
+        let receipt = json!({"id": "wait-1", "ok": true, "status": "completed"});
+        let result = json!({"ok": true, "status": "completed"});
+        let identity = SeatedIdentity {
+            campaign_id: "played",
+            command_id: "wait-1",
+            kind: "kernel_action",
+            digest: "digest-wait-1",
+            result: &result,
+        };
+        let err = store
+            .finish_waiting_step_with_crash(
+                "played",
+                seq,
+                &finished,
+                None,
+                Some(&receipt),
+                Some(identity),
+                Some("waiting"),
+            )
+            .unwrap_err();
+        assert!(err.contains("crash after waiting write"), "{err}");
+        assert_eq!(
+            store.load_action_log("played").unwrap()[0]["receipt"]["status"],
+            "waiting_roll"
+        );
+        assert!(store.seated_command("played", "wait-1").unwrap().is_none());
+        let identity = SeatedIdentity {
+            campaign_id: "played",
+            command_id: "wait-1",
+            kind: "kernel_action",
+            digest: "digest-wait-1",
+            result: &result,
+        };
+        store
+            .finish_waiting_step(
+                "played",
+                seq,
+                &finished,
+                None,
+                Some(&receipt),
+                Some(identity),
+            )
+            .unwrap();
+        assert_eq!(
+            store.load_action_log("played").unwrap()[0]["receipt"]["status"],
+            "completed"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_crash_while_saving_session_host_keeps_the_previous_presence() {
+        let path = temp_db("session-crash");
+        let mut store = Store::open(path.to_str().unwrap()).unwrap();
+        store.save_snapshot(&played_campaign(10)).unwrap();
+        store
+            .save_session_host("played", r#"{"connections":{"ada":"played"}}"#)
+            .unwrap();
+        let err = store
+            .save_session_host_with_crash(
+                "played",
+                r#"{"connections":{"ada":"played","bo":"played"}}"#,
+                Some("session"),
+            )
+            .unwrap_err();
+        assert!(err.contains("crash after session write"), "{err}");
+        assert_eq!(
+            store.load_session_host("played").unwrap().as_deref(),
+            Some(r#"{"connections":{"ada":"played"}}"#)
         );
         let _ = std::fs::remove_file(&path);
     }

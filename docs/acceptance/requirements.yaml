@@ -294,7 +294,7 @@ requirements:
     behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_seated_id_is_stored_once_across_desks_seats_and_a_failed_save
     browser_test: playwright:e2e/tests/desks.spec.ts::the browser reuses a player id, a GM id, and every outstanding id
   status: complete
-  notes: The player desk and the GM desk store one id, a failed save leaves no replay entry, a stale ticket is rejected on replay, two seats keep their own ids across a reload, and a command with no id is its own step. The browser reuses a player id and a GM id and keeps every outstanding id. The installed-extension suite is a local run of python tools/agent_ci.py on this Mac.
+  notes: The player desk and the GM desk store one id, a failed save leaves no replay entry, a stale ticket is rejected on replay, two seats keep their own ids across a live-file reconnect, a refusal is stored in the action log, and a command with no id is its own step. The browser reuses a player id and a GM id and keeps every outstanding id. The installed-extension suite is a local run of python tools/agent_ci.py on this Mac.
 - id: '24'
   title: The native dependency ledger is [docs/native-dependencies
   acceptance:

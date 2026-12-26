@@ -308,6 +308,16 @@ mod python {
         store::Store::content_revision(&document).map_err(PyValueError::new_err)
     }
     #[pyfunction]
+    fn store_probe_sqlite(path: &str) -> PyResult<String> {
+        let (integrity, schema_version) =
+            host_store::probe_sqlite_file(path).map_err(PyValueError::new_err)?;
+        Ok(json!({
+            "integrity": integrity,
+            "schema_version": schema_version,
+        })
+        .to_string())
+    }
+    #[pyfunction]
     fn store_upsert_scenario_version(
         path: &str,
         scenario_id: &str,
@@ -700,6 +710,7 @@ mod python {
         m.add_function(wrap_pyfunction!(replay_close, m)?)?;
         m.add_function(wrap_pyfunction!(replay_traverse, m)?)?;
         m.add_function(wrap_pyfunction!(store_content_revision, m)?)?;
+        m.add_function(wrap_pyfunction!(store_probe_sqlite, m)?)?;
         m.add_function(wrap_pyfunction!(store_upsert_scenario_version, m)?)?;
         m.add_function(wrap_pyfunction!(store_load_scenario_version, m)?)?;
         m.add_function(wrap_pyfunction!(store_load_action_log, m)?)?;

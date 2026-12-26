@@ -217,7 +217,13 @@ class SessionHost:
             return None
         native = _native_store(self.store)
         if native is not None:
-            native.save_session_host(str(campaign_id), self.to_json())
+            hook = getattr(self.store, "crash_after", None)
+            try:
+                native.save_session_host(str(campaign_id), self.to_json(), hook)
+            except Exception as exc:
+                if "crash after" in str(exc):
+                    raise OSError(str(exc)) from exc
+                raise
             return {"ok": True, "code": "PERSISTED", "state": self.state}
         path = self.path
         if not path or path == ":memory:":

@@ -32,8 +32,8 @@ def _v2(procedures, **extra):
 
 class CompilerTests(unittest.TestCase):
     def test_a_failed_compile_keeps_the_plan_the_table_is_pinned_to(self):
-        self.assertEqual(campaign_schema(), 3)
-        self.assertEqual(SCHEMA_VERSION, 3)
+        self.assertEqual(campaign_schema(), 4)
+        self.assertEqual(SCHEMA_VERSION, 4)
         shelf = Shelf()
         first = shelf.publish(sample_v1(), "sample")
         self.assertTrue(first["ok"])

@@ -1,6 +1,6 @@
 //! Open the campaign SQLite file the Python host already writes.
 //!
-//! Rust owns schema 3 open/migrate, campaign outcomes, content versions, action
+//! Rust owns schema 4 open/migrate, campaign outcomes, content versions, action
 //! and event logs, and seated command identities. An optional
 //! [`crate::mirror::GraphMirror`] dual-writes after commit; a missing or failing
 //! mirror never changes the SQLite result. Live host callers open this store
@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Matches `engine/dmcore/state.py` `SCHEMA_VERSION`.
-pub const SCHEMA_VERSION: i32 = 3;
+pub const SCHEMA_VERSION: i32 = 4;
 
 /// An open campaign database. One connection; callers serialise writers.
 pub struct Store {
@@ -133,6 +133,9 @@ impl Store {
             }
             if ver < 3 {
                 migrate_to_v3(&tx)?;
+            }
+            if ver < 4 {
+                migrate_to_v4(&tx)?;
             }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)
                 .map_err(|err| err.to_string())?;
@@ -766,6 +769,19 @@ fn migrate_to_v3(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
             ON scenario_versions(scenario_id, captured_at DESC);
         CREATE INDEX IF NOT EXISTS event_log_stats ON event_log(campaign_id, type);
         CREATE INDEX IF NOT EXISTS roll_log_stats ON roll_log(campaign_id, outcome);
+        "#,
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+fn migrate_to_v4(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS session_host (
+            campaign_id TEXT PRIMARY KEY,
+            state TEXT NOT NULL
+        );
         "#,
     )
     .map_err(|err| err.to_string())?;

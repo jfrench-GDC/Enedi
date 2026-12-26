@@ -247,9 +247,15 @@ impl NativeStore {
         self.lock()?.load_session_host(campaign_id).map_err(fail)
     }
 
-    fn save_session_host(&self, campaign_id: &str, state: &str) -> PyResult<()> {
+    #[pyo3(signature = (campaign_id, state, crash_after=None))]
+    fn save_session_host(
+        &self,
+        campaign_id: &str,
+        state: &str,
+        crash_after: Option<&str>,
+    ) -> PyResult<()> {
         self.lock_mut()?
-            .save_session_host(campaign_id, state)
+            .save_session_host_with_crash(campaign_id, state, crash_after)
             .map_err(fail)
     }
 
@@ -502,7 +508,7 @@ impl NativeStore {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (campaign_id, seq, spec, state=None, receipt=None, command_id=None, kind=None, digest=None, result=None))]
+    #[pyo3(signature = (campaign_id, seq, spec, state=None, receipt=None, command_id=None, kind=None, digest=None, result=None, crash_after=None))]
     fn finish_waiting_step(
         &self,
         campaign_id: &str,
@@ -514,6 +520,7 @@ impl NativeStore {
         kind: Option<&str>,
         digest: Option<&str>,
         result: Option<&str>,
+        crash_after: Option<&str>,
     ) -> PyResult<()> {
         let spec: Value = decode(spec)?;
         let state = match state {
@@ -541,13 +548,14 @@ impl NativeStore {
             _ => None,
         };
         self.lock_mut()?
-            .finish_waiting_step(
+            .finish_waiting_step_with_crash(
                 campaign_id,
                 seq,
                 &spec,
                 state.as_ref(),
                 receipt.as_ref(),
                 identity,
+                crash_after,
             )
             .map_err(fail)
     }

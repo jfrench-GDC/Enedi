@@ -3,7 +3,7 @@
 A ruleset becomes the table's plan only when the compiler accepts it. A failed
 compile leaves the last accepted plan in place. Attaching a draft does not
 move a campaign off the plan it was pinned to. The campaign database stays on
-schema 3; procedure sessions live in their own archive.
+schema 4; procedure sessions live in their own archive.
 
 The desktop timing budgets are not measured here. A first-time author session
 is observed with a person, not asserted by this module.

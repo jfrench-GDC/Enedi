@@ -4,6 +4,7 @@ The host may assemble the seat snapshot and keep the action log. It may not
 decide eligibility, affordability, or whether a repeated command ticks again.
 """
 import json
+import os
 import sqlite3
 import sys
 import tempfile
@@ -1658,10 +1659,27 @@ class RustAuthority(unittest.TestCase):
 
     def test_a_seated_id_is_stored_once_across_desks_seats_and_a_failed_save(self):
         """22. A seated id is stored once, including a refusal. The player desk and GM desk reuse it. A failed save leaves no replay entry, so the retry is the only step. A stale ticket is rejected on replay. Two seats keep their own ids across a reconnect. A command with no id is a separate submission."""
+        from dmcore.session_host import SessionHost
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        live_path = str(Path(folder.name) / "seated-ids.sqlite")
+        memory = self.store
+        self.store = StateStore(live_path, enable_mirror=False)
+        self.addCleanup(self.store.close)
+        self.addCleanup(lambda: setattr(self, "store", memory))
+        self.assertNotEqual(self.store.path, ":memory:")
+        self.assertTrue(os.path.isfile(live_path))
         engine = self._open(
             _light_book(), "seated-ids",
             party=[{"id": "ada", "name": "Ada", "hp": 10}, {"id": "bo", "name": "Bo", "hp": 10}],
         )
+        presence = SessionHost(store=self.store, path=live_path, campaign_id=engine.campaign.id)
+        presence.save(engine.campaign.id, {"id": engine.campaign.id})
+        presence.attach("ada", engine.campaign.id)
+        presence.attach("bo", engine.campaign.id)
+        presence.claim("ada", "ada", "claim-ada")
+        presence.claim("bo", "bo", "claim-bo")
         with core_bridge.python_gameplay_disabled():
             desk = self._desk(engine, "ada")
             ok, error, _state = desk.run_act({
@@ -1704,13 +1722,30 @@ class RustAuthority(unittest.TestCase):
                 }, engine)
             self.assertIn("Insufficient Light", str(refused.exception))
             self.assertEqual(_seat_resource(engine, "bo", "light"), 0)
+            refuse_row = next(
+                row for row in self.store.load_action_log(engine.campaign.id)
+                if row["spec"].get("command_id") == "refuse"
+            )
+            self.assertFalse(refuse_row["ok"])
             execute_action({
                 "type": "kernel_action", "actor": "bo", "action": "gain",
                 "command_id": "bo-gain",
             }, engine)
             self.assertEqual(_seat_resource(engine, "bo", "light"), 1)
             self.assertEqual(_seat_resource(engine, "ada", "light"), 1)
-            engine = self._reload(engine)
+            campaign_id = engine.campaign.id
+            self.store.close()
+            self.store = StateStore(live_path, enable_mirror=False)
+            self.addCleanup(self.store.close)
+            restored = SessionHost(store=self.store, path=live_path, campaign_id=campaign_id)
+            restored.restore(campaign_id)
+            self.assertEqual(restored.state["connections"].get("ada"), campaign_id)
+            self.assertEqual(restored.state["connections"].get("bo"), campaign_id)
+            engine = Engine(
+                self.store.load_campaign(campaign_id),
+                store=self.store,
+                roller=roller_from_campaign(self.store.load_campaign(campaign_id)),
+            )
             execute_action({
                 "type": "kernel_action", "actor": "ada", "action": "gain",
                 "command_id": "retry",
@@ -1752,6 +1787,8 @@ class RustAuthority(unittest.TestCase):
             replayed = replay_playthrough(self.store, engine.campaign.id)
             self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
+        self.store.close()
+        self.store = memory
         held = self._open(_held("adjudicated"), "stale-replay")
         with core_bridge.python_gameplay_disabled():
             started = execute_action({
