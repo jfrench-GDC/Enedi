@@ -515,6 +515,32 @@ class M3RemainingGaps(unittest.TestCase):
                 self.assertEqual(restored.load_campaign("played").entities["pc"].hp, 10)
             self.assertEqual(meta["schema_version"], SCHEMA_VERSION)
 
+    def test_restore_reprobes_the_destination_copy(self):
+        """28. Restore probes the destination file after the copy."""
+        from dmcore import state as state_mod
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "live.sqlite")
+            backup_dir = os.path.join(folder, "backup")
+            copy_path = os.path.join(folder, "copy.sqlite")
+            store = StateStore(path, enable_mirror=False)
+            self.addCleanup(store.close)
+            store.save(_played())
+            store.backup(backup_dir)
+            real_copy = state_mod._copy_sqlite_tree
+
+            def corrupt_destination(src, dest):
+                real_copy(src, dest)
+                with open(dest, "r+b") as handle:
+                    handle.seek(0)
+                    handle.write(b"CORRUPT")
+
+            with patch.object(state_mod, "_copy_sqlite_tree", side_effect=corrupt_destination):
+                with self.assertRaises(Exception):
+                    StateStore.restore_from_backup(
+                        backup_dir, copy_path, enable_mirror=False,
+                    )
+
     def test_archive_refuses_a_future_schema_without_changing_the_file(self):
         from pathlib import Path
 
@@ -1108,6 +1134,90 @@ class M3RemainingGaps(unittest.TestCase):
             self.assertEqual(done["receipt"]["status"], "completed")
             self.assertEqual(store.seated_command("played", "wait-1")["digest"], "digest-wait-1")
 
+    def test_a_live_parked_command_crash_inside_atomic_play_keeps_the_waiting_row(self):
+        """A crash while finishing a parked roll inside atomic_play keeps the waiting command."""
+        from pathlib import Path
+
+        from dmcore import procedures, systems
+        from dmcore.dice import Roller
+        from dmcore.engine import Engine
+        from dmcore.scenario import Scenario
+        from dmcore.session import execute_action
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(folder.name))
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        cast = procedures.construct("cast", "Cast", [
+            {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6},
+            {"op": "set", "name": "face", "type": "number", "value": {"read": "die", "reading": "sum"}},
+        ])
+        cast["player_action"] = True
+        systems.save_profile({
+            "id": "parked", "name": "Parked", "family": "blank",
+            "procedures": procedures.document([cast], revision="parked"),
+            "procedures_intent": "replace",
+        })
+        path = os.path.join(folder.name, "parked.sqlite")
+        store = StateStore(path, enable_mirror=False)
+        self.addCleanup(store.close)
+        document = {
+            "id": "parked-room", "title": "Room", "ruleset": "parked",
+            "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "pc", "name": "Ada", "hp": 10}],
+            "facts": [],
+        }
+        built = Scenario.from_dict(document).build_campaign("parked-room", seed=7)
+        built.seed = 7
+        built.deterministic = True
+        built.play_source = "human"
+        built.scenario_revision = store.upsert_scenario_version(
+            "parked-room", document, source="play",
+        )
+        store.create_campaign(built)
+        engine = Engine(built, store=store, roller=Roller(seed=7))
+        spec = {"type": "kernel_action", "actor": "pc", "action": "cast", "command_id": "cast-1"}
+        with core_bridge.python_gameplay_disabled():
+            engine.stop_at_roll_pause = True
+            paused = execute_action(spec, engine)
+            self.assertEqual(paused.get("outcome", {}).get("id"), "waiting")
+            self.assertEqual(
+                (paused.get("receipt") or {}).get("status")
+                or store.load_action_log("parked-room")[-1]["receipt"]["status"],
+                "waiting_roll",
+            )
+            engine.stop_at_roll_pause = False
+            before_log = store.load_action_log("parked-room")
+            self.assertEqual(before_log[-1]["receipt"]["status"], "waiting_roll")
+            self.assertEqual(
+                (store.load_campaign("parked-room").procedure_state or {}).get("pending", {}).get("kind"),
+                "waiting_roll",
+            )
+            for boundary in ("waiting", "identity"):
+                store.crash_after = boundary
+                try:
+                    with self.assertRaises(OSError):
+                        execute_action(spec, engine)
+                finally:
+                    store.crash_after = None
+                parked = store.load_action_log("parked-room")[-1]
+                self.assertEqual(parked["receipt"]["status"], "waiting_roll")
+                self.assertIsNone(store.seated_command("parked-room", "cast-1"))
+                self.assertEqual(
+                    (store.load_campaign("parked-room").procedure_state or {}).get("pending", {}).get("kind"),
+                    "waiting_roll",
+                )
+                self.assertEqual(store.load_action_log("parked-room"), before_log)
+            finished = execute_action(spec, engine)
+            self.assertNotEqual(finished.get("status"), "waiting_roll")
+            self.assertEqual(store.seated_command("parked-room", "cast-1")["digest"] is not None, True)
+            self.assertNotEqual(
+                store.load_action_log("parked-room")[-1]["receipt"].get("status"),
+                "waiting_roll",
+            )
+
     def test_a_crash_while_saving_session_host_keeps_the_previous_presence(self):
         """A crash after the session_host write leaves the last committed presence."""
         from dmcore.session_host import SessionHost
@@ -1136,27 +1246,34 @@ class M3RemainingGaps(unittest.TestCase):
             self.assertEqual(again.state["connections"].get("bo"), "played")
 
     def test_a_schema_3_file_migrates_and_keeps_the_campaign(self):
-        """28. A schema 3 campaign stays readable and gains the session_host table."""
+        """28. A schema 3 campaign that already has session_host stays readable."""
+        from dmcore.session_host import SessionHost
+
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "schema3.sqlite")
             seed = StateStore(path, enable_mirror=False)
             seed.save(_played())
+            host = SessionHost(store=seed, path=path, campaign_id="played")
+            host.save("played", {"id": "played", "hp": 10})
+            host.attach("ada", "played")
             seed.close()
             old = sqlite3.connect(path)
             try:
-                old.execute("DROP TABLE IF EXISTS session_host")
+                tables = {
+                    row[0] for row in old.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                }
+                self.assertIn("session_host", tables)
                 old.execute("PRAGMA user_version=3")
                 old.commit()
+                self.assertEqual(old.execute("PRAGMA user_version").fetchone()[0], 3)
             finally:
                 old.close()
             migrated = StateStore(path, enable_mirror=False)
             self.addCleanup(migrated.close)
             self.assertEqual(migrated.schema_version(), SCHEMA_VERSION)
             self.assertEqual(migrated.load_campaign("played").entities["pc"].hp, 10)
-            from dmcore.session_host import SessionHost
-            host = SessionHost(store=migrated, path=path, campaign_id="played")
-            host.save("played", {"id": "played", "hp": 10})
-            host.attach("ada", "played")
             restored = SessionHost(store=migrated, path=path, campaign_id="played")
             restored.restore("played")
             self.assertEqual(restored.state["connections"].get("ada"), "played")
