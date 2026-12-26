@@ -1936,6 +1936,7 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                             effects: option.effects,
                         })
                         .collect(),
+                    participants: Vec::new(),
                 });
             }
             Piece::Branch { gate, then, fail } => {

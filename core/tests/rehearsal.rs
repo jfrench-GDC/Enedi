@@ -379,6 +379,294 @@ fn an_action_window_pays_immediately_and_does_not_pause() {
     assert_eq!(balances(&receipts[1])["ada.resource.oil"], 1);
 }
 
+fn simultaneous_rules() -> enedi_core::model::Ruleset {
+    serde_json::from_value(json!({
+        "format": "authoring_v2",
+        "presentation": {"title": "Simultaneous vote", "labels": {}, "advice": [], "panels": []},
+        "rules": {
+            "owners": [
+                {"id": "ada", "scope": "character"},
+                {"id": "bo", "scope": "character"}
+            ],
+            "fields": [],
+            "facts": [],
+            "tracks": [{"id": "tide", "owner": "ada", "min": 0, "max": 4, "initial": 0}],
+            "resources": [],
+            "dice": [],
+            "zones": [],
+            "decks": [],
+            "object_types": [],
+            "templates": [],
+            "places": [],
+            "connections": [],
+            "climates": [],
+            "conditions": [],
+            "clocks": [],
+            "tables": [],
+            "values": [],
+            "procedures": [{
+                "owner": "ada",
+                "id": "vote",
+                "access": "player",
+                "automation_level": "automated",
+                "steps": [
+                    {
+                        "op": "choice",
+                        "seat": "ada.seat.player",
+                        "prompt": "Choose at the same time.",
+                        "participants": ["ada.seat.player", "bo.seat.player"],
+                        "options": [
+                            {"id": "yes", "label": "Yes", "effects": []},
+                            {"id": "no", "label": "No", "effects": []}
+                        ]
+                    },
+                    {"op": "effect", "effect": {"op": "adjust", "account": "ada.track.tide", "delta": {"literal": 1}}}
+                ]
+            }],
+            "actions": [{
+                "id": "vote",
+                "owner": "ada",
+                "procedure": "ada.procedure.vote",
+                "seat": "ada.seat.player"
+            }],
+            "seats": [
+                {"id": "player", "owner": "ada", "role": "player"},
+                {"id": "player", "owner": "bo", "role": "player"}
+            ],
+            "book_entries": [],
+            "book_links": []
+        }
+    }))
+    .unwrap()
+}
+
+fn rehearse_vote(commands: Value) -> Value {
+    let case = serde_json::from_value(json!({"seed": 1, "commands": commands})).unwrap();
+    rehearse(&simultaneous_rules(), case).unwrap()
+}
+
+fn live_vote() -> Value {
+    let session = json!({
+        "document": {
+            "revision": "together",
+            "resources": [],
+            "tracks": [{"id": "tide", "label": "Tide", "min": 0, "max": 4, "initial": 0}],
+            "procedures": [{
+                "id": "vote",
+                "label": "Vote",
+                "player_action": true,
+                "automation_level": "automated",
+                "steps": [
+                    {
+                        "op": "choice",
+                        "participants": ["ada", "bo"],
+                        "options": [
+                            {"id": "yes", "label": "Yes"},
+                            {"id": "no", "label": "No"}
+                        ],
+                        "as": "votes",
+                        "prompt": "Choose at the same time."
+                    },
+                    {"op": "advance", "track": "tide", "amount": {"lit": 1}}
+                ]
+            }]
+        },
+        "values": {"[\"track\", \"tide\"]": 0}
+    })
+    .to_string();
+    serde_json::from_str(
+        &enedi_core::executor::start(&session, "vote", "{}", "ada", "[]", false).unwrap(),
+    )
+    .unwrap()
+}
+
+fn live_answer(paused: &Value, actor: &str, option: &str) -> Result<Value, String> {
+    enedi_core::executor::resume(
+        &paused["session"].to_string(),
+        &json!({"option": option, "actor": actor}).to_string(),
+        false,
+    )
+    .map(|raw| serde_json::from_str(&raw).unwrap())
+}
+
+#[test]
+fn simultaneous_seats_agree_in_rehearsal_and_live_play() {
+    let opened = rehearse_vote(json!([
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.vote"}
+    ]));
+    let pending = &opened["receipts"][0];
+    assert_eq!(pending["accepted"], true);
+    assert_eq!(
+        pending["pending"]["participants"],
+        json!(["ada.seat.player", "bo.seat.player"])
+    );
+    assert_eq!(pending["pending"]["answers"], json!({}));
+    assert_eq!(balances(pending)["ada.track.tide"], 0);
+
+    let live = live_vote();
+    assert_eq!(live["status"], "waiting_choice");
+    assert_eq!(live["waiting"]["participants"], json!(["ada", "bo"]));
+    assert_eq!(live["values"]["[\"track\", \"tide\"]"], 0);
+
+    let foreign = rehearse_vote(json!([
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.vote"},
+        {"kind": "answer", "seat": "cy.seat.player", "ticket": 1, "option": "yes"}
+    ]));
+    assert_eq!(foreign["receipts"][1]["reason"], "Wrong seat");
+    assert_eq!(foreign["receipts"][1]["pending"]["answers"], json!({}));
+    assert_eq!(balances(&foreign["receipts"][1])["ada.track.tide"], 0);
+    assert_eq!(live_answer(&live, "cy", "yes").unwrap_err(), "Wrong seat");
+    assert_eq!(live["values"]["[\"track\", \"tide\"]"], 0);
+
+    let first = rehearse_vote(json!([
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.vote"},
+        {"kind": "answer", "seat": "bo.seat.player", "ticket": 1, "option": "yes"}
+    ]));
+    assert_eq!(first["receipts"][1]["accepted"], true);
+    assert_eq!(
+        first["receipts"][1]["pending"]["answers"]["bo.seat.player"],
+        "yes"
+    );
+    assert!(first["receipts"][1]["pending"]["answers"]
+        .get("ada.seat.player")
+        .is_none());
+    assert_eq!(balances(&first["receipts"][1])["ada.track.tide"], 0);
+
+    let live_first = live_answer(&live, "bo", "yes").unwrap();
+    assert_eq!(live_first["status"], "waiting_choice");
+    assert_eq!(live_first["waiting"]["answers"]["bo"], "yes");
+    assert_eq!(live_first["values"]["[\"track\", \"tide\"]"], 0);
+
+    let again = rehearse_vote(json!([
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.vote"},
+        {"kind": "answer", "seat": "bo.seat.player", "ticket": 1, "option": "yes"},
+        {"kind": "answer", "seat": "bo.seat.player", "ticket": 1, "option": "no"}
+    ]));
+    assert_eq!(again["receipts"][2]["reason"], "That seat already answered");
+    assert_eq!(
+        again["receipts"][2]["pending"]["answers"]["bo.seat.player"],
+        "yes"
+    );
+    assert_eq!(balances(&again["receipts"][2])["ada.track.tide"], 0);
+    assert_eq!(
+        live_answer(&live_first, "bo", "no").unwrap_err(),
+        "That seat already answered"
+    );
+
+    let stale = rehearse_vote(json!([
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.vote"},
+        {"kind": "answer", "seat": "bo.seat.player", "ticket": 1, "option": "yes"},
+        {"kind": "answer", "seat": "ada.seat.player", "ticket": 9, "option": "no"}
+    ]));
+    assert_eq!(stale["receipts"][2]["reason"], "Stale choice");
+    assert_eq!(
+        stale["receipts"][2]["pending"]["answers"]["bo.seat.player"],
+        "yes"
+    );
+    assert_eq!(balances(&stale["receipts"][2])["ada.track.tide"], 0);
+
+    let blocked = rehearse_vote(json!([
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.vote"},
+        {"kind": "answer", "seat": "bo.seat.player", "ticket": 1, "option": "yes"},
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.vote"}
+    ]));
+    assert_eq!(blocked["receipts"][2]["reason"], "Choice pending");
+    assert_eq!(balances(&blocked["receipts"][2])["ada.track.tide"], 0);
+
+    let cancelled = rehearse_vote(json!([
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.vote"},
+        {"kind": "answer", "seat": "bo.seat.player", "ticket": 1, "option": "yes"},
+        {"kind": "cancel", "seat": "ada.seat.player", "ticket": 1}
+    ]));
+    assert_eq!(cancelled["receipts"][2]["reason"], "Unknown option");
+    assert_eq!(
+        cancelled["receipts"][2]["pending"]["answers"]["bo.seat.player"],
+        "yes"
+    );
+    assert_eq!(balances(&cancelled["receipts"][2])["ada.track.tide"], 0);
+
+    let finished = rehearse_vote(json!([
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.vote"},
+        {"kind": "answer", "seat": "bo.seat.player", "ticket": 1, "option": "yes"},
+        {"kind": "answer", "seat": "ada.seat.player", "ticket": 1, "option": "no"}
+    ]));
+    assert_eq!(finished["receipts"][2]["accepted"], true);
+    assert!(finished["receipts"][2].get("pending").is_none());
+    assert_eq!(balances(&finished["receipts"][2])["ada.track.tide"], 1);
+
+    let live_done = live_answer(&live_first, "ada", "no").unwrap();
+    assert_eq!(live_done["status"], "completed");
+    assert_eq!(live_done["values"]["[\"track\", \"tide\"]"], 1);
+    assert_eq!(
+        balances(&finished["receipts"][2])["ada.track.tide"],
+        live_done["values"]["[\"track\", \"tide\"]"]
+    );
+
+    let reverse = rehearse_vote(json!([
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.vote"},
+        {"kind": "answer", "seat": "ada.seat.player", "ticket": 1, "option": "no"},
+        {"kind": "answer", "seat": "bo.seat.player", "ticket": 1, "option": "yes"}
+    ]));
+    assert_eq!(balances(&reverse["receipts"][1])["ada.track.tide"], 0);
+    assert_eq!(balances(&reverse["receipts"][2])["ada.track.tide"], 1);
+
+    let live_reverse_first = live_answer(&live, "ada", "no").unwrap();
+    let live_reverse = live_answer(&live_reverse_first, "bo", "yes").unwrap();
+    assert_eq!(live_reverse["status"], "completed");
+    assert_eq!(
+        balances(&reverse["receipts"][2])["ada.track.tide"],
+        live_reverse["values"]["[\"track\", \"tide\"]"]
+    );
+
+    let replay = rehearse_vote(json!([
+        {"kind": "play", "seat": "ada.seat.player", "action": "ada.action.vote"},
+        {"kind": "answer", "seat": "bo.seat.player", "ticket": 1, "option": "yes"},
+        {"kind": "answer", "seat": "ada.seat.player", "ticket": 1, "option": "no"}
+    ]));
+    assert_eq!(replay["receipts"], finished["receipts"]);
+}
+
+#[test]
+fn a_simultaneous_choice_needs_two_known_seats() {
+    let mut rules = simultaneous_rules();
+    rules.rules.procedures[0].steps[0] = serde_json::from_value(json!({
+        "op": "choice",
+        "seat": "ada.seat.player",
+        "prompt": "Choose at the same time.",
+        "participants": ["ada.seat.player"],
+        "options": [
+            {"id": "yes", "label": "Yes", "effects": []},
+            {"id": "no", "label": "No", "effects": []}
+        ]
+    }))
+    .unwrap();
+    let report = enedi_core::compile(&rules);
+    assert!(report.plan.is_none());
+    assert!(report
+        .diagnostics
+        .iter()
+        .any(|row| row.code == "MISSING_PARTICIPANT"));
+
+    let mut unknown = simultaneous_rules();
+    unknown.rules.procedures[0].steps[0] = serde_json::from_value(json!({
+        "op": "choice",
+        "seat": "ada.seat.player",
+        "prompt": "Choose at the same time.",
+        "participants": ["ada.seat.player", "cy.seat.player"],
+        "options": [
+            {"id": "yes", "label": "Yes", "effects": []},
+            {"id": "no", "label": "No", "effects": []}
+        ]
+    }))
+    .unwrap();
+    let report = enedi_core::compile(&unknown);
+    assert!(report.plan.is_none());
+    assert!(report
+        .diagnostics
+        .iter()
+        .any(|row| row.code == "INVALID_REFERENCE"));
+}
+
 #[test]
 fn invalid_forced_draws_leave_the_character_at_the_pier() {
     for pos in [0, 4] {

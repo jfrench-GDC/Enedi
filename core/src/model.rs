@@ -432,6 +432,9 @@ pub enum Step {
         seat: String,
         prompt: String,
         options: Vec<ChoiceOption>,
+        /// Seats that answer together. Empty when only `seat` answers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        participants: Vec<String>,
     },
     Check {
         die: String,

@@ -485,8 +485,45 @@ pub fn compile(doc: &Ruleset) -> Report {
                     seat,
                     prompt,
                     options,
+                    participants,
                 } => {
                     c.link(key, &format!("{p}/seat"), seat, &["seat"]);
+                    if !participants.is_empty() {
+                        if participants.len() < 2 {
+                            c.error(
+                                &format!("{p}/participants"),
+                                "MISSING_PARTICIPANT",
+                                "a simultaneous choice names at least two seats",
+                            );
+                        }
+                        if !participants.iter().any(|who| who == seat) {
+                            c.error(
+                                &format!("{p}/seat"),
+                                "INVALID_SEAT",
+                                "the opening seat is one of the participants",
+                            );
+                        }
+                        let mut seen = BTreeSet::new();
+                        for (i, who) in participants.iter().enumerate() {
+                            c.link(key, &format!("{p}/participants/{i}"), who, &["seat"]);
+                            if !seen.insert(who) {
+                                c.error(
+                                    &format!("{p}/participants/{i}"),
+                                    "DUPLICATE_PARTICIPANT",
+                                    who,
+                                );
+                            }
+                        }
+                        for (i, option) in options.iter().enumerate() {
+                            if !option.effects.is_empty() {
+                                c.error(
+                                    &format!("{p}/options/{i}/effects"),
+                                    "SIMULTANEOUS_EFFECT",
+                                    "a simultaneous choice continues after every seat answers",
+                                );
+                            }
+                        }
+                    }
                     if prompt.trim().is_empty() {
                         c.error(&format!("{p}/prompt"), "EMPTY_PROMPT", key);
                     }
