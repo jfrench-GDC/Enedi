@@ -20,7 +20,7 @@ from dmcore.dice import roller_from_campaign
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.procedure_play import panel
-from dmcore.procedures import ProcedureError, run
+from dmcore.procedures import run
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
 from dmcore.state import StateStore
@@ -289,7 +289,7 @@ class RustGumshoeClue(unittest.TestCase):
         self.store.create_campaign(built)
         return Engine(built, store=self.store, roller=FakeRoller())
 
-    def test_the_compiler_grants_the_declared_fact_and_a_branch_cannot(self):
+    def test_the_compiler_grants_the_declared_fact_and_the_pin_keeps_a_branch(self):
         doc = gumshoe_clue_document()
         self.assertEqual(procedures.diagnose(doc), [])
         profile = {
@@ -326,9 +326,10 @@ class RustGumshoeClue(unittest.TestCase):
             }],
         }]
         profile["procedures"] = branched
-        with self.assertRaises(ProcedureError) as refused:
-            core_bridge.import_checks(profile)
-        self.assertIn("unsupported effect", str(refused.exception).lower())
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "emit")
 
     def test_a_new_campaign_grants_one_seat_and_refuses_the_untrained(self):
         engine = self._open("gumshoe-rust")

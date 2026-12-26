@@ -1115,8 +1115,14 @@ fn action_list(ruleset: &Ruleset, report: &Report) -> Vec<Value> {
 pub fn compile_bundle(source: &Value) -> Value {
     let mut faults = Vec::new();
     let mut ruleset = blank(source);
+    let mut procedure_document = None;
     if has_procedures(source) {
         match migration::import_checks(source) {
+            Ok(imported)
+                if imported.get("scope").and_then(Value::as_str) == Some("procedure_document") =>
+            {
+                procedure_document = imported.get("document").cloned();
+            }
             Ok(imported) => match serde_json::from_value(imported["draft"].clone()) {
                 Ok(draft) => ruleset = draft,
                 Err(error) => faults.push(fault("/procedures", "INVALID", error.to_string())),
@@ -1141,6 +1147,9 @@ pub fn compile_bundle(source: &Value) -> Value {
             "counts": {"procedures": 0, "values": 0},
         });
     }
+    if let Some(document) = procedure_document {
+        return procedure_bundle(source, &document, ruleset);
+    }
     let report = compile(&ruleset);
     let ok = report.diagnostics.is_empty();
     let procedures = report
@@ -1161,6 +1170,61 @@ pub fn compile_bundle(source: &Value) -> Value {
         "report": report,
         "actions": actions,
         "counts": {"procedures": procedures, "values": values},
+    })
+}
+
+/// A procedure document the pin runs is the plan. The narrow importer is not
+/// asked to translate fields that executor already reads.
+fn procedure_bundle(_source: &Value, document: &Value, ruleset: Ruleset) -> Value {
+    let procedures = document
+        .get("procedures")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    let mut values = 0;
+    for key in [
+        "values",
+        "resources",
+        "tracks",
+        "conditions",
+        "instruments",
+        "facts",
+        "zones",
+        "cards",
+        "dice",
+    ] {
+        values += document
+            .get(key)
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+    }
+    let actions: Vec<Value> = document
+        .get("procedures")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("player_action").and_then(Value::as_bool) != Some(false))
+        .filter_map(|row| {
+            let id = row.get("id").and_then(Value::as_str)?.to_string();
+            let label = row
+                .get("label")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .unwrap_or(id.as_str())
+                .to_string();
+            Some(json!({"id": id, "label": label}))
+        })
+        .collect();
+    json!({
+        "ok": true,
+        "diagnostics": [],
+        "draft": ruleset,
+        "report": Value::Null,
+        "actions": actions,
+        "counts": {"procedures": procedures, "values": values},
+        "scope": "procedure_document",
+        "document": document,
     })
 }
 

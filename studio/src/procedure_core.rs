@@ -2,7 +2,7 @@
 //! The Book remains the only editable copy. Compile on request, never while drawing a frame.
 //! The live runner is not called and is not given these results.
 use super::*;
-use enedi_core::{migration, model::Ruleset, rehearsal};
+use enedi_core::{executor, migration, model::Ruleset, rehearsal};
 
 fn eligible(s: &Studio) -> bool {
     s.open_book_doc().is_some_and(|b| {
@@ -144,6 +144,9 @@ fn describe(receipt: &Value) -> Result<String, String> {
 fn resolve(input: &Value) -> Result<String, String> {
     let source = json!({"family":"blank","sheet":"written","procedures":input["document"]});
     let imported = migration::import_checks(&source)?;
+    if imported.get("scope").and_then(Value::as_str) == Some("procedure_document") {
+        return preview_procedure(input, &imported["document"]);
+    }
     let doc: Ruleset =
         serde_json::from_value(imported["draft"].clone()).map_err(|e| e.to_string())?;
     let id = input["procedure"].as_str().ok_or("Missing procedure")?;
@@ -171,6 +174,59 @@ fn resolve(input: &Value) -> Result<String, String> {
     describe(receipt)
 }
 
+/// Run the same procedure document the pin stores. A fixed face is forced on
+/// the named roll so the preview and a later seated roll can be compared.
+fn preview_procedure(input: &Value, document: &Value) -> Result<String, String> {
+    let id = input["procedure"].as_str().ok_or("Missing procedure")?;
+    let mut force = serde_json::Map::new();
+    if let Some(face) = input["face"].as_i64() {
+        let capture = document["procedures"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["id"] == id))
+            .and_then(|row| row["steps"].as_array())
+            .and_then(|steps| steps.iter().find(|step| step["op"] == "roll"))
+            .and_then(|step| step["as"].as_str())
+            .unwrap_or("roll");
+        force.insert(capture.to_string(), json!([face]));
+    }
+    let session = json!({
+        "document": document,
+        "seed_state": {"state": 1},
+        "force": force,
+    });
+    let inputs = match input
+        .get("option")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+    {
+        Some(option) => json!({"choice": option}),
+        None => json!({}),
+    };
+    let raw = executor::start(
+        &session.to_string(),
+        id,
+        &inputs.to_string(),
+        "table",
+        "[]",
+        false,
+    )?;
+    let result: Value = serde_json::from_str(&raw).map_err(|error| error.to_string())?;
+    let status = result.get("status").and_then(Value::as_str).unwrap_or("");
+    if status == "refused" {
+        let reason = result
+            .get("reason")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("The procedure refused this draft.");
+        return Err(reason.to_string());
+    }
+    let outputs = result.get("outputs").cloned().unwrap_or(json!({}));
+    if status == "waiting_choice" || status == "waiting_roll" {
+        return Ok(format!("Waiting · {status}"));
+    }
+    Ok(format!("Ran · {status} · {outputs}"))
+}
+
 fn run(s: &mut Studio, id: &str) {
     let key = preview_key(s, id, "native");
     let input = match inputs(s, id) {
@@ -192,14 +248,18 @@ pub(super) fn controls(s: &Studio, k: &Kit, proc: &Value) -> Option<El> {
     if !eligible(s) {
         return None;
     }
-    let roll = proc["steps"].as_array().and_then(|steps| {
-        steps
-            .iter()
-            .find(|step| step["op"] == "roll" && step["count"]["lit"] == 1)
-    });
+    let roll = proc["steps"]
+        .as_array()
+        .and_then(|steps| steps.iter().find(|step| step["op"] == "roll"));
     let choice = choice_step(proc);
-    let faces = roll.and_then(|step| face_count(s, step));
-    if faces.is_none() && choice.is_none() {
+    let faces = roll.and_then(|step| {
+        if step["count"]["lit"] == 1 {
+            face_count(s, step)
+        } else {
+            None
+        }
+    });
+    if roll.is_none() && choice.is_none() {
         return None;
     }
     let id = pid(proc);

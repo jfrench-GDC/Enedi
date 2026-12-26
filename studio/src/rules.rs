@@ -1277,6 +1277,12 @@ fn new_ruleset(s: &Studio, k: &Kit) -> El {
                 k,
                 "Name it, then pick the family closest to how your game rolls. Everything can be retuned afterwards.",
             ))
+            .child(shell::kicker(k, "Catalog overlays"))
+            .child(shell::prose(
+                k,
+                "Open a Wave 3 overlay as a blank book. The catalog ruleset stays read-only.",
+            ))
+            .child(overlay_picks(k))
             .child(
                 Field::new()
                     .label("Name")
@@ -1301,6 +1307,24 @@ fn new_ruleset(s: &Studio, k: &Kit) -> El {
                     .key("write-ruleset"),
             ),
     )
+}
+
+fn overlay_picks(k: &Kit) -> El {
+    let mut picks = col().gap(6.0).w_full().min_w(0.0).key("wave3-overlays");
+    for family in [
+        "d20", "fifth", "fourth", "osr", "tiny", "icrpg", "gurps", "ore",
+    ] {
+        let name = family.to_string();
+        picks = picks.child(
+            Button::new(format!("Edit the {family} overlay"))
+                .variant(ButtonVariant::Outline)
+                .on_press(move |s: &mut Studio| s.open_wave3_overlay(&name))
+                .build(k)
+                .w_full()
+                .key(format!("wave3-overlay-{family}")),
+        );
+    }
+    picks
 }
 
 fn table_shown(s: &Studio, key: &str) -> bool {

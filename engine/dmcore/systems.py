@@ -1733,6 +1733,14 @@ def _save_profile(posted: dict) -> dict:
         generated = procedure_sets.for_profile(probe)
         echoed = current.get("procedures") if isinstance(current.get("procedures"), dict) else None
         document = posted["procedures"]
+        if fresh and stored_rules is None:
+            # A new copy has no profile of its own yet. The preview it posts is
+            # the source ruleset's generated document, not the blank fallback.
+            source_id = posted.get("forked_from")
+            if isinstance(source_id, str) and source_id and source_id != ruleset_id:
+                source = profile_for(source_id, book=True)
+                if isinstance(source.get("procedures"), dict):
+                    echoed = source["procedures"]
         if stored_rules is not None and document == stored_rules:
             # The same authored document posted again is not an echo of generated
             # rules. Saving a chapter or a label must never clear it.

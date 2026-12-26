@@ -18,7 +18,6 @@ from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.procedure_play import TableRunner, panel
-from dmcore.procedures import ProcedureError
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
 from dmcore.state import StateStore
@@ -118,7 +117,7 @@ class RustOpenPool(unittest.TestCase):
         self.store.create_campaign(built)
         return Engine(built, store=self.store, roller=Roller(seed=7))
 
-    def test_the_compiler_opens_the_pool_and_a_branch_cannot(self):
+    def test_the_compiler_opens_the_pool_and_the_pin_keeps_a_branch(self):
         doc = open_pool_document()
         self.assertEqual(procedures.diagnose(doc), [])
         profile = {
@@ -141,9 +140,10 @@ class RustOpenPool(unittest.TestCase):
             "then": [{"op": "pool"}],
         }]
         profile["procedures"] = branched
-        with self.assertRaises(ProcedureError) as refused:
-            core_bridge.import_checks(profile)
-        self.assertIn("unsupported effect", str(refused.exception).lower())
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "pool")
 
     def test_a_new_campaign_replaces_one_pool_and_leaves_the_other_seat(self):
         engine = self._open("pool-rust")

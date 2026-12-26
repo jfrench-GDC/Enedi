@@ -4309,6 +4309,126 @@ mod tests {
         assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
     }
 
+    #[test]
+    fn a_catalog_wave3_overlay_opens_as_an_editable_blank_book() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "wave3-overlay-d20");
+        settle(&mut rt);
+        let book = rt.state.open_book_doc().expect("overlay book");
+        assert_eq!(book.family, "blank");
+        assert!(!book.built_in);
+        let procedures = rt.state.mechanic("procedures").expect("overlay procedures");
+        assert_eq!(procedures["revision"], "m2-d20-wave3");
+        assert!(
+            procedures["procedures"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row["id"] == "save"))
+        );
+        match crate::compiler_status::view(&rt.state) {
+            crate::compiler_status::CompilerView::Ready { procedures, .. } => {
+                assert!(procedures >= 1);
+            }
+            other => panic!("overlay book was not ready: {other:?}"),
+        }
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-save");
+        settle(&mut rt);
+        assert!(
+            rt.find("native-run").is_some(),
+            "native preview stayed hidden"
+        );
+        click(&mut rt, "native-run");
+        settle(&mut rt);
+        let preview = rt
+            .state
+            .drafts
+            .values()
+            .map(|edit| edit.text.clone())
+            .find(|text| text.contains("Ran ·") || text.contains("Waiting ·"))
+            .unwrap_or_default();
+        assert!(
+            preview.contains("Ran ·") || preview.contains("Waiting ·"),
+            "native preview did not run the overlay: {preview}"
+        );
+        let mut edited = procedures;
+        edited["values"][0]["initial"] = serde_json::json!(11);
+        rt.state.set_mechanic("procedures", edited);
+        let reopened = save_book(&rt.state.open_book_doc().unwrap().clone());
+        assert_eq!(
+            reopened["book"]["mechanics"]["procedures"]["values"][0]["initial"],
+            11
+        );
+        assert_eq!(
+            reopened["book"]["mechanics"]["procedures"]["revision"],
+            "m2-d20-wave3"
+        );
+        assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
+    }
+
+    /// `cargo test shoot_m2_wave3_overlay -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_m2_wave3_overlay() {
+        let mut shelf = studio();
+        shelf.state.show_my_rules();
+        shelf.invalidate();
+        settle(&mut shelf);
+        let mut shelf_wide = Runtime::new(
+            shelf.state,
+            view,
+            (1680.0, 1000.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        shelf_wide.frame(0.0);
+        paint_studio(
+            &mut shelf_wide,
+            1680,
+            1000,
+            "/tmp/enedi-m2-studio-overlay-shelf.png",
+        );
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "wave3-overlay-d20");
+        settle(&mut rt);
+        click(&mut rt, "procedure-save");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-0");
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        settle(&mut rt);
+        let mut opened = Runtime::new(
+            rt.state,
+            view,
+            (1680.0, 1000.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        opened.frame(0.0);
+        for _ in 0..20 {
+            if let Some((_, y)) = opened.find("native-result") {
+                if (8.0..992.0).contains(&y) {
+                    break;
+                }
+            }
+            opened.wheel(1500.0, 500.0, -480.0);
+            opened.frame(1.0 / 60.0);
+        }
+        paint_studio(&mut opened, 1680, 1000, "/tmp/enedi-m2-studio-overlay.png");
+    }
+
     /// `cargo test shoot_m2_studio_authoring -- --ignored`.
     #[test]
     #[ignore]

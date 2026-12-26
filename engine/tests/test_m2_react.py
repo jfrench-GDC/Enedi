@@ -19,7 +19,6 @@ from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError, NoPendingAttackError, UnaffordableError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.procedure_play import TableRunner, panel
-from dmcore.procedures import ProcedureError
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
 from dmcore.state import StateStore
@@ -145,7 +144,7 @@ class RustReact(unittest.TestCase):
         self.store.create_campaign(built)
         return Engine(built, store=self.store, roller=Roller(seed=7))
 
-    def test_the_compiler_reacts_to_the_blow_and_a_branch_cannot(self):
+    def test_the_compiler_reacts_to_the_blow_and_the_pin_keeps_a_branch(self):
         doc = react_document()
         self.assertEqual(procedures.diagnose(doc), [])
         profile = {
@@ -170,9 +169,10 @@ class RustReact(unittest.TestCase):
             "then": [{"op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2}],
         }]
         profile["procedures"] = branched
-        with self.assertRaises(ProcedureError) as refused:
-            core_bridge.import_checks(profile)
-        self.assertIn("unsupported effect", str(refused.exception).lower())
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "react")
 
     def test_the_selected_reaction_die_controls_the_draw_regardless_of_order(self):
         with core_bridge.python_gameplay_disabled():

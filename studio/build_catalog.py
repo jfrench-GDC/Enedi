@@ -235,7 +235,7 @@ def project(profile: dict, says: dict) -> dict:
         "mechanics": {
             **(profile.get("rules") or {}),
             **({"procedures": profile["procedures"]} if isinstance(profile.get("procedures"), dict) else {}),
-            **({"catalogue": profile["mechanic_catalogue"]} if isinstance(profile.get("mechanic_catalogue"), list) else {}),
+            **({"catalogue": profile["mechanic_catalogue"]} if isinstance(profile.get("mechanic_catalogue"), list) and profile["mechanic_catalogue"] else {}),
             **({"pinned_check": profile["pinned_check"]} if isinstance(profile.get("pinned_check"), dict) else {}),
         },
         "wait_lines": profile.get("wait") or {},

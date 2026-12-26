@@ -7,9 +7,8 @@
 //! compiled by the Python profile compiler, which this process cannot call.
 //! Those pages say so. They do not invent a second compiler.
 //!
-//! A written procedure document can run on the procedure pin even when
-//! `import_checks` only translates the narrow imported check. When that
-//! importer is the only refusal, this page asks the procedure validator.
+//! A written procedure document the pin runs is compiled as that document.
+//! This page still asks the procedure validator before it calls the book ready.
 
 use enedi_core::document::compile_bundle;
 use rune::{El, col};
@@ -30,6 +29,7 @@ thread_local! {
 
 pub const UNAVAILABLE: &str = "This ruleset is compiled by the Python profile compiler. Studio cannot call that compiler from here, so these counts, Runs badges, and offered actions are not taken from a second compiler.";
 
+#[derive(Debug)]
 pub enum CompilerView {
     /// The document compiler published a plan.
     Ready {
@@ -69,6 +69,9 @@ pub fn view(s: &Studio) -> CompilerView {
     let source = authored_source(book, &procedures);
     let bundle = compile_bundle(&source);
     if bundle.get("ok").and_then(Value::as_bool) == Some(true) {
+        if bundle.get("scope").and_then(Value::as_str) == Some("procedure_document") {
+            return procedure_ready(book, &procedures).unwrap_or_else(|| ready_bundle(&bundle));
+        }
         return ready_bundle(&bundle);
     }
     procedure_view(book, &procedures, &bundle).unwrap_or_else(|| ready_bundle(&bundle))
@@ -208,6 +211,37 @@ fn layout_from_screens(screens: &crate::model::Screens) -> Option<Value> {
         "player": zones(&screens.player),
         "gm": zones(&screens.gm),
     }))
+}
+
+/// A procedure document the pin runs is ready only when the procedure
+/// validator accepts it. Kit, world, and book faults still refuse the plan.
+fn procedure_ready(book: &Book, procedures: &Value) -> Option<CompilerView> {
+    if procedures
+        .get("procedures")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty)
+    {
+        return None;
+    }
+    let diagnosed = diagnose_procedures(procedures)?;
+    if !diagnosed.is_empty() {
+        return Some(CompilerView::Faults(diagnosed));
+    }
+    let authored = player_rows(procedures);
+    let actions = if player_shows_actions(book) {
+        authored.clone()
+    } else {
+        Vec::new()
+    };
+    Some(CompilerView::Ready {
+        procedures: procedures["procedures"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or(0),
+        values: document_values(book, procedures),
+        actions,
+        authored,
+    })
 }
 
 /// When the imported-check compiler is the only refusal, the procedure pin is
@@ -759,11 +793,10 @@ mod tests {
             &studio.mechanic("procedures").expect("procedures"),
         );
         let imported = compile_bundle(&source);
-        assert_eq!(
-            imported["ok"],
-            json!(false),
-            "the imported check stays narrow"
-        );
+        assert_eq!(imported["ok"], json!(true), "{}", imported["diagnostics"]);
+        assert_eq!(imported["scope"], json!("procedure_document"));
+        let narrow = enedi_core::migration::import_checks(&source).expect("procedure document");
+        assert_eq!(narrow["scope"], json!("procedure_document"));
     }
 
     #[test]

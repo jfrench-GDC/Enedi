@@ -293,8 +293,8 @@ fn an_unsupported_condition_is_refused_without_a_partial_plan() {
         {"op":"branch","when":{"calc":"gte","of":[{"read":"roll","reading":"margin"},{"lit":0}]},
          "then":[{"op":"commit"}],"else":[]}
     ]));
-    let err = import_checks(&profile(body)).unwrap_err();
-    assert!(err.contains("unsupported condition"), "{err}");
+    let imported = import_checks(&profile(body)).expect("procedure branch");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 fn search_source(target: i64, light: i64) -> Value {
@@ -440,6 +440,29 @@ fn a_sum_search_keeps_the_die_the_insight_and_the_target_apart() {
 fn an_unknown_roll_mode_is_refused_before_a_missing_difficulty() {
     let body = json!({
         "version": 1,
+        "revision": "1",
+        "resources": [
+            {"id": "light", "label": "Light", "min": 0, "max": 6, "initial": 1, "owner": "personal"}
+        ],
+        "procedures": [{
+            "id": "search",
+            "label": "Search",
+            "steps": [
+                {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sideways"},
+                {"op": "adjust", "resource": "light", "amount": {"lit": 1}}
+            ]
+        }]
+    });
+    let err = import_checks(&profile(body)).unwrap_err();
+    assert!(err.contains("/mode:"), "{err}");
+    assert!(!err.contains("without a difficulty"), "{err}");
+}
+
+#[test]
+fn a_pool_roll_the_pin_runs_is_accepted() {
+    let body = json!({
+        "version": 1,
+        "revision": "1",
         "resources": [
             {"id": "light", "label": "Light", "min": 0, "max": 6, "initial": 1, "owner": "personal"}
         ],
@@ -452,9 +475,33 @@ fn an_unknown_roll_mode_is_refused_before_a_missing_difficulty() {
             ]
         }]
     });
-    let err = import_checks(&profile(body)).unwrap_err();
-    assert!(err.contains("/mode: unsupported field"), "{err}");
-    assert!(!err.contains("without a difficulty"), "{err}");
+    let imported = import_checks(&profile(body)).expect("pool roll");
+    assert_eq!(imported["scope"], json!("procedure_document"));
+    assert_eq!(
+        imported["document"]["procedures"][0]["steps"][0]["mode"],
+        json!("pool")
+    );
+}
+
+#[test]
+fn a_wave3_overlay_is_accepted_as_a_procedure_document() {
+    for family in [
+        "d20", "fifth", "fourth", "osr", "tiny", "icrpg", "gurps", "ore",
+    ] {
+        let document = enedi_core::wave3::document(family).expect(family);
+        let imported = import_checks(&json!({
+            "family": "blank",
+            "sheet": "written",
+            "procedures": document,
+        }))
+        .unwrap_or_else(|error| panic!("{family} overlay: {error}"));
+        assert_eq!(imported["scope"], json!("procedure_document"), "{family}");
+        assert_eq!(
+            imported["document"]["revision"],
+            json!(format!("m2-{family}-wave3")),
+            "{family}"
+        );
+    }
 }
 
 #[test]
@@ -649,8 +696,8 @@ fn a_declared_fact_can_be_granted_and_a_branch_cannot() {
     narrative["procedures"][0]["steps"] = json!([
         {"op": "emit", "event": "marked", "for": "table", "payload": {}}
     ]);
-    let err = import_checks(&profile(narrative)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
+    let imported = import_checks(&profile(narrative)).expect("table emit");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 
     let mut branched = check(json!([
         {"op": "branch", "when": {"ref": "success"}, "then": [
@@ -658,9 +705,8 @@ fn a_declared_fact_can_be_granted_and_a_branch_cannot() {
         ], "else": []}
     ]));
     branched["facts"] = json!(["dock-barrel"]);
-    let err = import_checks(&profile(branched)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
-    assert!(!err.contains("missing fact"), "{err}");
+    let imported = import_checks(&profile(branched)).expect("branched fact");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 #[test]
@@ -731,8 +777,8 @@ fn a_placed_card_moves_from_the_pack_to_the_hand() {
         "then": [{"op": "move", "card": "lantern", "from": "pack", "to": "hand"}],
         "else": []
     }]);
-    let err = import_checks(&profile(branched)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
+    let imported = import_checks(&profile(branched)).expect("branched move");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 #[test]
@@ -842,8 +888,8 @@ fn a_face_point_writes_brawn_on_a_blank_face() {
         "then": [{"op": "face", "resource": "brawn", "die": "iron", "index": 0, "attribute": "Brawn"}],
         "else": []
     }]);
-    let err = import_checks(&profile(branched)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
+    let imported = import_checks(&profile(branched)).expect("branched face");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 #[test]
@@ -895,8 +941,8 @@ fn a_roll_replaces_the_pool_and_a_blank_face_adds_nothing() {
         "then": [{"op": "pool"}],
         "else": []
     }]);
-    let err = import_checks(&profile(branched)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
+    let imported = import_checks(&profile(branched)).expect("branched pool");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 fn ability_check(modifier: i64) -> Value {
@@ -1212,8 +1258,8 @@ fn a_reaction_meets_the_standing_face_and_a_short_pool_spends_nothing() {
         "then": [{"op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2}],
         "else": []
     }]);
-    let err = import_checks(&profile(branched)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
+    let imported = import_checks(&profile(branched)).expect("branched react");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 #[test]
@@ -1312,8 +1358,8 @@ fn a_strike_spends_one_point_and_a_natural_twenty_is_not_doubled() {
         "then": [{"op": "strike", "attribute": "Brawn", "damage": 1, "ac": 10}],
         "else": []
     }]);
-    let err = import_checks(&profile(branched)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
+    let imported = import_checks(&profile(branched)).expect("branched strike");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 #[test]

@@ -2000,6 +2000,35 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
 }
 
 pub fn import_checks(source: &Value) -> Result<Value, String> {
+    match import_narrow_checks(source) {
+        Ok(imported) => Ok(imported),
+        Err(narrow) if unsupported_shape(&narrow) => match accept_procedure_document(source) {
+            Some(Ok(imported)) => Ok(imported),
+            Some(Err(reason)) if reason.contains("/mode:") || reason.contains("/op:") => {
+                Err(reason)
+            }
+            _ => Err(narrow),
+        },
+        Err(narrow) => Err(narrow),
+    }
+}
+
+fn unsupported_shape(message: &str) -> bool {
+    [
+        "unsupported field",
+        "unsupported operation",
+        "unsupported effect",
+        "unsupported condition",
+        "expected one die",
+        "declared boolean margin",
+        "cannot carry other steps",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+}
+
+/// Translate the narrow imported check into an authoring ruleset.
+fn import_narrow_checks(source: &Value) -> Result<Value, String> {
     if source["family"] != "blank"
         || source["sheet"] != "written"
         || source.get("built_in").is_some_and(|b| b != false)
@@ -2258,4 +2287,298 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
     Ok(
         json!({"scope":"procedures_only","original":source,"draft":draft,"source_paths":sources,"outside_scope":outside}),
     )
+}
+
+const PROCEDURE_OPS: &[&str] = &[
+    "roll",
+    "read",
+    "compare",
+    "set",
+    "adjust",
+    "condition",
+    "choice",
+    "wait",
+    "call",
+    "repeat",
+    "branch",
+    "commit",
+    "cancel",
+    "draw",
+    "shuffle",
+    "move",
+    "place",
+    "amend",
+    "face",
+    "pool",
+    "react",
+    "strike",
+    "reveal",
+    "search",
+    "exchange",
+    "exhaust",
+    "ready",
+    "token_draw",
+    "token_transfer",
+    "token_face",
+    "token_return",
+    "effect",
+    "emit",
+    "end",
+    "advance",
+    "unlock",
+    "target",
+    "reroll",
+];
+const PROCEDURE_MODES: &[&str] = &["sum", "highest", "lowest", "successes", "pool"];
+
+/// Accept a version-1 procedure document the pin can run when the narrow
+/// importer cannot translate it. The document stays the procedure document.
+fn accept_procedure_document(source: &Value) -> Option<Result<Value, String>> {
+    if source["family"] != "blank"
+        || source["sheet"] != "written"
+        || source.get("built_in").is_some_and(|b| b != false)
+        || source
+            .get("runtime_status")
+            .is_some_and(|s| s != "procedures")
+    {
+        return None;
+    }
+    let body = source.get("procedures")?;
+    if body.get("version").and_then(Value::as_i64) != Some(1) {
+        return Some(Err("/procedures/version: version 1 is required".into()));
+    }
+    if body
+        .get("revision")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|revision| !revision.is_empty())
+        .is_none()
+    {
+        return Some(Err(
+            "/procedures/revision: a ruleset revision is required".into()
+        ));
+    }
+    let rows = body.get("procedures").and_then(Value::as_array)?;
+    if rows.is_empty() {
+        return None;
+    }
+    for (index, row) in rows.iter().enumerate() {
+        let path = format!("/procedures/procedures/{index}");
+        if row
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .is_none()
+        {
+            return Some(Err(format!("{path}/id: a procedure needs an id")));
+        }
+        let Some(steps) = row.get("steps").and_then(Value::as_array) else {
+            return Some(Err(format!("{path}/steps: expected at least one step")));
+        };
+        if steps.is_empty() {
+            return Some(Err(format!("{path}/steps: expected at least one step")));
+        }
+        if let Err(message) = check_procedure_steps(steps, &format!("{path}/steps")) {
+            return Some(Err(message));
+        }
+    }
+    if let Err(message) = check_procedure_bindings(body) {
+        return Some(Err(message));
+    }
+    let outside: Vec<_> = source
+        .as_object()
+        .map(|object| {
+            object
+                .keys()
+                .filter(|key| key.as_str() != "procedures")
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(Ok(json!({
+        "scope": "procedure_document",
+        "original": source,
+        "document": body,
+        "draft": Value::Null,
+        "source_paths": {},
+        "outside_scope": outside,
+    })))
+}
+
+fn check_procedure_bindings(body: &Value) -> Result<(), String> {
+    let ids = |key: &str| -> Vec<String> {
+        body.get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row.get("id").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    };
+    let resources = ids("resources");
+    let tracks = ids("tracks");
+    let facts: Vec<String> = body
+        .get("facts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            row.as_str()
+                .map(str::to_string)
+                .or_else(|| row.get("id").and_then(Value::as_str).map(str::to_string))
+        })
+        .collect();
+    let procedures = ids("procedures");
+    if let Some(rows) = body.get("resources").and_then(Value::as_array) {
+        for (index, row) in rows.iter().enumerate() {
+            if row.get("other_write").and_then(Value::as_bool) == Some(true)
+                && row.get("owner").and_then(Value::as_str) != Some("personal")
+            {
+                return Err(format!(
+                    "/procedures/resources/{index}: declare personal ownership before granting access"
+                ));
+            }
+        }
+    }
+    if let Some(rows) = body.get("dice").and_then(Value::as_array) {
+        for (index, die) in rows.iter().enumerate() {
+            let cap = die.get("cap").and_then(Value::as_i64).unwrap_or(0);
+            if cap < 1 {
+                return Err(format!(
+                    "/procedures/dice/{index}/cap: expected a positive cap"
+                ));
+            }
+            for (face_index, face) in die
+                .get("faces")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let Some(map) = face.as_object() else {
+                    return Err(format!(
+                        "/procedures/dice/{index}/faces/{face_index}: expected a face"
+                    ));
+                };
+                let mut total = 0;
+                for (attribute, count) in map {
+                    let Some(pips) = count.as_i64().filter(|n| *n > 0) else {
+                        return Err(format!(
+                            "/procedures/dice/{index}/faces/{face_index}/{attribute}: expected a positive pip count"
+                        ));
+                    };
+                    total += pips;
+                }
+                if total > cap {
+                    return Err(format!(
+                        "/procedures/dice/{index}/faces/{face_index}: a face may hold at most {cap} points"
+                    ));
+                }
+            }
+        }
+    }
+    let rows = body
+        .get("procedures")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for (index, row) in rows.iter().enumerate() {
+        if let Some(costs) = row.get("cost").and_then(Value::as_array) {
+            for cost in costs {
+                if let Some(resource) = cost.get("resource").and_then(Value::as_str) {
+                    if !resources.iter().any(|id| id == resource) {
+                        return Err(format!(
+                            "/procedures/procedures/{index}/cost: missing reference {resource}"
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(steps) = row.get("steps").and_then(Value::as_array) {
+            check_step_bindings(steps, &resources, &tracks, &facts, &procedures)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_step_bindings(
+    steps: &[Value],
+    resources: &[String],
+    tracks: &[String],
+    facts: &[String],
+    procedures: &[String],
+) -> Result<(), String> {
+    for step in steps {
+        if let Some(resource) = step.get("resource").and_then(Value::as_str) {
+            if !resources.iter().any(|id| id == resource) {
+                return Err(format!("missing reference {resource}"));
+            }
+        }
+        if let Some(track) = step.get("track").and_then(Value::as_str) {
+            if !tracks.iter().any(|id| id == track) {
+                return Err(format!("missing reference {track}"));
+            }
+        }
+        if step.get("op").and_then(Value::as_str) == Some("call") {
+            if let Some(called) = step.get("procedure").and_then(Value::as_str) {
+                if !procedures.iter().any(|id| id == called) {
+                    return Err(format!("missing reference {called}"));
+                }
+            }
+        }
+        if step.get("op").and_then(Value::as_str) == Some("emit") {
+            if let Some(fact) = step.pointer("/payload/fact").and_then(Value::as_str) {
+                if !facts.iter().any(|id| id == fact) {
+                    return Err(format!("missing fact {fact}"));
+                }
+            }
+        }
+        if step.get("op").and_then(Value::as_str) == Some("strike") {
+            if let Some(sides) = step.get("sides").and_then(Value::as_i64) {
+                if !(2..=1000).contains(&sides) {
+                    return Err("/steps/0/sides: expected a die from 2 to 1000".into());
+                }
+            }
+            if let Some(cost) = step.get("cost").and_then(Value::as_i64) {
+                if cost < 1 {
+                    return Err("/steps/0/cost: expected a positive cost".into());
+                }
+            }
+        }
+        for key in ["steps", "then", "else", "body"] {
+            if let Some(nested) = step.get(key).and_then(Value::as_array) {
+                check_step_bindings(nested, resources, tracks, facts, procedures)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_procedure_steps(steps: &[Value], path: &str) -> Result<(), String> {
+    for (index, step) in steps.iter().enumerate() {
+        let at = format!("{path}/{index}");
+        let op = step.get("op").and_then(Value::as_str).unwrap_or("");
+        if !PROCEDURE_OPS.contains(&op) {
+            return Err(format!("{at}/op: unknown operation"));
+        }
+        if op == "roll" {
+            if let Some(mode) = step.get("mode") {
+                let mode = mode.as_str().unwrap_or("");
+                if !PROCEDURE_MODES.contains(&mode) {
+                    return Err(format!("{at}/mode: unknown die reading"));
+                }
+            }
+            if let Some(keep) = step.get("keep") {
+                if !matches!(keep.as_str(), Some("highest" | "lowest")) {
+                    return Err(format!("{at}/keep: keep the highest or the lowest faces"));
+                }
+            }
+        }
+        for key in ["steps", "then", "else", "body"] {
+            if let Some(nested) = step.get(key).and_then(Value::as_array) {
+                check_procedure_steps(nested, &format!("{at}/{key}"))?;
+            }
+        }
+    }
+    Ok(())
 }
