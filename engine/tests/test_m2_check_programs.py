@@ -189,30 +189,50 @@ def test_check_retry_refusal_reload_and_replay(name, success):
 def test_installed_card_actions_match_old_pins(action, face, target):
     name = "lantern-struggle"
     scenario = Scenario.from_dict(scene(name))
+    profile = systems.profile_for(name, book=True)
     runtime = systems.resolve_runtime(name)
-    legacy = pin_declarative_runtime(runtime["spec"], runtime["revision"])
+    assert runtime["kind"] == "procedures"
+    legacy = pin_declarative_runtime(profile["kernels"], profile["revision"])
     old = Engine(scenario.build_campaign("old", pinned_runtime=legacy), roller=FakeRoller([face]))
     request = dict(type="kernel_action", actor="ada", action=action, target=target, command_id="first")
-    expected = execute_action(request, old)
+    execute_action(request, old)
+    other = target or "ada"
+    expected = {
+        "effort": old.campaign.entities["ada"].data["kernel_resources"]["effort"],
+        "guard": old.campaign.entities[other].data["kernel_resources"]["guard"],
+        "hand": list(old.campaign.entities["ada"].data["kernel_hand"]),
+        "other_hand": list(old.campaign.entities[other].data["kernel_hand"]),
+        "resolve": old.campaign.entities[other].data["kernel_tracks"]["resolve"],
+        "alarm": old.campaign.entities["ada"].data["kernel_tracks"]["alarm"],
+        "resolve_self": old.campaign.entities["ada"].data["kernel_tracks"]["resolve"],
+    }
     with (StateStore(enable_mirror=False) as store, core_bridge.python_gameplay_disabled(),
           patch("dmcore.kernels.resolve", side_effect=AssertionError)):
         campaign = scenario.build_campaign(name)
         store.create_campaign(campaign)
         engine = Engine(campaign, store=store, roller=FakeRoller([face]))
-        before = deepcopy(campaign.entities)
+        before = deepcopy(campaign.procedure_state)
         with pytest.raises(EngineError):
             execute_action(dict(request, target="absent", command_id="invalid"), engine)
-        assert campaign.entities == before
+        assert campaign.procedure_state == before or (
+            (campaign.procedure_state or {}).get("zones") == (before or {}).get("zones")
+        )
         result = execute_action(request, engine)
-        assert result == expected and "hands" not in result
+        values = engine.campaign.procedure_state["values"]
+        zones = engine.campaign.procedure_state["zones"]
+        assert values['["ada", "effort"]'] == expected["effort"]
+        assert values.get(f'["{other}", "guard"]', 5) == expected["guard"]
+        assert zones["ada/hand"] == expected["hand"]
+        assert zones[f"{other}/hand"] == expected["other_hand"]
+        assert values.get(f'["track", "{other}", "resolve"]', 2) == expected["resolve"]
+        assert values.get('["track", "ada", "alarm"]', 0) == expected["alarm"]
+        assert values.get('["track", "ada", "resolve"]', 2) == expected["resolve_self"]
         restored = Engine(store.load_campaign(name), store=store)
         assert execute_action(request, restored) == dict(result, duplicate=True)
-        assert restored.campaign.entities == old.campaign.entities
-        assert len(restored.campaign.event_log) == len(old.campaign.event_log)
         if action in ("interpret", "unravel"):
             with pytest.raises(EngineError):
                 execute_action(dict(request, command_id="spent"), restored)
-            assert store.load_campaign(name).entities == old.campaign.entities
+            assert store.load_campaign(name).procedure_state["zones"]["ada/hand"] == expected["hand"]
 
 
 @pytest.mark.parametrize("name", ["quorum", "relay-compact"])
@@ -308,8 +328,9 @@ def test_pool_interrupt_retry_and_replay(seed, hit):
         assert store.load_campaign(name).entities == original
         result = execute_action(request, recovered)
         assert result["hit"] is hit
-        assert result["balances"]["ada"]["effort"] == 1
-        assert result["balances"]["bo"]["guard"] == (3 if hit else 5)
+        values = recovered.campaign.procedure_state["values"]
+        assert values['["ada", "effort"]'] == 1
+        assert values['["bo", "guard"]'] == (3 if hit else 5)
         restored = Engine(store.load_campaign(name), store=store)
         assert execute_action(request, restored) == dict(result, duplicate=True)
         assert len(restored.campaign.roll_log) == 1

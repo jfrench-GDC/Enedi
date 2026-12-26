@@ -22,9 +22,9 @@ class MechanicalNeutrality(unittest.TestCase):
             "builtin": "amber brp coc7 contextbound d20 dicebound ember-lite fate fifth fitd "
                        "fourth gumshoe gurps icrpg ore osr quorum storyteller tiny",
             "authored": "vampire-masquerade world-of-darkness year-zero",
-            "declarative": "lantern-struggle relay-compact",
+            "declarative": "relay-compact",
             "book_only": "deathtodice ui-smoke-rites",
-            "procedures": "ash-ledger",
+            "procedures": "ash-ledger lantern-struggle",
         }
         from tests.test_m2_check_programs import MODES
 
@@ -55,8 +55,6 @@ class MechanicalNeutrality(unittest.TestCase):
                     saved = store.load_campaign(campaign.id)
                     self.assertEqual(saved.ruleset, name)
                     self.assertEqual(saved.runtime, campaign.runtime)
-                    if name == "lantern-struggle":
-                        self.assertEqual(saved.runtime["executor"], core_bridge.RUST)
                     if name in MODES:
                         pin = saved.runtime.get("check", saved.runtime)
                         self.assertEqual(pin["kind"], "checks")

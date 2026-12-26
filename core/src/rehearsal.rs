@@ -1005,6 +1005,16 @@ impl<'a> Trial<'a> {
                     self.events.push(json!({"output":output,"pass":ok}));
                     self.effects(if ok { pass } else { fail }, depth);
                 }
+                Step::Diff { name, left, right } => {
+                    let (a, b) = (self.amount(left)?, self.amount(right)?);
+                    self.events.push(json!({"compare":name,"margin":a-b}));
+                }
+                Step::Hold { name, .. } => {
+                    self.events.push(json!({"set":name}));
+                }
+                Step::WhenCalc { when, .. } => {
+                    self.events.push(json!({"when": when}));
+                }
                 Step::Invoke { ability, window } => {
                     // An action pays now. A reaction, and a before or after
                     // timing window, pause until this seat plays or passes.

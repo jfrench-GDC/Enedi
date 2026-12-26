@@ -128,8 +128,20 @@ pub fn seed_personal(doc: &Value, zones: &mut serde_json::Map<String, Value>, ac
         let key = format!("{actor}/{id}");
         zones
             .entry(key)
-            .or_insert_with(|| zone.get("initial").cloned().unwrap_or_else(|| json!([])));
+            .or_insert_with(|| opening_cards(zone, actor));
     }
+}
+
+/// Cards this actor starts with. A `starts` map wins over the shared `initial`.
+pub fn opening_cards(zone: &Value, actor: &str) -> Value {
+    if let Some(cards) = zone
+        .get("starts")
+        .and_then(Value::as_object)
+        .and_then(|starts| starts.get(actor))
+    {
+        return cards.clone();
+    }
+    zone.get("initial").cloned().unwrap_or_else(|| json!([]))
 }
 
 /// Player offer view: shared public piles keep their ids. A personal pile is

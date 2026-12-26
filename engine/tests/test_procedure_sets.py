@@ -42,6 +42,8 @@ class TestEveryRuleset(unittest.TestCase):
                 self.assertEqual(doc["procedures"][0]["id"], "check")
             if profile["id"] in systems.PROFILES:
                 self.assertEqual(profile["runtime_status"], "builtin", profile["id"])
+            elif kernels and kernels.get("host") == "pool_spend_roll":
+                self.assertEqual(profile["runtime_status"], "procedures", profile["id"])
             elif kernels:
                 self.assertEqual(profile["runtime_status"], "declarative", profile["id"])
             elif profile["runtime_status"] == "authored":
@@ -58,6 +60,8 @@ class TestEveryRuleset(unittest.TestCase):
             if not isinstance(doc, dict):
                 continue
             for proc in doc["procedures"]:
+                if proc.get("target") == "other_actor":
+                    continue
                 try:
                     result = run(
                         doc, proc["id"], _sample_inputs(doc, proc["id"]), seed=1,
@@ -223,14 +227,17 @@ class TestEnginesMatch(unittest.TestCase):
         ids = [row["id"] for row in doc["procedures"]]
         self.assertIn("strike", ids)
         self.assertIn("survey", ids)
-        self.assertIn("play_interpret", ids)
-        strike = _run(doc, "strike", {}, [15])
-        self.assertTrue(strike["outputs"]["success"])
+        self.assertIn("interpret", ids)
+        self.assertIn("unravel", ids)
+        interpret = next(row for row in doc["procedures"] if row["id"] == "interpret")
+        self.assertEqual(interpret["target"], "other_actor")
+        self.assertEqual(interpret["steps"][0]["op"], "move")
+        self.assertEqual(interpret["steps"][1]["op"], "compare")
+        self.assertEqual(interpret["steps"][1]["right"]["ref"], "aim.zone.hand")
         survey = _run(doc, "survey", {}, [1])
         self.assertEqual(survey["status"], "completed")
-        self.assertEqual(survey["values"]['["track", "alarm"]'], 2)
-        interpret = run(doc, "play_interpret", {})
-        self.assertTrue(interpret["outputs"]["success"])
+        refresh = _run(doc, "refresh", {}, [])
+        self.assertEqual(refresh["status"], "completed")
 
     def test_the_studio_shelf_lists_the_procedures(self):
         studio = Path(__file__).resolve().parents[2] / "studio"

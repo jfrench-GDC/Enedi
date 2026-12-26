@@ -23,7 +23,7 @@ from dmcore.procedure_play import panel
 from dmcore.procedures import ProcedureError, run
 from dmcore.scenario import Scenario, load_scenario
 from dmcore.session import execute_action
-from dmcore.state import StateStore
+from dmcore.state import StateStore, pin_declarative_runtime
 
 from tests._util import FakeRoller
 
@@ -65,13 +65,14 @@ def _offer(engine, actor):
 class PythonLanternCard(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
 
-    def test_lantern_struggle_stays_a_declarative_kernels_host(self):
+    def test_new_lantern_struggle_campaigns_play_generated_procedures(self):
         runtime = systems.resolve_runtime("lantern-struggle")
-        self.assertEqual(runtime["kind"], "declarative")
-        self.assertEqual(runtime["spec"]["host"], kernels.HOST)
-        self.assertIn("card_struggle", runtime["spec"])
+        self.assertEqual(runtime["kind"], "procedures")
+        profile = systems.profile_for("lantern-struggle")
+        self.assertEqual(profile["kernels"]["host"], kernels.HOST)
+        self.assertIn("card_struggle", profile["kernels"])
         self.assertIn(
-            "catalog lantern-struggle resolves as a declarative kernels host",
+            "old lantern-struggle pins still resolve as a declarative kernels host",
             NATIVE_STILL,
         )
         self.assertIn(
@@ -81,7 +82,9 @@ class PythonLanternCard(unittest.TestCase):
 
     def test_committing_spends_the_card_and_opposition_icons_defend(self):
         scenario = load_scenario(str(FIXTURE))
-        campaign = scenario.build_campaign("lantern-card")
+        profile = systems.profile_for("lantern-struggle", book=True)
+        legacy = pin_declarative_runtime(profile["kernels"], profile["revision"])
+        campaign = scenario.build_campaign("lantern-card", pinned_runtime=legacy)
         engine = Engine(campaign, roller=Roller(seed=0))
         pc = campaign.entities["pc"]
         mark = campaign.entities["mark"]
@@ -106,7 +109,7 @@ class PythonLanternCard(unittest.TestCase):
         self.assertEqual(mark.data["kernel_tracks"]["resolve"], resolve - 1)
         self.assertIsNone(won.get("roll"))
 
-        empty = scenario.build_campaign("lantern-empty")
+        empty = scenario.build_campaign("lantern-empty", pinned_runtime=legacy)
         empty.entities["pc"].data["kernel_hand"] = []
         broke = Engine(empty, roller=Roller(seed=0))
         before = empty.to_dict()
@@ -403,7 +406,7 @@ class RustLanternCard(unittest.TestCase):
         self.assertEqual(_current(restored, "bo", "mark"), 1)
         self.assertEqual(_offer(restored, "ada")["blocked"], "Requirement not met")
         self.assertIn(
-            "catalog lantern-struggle resolves as a declarative kernels host",
+            "old lantern-struggle pins still resolve as a declarative kernels host",
             NATIVE_STILL,
         )
 

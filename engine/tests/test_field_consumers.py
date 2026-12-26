@@ -86,6 +86,24 @@ def ruleset():
             "pass": [],
             "fail": [],
         },
+        {
+            "op": "diff",
+            "name": "gap_now",
+            "left": {"read": might},
+            "right": {"literal": 1},
+        },
+        {
+            "op": "hold",
+            "name": "ahead",
+            "kind": "boolean",
+            "value": {"calc": "gt", "of": [{"ref": "gap_now"}, {"lit": 0}]},
+        },
+        {
+            "op": "when_calc",
+            "when": {"all": [{"calc": "gte", "of": [{"ref": "gap_now"}, {"lit": 0}]}]},
+            "pass": [],
+            "fail": [],
+        },
     ]
     return {
         "format": "authoring_v2",

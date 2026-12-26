@@ -328,6 +328,125 @@ fn renamed_keys_keep_the_same_scene_permissions() {
 }
 
 #[test]
+fn a_personal_pile_starts_each_actor_from_the_authored_map() {
+    let doc = json!({
+        "version": 1,
+        "revision": "starts",
+        "zones": [{
+            "id": "hand", "initial": ["lantern_notes"],
+            "owner": "personal", "visibility": "owner",
+            "opposed_icons": ["scroll"],
+            "starts": {"ada": ["lantern_notes"], "mark": ["tangled_mark"]}
+        }],
+        "cards": [
+            {"id": "lantern_notes", "icons": {"scroll": 2}},
+            {"id": "tangled_mark", "icons": {"scroll": 1}}
+        ],
+        "procedures": [{
+            "id": "rest", "label": "Rest", "player_action": true,
+            "steps": [{"op": "adjust", "resource": "effort", "amount": {"lit": 1}}]
+        }],
+        "resources": [{
+            "id": "effort", "label": "Effort", "min": 0, "max": 3, "initial": 2,
+            "owner": "personal"
+        }]
+    });
+    let mut zones = serde_json::Map::new();
+    enedi_core::piles::seed_personal(&doc, &mut zones, "ada");
+    enedi_core::piles::seed_personal(&doc, &mut zones, "mark");
+    assert_eq!(zones["ada/hand"], json!(["lantern_notes"]));
+    assert_eq!(zones["mark/hand"], json!(["tangled_mark"]));
+}
+
+#[test]
+fn import_accepts_compare_and_set_and_refuses_a_shared_opposed_pile() {
+    let imported = import_checks(&json!({
+        "family": "blank",
+        "sheet": "written",
+        "name": "Scene",
+        "procedures": {
+            "version": 1,
+            "revision": "1",
+            "resources": [{
+                "id": "effort", "label": "Effort", "min": 0, "max": 3, "initial": 2,
+                "owner": "personal"
+            }],
+            "tracks": [{
+                "id": "resolve", "label": "Resolve", "min": 0, "max": 3, "initial": 2,
+                "owner": "personal", "other_write": true
+            }],
+            "zones": [{
+                "id": "hand", "initial": ["lantern_notes"],
+                "owner": "personal", "visibility": "owner",
+                "opposed_icons": ["scroll"],
+                "starts": {"ada": ["lantern_notes"], "mark": ["tangled_mark"]}
+            }, {
+                "id": "spent", "initial": [],
+                "owner": "personal", "visibility": "owner"
+            }],
+            "cards": [{"id": "lantern_notes", "icons": {"scroll": 2}}],
+            "procedures": [{
+                "id": "interpret",
+                "label": "Interpret",
+                "player_action": true,
+                "target": "other_actor",
+                "outputs": [
+                    {"name": "margin", "type": "number"},
+                    {"name": "success", "type": "boolean"}
+                ],
+                "steps": [
+                    {"op": "move", "card": "lantern_notes", "from": "hand", "to": "spent"},
+                    {"op": "compare", "as": "margin",
+                     "left": {"ref": "card.lantern_notes", "reading": "icons", "at": {"lit": "scroll"}},
+                     "right": {"ref": "aim.zone.hand", "reading": "icons", "at": {"lit": "scroll"}}},
+                    {"op": "set", "name": "success", "type": "boolean",
+                     "value": {"calc": "gt", "of": [{"ref": "margin"}, {"lit": 0}]}},
+                    {"op": "branch", "when": {"ref": "success"},
+                     "then": [{"op": "advance", "track": "resolve", "amount": {"lit": -1}, "target": "other"}]}
+                ]
+            }]
+        }
+    }))
+    .expect("compare import");
+    let steps = &imported["draft"]["rules"]["procedures"][0]["steps"];
+    assert_eq!(steps[1]["name"], "margin");
+    assert_eq!(steps[2]["name"], "success");
+    assert_eq!(
+        imported["draft"]["rules"]["zones"][0]["starts"]["mark"],
+        json!(["tangled_mark"])
+    );
+    let survey = import_checks(&json!({
+        "family": "blank",
+        "sheet": "written",
+        "name": "Scene",
+        "procedures": {
+            "version": 1,
+            "revision": "1",
+            "tracks": [{
+                "id": "alarm", "label": "Alarm", "min": 0, "max": 4, "initial": 0,
+                "owner": "personal", "other_write": true
+            }],
+            "procedures": [{
+                "id": "survey",
+                "label": "Survey",
+                "player_action": true,
+                "steps": [
+                    {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum"},
+                    {"op": "branch", "when": {"all": [
+                        {"calc": "gte", "of": [{"read": "die", "reading": "sum"}, {"lit": 1}]},
+                        {"calc": "lte", "of": [{"read": "die", "reading": "sum"}, {"lit": 2}]}
+                    ]}, "then": [{"op": "advance", "track": "alarm", "amount": {"lit": 2}}]}
+                ]
+            }]
+        }
+    }))
+    .expect("survey import");
+    let steps = &survey["draft"]["rules"]["procedures"][0]["steps"];
+    assert_eq!(steps[0]["op"], "sum");
+    assert_eq!(steps[1]["op"], "when_calc");
+}
+
+#[test]
 fn import_accepts_the_scene_fields_and_refuses_a_shared_opposed_pile() {
     let imported = import_checks(&json!({
         "family": "blank",

@@ -1124,6 +1124,19 @@ class Scenario:
                     location = self.location(ref) if isinstance(ref, str) else None
                     if location is not None:
                         ent.data["location"] = location.id
+            if (
+                pinned_runtime is None
+                and snapshot.get("kind") == "procedures"
+            ):
+                from .procedure_sets import fill_kernel_starts
+                from .systems import profile_for
+                from .contract import digest_of
+                spec = (profile_for(self.ruleset).get("kernels")
+                        if snapshot.get("document") else None)
+                if isinstance(spec, dict) and spec.get("host") == kernels.HOST:
+                    fill_kernel_starts(snapshot["document"], spec, c.entities.values())
+                    snapshot["digest"] = digest_of(snapshot["document"])
+                    c.runtime = snapshot
 
         # Relationship edges: an NPC's 'reacts_to' field becomes a queryable graph
         # edge, so Halven -> (rescued_wren) can be traversed by the DM. This is the

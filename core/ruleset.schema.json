@@ -625,6 +625,17 @@
             "type": "string"
           },
           "x-enedi-role": "executable"
+        },
+        "starts": {
+          "description": "Cards each actor starts with. Empty uses `cards` for every actor.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "x-enedi-role": "executable"
         }
       },
       "additionalProperties": false,
@@ -1939,6 +1950,102 @@
             "pass",
             "fail"
           ]
+        },
+        {
+          "description": "Store a compared margin. Later steps read the named result.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "diff",
+              "x-enedi-role": "executable"
+            },
+            "name": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "left": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            },
+            "right": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "name",
+            "left",
+            "right"
+          ]
+        },
+        {
+          "description": "Store a named number or boolean for a later branch.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "hold",
+              "x-enedi-role": "executable"
+            },
+            "name": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "kind": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "value": {
+              "$ref": "#/$defs/JsonExpr",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "name",
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "description": "Run one effect list when a stored condition holds.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "when_calc",
+              "x-enedi-role": "executable"
+            },
+            "when": {
+              "$ref": "#/$defs/JsonExpr",
+              "x-enedi-role": "executable"
+            },
+            "pass": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "x-enedi-role": "executable"
+            },
+            "fail": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "when",
+            "pass",
+            "fail"
+          ]
         }
       ]
     },
@@ -1966,6 +2073,32 @@
         "id",
         "label",
         "effects"
+      ]
+    },
+    "JsonExpr": {
+      "description": "A stored number, boolean, or condition the procedure names.",
+      "oneOf": [
+        {
+          "type": "object"
+        },
+        {
+          "type": "array"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
       ]
     },
     "Guard": {

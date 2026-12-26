@@ -35,9 +35,10 @@ def test_profile_preserves_kernels_and_rejects_stale_and_invalid_saves(tmp_path,
     first = systems.save_profile({"name": "Custom test", "family": "blank",
                                   "engine": True, "kernels": spec})
     key = first["id"]
-    assert first["runtime_status"] == "declarative"
+    assert first["runtime_status"] == "procedures"
     assert first["engine"]
-    assert systems.resolve_runtime(key)["spec"] == spec
+    assert first["kernels"] == spec
+    assert systems.resolve_runtime(key)["kind"] == "procedures"
     second = systems.save_profile({"id": key, "notes": "edited", "revision": first["revision"]})
     assert second["kernels"] == spec
     assert first["revision"] != second["revision"]

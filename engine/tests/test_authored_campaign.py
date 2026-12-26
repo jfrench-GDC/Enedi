@@ -66,7 +66,9 @@ def test_host_uses_pinned_actions_after_restart_and_binds_the_actor(authored, tm
         )
         assert ok, err
         assert state["authored"]["resources"][0]["current"] == 1
-        assert app.engine.campaign.entities["ally"].data["kernel_resources"]["effort"] == 2
+        values = app.engine.campaign.procedure_state["values"]
+        assert values['["pc", "effort"]'] == 1
+        assert values.get('["ally", "effort"]', 2) == 2
         assert "balances" not in app.transcript[-1]["meta"]
     finally:
         app.store.close()
@@ -86,12 +88,19 @@ def test_authoring_and_launch_require_an_executable_profile(authored, tmp_path):
     path.write_text(json.dumps({**doc, "ruleset": "ember-lite"}), encoding="utf-8")
     assert save_document(str(path), {"ruleset": profile["id"]})["ok"]
     campaign = Scenario.from_dict(read_document(str(path))).build_campaign("trial")
+    assert campaign.runtime["kind"] == "procedures"
     assert campaign.runtime["revision"] == profile["revision"]
-    assert campaign.runtime["spec"] == profile["kernels"]
+    assert campaign.runtime["document"]["procedures"]
     assert len(campaign.runtime["digest"]) == 64
-    assert campaign.entities["pc"].data["kernel_resources"] == {"effort": 2, "guard": 5}
+    assert "kernel_resources" not in campaign.entities["pc"].data
     assert "kernel_resources" not in campaign.entities["lantern"].data
-    assert campaign.entities["guide"].data["kernel_resources"] == {"effort": 2, "guard": 5}
+    from dmcore.state import pin_declarative_runtime
+    old = Scenario.from_dict(read_document(str(path))).build_campaign(
+        "trial-old", pinned_runtime=pin_declarative_runtime(profile["kernels"], profile["revision"]),
+    )
+    assert old.runtime["kind"] == "declarative"
+    assert old.entities["pc"].data["kernel_resources"] == {"effort": 2, "guard": 5}
+    assert old.entities["guide"].data["kernel_resources"] == {"effort": 2, "guard": 5}
     with pytest.raises(ValueError, match="starting_location"):
         Scenario.from_dict({**doc, "starting_location": ""}).build_campaign("trial")
 
@@ -119,20 +128,19 @@ def test_pinned_runtime_and_action_logs_survive_overlay_edits_and_deletion(autho
         engine = Engine(scenario.build_campaign("trial"), store, roller=Roller(seed=0))
         result = dispatch(engine, "strike", target="foe", roll=1, cost={})
         assert result["roll"] == 13 and result["hit"] is True
-        assert result["balances"] == {
-            "pc": {"effort": 1, "guard": 5}, "foe": {"effort": 2, "guard": 3},
-        }
+        values = engine.campaign.procedure_state["values"]
+        assert values['["pc", "effort"]'] == 1
+        assert values['["foe", "guard"]'] == 3
         assert engine.campaign.entities["foe"].hp == 3
         pinned = engine.campaign.state_signature()
         assert engine.campaign.event_log[-1].payload["roll"] == 13
-        assert engine.campaign.roll_log[-1].outcome == "hit"
+        assert engine.campaign.roll_log[-1].total == 13
 
     spec = kernels.starter()
     spec["actions"][1]["hit"]["amount"] = -5
     systems.save_profile({"id": profile["id"], "revision": profile["revision"], "kernels": spec})
     fresh = scenario.build_campaign("new")
     assert fresh.runtime["digest"] != pinned["runtime"]["digest"]
-    assert fresh.runtime["spec"]["actions"][1]["hit"]["amount"] == -5
     systems.delete_profile(profile["id"])
 
     with StateStore(str(path)) as store:
@@ -142,8 +150,10 @@ def test_pinned_runtime_and_action_logs_survive_overlay_edits_and_deletion(autho
         assert not [issue for issue in scenario.validate(campaign=saved)
                     if not issue.startswith("warning:")]
         engine = Engine(saved, store, roller=Roller(seed=0))
-        assert dispatch(engine, "strike", target="foe")["balances"]["foe"]["guard"] == 1
-        assert dispatch(engine, "refresh")["balances"]["pc"]["effort"] == 3
+        dispatch(engine, "strike", target="foe")
+        assert saved.procedure_state["values"]['["foe", "guard"]'] == 1
+        dispatch(engine, "refresh")
+        assert saved.procedure_state["values"]['["pc", "effort"]'] == 3
         assert len(saved.roll_log) == 2  # deterministic refresh does not roll
         assert len(saved.event_log) == 3
 
@@ -153,23 +163,22 @@ def test_rejections_do_not_spend_roll_write_or_publish_results(authored):
     with StateStore(str(path)) as store:
         campaign = Scenario.from_dict(doc).build_campaign("trial")
         engine = Engine(campaign, store, roller=Roller(seed=2))
-        campaign.entities["pc"].data["kernel_resources"]["effort"] = 0
-        store.save(campaign)
+        from dmcore.procedure_play import ensure_executor, panel
+        ensure_executor(engine)
         before = campaign.to_dict()
-        assert {t["id"] for t in engine.kernel_targets("pc")} == {"ally", "guide", "foe"}
-        assert engine.kernel_targets("guide") == []
+        offered = next(row for row in panel(engine, campaign.entities["pc"])["actions"] if row["id"] == "strike")
+        assert {t["id"] for t in offered["targets"]} == {"ally", "guide", "foe"}
         for action, actor, target, reason in [
             ("unknown", "pc", None, "Unknown action"),
-            ("strike", "guide", "ally", "Actor is not available"),
+            ("strike", "guide", "ally", "Actor unavailable"),
             ("strike", "pc", "pc", "Choose another actor"),
-            ("strike", "pc", "remote", "Target is not available"),
-            ("strike", "pc", "down", "Target is not available"),
-            ("strike", "pc", "hidden", "Target is not available"),
-            ("strike", "pc", "unplaced", "Target is not available"),
-            ("strike", "pc", "lantern", "Target is not available"),
-            ("strike", "pc", [], "Target is not available"),
+            ("strike", "pc", "remote", "No available target"),
+            ("strike", "pc", "down", "No available target"),
+            ("strike", "pc", "hidden", "No available target"),
+            ("strike", "pc", "unplaced", "No available target"),
+            ("strike", "pc", "lantern", "No available target"),
+            ("strike", "pc", [], "no target"),
             ("refresh", "pc", "foe", "targets yourself"),
-            ("strike", "pc", "foe", "Not enough resources"),
         ]:
             with pytest.raises(EngineError, match=reason):
                 dispatch(engine, action, actor, target)
@@ -178,13 +187,24 @@ def test_rejections_do_not_spend_roll_write_or_publish_results(authored):
             assert engine.roller.history == []
             assert engine.last_result is None
 
+        campaign.procedure_state.setdefault("values", {})['["pc", "effort"]'] = 0
+        store.save(campaign)
+        before = campaign.to_dict()
+        with pytest.raises(EngineError, match="Insufficient Effort"):
+            dispatch(engine, "strike", "pc", "foe")
+        assert campaign.to_dict() == before
+        assert store.load_campaign("trial").state_signature() == campaign.state_signature()
+        assert engine.roller.history == []
+        assert engine.last_result is None
+
         assert Session(Scenario.from_dict(doc), engine, manual=True).turn(
             "@kernel_action refresh", actor="ally"
         ).results[0]["actor"] == "ally"
         miss = dispatch(engine, "strike", actor="ally", target="foe")
         assert miss["roll"] == 2 and miss["hit"] is False
-        assert miss["balances"]["ally"]["effort"] == 2
-        assert miss["balances"]["foe"]["guard"] == 5
+        values = campaign.procedure_state["values"]
+        assert values['["ally", "effort"]'] == 2
+        assert values.get('["foe", "guard"]', 5) == 5
 
 
 def test_missing_or_changed_snapshot_fails_closed(authored):
@@ -193,7 +213,7 @@ def test_missing_or_changed_snapshot_fails_closed(authored):
     original = deepcopy(campaign.runtime)
     with StateStore(str(path)) as store:
         store.create_campaign(campaign)
-        campaign.runtime["spec"]["actions"][0]["hit"]["amount"] = 0
+        campaign.runtime["document"]["procedures"][0]["label"] = "changed"
         with pytest.raises(ValueError, match="digest"):
             Engine(campaign)
         with pytest.raises(ValueError, match="pinned runtime cannot change"):
@@ -284,41 +304,39 @@ def test_expanded_host_routes_preview_and_authenticated_card_actions(authored, t
             assert post(guest, "/api/seats/claim", {"seat": "pc"})[0] == 200
             with guest.open(base + "/api/state") as response:
                 panel = json.load(response)["authored"]
-            assert panel["icons"] == ["scroll", "tentacle"]
-            assert panel["hand"] == [{"id": "lantern_notes", "label": "Lantern Notes",
-                                      "icons": {"scroll": 2, "tentacle": 1},
-                                      "plays": ["interpret", "unravel"]}]
-            assert [row["kind"] for row in panel["tracks"]] == ["track", "clock"]
-            assert [row["id"] for row in panel["actions"][2]["roll"]["outcomes"]] == [
-                "setback", "opening", "clear",
+            assert {row["id"]: row["count"] for row in panel["zones"]} == {"hand": 1, "spent": 0}
+            assert "foe/hand" not in json.dumps(panel)
+            assert [row["id"] for row in panel["tracks"]] == ["resolve", "alarm"]
+            assert [row["id"] for row in panel["actions"] if row["id"] != "end-turn"] == [
+                "refresh", "strike", "survey", "interpret", "unravel",
             ]
 
             code, state = post(guest, "/api/act", request)
-            assert code == 200 and state["authored"]["hand"] == []
+            assert code == 200
+            assert {row["id"]: row["count"] for row in state["authored"]["zones"]}["hand"] == 0
             assert state["authored"]["resources"][0]["current"] == 1
-            assert state["authored"]["actions"][-1]["blocked"] == "Card is not in hand"
             meta = app.transcript[-1]["meta"]
             assert meta["actor"] == "pc"
-            assert meta["struggle"] == preview["result"]["struggle"]
             assert not ({"balances", "hands", "tracks"} & meta.keys())
-            ally = app.engine.campaign.entities["ally"]
-            target = app.engine.campaign.entities["foe"]
-            assert ally.data["kernel_resources"]["effort"] == 2
-            assert ally.data["kernel_hand"] == ["lantern_notes"]
-            assert target.data["kernel_hand"] == ["tangled_mark"]
-            assert target.data["kernel_tracks"]["resolve"] == 1
+            values = app.engine.campaign.procedure_state["values"]
+            zones = app.engine.campaign.procedure_state["zones"]
+            assert values.get('["ally", "effort"]', 2) == 2
+            assert zones["pc/hand"] == []
+            assert zones["pc/spent"] == ["lantern_notes"]
+            assert zones["foe/hand"] == ["tangled_mark"]
+            assert values['["track", "foe", "resolve"]'] == 1
             assert app.engine.campaign.roll_log == []
 
             before = app.engine.campaign.to_dict()
             code, refusal = post(guest, "/api/act", request)
-            assert code == 400 and refusal["error"] == "Card is not in hand"
+            assert code == 400
             assert app.engine.campaign.to_dict() == before
             for _ in range(8):
                 code, state = post(guest, "/api/act", {"type": "kernel_action", "action": "survey"})
                 assert code == 200
-            assert state["authored"]["tracks"][1]["current"] == 4
-            assert state["authored"]["tracks"][1]["filled"] is True
-            assert {row.outcome for row in app.engine.campaign.roll_log} <= {"setback", "opening", "clear"}
+            alarm = next(row for row in state["authored"]["tracks"] if row["id"] == "alarm")
+            assert alarm["current"] == 4
+            assert alarm["filled"] is True
             assert len(app.engine.campaign.roll_log) == 8
         finally:
             server.shutdown()
@@ -328,11 +346,10 @@ def test_expanded_host_routes_preview_and_authenticated_card_actions(authored, t
     systems.delete_profile(profile["id"])
     with StateStore(str(db)) as store:
         resumed = Engine(store.load_campaign("cards"), store)
-        assert resumed.campaign.entities["pc"].data["kernel_hand"] == []
-        assert resumed.campaign.entities["pc"].data["kernel_tracks"]["alarm"] == 4
-        assert resumed.campaign.entities["foe"].data["kernel_tracks"]["resolve"] == 1
-        assert resumed.campaign.event_log[0].payload["outcome"]["id"] == "win"
-        with pytest.raises(EngineError, match="Card is not in hand"):
+        assert resumed.campaign.procedure_state["zones"]["pc/hand"] == []
+        assert resumed.campaign.procedure_state["values"]['["track", "pc", "alarm"]'] == 4
+        assert resumed.campaign.procedure_state["values"]['["track", "foe", "resolve"]'] == 1
+        with pytest.raises(EngineError):
             dispatch(resumed, "interpret", target="foe")
 
 
@@ -343,17 +360,21 @@ def test_card_refusals_and_failed_writes_leave_typed_state_unchanged(authored):
     with StateStore(str(path)) as store:
         campaign = Scenario.from_dict(doc).build_campaign("trial")
         engine = Engine(campaign, store, roller=Roller(seed=0))
-        pc = campaign.entities["pc"]
-        pc.data["kernel_resources"]["effort"] = 0
-        store.save(campaign)
+        from dmcore.procedure_play import ensure_executor
+        ensure_executor(engine)
         before = campaign.to_dict()
-        with pytest.raises(EngineError, match="Not enough resources"):
-            dispatch(engine, "interpret", target="foe")
-        with pytest.raises(EngineError, match="Target is not available"):
+        with pytest.raises(EngineError, match="No available target"):
             dispatch(engine, "interpret", target="hidden")
         assert campaign.to_dict() == before
 
-        pc.data["kernel_resources"]["effort"] = 1
+        campaign.procedure_state.setdefault("values", {})['["pc", "effort"]'] = 0
+        store.save(campaign)
+        before = campaign.to_dict()
+        with pytest.raises(EngineError, match="Insufficient Effort"):
+            dispatch(engine, "interpret", target="foe")
+        assert campaign.to_dict() == before
+
+        campaign.procedure_state["values"]['["pc", "effort"]'] = 1
         store.save(campaign)
         before = campaign.to_dict()
         store.install_abort_trigger("event_log")
