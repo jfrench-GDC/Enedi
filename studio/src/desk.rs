@@ -6039,6 +6039,7 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
     let insert = quorum_move_id(q, "insert_warrant", "propose");
     let cite = quorum_move_id(q, "add_cites", "cite");
     let challenge = quorum_move_id(q, "open_challenge", "challenge");
+    let revise = quorum_move_id(q, "amend_warrant", "revise");
     let retrieve = quorum_move_id(q, "reveal_fact", "retrieve");
     let seal = quorum_move_id(q, "seal_frame", "seal");
     let wait = quorum_move_id(q, "wait", "pass");
@@ -6066,6 +6067,13 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
             &format!("I {challenge} a warrant on the Frame"),
             &format!("quorum-{challenge}"),
         ));
+        moves.push(prompt_chip(
+            k,
+            &quorum_move_label(&revise),
+            "New text",
+            &format!("I {revise} a warrant on the Frame"),
+            &format!("quorum-{revise}"),
+        ));
     } else {
         for warrant in frame
             .iter()
@@ -6078,6 +6086,13 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
                 &format!("{challenge}-{warrant}"),
                 serde_json::json!({"type": challenge, "warrant": warrant}),
                 true,
+            ));
+            moves.push(prompt_chip(
+                k,
+                &format!("{} {warrant}", quorum_move_label(&revise)),
+                "New text",
+                &format!("I {revise} warrant {warrant}"),
+                &format!("quorum-{revise}-{warrant}"),
             ));
         }
     }

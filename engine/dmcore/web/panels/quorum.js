@@ -97,6 +97,7 @@
       const insert = moveId("insert_warrant", "propose");
       const cite = moveId("add_cites", "cite");
       const challenge = moveId("open_challenge", "challenge");
+      const revise = moveId("amend_warrant", "revise");
       const retrieve = moveId("reveal_fact", "retrieve");
       const seal = moveId("seal_frame", "seal");
       const wait = moveId("wait", "pass");
@@ -136,6 +137,11 @@
             })
             : P.chip(label(challenge), `I ${challenge} a warrant on the Frame`),
           P.chip(label(cite), `I ${cite} Ledger facts onto a warrant`),
+          firstWarrant
+            ? P.chip(label(revise), `I ${revise} warrant ${firstWarrant}`, {
+              hint: firstWarrant,
+            })
+            : P.chip(label(revise), `I ${revise} a warrant on the Frame`),
           P.chip(label(retrieve), `I ${retrieve} from the cache into the Ledger`, {
             hint: canRetrieve ? "d6 vs opacity" : "Cache empty",
             disabled: !canRetrieve,

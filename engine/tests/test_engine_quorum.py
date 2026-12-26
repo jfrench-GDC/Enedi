@@ -99,6 +99,16 @@ class TestQuorumPure(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"moves\[3\]\.id"):
             q.validate_protocol(bare)
 
+    def test_a_new_protocol_names_each_operation_and_accepts_renamed_ids(self):
+        from dmcore import kernels
+
+        starter = kernels.protocol_starter()["protocol"]
+        self.assertTrue(all(row.get("op") for row in starter["moves"]))
+        next(row for row in starter["moves"] if row["id"] == "propose")["id"] = "lodge"
+        compiled = engines.quorum.validate_protocol(starter)
+        self.assertIn("lodge", {name for name, _ in compiled.moves})
+        self.assertNotIn("propose", {name for name, _ in compiled.moves})
+
     def test_protocol_rejects_bad_schema_and_unsupported_rules(self):
         q = engines.quorum
         cases = [

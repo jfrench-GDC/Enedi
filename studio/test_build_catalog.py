@@ -461,13 +461,8 @@ class TestStudioRules(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Quorum move and role"):
             preview_quorum({"kernels": template, "action": "shout", "role": "composer"})
         renamed = json.loads(json.dumps(template))
-        ops = {
-            "cite": "add_cites", "challenge": "open_challenge", "revise": "amend_warrant",
-            "propose": "insert_warrant", "retrieve": "reveal_fact", "seal": "seal_frame",
-            "pass": "wait",
-        }
+        self.assertTrue(all(row.get("op") for row in renamed["protocol"]["moves"]))
         for row in renamed["protocol"]["moves"]:
-            row["op"] = ops[row["id"]]
             if row["id"] == "propose":
                 row["id"] = "lodge"
         lodged = preview_quorum({"kernels": renamed, "action": "lodge", "role": "composer"})

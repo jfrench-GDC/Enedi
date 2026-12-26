@@ -3048,7 +3048,41 @@ def hunger_document(*, dice: int = 5, hunger: int = 1, difficulty: int = 6) -> d
 # Alias used in some call sites for the same seated Year Zero push.
 pool_push_document = year_zero_push_document
 
-def quorum_retrieve_document(*, opacity: int = 4, bonus: int = 0) -> dict:
+def _move_label(move_id: str) -> str:
+    return move_id[:1].upper() + move_id[1:] if move_id else move_id
+
+
+def _authored_frame_move(moves, op: str, shipped_id: str, shipped_label: str) -> tuple[str, str]:
+    """Return the authored procedure id and label, or the shipped defaults.
+
+    ``moves`` may key a row by Frame operation or by the shipped id. A missing
+    map keeps the shipped words so existing procedure tapes stay put.
+    """
+    if not moves:
+        return shipped_id, shipped_label
+    row = None
+    if isinstance(moves, dict):
+        row = moves.get(op)
+        if row is None:
+            row = moves.get(shipped_id)
+    if row is None:
+        return shipped_id, shipped_label
+    if isinstance(row, str):
+        return row, _move_label(row)
+    if isinstance(row, dict):
+        move_id = str(row.get("id") or shipped_id)
+        label = str(row.get("label") or _move_label(move_id))
+        return move_id, label
+    if isinstance(row, (tuple, list)) and row:
+        move_id = str(row[0])
+        label = str(row[1]) if len(row) > 1 else _move_label(move_id)
+        return move_id, label
+    return shipped_id, shipped_label
+
+
+def quorum_retrieve_document(
+    *, opacity: int = 4, bonus: int = 0, move_id: str = "retrieve", label: str = "Retrieve",
+) -> dict:
     """Roll 1d6, add this seat's own retrieve bonus, and meet the opacity.
 
     The total is the natural face plus that seat's own bonus resource, copied
@@ -3057,10 +3091,11 @@ def quorum_retrieve_document(*, opacity: int = 4, bonus: int = 0) -> dict:
     point under leaves the mark and hit points where they started. Style
     (margin ≥ 3) stays a catalog label. Frame digest, recount_drift,
     consensus_sealed, win_predicate, and ``quorum_move`` stay on the catalog.
-    The other seat's bonus is not added.
+    The other seat's bonus is not added. ``move_id`` and ``label`` default to
+    the shipped Retrieve words; a renamed protocol supplies its own.
     """
     retrieve = construct(
-        "retrieve", "Retrieve",
+        move_id, label,
         [
             {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum"},
             {"op": "set", "name": "total", "type": "number", "value": {
@@ -3125,7 +3160,10 @@ def _frame_cards(*, grounded=True, empty=False):
     return [warrant["id"]], [warrant]
 
 
-def quorum_seal_document(*, empty: bool = False, digest: int | None = None) -> dict:
+def quorum_seal_document(
+    *, empty: bool = False, digest: int | None = None,
+    move_id: str = "seal", label: str = "Seal",
+) -> dict:
     """Seal this seat to the live Frame digest. No die.
 
     The digest is read from the authored Frame pile. An empty Frame is refused
@@ -3133,12 +3171,12 @@ def quorum_seal_document(*, empty: bool = False, digest: int | None = None) -> d
     builds a document; the live Frame decides the sealed number. A seat that
     already holds a seal is not offered again. Each successful seal raises the
     shared matching-seal count. Catalog ``quorum_move`` still seals a builtin
-    campaign.
+    campaign. ``move_id`` and ``label`` default to the shipped Seal words.
     """
     del digest
     initial, cards = _frame_cards(empty=empty)
     seal = construct(
-        "seal", "Seal",
+        move_id, label,
         [
             {"op": "adjust", "resource": "sealed", "set": {
                 "ref": "zone.frame", "reading": "digest",
@@ -3286,6 +3324,8 @@ def quorum_win_document(
     empty: bool = False,
     grounded: bool = True,
     peeked: int = 0,
+    move_id: str = "seal",
+    label: str = "Seal",
 ) -> dict:
     """Seal the live Frame, then lock when every authored seat has sealed it.
 
@@ -3301,7 +3341,7 @@ def quorum_win_document(
     del digest, peer_sealed
     initial, cards = _frame_cards(grounded=grounded, empty=empty)
     seal = construct(
-        "seal", "Seal",
+        move_id, label,
         [
             {"op": "adjust", "resource": "sealed", "set": {
                 "ref": "zone.frame", "reading": "digest",
@@ -3509,7 +3549,9 @@ def lantern_icons_document(*, strength: int = 2, opposition: int = 1, icon: str 
         cards=cards,
     )
 
-def relay_retrieve_document(*, opacity: int = 4, bonus: int = 0) -> dict:
+def relay_retrieve_document(
+    *, opacity: int = 4, bonus: int = 0, move_id: str = "retrieve", label: str = "Retrieve",
+) -> dict:
     """Roll 1d6, add this seat's own retrieve bonus, and meet the opacity.
 
     Mirrors ``quorum_retrieve_document`` for a Relay Compact procedures seat.
@@ -3521,10 +3563,11 @@ def relay_retrieve_document(*, opacity: int = 4, bonus: int = 0) -> dict:
     leaves the mark and hit points where they started. Style (margin ≥ 3)
     stays a catalog label. Frame digest, recount_drift, consensus_sealed,
     win_predicate, and ``quorum_move`` stay on the catalog overlay. The other
-    seat's bonus is not added.
+    seat's bonus is not added. ``move_id`` and ``label`` default to the shipped
+    Retrieve words.
     """
     retrieve = construct(
-        "retrieve", "Retrieve",
+        move_id, label,
         [
             {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum"},
             {"op": "set", "name": "total", "type": "number", "value": {
@@ -3607,7 +3650,9 @@ def _reset_seals_and_recount(*, peeked: int = 0):
     ]
 
 
-def quorum_frame_document(*, empty: bool = False, peeked: int = 0, max_drift: int = 3) -> dict:
+def quorum_frame_document(
+    *, empty: bool = False, peeked: int = 0, max_drift: int = 3, moves: dict | None = None,
+) -> dict:
     """Propose, cite, revise, and close a pulse on authored Frame cards.
 
     Propose moves the authored warrant from the cache onto the Frame. Cite and
@@ -3615,13 +3660,19 @@ def quorum_frame_document(*, empty: bool = False, peeked: int = 0, max_drift: in
     change clears party seals and recounts matching seals and drift. Pulse
     recounts drift and matching seals, then locks when the live win holds.
     Catalog ``quorum_move`` still proposes free text on a builtin campaign.
+    ``moves`` may rename those procedure ids and labels. The default document
+    keeps the shipped Propose, Cite, Revise, and Seal words.
     """
     warrant = dict(_GROUNDED_WARRANT)
     open_warrant = dict(_OPEN_WARRANT)
     cache_initial = [] if empty else [open_warrant["id"]]
     cards = [] if empty else [open_warrant, warrant]
+    propose_id, propose_label = _authored_frame_move(moves, "insert_warrant", "propose", "Propose")
+    cite_id, cite_label = _authored_frame_move(moves, "add_cites", "cite", "Cite")
+    revise_id, revise_label = _authored_frame_move(moves, "amend_warrant", "revise", "Revise")
+    seal_id, seal_label = _authored_frame_move(moves, "seal_frame", "seal", "Seal")
     propose = construct(
-        "propose", "Propose",
+        propose_id, propose_label,
         [
             {"op": "move", "card": "rumour", "from": "cache", "to": "frame"},
             *_reset_seals_and_recount(peeked=peeked),
@@ -3632,7 +3683,7 @@ def quorum_frame_document(*, empty: bool = False, peeked: int = 0, max_drift: in
     )
     propose["player_action"] = True
     cite = construct(
-        "cite", "Cite",
+        cite_id, cite_label,
         [
             {"op": "amend", "card": "rumour", "cites": ["seed-carrier"], "gap": False},
             *_reset_seals_and_recount(peeked=peeked),
@@ -3643,7 +3694,7 @@ def quorum_frame_document(*, empty: bool = False, peeked: int = 0, max_drift: in
     )
     cite["player_action"] = True
     revise = construct(
-        "revise", "Revise",
+        revise_id, revise_label,
         [
             {"op": "amend", "card": "rumour", "text": "Carrier holds",
              "cites": ["seed-carrier"], "gap": False},
@@ -3655,7 +3706,7 @@ def quorum_frame_document(*, empty: bool = False, peeked: int = 0, max_drift: in
     )
     revise["player_action"] = True
     seal = construct(
-        "seal", "Seal",
+        seal_id, seal_label,
         [
             {"op": "adjust", "resource": "sealed", "set": {
                 "ref": "zone.frame", "reading": "digest",

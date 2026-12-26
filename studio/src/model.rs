@@ -14958,6 +14958,13 @@ mod tests {
     fn quorum_draft_round_trips_order_cost_discounts_and_predicates() {
         let mut studio = Studio::sample();
         let template = studio.kernel_catalog.templates[EngineSpec::QUORUM].clone();
+        assert!(
+            template["protocol"]["moves"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["op"].is_string())
+        );
         studio.open_rules_book("quorum");
         studio.show_engine();
         assert!(studio.engine_draft().is_none());
@@ -15001,6 +15008,7 @@ mod tests {
             edited["protocol"]["moves"][0],
             serde_json::json!({
                 "id": "propose", "cost": {"Attention": 3}, "discounts": {"composer": 1, "scout": 2},
+                "op": "insert_warrant",
             })
         );
         assert_eq!(
@@ -15067,19 +15075,8 @@ mod tests {
     fn quorum_draft_keeps_a_renamed_move_and_its_operation() {
         let mut studio = Studio::sample();
         let mut renamed = studio.kernel_catalog.templates[EngineSpec::QUORUM].clone();
-        let ops = [
-            ("cite", "add_cites"),
-            ("challenge", "open_challenge"),
-            ("revise", "amend_warrant"),
-            ("propose", "insert_warrant"),
-            ("retrieve", "reveal_fact"),
-            ("seal", "seal_frame"),
-            ("pass", "wait"),
-        ];
         for row in renamed["protocol"]["moves"].as_array_mut().unwrap() {
-            let id = row["id"].as_str().unwrap().to_string();
-            row["op"] = ops.iter().find(|(name, _)| *name == id).unwrap().1.into();
-            if id == "propose" {
+            if row["id"] == "propose" {
                 row["id"] = "lodge".into();
             }
         }
