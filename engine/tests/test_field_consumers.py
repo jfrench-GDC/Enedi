@@ -119,6 +119,7 @@ def ruleset():
                 "faces": [{"value": {"number": 1}, "weight": 1}],
             }],
             "zones": [{"id": "pack", "owner": "hero", "visibility": "owner", "capacity": 1}],
+            "cards": [{"id": "lantern", "owner": "hero", "label": "Lantern", "icons": {"scroll": 1}}],
             "decks": [{
                 "id": "pack",
                 "owner": "hero",

@@ -12,6 +12,7 @@
     "resources":[{"owner":"ada","id":"oil","other_write":true,"min":0,"max":3,"initial":3,"sheet":{"source":"skill","field":"Supply"},"visibility":"owner","missing":"optional","read":"seed"}],
     "dice":[{"owner":"ada","id":"signal","faces":[{"weight":1,"value":{"symbol":"Glow"}},{"weight":2,"value":"blank"},{"weight":1,"value":{"number":0}}]}, {"owner":"ada","id":"toss","faces":[{"weight":1,"value":{"number":1}},{"weight":1,"value":{"number":2}}]}],
     "zones":[{"owner":"ada","id":"hand","visibility":"owner","capacity":2,"cards":["lantern"],"opposed_icons":["scroll"],"starts":{"ada":["lantern"]}}],
+    "cards":[{"owner":"ada","id":"lantern","label":"Lantern","icons":{"scroll":1}}],
     "decks":[{"owner":"ada","id":"kit","zone":"ada.zone.hand","cards":["lamp.template.brass"]}],
     "object_types":[{"owner":"lamp","id":"lantern","fields":["lamp.field.light"]}],
     "templates":[{"owner":"lamp","id":"brass","object_type":"lamp.type.lantern","abilities":[

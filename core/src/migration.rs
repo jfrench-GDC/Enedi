@@ -787,16 +787,33 @@ fn import_cards(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
         let id = ident(&row["id"], &format!("{path}/id"))?;
         if draft
             .rules
-            .values
+            .cards
             .iter()
-            .any(|value| value.owner == "actor" && value.id == id)
+            .any(|card| card.owner == "actor" && card.id == id)
         {
             return Err(format!("{path}/id: duplicate card"));
         }
-        draft.rules.values.push(Field {
+        let mut icons = BTreeMap::new();
+        if let Some(row_icons) = row.get("icons") {
+            let map = row_icons
+                .as_object()
+                .ok_or_else(|| format!("{path}/icons: expected icon counts"))?;
+            for (icon, count) in map {
+                if !atom(icon) {
+                    return Err(format!("{path}/icons: expected a short name"));
+                }
+                icons.insert(icon.clone(), whole(count, &format!("{path}/icons/{icon}"))?);
+            }
+        }
+        draft.rules.cards.push(crate::model::Card {
             owner: "actor".into(),
             id: id.into(),
-            initial: TypedValue::Number(0),
+            label: row
+                .get("label")
+                .and_then(Value::as_str)
+                .unwrap_or(id)
+                .to_string(),
+            icons,
         });
     }
     Ok(())

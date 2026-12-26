@@ -1428,6 +1428,7 @@ impl Runner {
             who = actor.to_string();
         }
         self.ensure_actor(&who);
+        self.seed_scene_actors();
         let mut map = Obj::new();
         map.insert("procedure".into(), proc.clone());
         map.insert("id".into(), json!(procedure_id));
@@ -4693,6 +4694,27 @@ impl Runner {
     fn amount(&mut self, resource: &str, actor: &str) -> i64 {
         self.ensure_actor(actor);
         as_i64(self.values.get(&self.slot(resource, actor))).unwrap_or(0)
+    }
+
+    fn seed_scene_actors(&mut self) {
+        let mut names = self.seats.clone();
+        if !self.aim.is_empty() {
+            names.push(self.aim.clone());
+        }
+        if let Some(zones) = self.doc.get("zones").and_then(Value::as_array) {
+            for zone in zones {
+                if let Some(starts) = zone.get("starts").and_then(Value::as_object) {
+                    names.extend(starts.keys().cloned());
+                }
+            }
+        }
+        names.sort();
+        names.dedup();
+        for name in names {
+            if !name.is_empty() {
+                crate::piles::seed_personal(&self.doc, &mut self.zones, &name);
+            }
+        }
     }
 
     fn ensure_actor(&mut self, actor: &str) {

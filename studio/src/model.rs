@@ -11241,6 +11241,31 @@ impl Studio {
         for (key, value) in session {
             self.drafts.insert(key, TextEdit::new(value));
         }
+        self.seed_card_name_drafts();
+    }
+
+    fn seed_card_name_drafts(&mut self) {
+        let cards = self
+            .mechanic("procedures")
+            .and_then(|doc| doc.get("cards").and_then(|rows| rows.as_array()).cloned())
+            .unwrap_or_default();
+        for card in cards {
+            let Some(id) = card.get("id").and_then(|value| value.as_str()) else {
+                continue;
+            };
+            if id.is_empty() {
+                continue;
+            }
+            let label = card
+                .get("label")
+                .and_then(|value| value.as_str())
+                .filter(|text| !text.is_empty())
+                .unwrap_or(id);
+            let key = format!("definition-card-{id}-name");
+            self.drafts
+                .entry(key)
+                .or_insert_with(|| TextEdit::new(label));
+        }
     }
 
     fn seed_all_enemy_clock_drafts(&mut self) {

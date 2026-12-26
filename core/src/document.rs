@@ -1346,6 +1346,14 @@ fn lower_effect(path: &str, effect: &Effect) -> Result<Value, Fault> {
                 Ok(json!({"op": "adjust", "resource": id, "amount": {"lit": amount}}))
             }
         }
+        Effect::Move { card, from, to } => {
+            let zone = |key: &str| {
+                key.rsplit_once(".zone.")
+                    .map(|(_, id)| id.to_string())
+                    .unwrap_or_else(|| key.to_string())
+            };
+            Ok(json!({"op":"move","card":card,"from":zone(from),"to":zone(to)}))
+        }
         _ => Err(fault(
             path,
             "NOT_EXECUTABLE",
@@ -1450,6 +1458,15 @@ fn lower_procedure(ruleset: &Ruleset, procedure: &Procedure) -> Result<Value, Fa
                 steps.push(
                     json!({"op":"branch","when":when,"then":lower(pass)?,"else":lower(fail)?}),
                 );
+            }
+            Step::Sum { die, capture } => {
+                steps.push(json!({
+                    "op":"roll",
+                    "as": capture,
+                    "count": {"lit": 1},
+                    "instrument": die,
+                    "mode": "sum",
+                }));
             }
             _ => steps.push(lower_step(procedure, index, step)?),
         }
@@ -1751,6 +1768,13 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
     }
     let mut values = Vec::new();
     for field in &rules.values {
+        if rules
+            .cards
+            .iter()
+            .any(|card| card.owner == field.owner && card.id == field.id)
+        {
+            continue;
+        }
         let TypedValue::Number(initial) = field.initial else {
             faults.push(fault(
                 &format!("/rules/values/{}.{}", field.owner, field.id),
@@ -1764,6 +1788,38 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
             "type": "number",
             "initial": initial,
         }));
+    }
+    let mut zones = Vec::new();
+    for zone in &rules.zones {
+        let personal = rules
+            .owners
+            .iter()
+            .any(|owner| owner.id == zone.owner && owner.scope == Scope::Character);
+        let mut row = json!({
+            "id": zone.id,
+            "initial": zone.cards,
+            "owner": if personal { "personal" } else { zone.owner.as_str() },
+            "visibility": match zone.visibility {
+                Visibility::Public => "public",
+                Visibility::Owner => "owner",
+                Visibility::Gm => "gm",
+            },
+        });
+        if !zone.opposed_icons.is_empty() {
+            row["opposed_icons"] = json!(zone.opposed_icons);
+        }
+        if !zone.starts.is_empty() {
+            row["starts"] = json!(zone.starts);
+        }
+        zones.push(row);
+    }
+    let mut cards = Vec::new();
+    for card in &rules.cards {
+        let mut row = json!({"id": card.id, "label": if card.label.is_empty() { &card.id } else { &card.label }});
+        if !card.icons.is_empty() {
+            row["icons"] = json!(card.icons);
+        }
+        cards.push(row);
     }
     let mut procedures = Vec::new();
     for procedure in &rules.procedures {
@@ -1781,6 +1837,8 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
         "resources": resources,
         "tracks": tracks,
         "values": values,
+        "zones": zones,
+        "cards": cards,
         "procedures": procedures,
         "presents": {
             "format": AUTHORING_FORMAT,
@@ -1796,7 +1854,7 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
         .iter()
         .flat_map(|p| p.steps.iter())
         .filter_map(|step| match step {
-            Step::Check { die, .. } => Some(die.as_str()),
+            Step::Check { die, .. } | Step::Sum { die, .. } => Some(die.as_str()),
             _ => None,
         })
         .collect::<BTreeSet<_>>();

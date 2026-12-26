@@ -1711,3 +1711,159 @@ fn other_write_without_personal_owner_is_refused() {
         "{err}"
     );
 }
+
+#[test]
+fn imported_piles_and_cards_reach_the_host_and_rehearsal() {
+    let body = json!({
+        "version": 1,
+        "revision": "m2-piles",
+        "zones": [
+            {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner",
+             "opposed_icons": ["scroll", "might"],
+             "starts": {"actor": ["lantern_notes"], "mark": ["tangled_mark"]}},
+            {"id": "spent", "initial": [], "owner": "personal", "visibility": "owner"}
+        ],
+        "cards": [
+            {"id": "lantern_notes", "label": "Lantern Notes", "icons": {"scroll": 2}},
+            {"id": "tangled_mark", "label": "Tangled Mark", "icons": {"might": 1}}
+        ],
+        "tracks": [
+            {"id": "resolve", "label": "Resolve", "min": 0, "max": 3, "initial": 2,
+             "owner": "personal", "other_write": true}
+        ],
+        "procedures": [{
+            "id": "interpret",
+            "label": "Interpret",
+            "player_action": true,
+            "target": "other_actor",
+            "inputs": [],
+            "outputs": [{"name": "ahead", "type": "boolean"}],
+            "steps": [
+                {"op": "move", "card": "lantern_notes", "from": "hand", "to": "spent"},
+                {"op": "compare", "as": "gap",
+                 "left": {"ref": "card.lantern_notes", "reading": "icons", "at": {"lit": "scroll"}},
+                 "right": {"ref": "aim.zone.hand", "reading": "icons", "at": {"lit": "might"}}},
+                {"op": "set", "name": "ahead", "type": "boolean",
+                 "value": {"calc": "gt", "of": [{"ref": "gap"}, {"lit": 0}]}},
+                {"op": "branch", "when": {"ref": "ahead"},
+                 "then": [{"op": "advance", "track": "resolve", "target": "other", "amount": {"lit": -1}}],
+                 "else": []}
+            ]
+        }]
+    });
+    let imported = draft(body);
+    assert_eq!(imported["rules"]["cards"][0]["id"], "lantern_notes");
+    assert_eq!(imported["rules"]["cards"][0]["icons"]["scroll"], 2);
+    let host = enedi_core::document::host_plan(&imported);
+    assert_eq!(host["ok"], true, "{host}");
+    let plan = &host["plan"];
+    let hand = plan["zones"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|zone| zone["id"] == "hand")
+        .unwrap();
+    assert_eq!(hand["owner"], "personal");
+    assert_eq!(hand["starts"]["mark"], json!(["tangled_mark"]));
+    assert_eq!(hand["opposed_icons"], json!(["scroll", "might"]));
+    assert!(plan["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|card| card["id"] == "lantern_notes" && card["icons"]["scroll"] == 2));
+    assert_eq!(plan["procedures"][0]["target"], "other_actor");
+    assert_eq!(
+        plan["procedures"][0]["steps"][0],
+        json!({"op":"move","card":"lantern_notes","from":"hand","to":"spent"})
+    );
+
+    let rules = serde_json::from_value(imported).unwrap();
+    let refused = rehearse(
+        &rules,
+        serde_json::from_value(json!({"seed": 1, "commands": [
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.interpret"}
+        ]}))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(refused["receipts"][0]["accepted"], false);
+    assert_eq!(refused["receipts"][0]["reason"], "no target");
+
+    let played = rehearse(
+        &rules,
+        serde_json::from_value(json!({
+            "seed": 1,
+            "target_view": {
+                "actor": "actor",
+                "kind": "pc",
+                "location": "try",
+                "alive": true,
+                "present": true,
+                "ended": false,
+                "scene_actors": [
+                    {"id": "actor", "kind": "pc", "alive": true, "location": "try", "hidden": false},
+                    {"id": "mark", "kind": "enemy", "alive": true, "location": "try", "hidden": false}
+                ]
+            },
+            "commands": [{
+                "kind": "play",
+                "seat": "actor.seat.player",
+                "action": "actor.action.interpret",
+                "target": "mark"
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let receipt = &played["receipts"][0];
+    assert_eq!(receipt["accepted"], true, "{receipt}");
+    assert_eq!(receipt["state"]["zones"]["actor.zone.hand"], json!([]));
+    assert_eq!(
+        receipt["state"]["zones"]["actor.zone.spent"],
+        json!(["lantern_notes"])
+    );
+    assert_eq!(
+        receipt["state"]["zones"]["mark.zone.hand"],
+        json!(["tangled_mark"])
+    );
+    assert_eq!(receipt["outputs"]["ahead"], true);
+    assert_eq!(
+        receipt["state"]["other_balances"]["mark"]["actor.track.resolve"],
+        1
+    );
+}
+
+#[test]
+fn imported_sum_reaches_the_host_plan() {
+    let imported = draft(json!({
+        "version": 1,
+        "revision": "m2-sum",
+        "tracks": [{
+            "id": "alarm", "label": "Alarm", "min": 0, "max": 4, "initial": 0,
+            "owner": "personal", "other_write": true
+        }],
+        "procedures": [{
+            "id": "survey",
+            "label": "Survey",
+            "player_action": true,
+            "steps": [
+                {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum"},
+                {"op": "branch", "when": {"all": [
+                    {"calc": "gte", "of": [{"read": "die", "reading": "sum"}, {"lit": 1}]},
+                    {"calc": "lte", "of": [{"read": "die", "reading": "sum"}, {"lit": 2}]}
+                ]}, "then": [{"op": "advance", "track": "alarm", "amount": {"lit": 2}}]}
+            ]
+        }]
+    }));
+    let host = enedi_core::document::host_plan(&imported);
+    assert_eq!(host["ok"], true, "{host}");
+    let steps = host["plan"]["procedures"][0]["steps"].as_array().unwrap();
+    assert_eq!(steps[0]["op"], "roll");
+    assert_eq!(steps[0]["mode"], "sum");
+    assert_eq!(steps[0]["instrument"], "actor.die.survey");
+    assert!(host["plan"]["instruments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == "actor.die.survey"));
+}

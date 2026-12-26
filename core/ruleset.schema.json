@@ -185,6 +185,14 @@
             "$ref": "#/$defs/BookLink"
           },
           "x-enedi-role": "executable"
+        },
+        "cards": {
+          "description": "Played cards, with the icons a pile reading counts. Empty when none are declared.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Card"
+          },
+          "x-enedi-role": "executable"
         }
       },
       "additionalProperties": false,
@@ -2302,6 +2310,36 @@
         "procedure",
         "chapter",
         "entry"
+      ]
+    },
+    "Card": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "label": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "icons": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner"
       ]
     },
     "Presentation": {
