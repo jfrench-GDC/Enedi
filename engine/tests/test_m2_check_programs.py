@@ -114,20 +114,45 @@ CASES = {
 
 @pytest.mark.parametrize("name", MODES)
 @pytest.mark.parametrize("success", [True, False])
-def test_check_retry_refusal_reload_and_replay(name, success):
+def test_check_retry_refusal_reload_and_replay(name, success, tmp_path):
+    """M2 / 24: match the historical seated check and reopen its installed Rust replacement."""
     seed, dc = CASES[name][0 if success else 1]
     source = scene(name)
-    with StateStore(enable_mirror=False) as store, core_bridge.python_gameplay_disabled():
+    scenario = Scenario.from_dict(source)
+    runtime = systems.resolve_runtime(name)
+    legacy = (pin_declarative_runtime(runtime["spec"], runtime["revision"])
+              if runtime["kind"] == "declarative" else {"kind": "legacy"})
+    request = dict(type="check", actor="ada", ability="Test", dc=dc, command_id="attempt")
+    historical = Engine(scenario.build_campaign("old", seed=seed, pinned_runtime=legacy),
+                        roller=Roller(seed=seed))
+    # Compare the desk payload: the legacy ORE set pairs start as Python tuples,
+    # but both transports send the same ordered JSON arrays.
+    expected = json.loads(json.dumps(execute_action(request, historical)))
+
+    def projections(engine):
+        return {seat: engine.view(seat)["characters"] for seat in (None, "ada", "bo")}
+
+    def roll_history(engine):
+        return [{key: value for key, value in roll.to_dict().items()
+                 if key not in {"id", "campaign_id", "ts"}}
+                for roll in engine.campaign.roll_log]
+
+    path = str(tmp_path / "campaign.sqlite")
+    with StateStore(path, enable_mirror=False) as store, core_bridge.python_gameplay_disabled():
         c = Scenario.from_dict(source).build_campaign(name, seed=seed)
         c.seed = seed
         c.deterministic = True
         c.play_source = "human"
         c.scenario_revision = store.upsert_scenario_version(name, source, source="play")
         store.create_campaign(c)
+        pin = c.runtime.get("check", c.runtime)
+        assert pin["kind"] == "checks" and pin["executor"] == core_bridge.RUST
+        assert pin["spec"]["ruleset"] == name
         engine = Engine(c, store=store, roller=Roller(seed=seed))
-        request = dict(type="check", actor="ada", ability="Test", dc=dc, command_id="attempt")
+        opening = deepcopy(projections(engine))
         with pytest.raises(EngineError):
             execute_action(dict(request, actor="absent", command_id="refusal"), engine)
+        assert projections(engine) == opening
         assert not engine.campaign.roll_log
         before = deepcopy(engine.campaign.entities["bo"])
         played_before = deepcopy(engine.campaign.entities)
@@ -162,13 +187,23 @@ def test_check_retry_refusal_reload_and_replay(name, success):
                 result = execute_action(request, engine)
             assert len(pauses) == 1
             assert not (store.load_campaign(name).procedure_state or {}).get("pending")
+        assert interrupted_draw is (name != "amber"), "only the rank comparison is deterministic"
         assert result["result"]["success"] is success
+        assert result == expected
+        assert projections(engine) == projections(historical)
+        assert roll_history(engine) == roll_history(historical)
+        committed_view = projections(engine)
+        committed_history = roll_history(engine)
+
+    with StateStore(path, enable_mirror=False) as store, core_bridge.python_gameplay_disabled():
         with patch.object(systems, "check_snapshot", side_effect=AssertionError):
             restored = Engine(store.load_campaign(name), store=store)
             assert restored.campaign.runtime == c.runtime
             assert restored.campaign.entities["bo"] == before
             assert execute_action(request, restored) == dict(result, duplicate=True)
             assert len(restored.campaign.roll_log) == 1
+            assert projections(restored) == committed_view
+            assert roll_history(restored) == committed_history
             replay = replay_playthrough(store, name)
             assert replay["ok"], replay
         with patch.object(core_bridge, "rust_available", return_value=False):

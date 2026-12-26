@@ -1,0 +1,75 @@
+{
+  "installed-profiles": {
+    "tests": [
+      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_every_shipped_profile_has_an_explicit_route",
+      "tests/test_m2_check_programs.py::test_real_program_matches_historical_check_and_history",
+      "tests/test_m2_check_programs.py::test_check_retry_refusal_reload_and_replay",
+      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_shipped_ash_ledger_replays_success_miss_and_refusal_with_python_disabled",
+      "tests/test_m2_check_programs.py::test_protocol_retrieve_interrupt_retry_reload_and_replay",
+      "tests/test_m2_check_programs.py::test_installed_card_actions_match_old_pins",
+      "tests/test_m2_check_programs.py::test_pool_interrupt_retry_and_replay",
+      "tests/test_m2_wave3.py::CatalogWave3::test_wave3_families_stay_python_builtins",
+      "tests/test_m2_wave3.py::CatalogWave3::test_new_catalog_campaigns_pin_the_wave3_overlay",
+      "tests/test_m2_wave3.py::DocumentsWave3::test_renamed_supply_key_still_refuses_at_zero",
+      "tests/test_m2_wave3.py::CatalogCampaignWave3::test_historical_catalog_save_stays_on_python",
+      "tests/test_m2_wave3.py::CatalogCampaignWave3::test_ember_catalog_campaign_does_not_pin_wave3"
+    ],
+    "remaining": "Wave 3 overlays now pin onto new catalog campaigns, but resolve_runtime still returns builtin for those families. Compare real offers, private effects and history per leftover decision; the current guard classifies profiles and is not whole-family parity. Studio cannot yet author these overlay documents from a blank Book."
+  },
+  "CP-01": {
+    "tests": [
+      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_cp01_renamed_dice_game_changes_reward_and_next_offer"
+    ],
+    "remaining": "Run the installed propagation matrix on published projects, including shipped Dicebound, not only the authored dice probe."
+  },
+  "CP-02": {
+    "tests": [
+      "tests/test_m2_strike.py::RustStrike::test_cp02_edited_face_funds_a_later_spend_only_for_its_owner"
+    ],
+    "remaining": "Repeat on the migrated shipped Dicebound route and in the integrated project matrix."
+  },
+  "CP-03": {
+    "tests": [
+      "tests/test_m2_strike.py::RustStrike::test_cp03_reaction_allowance_changes_the_offers_after_reload"
+    ],
+    "remaining": "Cover the authored reset windows and installed family reactions; a starting pool size is only a probe."
+  },
+  "CP-04": {
+    "tests": [
+      "tests/test_m2_strike.py::RustStrike::test_cp04_lantern_changes_the_scene_and_another_characters_options"
+    ],
+    "remaining": "Run the equipped-item propagation on the published project matrix."
+  },
+  "CP-05": {
+    "tests": [
+      "tests/test_m2_strike.py::RustStrike::test_cp05_action_duration_fires_the_scheduled_event_once"
+    ],
+    "remaining": "Repeat on published time-sensitive projects and integrated interrupt/timing routes."
+  },
+  "CP-06": {
+    "tests": [
+      "tests/test_m2_strike.py::RustStrike::test_cp06_injury_and_cure_change_only_the_bound_check"
+    ],
+    "remaining": "Published project and shipped recovery coverage, including the landed Wave 3 injury and recovery overlays."
+  },
+  "CP-07": {
+    "tests": [
+      "tests/test_m2_recall_mark.py::RustRecallMark::test_cp07_one_grant_survives_reload_without_opening_the_other_journal"
+    ],
+    "remaining": "Prove cross-surface authorized knowledge propagation on published projects; this slice checks one seated grant and journal."
+  },
+  "CP-08": {
+    "tests": [
+      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_cp08_acquire_reshuffle_play_and_reload_an_original_deck",
+      "tests/test_m2_strike.py::RustStrike::test_cp08_two_crews_contribute_to_one_shared_procedure"
+    ],
+    "remaining": "Evidence for a common procedure called from equipment and symbols; complete the published cooperative and deckbuilding cases."
+  },
+  "CP-09": {
+    "tests": [
+      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_cp09_a_missing_face_consumer_blocks_import",
+      "tests/test_publication_repair.py::TestBrokenExecutableLink::test_a_broken_executable_link_refuses_publication_and_names_the_repair"
+    ],
+    "remaining": "Repeat from Studio with each newly supported consumer class after publication, not just missing face and broken-link fixtures. Blank Studio publication replay is a separate cargo probe and is still red."
+  }
+}
