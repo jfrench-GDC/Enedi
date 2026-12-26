@@ -14,6 +14,8 @@ from dmcore.engine import Engine
 from dmcore.provider import ScriptedProvider
 from dmcore.serve import build_app, make_server
 
+from ._util import hold_presence_stream
+
 HERE = os.path.dirname(__file__)
 TOKEN = "seat-token"
 
@@ -163,6 +165,11 @@ class SeatHTTPCase(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read().decode("utf-8"))
 
+    def _hold(self, opener):
+        stream = hold_presence_stream(opener, self._url("/api/stream"))
+        self.addCleanup(stream.close)
+        return stream
+
 
 class TestSeatHTTP(SeatHTTPCase):
     def test_join_url_uses_public_url(self) -> None:
@@ -298,6 +305,7 @@ class TestHumanGM(SeatHTTPCase):
         self._get(phone, f"/join?k={TOKEN}")
         code, _ = self._post(phone, "/api/seats/claim", {"seat": "alpha"})
         self.assertEqual(code, 200)
+        self._hold(phone)
         code, state = self._post(phone, "/api/turn", {"text": "@damage beta 1"})
         self.assertEqual(code, 200)
         self.assertEqual(state["gm_mode"], "human")
@@ -331,6 +339,7 @@ class TestRoleScopedTable(SeatHTTPCase):
             self.assertEqual(response.exception.code, 403)
         self.assertEqual(self._post(guest, "/api/look", {})[0], 403)
         self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "alpha"})[0], 200)
+        self._hold(guest)
         self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "alpha"})[0], 200)
         self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "beta"})[0], 409)
         stranger = self._opener()
