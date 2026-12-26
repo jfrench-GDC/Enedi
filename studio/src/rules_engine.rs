@@ -705,8 +705,13 @@ fn quorum_editor(s: &Studio, k: &Kit, draft: &EngineDraft, quorum: &DraftQuorum)
     if let Some(index) = quorum.moves.iter().position(|row| row.id == draft.action) {
         let entry = &quorum.moves[index];
         let mut editor = panel(k)
-            .key(format!("quorum-move-{}", entry.id))
-            .child(shell::kicker(k, quorum_label(&entry.id)))
+            .key(format!("quorum-move-{index}"))
+            .child(shell::kicker(k, &quorum_label(&entry.id)))
+            .child(quorum_name_field(k, &entry.id_edit, index))
+            .child(shell::prose(
+                k,
+                "Players type this name. Use a short lowercase key such as lodge. Renaming keeps the same Frame operation.",
+            ))
             .child(move_order(k, index, quorum.moves.len(), move |s, next| {
                 quorum_edit(s).moves.swap(index, next);
                 s.engine_edit().changed();
@@ -735,7 +740,7 @@ fn quorum_editor(s: &Studio, k: &Kit, draft: &EngineDraft, quorum: &DraftQuorum)
                         .as_ref()
                         .and_then(|values| values.get(role))
                         .unwrap_or(&zero),
-                    quorum_label(role),
+                    &quorum_label(role),
                     &format!("quorum-discount-{role}"),
                     0..=MAX,
                     move |s| {
@@ -845,7 +850,7 @@ fn quorum_editor(s: &Studio, k: &Kit, draft: &EngineDraft, quorum: &DraftQuorum)
         let id = role.clone();
         roles = roles.child(button(
             k,
-            quorum_label(role),
+            &quorum_label(role),
             format!("quorum-role-{role}"),
             quorum.sample_role == *role,
             false,
@@ -864,20 +869,54 @@ fn quorum_editor(s: &Studio, k: &Kit, draft: &EngineDraft, quorum: &DraftQuorum)
             .child(button(k, "Preview", "engine-preview", false, false, |s| s.preview_engine()))))
 }
 
-fn quorum_label(id: &str) -> &str {
+fn quorum_label(id: &str) -> String {
     match id {
-        "challenge" => "Challenge",
-        "cite" => "Cite",
-        "pass" => "Pass",
-        "propose" => "Propose",
-        "retrieve" => "Retrieve",
-        "revise" => "Revise",
-        "seal" => "Seal",
-        "composer" => "Composer",
-        "critic" => "Critic",
-        "scout" => "Scout",
-        _ => id,
+        "challenge" => "Challenge".into(),
+        "cite" => "Cite".into(),
+        "pass" => "Pass".into(),
+        "propose" => "Propose".into(),
+        "retrieve" => "Retrieve".into(),
+        "revise" => "Revise".into(),
+        "seal" => "Seal".into(),
+        "composer" => "Composer".into(),
+        "critic" => "Critic".into(),
+        "scout" => "Scout".into(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        }
     }
+}
+
+fn quorum_name_field(k: &Kit, value: &TextEdit, index: usize) -> El {
+    Field::new()
+        .label("Move name")
+        .control(
+            TextInput::new(value)
+                .label("Move name")
+                .width(None)
+                .on_edit(move |s: &mut Studio| &mut quorum_edit(s).moves[index].id_edit)
+                .on_change(move |s: &mut Studio, _| {
+                    let draft = s.engine_edit();
+                    let mut action = draft.action.clone();
+                    let result = draft
+                        .quorum
+                        .as_mut()
+                        .map(|quorum| quorum.rename_move(index, &mut action))
+                        .unwrap_or(Ok(()));
+                    draft.action = action;
+                    draft.changed();
+                    if let Err(error) = result {
+                        s.engine_edit().note = error;
+                    }
+                })
+                .build(k),
+        )
+        .build(k)
+        .key("quorum-move-id")
 }
 
 fn quorum_inspector(k: &Kit, draft: &EngineDraft, quorum: &DraftQuorum) -> El {
@@ -1999,6 +2038,7 @@ mod tests {
         assert!(rt.find("quorum-discount-scout").is_none());
         click(&mut rt, "quorum-choose-propose");
         assert!(rt.find("quorum-discount-scout").is_some());
+        assert!(rt.find("quorum-move-id").is_some());
         click(&mut rt, "move-up");
         assert_eq!(
             rt.state

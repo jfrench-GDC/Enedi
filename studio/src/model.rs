@@ -2098,10 +2098,21 @@ pub enum DraftEffect {
 
 pub struct DraftQuorumMove {
     pub id: String,
+    pub id_edit: TextEdit,
     pub attention: NumberFieldState,
     pub discounts: Option<BTreeMap<String, NumberFieldState>>,
     pub op: Option<String>,
 }
+
+const LEGACY_MOVE_OPS: [(&str, &str); 7] = [
+    ("cite", "add_cites"),
+    ("challenge", "open_challenge"),
+    ("revise", "amend_warrant"),
+    ("propose", "insert_warrant"),
+    ("retrieve", "reveal_fact"),
+    ("seal", "seal_frame"),
+    ("pass", "wait"),
+];
 
 pub struct DraftQuorum {
     pub moves: Vec<DraftQuorumMove>,
@@ -2120,6 +2131,7 @@ impl DraftQuorum {
                 .moves
                 .into_iter()
                 .map(|row| DraftQuorumMove {
+                    id_edit: TextEdit::new(&row.id),
                     id: row.id,
                     attention: quorum_number_edit(row.cost.attention),
                     discounts: row.discounts.map(|values| {
@@ -2143,11 +2155,63 @@ impl DraftQuorum {
         }
     }
 
+    fn bind_ops(&mut self) {
+        if self.moves.iter().all(|row| row.op.is_some()) {
+            return;
+        }
+        for row in &mut self.moves {
+            if row.op.is_none() {
+                row.op = LEGACY_MOVE_OPS
+                    .iter()
+                    .find(|(id, _)| *id == row.id)
+                    .map(|(_, op)| (*op).to_string());
+            }
+        }
+    }
+
+    pub fn rename_move(&mut self, index: usize, action: &mut String) -> Result<(), String> {
+        let Some(row) = self.moves.get(index) else {
+            return Ok(());
+        };
+        let previous = row.id.clone();
+        let typed = row.id_edit.text.trim().to_ascii_lowercase();
+        if typed == self.moves[index].id {
+            return Ok(());
+        }
+        if !quorum_move_key(&typed) {
+            return Err("A move name must be a short lowercase key such as lodge.".into());
+        }
+        if self
+            .moves
+            .iter()
+            .enumerate()
+            .any(|(other, row)| other != index && row.id == typed)
+        {
+            return Err("Each move needs its own name.".into());
+        }
+        self.bind_ops();
+        if self.moves[index].op.is_none() {
+            return Err("This move has no Frame operation to keep after a rename.".into());
+        }
+        self.moves[index].id = typed.clone();
+        if *action == previous {
+            *action = typed;
+        }
+        Ok(())
+    }
+
     fn spec(&self) -> Result<QuorumKernel, String> {
         let moves = self
             .moves
             .iter()
             .map(|row| {
+                let typed = row.id_edit.text.trim().to_ascii_lowercase();
+                if typed != row.id {
+                    return Err(format!(
+                        "{} is not a usable move name.",
+                        row.id_edit.text.trim()
+                    ));
+                }
                 let discounts = row
                     .discounts
                     .as_ref()
@@ -15029,6 +15093,111 @@ mod tests {
         let kept = serde_json::to_value(studio.engine_draft().unwrap().spec().unwrap()).unwrap();
         assert_eq!(kept["protocol"]["moves"][3]["id"], "lodge");
         assert_eq!(kept["protocol"]["moves"][3]["op"], "insert_warrant");
+    }
+
+    #[test]
+    fn quorum_draft_renames_a_move_and_keeps_its_operation() {
+        let mut studio = Studio::sample();
+        let template = studio.kernel_catalog.templates[EngineSpec::QUORUM].clone();
+        let mut book = card_struggle();
+        book.kernels = Some(template);
+        studio.books.push(book);
+        studio.open_rules_book("card-struggle");
+        studio.show_engine();
+        studio.engine_edit().select("propose");
+        studio
+            .engine_edit()
+            .quorum
+            .as_mut()
+            .unwrap()
+            .moves
+            .iter_mut()
+            .find(|row| row.id == "propose")
+            .unwrap()
+            .id_edit = rune::TextEdit::new("lodge");
+        let draft = studio.engine_edit();
+        let mut action = draft.action.clone();
+        let index = draft
+            .quorum
+            .as_ref()
+            .unwrap()
+            .moves
+            .iter()
+            .position(|row| row.id == "propose")
+            .unwrap();
+        draft
+            .quorum
+            .as_mut()
+            .unwrap()
+            .rename_move(index, &mut action)
+            .unwrap();
+        draft.action = action;
+        let kept = serde_json::to_value(draft.spec().unwrap()).unwrap();
+        let lodge = kept["protocol"]["moves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "lodge")
+            .unwrap();
+        assert_eq!(lodge["op"], "insert_warrant");
+        assert!(
+            kept["protocol"]["moves"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["op"].is_string())
+        );
+        studio.engine_edit().select("lodge");
+        studio.preview_engine();
+        let draft = studio.engine_edit();
+        let preview = draft
+            .quorum
+            .as_ref()
+            .unwrap()
+            .preview
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}", draft.note));
+        assert!(preview.blocked.is_none());
+
+        let draft = studio.engine_edit();
+        draft
+            .quorum
+            .as_mut()
+            .unwrap()
+            .moves
+            .iter_mut()
+            .find(|row| row.id == "lodge")
+            .unwrap()
+            .id_edit = rune::TextEdit::new("Lodge Move");
+        let mut action = draft.action.clone();
+        let index = draft
+            .quorum
+            .as_ref()
+            .unwrap()
+            .moves
+            .iter()
+            .position(|row| row.id == "lodge")
+            .unwrap();
+        let refused = draft
+            .quorum
+            .as_mut()
+            .unwrap()
+            .rename_move(index, &mut action)
+            .unwrap_err();
+        assert!(refused.contains("short lowercase key"));
+        assert_eq!(
+            draft
+                .quorum
+                .as_ref()
+                .unwrap()
+                .moves
+                .iter()
+                .find(|row| row.id == "lodge")
+                .unwrap()
+                .id,
+            "lodge"
+        );
+        assert!(draft.spec().unwrap_err().contains("Lodge Move"));
     }
 
     #[test]

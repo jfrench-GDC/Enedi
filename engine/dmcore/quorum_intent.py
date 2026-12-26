@@ -25,6 +25,14 @@ _PASS_RE = re.compile(r"\bpass(?:es|ed|ing)?\b|\bhold(?:s|ing)?\b|\bskip(?:s|ped
 _RETRIEVE_RE = re.compile(r"\bretrieve|\bpull (?:from )?(?:the )?cache|\bscavenge|\bsearch (?:the )?scrap\b", re.I)
 _CHALLENGE_RE = re.compile(r"\bchallenge|\bcontest|\bstrike (?:the )?warrant\b", re.I)
 _CITE_RE = re.compile(r"\bcite|\bground (?:it|this|that)\b", re.I)
+_SHIPPED_VERBS = {
+    "propose": _PROPOSE_RE,
+    "seal": _SEAL_RE,
+    "pass": _PASS_RE,
+    "retrieve": _RETRIEVE_RE,
+    "challenge": _CHALLENGE_RE,
+    "cite": _CITE_RE,
+}
 
 
 def _ledger_ids(engine) -> list[str]:
@@ -56,11 +64,12 @@ def _named_ids(text: str, ids: list[str]) -> list[str]:
     return [item for _, item in sorted(matches)]
 
 
-def _propose_text(player_text: str) -> str:
+def _propose_text(player_text: str, move_id: str = "propose") -> str:
     text = (player_text or "").strip()
     # Strip leading verb fluff: "Propose a warrant: Carrier…" / "I propose that…"
+    verbs = "|".join(re.escape(word) for word in {move_id, "propose", "commit", "warrant"} if word)
     text = re.sub(
-        r"^(?:i\s+)?(?:propose|commit|warrant)(?:\s+a\s+warrant)?(?:\s+citing[^.:,]+)?[:\s-]*",
+        rf"^(?:i\s+)?(?:{verbs})(?:\s+a\s+warrant)?(?:\s+citing[^.:,]+)?[:\s-]*",
         "",
         text,
         flags=re.I,
@@ -69,11 +78,96 @@ def _propose_text(player_text: str) -> str:
     return (text or player_text or "A grounded warrant").strip()[:500]
 
 
-def _move_id(engine, op: str, fallback: str) -> str:
+def _bindings(engine) -> list[tuple[str, str]]:
     try:
-        return next(move for move, bound in engine.quorum_move_ops().items() if bound == op)
-    except (AttributeError, StopIteration):
-        return fallback
+        return list(engine.quorum_move_ops().items())
+    except AttributeError:
+        return [
+            ("cite", "add_cites"),
+            ("challenge", "open_challenge"),
+            ("revise", "amend_warrant"),
+            ("propose", "insert_warrant"),
+            ("retrieve", "reveal_fact"),
+            ("seal", "seal_frame"),
+            ("pass", "wait"),
+        ]
+
+
+def _named_move(raw: str, bindings: list[tuple[str, str]]) -> tuple[str, str] | None:
+    named = _named_ids(raw, [move for move, _ in bindings])
+    if not named:
+        return None
+    move = named[0]
+    op = next(bound for name, bound in bindings if name == move)
+    return move, op
+
+
+def _shipped_move(raw: str, low: str, bindings: list[tuple[str, str]]) -> tuple[str, str] | None:
+    present = {move: op for move, op in bindings}
+    order = ("seal", "pass", "retrieve", "challenge", "cite", "propose")
+    for move in order:
+        if move not in present:
+            continue
+        pattern = _SHIPPED_VERBS[move]
+        if move == "seal" and pattern.search(raw) and not _PROPOSE_RE.search(raw):
+            return move, present[move]
+        if move == "pass" and pattern.search(raw) and _pass_ok(low, present):
+            return move, present[move]
+        if move == "cite" and pattern.search(raw) and not _PROPOSE_RE.search(raw):
+            return move, present[move]
+        if move in ("retrieve", "challenge", "propose") and pattern.search(raw):
+            return move, present[move]
+    return None
+
+
+def _action_for(move: str, op: str, raw: str, engine, actor: str) -> list[dict[str, Any]]:
+    low = raw.lower()
+    if op == "seal_frame":
+        return [{"type": move, "actor": actor}]
+    if op == "wait":
+        return [{"type": move, "actor": actor}]
+    if op == "reveal_fact":
+        return [{"type": move, "actor": actor}]
+    if op == "open_challenge":
+        ids = _frame_ids(engine)
+        named = _named_ids(raw, ids)
+        wid = named[0] if named else ids[0] if len(ids) == 1 else None
+        if wid:
+            return [{"type": move, "actor": actor, "warrant": wid}]
+        return []
+    if op == "add_cites":
+        cites = _named_ids(raw, _ledger_ids(engine))
+        ids = _frame_ids(engine)
+        named = _named_ids(raw, ids)
+        wid = named[0] if named else ids[-1] if ids else None
+        if wid and cites:
+            return [{"type": move, "actor": actor, "warrant": wid, "cites": cites}]
+        return []
+    if op == "amend_warrant":
+        ids = _frame_ids(engine)
+        named = _named_ids(raw, ids)
+        wid = named[0] if named else ids[-1] if ids else None
+        if wid:
+            return [{"type": move, "actor": actor, "warrant": wid, "text": raw}]
+        return []
+    if op == "insert_warrant":
+        ledger = _ledger_ids(engine)
+        cites = _named_ids(raw, ledger)
+        if not cites:
+            cites = [i for i in ledger if i.startswith("seed-")][:2]
+        if not cites and re.search(r"\bledger\b", low):
+            cites = ledger[:2]
+        gap = bool(re.search(r"\bgap\b", low)) and not cites
+        if not cites and not gap:
+            return []
+        return [{
+            "type": move,
+            "actor": actor,
+            "text": _propose_text(raw, move),
+            "cites": cites,
+            "gap": gap,
+        }]
+    return []
 
 
 def quorum_actions_from_text(player_text: str, engine, actor: str) -> list[dict[str, Any]]:
@@ -85,58 +179,20 @@ def quorum_actions_from_text(player_text: str, engine, actor: str) -> list[dict[
         return []
     low = raw.lower()
     actor = str(actor or "pc")
-    insert = _move_id(engine, "insert_warrant", "propose")
-    challenge = _move_id(engine, "open_challenge", "challenge")
-    cite = _move_id(engine, "add_cites", "cite")
-    retrieve = _move_id(engine, "reveal_fact", "retrieve")
-    seal = _move_id(engine, "seal_frame", "seal")
-    wait = _move_id(engine, "wait", "pass")
-
-    # Order matters: seal/pass/retrieve/challenge before the broader propose.
-    if _SEAL_RE.search(raw) and not _PROPOSE_RE.search(raw):
-        return [{"type": seal, "actor": actor}]
-    if _PASS_RE.search(raw) and _pass_ok(low):
-        return [{"type": wait, "actor": actor}]
-    if _RETRIEVE_RE.search(raw):
-        return [{"type": retrieve, "actor": actor}]
-    if _CHALLENGE_RE.search(raw):
-        ids = _frame_ids(engine)
-        named = _named_ids(raw, ids)
-        wid = named[0] if named else ids[0] if len(ids) == 1 else None
-        if wid:
-            return [{"type": challenge, "actor": actor, "warrant": wid}]
+    bindings = _bindings(engine)
+    chosen = _named_move(raw, bindings) or _shipped_move(raw, low, bindings)
+    if not chosen:
         return []
-    if _CITE_RE.search(raw) and not _PROPOSE_RE.search(raw):
-        cites = _named_ids(raw, _ledger_ids(engine))
-        ids = _frame_ids(engine)
-        named = _named_ids(raw, ids)
-        wid = named[0] if named else ids[-1] if ids else None
-        if wid and cites:
-            return [{"type": cite, "actor": actor, "warrant": wid, "cites": cites}]
-        return []
-    if _PROPOSE_RE.search(raw):
-        ledger = _ledger_ids(engine)
-        cites = _named_ids(raw, ledger)
-        if not cites:
-            # Default: ground on every seed cite the seat already knows.
-            cites = [i for i in ledger if i.startswith("seed-")][:2]
-        if not cites and re.search(r"\bledger\b", low):
-            cites = ledger[:2]
-        gap = bool(re.search(r"\bgap\b", low)) and not cites
-        if not cites and not gap:
-            return []
-        return [{
-            "type": insert,
-            "actor": actor,
-            "text": _propose_text(raw),
-            "cites": cites,
-            "gap": gap,
-        }]
-    return []
+    return _action_for(chosen[0], chosen[1], raw, engine, actor)
 
 
-def _pass_ok(low: str) -> bool:
-    """True when pass/hold/skip is the move, not propose/seal wording."""
-    if re.search(r"\bpropose\b|\bwarrant\b|\bseal\b|\bretrieve\b|\bchallenge\b|\bcite\b", low):
+def _pass_ok(low: str, present: dict[str, str] | None = None) -> bool:
+    """True when pass/hold/skip is the move, not another named protocol verb."""
+    words = ["warrant"]
+    if present:
+        words.extend(present)
+    else:
+        words.extend(("propose", "seal", "retrieve", "challenge", "cite"))
+    if re.search(r"\b(?:" + "|".join(re.escape(word) for word in words) + r")\b", low):
         return False
     return bool(re.search(r"\bpass\b|\bhold\b|\bskip\b", low))

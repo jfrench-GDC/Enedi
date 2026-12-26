@@ -5742,6 +5742,78 @@ with tempfile.TemporaryDirectory() as directory:
         }
     }
 
+    /// Quorum Engine editor with the Move name field. `cargo test shoot_quorum_move_name -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_quorum_move_name() {
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
+        let mut rt = Runtime::new(Studio::sample(), view, (1400.0, 1600.0), env);
+        rt.frame(0.0);
+        rt.state.show_my_rules();
+        rt.state.draft_name = rune::TextEdit::new("Rename Quorum");
+        rt.state.write_ruleset();
+        rt.state.show_design(model::DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.start_engine_named(model::EngineSpec::QUORUM);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "quorum-choose-propose");
+        settle(&mut rt);
+        std::fs::create_dir_all("/tmp/engine").ok();
+        paint_studio(&mut rt, 2800, 3200, "/tmp/engine/quorum-move-name.png");
+        click(&mut rt, "quorum-move-id");
+        press(&mut rt, rune::Key::End);
+        for _ in 0..16 {
+            press(&mut rt, rune::Key::Backspace);
+        }
+        type_into(&mut rt, "lodge");
+        click(&mut rt, "quorum-choose-cite");
+        settle(&mut rt);
+        click(&mut rt, "quorum-choose-lodge");
+        settle(&mut rt);
+        paint_studio(&mut rt, 2800, 3200, "/tmp/engine/quorum-move-renamed.png");
+        click(&mut rt, "quorum-move-id");
+        press(&mut rt, rune::Key::End);
+        for _ in 0..16 {
+            press(&mut rt, rune::Key::Backspace);
+        }
+        type_into(&mut rt, "Lodge Move");
+        rt.state.check();
+        rt.invalidate();
+        settle(&mut rt);
+        paint_studio(&mut rt, 2800, 3200, "/tmp/engine/quorum-move-invalid.png");
+
+        rt.state.surface = model::Surface::Desk;
+        rt.state.table_state = Some(serde_json::json!({
+            "status":"active",
+            "pc":{"role":"Archivist","attention":2,"refresh_attention":3},
+            "system":{"id":"quorum","family":"quorum","sheet":"quorum","hands":true,
+                "rail":{"play":"Frame","you":"Role","pack":"Ledger","hands":"Pulse"},
+                "layout":{"player":{"play":["actions"],"hero":["sheet"],"pack":["pack"],"hands":["hands"]}}},
+            "quorum":{"frame":[{"id":"w1","text":"Protect the signal","cites":["f1"]}],
+                 "ledger":[{"id":"f1","text":"The beacon is active"}],"cache_remaining":1,
+                 "offers":[
+                    {"id":"lodge","op":"insert_warrant"},
+                    {"id":"contest","op":"open_challenge"},
+                    {"id":"ground","op":"add_cites"},
+                    {"id":"rewrite","op":"amend_warrant"},
+                    {"id":"fetch","op":"reveal_fact"},
+                    {"id":"bind","op":"seal_frame"},
+                    {"id":"hold","op":"wait"}
+                 ],
+                 "desk":{"frame_label":"Frame","ledger_label":"Ledger",
+                    "frame_summary":"Frame: 1 warrant","ledger_summary":"Ledger: 1 fact",
+                    "frame_count":1,"ledger_count":1,"visible":true}}
+        }));
+        rt.invalidate();
+        settle(&mut rt);
+        paint_studio(&mut rt, 2800, 3200, "/tmp/engine/quorum-desk-renamed.png");
+    }
+
     /// The Engine page for a few families, tall. `cargo test shoot_engine_values -- --ignored`.
     #[test]
     #[ignore]
@@ -6620,6 +6692,106 @@ with tempfile.TemporaryDirectory() as directory:
         rt.frame(0.0);
         assert!(rt.find("quorum-frame").is_some());
         assert!(rt.find("quorum-pass").is_none());
+    }
+
+    #[test]
+    fn quorum_desk_uses_the_authored_move_names() {
+        let mut rt = studio();
+        rt.state.surface = model::Surface::Desk;
+        rt.state.table_state = Some(serde_json::json!({
+            "status":"active",
+            "pc":{"role":"Archivist","attention":2,"refresh_attention":3},
+            "system":{"id":"quorum","family":"quorum","sheet":"quorum","hands":true,
+                "rail":{"play":"Frame","you":"Role","pack":"Ledger","hands":"Pulse"},
+                "layout":{"player":{"play":["actions"],"hero":["sheet"],"pack":["pack"],"hands":["hands"]}}},
+            "quorum":{"frame":[{"id":"w1","text":"Protect the signal","cites":["f1"]}],
+                 "ledger":[{"id":"f1","text":"The beacon is active"}],"cache_remaining":1,
+                 "offers":[
+                    {"id":"lodge","op":"insert_warrant"},
+                    {"id":"contest","op":"open_challenge"},
+                    {"id":"ground","op":"add_cites"},
+                    {"id":"rewrite","op":"amend_warrant"},
+                    {"id":"fetch","op":"reveal_fact"},
+                    {"id":"bind","op":"seal_frame"},
+                    {"id":"hold","op":"wait"}
+                 ],
+                 "desk":{"frame_label":"Frame","ledger_label":"Ledger",
+                    "frame_summary":"Frame: 1 warrant","ledger_summary":"Ledger: 1 fact",
+                    "frame_count":1,"ledger_count":1,"visible":true}}
+        }));
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("quorum-lodge").is_some());
+        assert!(rt.find("quorum-contest-w1").is_some());
+        assert!(rt.find("quorum-fetch").is_some());
+        assert!(rt.find("quorum-bind").is_some());
+        assert!(rt.find("quorum-hold").is_some());
+        assert!(rt.find("quorum-propose").is_none());
+        click(&mut rt, "quorum-lodge");
+        assert!(rt.state.desk_line.text.contains("lodge a warrant"));
+    }
+
+    #[test]
+    fn quorum_engine_renames_a_move_from_the_name_field() {
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_name = rune::TextEdit::new("Rename Quorum");
+        rt.state.write_ruleset();
+        rt.state.show_design(model::DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.start_engine_named(model::EngineSpec::QUORUM);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "quorum-choose-propose");
+        settle(&mut rt);
+        assert!(rt.find("quorum-move-id").is_some());
+        click(&mut rt, "quorum-move-id");
+        press(&mut rt, rune::Key::End);
+        for _ in 0..16 {
+            press(&mut rt, rune::Key::Backspace);
+        }
+        type_into(&mut rt, "lodge");
+        click(&mut rt, "quorum-choose-cite");
+        settle(&mut rt);
+        let draft = rt.state.engine_draft().unwrap();
+        let lodge = draft
+            .quorum
+            .as_ref()
+            .unwrap()
+            .moves
+            .iter()
+            .find(|row| row.id == "lodge")
+            .unwrap();
+        assert_eq!(lodge.op.as_deref(), Some("insert_warrant"));
+        assert!(rt.find("quorum-choose-lodge").is_some());
+        assert!(rt.find("quorum-choose-propose").is_none());
+        click(&mut rt, "quorum-choose-lodge");
+        settle(&mut rt);
+        click(&mut rt, "quorum-move-id");
+        press(&mut rt, rune::Key::End);
+        for _ in 0..16 {
+            press(&mut rt, rune::Key::Backspace);
+        }
+        type_into(&mut rt, "Lodge Move");
+        click(&mut rt, "quorum-check");
+        settle(&mut rt);
+        assert!(rt.find("engine-note").is_some());
+        assert!(rt.state.engine_draft().unwrap().note.contains("Lodge Move"));
+        assert_eq!(
+            rt.state
+                .engine_draft()
+                .unwrap()
+                .quorum
+                .as_ref()
+                .unwrap()
+                .moves
+                .iter()
+                .find(|row| row.op.as_deref() == Some("insert_warrant"))
+                .unwrap()
+                .id,
+            "lodge"
+        );
     }
 
     #[test]

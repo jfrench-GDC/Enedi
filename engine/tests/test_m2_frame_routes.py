@@ -9,6 +9,7 @@ from dmcore import core_bridge, engines, kernels, systems
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.scenario import Scenario
+from dmcore.quorum_intent import quorum_actions_from_text
 from dmcore.session import Session, execute_action
 from dmcore.state import StateStore, pin_declarative_runtime
 from tests._util import FakeRoller
@@ -250,6 +251,17 @@ def test_a_renamed_move_plays_from_the_authored_protocol(tmp_path, monkeypatch):
     turn = session.turn(f"@lodge {SEED} Carrier holds", actor="ada")
     assert not turn.rejections
     assert seated._quorum_state()["frame"][0]["cites"] == [SEED]
+    intent = Engine(Scenario.from_dict(scene(profile["id"])).build_campaign("renamed-intent"),
+                    roller=FakeRoller([]))
+    assert quorum_actions_from_text(
+        f"I lodge a warrant citing {SEED}: Carrier holds", intent, "ada",
+    )[0]["type"] == "lodge"
+    assert quorum_actions_from_text("I propose a warrant citing " + SEED, intent, "ada") == []
+    shipped = Engine(Scenario.from_dict(scene("quorum")).build_campaign("shipped-intent"),
+                     roller=FakeRoller([]))
+    assert quorum_actions_from_text(
+        f"I propose a warrant citing {SEED}: Carrier holds", shipped, "ada",
+    )[0]["type"] == "propose"
 
 
 def test_a_renamed_protocol_without_a_frame_pin_stays_on_python(tmp_path, monkeypatch):

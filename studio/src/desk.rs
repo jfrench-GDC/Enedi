@@ -5800,6 +5800,29 @@ fn quorum_desk(q: &Value) -> Option<&Value> {
     q.get("desk").filter(|desk| desk.is_object())
 }
 
+fn quorum_move_id(q: &Value, op: &str, fallback: &str) -> String {
+    q.get("offers")
+        .and_then(Value::as_array)
+        .and_then(|rows| {
+            rows.iter().find_map(|row| {
+                (row.get("op").and_then(Value::as_str) == Some(op))
+                    .then(|| row.get("id").and_then(Value::as_str))
+                    .flatten()
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+            })
+        })
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+fn quorum_move_label(id: &str) -> String {
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 fn quorum_desk_label(q: &Value, key: &str, fallback: &str) -> String {
     quorum_desk(q)
         .map(|desk| string(desk, key))
@@ -5875,6 +5898,7 @@ fn quorum_protocol_cue(k: &Kit, state: &Value) -> Option<El> {
 fn quorum_ledger(k: &Kit, q: &Value) -> El {
     let rows = array(q, "ledger");
     let ledger_label = quorum_desk_label(q, "ledger_label", "Ledger");
+    let retrieve = quorum_move_id(q, "reveal_fact", "retrieve");
     let mut column = col()
         .w_full()
         .gap(4.0)
@@ -5883,7 +5907,7 @@ fn quorum_ledger(k: &Kit, q: &Value) -> El {
     if rows.is_empty() {
         return column.child(shell::prose(
             k,
-            "No citable facts yet. Retrieve from the cache.",
+            &format!("No citable facts yet. {retrieve} from the cache."),
         ));
     }
     for fact in rows {
@@ -5944,7 +5968,11 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
         .key("quorum-frame")
         .child(shell::kicker(k, &frame_label));
     if frame.is_empty() {
-        column = column.child(shell::prose(k, "Frame blank — propose a warrant."));
+        let insert = quorum_move_id(q, "insert_warrant", "propose");
+        column = column.child(shell::prose(
+            k,
+            &format!("Frame blank — {insert} a warrant."),
+        ));
     }
     for warrant in &frame {
         let cites = array_strings(warrant.get("cites")).join(", ");
@@ -6008,29 +6036,35 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
             chip
         }
     };
+    let insert = quorum_move_id(q, "insert_warrant", "propose");
+    let cite = quorum_move_id(q, "add_cites", "cite");
+    let challenge = quorum_move_id(q, "open_challenge", "challenge");
+    let retrieve = quorum_move_id(q, "reveal_fact", "retrieve");
+    let seal = quorum_move_id(q, "seal_frame", "seal");
+    let wait = quorum_move_id(q, "wait", "pass");
     let mut moves = vec![
         prompt_chip(
             k,
-            "Propose",
+            &quorum_move_label(&insert),
             "Warrant",
-            "I propose a warrant on the Frame with cites from the Ledger",
-            "quorum-propose",
+            &format!("I {insert} a warrant on the Frame with cites from the Ledger"),
+            &format!("quorum-{insert}"),
         ),
         prompt_chip(
             k,
-            "Cite",
+            &quorum_move_label(&cite),
             "Ledger fact",
-            "I cite Ledger facts onto a warrant",
-            "quorum-cite",
+            &format!("I {cite} Ledger facts onto a warrant"),
+            &format!("quorum-{cite}"),
         ),
     ];
     if frame.is_empty() {
         moves.push(prompt_chip(
             k,
-            "Challenge",
+            &quorum_move_label(&challenge),
             "A warrant",
-            "I challenge a warrant on the Frame",
-            "quorum-challenge",
+            &format!("I {challenge} a warrant on the Frame"),
+            &format!("quorum-{challenge}"),
         ));
     } else {
         for warrant in frame
@@ -6039,10 +6073,10 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
             .filter(|id| !id.is_empty())
         {
             moves.push(direct(
-                &format!("Challenge {warrant}"),
+                &format!("{} {warrant}", quorum_move_label(&challenge)),
                 "Warrant",
-                &format!("challenge-{warrant}"),
-                serde_json::json!({"type":"challenge","warrant":warrant}),
+                &format!("{challenge}-{warrant}"),
+                serde_json::json!({"type": challenge, "warrant": warrant}),
                 true,
             ));
         }
@@ -6052,24 +6086,24 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
         .and_then(Value::as_i64)
         .is_some_and(|count| count <= 0);
     moves.push(direct(
-        "Retrieve",
+        &quorum_move_label(&retrieve),
         "d6 vs opacity",
-        "retrieve",
-        serde_json::json!({"type":"retrieve"}),
+        &retrieve,
+        serde_json::json!({"type": retrieve}),
         !cache_empty,
     ));
     moves.push(direct(
-        "Seal",
+        &quorum_move_label(&seal),
         "Lock the Frame",
-        "seal",
-        serde_json::json!({"type":"seal"}),
+        &seal,
+        serde_json::json!({"type": seal}),
         !frame.is_empty(),
     ));
     moves.push(direct(
-        "Pass",
+        &quorum_move_label(&wait),
         "End your turn",
-        "pass",
-        serde_json::json!({"type":"pass"}),
+        &wait,
+        serde_json::json!({"type": wait}),
         true,
     ));
     column
