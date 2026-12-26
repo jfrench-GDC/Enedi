@@ -132,7 +132,10 @@ pub fn start_player() {
     crate::design::boot();
     spawn_local(async {
         match check_protocol().await {
-            Ok(()) => load_player().await,
+            Ok(()) => {
+                load_voice().await;
+                load_player().await;
+            }
             Err(message) => {
                 PLAYER.with(|desk| desk.borrow_mut().blocked = Some(message.clone()));
                 player_error(&message);
@@ -860,6 +863,37 @@ async fn player_run_then_reload(path: &str, body: serde_json::Value) {
     let _ = api(path, Some(body)).await;
     player_end_mutation();
     load_player().await;
+}
+
+fn can_record_in_page() -> bool {
+    bind::window().is_secure_context()
+}
+
+fn set_mic_disabled(disabled: bool) {
+    if let Some(button) =
+        by_id("mic").and_then(|el| el.dyn_into::<web_sys::HtmlButtonElement>().ok())
+    {
+        button.set_disabled(disabled);
+    }
+}
+
+async fn load_voice() {
+    let status = match fetch_json("/api/voice", "GET", None).await {
+        Ok((code, data)) if code < 400 => data,
+        _ => crate::voice::unreachable_voice(),
+    };
+    let can_record = can_record_in_page();
+    // The Wasm desk does not capture audio yet. Keep Voice disabled until it does.
+    let recorder_wired = false;
+    set_text(
+        "mic-note",
+        &crate::voice::voice_note(&status, can_record, recorder_wired),
+    );
+    set_mic_disabled(!crate::voice::voice_mic_enabled(
+        &status,
+        can_record,
+        recorder_wired,
+    ));
 }
 
 async fn load_player() {
