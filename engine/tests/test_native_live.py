@@ -35,14 +35,29 @@ def _wait_join(proc: subprocess.Popen, timeout: float = 20) -> str:
     assert proc.stdout is not None
     deadline = time.time() + timeout
     lines = []
+    saw_host = False
     while time.time() < deadline:
         line = proc.stdout.readline()
         if not line and proc.poll() is not None:
             raise AssertionError("live start stopped:\n" + "".join(lines) + (proc.stdout.read() or ""))
         lines.append(line)
+        if line.startswith("enedi-host "):
+            saw_host = True
         if "/join?k=" in line:
+            assert saw_host, "live start printed a join link before enedi-host:\n" + "".join(lines)
             return line.strip().split()[-1]
     raise AssertionError("live start printed no join link:\n" + "".join(lines))
+
+
+def _child_commands(pid: int) -> str:
+    return subprocess.check_output(["ps", "-o", "args=", "--ppid", str(pid)], text=True)
+
+
+def _assert_child_is_enedi_host(proc: subprocess.Popen) -> None:
+    children = _child_commands(proc.pid)
+    assert "enedi_host" in children, children
+    assert "dmcore.serve" not in children, children
+    assert "DungeonMaster" not in children, children
 
 
 def test_the_live_server_starts_the_native_host_for_a_procedure_table(tmp_path):
@@ -81,6 +96,7 @@ def test_the_live_server_starts_the_native_host_for_a_procedure_table(tmp_path):
     try:
         join = _wait_join(proc)
         assert "/join?k=" in join, join
+        _assert_child_is_enedi_host(proc)
         with urllib.request.urlopen(join, timeout=10) as response:
             page = response.read().decode("utf-8", "replace")
         assert response.status == 200
@@ -120,6 +136,7 @@ def test_the_cli_starts_the_native_host_instead_of_the_python_loop(tmp_path):
     try:
         join = _wait_join(proc)
         assert "/join?k=" in join, join
+        _assert_child_is_enedi_host(proc)
         with urllib.request.urlopen(join, timeout=10) as response:
             assert response.status == 200
         state_url = join.split("/join", 1)[0] + "/api/state"
@@ -129,6 +146,44 @@ def test_the_cli_starts_the_native_host_instead_of_the_python_loop(tmp_path):
         assert body.get("seats") or body.get("party") or body.get("ok") is True
     finally:
         _stop(proc)
+
+
+def test_live_serve_refuses_when_the_native_host_is_missing(monkeypatch, tmp_path, capsys):
+    from dmcore import serve
+
+    monkeypatch.setattr(serve, "native_host_bin", lambda: None)
+    code = serve.main(
+        [
+            "--scenario",
+            str(_scenario(tmp_path)),
+            "--db",
+            str(tmp_path / "missing.sqlite"),
+            "--campaign",
+            "dock",
+            "--reset",
+        ]
+    )
+    assert code == 1
+    assert "build enedi_host before starting a live table" in capsys.readouterr().err
+
+
+def test_live_cli_refuses_when_the_native_host_is_missing(monkeypatch, tmp_path, capsys):
+    from dmcore import cli
+    from dmcore import serve
+
+    monkeypatch.setattr(serve, "native_host_bin", lambda: None)
+    code = cli.main(
+        [
+            "--scenario",
+            str(_scenario(tmp_path)),
+            "--db",
+            str(tmp_path / "cli-missing.sqlite"),
+            "--campaign",
+            "cli-dock",
+        ]
+    )
+    assert code == 1
+    assert "build enedi_host before starting a live table" in capsys.readouterr().err
 
 
 def _stop(proc: subprocess.Popen) -> None:

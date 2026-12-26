@@ -133,11 +133,92 @@ def _townsman(state: dict) -> dict | None:
 
 
 def _stop(worker: subprocess.Popen) -> None:
+    if worker.poll() is not None:
+        return
     if worker.stdin:
-        worker.stdin.write(json.dumps({"op": "shutdown"}) + "\n")
+        try:
+            worker.stdin.write(json.dumps({"op": "shutdown"}) + "\n")
+            worker.stdin.flush()
+        except BrokenPipeError:
+            pass
+    try:
+        worker.wait(timeout=5)
+        return
+    except subprocess.TimeoutExpired:
+        worker.kill()
+        worker.wait(timeout=5)
+
+
+def test_catalog_worker_exits_cleanly_when_the_reply_pipe_closes(tmp_path):
+    worker = _worker(tmp_path)
+    try:
+        ready = worker.stdout.readline() if worker.stdout else ""
+        assert "enedi-catalog-worker ready" in ready
+        assert worker.stdout is not None and worker.stdin is not None
+        worker.stdout.close()
+        worker.stdin.write(
+            json.dumps({"method": "GET", "path": "/api/state", "seat": "pc", "gm": True}) + "\n"
+        )
         worker.stdin.flush()
-    worker.kill()
-    worker.wait(timeout=5)
+        code = worker.wait(timeout=5)
+        err = worker.stderr.read() if worker.stderr else ""
+        assert code == 0, err
+        assert "BrokenPipeError" not in err, err
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+            worker.wait(timeout=5)
+
+
+def test_catalog_worker_gm_act_keeps_a_secret_across_restart(tmp_path):
+    secret = "the tide covers a locked chest"
+    worker = _worker(tmp_path)
+    try:
+        ready = worker.stdout.readline() if worker.stdout else ""
+        assert "enedi-catalog-worker ready" in ready
+        noted = _ask(
+            worker,
+            {
+                "method": "POST",
+                "path": "/api/gm/act",
+                "seat": "",
+                "gm": True,
+                "body": {"op": "add_fact", "text": secret, "secret": True, "reveal": False},
+            },
+        )
+        assert noted["status"] == 200, noted
+        world = _ask(worker, {"method": "GET", "path": "/api/gm/world", "seat": "", "gm": True})
+        assert world["status"] == 200, world
+        texts = [row.get("text") for row in world["body"].get("facts") or [] if isinstance(row, dict)]
+        assert secret in texts, world
+        player = _ask(worker, {"method": "GET", "path": "/api/state", "seat": "pc", "gm": False})
+        assert player["status"] == 200, player
+        assert secret not in json.dumps(player["body"]), player
+        refused = _ask(
+            worker,
+            {
+                "method": "POST",
+                "path": "/api/gm/act",
+                "seat": "pc",
+                "gm": False,
+                "body": {"op": "add_fact", "text": secret, "secret": True, "reveal": False},
+            },
+        )
+        assert refused["status"] == 403, refused
+    finally:
+        _stop(worker)
+
+    resumed = _worker(tmp_path, reset=False)
+    try:
+        ready = resumed.stdout.readline() if resumed.stdout else ""
+        assert "enedi-catalog-worker ready" in ready
+        world = _ask(resumed, {"method": "GET", "path": "/api/gm/world", "seat": "", "gm": True})
+        texts = [row.get("text") for row in world["body"].get("facts") or [] if isinstance(row, dict)]
+        assert secret in texts, world
+        player = _ask(resumed, {"method": "GET", "path": "/api/state", "seat": "pc", "gm": False})
+        assert secret not in json.dumps(player["body"]), player
+    finally:
+        _stop(resumed)
 
 
 def test_catalog_worker_strikes_a_real_foe_and_keeps_it_across_restart(tmp_path):

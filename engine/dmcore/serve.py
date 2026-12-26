@@ -5168,7 +5168,16 @@ def catalog_dispatch(app: App, request: dict) -> tuple[int, dict]:
         except EngineError as err:
             return refused(str(err))
         return 200, state
-    if path in ("/api/act", "/api/gm/act"):
+    if path == "/api/gm/act":
+        if not gm:
+            return 403, {"error": "the GM screen is for the host"}
+        app.gm_desk()
+        try:
+            result = app.commit_action(App.gm_act, body)
+        except (EngineError, ValueError, TypeError) as err:
+            return 400, {"error": str(err)}
+        return 200, {"ok": True, "result": result, "message": result.get("message", "")}
+    if path == "/api/act":
         ok, err, payload = app.commit_action(
             App.run_act, body, player_only=not gm)
         return (200, payload) if ok else refused(err, payload)
@@ -5197,7 +5206,11 @@ def catalog_worker_main(args) -> int:
     except (OSError, ValueError) as exc:
         print(exc, file=sys.stderr)
         return 1
-    print("enedi-catalog-worker ready", flush=True)
+    try:
+        print("enedi-catalog-worker ready", flush=True)
+    except BrokenPipeError:
+        app.store.close()
+        return 0
     try:
         for line in sys.stdin:
             line = line.strip()
@@ -5206,13 +5219,21 @@ def catalog_worker_main(args) -> int:
             try:
                 request = json.loads(line)
             except json.JSONDecodeError:
-                print(json.dumps({"status": 400, "body": {"error": "bad worker request"}}), flush=True)
+                try:
+                    print(json.dumps({"status": 400, "body": {"error": "bad worker request"}}), flush=True)
+                except BrokenPipeError:
+                    return 0
                 continue
             if request.get("op") == "shutdown":
                 break
             with app.lock:
                 status, body = catalog_dispatch(app, request)
-            print(json.dumps({"status": status, "body": body}, ensure_ascii=False, default=str), flush=True)
+            try:
+                print(json.dumps({"status": status, "body": body}, ensure_ascii=False, default=str), flush=True)
+            except BrokenPipeError:
+                return 0
+    except BrokenPipeError:
+        return 0
     finally:
         app.store.close()
     return 0
@@ -5392,75 +5413,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     if native is not None:
         return native
-    if args.public_url and args.host == "127.0.0.1":
-        p.error("--public-url needs a reachable bind address (try --host 0.0.0.0).")
-    if args.host not in ("127.0.0.1", "0.0.0.0", "::", "::1"):
-        p.error("Use --host 127.0.0.1 for this PC only, or 0.0.0.0 for LAN phones.")
-
-    if args.db != ":memory:":
-        os.makedirs(os.path.dirname(os.path.abspath(args.db)), exist_ok=True)
-
-    provider = build_provider("scripted" if args.manual else args.provider, model=args.model,
-                              decider_model=args.decider, auto_local=True)
-    try:
-        # WWW / role-scoped / human-GM tables get a distinct guest invite so the
-        # public join QR cannot open GM mutations. Solo LAN keeps a single token.
-        scoped = bool(args.role_scoped or args.manual or args.public_url)
-        app = build_app(args.scenario, db=args.db, campaign_id=args.campaign,
-                        provider=provider, seed=args.seed, reset=args.reset,
-                        token=args.token, public_url=args.public_url, manual=args.manual,
-                        guest_token=secrets.token_urlsafe(24) if scoped else None,
-                        validate=True, force=args.force,
-                        play_source=args.play_source,
-                        deterministic=not args.non_deterministic)
-    except (OSError, ValueError) as exc:
-        print(exc, file=sys.stderr)
-        return 1
-    httpd = make_server(app, args.host, args.port)
-    port = httpd.server_address[1]
-    token = app.token
-    seats = app._party_pcs()
-
-    print("\nDungeonMaster — multiplayer phone server")
-    print(f"  campaign: {app.engine.campaign.id}")
-    print(f"  seats: {len(seats)} ({', '.join(e.name for e in seats) or 'none'})")
-    print(f"  provider: {provider.name}"
-          + (f" ({getattr(provider, 'model', '')})" if getattr(provider, "model", "") else ""))
-    if provider.name == "scripted" and not args.manual:
-        print("  [!] No local model reachable — using the scripted GM. "
-              "Start Ollama for the real GM.")
-    print("\nPlayers join (scan QR on GM screen, or open):")
-    lan = args.host in ("0.0.0.0", "")
-    links = table_host.join_links(
-        public_url=app.public_url or "",
-        port=port,
-        token=token,
-        guest_token=app.guest_token or "",
-        lan=lan,
-        lan_ips=lan_ips(),
-    )
-    for link in links:
-        print(f"  {link}")
-    print(f"\n  http://127.0.0.1:{port}/app?k={token}     (Studio — start here)")
-    print(f"  http://127.0.0.1:{port}/gm?k={token}      (GM master screen + QR)")
-    print(f"  http://127.0.0.1:{port}/?k={token}        (desk / seated play)")
-    print(f"  http://127.0.0.1:{port}/edit?k={token}    (scenario editor)")
-    print(f"  http://127.0.0.1:{port}/rules?k={token}   (rules editor)")
-    print("\nKeep this terminal open. Ctrl-C stops the server.")
-    if args.host == "0.0.0.0" and not app.public_url:
-        print("If the phone cannot connect, allow Python through the macOS firewall "
-              "and check both devices are on the same network. "
-              "For WWW play, pass --public-url https://your-host.")
-    print()
-
-    try:
-        httpd.serve_forever()
-    except KeyboardInterrupt:
-        print("\nStopping.")
-    finally:
-        httpd.server_close()
-        app.store.close()
-    return 0
+    print("build enedi_host before starting a live table", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

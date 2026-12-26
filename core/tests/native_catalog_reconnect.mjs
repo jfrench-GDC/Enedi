@@ -88,6 +88,19 @@ async function pageState(page) {
   });
 }
 
+async function pageWorld(page) {
+  return page.evaluate(async () => {
+    const response = await fetch("/api/gm/world", { credentials: "same-origin" });
+    return { status: response.status, body: await response.json() };
+  });
+}
+
+function payloadText(value) {
+  return JSON.stringify(value);
+}
+
+const SECRET = "the tide covers a locked chest";
+
 async function waitDesk(page) {
   await page.waitForFunction(() => !document.querySelector("#status"), null, { timeout: 30000 });
   await page.waitForTimeout(400);
@@ -216,17 +229,36 @@ try {
   if (guestSeats.some((row) => row && row.id === "pc" && row.open === true)) {
     throw new Error(`the occupied seat is still open: ${JSON.stringify(guestSeats)}`);
   }
-  if (JSON.stringify((await pageState(guest)).body).includes("the fog hides a second skiff")) {
-    throw new Error("the second page saw a GM secret");
-  }
-  if (JSON.stringify(afterStrike.body).includes("the fog hides a second skiff")) {
-    throw new Error("the player page saw a GM secret");
-  }
-
   await openDesk(gm, "/gm?k=host-token");
   const gmText = await gm.locator("body").innerText();
   if (gmText.includes("Sign in to play")) {
     throw new Error("the GM page still draws the account overlay");
+  }
+  const fact = gm.getByLabel("Fact");
+  await fact.waitFor({ timeout: 15000 });
+  await fact.click({ force: true });
+  await fact.fill(SECRET);
+  const noted = gm.waitForResponse(
+    (response) => response.url().includes("/api/gm/act") && response.request().method() === "POST",
+    { timeout: 15000 },
+  );
+  await clickNamed(gm, "Keep secret");
+  const noteReply = await noted;
+  if (!noteReply.ok()) throw new Error(`GM secret refused ${noteReply.status()}`);
+  const gmWorld = await pageWorld(gm);
+  const gmFacts = (gmWorld.body.facts || []).map((row) => row && row.text);
+  if (!gmFacts.includes(SECRET)) {
+    throw new Error(`GM world missed the secret: ${JSON.stringify(gmWorld.body.facts)}`);
+  }
+  if (payloadText((await pageState(guest)).body).includes(SECRET)) {
+    throw new Error("the second page saw a GM secret");
+  }
+  if (payloadText((await pageState(player)).body).includes(SECRET)) {
+    throw new Error("the player page saw a GM secret");
+  }
+  const guestWorld = await pageWorld(guest);
+  if (guestWorld.status === 200 && payloadText(guestWorld.body).includes(SECRET)) {
+    throw new Error("the second page read the GM world");
   }
 
   await stopHost(host);
@@ -259,6 +291,17 @@ try {
   const playerText = await player.locator("body").innerText();
   if (!playerText.includes("Release my seat") || playerText.includes("Choose a seat.")) {
     throw new Error(`player lost the seat on the desk: ${playerText.slice(0, 400)}`);
+  }
+  if (payloadText(playerAfter.body).includes(SECRET)) {
+    throw new Error("the player page saw a GM secret after restart");
+  }
+  if (payloadText((await pageState(guest)).body).includes(SECRET)) {
+    throw new Error("the second page saw a GM secret after restart");
+  }
+  const gmAfter = await pageWorld(gm);
+  const keptFacts = (gmAfter.body.facts || []).map((row) => row && row.text);
+  if (!keptFacts.includes(SECRET)) {
+    throw new Error(`GM secret did not survive the restart: ${JSON.stringify(gmAfter.body.facts)}`);
   }
   console.log("catalogue browser reconnect proof passed");
 } finally {

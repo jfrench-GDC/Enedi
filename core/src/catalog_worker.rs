@@ -110,6 +110,16 @@ impl Drop for CatalogWorker {
             let _ = writeln!(stdin, "{}", json!({"op": "shutdown"}));
             let _ = stdin.flush();
         }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                _ => break,
+            }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

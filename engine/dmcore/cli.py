@@ -218,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         if native is not None:
             return native
+        print("build enedi_host before starting a live table", file=sys.stderr)
+        return 1
     _build(args)
     return 0
 
