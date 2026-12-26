@@ -136,6 +136,7 @@ fn upsert_balance(
     }
     rows.push(Balance {
         other_write: None,
+        per_character: None,
         sheet: None,
         visibility: None,
         missing: None,
@@ -485,6 +486,7 @@ fn lower_play(
             amount: Amount::Literal(cost),
         }],
         available: None,
+        target: None,
     });
 }
 
@@ -1214,6 +1216,20 @@ fn lower_number(path: &str, amount: &Amount) -> Result<Value, Fault> {
             reading,
             at,
         } => {
+            if let Some(id) = key.strip_prefix("aim.zone.") {
+                let mut node = json!({"ref": format!("aim.zone.{id}")});
+                if let Some(reading) = reading {
+                    node["reading"] = json!(reading);
+                }
+                if let Some(at) = at {
+                    node["at"] = if at.is_object() {
+                        at.as_ref().clone()
+                    } else {
+                        json!({"lit": at.as_ref()})
+                    };
+                }
+                return Ok(node);
+            }
             let parts = key.split('.').collect::<Vec<_>>();
             let [owner, kind, id] = parts.as_slice() else {
                 return Err(fault(path, "INVALID_REFERENCE", key.clone()));
@@ -1295,14 +1311,19 @@ fn lower_effect(path: &str, effect: &Effect) -> Result<Value, Fault> {
             Ok(json!({"op":"call","procedure":id,"inputs":{}}))
         }
         Effect::AdjustOther { account, delta } => {
-            let Some(("resource", id)) = hosted_balance(account) else {
+            let Some((kind, id)) = hosted_balance(account) else {
                 return Err(fault(
                     path,
                     "NOT_EXECUTABLE",
-                    format!("unknown resource {account}"),
+                    format!("unknown balance {account}"),
                 ));
             };
-            Ok(json!({"op":"adjust","resource":id,"target":"other","amount":{"lit":delta}}))
+            let op = if kind == "resource" {
+                "adjust"
+            } else {
+                "advance"
+            };
+            Ok(json!({"op":op,(kind):id,"target":"other","amount":{"lit":delta}}))
         }
         Effect::Adjust { account, delta } => {
             let Amount::Literal(amount) = delta else {
@@ -1441,6 +1462,9 @@ fn lower_procedure(ruleset: &Ruleset, procedure: &Procedure) -> Result<Value, Fa
     }
     if !costs.is_empty() {
         row["cost"] = Value::Array(costs);
+    }
+    if let Some(target) = procedure.target {
+        row["target"] = json!(target);
     }
     Ok(row)
 }
@@ -1693,6 +1717,12 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
             "initial": track.initial,
         });
         copy_balance_policy(&mut row, track);
+        if track.per_character == Some(true) {
+            row["owner"] = json!("personal");
+            if let Some(allow) = track.other_write {
+                row["other_write"] = json!(allow);
+            }
+        }
         tracks.push(row);
     }
     let mut values = Vec::new();

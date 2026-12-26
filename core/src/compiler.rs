@@ -83,9 +83,13 @@ impl Checks {
         }
     }
     fn amount(&mut self, src: &str, path: &str, a: &Amount) {
-        let Some(k) = a.read_key() else {
+        let Some(raw) = a.read_key() else {
             return;
         };
+        let opposed = raw
+            .strip_prefix("aim.zone.")
+            .map(|id| format!("actor.zone.{id}"));
+        let k = opposed.as_deref().unwrap_or(raw);
         let accepted = &["value", "field", "resource", "track", "zone", "card"];
         if !self.kinds.contains_key(k) {
             self.link(src, path, k, accepted);
@@ -133,14 +137,19 @@ impl Checks {
                 self.amount(src, &format!("{path}/value"), value);
             }
             Effect::AdjustOther { account, .. } => {
-                self.link(src, &format!("{path}/account"), account, &["resource"]);
+                self.link(
+                    src,
+                    &format!("{path}/account"),
+                    account,
+                    &["resource", "track"],
+                );
                 if !self.other_writes.contains(account)
                     || src.split('.').next() != account.split('.').next()
                 {
                     self.error(
                         &format!("{path}/account"),
                         "OTHER_WRITE_DENIED",
-                        "Enable other-seat changes on a personal resource",
+                        "Enable other-seat changes on a personal resource or track",
                     );
                 }
             }
@@ -320,16 +329,24 @@ pub fn compile(doc: &Ruleset) -> Report {
     for (rows, kind) in [(&r.tracks, "track"), (&r.resources, "resource")] {
         for x in rows {
             let key = format!("{}.{kind}.{}", x.owner, x.id);
+            let character = r
+                .owners
+                .iter()
+                .any(|o| o.id == x.owner && o.scope == Scope::Character);
+            if x.per_character.is_some() && (kind != "track" || !character) {
+                c.error(
+                    &format!("{}/per_character", c.report.index[&key]),
+                    "INVALID_BINDING",
+                    "Only a character-owned track can be stored per character",
+                );
+            }
             if let Some(allowed) = x.other_write {
-                let personal = kind == "resource"
-                    && r.owners
-                        .iter()
-                        .any(|o| o.id == x.owner && o.scope == Scope::Character);
+                let personal = character && (kind == "resource" || x.per_character == Some(true));
                 if allowed && !personal {
                     c.error(
                         &format!("{}/other_write", c.report.index[&key]),
                         "INVALID_BINDING",
-                        "Only a personal resource can allow other-seat changes",
+                        "Only a personal resource or track can allow other-seat changes",
                     );
                 } else if allowed {
                     c.other_writes.insert(key.clone());
@@ -416,6 +433,21 @@ pub fn compile(doc: &Ruleset) -> Report {
     });
     each!(zones, "zone", |x, key, path| {
         c.numeric.insert(key.to_string());
+        if !x.opposed_icons.is_empty()
+            && (x.visibility != Visibility::Owner
+                || !r
+                    .owners
+                    .iter()
+                    .any(|o| o.id == x.owner && o.scope == Scope::Character)
+                || x.opposed_icons.iter().any(|icon| !atom(icon))
+                || x.opposed_icons.iter().collect::<BTreeSet<_>>().len() != x.opposed_icons.len())
+        {
+            c.error(
+                &format!("{path}/opposed_icons"),
+                "INVALID_BINDING",
+                "Choose distinct icons on an owner-visible personal pile",
+            );
+        }
         c.register(
             format!("{key}.visibility.{}", visibility_name(x.visibility)),
             "visibility",
@@ -467,6 +499,13 @@ pub fn compile(doc: &Ruleset) -> Report {
     each!(procedures, "procedure", |x, key, path| {
         if x.steps.is_empty() {
             c.error(path, "EMPTY_PROCEDURE", key)
+        }
+        if x.target.is_some() && x.access != Access::Player {
+            c.error(
+                &format!("{path}/target"),
+                "INVALID_BINDING",
+                "Only a player action selects a scene target",
+            );
         }
         for (k, cost) in x.costs.iter().enumerate() {
             c.cost(key, &format!("{path}/costs/{k}"), cost);

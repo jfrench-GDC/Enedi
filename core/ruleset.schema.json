@@ -412,6 +412,14 @@
           ],
           "x-enedi-role": "executable"
         },
+        "per_character": {
+          "description": "Tracks are shared unless explicitly stored once per character.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-enedi-role": "executable"
+        },
         "visibility": {
           "description": "Who may see this balance. Absent keeps the current seat view.",
           "anyOf": [
@@ -604,6 +612,14 @@
         },
         "cards": {
           "description": "Cards placed here when the zone is declared. Empty when it starts bare.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-enedi-role": "executable"
+        },
+        "opposed_icons": {
+          "description": "Only these icon totals may defend against an action targeting the owner.",
           "type": "array",
           "items": {
             "type": "string"
@@ -1450,6 +1466,18 @@
             }
           ],
           "x-enedi-role": "executable"
+        },
+        "target": {
+          "description": "An explicit audience for actions that select someone in the scene.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcedureTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-enedi-role": "executable"
         }
       },
       "additionalProperties": false,
@@ -2043,6 +2071,12 @@
         "lt",
         "gte",
         "lte"
+      ]
+    },
+    "ProcedureTarget": {
+      "type": "string",
+      "enum": [
+        "other_actor"
       ]
     },
     "Action": {

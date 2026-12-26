@@ -341,7 +341,7 @@ impl<'a> Trial<'a> {
                     .push(json!({"account":account,"before":before,"after":after}));
             }
             Effect::AdjustOther { account, delta } => {
-                crate::offers::require_target(self.target_view, &self.actor, &self.aim)?;
+                crate::offers::require_target(self.target_view, &self.actor, &self.aim, false)?;
                 let resource = find!(self.r.resources, "resource", account);
                 if resource.other_write != Some(true) || resource.owner != self.actor {
                     return Err("Other seat change denied".into());

@@ -1597,6 +1597,12 @@ fn restrict_view_seats(command: &mut Value, campaign: &Value) {
     let Some(view) = command.get_mut("view").and_then(Value::as_object_mut) else {
         return;
     };
+    // The expanded scene audience is opt-in. Unlike the UI projection sent
+    // with an action, these facts come from the saved campaign, not its caller.
+    view.insert(
+        "scene_actors".into(),
+        Value::Array(scene_actors(campaign, &party)),
+    );
     let Some(rows) = view.get("seats").and_then(Value::as_array) else {
         return;
     };
@@ -1606,6 +1612,52 @@ fn restrict_view_seats(command: &mut Value, campaign: &Value) {
         .cloned()
         .collect();
     view.insert("seats".into(), json!(kept));
+}
+
+fn scene_actors(campaign: &Value, party: &[String]) -> Vec<Value> {
+    let mut actors = Vec::new();
+    let mut project = |entity: &Value, key: Option<&str>| {
+        let Some(id) = entity["id"].as_str().or(key).filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let Some(kind @ ("pc" | "npc" | "enemy")) = entity["kind"].as_str() else {
+            return;
+        };
+        if kind == "pc" && !party.iter().any(|seat| seat == id) {
+            return;
+        }
+        let data = &entity["data"];
+        let location = data["location"]
+            .as_str()
+            .filter(|loc| !loc.is_empty())
+            .or_else(|| {
+                if kind == "pc" {
+                    campaign["current_location"].as_str()
+                } else {
+                    None
+                }
+            });
+        let alive = data["hp"].as_i64().is_none_or(|hp| hp > 0)
+            && !data["conditions"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|c| c == "dead"));
+        actors.push(json!({"id":id,"name":entity["name"],"kind":kind,
+            "location":location,"alive":alive,"hidden":data["hidden"].as_bool().unwrap_or(false)}));
+    };
+    match campaign.get("entities") {
+        Some(Value::Object(map)) => {
+            for (key, entity) in map {
+                project(entity, Some(key));
+            }
+        }
+        Some(Value::Array(rows)) => {
+            for entity in rows {
+                project(entity, None);
+            }
+        }
+        _ => {}
+    }
+    actors
 }
 
 fn keep_party_session_seats(session: &mut Value, campaign: &Value) {

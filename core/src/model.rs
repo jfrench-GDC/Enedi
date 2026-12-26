@@ -101,6 +101,9 @@ pub struct Balance {
     pub sheet: Option<SheetBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other_write: Option<bool>,
+    /// Tracks are shared unless explicitly stored once per character.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per_character: Option<bool>,
     /// Who may see this balance. Absent keeps the current seat view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<Visibility>,
@@ -126,6 +129,9 @@ pub struct Zone {
     /// Cards placed here when the zone is declared. Empty when it starts bare.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cards: Vec<String>,
+    /// Only these icon totals may defend against an action targeting the owner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opposed_icons: Vec<String>,
 }
 record!(Deck {id:String,owner:String,zone:String,cards:Vec<String>});
 record!(ObjectType {id:String,owner:String,fields:Vec<String>});
@@ -179,6 +185,14 @@ pub struct Procedure {
     /// When the procedure may be offered. Absent when it is always available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub available: Option<Guard>,
+    /// An explicit audience for actions that select someone in the scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<ProcedureTarget>,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcedureTarget {
+    OtherActor,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]

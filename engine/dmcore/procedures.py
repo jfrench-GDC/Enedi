@@ -61,7 +61,7 @@ _DOC_KEYS = {
 }
 _PROC_KEYS = {
     "id", "label", "player_action", "automation_level", "inputs", "outputs", "actor", "available", "cost", "reads",
-    "steps", "visibility", "group", "when", "sources",
+    "steps", "visibility", "group", "when", "sources", "target",
 }
 _STEP_COMMON = {"op", "as", "scope", "lifetime", "visibility", "label", "source", "version"}
 _STEP_KEYS = {
@@ -107,7 +107,7 @@ _STEP_KEYS = {
     },
     "emit": _STEP_COMMON | {"event", "for", "payload"},
     "end": _STEP_COMMON | {"outcome"},
-    "advance": _STEP_COMMON | {"track", "amount"},
+    "advance": _STEP_COMMON | {"track", "amount", "target"},
     "unlock": _STEP_COMMON | {"ability", "target"},
     "target": _STEP_COMMON | {"who", "of"},
     "reroll": _STEP_COMMON | {"roll", "count", "indices", "success_at", "sides"},
@@ -272,7 +272,13 @@ def _value_type(node: Any, env: dict, path: str, diags: list) -> str:
             else:
                 if reading not in PILE_READINGS:
                     diags.append(_diag(path + ".reading", "unknown reading"))
-                if not (name.startswith("zone.") or name.startswith("card.")):
+                if name.startswith("aim.zone."):
+                    if reading != "icons":
+                        diags.append(_diag(path, "an opposed pile reading is icons"))
+                    at = node.get("at")
+                    if not isinstance(at, dict) or not isinstance(at.get("lit"), str) or not at.get("lit"):
+                        diags.append(_diag(path + ".at", "name the opposed icon"))
+                elif not (name.startswith("zone.") or name.startswith("card.")):
                     diags.append(_diag(path, "a pile reading needs a zone or a card"))
                 if reading == "icons" and not node.get("at"):
                     diags.append(_diag(path + ".at", "an icon reading needs the icon name"))
@@ -427,6 +433,12 @@ def diagnose(document: dict) -> list:
                 hi is not None and (not _is_int(hi) or start > hi)
             ):
                 diags.append(_diag(path, "check the starting value and track bounds"))
+            if "owner" in row and row.get("owner") not in ("personal", "shared"):
+                diags.append(_diag(path + ".owner", "a track is shared unless it belongs to each character"))
+            if "other_write" in row and type(row["other_write"]) is not bool:
+                diags.append(_diag(path + ".other_write", "choose a personal track and a boolean permission"))
+            elif row.get("other_write") is True and row.get("owner") != "personal":
+                diags.append(_diag(path + ".other_write", "choose a personal track and a boolean permission"))
         else:
             diags.append(_diag(path, "a track needs an id"))
 
@@ -435,13 +447,25 @@ def diagnose(document: dict) -> list:
         if not isinstance(row, dict):
             diags.append(_diag(path, "a zone needs an id"))
             continue
-        _unknown(row, path, {"id", "initial", "owner", "visibility"}, diags)
+        _unknown(row, path, {"id", "initial", "owner", "visibility", "opposed_icons"}, diags)
         _id(row.get("id"), path + ".id", diags)
         if "owner" in row and not str(row.get("owner") or "").strip():
             diags.append(_diag(path + ".owner", "unknown ownership"))
         visibility = row.get("visibility")
         if visibility is not None and visibility not in VISIBILITY:
             diags.append(_diag(path + ".visibility", "unknown visibility"))
+        if "opposed_icons" in row:
+            icons = row.get("opposed_icons")
+            if (row.get("owner") != "personal" or (visibility or "owner") != "owner"
+                    or not isinstance(icons, list) or not icons):
+                diags.append(_diag(path + ".opposed_icons", "choose icons on an owner-visible personal pile"))
+            else:
+                seen = set()
+                for icon in icons:
+                    name = _id(icon, path + ".opposed_icons", diags)
+                    if name in seen:
+                        diags.append(_diag(path + ".opposed_icons", "duplicate icon"))
+                    seen.add(name)
     for index, row in enumerate(document.get("cards") or []):
         path = f"cards.{index}"
         if isinstance(row, str):
@@ -473,6 +497,8 @@ def diagnose(document: dict) -> list:
         _unknown(proc, path, _PROC_KEYS, diags)
         if "player_action" in proc and not isinstance(proc["player_action"], bool):
             diags.append(_diag(path + ".player_action", "choose player action or internal call"))
+        if "target" in proc and (proc.get("target") != "other_actor" or proc.get("player_action") is not True):
+            diags.append(_diag(path + ".target", "select another scene actor on a player action"))
         pid = _id(proc.get("id"), path + ".id", diags)
         path = f"procedures.{pid or index}"
         if pid in by_id:
@@ -528,6 +554,7 @@ def diagnose(document: dict) -> list:
         for zone in document.get("zones") or []:
             if isinstance(zone, dict) and zone.get("id"):
                 env[f"zone.{zone['id']}"] = "collection"
+                env[f"aim.zone.{zone['id']}"] = "collection"
         for card in document.get("cards") or []:
             if isinstance(card, dict) and card.get("id"):
                 env[f"card.{card['id']}"] = "card"
@@ -538,6 +565,8 @@ def diagnose(document: dict) -> list:
             if isinstance(guard, dict) and any(key in guard for key in ("calc", "all", "any")):
                 if _value_type(guard, env, path + ".available", diags) != "boolean":
                     diags.append(_diag(path + ".available", "a requirement must be boolean"))
+            if _mentions_opposed(guard):
+                diags.append(_diag(path + ".available", "an opposed pile is read when the action resolves"))
         for cost in proc.get("cost") or []:
             cpath = path + ".cost"
             if not isinstance(cost, dict) or cost.get("resource") not in resources:
@@ -556,7 +585,7 @@ def diagnose(document: dict) -> list:
             steps = []
         assigned: set[str] = set()
         calls[pid] = []
-        _walk_steps(steps, env, assigned, calls[pid], f"{path}.steps", diags, resources, known)
+        _walk_steps(steps, env, assigned, calls[pid], f"{path}.steps", diags, resources, known, tracks)
         for out in proc.get("outputs") or []:
             if not isinstance(out, dict) or out.get("type") not in TYPES:
                 diags.append(_diag(path + ".outputs", "an output needs a name and a type"))
@@ -578,7 +607,21 @@ def diagnose(document: dict) -> list:
     return diags
 
 
-def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=None) -> None:
+def _mentions_opposed(node) -> bool:
+    if isinstance(node, dict):
+        if "lit" in node:
+            return False
+        ref = node.get("ref")
+        if isinstance(ref, str) and ref.startswith("aim.zone."):
+            return True
+        return any(_mentions_opposed(value) for value in node.values())
+    if isinstance(node, list):
+        return any(_mentions_opposed(item) for item in node)
+    return False
+
+
+def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=None, tracks=None) -> None:
+    tracks = tracks or {}
     if not isinstance(steps, list):
         diags.append(_diag(path, "steps are a list"))
         return
@@ -712,7 +755,7 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                 if step.get("as"):
                     env[str(step["as"])] = "entity"
                     assigned.add(str(step["as"]))
-            _walk_steps(step.get("steps") or [], env, assigned, calls, at + ".steps", diags, resources, procedures)
+            _walk_steps(step.get("steps") or [], env, assigned, calls, at + ".steps", diags, resources, procedures, tracks)
         elif op == "branch":
             when = step.get("when")
             _value_type(when, env, at + ".when", diags) if not isinstance(when, dict) or "fact" not in when else None
@@ -720,16 +763,21 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                 diags.append(_diag(at + ".then", "this branch can never run"))
             if isinstance(when, dict) and when.get("lit") is True and step.get("else"):
                 diags.append(_diag(at + ".else", "this branch can never run"))
-            _walk_steps(step.get("then") or [], env, assigned, calls, at + ".then", diags, resources, procedures)
-            _walk_steps(step.get("else") or [], env, assigned, calls, at + ".else", diags, resources, procedures)
+            _walk_steps(step.get("then") or [], env, assigned, calls, at + ".then", diags, resources, procedures, tracks)
+            _walk_steps(step.get("else") or [], env, assigned, calls, at + ".else", diags, resources, procedures, tracks)
         elif op in ("adjust", "advance"):
             if step.get("target") == "party":
                 pass
             elif step.get("target") == "other":
-                target = resources.get(step.get("resource")) or {}
-                if (op != "adjust" or "track" in step or target.get("owner") != "personal"
-                        or target.get("other_write") is not True):
-                    diags.append(_diag(at + ".target", "allow another seat to write this personal resource"))
+                if op == "advance":
+                    target = tracks.get(step.get("track")) or {}
+                    if target.get("owner") != "personal" or target.get("other_write") is not True:
+                        diags.append(_diag(at + ".target", "allow another seat to write this personal track"))
+                else:
+                    target = resources.get(step.get("resource")) or {}
+                    if ("track" in step or target.get("owner") != "personal"
+                            or target.get("other_write") is not True):
+                        diags.append(_diag(at + ".target", "allow another seat to write this personal resource"))
             if op == "advance" and not step.get("track"):
                 diags.append(_diag(at + ".track", "choose a track"))
             if step.get("track") and "track." + str(step["track"]) not in env:
@@ -1498,6 +1546,8 @@ class Runner:
             if meta.get("owner", "personal") != "personal":
                 self.values[(meta.get("owner", "shared"), rid)] = int(meta.get("initial", 0))
         for tid, meta in self.tracks_meta.items():
+            if meta.get("owner") == "personal":
+                continue
             self.values[("track", tid)] = int(meta.get("initial", 0))
 
     def ensure_actor(self, actor: str) -> None:
@@ -1507,6 +1557,9 @@ class Runner:
         for rid, meta in self.resources.items():
             if meta.get("owner", "personal") == "personal":
                 self.values.setdefault((actor, rid), int(meta.get("initial", 0)))
+        for tid, meta in self.tracks_meta.items():
+            if meta.get("owner") == "personal":
+                self.values.setdefault(("track", actor, tid), int(meta.get("initial", 0)))
         _seed_personal_zones(self.doc, self.zones, actor)
 
     def slot(self, resource_id: str, actor: str):
@@ -1827,7 +1880,8 @@ class Runner:
         if isinstance(node, dict) and "below" in node:
             track = node["below"]["track"]
             than = self._eval(frame, node["below"].get("than") or {"lit": node["below"].get("than", 0)})
-            return int(self.values.get(("track", track), 0)) < int(than)
+            actor = frame.get("actor") or "table"
+            return int(self._track_value(track, actor)) < int(than)
         if isinstance(node, dict) and "fact" in node and "lit" not in node and "ref" not in node:
             return str(node["fact"]) in self.facts
         if isinstance(node, dict) and "not" in node and "lit" not in node:
@@ -1868,7 +1922,8 @@ class Runner:
                 raise ProcedureError(f"missing reference {ref}")
             return self.profile[key]
         if ref.startswith("track."):
-            return int(self.values.get(("track", ref[6:]), 0))
+            actor = frame.get("actor") or "table"
+            return int(self._track_value(ref[6:], actor))
         if ref in frame["locals"]:
             return frame["locals"][ref]
         if ref in frame["captures"]:
@@ -2295,15 +2350,16 @@ class Runner:
         actor = self._target_actor(frame, step.get("target"))
         if step.get("track"):
             tid = step["track"]
-            before = int(self.values.get(("track", tid), 0))
+            slot = self._track_slot(tid, actor)
+            before = int(self._track_value(tid, actor))
             if "set" in step:
                 after = int(self._eval(frame, step["set"]) if isinstance(step["set"], dict) else step["set"])
             else:
                 after = before + int(self._eval(frame, step.get("amount")) or 0)
             meta = self.tracks_meta.get(tid) or {}
             after = max(int(meta.get("min", 0)), min(int(meta.get("max", after)), after))
-            self.values[("track", tid)] = after
-            self._record(frame, "track", "staged", False, ("track", tid), before, after)
+            self.values[slot] = after
+            self._record(frame, "track", "staged", False, slot, before, after)
             self._check_events()
             return "next"
         resource = step.get("resource")
@@ -3061,14 +3117,39 @@ class Runner:
         self.events.append({"id": self.ended, "for": "scenario", "payload": {}})
         return "next"
 
+    def _track_slot(self, track: str, actor: str):
+        meta = self.tracks_meta.get(track) or {}
+        if meta.get("owner") == "personal":
+            return ("track", actor, track)
+        return ("track", track)
+
+    def _event_track(self, track: str) -> int:
+        actor = "table"
+        if self.stack:
+            actor = self.stack[-1].get("actor") or "table"
+        return self._track_value(track, actor)
+
+    def _track_value(self, track: str, actor: str) -> int:
+        slot = self._track_slot(track, actor)
+        if slot in self.values:
+            return int(self.values[slot])
+        meta = self.tracks_meta.get(track) or {}
+        if meta.get("owner") == "personal":
+            return int(meta.get("initial", 0))
+        return 0
+
     def _op_advance(self, frame, step) -> str:
+        if step.get("target") == "other":
+            raise ProcedureError("Other-seat track changes require the Rust executor")
         tid = step.get("track")
-        before = int(self.values.get(("track", tid), 0))
+        actor = frame.get("actor") or "table"
+        slot = self._track_slot(tid, actor)
+        before = int(self._track_value(tid, actor))
         amount = int(self._eval(frame, step.get("amount")) if isinstance(step.get("amount"), dict) else step.get("amount") or 1)
         meta = self.tracks_meta.get(tid) or {}
         after = max(int(meta.get("min", 0)), min(int(meta.get("max", before + amount)), before + amount))
-        self.values[("track", tid)] = after
-        self._record(frame, f"{frame['id']}:advance", "staged", True, ("track", tid), before, after)
+        self.values[slot] = after
+        self._record(frame, f"{frame['id']}:advance", "staged", True, slot, before, after)
         self._check_events()
         return "next"
 
@@ -3215,12 +3296,12 @@ class Runner:
             except (TypeError, ValueError):
                 mark = None
             if mark is not None:
-                return int(self.values.get(("track", when["track"]), 0)) >= mark
+                return int(self._event_track(when["track"])) >= mark
         if "track" in when and "below" in when:
-            return int(self.values.get(("track", when["track"]), 0)) < int(when["below"])
+            return int(self._event_track(when["track"])) < int(when["below"])
         if when.get("at_max") and when.get("track"):
             meta = self.tracks_meta.get(when["track"]) or {}
-            return int(self.values.get(("track", when["track"]), 0)) >= int(meta.get("max", 0))
+            return int(self._event_track(when["track"])) >= int(meta.get("max", 0))
         if when.get("reveal"):
             return self.revealed
         if "resource" in when and when.get("at_min"):

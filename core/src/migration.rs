@@ -189,7 +189,17 @@ fn balance(
             "read",
         ]
     } else {
-        &["id", "label", "min", "max", "initial", "type", "visibility"]
+        &[
+            "id",
+            "label",
+            "min",
+            "max",
+            "initial",
+            "type",
+            "visibility",
+            "owner",
+            "other_write",
+        ]
     };
     keys(row, allowed, path)?;
     let id = ident(&row["id"], &format!("{path}/id"))?;
@@ -283,6 +293,7 @@ fn balance(
     }
     let row_balance = Balance {
         other_write: if shared { None } else { other_write },
+        per_character: (kind == "track" && row["owner"] == "personal").then_some(true),
         sheet,
         visibility,
         missing,
@@ -320,10 +331,15 @@ fn effect_one(step: &Value, at: &str, owned: &Owned) -> Result<Option<Effect>, S
         let key = balance_key(owned, kind, id)
             .ok_or_else(|| format!("{at}/{field}: missing {kind} {id}"))?;
         if let Some(target) = step.get("target") {
-            keys(step, &["op", "resource", "amount", "target"], at)?;
-            if op != "adjust" || target != "other" || owned.resources.get(&key) != Some(&true) {
+            keys(step, &["op", field, "amount", "target"], at)?;
+            let accounts = if kind == "resource" {
+                &owned.resources
+            } else {
+                &owned.tracks
+            };
+            if target != "other" || accounts.get(&key) != Some(&true) {
                 return Err(format!(
-                    "{at}/target: select another seat only for a permitted personal resource"
+                    "{at}/target: select another actor only for a permitted personal {kind}"
                 ));
             }
             keys(&step["amount"], &["lit"], &format!("{at}/amount"))?;
@@ -638,7 +654,11 @@ fn import_zones(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
     };
     for (index, row) in rows.iter().enumerate() {
         let path = format!("/procedures/zones/{index}");
-        keys(row, &["id", "initial", "owner", "visibility"], &path)?;
+        keys(
+            row,
+            &["id", "initial", "owner", "visibility", "opposed_icons"],
+            &path,
+        )?;
         let id = ident(&row["id"], &format!("{path}/id"))?;
         if draft.rules.zones.iter().any(|zone| zone.id == id) {
             return Err(format!("{path}/id: duplicate zone"));
@@ -677,12 +697,33 @@ fn import_zones(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
         }
         let capacity = u32::try_from(cards.len().max(1))
             .map_err(|_| format!("{path}/initial: too many cards"))?;
+        let mut opposed_icons = Vec::new();
+        if let Some(icons) = row.get("opposed_icons") {
+            if row["owner"] != "personal" || visibility != Visibility::Owner {
+                return Err(format!(
+                    "{path}/opposed_icons: select an owner-visible personal pile"
+                ));
+            }
+            for (index, icon) in icons
+                .as_array()
+                .ok_or_else(|| format!("{path}/opposed_icons: select the allowed icons"))?
+                .iter()
+                .enumerate()
+            {
+                let id = ident(icon, &format!("{path}/opposed_icons/{index}"))?;
+                if opposed_icons.iter().any(|known| known == id) {
+                    return Err(format!("{path}/opposed_icons/{index}: duplicate icon"));
+                }
+                opposed_icons.push(id.to_string());
+            }
+        }
         draft.rules.zones.push(Zone {
             owner: "actor".into(),
             id: id.into(),
             visibility,
             capacity,
             cards,
+            opposed_icons,
         });
     }
     Ok(())
@@ -807,6 +848,28 @@ fn amount_of(v: &Value, path: &str, owned: &Owned) -> Result<Amount, String> {
     }
     if let Some(name) = v.get("ref").and_then(Value::as_str) {
         keys(v, &["ref", "reading", "at"], path)?;
+        if let Some(zone) = name.strip_prefix("aim.zone.") {
+            if !atom(zone) {
+                return Err(format!("{path}/ref: expected a short name"));
+            }
+            if v.get("reading").and_then(Value::as_str) != Some("icons") {
+                return Err(format!("{path}/reading: an opposed pile reading is icons"));
+            }
+            let icon = v
+                .get("at")
+                .and_then(|node| {
+                    node.get("lit")
+                        .and_then(Value::as_str)
+                        .or_else(|| node.as_str())
+                })
+                .filter(|icon| atom(icon))
+                .ok_or_else(|| format!("{path}/at: name the opposed icon"))?;
+            return Ok(Amount::pile(
+                format!("aim.zone.{zone}"),
+                "icons",
+                Some(json!(icon)),
+            ));
+        }
         let (kind, id) = name
             .split_once('.')
             .ok_or_else(|| format!("{path}/ref: expected a reference"))?;
@@ -853,7 +916,25 @@ fn amount_of(v: &Value, path: &str, owned: &Owned) -> Result<Amount, String> {
     Err(format!("{path}: unsupported condition"))
 }
 
+fn opposed_read(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            map.get("ref")
+                .and_then(Value::as_str)
+                .is_some_and(|name| name.starts_with("aim.zone."))
+                || map.values().any(opposed_read)
+        }
+        Value::Array(rows) => rows.iter().any(opposed_read),
+        _ => false,
+    }
+}
+
 fn parse_guard(value: &Value, at: &str, owned: &Owned) -> Result<Guard, String> {
+    if opposed_read(value) {
+        return Err(format!(
+            "{at}/available: an opposed pile is read when the action resolves"
+        ));
+    }
     parse_guard_at(value, &format!("{at}/available"), owned)
 }
 
@@ -1564,6 +1645,7 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
             "actor",
             "cost",
             "available",
+            "target",
         ],
         at,
     )?;
@@ -1583,6 +1665,15 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
         Some(_) => return Err(format!("{at}/player_action: expected true or false")),
     };
     let automation_level = automation_of(row, at)?;
+    let target = match row.get("target") {
+        None => None,
+        Some(value) if value == "other_actor" && public => Some(ProcedureTarget::OtherActor),
+        Some(_) => {
+            return Err(format!(
+                "{at}/target: select another scene actor on a player action"
+            ))
+        }
+    };
     let costs = procedure_costs(row, at, owned)?;
     let available = match row.get("available") {
         None | Some(Value::Null) => None,
@@ -1984,6 +2075,7 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
         steps: typed,
         costs,
         available,
+        target,
     });
     if public {
         doc.rules.actions.push(Action {

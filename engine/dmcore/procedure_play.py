@@ -410,16 +410,48 @@ def action_opposes(doc, proc_id) -> bool:
     return False
 
 
+def _mentions_scene(node) -> bool:
+    """True when a step reads or writes the selected scene actor."""
+    if isinstance(node, dict):
+        if "lit" in node:
+            return False
+        if node.get("op") == "advance" and node.get("target") == "other":
+            return True
+        ref = node.get("ref")
+        if isinstance(ref, str) and ref.startswith("aim.zone."):
+            return True
+        return any(_mentions_scene(value) for value in node.values())
+    if isinstance(node, list):
+        return any(_mentions_scene(item) for item in node)
+    return False
+
+
 def _names_another(doc, proc_id) -> bool:
-    return action_strikes(doc, proc_id) or action_opposes(doc, proc_id)
+    if action_strikes(doc, proc_id) or action_opposes(doc, proc_id):
+        return True
+    for row in (doc or {}).get("procedures") or []:
+        if isinstance(row, dict) and row.get("id") == proc_id:
+            return row.get("target") == "other_actor" or _mentions_scene(row.get("steps"))
+    return False
+
+
+def _seeds_scene_piles(doc) -> bool:
+    if any(isinstance(zone, dict) and zone.get("opposed_icons")
+           for zone in (doc or {}).get("zones") or []):
+        return True
+    return any(isinstance(row, dict) and row.get("target") == "other_actor"
+               for row in (doc or {}).get("procedures") or [])
 
 
 def _seed_party_piles(engine, runner) -> None:
     """Seed each seat's personal piles without reading another seat's sheet."""
     seats = []
+    scene = _seeds_scene_piles(runner.doc)
     for seat in engine.campaign.entities.values():
         if seat.kind == "pc":
             seats.append(seat.id)
+            procedures._seed_personal_zones(runner.doc, runner.zones, seat.id)
+        elif scene and seat.kind in ("npc", "enemy"):
             procedures._seed_personal_zones(runner.doc, runner.zones, seat.id)
     runner.seats = seats
 
@@ -496,6 +528,13 @@ def _offer_view(engine, runner, actor, pending) -> dict:
             {"id": seat.id, "name": seat.name, "kind": seat.kind, "alive": bool(seat.alive()),
              "location": Engine._actor_here(engine, seat), "hidden": bool(seat.data.get("hidden"))}
             for seat in engine.campaign.entities.values() if seat.kind == "pc"
+        ],
+        "scene_actors": [
+            {"id": other.id, "name": other.name, "kind": other.kind, "alive": other.alive(),
+             "location": (Engine._actor_here(engine, other) if other.kind == "pc"
+                          else other.data.get("location") or ""),
+             "hidden": bool(other.data.get("hidden"))}
+            for other in engine.campaign.entities.values() if other.kind in ("pc", "npc", "enemy")
         ],
         "present": entity is not None,
         "alive": bool(entity and entity.alive()),

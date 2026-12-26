@@ -608,15 +608,16 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
     {
         session_owned["seats"] = seats;
     }
-    let other = session_owned
+    let target_use = session_owned
         .pointer("/document/procedures")
         .and_then(Value::as_array)
         .and_then(|rows| {
             rows.iter()
                 .find(|row| row.get("id").and_then(Value::as_str) == Some(procedure))
         })
-        .is_some_and(|row| crate::offers::target_use(&session_owned["document"], row).another);
-    if other {
+        .map(|row| crate::offers::target_use(&session_owned["document"], row))
+        .unwrap_or_default();
+    if target_use.another {
         let aim = command.get("target").and_then(Value::as_str).unwrap_or("");
         if aim.is_empty() {
             return Err("no target".into());
@@ -625,7 +626,7 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
             return Err("Choose another actor".into());
         }
         let view = command.get("view").ok_or("No available target")?;
-        crate::offers::require_target(view, actor, aim)?;
+        crate::offers::require_target(view, actor, aim, target_use.scene_actor)?;
         session_owned["aim"] = json!(aim);
     } else if let Some(target) = command.get("target") {
         if !target.is_null() {
@@ -683,7 +684,17 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
                 .and_then(Value::as_str)
                 .ok_or("Actor unavailable")?;
             let view = command.get("view").ok_or("No available target")?;
-            crate::offers::require_target(view, actor, aim)?;
+            let procedure = session_value
+                .pointer("/frames/0/id")
+                .and_then(Value::as_str);
+            let scene_actor = session_value["document"]["procedures"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|row| row.get("id").and_then(Value::as_str) == procedure)
+                .map(|row| crate::offers::target_use(&session_value["document"], row).scene_actor)
+                .unwrap_or(false);
+            crate::offers::require_target(view, actor, aim, scene_actor)?;
         }
         choice = accept_answer(&session_value, choice)?;
     }
@@ -1371,6 +1382,9 @@ impl Runner {
         }
         let tracks = self.tracks.clone();
         for (tid, meta) in tracks {
+            if meta.get("owner").and_then(Value::as_str) == Some("personal") {
+                continue;
+            }
             let key = py_key(&[json!("track"), json!(tid)]);
             self.values
                 .insert(key, json!(as_i64(meta.get("initial")).unwrap_or(0)));
@@ -2364,8 +2378,8 @@ impl Runner {
             self.target_actor(step.get("target"))?
         };
         if let Some(tid) = step.get("track").and_then(Value::as_str) {
-            let key = py_key(&[json!("track"), json!(tid)]);
-            let before = as_i64(self.values.get(&key)).unwrap_or(0);
+            let (slot, before) = self.track(tid, &actor);
+            let key = py_key(&slot);
             let after_raw = if step.get("set").is_some() {
                 let raw = &step["set"];
                 if raw.is_object() {
@@ -2383,14 +2397,7 @@ impl Runner {
                 meta.get("max").and_then(i64_of),
             );
             self.values.insert(key.clone(), json!(after));
-            self.record(
-                "track",
-                "staged",
-                false,
-                json!(["track", tid]),
-                before,
-                after,
-            );
+            self.record("track", "staged", false, json!(slot), before, after);
             self.check_events();
             return Ok("next");
         }
@@ -3494,8 +3501,23 @@ impl Runner {
 
     fn op_advance(&mut self, step: &Value) -> Result<&'static str, String> {
         let tid = step.get("track").map(json_str).unwrap_or_default();
-        let key = py_key(&[json!("track"), json!(tid)]);
-        let before = as_i64(self.values.get(&key)).unwrap_or(0);
+        let current = self.top().map["actor"].as_str().unwrap_or("table");
+        let actor = if step["target"] == "other" {
+            if self.aim.is_empty()
+                || self.aim == current
+                || !self
+                    .tracks
+                    .get(&tid)
+                    .is_some_and(crate::offers::permits_other_write)
+            {
+                return Err("This track cannot be changed by another seat".into());
+            }
+            self.aim.as_str()
+        } else {
+            current
+        };
+        let (slot, before) = self.track(&tid, actor);
+        let key = py_key(&slot);
         let amount = if step.get("amount").map(|v| v.is_object()).unwrap_or(false) {
             int_or_zero(&self.eval(&step["amount"])?)
         } else {
@@ -3503,20 +3525,13 @@ impl Runner {
         };
         let meta = self.tracks.get(&tid).cloned().unwrap_or(Value::Null);
         let after = clamp(
-            before + amount,
+            before.checked_add(amount).ok_or("Track overflow")?,
             as_i64(meta.get("min")).unwrap_or(0),
             meta.get("max").and_then(i64_of),
         );
         self.values.insert(key, json!(after));
         let source = format!("{}:advance", self.top().map["id"].as_str().unwrap_or(""));
-        self.record(
-            &source,
-            "staged",
-            true,
-            json!(["track", tid]),
-            before,
-            after,
-        );
+        self.record(&source, "staged", true, json!(slot), before, after);
         self.check_events();
         Ok("next")
     }
@@ -4401,6 +4416,19 @@ impl Runner {
                     return Ok(json!(self.matching_count(resource, want)));
                 }
                 let live = self.live_doc();
+                if let Some(zone) = refer.strip_prefix("aim.zone.") {
+                    if reading != "icons" {
+                        return Err("an opposed pile reading is icons".into());
+                    }
+                    let icon = at
+                        .as_ref()
+                        .and_then(Value::as_str)
+                        .filter(|name| !name.is_empty())
+                        .ok_or_else(|| "an icon reading needs the icon name".to_string())?;
+                    let total =
+                        crate::piles::opposing_icons(&live, &self.zones, &self.aim, zone, icon)?;
+                    return Ok(json!(total));
+                }
                 return crate::piles::read_ref(
                     &live,
                     &Value::Object(self.zones.clone()),
@@ -4511,8 +4539,7 @@ impl Runner {
                 } else {
                     0
                 };
-                let key = py_key(&[json!("track"), json!(track)]);
-                return Ok(as_i64(self.values.get(&key)).unwrap_or(0) < than);
+                return Ok(self.event_track(&track) < than);
             }
             if object.contains_key("fact")
                 && !object.contains_key("lit")
@@ -4601,8 +4628,8 @@ impl Runner {
                 .ok_or_else(|| format!("missing reference {refer}"));
         }
         if let Some(name) = refer.strip_prefix("track.") {
-            let key = py_key(&[json!("track"), json!(name)]);
-            return Ok(json!(as_i64(self.values.get(&key)).unwrap_or(0)));
+            let actor = frame.map["actor"].as_str().unwrap_or("table");
+            return Ok(json!(self.track(name, actor).1));
         }
         if let Some(value) = frame.map.get("locals").and_then(|m| m.get(refer)) {
             return Ok(value.clone());
@@ -4687,6 +4714,25 @@ impl Runner {
                     .or_insert_with(|| json!(as_i64(meta.get("initial")).unwrap_or(0)));
             }
         }
+        let tracks = self.tracks.clone();
+        for (tid, meta) in tracks {
+            if meta.get("owner").and_then(Value::as_str) == Some("personal") {
+                let key = py_key(&crate::offers::track_slot(&meta, &tid, actor));
+                self.values
+                    .entry(key)
+                    .or_insert_with(|| json!(as_i64(meta.get("initial")).unwrap_or(0)));
+            }
+        }
+    }
+
+    fn event_track(&self, track: &str) -> i64 {
+        let actor = self
+            .stack
+            .last()
+            .and_then(|frame| frame.map.get("actor"))
+            .and_then(Value::as_str)
+            .unwrap_or("table");
+        self.track(track, actor).1
     }
 
     fn slot(&self, resource: &str, actor: &str) -> String {
@@ -4701,6 +4747,19 @@ impl Runner {
         } else {
             py_key(&[json!(owner), json!(resource)])
         }
+    }
+
+    fn track(&self, id: &str, actor: &str) -> (Vec<Value>, i64) {
+        let meta = self.tracks.get(id).unwrap_or(&Value::Null);
+        let slot = crate::offers::track_slot(meta, id, actor);
+        let current = as_i64(self.values.get(&py_key(&slot))).unwrap_or_else(|| {
+            if slot.len() == 3 {
+                as_i64(meta.get("initial")).unwrap_or(0)
+            } else {
+                0
+            }
+        });
+        (slot, current)
     }
 
     fn adjust_top(
@@ -5034,8 +5093,7 @@ impl Runner {
         {
             if !at.is_boolean() {
                 if let Some(mark) = as_i64(Some(at)) {
-                    let key = py_key(&[json!("track"), json!(track)]);
-                    return as_i64(self.values.get(&key)).unwrap_or(0) >= mark;
+                    return self.event_track(track) >= mark;
                 }
             }
         }
@@ -5043,14 +5101,12 @@ impl Runner {
             when.get("track").and_then(Value::as_str),
             when.get("below").and_then(i64_of),
         ) {
-            let key = py_key(&[json!("track"), json!(track)]);
-            return as_i64(self.values.get(&key)).unwrap_or(0) < below;
+            return self.event_track(track) < below;
         }
         if truthy(when.get("at_max")) {
             if let Some(track) = when.get("track").and_then(Value::as_str) {
                 let max = as_i64(self.tracks.get(track).and_then(|m| m.get("max"))).unwrap_or(0);
-                let key = py_key(&[json!("track"), json!(track)]);
-                return as_i64(self.values.get(&key)).unwrap_or(0) >= max;
+                return self.event_track(track) >= max;
             }
         }
         if truthy(when.get("reveal")) {

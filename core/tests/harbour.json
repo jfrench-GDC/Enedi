@@ -8,10 +8,10 @@
       {"owner":"lamp","id":"light","initial":{"number":2}},
       {"owner":"ada","id":"traits","initial":{"list":["Keen","Quiet"]}}
     ],
-    "tracks":[{"owner":"ada","id":"light","min":0,"max":6,"initial":1}],
+    "tracks":[{"owner":"ada","id":"light","min":0,"max":6,"initial":1,"per_character":true,"other_write":true}],
     "resources":[{"owner":"ada","id":"oil","other_write":true,"min":0,"max":3,"initial":3,"sheet":{"source":"skill","field":"Supply"},"visibility":"owner","missing":"optional","read":"seed"}],
     "dice":[{"owner":"ada","id":"signal","faces":[{"weight":1,"value":{"symbol":"Glow"}},{"weight":2,"value":"blank"},{"weight":1,"value":{"number":0}}]}, {"owner":"ada","id":"toss","faces":[{"weight":1,"value":{"number":1}},{"weight":1,"value":{"number":2}}]}],
-    "zones":[{"owner":"ada","id":"hand","visibility":"owner","capacity":2,"cards":["lantern"]}],
+    "zones":[{"owner":"ada","id":"hand","visibility":"owner","capacity":2,"cards":["lantern"],"opposed_icons":["scroll"]}],
     "decks":[{"owner":"ada","id":"kit","zone":"ada.zone.hand","cards":["lamp.template.brass"]}],
     "object_types":[{"owner":"lamp","id":"lantern","fields":["lamp.field.light"]}],
     "templates":[{"owner":"lamp","id":"brass","object_type":"lamp.type.lantern","abilities":[
@@ -31,7 +31,7 @@
       {"owner":"port","id":"lookup","initial":{"lookup":"port.table.sight"}}
     ],
     "procedures":[
-      {"owner":"ada","id":"board","automation_level":"automated","access":"player","costs":[{"account":"ada.resource.oil","amount":{"literal":1}}],"available":{"kind":"compare","op":"gte","left":{"read":"ada.track.light"},"right":{"literal":0}},"steps":[
+      {"owner":"ada","id":"board","automation_level":"automated","access":"player","target":"other_actor","costs":[{"account":"ada.resource.oil","amount":{"literal":1}}],"available":{"kind":"compare","op":"gte","left":{"read":"ada.track.light"},"right":{"literal":0}},"steps":[
         {"op":"pay","cost":{"account":"ada.resource.oil","amount":{"literal":1}}},
         {"op":"invoke","ability":"lamp.template.brass.ability.ignite","window":"action"},
         {"op":"roll","die":"ada.die.signal"},
