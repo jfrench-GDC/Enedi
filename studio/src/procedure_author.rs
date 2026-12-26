@@ -3598,10 +3598,10 @@ fn pile_values(s: &Studio, k: &Kit) -> El {
         .min_w(0.0)
         .gap(10.0)
         .child(value_tabs(s, k))
-        .child(paper::lead(
-            k,
-            "A pile holds cards for the table or each character.",
-        ));
+        .child(
+            paper::lead(k, "A pile holds cards for the table or each character.")
+                .key("engine-piles-lead"),
+        );
     if s.book_editable() {
         body = body.child(press(k, "+ Pile", "value-create-pile", true, |studio| {
             create_pile(studio);
@@ -3652,10 +3652,10 @@ fn card_values(s: &Studio, k: &Kit) -> El {
         .min_w(0.0)
         .gap(10.0)
         .child(value_tabs(s, k))
-        .child(paper::lead(
-            k,
-            "A card keeps a name and the icons a pile counts.",
-        ));
+        .child(
+            paper::lead(k, "A card keeps a name and the icons a pile counts.")
+                .key("engine-cards-lead"),
+        );
     if s.book_editable() {
         body = body.child(press(k, "+ Card", "value-create-card", true, |studio| {
             create_card(studio);
@@ -3935,7 +3935,7 @@ fn card_form(s: &Studio, k: &Kit, id: &str) -> El {
         ));
     }
     let add_id = id.to_string();
-    form = form.child(pickers::text_line(
+    form = form.child(pickers::add_row(
         k,
         s,
         &format!("{prefix}-new-icon"),
