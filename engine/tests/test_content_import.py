@@ -1304,3 +1304,157 @@ def test_malformed_yaml_returns_a_rust_diagnostic(tmp_path):
     assert not report["ok"]
     assert report["diagnostics"][0]["code"] == "UNREADABLE"
     assert not report.get("document")
+
+
+def kit_only_ember():
+    return {
+        "id": "kit-only",
+        "ruleset": "ember-lite",
+        "designer": "Mira Holt",
+        "author": "Mira Holt",
+        "developer": "Enedi",
+        "starting_location": "square",
+        "locations": [{"id": "square", "name": "The Square", "exits": []}],
+        "npcs": [{"id": "maren", "template_id": "maren", "location": "square"}],
+        "items": [{"id": "ring", "template_id": "ring", "at": "square"}],
+        "encounters": [
+            {
+                "id": "guardian",
+                "name": "The Guardian",
+                "location": "square",
+                "enemies": [
+                    {"id": "ashward", "name": "Ashward", "template_id": "ashward"}
+                ],
+            }
+        ],
+    }
+
+
+def test_from_dict_keeps_imported_rows_without_filling_kit_or_inventing_names():
+    from dmcore.scenario import Scenario
+
+    source = kit_only_ember()
+    imported = scenario_report(json.dumps(source))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    assert document["designer"] == "Mira Holt"
+    assert "title" not in document
+    assert document["npcs"][0]["template_id"] == "maren"
+    assert "name" not in document["npcs"][0]
+    assert "personality" not in document["npcs"][0]
+    assert document["items"][0]["template_id"] == "ring"
+    assert "name" not in document["items"][0]
+    assert "kind" not in document["items"][0]
+    assert document["encounters"][0]["enemies"][0]["template_id"] == "ashward"
+    assert document["encounters"][0]["enemies"][0]["name"] == "Ashward"
+    assert "hp" not in document["encounters"][0]["enemies"][0]
+
+    loaded = Scenario.from_dict(document)
+    assert loaded.title == ""
+    assert loaded.title != "Untitled"
+    assert loaded.ruleset == "ember-lite"
+    assert loaded.raw["designer"] == "Mira Holt"
+    assert loaded.npcs["maren"].name == ""
+    assert loaded.npcs["maren"].name != "maren"
+    assert loaded.npcs["maren"].personality == ""
+    assert "personality" not in loaded.raw["npcs"][0]
+    assert loaded.items["ring"].name == ""
+    assert loaded.items["ring"].kind == ""
+    assert loaded.items["ring"].kind != "generic"
+    assert "kind" not in loaded.raw["items"][0]
+    enemy = loaded.encounters["guardian"].enemies[0]
+    assert enemy.get("name") == "Ashward"
+    assert "hp" not in enemy
+    assert "ac" not in enemy
+    assert loaded.raw["items"][0]["template_id"] == "ring"
+    assert loaded.raw == document
+
+    issues = loaded.validate()
+    assert any("missing 'hp'" in issue for issue in issues), issues
+    assert any("Ashward" in issue or "The Guardian" in issue for issue in issues), issues
+
+    exported = json.loads(enedi_core.export_scenario(json.dumps(loaded.raw), "json"))
+    assert exported["ok"] is True, exported
+    again = scenario_report(exported["body"])
+    assert again["ok"] is True, again
+    assert again["document"] == document
+    assert again["document"]["designer"] == "Mira Holt"
+
+
+def test_from_dict_does_not_replace_a_missing_ruleset_with_ember_lite():
+    from dmcore.scenario import Scenario
+
+    source = corridor()
+    del source["title"]
+    del source["ruleset"]
+    imported = scenario_report(json.dumps(source))
+    assert imported["ok"] is True, imported
+    document = imported["document"]
+    assert "title" not in document
+    assert "ruleset" not in document
+
+    loaded = Scenario.from_dict(document)
+    assert loaded.title == ""
+    assert loaded.ruleset == ""
+    assert loaded.ruleset != "ember-lite"
+    issues = loaded.validate()
+    assert any("ruleset" in issue and "not supported" in issue for issue in issues), issues
+    assert loaded.raw.get("title") is None
+    assert "ruleset" not in loaded.raw
+
+
+def test_load_scenario_keeps_the_imported_document_without_kit_fill(tmp_path):
+    from dmcore.content_import import import_path
+    from dmcore.scenario import load_scenario
+
+    path = tmp_path / "kit-only.yaml"
+    path.write_text(json.dumps(kit_only_ember()), encoding="utf-8")
+    report = import_path(str(path))
+    assert report["ok"] is True, report
+    loaded = load_scenario(str(path))
+    assert loaded.raw == report["document"]
+    assert loaded.title == ""
+    assert loaded.npcs["maren"].name == ""
+    assert loaded.items["ring"].kind == ""
+    assert "hp" not in loaded.encounters["guardian"].enemies[0]
+    assert loaded.raw["author"] == "Mira Holt"
+
+    hollow = os.path.join(os.path.dirname(__file__), "..", "scenarios", "ember_hollow.yaml")
+    catalog = import_path(hollow)
+    assert catalog["ok"] is True, catalog
+    played = load_scenario(hollow)
+    assert played.title == "Ember Hollow"
+    assert played.ruleset == "ember-lite"
+    assert played.items["ring"].name == "Signet Ring of the Hollow"
+    assert played.raw["items"][0]["name"] == catalog["document"]["items"][0]["name"]
+    campaign = played.build_campaign("hollow")
+    assert campaign.entities["pc"].hp == 12
+    assert "enemy-Ashward" in campaign.entities
+
+
+def test_an_unsupported_import_still_names_the_repair(tmp_path):
+    from dmcore.scenario import load_scenario
+
+    path = tmp_path / "broken.yaml"
+    path.write_text(
+        json.dumps(
+            {
+                "id": "bell",
+                "title": "Bell",
+                "ruleset": "hearth-kit",
+                "starting_location": "square",
+                "locations": [
+                    {"id": "square", "name": "The Square", "exits": ["hollow"]},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    try:
+        load_scenario(str(path))
+    except ValueError as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("an exit to an unknown place was imported")
+    assert "was not imported" in message
+    assert "/locations/0/exits/0" in message or "hollow" in message

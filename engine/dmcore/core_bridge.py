@@ -142,39 +142,55 @@ class SheetBindingError(ProcedureError):
     """One seat cannot initialise an authored resource from its sheet."""
 
 
-def resolve_kernel(spec, action, actor, target, state, roller):
+def resolve_kernel(spec, action, actor, target, state, roller, *, hold=False, face=None):
     resolve = getattr(_core(), "resolve_kernel", None)
     if not callable(resolve):
         raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for card actions")
     request = dict(spec=spec, action=action, actor=actor, target=target, state=state)
+    if face is not None:
+        request["face"] = face
     result = _call(resolve, json.dumps(request, allow_nan=False))
     if result.get("status") == "waiting_roll":
+        if hold:
+            result = dict(result)
+            result["request"] = request
+            return result
         request["face"] = roller.roll(f"1d{result['sides']}").total
         result = _call(resolve, json.dumps(request, allow_nan=False))
     return result
 
 
-def resolve_check(spec, actor, inputs, roller, opposition=None):
+def resolve_check(spec, actor, inputs, roller, opposition=None, *, hold=False, faces=None, request=None):
     """Supply the requested physical dice. The installed core owns all readings."""
     resolve = getattr(_core(), "resolve_check", None)
     if not callable(resolve):
         raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for pinned checks")
-    request = {"program": spec["program"], "rules": spec["rules"], "sheet": actor.data,
-               "name": actor.name, "inputs": inputs}
-    if opposition is not None:
-        request["opposition"] = opposition.data
-        request["opposition_name"] = opposition.name
-    faces = []
+    if request is None:
+        request = {"program": spec["program"], "rules": spec["rules"], "sheet": actor.data,
+                   "name": actor.name, "inputs": inputs}
+        if opposition is not None:
+            request["opposition"] = opposition.data
+            request["opposition_name"] = opposition.name
+    else:
+        request = dict(request)
+    drawn = list(faces or request.get("faces") or [])
+    if drawn:
+        request["faces"] = drawn
     for _ in range(101):
         pause = _call(resolve, json.dumps(request, allow_nan=False))
         if pause.get("status") != "waiting_roll":
             return pause
+        if hold:
+            held = dict(pause)
+            held["request"] = request
+            held["faces"] = list(drawn)
+            return held
         for count, sides, together in pause["draws"]:
             if together:
-                faces.extend(roller.roll(f"{count}d{sides}").dice)
+                drawn.extend(roller.roll(f"{count}d{sides}").dice)
             else:
-                faces.extend(roller.roll(f"1d{sides}").dice[0] for _ in range(count))
-        request["faces"] = faces
+                drawn.extend(roller.roll(f"1d{sides}").dice[0] for _ in range(count))
+        request["faces"] = drawn
     raise ProcedureError("Check exceeded its draw budget")
 
 
@@ -251,11 +267,13 @@ def tick(executor: str, session: dict) -> dict:
     return _call(_core().tick, json.dumps(data))
 
 
-def apply_command(executor: str, session: dict, command: dict, *, roller=None, drawn=None) -> dict:
+def apply_command(executor: str, session: dict, command: dict, *, roller=None, drawn=None,
+                  hold=False) -> dict:
     """Submit one campaign command: play, answer, cancel, or end_turn.
 
     When ``roller`` is set, this draws every face the command asks for and
     returns the finished receipt. The table does not interpret the pause.
+    ``hold`` returns the first ``waiting_roll`` so the host can persist it.
     """
     command = dict(command or {})
     command.setdefault("schema", COMMAND_SCHEMA)
@@ -269,7 +287,7 @@ def apply_command(executor: str, session: dict, command: dict, *, roller=None, d
         result = _python_command(data, command, kind)
     else:
         result = _call(_core().apply_command, json.dumps(data), json.dumps(command))
-        if roller is not None and not result.get("duplicate"):
+        if roller is not None and not result.get("duplicate") and not hold:
             result = _supply_faces(result, roller, command, list(drawn or []))
     result["command"] = kind
     result["ok"] = True

@@ -255,6 +255,14 @@ fn opening_an_existing_campaign_keeps_the_saved_table() {
         json!({"document": {"procedures": []}, "id": "dock-campaign"}),
     )
     .unwrap();
+    host.request(json!({"op": "tokens", "host_token": "host-token", "guest_token": "guest-token"}))
+        .unwrap();
+    host.request(json!({
+        "op": "authenticate",
+        "connection_id": "gm",
+        "token": "host-token"
+    }))
+    .unwrap();
     host.request(json!({
         "op": "attach",
         "connection_id": "gm",

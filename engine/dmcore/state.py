@@ -1356,9 +1356,8 @@ class StateStore:
             )
             if not write.rowcount:
                 raise ValueError("An existing campaign's ruleset and pinned runtime cannot change")
-            if c.procedure_state or (c.runtime or {}).get("kind") == "procedures":
-                self.conn.execute("UPDATE campaigns SET procedure_state = ? WHERE id = ?",
-                                  (json.dumps(c.procedure_state), c.id))
+            self.conn.execute("UPDATE campaigns SET procedure_state = ? WHERE id = ?",
+                              (json.dumps(c.procedure_state or {}), c.id))
             if c.roller_state is not None:
                 self.conn.execute("UPDATE campaigns SET roller_state = ? WHERE id = ?",
                                   (json.dumps(c.roller_state), c.id))
@@ -1841,6 +1840,38 @@ class StateStore:
         self._native.rewrite_action_state(
             campaign_id, int(seq), json.dumps(state, sort_keys=True, default=str),
         )
+
+    def finish_waiting_step(
+        self, campaign_id: str, seq: int, spec: dict, *,
+        state: dict | None = None, receipt: dict | None = None,
+        command_id: str | None = None, kind: str = "",
+        digest: str | None = None, result: dict | None = None,
+    ) -> None:
+        """Turn a stored waiting_roll step into the finished command."""
+        if self._native is not None:
+            finish = getattr(self._native, "finish_waiting_step", None)
+            if not callable(finish):
+                raise RuntimeError("EXECUTOR_UNAVAILABLE: rebuild the core to finish a paused roll")
+            finish(
+                campaign_id, int(seq), json.dumps(spec, sort_keys=True, default=str),
+                None if state is None else json.dumps(state, sort_keys=True, default=str),
+                None if receipt is None else json.dumps(receipt, sort_keys=True, default=str),
+                command_id, kind, digest,
+                None if result is None else json.dumps(result, sort_keys=True, default=str),
+            )
+            return
+        self.conn.execute(
+            """UPDATE action_log SET spec=?, state=?, receipt=?, ok=1, error=NULL
+               WHERE campaign_id=? AND seq=?""",
+            (
+                json.dumps(spec, sort_keys=True),
+                None if state is None else json.dumps(state, sort_keys=True),
+                None if receipt is None else json.dumps(receipt, sort_keys=True),
+                campaign_id, seq,
+            ),
+        )
+        if command_id and digest and result is not None:
+            self.remember_seated_command(campaign_id, command_id, kind, digest, result)
 
     def install_abort_trigger(self, table: str, message: str = "test write failure") -> None:
         """Abort the next insert on ``table``. Used to prove a failed write rolls back."""

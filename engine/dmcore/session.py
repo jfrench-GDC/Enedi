@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 from .contract import digest_of
 from .dice import DiceError
-from .engine import Engine, EngineError
+from .engine import Engine, EngineError, RollParked
 from .engines.quorum import MOVES as QUORUM_MOVES
 from .gm import GM
 from .provider import (KNOWN_ACTION_TYPES, Provider, ProviderResponse, build_provider,
@@ -806,22 +806,83 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
             if "ok" not in prior:
                 prior = {"ok": True, **prior}
             return prior
+        pending = _roll_pending(engine)
+        if pending is not None:
+            if not _same_parked_command(spec, pending):
+                message = "Waiting for the roll"
+                _commit_refusal(engine, spec, command_id, digest, message, chooser)
+                raise EngineError(message)
+            if getattr(engine, "stop_at_roll_pause", False):
+                return _waiting_roll_receipt(engine, pending, command_id)
+            stored_spec = _settled_request(engine, spec)
+            held_host = _hold_host_state(engine)
+            try:
+                result = _finish_parked_command(
+                    engine, spec, pending, chooser=chooser,
+                    command_id=command_id, digest=digest,
+                )
+                _remember_host_settled(engine, command_id, stored_spec, result)
+                return result
+            except EngineError:
+                _restore_host_state(engine, held_host)
+                raise
+            except Exception:
+                _restore_host_state(engine, held_host)
+                raise
+        parked = None
         stored_spec = _settled_request(engine, spec)
         held_host = _hold_host_state(engine)
         try:
             with atomic_play(engine):
-                result = _execute_action_body(spec, engine)
-                _remember_host_settled(engine, command_id, stored_spec, result)
-                _commit_play_step(
-                    engine, spec, ok=True, chooser=chooser,
-                    receipt=_stored_receipt(engine, result, command_id),
-                    command_id=command_id, digest=digest, result=result,
-                )
-            return result
+                engine.hold_roll_pause = True
+                try:
+                    result = _execute_action_body(spec, engine)
+                except RollParked:
+                    result = _waiting_roll_receipt(engine, _roll_pending(engine), command_id)
+                finally:
+                    engine.hold_roll_pause = False
+                parked = _roll_pending(engine)
+                if parked is not None:
+                    parked["spec"] = {
+                        key: value for key, value in spec.items()
+                        if key not in _EXECUTION_CONTEXT
+                    }
+                    engine._save()
+                    _commit_play_step(
+                        engine, spec, ok=True, chooser=chooser,
+                        receipt=_stored_receipt(engine, result, command_id),
+                    )
+                else:
+                    _remember_host_settled(engine, command_id, stored_spec, result)
+                    _commit_play_step(
+                        engine, spec, ok=True, chooser=chooser,
+                        receipt=_stored_receipt(engine, result, command_id),
+                        command_id=command_id, digest=digest, result=result,
+                    )
         except EngineError as exc:
             _restore_host_state(engine, held_host)
             if str(exc) != "command payload conflict":
                 _commit_refusal(engine, spec, command_id, digest, str(exc), chooser)
+            raise
+        except Exception:
+            _restore_host_state(engine, held_host)
+            raise
+        # The pause is already committed. A later draw or finish error must
+        # leave that pause and the original command id free for the same retry.
+        if parked is None:
+            return result
+        if getattr(engine, "stop_at_roll_pause", False):
+            return result
+        held_host = _hold_host_state(engine)
+        try:
+            result = _finish_parked_command(
+                engine, spec, parked, chooser=chooser,
+                command_id=command_id, digest=digest,
+            )
+            _remember_host_settled(engine, command_id, stored_spec, result)
+            return result
+        except EngineError:
+            _restore_host_state(engine, held_host)
             raise
         except Exception:
             _restore_host_state(engine, held_host)
@@ -995,6 +1056,8 @@ def _stored_receipt(engine: Engine, result: dict, command_id: str | None = None)
     decision = pending.get("decision") if pending else None
     if decision and "decision" not in receipt:
         receipt["decision"] = decision
+    if pending and pending.get("kind") == "waiting_roll":
+        receipt["status"] = "waiting_roll"
     if command_id and "id" not in receipt:
         receipt["id"] = command_id
     return receipt
@@ -1056,6 +1119,88 @@ def _log_action(
         campaign.id, spec, ok=ok, error=error, chooser=chooser,
         state=_fingerprint(campaign), receipt=stored,
     )
+
+
+def _roll_pending(engine: Engine) -> dict | None:
+    state = getattr(getattr(engine, "campaign", None), "procedure_state", None)
+    pending = state.get("pending") if isinstance(state, dict) else None
+    if isinstance(pending, dict) and pending.get("kind") == "waiting_roll":
+        return pending
+    return None
+
+
+def _same_parked_command(spec: dict, pending: dict) -> bool:
+    saved = pending.get("spec") if isinstance(pending.get("spec"), dict) else None
+    if not isinstance(spec, dict) or saved is None:
+        return False
+    command_id, digest = _command_identity(spec)
+    saved_id, saved_digest = _command_identity(saved)
+    if command_id or saved_id:
+        return command_id == saved_id and digest == saved_digest
+    left = {key: value for key, value in spec.items() if key not in _EXECUTION_CONTEXT}
+    right = {key: value for key, value in saved.items() if key not in _EXECUTION_CONTEXT}
+    return left == right
+
+
+def _waiting_roll_receipt(engine: Engine, pending: dict | None, command_id: str | None) -> dict:
+    receipt = {
+        "ok": True,
+        "kind": (pending or {}).get("route") or "waiting_roll",
+        "status": "waiting_roll",
+        "outcome": {"id": "waiting", "label": "Waiting for the roll"},
+    }
+    if command_id:
+        receipt["id"] = command_id
+    if pending and pending.get("decision"):
+        receipt["decision"] = pending["decision"]
+    return receipt
+
+
+def _waiting_action_seq(engine: Engine) -> int | None:
+    store = getattr(engine, "store", None)
+    campaign = getattr(engine, "campaign", None)
+    if store is None or campaign is None or not hasattr(store, "load_action_log"):
+        return None
+    for row in reversed(store.load_action_log(campaign.id)):
+        receipt = row.get("receipt") if isinstance(row.get("receipt"), dict) else {}
+        if receipt.get("status") == "waiting_roll":
+            return int(row["seq"])
+    return None
+
+
+def _finish_parked_command(
+    engine: Engine, spec: dict, pending: dict, *, chooser: str | None,
+    command_id: str | None, digest: str | None,
+) -> dict:
+    """Draw from a committed waiting_roll and replace that log row with the outcome."""
+    seq = _waiting_action_seq(engine)
+    with atomic_play(engine):
+        result = engine.finish_parked_roll()
+        store = getattr(engine, "store", None)
+        campaign = getattr(engine, "campaign", None)
+        receipt = _stored_receipt(engine, result, command_id)
+        later = False
+        if store is not None and campaign is not None and seq is not None and hasattr(store, "load_action_log"):
+            later = any(int(row["seq"]) > seq for row in store.load_action_log(campaign.id))
+        if (
+            store is not None and campaign is not None and seq is not None
+            and hasattr(store, "finish_waiting_step") and not later
+        ):
+            store.finish_waiting_step(
+                campaign.id, seq, spec,
+                state=_fingerprint(campaign), receipt=receipt,
+                command_id=command_id, kind=spec.get("type") or "",
+                digest=digest, result=result,
+            )
+        else:
+            if later and isinstance(receipt, dict) and command_id:
+                receipt = dict(receipt)
+                receipt["id"] = f"{command_id}:resolved"
+            _commit_play_step(
+                engine, spec, ok=True, chooser=chooser, receipt=receipt,
+                command_id=command_id, digest=digest, result=result,
+            )
+    return result
 
 
 def _open_decision(engine: Engine, spec: dict) -> dict:
