@@ -1950,7 +1950,7 @@ mod tests {
         let document = json!({
             "id": "hollow",
             "title": "Hollow",
-            "ruleset": "ember-lite",
+            "ruleset": "harbour",
             "starting_location": "yard",
             "locations": [{"id": "yard", "name": "Yard"}]
         });
@@ -1961,7 +1961,7 @@ mod tests {
             .save_snapshot(&json!({
                 "id": "catalog",
                 "scenario_id": "hollow",
-                "ruleset": "ember-lite",
+                "ruleset": "harbour",
                 "status": "active",
                 "current_location": "yard",
                 "play_source": "scripted",
@@ -1998,7 +1998,7 @@ mod tests {
             std::env::temp_dir().join(format!("enedi-stats-catalog-{}.yaml", std::process::id()));
         std::fs::write(
             &scenario,
-            "id: hollow\ntitle: Hollow\nruleset: ember-lite\nstarting_location: yard\nlocations:\n  - id: yard\n    name: Yard\n",
+            "id: hollow\ntitle: Hollow\nruleset: harbour\nstarting_location: yard\nlocations:\n  - id: yard\n    name: Yard\n",
         )
         .unwrap();
         let batch = query(
