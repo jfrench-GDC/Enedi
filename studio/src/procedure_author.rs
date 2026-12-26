@@ -2864,6 +2864,9 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                 ));
             }
         }
+        "wait" => {
+            body = body.child(super::window_controls(s, k, step));
+        }
         "adjust" | "advance" => {
             body = body.child(adjustment_target(s, k, &prefix, at, None, step));
             if let Some(n) = step["amount"]["lit"].as_i64() {
