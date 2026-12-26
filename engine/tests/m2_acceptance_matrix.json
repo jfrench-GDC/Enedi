@@ -13,7 +13,9 @@
       "tests/test_m2_wave3.py::DocumentsWave3::test_renamed_supply_key_still_refuses_at_zero",
       "tests/test_m2_wave3.py::CatalogCampaignWave3::test_historical_catalog_save_stays_on_python",
       "tests/test_m2_wave3.py::CatalogCampaignWave3::test_ember_catalog_campaign_does_not_pin_wave3",
-      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_party_custom_fields_survive_construction_refusal_and_replay"
+      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_party_custom_fields_survive_construction_refusal_and_replay",
+      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_party_custom_tracks_survive_construction_and_seed_the_bound_balance",
+      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_character_choice_keeps_custom_fields_on_the_seated_sheet"
     ],
     "remaining": "Wave 3 overlays now pin onto new catalog campaigns, but resolve_runtime still returns builtin for those families. Compare real offers, private effects and history per leftover decision; the current guard classifies profiles and is not whole-family parity. Studio cannot yet author these overlay documents from a blank Book."
   },
