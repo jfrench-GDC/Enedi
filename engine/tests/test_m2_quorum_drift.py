@@ -1,13 +1,12 @@
-"""Raise this seat's personal drift from ungrounded warrants and peek. No die.
+"""Recount shared drift from the live Frame and peek. No die.
 
 The catalog decision is recorded here before a procedures campaign plays it.
 engines.quorum.recount_drift counts warrants with no cites and not gap, then
-adds 2 when peeked. The seated route writes that authored total onto this
-seat's personal drift, marks failed at or over max_drift, and raises
-drift_mark when under. A max_drift of zero or an already failed seat is
-refused. The other seat's drift is not read. Full live-Frame recount_drift,
-win_predicate, seal, and retrieve stay on the catalog or their already-seated
-paths. Quorum stays a Python builtin.
+adds 2 when peeked. The seated route writes that live total onto shared drift,
+marks failed at or over max_drift, and raises drift_mark when under. A
+max_drift of zero or an already failed seat is refused. Win, seal, and
+retrieve stay on their own seated or catalog paths. Quorum stays a Python
+builtin.
 """
 
 import copy
@@ -86,7 +85,11 @@ def _sheet(engine, actor):
 
 
 def _kept(result, resource, actor="ada"):
-    return result["values"][json.dumps([actor, resource])]
+    values = result["values"]
+    personal = json.dumps([actor, resource])
+    if personal in values:
+        return values[personal]
+    return values[json.dumps(["shared", resource])]
 
 
 def _current(engine, actor, resource):
@@ -181,10 +184,14 @@ class PythonQuorumDrift(unittest.TestCase):
         drift = next(row for row in doc["procedures"] if row["id"] == "drift")
         self.assertNotIn("roll", [step["op"] for step in drift["steps"]])
         self.assertEqual(drift["steps"][0], {
-            "op": "adjust", "resource": "drift", "set": {"ref": "value.total"},
+            "op": "adjust", "resource": "drift",
+            "set": {"ref": "zone.frame", "reading": "ungrounded"},
         })
+        self.assertEqual(drift["steps"][1]["op"], "compare")
         self.assertEqual(drift["steps"][1], {
-            "op": "adjust", "resource": "drift_mark", "amount": {"lit": 1},
+            "op": "compare", "as": "margin",
+            "left": {"ref": "resource.drift"},
+            "right": {"ref": "value.max_drift"},
         })
         self.assertEqual(drift["available"], {"all": [
             {"calc": "gte", "of": [{"ref": "value.max_drift"}, {"lit": 1}]},
@@ -196,11 +203,31 @@ class PythonQuorumDrift(unittest.TestCase):
         self.assertEqual(values["peeked"], PEEKED)
         self.assertEqual(values["max_drift"], MAX_DRIFT)
         self.assertEqual(values["total"], UNGROUNDED + PEEKED * 2)
+        self.assertEqual(doc["zones"][0]["initial"], ["rumour"])
         profile = {
             "id": "quorum-drift", "name": "Drift", "family": "blank",
             "sheet": "written", "runtime_status": "procedures", "built_in": False,
             "procedures": doc,
         }
+        host = compile_profile(profile)
+        self.assertTrue(host["ok"], host.get("diagnostics"))
+        stored = next(
+            row for row in host["plan"]["document"]["procedures"]
+            if row["id"] == "drift"
+        )
+        self.assertEqual(stored["steps"][0]["set"], {
+            "ref": "zone.frame", "reading": "ungrounded",
+        })
+        self.assertEqual(stored["steps"][1]["op"], "compare")
+        self.assertEqual(stored["steps"][1]["left"], {"ref": "resource.drift"})
+        standin = quorum_drift_document(
+            ungrounded=UNGROUNDED, peeked=PEEKED, max_drift=MAX_DRIFT,
+        )
+        standin["procedures"][0]["steps"] = [
+            {"op": "adjust", "resource": "drift", "set": {"ref": "value.total"}},
+            {"op": "adjust", "resource": "drift_mark", "amount": {"lit": 1}},
+        ]
+        profile["procedures"] = standin
         host = compile_profile(profile)
         self.assertTrue(host["ok"], host.get("diagnostics"))
         stored = next(
@@ -215,9 +242,10 @@ class PythonQuorumDrift(unittest.TestCase):
         )
         lost_proc = next(row for row in lost["procedures"] if row["id"] == "drift")
         self.assertEqual(lost_proc["steps"][1], {
-            "op": "adjust", "resource": "failed", "amount": {"lit": 1},
+            "op": "adjust", "resource": "drift", "amount": {"lit": 2},
         })
         lost_values = {row["id"]: row["initial"] for row in lost["values"]}
+        self.assertEqual(lost_values["peeked"], PEEKED_ON)
         self.assertEqual(lost_values["total"], UNGROUNDED + PEEKED_ON * 2)
 
     def test_zero_max_is_refused_and_under_max_marks_drift(self):
@@ -236,6 +264,7 @@ class PythonQuorumDrift(unittest.TestCase):
         ))
         marked = runner.start("drift", {}, actor="ada")
         self.assertEqual(marked["status"], "completed")
+        self.assertEqual(marked["values"]['["shared", "drift"]'], UNGROUNDED + PEEKED * 2)
         self.assertEqual(_kept(marked, "drift"), UNGROUNDED + PEEKED * 2)
         self.assertEqual(_kept(marked, "drift_mark"), 1)
         self.assertEqual(_kept(marked, "failed"), 0)
@@ -244,9 +273,20 @@ class PythonQuorumDrift(unittest.TestCase):
         again = runner.start("drift", {}, actor="ada")
         self.assertEqual(again["status"], "refused")
         self.assertEqual(again.get("reason"), "unavailable")
-        self.assertEqual(runner.values[("ada", "drift")], UNGROUNDED + PEEKED * 2)
+        self.assertEqual(runner.values[("shared", "drift")], UNGROUNDED + PEEKED * 2)
         self.assertEqual(runner.values[("ada", "drift_mark")], 1)
         self.assertEqual(runner.values[("ada", "failed")], 0)
+        personal = quorum_drift_document(
+            ungrounded=UNGROUNDED, peeked=PEEKED, max_drift=MAX_DRIFT,
+        )
+        for resource in personal["resources"]:
+            if resource["id"] == "drift":
+                resource["owner"] = "personal"
+        personal["procedures"][0]["steps"][0]["set"] = {"ref": "value.total"}
+        runner = Runner(personal)
+        marked = runner.start("drift", {}, actor="ada")
+        self.assertEqual(marked["status"], "completed")
+        self.assertEqual(runner.values[("ada", "drift")], UNGROUNDED + PEEKED * 2)
 
         lost = run(
             quorum_drift_document(
@@ -256,6 +296,7 @@ class PythonQuorumDrift(unittest.TestCase):
             actor="ada",
         )
         self.assertEqual(lost["status"], "completed")
+        self.assertEqual(lost["values"]['["shared", "drift"]'], UNGROUNDED + PEEKED_ON * 2)
         self.assertEqual(_kept(lost, "drift"), UNGROUNDED + PEEKED_ON * 2)
         self.assertEqual(_kept(lost, "failed"), 1)
         self.assertEqual(_kept(lost, "drift_mark"), 0)
@@ -313,6 +354,20 @@ class RustQuorumDrift(unittest.TestCase):
             "sheet": "written", "runtime_status": "procedures", "built_in": False,
             "procedures": doc,
         }
+        host = compile_profile(profile)
+        self.assertTrue(host["ok"], host.get("diagnostics"))
+        stored = host["plan"]["document"]["procedures"][0]
+        self.assertEqual(stored["steps"][0]["set"], {
+            "ref": "zone.frame", "reading": "ungrounded",
+        })
+        standin = quorum_drift_document(
+            ungrounded=UNGROUNDED, peeked=PEEKED, max_drift=MAX_DRIFT,
+        )
+        standin["procedures"][0]["steps"] = [
+            {"op": "adjust", "resource": "drift", "set": {"ref": "value.total"}},
+            {"op": "adjust", "resource": "drift_mark", "amount": {"lit": 1}},
+        ]
+        profile["procedures"] = standin
         imported = core_bridge.import_checks(profile)
         steps = next(
             row["steps"] for row in imported["draft"]["rules"]["procedures"]
@@ -322,7 +377,7 @@ class RustQuorumDrift(unittest.TestCase):
             "op": "effect",
             "effect": {
                 "op": "assign",
-                "account": "actor.resource.drift",
+                "account": "table.resource.drift",
                 "value": {"read": "settings.value.total"},
             },
         })
@@ -363,7 +418,8 @@ class RustQuorumDrift(unittest.TestCase):
         )
         both["procedures"][0]["steps"] = [{
             "op": "adjust", "resource": "drift",
-            "set": {"ref": "value.total"}, "amount": {"lit": 1},
+            "set": {"ref": "zone.frame", "reading": "ungrounded"},
+            "amount": {"lit": 1},
         }]
         profile["procedures"] = both
         with self.assertRaises(ProcedureError) as refused:
@@ -412,7 +468,7 @@ class RustQuorumDrift(unittest.TestCase):
                 self.assertEqual(_current(engine, "ada", "drift_mark"), 1)
                 self.assertEqual(_current(engine, "ada", "failed"), 0)
                 self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(_current(engine, "bo", "drift"), 0)
+                self.assertEqual(_current(engine, "bo", "drift"), UNGROUNDED + PEEKED * 2)
                 self.assertEqual(_current(engine, "bo", "drift_mark"), 0)
                 self.assertEqual(_current(engine, "bo", "failed"), 0)
                 self.assertEqual(_current(engine, "bo", "hp"), 10)
@@ -470,7 +526,10 @@ class RustQuorumDrift(unittest.TestCase):
                 )
                 self.assertEqual(_current(engine, "ada", "failed"), 1)
                 self.assertEqual(_current(engine, "ada", "drift_mark"), 0)
-                self.assertEqual(_current(engine, "bo", "drift"), 0)
+                self.assertEqual(
+                    _current(engine, "bo", "drift"),
+                    UNGROUNDED + PEEKED_ON * 2,
+                )
                 self.assertEqual(_current(engine, "bo", "failed"), 0)
                 self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
 
@@ -517,6 +576,7 @@ class RustQuorumDrift(unittest.TestCase):
         self.assertFalse(_offer(engine, "ada")["blocked"])
         self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
         self.assertEqual(_current(engine, "ada", "drift"), 0)
+        self.assertEqual(_current(engine, "bo", "drift"), 0)
         marked = execute_action(
             {"type": "kernel_action", "actor": "ada", "action": "drift"},
             engine,
@@ -525,7 +585,7 @@ class RustQuorumDrift(unittest.TestCase):
         self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
         self.assertEqual(_current(engine, "ada", "drift"), UNGROUNDED + PEEKED * 2)
         self.assertEqual(_current(engine, "ada", "drift_mark"), 1)
-        self.assertEqual(_current(engine, "bo", "drift"), 0)
+        self.assertEqual(_current(engine, "bo", "drift"), UNGROUNDED + PEEKED * 2)
         self.assertEqual(_current(engine, "bo", "drift_mark"), 0)
         self.assertEqual(engine._resolve("ada").data["role"], ADA_ROLE)
         self.assertEqual(engine._resolve("bo").data["role"], BO_ROLE)

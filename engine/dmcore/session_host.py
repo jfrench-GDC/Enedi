@@ -73,6 +73,17 @@ class SessionHost:
         self.persist()
         return body
 
+    def claim(self, connection_id: str, seat: str, claim_id: str) -> dict:
+        """Record the party seat this connection already proved on the live table."""
+        body = self._op(
+            "claim",
+            connection_id=connection_id,
+            seat=seat,
+            claim_id=claim_id,
+        )
+        self.persist()
+        return body
+
     def detach(self, connection_id: str) -> dict:
         body = self._op("detach", connection_id=connection_id)
         self.persist()

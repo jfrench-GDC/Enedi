@@ -394,16 +394,41 @@ fn seat_waiting(view: &Value) -> String {
     waiting(pending, text(view.get("actor")).as_str())
 }
 
+fn pile_doc(view: &Value) -> Value {
+    json!({
+        "zones": view.get("zone_meta").cloned().unwrap_or_else(|| json!([])),
+        "cards": view.get("cards").cloned().unwrap_or_else(|| json!([])),
+    })
+}
+
+fn pile<'a>(view: &'a Value, zone: &str) -> Option<&'a Value> {
+    let zones = view.get("zones")?.as_object()?;
+    let actor = text(view.get("actor"));
+    let key = crate::piles::stored_key(&pile_doc(view), zones, zone, &actor);
+    zones.get(&key).or_else(|| zones.get(zone))
+}
+
 fn zone_rows(view: &Value) -> Vec<Value> {
-    view.get("zones")
-        .and_then(Value::as_object)
-        .map(|zones| {
-            zones
-                .iter()
+    let actor = text(view.get("actor"));
+    let gm = view.get("kind").and_then(Value::as_str) == Some("gm");
+    let zones = if view.get("zone_meta").is_some() {
+        crate::piles::project_zones(
+            &pile_doc(view),
+            view.get("zones").unwrap_or(&Value::Null),
+            &actor,
+            gm,
+        )
+    } else {
+        view.get("zones").cloned().unwrap_or_else(|| json!({}))
+    };
+    zones
+        .as_object()
+        .map(|rows| {
+            rows.iter()
                 .map(|(id, cards)| {
                     json!({
                         "id": id,
-                        "count": cards.as_array().map(|rows| rows.len()).unwrap_or(0),
+                        "count": cards.as_array().map(|cards| cards.len()).unwrap_or(0),
                     })
                 })
                 .collect()
@@ -525,7 +550,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
         } else if op == "adjust" || op == "advance" {
             match step.get("target") {
                 None | Some(Value::Null) => {}
-                Some(target) if target == "self" => {}
+                Some(target) if target == "self" || target == "party" => {}
                 Some(target)
                     if target == "other" && op == "adjust" && step.get("track").is_none() =>
                 {
@@ -589,14 +614,18 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             if !hold {
                 return Err("Missing decision provider".into());
             }
+        } else if op == "place" || op == "amend" {
+            let zone = text(step.get("zone"));
+            if op == "place" && pile(view, &zone).is_none() {
+                return Err("Missing card zone".into());
+            }
+            if text(step.get("card")).is_empty() {
+                return Err("Unavailable card".into());
+            }
         } else if op == "draw" || op == "move" {
             for key in ["from", "to"] {
                 let zone = text(step.get(key));
-                if view
-                    .get("zones")
-                    .and_then(|zones| zones.get(&zone))
-                    .is_none()
-                {
+                if pile(view, &zone).is_none() {
                     return Err("Missing card zone".into());
                 }
             }
@@ -616,11 +645,11 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 }
                 .filter(|id| !id.is_empty())
                 .ok_or("Unavailable card")?;
-                let present = view
-                    .get("zones")
-                    .and_then(|zones| zones.get(&zone))
+                let present = pile(view, &zone)
                     .and_then(Value::as_array)
-                    .is_some_and(|cards| cards.iter().any(|item| text(Some(item)) == card));
+                    .is_some_and(|cards| {
+                        cards.iter().any(|item| crate::piles::card_id(item) == card)
+                    });
                 if !present {
                     return Err("Unavailable card".into());
                 }
@@ -913,6 +942,32 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
         return Ok(map["lit"].clone());
     }
     if let Some(reference) = map.get("ref").and_then(Value::as_str) {
+        if let Some(reading) = map.get("reading").and_then(Value::as_str) {
+            let at = match map.get("at") {
+                Some(node) if node.is_object() => Some(eval(view, actor, row, node)?),
+                Some(node) => Some(node.clone()),
+                None => None,
+            };
+            if reading == "matching" {
+                let resource = reference
+                    .strip_prefix("resource.")
+                    .ok_or_else(|| "a matching reading needs a resource".to_string())?;
+                let want = at.as_ref().and_then(|value| value.as_i64()).unwrap_or(0);
+                return Ok(json!(matching_count(view, resource, want)));
+            }
+            let doc = json!({
+                "zones": view.get("zone_meta").cloned().unwrap_or_else(|| json!([])),
+                "cards": view.get("cards").cloned().unwrap_or_else(|| json!([])),
+            });
+            return crate::piles::read_ref(
+                &doc,
+                view.get("zones").unwrap_or(&Value::Null),
+                actor,
+                reference,
+                reading,
+                at.as_ref(),
+            );
+        }
         return resolve(view, actor, row, reference);
     }
     if map.contains_key("calc") {
@@ -1017,6 +1072,28 @@ fn inputs(view: &Value, actor: &str, row: &Value) -> serde_json::Map<String, Val
     values
 }
 
+fn matching_count(view: &Value, resource: &str, want: i64) -> i64 {
+    let mut actors = std::collections::BTreeSet::new();
+    if let Some(actor) = view.get("actor").and_then(Value::as_str) {
+        if !actor.is_empty() {
+            actors.insert(actor.to_string());
+        }
+    }
+    if let Some(seats) = view.get("seats").and_then(Value::as_array) {
+        for seat in seats {
+            if let Some(id) = seat.get("id").and_then(Value::as_str) {
+                if !id.is_empty() {
+                    actors.insert(id.to_string());
+                }
+            }
+        }
+    }
+    actors
+        .into_iter()
+        .filter(|actor| amount(view, resource, actor) == want)
+        .count() as i64
+}
+
 fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
     let owner = view
         .get("resources")
@@ -1029,8 +1106,16 @@ fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
     } else {
         py_key(&[json!(owner), json!(resource)])
     };
-    view.get("values")
+    if let Some(value) = view
+        .get("values")
         .and_then(|values| values.get(&key))
+        .and_then(i64_of)
+    {
+        return value;
+    }
+    view.get("resources")
+        .and_then(|rows| rows.get(resource))
+        .and_then(|meta| meta.get("initial"))
         .and_then(i64_of)
         .unwrap_or(0)
 }

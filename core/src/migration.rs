@@ -638,11 +638,26 @@ fn import_zones(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
     };
     for (index, row) in rows.iter().enumerate() {
         let path = format!("/procedures/zones/{index}");
-        keys(row, &["id", "initial"], &path)?;
+        keys(row, &["id", "initial", "owner", "visibility"], &path)?;
         let id = ident(&row["id"], &format!("{path}/id"))?;
         if draft.rules.zones.iter().any(|zone| zone.id == id) {
             return Err(format!("{path}/id: duplicate zone"));
         }
+        if let Some(owner) = row.get("owner").and_then(Value::as_str) {
+            if owner != "personal" && !atom(owner) {
+                return Err(format!("{path}/owner: expected a short name"));
+            }
+        }
+        let visibility = match row
+            .get("visibility")
+            .and_then(Value::as_str)
+            .unwrap_or("owner")
+        {
+            "owner" => Visibility::Owner,
+            "public" => Visibility::Public,
+            "gm" => Visibility::Gm,
+            _ => return Err(format!("{path}/visibility: expected owner, public, or gm")),
+        };
         let initial = row["initial"]
             .as_array()
             .ok_or_else(|| format!("{path}/initial: expected cards"))?;
@@ -665,9 +680,38 @@ fn import_zones(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
         draft.rules.zones.push(Zone {
             owner: "actor".into(),
             id: id.into(),
-            visibility: Visibility::Owner,
+            visibility,
             capacity,
             cards,
+        });
+    }
+    Ok(())
+}
+
+fn import_cards(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
+    let Some(rows) = optional_rows(body, "cards")? else {
+        return Ok(());
+    };
+    for (index, row) in rows.iter().enumerate() {
+        let path = format!("/procedures/cards/{index}");
+        keys(
+            row,
+            &["id", "label", "icons", "cites", "gap", "text", "plays"],
+            &path,
+        )?;
+        let id = ident(&row["id"], &format!("{path}/id"))?;
+        if draft
+            .rules
+            .values
+            .iter()
+            .any(|value| value.owner == "actor" && value.id == id)
+        {
+            return Err(format!("{path}/id: duplicate card"));
+        }
+        draft.rules.values.push(Field {
+            owner: "actor".into(),
+            id: id.into(),
+            initial: TypedValue::Number(0),
         });
     }
     Ok(())
@@ -762,7 +806,7 @@ fn amount_of(v: &Value, path: &str, owned: &Owned) -> Result<Amount, String> {
         return Ok(Amount::Literal(whole(&v["lit"], &format!("{path}/lit"))?));
     }
     if let Some(name) = v.get("ref").and_then(Value::as_str) {
-        keys(v, &["ref"], path)?;
+        keys(v, &["ref", "reading", "at"], path)?;
         let (kind, id) = name
             .split_once('.')
             .ok_or_else(|| format!("{path}/ref: expected a reference"))?;
@@ -773,9 +817,38 @@ fn amount_of(v: &Value, path: &str, owned: &Owned) -> Result<Amount, String> {
             "resource" => account_key(owned, "resource", id),
             "track" => account_key(owned, "track", id),
             "value" => format!("settings.value.{id}"),
+            "zone" => format!("actor.zone.{id}"),
+            "card" => format!("actor.card.{id}"),
             _ => return Err(format!("{path}/ref: unsupported condition")),
         };
-        return Ok(Amount::Read(key));
+        if matches!(kind, "zone" | "card") && v.get("reading").and_then(Value::as_str).is_none() {
+            return Err(format!("{path}/reading: a pile reading is required"));
+        }
+        if matches!(kind, "zone" | "card")
+            || v.get("reading").and_then(Value::as_str) == Some("matching")
+        {
+            let reading = v
+                .get("reading")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{path}/reading: a pile reading is required"))?;
+            let at = match v.get("at") {
+                None | Some(Value::Null) => None,
+                Some(node) if node.get("ref").and_then(Value::as_str).is_some() => {
+                    Some(node.clone())
+                }
+                Some(node) => Some(Value::String(
+                    node.get("lit")
+                        .map(|lit| match lit {
+                            Value::String(text) => text.clone(),
+                            other => other.to_string(),
+                        })
+                        .or_else(|| node.as_str().map(str::to_string))
+                        .ok_or_else(|| format!("{path}/at: expected the icon name"))?,
+                )),
+            };
+            return Ok(Amount::pile(key, reading, at));
+        }
+        return Ok(Amount::read(key));
     }
     Err(format!("{path}: unsupported condition"))
 }
@@ -1144,7 +1217,7 @@ fn natural_follow(
         },
         Piece::Margin {
             left: total.into(),
-            right: Amount::Read(format!("settings.value.{target}")),
+            right: Amount::read(format!("settings.value.{target}")),
             capture: margin.into(),
         },
         Piece::Pass {
@@ -1157,7 +1230,7 @@ fn natural_follow(
             fail,
         },
         Piece::Remember {
-            amount: Amount::Read(clue_key),
+            amount: Amount::read(clue_key),
             output: clues.into(),
         },
     ]))
@@ -1342,12 +1415,12 @@ fn sum_follow(
     Ok(Some(vec![
         Piece::Add {
             capture: capture.into(),
-            right: Amount::Read(bonus_key),
+            right: Amount::read(bonus_key),
             output: total.into(),
         },
         Piece::Margin {
             left: total.into(),
-            right: Amount::Read(format!("settings.value.{target}")),
+            right: Amount::read(format!("settings.value.{target}")),
             capture: margin.into(),
         },
         Piece::Pass {
@@ -1360,7 +1433,7 @@ fn sum_follow(
             fail,
         },
         Piece::Remember {
-            amount: Amount::Read(clue_key),
+            amount: Amount::read(clue_key),
             output: clues.into(),
         },
     ]))
@@ -1380,7 +1453,7 @@ fn against(roll: &Value, at: &str, id: &str, doc: &mut Ruleset) -> Result<Amount
         {
             return Err(format!("{at}/against/ref: missing number {name}"));
         }
-        return Ok(Amount::Read(format!("settings.value.{key}")));
+        return Ok(Amount::read(format!("settings.value.{key}")));
     }
     keys(&roll["against"], &["lit"], &format!("{at}/against"))?;
     let target = whole(&roll["against"]["lit"], &format!("{at}/against/lit"))?;
@@ -1389,7 +1462,7 @@ fn against(roll: &Value, at: &str, id: &str, doc: &mut Ruleset) -> Result<Amount
         id: id.into(),
         initial: TypedValue::Number(target),
     });
-    Ok(Amount::Read(format!("actor.value.{id}")))
+    Ok(Amount::read(format!("actor.value.{id}")))
 }
 
 fn die_for(
@@ -1948,6 +2021,7 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
             "facts",
             "presents",
             "zones",
+            "cards",
             "dice",
             "pools",
             "pool",
@@ -2119,6 +2193,7 @@ pub fn import_checks(source: &Value) -> Result<Value, String> {
         }
     }
     import_zones(body, &mut draft)?;
+    import_cards(body, &mut draft)?;
     import_dice(body, &mut draft, &mut owned)?;
     if let Some(rows) = optional_rows(body, "instruments")? {
         for (i, row) in rows.iter().enumerate() {
