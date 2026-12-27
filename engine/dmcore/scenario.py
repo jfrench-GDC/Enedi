@@ -865,11 +865,12 @@ class Scenario:
             and "dicebound" not in runtime_pin
         ):
             from .dicebound_play import catalog_pin
-            runtime_pin = dict(runtime_pin)
-            held = catalog_pin()
-            from .dicebound_play import bargain_from_rules
             from .systems import profile_for
-            bargain = bargain_from_rules(profile_for(self.ruleset).get("rules") or {})
+            runtime_pin = dict(runtime_pin)
+            profile = profile_for(self.ruleset)
+            held = catalog_pin(profile)
+            from .dicebound_play import bargain_from_rules
+            bargain = bargain_from_rules(profile.get("rules") or {})
             if bargain:
                 held = dict(held)
                 held["bargain"] = bargain
