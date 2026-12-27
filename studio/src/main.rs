@@ -4519,10 +4519,11 @@ mod tests {
             rt: &mut Runtime<Studio>,
             family: &str,
             id: &str,
+            key: &str,
             down: bool,
         ) -> bool {
             for _ in 0..320 {
-                if rt.presented_focus_key() == Some("input") {
+                if rt.presented_focus_key() == Some(key) {
                     let before = if family == "tiny" {
                         overlay_resource_initial(
                             &rt.state.mechanic("procedures").unwrap_or_default(),
@@ -4587,8 +4588,16 @@ mod tests {
                 tab_to(&mut rt, "definition-resources-hp");
                 press_key(&mut rt, Key::Enter);
                 settle(&mut rt);
+                let book = rt.state.book.clone().expect("tiny overlay book");
+                let hp_key = format!("definition-{book}-resources-hp-initial");
+                tab_to(&mut rt, &hp_key);
+                assert_eq!(
+                    rt.presented_focus_key(),
+                    Some(hp_key.as_str()),
+                    "tiny hp field is unnamed"
+                );
                 assert!(
-                    nudge_focused_number(&mut rt, family, "hp", false),
+                    nudge_focused_number(&mut rt, family, "hp", &hp_key, false),
                     "keyboard did not edit tiny hp"
                 );
                 let procedures = rt.state.mechanic("procedures").expect("tiny procedures");
@@ -4607,8 +4616,20 @@ mod tests {
                     .expect("overlay value id")
                     .to_string();
                 let before = overlay_value_initial(&procedures, &id).expect("overlay value");
+                let value_key = format!("ev:{id}");
+                tab_to(&mut rt, &value_key);
+                assert_eq!(
+                    rt.presented_focus_key(),
+                    Some(value_key.as_str()),
+                    "{family} number field is unnamed"
+                );
+                assert_ne!(
+                    rt.presented_focus_key(),
+                    Some("input"),
+                    "{family} number field still focuses as input"
+                );
                 assert!(
-                    nudge_focused_number(&mut rt, family, &id, true),
+                    nudge_focused_number(&mut rt, family, &id, &value_key, true),
                     "{family} keyboard did not edit {id}"
                 );
                 let procedures = rt.state.mechanic("procedures").expect("edited procedures");
@@ -4619,24 +4640,69 @@ mod tests {
             tab_to(&mut rt, "save");
             press_key(&mut rt, Key::Enter);
             settle(&mut rt);
-            let reopened = save_book(&rt.state.open_book_doc().unwrap().clone());
+            let book = rt.state.open_book_doc().unwrap().clone();
+            let book_id = book.id.clone();
+            let overlay = std::env::temp_dir().join(format!(
+                "studio-keyboard-overlay-{family}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&overlay);
+            std::fs::create_dir(&overlay).expect("overlay");
+            let saved = crate::catalog::save_book_in_overlay(&overlay, &book);
+            assert_eq!(saved.id, book_id, "{family}");
+            drop(rt);
+            let mut fresh = Studio::sample();
+            fresh.books = crate::catalog::books_in_overlay(&overlay);
+            let mut rt = Runtime::new(
+                fresh,
+                view,
+                (1200.0, 760.0),
+                Env {
+                    system_dark: true,
+                    scale: 2.0,
+                },
+            );
+            rt.frame(0.0);
+            rt.set_full_keyboard_access(true);
+            rt.on_key = Some(on_key);
+            rt.state.show_my_rules();
+            rt.invalidate();
+            settle(&mut rt);
+            tab_to(&mut rt, &format!("book-{book_id}"));
+            press_key(&mut rt, Key::Enter);
+            settle(&mut rt);
+            assert_eq!(
+                rt.state.book.as_deref(),
+                Some(book_id.as_str()),
+                "{family} fresh window did not open the saved overlay"
+            );
             if family == "tiny" {
                 assert_eq!(
                     overlay_resource_initial(
-                        &reopened["book"]["mechanics"]["procedures"],
+                        &rt.state.mechanic("procedures").unwrap_or_default(),
                         &edited_id
                     ),
                     Some(edited_initial),
-                    "{family}"
+                    "{family} fresh window lost the saved hp"
                 );
             } else {
                 assert_eq!(
-                    overlay_value_initial(&reopened["book"]["mechanics"]["procedures"], &edited_id),
+                    overlay_value_initial(
+                        &rt.state.mechanic("procedures").unwrap_or_default(),
+                        &edited_id
+                    ),
                     Some(edited_initial),
-                    "{family}"
+                    "{family} fresh window lost the saved value"
+                );
+                assert_eq!(
+                    rt.state
+                        .mechanic(&edited_id)
+                        .and_then(|value| value.as_i64()),
+                    Some(edited_initial),
+                    "{family} fresh window lost the Engine value"
                 );
             }
-            assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
+            let _ = std::fs::remove_dir_all(&overlay);
             tab_to(&mut rt, "nav-design-engine");
             press_key(&mut rt, Key::Enter);
             settle(&mut rt);
@@ -4659,6 +4725,88 @@ mod tests {
                 "{family} keyboard native preview did not complete: {preview}"
             );
         }
+    }
+
+    /// `cargo test shoot_m2_keyboard_focus -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_m2_keyboard_focus() {
+        use rune::{Key, KeyEvent, Mods};
+        fn press_key(rt: &mut Runtime<Studio>, key: Key) {
+            rt.key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+            rt.frame(1.0 / 60.0);
+        }
+        fn tab_to(rt: &mut Runtime<Studio>, key: &str) {
+            for _ in 0..320 {
+                if rt.presented_focus_key() == Some(key) {
+                    for _ in 0..40 {
+                        let Some((x, y)) = rt.find(key) else { break };
+                        if (8.0..1272.0).contains(&x) && (80.0..640.0).contains(&y) {
+                            break;
+                        }
+                        let dy = if y >= 640.0 { -480.0 } else { 480.0 };
+                        let at = if x < 240.0 { x } else { x.clamp(360.0, 860.0) };
+                        rt.wheel(at, 420.0, dy);
+                        rt.frame(1.0 / 60.0);
+                    }
+                    return;
+                }
+                press_key(rt, Key::Tab);
+            }
+            panic!(
+                "keyboard could not reach {key}, focus is {:?}",
+                rt.presented_focus_key()
+            );
+        }
+        let mut rt = Runtime::new(
+            Studio::sample(),
+            view,
+            (1280.0, 800.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        rt.set_full_keyboard_access(true);
+        rt.on_key = Some(on_key);
+        rt.state.show_my_rules();
+        rt.invalidate();
+        settle(&mut rt);
+        tab_to(&mut rt, "wave3-overlay-d20");
+        paint_studio(
+            &mut rt,
+            1280,
+            800,
+            "/tmp/enedi-m2-studio-keyboard-shelf.png",
+        );
+        press_key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        tab_to(&mut rt, "nav-design-values");
+        press_key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        if rt.find("values-tab-rules").is_some() {
+            tab_to(&mut rt, "values-tab-rules");
+            press_key(&mut rt, Key::Enter);
+            settle(&mut rt);
+        }
+        let procedures = rt.state.mechanic("procedures").expect("overlay procedures");
+        let id = procedures["values"][0]["id"]
+            .as_str()
+            .expect("overlay value id")
+            .to_string();
+        let value_key = format!("ev:{id}");
+        tab_to(&mut rt, &value_key);
+        assert_eq!(rt.presented_focus_key(), Some(value_key.as_str()));
+        paint_studio(
+            &mut rt,
+            1280,
+            800,
+            "/tmp/enedi-m2-studio-keyboard-focus.png",
+        );
     }
 
     /// `cargo test shoot_m2_wave3_overlay -- --ignored`.

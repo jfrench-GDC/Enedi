@@ -249,8 +249,9 @@ class RustLanternCard(unittest.TestCase):
         branched = lantern_card_document()
         branched["procedures"][0]["steps"] = [{
             "op": "branch",
-            "when": {"lit": True, "type": "boolean"},
-            "then": [{
+            "when": {"calc": "eq", "of": [{"lit": 0}, {"lit": 1}]},
+            "then": [{"op": "commit"}],
+            "else": [{
                 "op": "move", "card": "lantern_notes",
                 "from": "hand", "to": "spent",
             }],
@@ -259,7 +260,7 @@ class RustLanternCard(unittest.TestCase):
         imported = core_bridge.import_checks(profile)
         self.assertEqual(imported["scope"], "procedure_document")
         self.assertEqual(procedures.diagnose(branched), [])
-        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "move")
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["else"][0]["op"], "move")
         engine = self._open("lantern-branched", branched)
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
             with core_bridge.python_gameplay_disabled():

@@ -276,6 +276,9 @@ fn shelf(s: &Studio, k: &Kit) -> El {
                 s.shop_pick.as_deref() == Some("ruleset:card-struggle"),
             )
             .on_press(|s: &mut Studio| s.pick_shop_ruleset("card-struggle"))
+            .role("button")
+            .focusable(true)
+            .press_on_return()
             .key("book-card-struggle"),
         );
     }
@@ -309,6 +312,9 @@ fn shelf(s: &Studio, k: &Kit) -> El {
                         s.pick_shop_ruleset(&id);
                     }
                 })
+                .role("button")
+                .focusable(true)
+                .press_on_return()
                 .key(format!("book-{}", book.id)),
         );
         // Archive / delete belong on Your Stuff, not Community Rule Sets; and not while

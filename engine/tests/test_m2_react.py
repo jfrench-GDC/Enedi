@@ -165,14 +165,15 @@ class RustReact(unittest.TestCase):
         branched = react_document()
         branched["procedures"][0]["steps"] = [{
             "op": "branch",
-            "when": {"lit": True, "type": "boolean"},
-            "then": [{"op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2}],
+            "when": {"calc": "eq", "of": [{"lit": 0}, {"lit": 1}]},
+            "then": [{"op": "commit"}],
+            "else": [{"op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2}],
         }]
         profile["procedures"] = branched
         imported = core_bridge.import_checks(profile)
         self.assertEqual(imported["scope"], "procedure_document")
         self.assertEqual(procedures.diagnose(branched), [])
-        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "react")
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["else"][0]["op"], "react")
         engine = self._open("react-branched", branched)
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
             with core_bridge.python_gameplay_disabled():

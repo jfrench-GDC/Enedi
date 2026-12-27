@@ -136,14 +136,15 @@ class RustOpenPool(unittest.TestCase):
         branched = open_pool_document()
         branched["procedures"][0]["steps"] = [{
             "op": "branch",
-            "when": {"lit": True, "type": "boolean"},
-            "then": [{"op": "pool"}],
+            "when": {"calc": "eq", "of": [{"lit": 0}, {"lit": 1}]},
+            "then": [{"op": "commit"}],
+            "else": [{"op": "pool"}],
         }]
         profile["procedures"] = branched
         imported = core_bridge.import_checks(profile)
         self.assertEqual(imported["scope"], "procedure_document")
         self.assertEqual(procedures.diagnose(branched), [])
-        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "pool")
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["else"][0]["op"], "pool")
         engine = self._open("pool-branched", branched)
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
             with core_bridge.python_gameplay_disabled():

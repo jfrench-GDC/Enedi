@@ -167,14 +167,15 @@ class RustChangeFace(unittest.TestCase):
         branched = change_face_document()
         branched["procedures"][0]["steps"] = [{
             "op": "branch",
-            "when": {"lit": True, "type": "boolean"},
-            "then": [{"op": "face", "resource": "brawn", "die": "iron", "index": 0, "attribute": "Brawn"}],
+            "when": {"calc": "eq", "of": [{"lit": 0}, {"lit": 1}]},
+            "then": [{"op": "commit"}],
+            "else": [{"op": "face", "resource": "brawn", "die": "iron", "index": 0, "attribute": "Brawn"}],
         }]
         profile["procedures"] = branched
         imported = core_bridge.import_checks(profile)
         self.assertEqual(imported["scope"], "procedure_document")
         self.assertEqual(procedures.diagnose(branched), [])
-        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "face")
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["else"][0]["op"], "face")
         engine = self._open("face-branched", branched)
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
             with core_bridge.python_gameplay_disabled():

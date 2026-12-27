@@ -534,8 +534,25 @@ fn a_sum_roll_without_the_separate_comparison_still_needs_a_difficulty() {
 
     let mut revised = body;
     revised["revision"] = json!("1");
-    let imported = import_checks(&profile(revised)).expect("procedure document");
-    assert_eq!(imported["scope"], json!("procedure_document"));
+    let err = import_checks(&profile(revised.clone())).unwrap_err();
+    assert!(
+        err.contains("a sum roll without a difficulty needs a comparison"),
+        "{err}"
+    );
+    let compiled = compile_bundle(&profile(revised));
+    assert_eq!(compiled["ok"], json!(false), "{compiled}");
+    let paths: Vec<&str> = compiled["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["path"].as_str().unwrap_or(""))
+        .collect();
+    assert!(
+        paths
+            .iter()
+            .any(|path| *path != "/procedures" && path.contains("steps")),
+        "{paths:?}"
+    );
 }
 
 #[test]
@@ -1814,9 +1831,8 @@ fn import_and_compile_refuse_a_procedure_diagnose_fault() {
     assert!(err.contains("a procedure needs a label"), "{err}");
     let compiled = compile_bundle(&profile(body));
     assert_eq!(compiled["ok"], json!(false), "{compiled}");
-    let messages: Vec<&str> = compiled["diagnostics"]
-        .as_array()
-        .unwrap()
+    let rows = compiled["diagnostics"].as_array().unwrap();
+    let messages: Vec<&str> = rows
         .iter()
         .map(|row| row["message"].as_str().unwrap_or(""))
         .collect();
@@ -1825,6 +1841,16 @@ fn import_and_compile_refuse_a_procedure_diagnose_fault() {
             .iter()
             .any(|message| message.contains("a procedure needs a label")),
         "{messages:?}"
+    );
+    let paths: Vec<&str> = rows
+        .iter()
+        .map(|row| row["path"].as_str().unwrap_or(""))
+        .collect();
+    assert!(
+        paths
+            .iter()
+            .any(|path| *path != "/procedures" && path.contains("label")),
+        "{paths:?}"
     );
 }
 

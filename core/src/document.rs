@@ -196,7 +196,17 @@ fn push_import_error(faults: &mut Vec<Fault>, message: String) {
             return;
         }
     }
-    faults.push(fault("/procedures", "INVALID", message));
+    let (path, text) = import_fault_parts(&message);
+    faults.push(fault(path, "INVALID", text));
+}
+
+fn import_fault_parts(message: &str) -> (&str, &str) {
+    if let Some((path, text)) = message.split_once(": ") {
+        if path.starts_with('/') || path == "procedures" || path.starts_with("procedures.") {
+            return (path, text);
+        }
+    }
+    ("/procedures", message)
 }
 
 fn fold_values(source: &Value, rules: &mut Rules) {
