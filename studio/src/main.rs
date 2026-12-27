@@ -7117,7 +7117,8 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.surface = model::Surface::Desk;
         rt.state.table_state = Some(serde_json::json!({
             "scenario": "Nightmare",
-            "system": {"pool": true, "name": "Dicebound", "sheet": "dice"},
+            "ruleset": "dicebound",
+            "system": {"id": "dicebound", "pool": true, "name": "Dicebound", "sheet": "dice"},
             "pc": {
                 "name": "Charles",
                 "vitals_chosen": false,
@@ -7155,6 +7156,27 @@ with tempfile.TemporaryDirectory() as directory:
         assert_eq!(rt.state.forge_face_sum(), 0);
         rt.state.set_forge_face_count("Brawn", -1);
         assert_eq!(rt.state.forge_face_count("Brawn"), 0);
+    }
+
+    #[test]
+    fn the_forge_face_editor_uses_the_book_attribute_list() {
+        let mut rt = studio();
+        if let Some(book) = rt.state.books.iter_mut().find(|book| book.id == "dicebound") {
+            book.mechanics.insert(
+                "attributes".into(),
+                serde_json::json!(["Might", "Grace", "Sight", "Memory"]),
+            );
+        }
+        open_forge(&mut rt);
+        assert_eq!(
+            rt.state.forge_attrs(),
+            vec!["Might", "Grace", "Sight", "Memory"]
+        );
+        assert!(rt.find("forge-face-count-Might").is_some());
+        assert!(rt.find("forge-face-count-Grace").is_some());
+        assert!(rt.find("forge-face-count-Sight").is_some());
+        assert!(rt.find("forge-face-count-Memory").is_some());
+        assert!(rt.find("forge-face-count-Brawn").is_none());
     }
 
     /// The forge face editor. `cargo test shoot_forge_faces -- --ignored`.

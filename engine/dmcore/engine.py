@@ -2441,6 +2441,9 @@ class Engine:
         """
         if actor_ent.data.get("pending_attack"):
             return None
+        from .dicebound_play import begin_pending, pinned
+        if pinned(self) is not None:
+            return begin_pending(self, actor_ent, target_ref)
         foe = self.campaign.entity(target_ref)
         if foe is None or foe.kind != "enemy" or not foe.alive():
             return None

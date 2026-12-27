@@ -18,7 +18,7 @@ from .dice import canonical_attribute, normalise_face
 from .procedures import construct, document
 
 
-REVISION = "dicebound-routes-5"
+REVISION = "dicebound-routes-6"
 OWNED = (
     "roll_round", "spend_face", "strike", "study", "recall", "equip",
     "react", "resolve", "use_ability", "improvise", "quilp_bargain",
@@ -72,6 +72,20 @@ def catalog_document(profile: dict | None = None) -> dict:
          "initial": 0, "owner": "personal"},
         {"id": "attack_row", "label": "Attack row", "min": 0, "max": 32,
          "initial": 0, "owner": "personal"},
+        {"id": "light_level", "label": "Light", "min": -20, "max": 20,
+         "initial": 0, "owner": "personal"},
+        {"id": "scaled_damage", "label": "Scaled damage", "min": 0, "max": 999,
+         "initial": 0, "owner": "personal"},
+        {"id": "status_on", "label": "Status beat", "min": 0, "max": 1,
+         "initial": 0, "owner": "personal"},
+        {"id": "event_on", "label": "Event beat", "min": 0, "max": 1,
+         "initial": 0, "owner": "personal"},
+        {"id": "unlock_on", "label": "Unlock beat", "min": 0, "max": 1,
+         "initial": 0, "owner": "personal"},
+        {"id": "break_on", "label": "Break beat", "min": 0, "max": 1,
+         "initial": 0, "owner": "personal"},
+        {"id": "effect_on", "label": "Effect beat", "min": 0, "max": 1,
+         "initial": 0, "owner": "personal"},
     ]
     for name in attributes:
         resources.append({
@@ -92,7 +106,10 @@ def catalog_document(profile: dict | None = None) -> dict:
     damage = max(1, int(rules.get("fist_damage") or 1))
     fumble = int(rules.get("fumble_natural") or 1)
     critical = int(rules.get("crit_natural") or 20)
-    for attribute in (rules.get("fist_attributes") or []):
+    named = set(attributes)
+    fists = [str(attribute) for attribute in (rules.get("fist_attributes") or []) if str(attribute).strip()]
+    fists = [name for name in fists if not named or name in named] or list(attributes[:2])
+    for attribute in fists:
         name = str(attribute)
         strike = construct(
             f"strike_{name.lower()}", f"Strike with {name}",
@@ -143,6 +160,18 @@ def catalog_document(profile: dict | None = None) -> dict:
             {"id": "sanity_pitch", "label": "Pitch toll", "type": "number",
              "initial": int((rules.get("env_sanity") or {}).get("pitch", -3))},
             {"id": "table_total", "label": "Table total", "type": "number", "initial": 0},
+            {"id": "base_light", "label": "Place light", "type": "number", "initial": 0},
+            {"id": "weather_light", "label": "Weather light", "type": "number", "initial": 0},
+            {"id": "has_weather", "label": "Weather layers", "type": "number", "initial": 0},
+            {"id": "source_light", "label": "Source light", "type": "number", "initial": 0},
+            {"id": "lit_at", "label": "Lit reading", "type": "number", "initial": 1},
+            {"id": "light_floor", "label": "Darkest light", "type": "number", "initial": -3},
+            {"id": "light_top", "label": "Dim light", "type": "number", "initial": 0},
+            {"id": "raw_damage", "label": "Raw damage", "type": "number", "initial": 0},
+            {"id": "glance", "label": "Glance", "type": "number", "initial": 0},
+            {"id": "mark_aimed", "label": "Aimed mark", "type": "number", "initial": 0},
+            {"id": "mark_bonus", "label": "Mark bonus", "type": "number", "initial": 0},
+            {"id": "mark_mult_pct", "label": "Mark multiplier", "type": "number", "initial": 100},
         ],
         cards=[{"id": "lantern", "label": "Lantern"}],
     )
@@ -183,7 +212,8 @@ def _placeholder_cost(rules: dict, attributes: list[str]) -> list:
     recall = rules.get("recall_cost") if isinstance(rules.get("recall_cost"), dict) else {}
     if recall:
         name, amount = next(iter(recall.items()))
-        return [{"resource": str(name), "amount": max(1, int(amount or 1))}]
+        if not attributes or str(name) in attributes:
+            return [{"resource": str(name), "amount": max(1, int(amount or 1))}]
     if attributes:
         return [{"resource": attributes[0], "amount": 1}]
     return []
@@ -206,6 +236,7 @@ def _study_recall_equip_react(rules: dict, attributes: list[str]) -> list:
                 {"op": "adjust", "resource": "face_points", "amount": {"lit": 1}},
             ]},
             {"op": "set", "name": "sigil", "type": "number", "value": {"ref": "resource.sigil"}},
+            {"op": "set", "name": "omen", "type": "number", "value": {"ref": "resource.omen"}},
             {"op": "commit"},
         ],
         outputs=[
@@ -215,6 +246,7 @@ def _study_recall_equip_react(rules: dict, attributes: list[str]) -> list:
             {"name": "critical", "type": "boolean"},
             {"name": "partial", "type": "boolean"},
             {"name": "sigil", "type": "number"},
+            {"name": "omen", "type": "number"},
         ],
         cost=study_cost or None,
         available={"calc": "eq", "of": [{"ref": "resource.sigil"}, {"lit": 0}]},
@@ -240,6 +272,7 @@ def _study_recall_equip_react(rules: dict, attributes: list[str]) -> list:
     react = construct(
         "react", "React",
         _check_steps("") + [
+            {"op": "set", "name": "omen", "type": "number", "value": {"ref": "resource.omen"}},
             {"op": "commit"},
         ],
         outputs=[
@@ -247,6 +280,7 @@ def _study_recall_equip_react(rules: dict, attributes: list[str]) -> list:
             {"name": "total", "type": "number"},
             {"name": "success", "type": "boolean"},
             {"name": "critical", "type": "boolean"},
+            {"name": "omen", "type": "number"},
         ],
         cost=study_cost or None,
     )
@@ -293,27 +327,59 @@ def _card_and_bargain(rules: dict, attributes: list[str]) -> list:
     charge = construct(
         "charge_sanity", "Charge the place",
         [
+            {"op": "adjust", "resource": "light_level", "set": {"lit": 0}},
+            {"op": "set", "name": "place", "type": "number",
+             "value": {"ref": "value.base_light"}},
+            {"op": "branch", "when": {"calc": "eq", "of": [
+                {"ref": "value.has_weather"}, {"lit": 1},
+            ]}, "then": [{"op": "set", "name": "place", "type": "number", "value": {
+                "calc": "min", "of": [{"ref": "place"}, {"lit": 0}],
+            }}]},
+            {"op": "set", "name": "place", "type": "number", "value": {
+                "calc": "add", "of": [{"ref": "place"}, {"ref": "value.weather_light"}],
+            }},
+            {"op": "set", "name": "reading", "type": "number", "value": {
+                "calc": "add", "of": [{"ref": "place"}, {"ref": "value.source_light"}],
+            }},
+            {"op": "branch", "when": {"calc": "gte", "of": [
+                {"ref": "place"}, {"ref": "value.lit_at"},
+            ]}, "then": [{"op": "set", "name": "reading", "type": "number",
+                          "value": {"ref": "value.lit_at"}}],
+               "else": [
+                   {"op": "set", "name": "reading", "type": "number", "value": {
+                       "calc": "min", "of": [{"ref": "reading"}, {"ref": "value.light_top"}],
+                   }},
+                   {"op": "set", "name": "reading", "type": "number", "value": {
+                       "calc": "max", "of": [{"ref": "reading"}, {"ref": "value.light_floor"}],
+                   }},
+               ]},
+            {"op": "adjust", "resource": "light_level", "set": {"ref": "reading"}},
+            {"op": "set", "name": "light_total", "type": "number",
+             "value": {"ref": "resource.light_level"}},
             {"op": "set", "name": "toll", "type": "number",
              "value": {"ref": "value.sanity_dim"}},
             {"op": "branch", "when": {"calc": "gte", "of": [
-                {"ref": "value.light_total"}, {"lit": 1},
+                {"ref": "resource.light_level"}, {"lit": 1},
             ]}, "then": [{"op": "set", "name": "toll", "type": "number",
                           "value": {"ref": "value.sanity_lit"}}]},
             {"op": "branch", "when": {"calc": "eq", "of": [
-                {"ref": "value.light_total"}, {"lit": -1},
+                {"ref": "resource.light_level"}, {"lit": -1},
             ]}, "then": [{"op": "set", "name": "toll", "type": "number",
                           "value": {"ref": "value.sanity_fog"}}]},
             {"op": "branch", "when": {"calc": "eq", "of": [
-                {"ref": "value.light_total"}, {"lit": -2},
+                {"ref": "resource.light_level"}, {"lit": -2},
             ]}, "then": [{"op": "set", "name": "toll", "type": "number",
                           "value": {"ref": "value.sanity_darkness"}}]},
             {"op": "branch", "when": {"calc": "lte", "of": [
-                {"ref": "value.light_total"}, {"lit": -3},
+                {"ref": "resource.light_level"}, {"lit": -3},
             ]}, "then": [{"op": "set", "name": "toll", "type": "number",
                           "value": {"ref": "value.sanity_pitch"}}]},
             {"op": "adjust", "resource": "sanity", "amount": {"ref": "toll"}},
         ],
-        outputs=[{"name": "toll", "type": "number"}],
+        outputs=[
+            {"name": "toll", "type": "number"},
+            {"name": "light_total", "type": "number"},
+        ],
     )
     deal = construct(
         "deal_damage", "Deal the decided damage",
@@ -377,9 +443,62 @@ def _card_and_bargain(rules: dict, attributes: list[str]) -> list:
         ],
         outputs=[{"name": "success", "type": "boolean"}],
     )
-    for row in (play, play_plain, bargain, charge, fire, match, preview, deal, table):
+    scale = construct(
+        "scale_damage", "Scale the blow",
+        [
+            {"op": "set", "name": "scaled", "type": "number",
+             "value": {"ref": "value.raw_damage"}},
+            {"op": "branch", "when": {"calc": "eq", "of": [
+                {"ref": "value.mark_aimed"}, {"lit": 1},
+            ]}, "then": [
+                {"op": "set", "name": "scaled", "type": "number", "value": {
+                    "calc": "add", "of": [{"ref": "scaled"}, {"ref": "value.mark_bonus"}],
+                }},
+                {"op": "branch", "when": {"calc": "eq", "of": [
+                    {"ref": "value.mark_mult_pct"}, {"lit": 100},
+                ]}, "then": [
+                    {"op": "set", "name": "scaled", "type": "number", "value": {"ref": "scaled"}},
+                ], "else": [
+                    {"op": "set", "name": "scaled", "type": "number", "value": {
+                        "calc": "div", "round": "nearest", "of": [
+                            {"calc": "mul", "of": [
+                                {"ref": "scaled"}, {"ref": "value.mark_mult_pct"},
+                            ]},
+                            {"lit": 100},
+                        ],
+                    }},
+                    {"op": "branch", "when": {"calc": "lt", "of": [
+                        {"ref": "scaled"}, {"lit": 1},
+                    ]}, "then": [{"op": "set", "name": "scaled", "type": "number",
+                                  "value": {"lit": 1}}]},
+                ]},
+            ], "else": [
+                {"op": "branch", "when": {"calc": "eq", "of": [
+                    {"ref": "value.glance"}, {"lit": 1},
+                ]}, "then": [
+                    {"op": "set", "name": "scaled", "type": "number", "value": {
+                        "calc": "half", "round": "floor", "of": [{"ref": "scaled"}],
+                    }},
+                    {"op": "branch", "when": {"calc": "lt", "of": [
+                        {"ref": "scaled"}, {"lit": 1},
+                    ]}, "then": [{"op": "set", "name": "scaled", "type": "number",
+                                  "value": {"lit": 1}}]},
+                ]},
+            ]},
+            {"op": "adjust", "resource": "scaled_damage", "set": {"ref": "scaled"}},
+            {"op": "set", "name": "scaled_damage", "type": "number",
+             "value": {"ref": "resource.scaled_damage"}},
+            {"op": "commit"},
+        ],
+        outputs=[{"name": "scaled_damage", "type": "number"}],
+    )
+    defeat = construct(
+        "unlock_defeat", "Unlock the defeat journal",
+        [{"op": "commit"}],
+    )
+    for row in (play, play_plain, bargain, charge, fire, match, preview, deal, table, scale, defeat):
         row["player_action"] = True
-    return [play, play_plain, bargain, charge, fire, match, preview, deal, table]
+    return [play, play_plain, bargain, charge, fire, match, preview, deal, table, scale, defeat]
 
 
 def _clock_hurt_blow() -> list:
@@ -674,6 +793,14 @@ def _seed(engine, actor: str, *, pool: dict | None = None, extra: dict | None = 
     values[_key(actor, "threat_up")] = 1 if scene_now.get("threat") else 0
     values[_key(actor, "climate_shift")] = 0
     values[_key(actor, "attack_row")] = 0
+    values[_key(actor, "light_level")] = 0
+    if _key(actor, "scaled_damage") not in values:
+        values[_key(actor, "scaled_damage")] = 0
+    values[_key(actor, "status_on")] = 0
+    values[_key(actor, "event_on")] = 0
+    values[_key(actor, "unlock_on")] = 0
+    values[_key(actor, "break_on")] = 0
+    values[_key(actor, "effect_on")] = 0
     scene = engine._scene(ent) or {}
     mark = str(feature or "")
     seen = [str(i) for i in (scene.get("marks_seen") or [])]
@@ -906,10 +1033,7 @@ def _commit_hp(engine, target: str, new_hp: int, source: str) -> int:
             if pc is not None:
                 enc = str(tgt.data.get("encounter") or "")
                 engine._note_enemy_defeated(pc, tgt)
-                engine._unlock_journal(
-                    pc, on="defeat",
-                    enemy=enc or engine._enemy_codex_key(tgt) or tgt.id,
-                    encounter=enc or tgt.id)
+                _unlock_defeat_journal(engine, pc, tgt)
                 if enc == "bell-horror":
                     engine._maybe_finish_case(pc, engine.campaign.current_location)
     amount = max(0, old - new)
@@ -974,20 +1098,39 @@ def _shown_from_pool(engine, actor: str, dice: list) -> list:
     return shown
 
 
-def _charge_sanity(engine, actor: str) -> None:
+def _light_seeds(engine, ent) -> dict:
+    """Authored light numbers. The pin combines them into the reading."""
     from . import environment
 
+    status = engine._environment_status()
+    weather = engine._environment_weather()
+    severity, _vision, _sanity = engine._light_tables()
+    base = environment.light_value(status, severity)
+    layers = environment._layers(status, weather)
+    weather_light = 0
+    for layer in layers:
+        weather_light += min(0, environment.light_value(layer, severity) or 0)
+    ladder = environment._ladder(severity)
+    return {
+        "base_light": 0 if base is None else int(base),
+        "weather_light": int(weather_light),
+        "has_weather": 1 if layers else 0,
+        "source_light": int(engine._actor_light_tier(ent) or 0),
+        "lit_at": int(environment.light_value("lit", ladder) or 1),
+        "light_floor": int(-max(ladder.values()) if ladder else 0),
+        "light_top": 0,
+    }
+
+
+def _charge_sanity(engine, actor: str) -> None:
     ent = engine._resolve(actor)
     token = int(ent.data.get("round_token", 0) or 0)
     if ent.data.get("env_round") == token:
         return
     status = engine._environment_status()
     tier = engine._actor_light_tier(ent)
-    severity, _vision, sanity_table = engine._light_tables()
-    weather = engine._environment_weather()
-    place = environment.place_light(status, weather, severity)
-    level = environment.level_for(place, tier, severity)
-    light_total = {"lit": 1, "dim": 0, "fog": -1, "darkness": -2, "pitch": -3}.get(level, 0)
+    _severity, _vision, sanity_table = engine._light_tables()
+    seeds = _light_seeds(engine, ent)
     ent.data["env_round"] = token
     held = pinned(engine)
     doc = deepcopy(held["document"])
@@ -1003,7 +1146,20 @@ def _charge_sanity(engine, actor: str) -> None:
             return held_value
         return int(table.get(name.split("_", 1)[-1], fallback))
     _ensure_values(doc, [
-        {"id": "light_total", "label": "Light", "type": "number", "initial": int(light_total)},
+        {"id": "base_light", "label": "Place light", "type": "number",
+         "initial": seeds["base_light"]},
+        {"id": "weather_light", "label": "Weather light", "type": "number",
+         "initial": seeds["weather_light"]},
+        {"id": "has_weather", "label": "Weather layers", "type": "number",
+         "initial": seeds["has_weather"]},
+        {"id": "source_light", "label": "Source light", "type": "number",
+         "initial": seeds["source_light"]},
+        {"id": "lit_at", "label": "Lit reading", "type": "number",
+         "initial": seeds["lit_at"]},
+        {"id": "light_floor", "label": "Darkest light", "type": "number",
+         "initial": seeds["light_floor"]},
+        {"id": "light_top", "label": "Dim light", "type": "number",
+         "initial": seeds["light_top"]},
         {"id": "sanity_lit", "label": "Lit toll", "type": "number",
          "initial": _toll("sanity_lit", 0)},
         {"id": "sanity_dim", "label": "Dim toll", "type": "number",
@@ -1016,7 +1172,7 @@ def _charge_sanity(engine, actor: str) -> None:
          "initial": _toll("sanity_pitch", -3)},
     ])
     before = int(ent.data.get("sanity") or 0)
-    _seed(engine, actor, extra={"sanity": before})
+    _seed(engine, actor, extra={"sanity": before, "light_level": 0})
     played = _play(engine, actor, "charge_sanity", document=doc)
     after = _read_value(engine, _key(actor, "sanity"), before)
     outputs = played.get("outputs") if isinstance(played.get("outputs"), dict) else {}
@@ -1067,6 +1223,8 @@ def _fire_due_beat(engine, actor: str, counted: int) -> str:
     steps = [{"op": "adjust", "resource": "due_beat", "amount": {
         "calc": "sub", "of": [{"lit": 0}, {"ref": "resource.due_beat"}],
     }}]
+    for flag in ("status_on", "event_on", "unlock_on", "break_on", "effect_on"):
+        steps.append({"op": "adjust", "resource": flag, "set": {"lit": 0}})
     due_rows = []
     for index, beat in enumerate(beats):
         when = int(beat.get("after") or beat.get("after_round") or 0)
@@ -1099,6 +1257,16 @@ def _fire_due_beat(engine, actor: str, counted: int) -> str:
             })
         elif op == "climate":
             then.append({"op": "adjust", "resource": "climate_shift", "amount": {"lit": 1}})
+        elif op == "status":
+            then.append({"op": "adjust", "resource": "status_on", "set": {"lit": 1}})
+        elif op == "emit_event":
+            then.append({"op": "adjust", "resource": "event_on", "set": {"lit": 1}})
+        elif op == "unlock_ability":
+            then.append({"op": "adjust", "resource": "unlock_on", "set": {"lit": 1}})
+        elif op == "break_item":
+            then.append({"op": "adjust", "resource": "break_on", "set": {"lit": 1}})
+        elif op == "effect":
+            then.append({"op": "adjust", "resource": "effect_on", "set": {"lit": 1}})
         steps.append({
             "op": "branch",
             "when": {"calc": "eq", "of": [{"ref": f"beat_match_{index}"}, {"lit": 0}]},
@@ -1109,7 +1277,10 @@ def _fire_due_beat(engine, actor: str, counted: int) -> str:
         if row.get("id") == "fire_clock":
             row["steps"] = steps
             row["outputs"] = [{"name": "due_beat", "type": "number"}]
-    _seed(engine, actor, extra={"due_beat": 0})
+    _seed(engine, actor, extra={
+        "due_beat": 0, "status_on": 0, "event_on": 0,
+        "unlock_on": 0, "break_on": 0, "effect_on": 0,
+    })
     _play(engine, actor, "fire_clock", document=doc, keep_seat=True)
     chosen = _read_value(engine, _key(actor, "due_beat"), 0)
     said = ""
@@ -1167,6 +1338,16 @@ def _project_clock_beat(engine, ent, here, beat: dict, scene: dict) -> str:
                 place.data.pop("weather", None)
             engine.record_event("climate", {"place": place.id, "climate": climate, "clock": True})
         said = authored or (f"The air shifts — {climate}." if climate else "")
+    elif verb == "status" and _read_value(engine, _key(actor, "status_on"), 0):
+        said = engine._run_clock_beat(ent, scene, beat, here)
+    elif verb == "emit_event" and _read_value(engine, _key(actor, "event_on"), 0):
+        said = engine._run_clock_beat(ent, scene, beat, here)
+    elif verb == "unlock_ability" and _read_value(engine, _key(actor, "unlock_on"), 0):
+        said = engine._run_clock_beat(ent, scene, beat, here)
+    elif verb == "break_item" and _read_value(engine, _key(actor, "break_on"), 0):
+        said = engine._run_clock_beat(ent, scene, beat, here)
+    elif verb == "effect" and _read_value(engine, _key(actor, "effect_on"), 0):
+        said = engine._run_clock_beat(ent, scene, beat, here)
     else:
         said = authored
         if said:
@@ -1285,6 +1466,9 @@ def _stage_face(engine, actor: str, foe, command_id=None) -> tuple[int, list[int
             row["steps"][1]["value"] = {"read": "blow", "reading": reading}
     _seed(engine, actor)
     _play(engine, actor, "stage_blow", document=doc, command_id=command_id)
+    if engine.campaign.roll_log:
+        engine.campaign.roll_log[-1].actor = foe.id
+        engine.campaign.roll_log[-1].purpose = f"{foe.name} attacks"
     faces = _last_faces(engine)
     if not faces:
         return 0, []
@@ -1297,7 +1481,7 @@ def _stage_face(engine, actor: str, foe, command_id=None) -> tuple[int, list[int
     return natural, faces
 
 
-def _choice_face(engine, actor: str, sides: int) -> int:
+def _choice_face(engine, actor: str, sides: int, foe=None) -> int:
     held = pinned(engine)
     doc = deepcopy(held["document"])
     for row in doc["procedures"]:
@@ -1305,6 +1489,9 @@ def _choice_face(engine, actor: str, sides: int) -> int:
             row["steps"][0]["sides"] = max(2, int(sides))
     _seed(engine, actor)
     _play(engine, actor, "choose_attack", document=doc)
+    if foe is not None and engine.campaign.roll_log:
+        engine.campaign.roll_log[-1].actor = foe.id
+        engine.campaign.roll_log[-1].purpose = f"{foe.name} chooses an attack"
     faces = _last_faces(engine)
     return faces[0] if faces else 0
 
@@ -1412,7 +1599,7 @@ def _pending_from_face(engine, actor_ent, foe, natural: int, faces: list[int] | 
             first = next((a for a in attacks if isinstance(a, dict)), None)
             chosen = (first, None) if len(attacks) == 1 and first else None
         else:
-            face = _choice_face(engine, actor_ent.id, sides)
+            face = _choice_face(engine, actor_ent.id, sides, foe)
             table = [row for row in (rule.get("table") or []) if isinstance(row, dict)]
             picked_row = _pin_table_row(engine, actor_ent.id, table, face, key="range")
             if picked_row is not None:
@@ -1426,6 +1613,9 @@ def _pending_from_face(engine, actor_ent, foe, natural: int, faces: list[int] | 
                     attack = next((a for a in attacks if isinstance(a, dict)), None)
                 span = attacks_mod.parse_range(picked_row.get("range")) or (face, face)
                 if attack is not None:
+                    rec = engine.campaign.roll_log[-1] if engine.campaign.roll_log else None
+                    if rec is not None:
+                        rec.outcome = str(attack.get("name") or attack.get("id") or "")
                     chosen = attack, {
                         "die": attacks_mod.die_label(sides),
                         "sides": sides,
@@ -1433,6 +1623,10 @@ def _pending_from_face(engine, actor_ent, foe, natural: int, faces: list[int] | 
                         "dice": [face],
                         "row": row_index,
                         "range": [span[0], span[1]],
+                        "attack_id": str(attack.get("id") or ""),
+                        "attack_name": str(attack.get("name") or attack.get("id") or ""),
+                        "damage": attack.get("damage"),
+                        "roll_id": getattr(rec, "id", None),
                     }
     if chosen is not None:
         attack, attack_pick = chosen
@@ -1697,8 +1891,7 @@ def _strike(spec: dict, engine) -> dict:
     to_hit = int(rules.get("fist_to_hit", 0) or 0)
     threshold = max(1, ac - to_hit)
     raw_damage = max(1, int(rules.get("fist_damage", 1)))
-    scaled = engine._scale_body_shot(foe, raw_damage, aim_point)
-    glancing = bool(aim_point is None and scaled != raw_damage)
+    scaled, glancing = _scale_on_pin(engine, actor, raw_damage, foe, aim_point)
     procedure = f"strike_{attr.lower()}"
     for row in doc["procedures"]:
         if row.get("id") == procedure:
@@ -1723,7 +1916,8 @@ def _strike(spec: dict, engine) -> dict:
     if hit:
         damage = max(0, after_wounds - before_wounds)
         if damage:
-            _commit_hp(engine, foe.id, int(foe.hp or 0) - damage, f"{ent.name}'s fist")
+            after = _write_foe_hp(engine, actor, foe, damage)
+            _commit_hp(engine, foe.id, after, f"{ent.name}'s fist")
         mark_hit = engine._apply_mark_on_hit(ent, foe, aim_point)
     if foe.alive():
         engine._ensure_fight(ent)
@@ -1822,7 +2016,10 @@ def _study(spec: dict, engine) -> dict:
     _project_catalog(engine, actor, pool)
     outputs = played.get("outputs") if isinstance(played.get("outputs"), dict) else {}
     natural = int(outputs.get("natural") or played.get("roll") or (_last_faces(engine) or [0])[0])
-    total = int(outputs.get("total") or (natural + prof - engine._omen_penalty(ent)))
+    if "total" not in outputs:
+        raise EngineError("the pin did not write the check total")
+    total = int(outputs["total"])
+    omen = int(outputs["omen"]) if "omen" in outputs else _read_value(engine, _key(actor, "omen"), 0)
     revealed = bool(played.get("hit"))
     critical = bool(outputs.get("critical")) or (revealed and total >= 20)
     partial_hit = (not revealed) and bool(outputs.get("partial"))
@@ -1836,7 +2033,7 @@ def _study(spec: dict, engine) -> dict:
         note = miss_line
     engine.record_fact("character", note, [ent.id])
     gate = built.breakdown(natural)
-    gate["omen"] = engine._omen_penalty(ent)
+    gate["omen"] = omen
     gate["total"] = total
     gate["outcome"] = (
         "crit" if critical else
@@ -1962,6 +2159,116 @@ def _recall(spec: dict, engine) -> dict:
     engine._results.append(out)
     engine._save()
     return {"ok": True, **out}
+
+
+def _scale_on_pin(engine, actor: str, raw: int, foe, aim_point) -> tuple[int, bool]:
+    """The pin writes glance and mark scaling. The host copies that amount."""
+    if raw <= 0 or getattr(foe, "kind", None) != "enemy":
+        return raw, False
+    glance = aim_point is None and engine._body_shot_glances(foe)
+    aimed = aim_point is not None
+    bonus = int((aim_point or {}).get("damage_bonus") or 0) if aimed else 0
+    mult_pct = 100
+    if aimed and (aim_point or {}).get("damage_mult") is not None:
+        try:
+            mult_pct = int(round(float(aim_point.get("damage_mult")) * 100))
+        except (TypeError, ValueError):
+            mult_pct = 100
+    held = pinned(engine)
+    doc = deepcopy(held["document"])
+    _ensure_values(doc, [
+        {"id": "raw_damage", "label": "Raw damage", "type": "number", "initial": int(raw)},
+        {"id": "glance", "label": "Glance", "type": "number", "initial": 1 if glance else 0},
+        {"id": "mark_aimed", "label": "Aimed mark", "type": "number", "initial": 1 if aimed else 0},
+        {"id": "mark_bonus", "label": "Mark bonus", "type": "number", "initial": bonus},
+        {"id": "mark_mult_pct", "label": "Mark multiplier", "type": "number", "initial": mult_pct},
+    ])
+    _seed(engine, actor, extra={"scaled_damage": 0})
+    played = _play(engine, actor, "scale_damage", document=doc)
+    outputs = played.get("outputs") if isinstance(played.get("outputs"), dict) else {}
+    scaled = int(outputs.get("scaled_damage") if "scaled_damage" in outputs
+                 else _read_value(engine, _key(actor, "scaled_damage"), raw))
+    return scaled, bool(glance and scaled != raw)
+
+
+def _write_foe_hp(engine, actor: str, foe, damage: int) -> int:
+    """Seed the foe's hit points, let the pin subtract the wound, copy the written HP."""
+    player = engine._resolve(actor)
+    player_hp = int(player.hp or 0)
+    foe_hp = int(foe.hp or 0)
+    held = pinned(engine)
+    doc = deepcopy(held["document"])
+    _ensure_values(doc, [
+        {"id": "bonus", "label": "Damage bonus", "type": "number", "initial": max(0, int(damage))},
+    ])
+    _seed(engine, actor, extra={"hp": foe_hp})
+    _play(engine, actor, "deal_damage", document=doc)
+    after = _read_value(engine, _key(actor, "hp"), foe_hp)
+    values = (engine.campaign.procedure_state or {}).setdefault("values", {})
+    values[_key(actor, "hp")] = player_hp
+    return after
+
+
+def _defeat_journal_rows(engine, ent, foe) -> list[str]:
+    enc = str(foe.data.get("encounter") or "")
+    keys = {
+        enc,
+        str(engine._enemy_codex_key(foe) or ""),
+        str(foe.id or ""),
+    }
+    rows = []
+    for entry in engine._journal_book(ent):
+        if not isinstance(entry, dict):
+            continue
+        unlock = entry.get("unlock") if isinstance(entry.get("unlock"), dict) else {}
+        raw_on = unlock.get("on", unlock.get(True))
+        if str(raw_on or "").strip() != "defeat":
+            continue
+        want = str(unlock.get("enemy") or "")
+        eid = str(entry.get("id") or "")
+        if eid and want and want in keys:
+            rows.append(eid)
+    return rows
+
+
+def _unlock_defeat_journal(engine, pc, foe) -> list:
+    """The pin moves matching defeat cards. The host copies that zone."""
+    already = [str(i) for i in (pc.data.get("journal_unlocked") or [])]
+    wanted = [jid for jid in _defeat_journal_rows(engine, pc, foe) if jid not in already]
+    if not wanted:
+        return []
+    held = pinned(engine)
+    if held is None:
+        return engine._unlock_journal(
+            pc, on="defeat",
+            enemy=str(foe.data.get("encounter") or "") or engine._enemy_codex_key(foe) or foe.id,
+            encounter=str(foe.data.get("encounter") or "") or foe.id)
+    doc = deepcopy(held["document"])
+    closed = list(wanted)
+    cards = [{"id": cid, "label": cid} for cid in sorted(set(closed + already))]
+    have = {str(c.get("id")) for c in (doc.get("cards") or []) if isinstance(c, dict)}
+    doc["cards"] = list(doc.get("cards") or []) + [row for row in cards if row["id"] not in have]
+    for row in doc["procedures"]:
+        if row.get("id") == "unlock_defeat":
+            steps = [{"op": "commit"}]
+            for jid in closed:
+                steps.insert(0, {"op": "move", "card": jid, "from": "closed", "to": "journal"})
+            row["steps"] = steps
+    zones = {
+        f"{pc.id}/pack": _pack_ids(engine, pc),
+        f"{pc.id}/hand": list(engine._hands(pc)),
+        f"{pc.id}/offered": [],
+        f"{pc.id}/journal": list(already),
+        f"{pc.id}/closed": list(closed),
+    }
+    _seed(engine, pc.id, zones=zones)
+    _play(engine, pc.id, "unlock_defeat", document=doc)
+    written = (engine.campaign.procedure_state or {}).get("zones") or {}
+    held_journal = [str(cid) for cid in (
+        written.get(f"{pc.id}/journal") or written.get("journal") or []
+    )]
+    return engine._unlock_journal_ids(
+        pc, [jid for jid in held_journal if jid not in already])
 
 
 def _recall_journal_rows(engine, ent) -> list[tuple[str, str]]:
@@ -2155,7 +2462,10 @@ def _react(spec: dict, engine) -> dict:
     enemy_face = int(pending["d20"])
     outputs = played.get("outputs") if isinstance(played.get("outputs"), dict) else {}
     natural = int(outputs.get("natural") or played.get("roll") or (_last_faces(engine) or [0])[0])
-    total = int(outputs.get("total") or (natural + prof - engine._omen_penalty(ent)))
+    if "total" not in outputs:
+        raise EngineError("the pin did not write the check total")
+    total = int(outputs["total"])
+    omen = int(outputs["omen"]) if "omen" in outputs else _read_value(engine, _key(actor, "omen"), 0)
     success = bool(played.get("hit"))
     applied = 0
     if success:
@@ -2187,7 +2497,7 @@ def _react(spec: dict, engine) -> dict:
         "dice": [int(natural)],
         "proficiency": prof,
         "excess": int(built.excess),
-        "omen": int(engine._omen_penalty(ent) or 0),
+        "omen": omen,
         "ability": ability or None,
         "total": total,
         "dc": dc,
@@ -2597,9 +2907,8 @@ def _apply_card_effect(engine, ent, actor: str, target, effect: dict, aim_point)
             applied["damage_dice"] = faces[-count:]
     scaled = raw
     if tgt.kind == "enemy":
-        before_scale = raw
-        scaled = engine._scale_body_shot(tgt, raw, aim_point)
-        if aim_point is None and scaled != before_scale:
+        scaled, glancing = _scale_on_pin(engine, actor, raw, tgt, aim_point)
+        if glancing:
             applied["glancing"] = True
     doc = deepcopy((pinned(engine) or {}).get("document") or {})
     _ensure_values(doc, [
@@ -2827,3 +3136,21 @@ def _quilp_bargain(spec: dict, engine) -> dict:
     engine._results.append(out)
     engine._save()
     return {"ok": True, **out}
+
+
+def begin_pending(engine, actor_ent, target_ref: str):
+    """Stage one enemy blow on the pin. Unpinned saves stay on the catalog."""
+    if actor_ent.data.get("pending_attack"):
+        return None
+    foe = engine.campaign.entity(target_ref)
+    if foe is None or foe.kind != "enemy" or not foe.alive():
+        return None
+    if not actor_ent.alive():
+        return None
+    if not engine._shares_place(actor_ent, foe):
+        return None
+    _require_rust(engine)
+    face, drawn = _stage_face(engine, actor_ent.id, foe)
+    pending = _pending_from_face(engine, actor_ent, foe, face, drawn)
+    engine._save()
+    return pending
