@@ -319,8 +319,9 @@ class RustGumshoeClue(unittest.TestCase):
         branched = gumshoe_clue_document()
         branched["procedures"][0]["steps"] = [{
             "op": "branch",
-            "when": {"lit": True, "type": "boolean"},
-            "then": [{
+            "when": {"calc": "eq", "of": [{"lit": 0}, {"lit": 1}]},
+            "then": [{"op": "commit"}],
+            "else": [{
                 "op": "emit", "for": "scenario", "event": "learn",
                 "payload": {"fact": CLUE_FACT},
             }],
@@ -329,7 +330,7 @@ class RustGumshoeClue(unittest.TestCase):
         imported = core_bridge.import_checks(profile)
         self.assertEqual(imported["scope"], "procedure_document")
         self.assertEqual(procedures.diagnose(branched), [])
-        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "emit")
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["else"][0]["op"], "emit")
         engine = self._open("gumshoe-branched", doc=branched)
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
             with core_bridge.python_gameplay_disabled():

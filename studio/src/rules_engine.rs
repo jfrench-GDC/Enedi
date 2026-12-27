@@ -1878,7 +1878,7 @@ fn number_field(
     range: std::ops::RangeInclusive<i64>,
     edit: impl Fn(&mut Studio) -> &mut NumberFieldState + 'static,
 ) -> El {
-    Field::new()
+    let field = Field::new()
         .label(label)
         .control(
             NumberField::new(value)
@@ -1891,7 +1891,8 @@ fn number_field(
                 .build(k),
         )
         .build(k)
-        .key(key)
+        .key(key);
+    crate::pickers::name_number_focus(field, key)
 }
 
 #[cfg(test)]

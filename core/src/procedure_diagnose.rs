@@ -697,6 +697,11 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             &resources,
             &known,
         );
+        refuse_sum_without_difficulty(
+            steps.map(Vec::as_slice).unwrap_or(&[]),
+            &format!("{path}.steps"),
+            &mut diags,
+        );
         calls.insert(pid, proc_calls);
         for out in proc
             .get("outputs")
@@ -1662,6 +1667,162 @@ fn ident(value: Option<&Value>, path: &str, diags: &mut Vec<Diagnostic>) -> Stri
 
 fn is_int(value: &Value) -> bool {
     value.as_i64().is_some() || value.as_u64().is_some()
+}
+
+fn refuse_sum_without_difficulty(steps: &[Value], path: &str, diags: &mut Vec<Diagnostic>) {
+    let mut rolls = Vec::new();
+    let mut compared = BTreeSet::new();
+    let mut read = BTreeSet::new();
+    let mut derived: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    collect_roll_flow(
+        steps,
+        path,
+        &mut rolls,
+        &mut derived,
+        &mut compared,
+        &mut read,
+    );
+    let carried = count_steps(steps) > 1;
+    for (at, name, needs) in rolls {
+        if !needs || !carried {
+            continue;
+        }
+        let names = derived.get(&name).cloned().unwrap_or_else(|| {
+            let mut set = BTreeSet::new();
+            set.insert(name.clone());
+            set
+        });
+        if names
+            .iter()
+            .any(|item| compared.contains(item) || read.contains(item))
+        {
+            continue;
+        }
+        diags.push(diag(
+            &at,
+            "a sum roll without a difficulty needs a comparison",
+        ));
+    }
+}
+
+fn count_steps(steps: &[Value]) -> usize {
+    let mut count = 0;
+    for step in steps {
+        count += 1;
+        for key in ["steps", "then", "else", "body"] {
+            if let Some(nested) = step.get(key).and_then(Value::as_array) {
+                count += count_steps(nested);
+            }
+        }
+    }
+    count
+}
+
+fn collect_roll_flow(
+    steps: &[Value],
+    path: &str,
+    rolls: &mut Vec<(String, String, bool)>,
+    derived: &mut BTreeMap<String, BTreeSet<String>>,
+    compared: &mut BTreeSet<String>,
+    read: &mut BTreeSet<String>,
+) {
+    for (index, step) in steps.iter().enumerate() {
+        let at = format!("{path}.{index}");
+        let op = step.get("op").and_then(Value::as_str).unwrap_or("");
+        if op == "roll" {
+            let family = step.get("instrument").and_then(Value::as_str) == Some("family");
+            let mode = step.get("mode").and_then(Value::as_str);
+            let sum_or_plain = mode.is_none() || mode == Some("sum");
+            let name = step
+                .get("as")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let needs = sum_or_plain && step.get("against").is_none() && !family;
+            if !name.is_empty() {
+                derived
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(name.clone());
+            }
+            rolls.push((at.clone(), name, needs));
+        }
+        if op == "set" {
+            if let Some(name) = step.get("name").and_then(Value::as_str) {
+                let mut refs = BTreeSet::new();
+                refs_in(step.get("value").unwrap_or(&Value::Null), &mut refs);
+                for (roll, names) in derived.iter_mut() {
+                    if refs.iter().any(|item| names.contains(item) || item == roll) {
+                        names.insert(name.to_string());
+                    }
+                }
+            }
+        }
+        if op == "compare" {
+            let mut refs = BTreeSet::new();
+            refs_in(step.get("left").unwrap_or(&Value::Null), &mut refs);
+            refs_in(step.get("right").unwrap_or(&Value::Null), &mut refs);
+            compared.extend(refs);
+        }
+        let mut refs = BTreeSet::new();
+        refs_in(step, &mut refs);
+        read.extend(refs);
+        for key in ["steps", "then", "else", "body"] {
+            if let Some(nested) = step.get(key).and_then(Value::as_array) {
+                collect_roll_flow(
+                    nested,
+                    &format!("{at}.{key}"),
+                    rolls,
+                    derived,
+                    compared,
+                    read,
+                );
+            }
+        }
+    }
+    // A later set can read a name produced by an earlier set. Repeat until the
+    // derived names stop growing so a compare of the last name still counts.
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for step in steps {
+            if step.get("op").and_then(Value::as_str) != Some("set") {
+                continue;
+            }
+            let Some(name) = step.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let mut refs = BTreeSet::new();
+            refs_in(step.get("value").unwrap_or(&Value::Null), &mut refs);
+            for names in derived.values_mut() {
+                if refs.iter().any(|item| names.contains(item)) && names.insert(name.to_string()) {
+                    grew = true;
+                }
+            }
+        }
+    }
+}
+
+fn refs_in(node: &Value, out: &mut BTreeSet<String>) {
+    match node {
+        Value::Object(map) => {
+            if let Some(name) = map.get("ref").and_then(Value::as_str) {
+                out.insert(name.to_string());
+            }
+            if let Some(name) = map.get("read").and_then(Value::as_str) {
+                out.insert(name.to_string());
+            }
+            for value in map.values() {
+                refs_in(value, out);
+            }
+        }
+        Value::Array(rows) => {
+            for row in rows {
+                refs_in(row, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn diag(path: &str, message: &str) -> Diagnostic {

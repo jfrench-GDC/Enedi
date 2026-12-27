@@ -8,17 +8,13 @@
 //! Those pages say so. They do not invent a second compiler.
 //!
 //! A written procedure document the pin runs is compiled as that document.
-//! This page still asks the procedure validator before it calls the book ready.
+//! This page asks the Rust procedure diagnose before it calls the book ready.
 
 use enedi_core::document::compile_bundle;
 use rune::{El, col};
 use rune_kit::Kit;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
-#[cfg(not(target_arch = "wasm32"))]
-use std::io::Write;
-#[cfg(not(target_arch = "wasm32"))]
-use std::process::Stdio;
 
 use crate::model::{Book, Studio};
 use crate::shell;
@@ -284,7 +280,10 @@ fn procedure_view(book: &Book, procedures: &Value, bundle: &Value) -> Option<Com
 }
 
 fn procedure_import_fault(fault: &Fault) -> bool {
-    fault.path == "/procedures" || fault.path.starts_with("/procedures/")
+    fault.path == "/procedures"
+        || fault.path.starts_with("/procedures/")
+        || fault.path == "procedures"
+        || fault.path.starts_with("procedures.")
 }
 
 fn faults_from(rows: &[Value]) -> Vec<Fault> {
@@ -381,69 +380,26 @@ fn diagnose_procedures(document: &Value) -> Option<Vec<Fault>> {
     }) {
         return Some(cached);
     }
-    let found = validate_procedures(document)?;
+    let found = validate_procedures(document);
     PROCEDURE_FAULTS.with(|slot| {
         *slot.borrow_mut() = Some((key, found.clone()));
     });
     Some(found)
 }
 
-#[cfg(target_arch = "wasm32")]
-fn validate_procedures(_document: &Value) -> Option<Vec<Fault>> {
-    None
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn validate_procedures(document: &Value) -> Option<Vec<Fault>> {
-    let root = crate::hold::engine_root();
-    let mut command = crate::hold::python_command();
-    command.arg("-m").arg("dmcore.procedures");
-    command.current_dir(&root);
-    command.env("PYTHONPATH", &root);
-    command.env("PYTHONIOENCODING", "utf-8");
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().ok()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(
-                &serde_json::to_vec(&json!({"command": "validate", "document": document}))
-                    .unwrap_or_default(),
-            )
-            .ok()?;
-    }
-    let output = child.wait_with_output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let body: Value = serde_json::from_slice(&output.stdout).ok()?;
-    let rows = body.get("diagnostics")?.as_array()?;
-    Some(
-        rows.iter()
-            .map(|row| {
-                let path = row
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let text = row
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("The procedure document was refused.");
-                Fault {
-                    code: "INVALID".into(),
-                    path: path.clone(),
-                    message: if path.is_empty() {
-                        text.to_string()
-                    } else {
-                        format!("{path} {text}")
-                    },
-                }
-            })
-            .collect(),
-    )
+fn validate_procedures(document: &Value) -> Vec<Fault> {
+    enedi_core::procedure_diagnose::diagnose(document)
+        .into_iter()
+        .map(|row| Fault {
+            code: "INVALID".into(),
+            path: row.path.clone(),
+            message: if row.path.is_empty() {
+                row.message
+            } else {
+                format!("{} {}", row.path, row.message)
+            },
+        })
+        .collect()
 }
 
 fn ready_bundle(bundle: &Value) -> CompilerView {

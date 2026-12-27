@@ -243,8 +243,9 @@ class RustRecallMark(unittest.TestCase):
         branched = recall_mark_document(insight=1)
         branched["procedures"][0]["steps"] = [{
             "op": "branch",
-            "when": {"lit": True, "type": "boolean"},
-            "then": [{
+            "when": {"calc": "eq", "of": [{"lit": 0}, {"lit": 1}]},
+            "then": [{"op": "commit"}],
+            "else": [{
                 "op": "emit", "for": "scenario", "event": "learn",
                 "payload": {"fact": "dock-barrel"},
             }],
@@ -253,7 +254,7 @@ class RustRecallMark(unittest.TestCase):
         imported = core_bridge.import_checks(profile)
         self.assertEqual(imported["scope"], "procedure_document")
         self.assertEqual(procedures.diagnose(branched), [])
-        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "emit")
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["else"][0]["op"], "emit")
         seen = recall_mark_document(insight=1, sigil=1)
         seen["procedures"][0]["steps"] = branched["procedures"][0]["steps"]
         engine = self._open(insight=1, sigil=1, campaign="recall-branched", doc=seen)
