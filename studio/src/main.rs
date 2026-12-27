@@ -7161,7 +7161,12 @@ with tempfile.TemporaryDirectory() as directory:
     #[test]
     fn the_forge_face_editor_uses_the_book_attribute_list() {
         let mut rt = studio();
-        if let Some(book) = rt.state.books.iter_mut().find(|book| book.id == "dicebound") {
+        if let Some(book) = rt
+            .state
+            .books
+            .iter_mut()
+            .find(|book| book.id == "dicebound")
+        {
             book.mechanics.insert(
                 "attributes".into(),
                 serde_json::json!(["Might", "Grace", "Sight", "Memory"]),
