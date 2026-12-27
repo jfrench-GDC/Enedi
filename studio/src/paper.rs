@@ -304,6 +304,8 @@ pub fn entry(
             line.role("button")
                 .label(title.to_owned())
                 .key(key)
+                .focusable(true)
+                .press_on_return()
                 .hover_fill(shell::color("#FFF6E4"))
                 .on_press(move |studio: &mut Studio| open(studio)),
         )

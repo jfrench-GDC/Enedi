@@ -851,7 +851,7 @@ pub(crate) fn overview(s: &Studio, k: &Kit) -> El {
             "+ Procedure",
             "overview-new-action",
             true,
-            new_action,
+            add_procedure_from_overview,
         ));
     }
     let rows = procedures(s);
@@ -1693,6 +1693,12 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
 pub(crate) fn new_action(s: &mut Studio) {
     s.show_engine_procedures();
     add_check(s);
+    remember(s, TAB, "details");
+}
+
+fn add_procedure_from_overview(s: &mut Studio) {
+    s.show_engine_procedures();
+    crate::procedure_ui::add_procedure(s);
     remember(s, TAB, "details");
 }
 

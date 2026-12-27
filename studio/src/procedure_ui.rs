@@ -408,6 +408,16 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
             true,
             false,
             |studio| {
+                add_procedure(studio);
+            },
+        ));
+        procedures_bar = procedures_bar.child(crate::paper::command(
+            k,
+            "+ Check",
+            "procedure-new-check",
+            false,
+            false,
+            |studio| {
                 add_check(studio);
             },
         ));
@@ -2442,10 +2452,22 @@ fn preview_controls(s: &Studio, k: &Kit, proc: &Value) -> El {
         .w_full()
         .gap(8.0)
         .child(crate::paper::label(k, "Test this working copy"))
-        .child(crate::paper::support(
-            k,
-            "Use the starting balances and choose a roll. Each try begins fresh.",
-        ));
+        .child(
+            crate::paper::support(
+                k,
+                if proc["steps"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|step| step["op"] == "roll")
+                {
+                    "Use the starting balances and choose a roll. Each try begins fresh."
+                } else {
+                    "Use the starting balances. Each try begins fresh."
+                },
+            )
+            .key("try-starting-balances"),
+        );
     for step in proc["steps"].as_array().into_iter().flatten() {
         if step["op"] == "roll" && step["count"]["lit"] == 1 {
             let Some(sides) = step["sides"].as_i64().filter(|v| *v >= 2) else {
@@ -3658,6 +3680,25 @@ fn document_intent(s: &Studio, k: &Kit) -> El {
     block
 }
 
+pub(crate) fn add_procedure(s: &mut Studio) {
+    let mut doc = document_map(s);
+    let rows = doc.entry("procedures").or_insert_with(|| json!([]));
+    let Some(list) = rows.as_array_mut() else {
+        return;
+    };
+    let id = author::next_id(list, "procedure");
+    list.push(json!({
+        "id": id,
+        "label": "Procedure",
+        "player_action": true,
+        "inputs": [{"name": "actor", "type": "entity"}],
+        "outputs": [],
+        "steps": []
+    }));
+    save_document(s, doc);
+    note_open(s, &id);
+}
+
 pub(crate) fn add_check(s: &mut Studio) {
     let mut doc = document_map(s);
     let rows = doc.entry("procedures").or_insert_with(|| json!([]));
@@ -4633,6 +4674,18 @@ fn add_compare(s: &mut Studio) {
     let mut doc = document_map(s);
     author::apply_sheet(s, &mut doc);
     save_document(s, doc);
+    let (left, right) = compare_defaults(s);
+    add_step(
+        s,
+        json!({"op": "compare", "as": "margin", "left": left, "right": right}),
+    );
+    keep_output(s, "margin", "number");
+}
+
+fn compare_defaults(s: &Studio) -> (Value, Value) {
+    if let Some(sides) = authored_card_and_pile(s) {
+        return sides;
+    }
     let right = s
         .mechanic("procedures")
         .and_then(|doc| doc.get("values").and_then(Value::as_array).cloned())
@@ -4643,11 +4696,71 @@ fn add_compare(s: &mut Studio) {
         .and_then(|row| row.get("id").and_then(Value::as_str).map(str::to_string))
         .map(|id| json!({"ref": format!("value.{id}")}))
         .unwrap_or_else(|| json!({"lit": 10}));
-    add_step(
-        s,
-        json!({"op": "compare", "as": "margin", "left": {"read": "roll", "reading": "sum"}, "right": right}),
-    );
-    keep_output(s, "margin", "number");
+    if procedure_has_roll(s) {
+        return (json!({"read": "roll", "reading": "sum"}), right);
+    }
+    if let Some(id) = right.get("ref").and_then(Value::as_str) {
+        return (json!({"ref": id}), right);
+    }
+    (json!({"lit": 0}), right)
+}
+
+fn procedure_has_roll(s: &Studio) -> bool {
+    let open = open_id(s);
+    procedures(s)
+        .into_iter()
+        .find(|row| pid(row) == open)
+        .and_then(|row| row.get("steps").and_then(Value::as_array).cloned())
+        .into_iter()
+        .flatten()
+        .any(|step| step.get("op").and_then(Value::as_str) == Some("roll"))
+}
+
+fn authored_card_and_pile(s: &Studio) -> Option<(Value, Value)> {
+    let doc = s.mechanic("procedures")?;
+    let cards = doc.get("cards").and_then(Value::as_array)?;
+    let zones = doc.get("zones").and_then(Value::as_array)?;
+    let (card_id, icon) = cards.iter().find_map(|card| {
+        let id = pid(card);
+        let icon = card
+            .get("icons")
+            .and_then(Value::as_object)
+            .and_then(|icons| icons.keys().next().cloned())?;
+        if id.is_empty() {
+            None
+        } else {
+            Some((id, icon))
+        }
+    })?;
+    let zone = zones
+        .iter()
+        .find(|zone| {
+            zone.get("opposed_icons")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|row| row.as_str() == Some(icon.as_str()))
+        })
+        .or_else(|| zones.first())?;
+    let zone_id = pid(zone);
+    if zone_id.is_empty() {
+        return None;
+    }
+    let opposed = zone
+        .get("opposed_icons")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|row| row.as_str() == Some(icon.as_str()));
+    let right_id = if opposed {
+        format!("aim.zone.{zone_id}.{icon}")
+    } else {
+        format!("zone.{zone_id}.{icon}")
+    };
+    Some((
+        compare_ref(&format!("card.{card_id}.{icon}")),
+        compare_ref(&right_id),
+    ))
 }
 
 pub(crate) fn add_draw(s: &mut Studio) {
