@@ -4,6 +4,9 @@ The document is the one Studio saved. Catalogue lantern books do not stand in
 for this route. Python evaluation stays off.
 """
 
+import json
+import os
+import subprocess
 import tempfile
 import unittest
 from copy import deepcopy
@@ -24,6 +27,15 @@ from tests._util import FakeRoller
 def _pile(engine, actor, zone):
     stored = engine.campaign.procedure_state.get("zones") or {}
     return stored.get(f"{actor}/{zone}")
+
+
+def _live_margin(played):
+    if isinstance(played, dict) and played.get("margin") is not None:
+        return played.get("margin")
+    outputs = (played or {}).get("outputs") if isinstance(played, dict) else None
+    if isinstance(outputs, dict):
+        return outputs.get("margin")
+    return None
 
 
 def _rename(doc, mapping):
@@ -130,6 +142,9 @@ def play_studio_pile_game(book):
                         raise AssertionError(_pile(engine, "mara", "pile-2"))
                     if _pile(engine, "guest", "pile-1") != ["card-2"]:
                         raise AssertionError(_pile(engine, "guest", "pile-1"))
+                    live_margin = _live_margin(played)
+                    if live_margin != 1:
+                        raise AssertionError(f"the live table receipt margin was {live_margin}: {played}")
 
             restored = Engine(store.load_campaign(engine.campaign.id), store=store, roller=FakeRoller())
             if _pile(restored, "mara", "pile-2") != ["card-1"]:
@@ -194,21 +209,13 @@ def play_studio_pile_game(book):
                 )
             if _pile(reuse_engine, "mara", "pile-2") != ["card-1"]:
                 raise AssertionError("an unrelated scroll resource changed the pile move")
-            sampled_play = procedures.dispatch({
-                "command": "sample", "document": document, "procedure": action,
-                "actor": "mara", "seat": "mara", "target": "guest", "seed": 1,
-            })
-            sampled_reuse = procedures.dispatch({
-                "command": "sample", "document": reused, "procedure": action,
-                "actor": "mara", "seat": "mara", "target": "guest", "seed": 1,
-            })
-            played_margin = ((sampled_play.get("result") or {}).get("outputs") or {}).get("margin")
-            reuse_margin = ((sampled_reuse.get("result") or {}).get("outputs") or {}).get("margin")
+            played_margin = _live_margin(played)
+            reuse_margin = _live_margin(reuse_played)
             if played_margin != 1:
-                raise AssertionError(f"the Studio blank compare margin was {played_margin}")
+                raise AssertionError(f"the live Studio blank compare margin was {played_margin}")
             if reuse_margin != played_margin:
                 raise AssertionError(
-                    f"an unrelated scroll resource changed the compare from {played_margin} to {reuse_margin}"
+                    f"an unrelated scroll resource changed the live compare from {played_margin} to {reuse_margin}"
                 )
 
             changed = deepcopy(document)
@@ -217,18 +224,30 @@ def play_studio_pile_game(book):
                     card["icons"]["scroll"] = 1
                 if card.get("id") == "card-2":
                     card["icons"]["scroll"] = 2
-            sampled_high = procedures.dispatch({
-                "command": "sample", "document": document, "procedure": action,
-                "actor": "mara", "seat": "mara", "target": "guest", "seed": 1,
+            systems.save_profile({
+                "id": "pile-changed", "name": "Pile changed", "family": "blank",
+                "procedures": changed, "procedures_intent": "replace",
             })
-            sampled_low = procedures.dispatch({
-                "command": "sample", "document": changed, "procedure": action,
-                "actor": "mara", "seat": "mara", "target": "guest", "seed": 1,
-            })
-            high = ((sampled_high.get("result") or {}).get("outputs") or {}).get("margin")
-            low = ((sampled_low.get("result") or {}).get("outputs") or {}).get("margin")
+            changed_scene = dict(scene, id="pile-changed-scene", ruleset="pile-changed")
+            changed_built = Scenario.from_dict(changed_scene).build_campaign("pile-changed-table", seed=7)
+            changed_built.seed = 7
+            changed_built.deterministic = True
+            changed_built.play_source = "human"
+            changed_built.scenario_revision = store.upsert_scenario_version(
+                changed_scene["id"], changed_scene, source="play",
+            )
+            store.create_campaign(changed_built)
+            changed_engine = Engine(changed_built, store=store, roller=FakeRoller())
+            with core_bridge.python_gameplay_disabled():
+                changed_played = execute_action(
+                    {"type": "kernel_action", "actor": "mara", "action": action,
+                     "target": "guest", "command_id": "play-changed"},
+                    changed_engine,
+                )
+            high = _live_margin(played)
+            low = _live_margin(changed_played)
             if high == low:
-                raise AssertionError(f"changed icon counts left the compare at {high}")
+                raise AssertionError(f"changed icon counts left the live compare at {high}")
 
             hidden = Engine(store.load_campaign(engine.campaign.id), store=store, roller=FakeRoller())
             # Fresh table for the hidden refusal.
@@ -262,6 +281,7 @@ def play_studio_pile_game(book):
                 "played": True,
                 "move": move,
                 "margin": played_margin,
+                "live_margin": played_margin,
                 "reuse_margin": reuse_margin,
                 "high": high,
                 "low": low,
@@ -271,7 +291,31 @@ def play_studio_pile_game(book):
         folder.cleanup()
 
 
+def _studio_authored_book():
+    folder = tempfile.TemporaryDirectory()
+    path = Path(folder.name) / "pile-game-book.json"
+    root = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    env["ENEDI_WRITE_PILE_BOOK"] = str(path)
+    env.setdefault("RUNE_PERF_WARN", "0")
+    subprocess.check_call(
+        [
+            "cargo", "test", "--manifest-path", str(root / "studio" / "Cargo.toml"),
+            "write_pile_game_book", "--", "--exact", "tests::write_pile_game_book",
+        ],
+        cwd=root,
+        env=env,
+    )
+    book = json.loads(path.read_text())
+    folder.cleanup()
+    return book
+
+
 class StudioPileGameDocument(unittest.TestCase):
-    @unittest.skip("live play starts from the Studio book the authoring test saves")
     def test_live_play_starts_from_the_studio_book(self):
-        self.fail("the Studio authoring test seats the saved book")
+        played = play_studio_pile_game(_studio_authored_book())
+        self.assertTrue(played["played"], played)
+        self.assertEqual(played["live_margin"], 1, played)
+        self.assertEqual(played["reuse_margin"], played["live_margin"], played)
+        self.assertEqual(played["reloaded"], ["card-1"], played)
+        self.assertNotEqual(played["high"], played["low"], played)

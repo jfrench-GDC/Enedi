@@ -2979,7 +2979,7 @@ mod tests {
         rt.state.show_design(model::DesignTool::Engine);
         rt.invalidate();
         settle(&mut rt);
-        click(&mut rt, "procedure-new");
+        click(&mut rt, "procedure-new-check");
         settle(&mut rt);
         click(&mut rt, "engine-step-0");
         settle(&mut rt);
@@ -3104,14 +3104,6 @@ mod tests {
         settle(rt);
         click(rt, "procedure-new");
         settle(rt);
-        click(rt, "engine-step-0");
-        settle(rt);
-        click(rt, "procedure-remove-step");
-        settle(rt);
-        click(rt, "engine-step-0");
-        settle(rt);
-        click(rt, "procedure-remove-step");
-        settle(rt);
         click(rt, "procedure-add-move");
         settle(rt);
         click(rt, "engine-step-0");
@@ -3123,12 +3115,6 @@ mod tests {
         click(rt, "engine-move-to-pile-2");
         settle(rt);
         click(rt, "procedure-add-compare");
-        settle(rt);
-        click(rt, "engine-step-1");
-        settle(rt);
-        click(rt, "engine-compare-left-card.card-1.scroll");
-        settle(rt);
-        click(rt, "engine-compare-right-aim.zone.pile-1.scroll");
         settle(rt);
         click(rt, "engine-tab-authority");
         settle(rt);
@@ -3151,6 +3137,8 @@ mod tests {
         assert_eq!(doc["zones"][0]["starts"]["mara"][0], "card-1");
         assert_eq!(doc["zones"][0]["starts"]["guest"][0], "card-2");
         assert_eq!(doc["zones"][1]["id"], "pile-2");
+        assert_eq!(doc["procedures"][0]["id"], "procedure-1");
+        assert_eq!(doc["procedures"][0]["label"], "Procedure");
         let steps = doc["procedures"][0]["steps"].as_array().unwrap();
         assert!(
             steps.iter().all(|step| step["op"] != "roll"),
@@ -3245,7 +3233,7 @@ mod tests {
         let refused = enedi_core::rehearsal::rehearse(
             &rules,
             serde_json::from_value(serde_json::json!({"seed": 1, "commands": [
-                {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.check-1"}
+                {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.procedure-1"}
             ]}))
             .unwrap(),
         )
@@ -3273,7 +3261,7 @@ mod tests {
                 "commands": [{
                     "kind": "play",
                     "seat": "actor.seat.player",
-                    "action": "actor.action.check-1",
+                    "action": "actor.action.procedure-1",
                     "target": "guest"
                 }]
             }))
@@ -3303,6 +3291,19 @@ mod tests {
             "opposed compare reads the target pile icon: {receipt}"
         );
 
+        rt.state.show_design(model::DesignTool::Engine);
+        rt.state.open_named_procedure("procedure-1");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-preview");
+        settle(&mut rt);
+        assert!(
+            rt.elements().into_iter().any(|element| {
+                element.key.as_deref() == Some("try-starting-balances")
+                    || element.path.contains("try-starting-balances")
+            }),
+            "Try It names the starting balances without asking for a roll"
+        );
         rt.state.show_try_it();
         rt.invalidate();
         settle(&mut rt);
@@ -3320,7 +3321,7 @@ mod tests {
         click(&mut rt, "procedure-try");
         settle(&mut rt);
         let result_key = format!(
-            "@try.{}.check-1.result",
+            "@try.{}.procedure-1.result",
             rt.state.book.as_deref().unwrap_or("")
         );
         let result = rt
@@ -3333,7 +3334,21 @@ mod tests {
             result.contains("Resolved."),
             "Try It plays the authored pile move: {result}"
         );
-        let sampled = procedure_ui::sample_procedure(&rt.state, "pile-game", "check-1");
+        assert!(
+            result.contains("mara/pile-1 · 1 → 0 cards")
+                || result.contains("mara.zone.pile-1 · 1 → 0 cards"),
+            "Try It draft names the source pile: {result}"
+        );
+        assert!(
+            result.contains("mara/pile-2 · 0 → 1 cards")
+                || result.contains("mara.zone.pile-2 · 0 → 1 cards"),
+            "Try It draft names the destination pile: {result}"
+        );
+        assert!(
+            result.contains("margin 1") || result.contains("Passed on margin 1"),
+            "Try It draft names the compare margin: {result}"
+        );
+        let sampled = procedure_ui::sample_procedure(&rt.state, "pile-game", "procedure-1");
         assert!(sampled.is_ok(), "{sampled:?}");
         let sampled = sampled.unwrap();
         assert_eq!(sampled["result"]["status"], "completed");
@@ -3360,10 +3375,21 @@ mod tests {
 
         let live = play_pile_game(&authored);
         assert_eq!(live["played"], true, "{live}");
-        assert_eq!(live["margin"], 1, "{live}");
-        assert_eq!(live["reuse_margin"], live["margin"], "{live}");
+        assert_eq!(live["live_margin"], 1, "{live}");
+        assert_eq!(live["reuse_margin"], live["live_margin"], "{live}");
         assert_eq!(live["reloaded"], serde_json::json!(["card-1"]), "{live}");
         assert_ne!(live["high"], live["low"], "{live}");
+    }
+
+    #[test]
+    fn write_pile_game_book() {
+        let mut rt = studio();
+        author_pile_game(&mut rt);
+        let book = rt.state.open_book_doc().unwrap();
+        let path = std::env::var("ENEDI_WRITE_PILE_BOOK")
+            .unwrap_or_else(|_| "/tmp/enedi-pile-game-book.json".into());
+        std::fs::write(&path, serde_json::to_vec(book).expect("book")).expect("write book");
+        assert_pile_game(&rt.state.mechanic("procedures").unwrap());
     }
 
     #[test]
@@ -3386,7 +3412,7 @@ mod tests {
         settle(&mut rt);
         fully_inside(&rt, "engine-cards-lead", 1280.0, 800.0);
         rt.state.show_design(model::DesignTool::Engine);
-        rt.state.open_named_procedure("check-1");
+        rt.state.open_named_procedure("procedure-1");
         rt.invalidate();
         settle(&mut rt);
         click_view(&mut rt, "engine-tab-connections", 1280.0, 800.0);
@@ -3473,7 +3499,7 @@ mod tests {
         assert_eq!(rt.presented_focus_key(), Some("values-tab-cards"));
         tab_to(&mut rt, "definition-card-card-1-new-icon");
         rt.state.show_design(model::DesignTool::Engine);
-        rt.state.open_named_procedure("check-1");
+        rt.state.open_named_procedure("procedure-1");
         rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "engine-tab-authority");
@@ -3498,6 +3524,83 @@ mod tests {
                 .get("@try.target")
                 .map(|edit| edit.text.as_str()),
             Some("guest")
+        );
+    }
+
+    #[test]
+    fn keyboard_reaches_move_and_target_pile_without_a_click() {
+        use rune::{Key, KeyEvent, Mods};
+        let mut rt = studio();
+        rt.set_full_keyboard_access(true);
+        rt.on_key = Some(on_key);
+        author_pile_game(&mut rt);
+        fn press_key(rt: &mut Runtime<Studio>, key: Key) {
+            rt.key(KeyEvent {
+                key,
+                mods: Mods::default(),
+            });
+            rt.frame(1.0 / 60.0);
+        }
+        fn focused_on(rt: &Runtime<Studio>, key: &str) -> bool {
+            if rt.presented_focus_key() == Some(key) {
+                return true;
+            }
+            rt.elements().into_iter().any(|element| {
+                element.focused
+                    && !element.exiting
+                    && (element.key.as_deref() == Some(key) || element.path.contains(key))
+            })
+        }
+        fn tab_to(rt: &mut Runtime<Studio>, key: &str) {
+            for _ in 0..400 {
+                if focused_on(rt, key) {
+                    for _ in 0..40 {
+                        let Some((x, y)) = rt.find(key) else { break };
+                        if (8.0..1192.0).contains(&x) && (8.0..752.0).contains(&y) {
+                            break;
+                        }
+                        let dy = if y >= 752.0 { -480.0 } else { 480.0 };
+                        rt.wheel(x.clamp(360.0, 860.0), 420.0, dy);
+                        rt.frame(1.0 / 60.0);
+                    }
+                    return;
+                }
+                press_key(rt, Key::Tab);
+            }
+            panic!(
+                "keyboard could not reach {key}, focus is {:?}",
+                rt.presented_focus_key()
+            );
+        }
+        rt.state.show_design(model::DesignTool::Engine);
+        rt.state.open_named_procedure("procedure-1");
+        rt.invalidate();
+        settle(&mut rt);
+        tab_to(&mut rt, "engine-tab-steps");
+        press_key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        tab_to(&mut rt, "procedure-add-move");
+        assert!(
+            focused_on(&rt, "procedure-add-move"),
+            "keyboard reaches Move a card"
+        );
+        tab_to(&mut rt, "engine-step-0");
+        press_key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        tab_to(&mut rt, "engine-move-card-card-1");
+        assert!(
+            focused_on(&rt, "engine-move-card-card-1"),
+            "keyboard reaches the move card picker"
+        );
+        tab_to(&mut rt, "engine-move-from-pile-1");
+        tab_to(&mut rt, "engine-move-to-pile-2");
+        tab_to(&mut rt, "engine-step-1");
+        press_key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        tab_to(&mut rt, "engine-compare-right-aim.zone.pile-1.scroll");
+        assert!(
+            focused_on(&rt, "engine-compare-right-aim.zone.pile-1.scroll"),
+            "keyboard reaches Target pile-1 · Scroll"
         );
     }
 
@@ -3569,7 +3672,7 @@ mod tests {
         rt.set_viewport((1440.0, 1600.0), 1.0);
         paint_studio(&mut rt, 1440, 1600, "/tmp/m2-cards-1440.png");
         rt.state.show_design(model::DesignTool::Engine);
-        rt.state.open_named_procedure("check-1");
+        rt.state.open_named_procedure("procedure-1");
         rt.invalidate();
         settle(&mut rt);
         click(&mut rt, "engine-step-0");
@@ -4661,7 +4764,7 @@ mod tests {
         rt.state.show_design(model::DesignTool::Engine);
         rt.invalidate();
         settle(&mut rt);
-        click(&mut rt, "procedure-new");
+        click(&mut rt, "procedure-new-check");
         settle(&mut rt);
         click(&mut rt, "engine-tab-authority");
         settle(&mut rt);
@@ -4691,7 +4794,7 @@ mod tests {
         rt.state.show_design(model::DesignTool::Engine);
         rt.invalidate();
         settle(&mut rt);
-        click(&mut rt, "procedure-new");
+        click(&mut rt, "procedure-new-check");
         settle(&mut rt);
         click(&mut rt, "engine-step-0");
         settle(&mut rt);
@@ -4758,7 +4861,7 @@ mod tests {
         rt.state.show_design(model::DesignTool::Engine);
         rt.invalidate();
         settle(&mut rt);
-        click(&mut rt, "procedure-new");
+        click(&mut rt, "procedure-new-check");
         settle(&mut rt);
         click(&mut rt, "engine-step-0");
         settle(&mut rt);
@@ -4907,7 +5010,7 @@ mod tests {
         rt.state.show_design(model::DesignTool::Engine);
         rt.invalidate();
         settle(&mut rt);
-        click(&mut rt, "procedure-new");
+        click(&mut rt, "procedure-new-check");
         settle(&mut rt);
         click(&mut rt, "engine-step-0");
         settle(&mut rt);
@@ -5019,7 +5122,7 @@ mod tests {
         rt.state.show_design(model::DesignTool::Engine);
         rt.invalidate();
         settle(&mut rt);
-        click(&mut rt, "procedure-new");
+        click(&mut rt, "procedure-new-check");
         settle(&mut rt);
         click(&mut rt, "procedure-add-choice");
         settle(&mut rt);
@@ -5638,7 +5741,7 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.show_design(DesignTool::Engine);
         rt.invalidate();
         settle(&mut rt);
-        click(&mut rt, "procedure-new");
+        click(&mut rt, "procedure-new-check");
         settle(&mut rt);
         click(&mut rt, "engine-step-0");
         settle(&mut rt);
@@ -5714,7 +5817,7 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.show_design(DesignTool::Engine);
         rt.invalidate();
         settle(&mut rt);
-        click(&mut rt, "procedure-new");
+        click(&mut rt, "procedure-new-check");
         settle(&mut rt);
         click(&mut rt, "procedure-add-branch");
         settle(&mut rt);

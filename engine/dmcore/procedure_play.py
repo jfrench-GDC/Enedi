@@ -1260,9 +1260,18 @@ def _settle(engine, runner, row, actor, result, executor, command=None):
                   if e.get("for") == "scenario" and e.get("id") == "learn"}
         if grants - {f.id for f in campaign.facts}:
             raise EngineError("Missing scenario fact")
-    success = result["outputs"].get("success")
+    outputs = result.get("outputs") if isinstance(result.get("outputs"), dict) else {}
+    success = outputs.get("success")
     public = {"kind": "kernel_action", "action": name, "actor": actor, "label": row["label"],
               "roll": receipt.get("exploded_total", _numeric_total(drawn[0][1])) if drawn else None}
+    numeric = {
+        key: value for key, value in outputs.items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    }
+    if numeric:
+        public["outputs"] = numeric
+        if "margin" in numeric:
+            public["margin"] = numeric["margin"]
     if resolution.get("id") in ("success", "failure", "resolved"):
         public["outcome"] = {"id": resolution["id"], "label": resolution.get("label") or "Resolved"}
         if "hit" in resolution:
