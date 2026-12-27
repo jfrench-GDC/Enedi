@@ -105,6 +105,53 @@ def test_the_live_server_starts_the_native_host_for_a_procedure_table(tmp_path):
         _stop(proc)
 
 
+def test_the_live_server_starts_the_native_host_for_a_catalogue_table(tmp_path):
+    if not _host_ready():
+        raise AssertionError("build enedi_host before this test")
+    env = os.environ.copy()
+    env["ENEDI_HOST"] = str(HOST)
+    env["PYTHONPATH"] = str(ROOT)
+    env["PYTHONUNBUFFERED"] = "1"
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-u",
+            "-m",
+            "dmcore.serve",
+            "--scenario",
+            str(ROOT / "scenarios" / "nightmare_dicebound.yaml"),
+            "--db",
+            str(tmp_path / "catalog-live.sqlite"),
+            "--campaign",
+            "minster-requiem",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "0",
+            "--manual",
+            "--reset",
+            "--seed",
+            "23",
+        ],
+        cwd=ROOT,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        join = _wait_join(proc, timeout=30)
+        assert "/join?k=" in join, join
+        _assert_child_is_enedi_host(proc)
+        with urllib.request.urlopen(join, timeout=10) as response:
+            page = response.read().decode("utf-8", "replace")
+        assert response.status == 200
+        assert "Sign in to play" not in page
+    finally:
+        _stop(proc)
+
+
 def test_the_cli_starts_the_native_host_instead_of_the_python_loop(tmp_path):
     if not _host_ready():
         raise AssertionError("build enedi_host before this test")

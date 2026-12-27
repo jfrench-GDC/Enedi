@@ -822,16 +822,19 @@ mod tests {
         assert_eq!(launch.provider, "routed");
         assert_eq!(launch.model, "narrator:8b");
         assert_eq!(launch.decider, "decider:1b");
-        let args = crate::table::serve_args("ember_hollow.yaml", 9, &launch);
-        assert!(args.windows(2).any(|pair| pair == ["--provider", "routed"]));
-        assert!(
-            args.windows(2)
-                .any(|pair| pair == ["--model", "narrator:8b"])
-        );
-        assert!(
-            args.windows(2)
-                .any(|pair| pair == ["--decider", "decider:1b"])
-        );
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let args = crate::table::serve_args("ember_hollow.yaml", 9, &launch);
+            assert!(args.windows(2).any(|pair| pair == ["--provider", "routed"]));
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair == ["--model", "narrator:8b"])
+            );
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair == ["--decider", "decider:1b"])
+            );
+        }
 
         account.home = ModelHome::Api;
         account.api_model = "table-gm".into();
@@ -850,9 +853,12 @@ mod tests {
         let launch = account.launch();
         assert_eq!(launch.provider, "ollama");
         assert!(launch.decider.is_empty());
-        let args = crate::table::serve_args("ember_hollow.yaml", 9, &launch);
-        assert!(args.windows(2).any(|pair| pair == ["--provider", "ollama"]));
-        assert!(!args.windows(2).any(|pair| pair[0] == "--decider"));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let args = crate::table::serve_args("ember_hollow.yaml", 9, &launch);
+            assert!(args.windows(2).any(|pair| pair == ["--provider", "ollama"]));
+            assert!(!args.windows(2).any(|pair| pair[0] == "--decider"));
+        }
     }
 
     #[test]
@@ -863,8 +869,11 @@ mod tests {
         let launch = account.launch();
         assert_eq!(launch.provider, "ollama");
         assert!(launch.model.is_empty());
-        let args = crate::table::serve_args("ember_hollow.yaml", 9, &launch);
-        assert!(!args.windows(2).any(|pair| pair[0] == "--model"));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let args = crate::table::serve_args("ember_hollow.yaml", 9, &launch);
+            assert!(!args.windows(2).any(|pair| pair[0] == "--model"));
+        }
     }
 
     #[test]

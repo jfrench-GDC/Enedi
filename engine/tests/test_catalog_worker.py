@@ -149,6 +149,24 @@ def _stop(worker: subprocess.Popen) -> None:
         worker.wait(timeout=5)
 
 
+def test_catalog_worker_exits_0_on_the_shutdown_opcode(tmp_path):
+    worker = _worker(tmp_path)
+    try:
+        ready = worker.stdout.readline() if worker.stdout else ""
+        assert "enedi-catalog-worker ready" in ready
+        assert worker.stdin is not None
+        worker.stdin.write(json.dumps({"op": "shutdown"}) + "\n")
+        worker.stdin.flush()
+        code = worker.wait(timeout=5)
+        err = worker.stderr.read() if worker.stderr else ""
+        assert code == 0, err
+        assert "BrokenPipeError" not in err, err
+    finally:
+        if worker.poll() is None:
+            worker.kill()
+            worker.wait(timeout=5)
+
+
 def test_catalog_worker_exits_cleanly_when_the_reply_pipe_closes(tmp_path):
     worker = _worker(tmp_path)
     try:

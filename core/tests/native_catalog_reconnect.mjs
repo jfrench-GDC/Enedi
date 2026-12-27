@@ -257,8 +257,13 @@ try {
     throw new Error("the player page saw a GM secret");
   }
   const guestWorld = await pageWorld(guest);
-  if (guestWorld.status === 200 && payloadText(guestWorld.body).includes(SECRET)) {
-    throw new Error("the second page read the GM world");
+  if (guestWorld.status !== 403) {
+    throw new Error(`guest world before restart: ${guestWorld.status}`);
+  }
+  const playerPage = await player.locator("body").innerText();
+  const guestPage = await guest.locator("body").innerText();
+  if (playerPage.includes(SECRET) || guestPage.includes(SECRET)) {
+    throw new Error("a player or guest page showed the GM secret");
   }
 
   await stopHost(host);
@@ -297,6 +302,15 @@ try {
   }
   if (payloadText((await pageState(guest)).body).includes(SECRET)) {
     throw new Error("the second page saw a GM secret after restart");
+  }
+  const guestWorldAfter = await pageWorld(guest);
+  if (guestWorldAfter.status !== 403) {
+    throw new Error(`guest world after restart: ${guestWorldAfter.status}`);
+  }
+  const playerPageAfter = await player.locator("body").innerText();
+  const guestPageAfter = await guest.locator("body").innerText();
+  if (playerPageAfter.includes(SECRET) || guestPageAfter.includes(SECRET)) {
+    throw new Error("a player or guest page showed the GM secret after restart");
   }
   const gmAfter = await pageWorld(gm);
   const keptFacts = (gmAfter.body.facts || []).map((row) => row && row.text);

@@ -1555,6 +1555,48 @@ pub mod tests {
             "{catalog:?}"
         );
 
+        let noted = desk_http(
+            desk.port,
+            desk.token(),
+            true,
+            "POST",
+            "/api/gm/act",
+            Some(&json!({
+                "op": "add_fact",
+                "text": "the tide covers a locked chest",
+                "secret": true,
+                "reveal": false
+            })),
+        )
+        .expect("procedure GM fact");
+        assert!(
+            noted.to_string().contains("the tide covers a locked chest"),
+            "{noted}"
+        );
+        let player_after_note =
+            desk_http(guest.port, guest.token(), false, "GET", "/api/state", None)
+                .expect("player state after GM fact");
+        assert!(
+            !player_after_note
+                .to_string()
+                .contains("the tide covers a locked chest"),
+            "{player_after_note}"
+        );
+        let refused_note = desk_http(
+            guest.port,
+            guest.token(),
+            false,
+            "POST",
+            "/api/gm/act",
+            Some(&json!({
+                "op": "add_fact",
+                "text": "the tide covers a locked chest",
+                "secret": true,
+                "reveal": false
+            })),
+        );
+        assert!(refused_note.is_err(), "{refused_note:?}");
+
         let lobby = post(
             desk.port,
             &json!({

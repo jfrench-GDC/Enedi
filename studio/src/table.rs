@@ -289,6 +289,8 @@ pub fn native_host_args(database: &str, campaign_id: &str, bind: &str) -> Vec<St
 }
 
 /// Arguments for `dmcore.serve`. The token travels in `DM_TABLE_TOKEN`, never on the command line.
+/// Desktop Play starts `enedi_host`. These arguments stay for the ignored Python transport tests.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn serve_args(file: &str, port: u16, launch: &Launch) -> Vec<String> {
     let mut args = vec![
         "-m".to_string(),
@@ -354,17 +356,10 @@ pub fn start(file: &str, scenario_id: &str, launch: &Launch, fresh: bool) -> Res
         );
     }
     #[cfg(target_arch = "wasm32")]
-    start_in(
-        file,
-        scenario_id,
-        launch,
-        fresh,
-        crate::hold::data_root()
-            .join("studio.sqlite")
-            .to_string_lossy()
-            .as_ref(),
-        None,
-    )
+    {
+        let _ = (file, scenario_id, launch, fresh);
+        Err("The browser desk does not start a table.".into())
+    }
 }
 
 fn started_slot() -> &'static Mutex<Option<Result<Desk, String>>> {
@@ -406,6 +401,7 @@ pub(crate) fn private_token() -> Result<String, String> {
     Ok(secret.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn start_in(
     file: &str,
     scenario_id: &str,
@@ -1345,43 +1341,46 @@ mod live_tests {
         ] {
             assert!(parse_local_invite(invite).is_err(), "{invite}");
         }
-        let args = serve_args(
-            "scene.yaml",
-            9,
-            &Launch {
-                provider: "scripted".into(),
-                model: String::new(),
-                decider: String::new(),
-                ollama_url: String::new(),
-                api_url: String::new(),
-                api_key: String::new(),
-                manual: false,
-                lan: false,
-            },
-        );
-        let host = |args: &[String]| {
-            args.iter()
-                .position(|arg| arg == "--host")
-                .and_then(|i| args.get(i + 1))
-                .cloned()
-        };
-        assert_eq!(host(&args).as_deref(), Some("127.0.0.1"));
-        assert!(!args.iter().any(|arg| arg == "--token" || arg == "token"));
-        let lan = serve_args(
-            "scene.yaml",
-            9,
-            &Launch {
-                provider: "scripted".into(),
-                model: String::new(),
-                decider: String::new(),
-                ollama_url: String::new(),
-                api_url: String::new(),
-                api_key: String::new(),
-                manual: false,
-                lan: true,
-            },
-        );
-        assert_eq!(host(&lan).as_deref(), Some("0.0.0.0"));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let args = serve_args(
+                "scene.yaml",
+                9,
+                &Launch {
+                    provider: "scripted".into(),
+                    model: String::new(),
+                    decider: String::new(),
+                    ollama_url: String::new(),
+                    api_url: String::new(),
+                    api_key: String::new(),
+                    manual: false,
+                    lan: false,
+                },
+            );
+            let host = |args: &[String]| {
+                args.iter()
+                    .position(|arg| arg == "--host")
+                    .and_then(|i| args.get(i + 1))
+                    .cloned()
+            };
+            assert_eq!(host(&args).as_deref(), Some("127.0.0.1"));
+            assert!(!args.iter().any(|arg| arg == "--token" || arg == "token"));
+            let lan = serve_args(
+                "scene.yaml",
+                9,
+                &Launch {
+                    provider: "scripted".into(),
+                    model: String::new(),
+                    decider: String::new(),
+                    ollama_url: String::new(),
+                    api_url: String::new(),
+                    api_key: String::new(),
+                    manual: false,
+                    lan: true,
+                },
+            );
+            assert_eq!(host(&lan).as_deref(), Some("0.0.0.0"));
+        }
         let native = native_host_args("studio.sqlite", "table", "127.0.0.1:0");
         assert_eq!(
             native,
@@ -1439,6 +1438,7 @@ mod live_tests {
         crate::native_table::tests::studio_procedure_tables_reconnect_across_a_restart();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore = "requires Python with the engine dependencies installed"]
     fn dicebound_transport_switch_and_resume() {
