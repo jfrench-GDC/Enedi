@@ -157,6 +157,8 @@ def move(engine, entity, verb, inputs):
     result = report["result"]
     result.setdefault("actor_name", entity.name)
     result.setdefault("op", dict(move_bindings(engine)).get(verb))
+    from .creation.quorum import role_label
+    result.setdefault("role_label", role_label(result.get("role") or entity.data.get("role")))
     engine.record_event("quorum_move", result)
     engine._results.append(result)
     engine._save()

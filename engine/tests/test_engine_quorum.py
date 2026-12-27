@@ -195,6 +195,8 @@ class TestQuorumPure(unittest.TestCase):
         self.assertIn("Relay One", lodged)
         self.assertIn("Carrier holds at 19.2 kHz", lodged)
         self.assertIn("seed-carrier", lodged)
+        self.assertIn("(Composer)", lodged)
+        self.assertNotIn("(composer)", lodged)
         self.assertNotIn("pc (composer)", lodged)
         self.assertNotIn("plays lodge", lodged)
         self.assertNotIn("{", lodged)

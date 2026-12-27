@@ -8418,9 +8418,10 @@ class Engine:
             raise EngineError(f"{ent.name} needs {cost} Attention (has {attention})")
 
         act_pulse = int(state.get("pulse") or 1)
+        from .creation.quorum import role_label
         payload: dict = {
             "kind": "quorum_move", "move": move, "actor": ent.id, "actor_name": ent.name,
-            "role": role, "op": {
+            "role": role, "role_label": role_label(role), "op": {
                 "cite": "add_cites", "challenge": "open_challenge", "revise": "amend_warrant",
                 "propose": "insert_warrant", "retrieve": "reveal_fact", "seal": "seal_frame",
                 "pass": "wait",

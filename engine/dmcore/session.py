@@ -23,8 +23,8 @@ from .dice import DiceError
 from .engine import Engine, EngineError, RollParked
 from .engines.quorum import MOVES as QUORUM_MOVES
 from .gm import GM
-from .provider import (KNOWN_ACTION_TYPES, Provider, ProviderResponse, build_provider,
-                       player_wants_to_glance, player_wants_to_look,
+from .provider import (KNOWN_ACTION_TYPES, Provider, ProviderResponse, SCRIPTED_HOLDING,
+                       build_provider, player_wants_to_glance, player_wants_to_look,
                        player_wants_to_move, player_wants_to_search,
                        player_wants_to_take, text_names_item)
 from .scenario import Scenario
@@ -619,6 +619,18 @@ def _align_narration(narration: str, results: list) -> str:
     if "take" not in kinds:
         sentences = [s for s in sentences if not _FALSE_HOLD_RE.search(s)]
     return " ".join(s for s in sentences if s.strip()).strip()
+
+
+def _drop_scripted_frame_holding(narration: str, results: list) -> str:
+    """A successful Frame move is the beat. The scripted holding line is leftover."""
+    if not any(r.get("kind") == "quorum_move" and r.get("ok", True) for r in results):
+        return narration or ""
+    text = (narration or "").strip()
+    if not text or text == SCRIPTED_HOLDING:
+        return ""
+    if SCRIPTED_HOLDING in text:
+        return text.replace(SCRIPTED_HOLDING, "").strip()
+    return text
 
 
 def _revealed_item_named(engine: Engine, text: str, actor: str | None = None) -> str | None:
@@ -2038,6 +2050,7 @@ class Session:
                 [a for a in follow.actions if a.get("type") in ("depart", "remain")]))
 
         narration = _align_narration(narration, results)
+        narration = _drop_scripted_frame_holding(narration, results)
         tr = TurnResult(player_text=player_text, narration=narration, actions=actions,
                         results=results, rejections=rejections)
         self.turns.append(tr)
