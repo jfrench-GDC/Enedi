@@ -991,7 +991,10 @@ fn quorum_you(pc: &Value) -> String {
         esc(pc.get("name").and_then(Value::as_str).unwrap_or("You")),
         stat(
             "Role",
-            pc.get("role").unwrap_or(&Value::String("—".into())),
+            pc.get("role_label")
+                .filter(|value| value.as_str().is_some_and(|label| !label.is_empty()))
+                .or_else(|| pc.get("role"))
+                .unwrap_or(&Value::String("—".into())),
             ""
         ),
         stat(
@@ -1432,6 +1435,22 @@ mod tests {
         assert!(dicebound_you.contains("Brawn"));
         let fate_you = you(&json!({}), &json!({"family": "fate"}), "");
         assert!(fate_you.contains("Consequences"));
+        let quorum_you_sheet = you(
+            &json!({
+                "name": "Relay One",
+                "role": "composer",
+                "role_label": "Composer",
+                "attention": 3,
+                "refresh_attention": 3
+            }),
+            &json!({"family": "quorum"}),
+            "",
+        );
+        assert!(quorum_you_sheet.contains("Composer"), "{quorum_you_sheet}");
+        assert!(
+            !quorum_you_sheet.contains(">composer<"),
+            "You must print the authored role label: {quorum_you_sheet}"
+        );
     }
 }
 

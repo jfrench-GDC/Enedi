@@ -1,7 +1,16 @@
 """Shipped Quorum and Relay Compact Frame play on the pinned Rust route."""
+import base64
+import hashlib
 import http.cookiejar
 import json
+import os
+import signal
+import socket
+import struct
+import subprocess
+import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 from copy import deepcopy
@@ -14,7 +23,7 @@ from dmcore import core_bridge, engines, kernels, systems
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.scenario import Scenario
-from dmcore.provider import build_provider
+from dmcore.provider import SCRIPTED_HOLDING, build_provider
 from dmcore.quorum_intent import quorum_actions_from_text
 from dmcore.serve import build_app, describe_result, make_server, player_turn_uses_session
 from dmcore.session import Session, execute_action
@@ -22,6 +31,8 @@ from dmcore.state import StateStore, pin_declarative_runtime
 from tests._util import FakeRoller
 
 SEED = "seed-carrier"
+CARRIER = "carrier-lock"
+HOLDING = SCRIPTED_HOLDING
 
 
 def scene(name):
@@ -413,6 +424,8 @@ def test_a_manual_player_lodge_line_reaches_the_frame(tmp_path, monkeypatch):
         narrative = " ".join(str(row.get("text") or "") for row in transcript)
         assert "Relay One" in narrative
         assert "Carrier holds at 19.2 kHz" in narrative
+        assert "(Composer)" in narrative
+        assert "(composer)" not in narrative
         assert "pc (composer) plays lodge" not in narrative
         assert "plays lodge" not in narrative
         classic = Path(__file__).resolve().parents[1] / "dmcore" / "web" / "panels" / "quorum.js"
@@ -466,6 +479,8 @@ def test_lodge_does_not_auto_cite_seed_ledger_ids(tmp_path, monkeypatch):
     assert SEED in line
     assert "plays lodge" not in line
     assert "pc (composer)" not in line
+    assert "(Composer)" in line
+    assert "(composer)" not in line
 
 
 def test_a_renamed_protocol_without_a_frame_pin_stays_on_python(tmp_path, monkeypatch):
@@ -493,3 +508,505 @@ def test_a_saved_custom_pin_without_a_frame_program_stays_on_python(tmp_path, mo
     with patch("dmcore.frame_play.move", side_effect=AssertionError):
         engine.quorum_move("ada", "propose", text="Carrier holds", cites=[SEED])
     assert engine._quorum_state()["frame"][0]["text"] == "Carrier holds"
+
+
+def _lodge_party():
+    return [
+        {"id": "pc", "name": "Relay One", "hp": 10, "role": "composer", "attention": 5},
+    ]
+
+
+def _write_lodge_scene(path, ruleset, *, fact_id=SEED):
+    doc = scene(ruleset)
+    doc["facts"][0]["id"] = fact_id
+    doc["facts"][1].pop("known_by", None)
+    doc["party"] = _lodge_party()
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return doc
+
+
+def _open_host(path, db, campaign_id, token, *, manual=True, force=True):
+    app = build_app(
+        str(path), db=str(db), campaign_id=campaign_id,
+        provider=build_provider("scripted"), seed=0, validate=True, force=force,
+        manual=manual, token=token,
+    )
+    httpd = make_server(app, "127.0.0.1", 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    return app, httpd, httpd.server_address[1]
+
+
+def _close_host(app, httpd):
+    httpd.shutdown()
+    httpd.server_close()
+    app.store.close()
+
+
+def _table_client(port):
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+    )
+
+    def get(route):
+        with opener.open(f"http://127.0.0.1:{port}{route}") as reply:
+            body = reply.read()
+            if "json" in (reply.headers.get("Content-Type") or ""):
+                return reply.status, json.loads(body.decode("utf-8"))
+            return reply.status, body
+
+    def post(route, payload):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}{route}",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with opener.open(request) as reply:
+                return reply.status, json.loads(reply.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read().decode("utf-8"))
+
+    return get, post
+
+
+def _chrome_bin():
+    for candidate in (
+        os.environ.get("CHROME"),
+        "google-chrome",
+        "chromium",
+        "chromium-browser",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    ):
+        if not candidate:
+            continue
+        path = Path(candidate)
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+        found = subprocess.run(["which", candidate], capture_output=True, text=True)
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
+    raise AssertionError("theater Continue needs Chrome or Chromium to click the desk")
+
+
+class _Cdp:
+    def __init__(self, url):
+        from urllib.parse import urlparse
+        parsed = urlparse(url)
+        self.sock = socket.create_connection((parsed.hostname, parsed.port), timeout=10)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        path = parsed.path or "/"
+        if parsed.query:
+            path += "?" + parsed.query
+        request = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {parsed.hostname}:{parsed.port}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n"
+            "\r\n"
+        )
+        self.sock.sendall(request.encode("ascii"))
+        header = b""
+        while b"\r\n\r\n" not in header:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise AssertionError("Chrome DevTools closed the handshake")
+            header += chunk
+        accept = base64.b64encode(hashlib.sha1(
+            (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")
+        ).digest()).decode("ascii")
+        if accept.encode("ascii") not in header:
+            raise AssertionError("Chrome DevTools refused the websocket")
+        self._buf = header.split(b"\r\n\r\n", 1)[1]
+        self._next = 0
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+    def _read(self, n):
+        while len(self._buf) < n:
+            chunk = self.sock.recv(max(4096, n - len(self._buf)))
+            if not chunk:
+                raise AssertionError("Chrome DevTools closed the socket")
+            self._buf += chunk
+        out, self._buf = self._buf[:n], self._buf[n:]
+        return out
+
+    def _send(self, payload):
+        data = payload.encode("utf-8")
+        header = bytearray([0x81])
+        mask = os.urandom(4)
+        n = len(data)
+        if n < 126:
+            header.append(0x80 | n)
+        elif n < 65536:
+            header.append(0x80 | 126)
+            header.extend(struct.pack("!H", n))
+        else:
+            header.append(0x80 | 127)
+            header.extend(struct.pack("!Q", n))
+        header.extend(mask)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        self.sock.sendall(header + masked)
+
+    def _recv(self):
+        while True:
+            hdr = self._read(2)
+            opcode = hdr[0] & 0x0F
+            length = hdr[1] & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", self._read(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", self._read(8))[0]
+            if hdr[1] & 0x80:
+                mask = self._read(4)
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(self._read(length)))
+            else:
+                data = self._read(length)
+            if opcode == 0x8:
+                raise AssertionError("Chrome DevTools closed the page")
+            if opcode == 0x9:
+                continue
+            if opcode in (0x1, 0x2):
+                return data.decode("utf-8")
+
+    def call(self, method, **params):
+        self._next += 1
+        ident = self._next
+        self._send(json.dumps({"id": ident, "method": method, "params": params}))
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            message = json.loads(self._recv())
+            if message.get("id") == ident:
+                if "error" in message:
+                    raise AssertionError(f"{method}: {message['error']}")
+                return message.get("result") or {}
+        raise AssertionError(f"{method} timed out")
+
+    def evaluate(self, expression):
+        result = self.call(
+            "Runtime.evaluate",
+            expression=expression,
+            returnByValue=True,
+            awaitPromise=True,
+        )
+        if result.get("exceptionDetails"):
+            raise AssertionError(result["exceptionDetails"])
+        return (result.get("result") or {}).get("value")
+
+
+def _wait_js(cdp, expression, timeout=20):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        last = cdp.evaluate(expression)
+        if last:
+            return last
+        time.sleep(0.2)
+    raise AssertionError(f"desk never reached {expression!r}: {last!r}")
+
+
+def test_a_ledger_id_without_the_seed_prefix_can_be_cited(tmp_path, monkeypatch):
+    profile = _renamed_protocol(tmp_path, monkeypatch)
+    source = scene(profile["id"])
+    source["facts"][0]["id"] = CARRIER
+    engine = Engine(
+        Scenario.from_dict(source).build_campaign("plain-cite"),
+        roller=FakeRoller([]),
+    )
+    assert [row["id"] for row in engine._quorum_state()["ledger"]] == [CARRIER]
+    unnamed = quorum_actions_from_text(
+        "I lodge a warrant: Carrier holds at 19.2 kHz", engine, "ada",
+    )
+    assert unnamed[0]["cites"] == []
+    named = quorum_actions_from_text(
+        f"I lodge a warrant citing {CARRIER}: Carrier holds at 19.2 kHz", engine, "ada",
+    )
+    assert named[0]["cites"] == [CARRIER]
+    session = Session(Scenario.from_dict(source), engine, manual=True)
+    refused = session.turn("I lodge a warrant: Carrier holds at 19.2 kHz", actor="ada")
+    assert refused.rejections
+    assert engine._quorum_state()["frame"] == []
+    lodged = session.turn(
+        f"I lodge a warrant citing {CARRIER}: Carrier holds at 19.2 kHz", actor="ada",
+    )
+    assert not lodged.rejections
+    assert engine._quorum_state()["frame"][0]["cites"] == [CARRIER]
+    line = describe_result(next(row for row in lodged.results if row.get("kind") == "quorum_move"))
+    assert CARRIER in line
+    assert "(composer)" not in line
+    assert "(Composer)" in line
+
+
+def test_cited_lodge_survives_host_reload(tmp_path, monkeypatch):
+    profile = _renamed_protocol(tmp_path, monkeypatch)
+    path = tmp_path / "lodge.yaml"
+    _write_lodge_scene(path, profile["id"])
+    db = tmp_path / "reload.db"
+    token = "reload-lodge"
+    cited = f"I lodge a warrant citing {SEED}: Carrier holds at 19.2 kHz"
+    app, httpd, port = _open_host(path, db, "reload-lodge", token, manual=True, force=True)
+    get, post = _table_client(port)
+    try:
+        assert get(f"/join?k={token}")[0] == 200
+        assert post("/api/seats/claim", {"seat": "pc"})[0] == 200
+        code, state = post("/api/turn", {"text": cited})
+        assert code == 200, state
+        assert state["quorum"]["frame"][0]["text"] == "Carrier holds at 19.2 kHz"
+        assert state["quorum"]["frame"][0]["cites"] == [SEED]
+    finally:
+        _close_host(app, httpd)
+
+    app, httpd, port = _open_host(path, db, "reload-lodge", token, manual=True, force=False)
+    get, post = _table_client(port)
+    try:
+        assert get(f"/join?k={token}")[0] == 200
+        code, state = get("/api/state")
+        assert code == 200, state
+        assert state["quorum"]["frame"][0]["text"] == "Carrier holds at 19.2 kHz"
+        assert state["quorum"]["frame"][0]["cites"] == [SEED]
+    finally:
+        _close_host(app, httpd)
+
+
+def test_a_play_table_lodge_does_not_keep_the_holding_line(tmp_path, monkeypatch):
+    profile = _renamed_protocol(tmp_path, monkeypatch)
+    path = tmp_path / "play.yaml"
+    _write_lodge_scene(path, profile["id"])
+    token = "play-lodge"
+    cited = f"I lodge a warrant citing {SEED}: Carrier holds at 19.2 kHz"
+    app, httpd, port = _open_host(
+        path, tmp_path / "play.db", "play-lodge", token, manual=False, force=True,
+    )
+    get, post = _table_client(port)
+    try:
+        assert get(f"/join?k={token}")[0] == 200
+        assert post("/api/seats/claim", {"seat": "pc"})[0] == 200
+        code, state = post("/api/turn", {"text": cited})
+        assert code == 200, state
+        assert state["quorum"]["frame"][0]["cites"] == [SEED]
+        narrative = " ".join(str(row.get("text") or "") for row in state.get("transcript") or [])
+        assert HOLDING not in narrative
+        assert "Relay One" in narrative
+        assert "(Composer)" in narrative
+        assert "(composer)" not in narrative
+        code, icon = get("/favicon.ico")
+        assert code == 200
+        assert b"<svg" in (icon if isinstance(icon, bytes) else icon.encode("utf-8"))
+    finally:
+        _close_host(app, httpd)
+
+
+@pytest.mark.parametrize("name", ["quorum", "relay-compact"])
+def test_cited_lodge_then_seal_locks_the_frame_and_recounts_drift(name):
+    engine = open_table(name, "lodge-seal-" + name)
+    with core_bridge.python_gameplay_disabled(), patch(
+        "dmcore.engines.quorum.frame_digest", side_effect=AssertionError,
+    ), patch("dmcore.engines.quorum.recount_drift", side_effect=AssertionError), patch(
+        "dmcore.engines.quorum.win_predicate", side_effect=AssertionError,
+    ):
+        lodged = engine.quorum_move("ada", "propose", text="Carrier holds", cites=[SEED])
+        assert lodged.get("ok", True)
+        assert engine._quorum_state()["frame"][0]["cites"] == [SEED]
+        closed = engine.quorum_move("bo", "pass")
+        assert closed.get("pulse_closed")
+        assert engine._quorum_state()["drift"] == 0
+        engine.quorum_move("ada", "seal")
+        sealed = engine.quorum_move("bo", "seal")
+    assert engine.campaign.status == "won"
+    assert engine._quorum_state()["locked"]
+    view = engine.quorum_snapshot("ada")
+    assert view["locked"]
+    assert sealed.get("locked") or view["locked"]
+
+    gap = open_table(name, "lodge-gap-" + name)
+    with core_bridge.python_gameplay_disabled(), patch(
+        "dmcore.engines.quorum.recount_drift", side_effect=AssertionError,
+    ):
+        gap.quorum_move("ada", "propose", text="Uncited rumour", cites=[], gap=True)
+        gap.quorum_move("bo", "pass")
+    assert gap._quorum_state()["frame"][0]["gap"] is True
+    assert gap._quorum_state()["drift"] == 0
+
+    with StateStore(enable_mirror=False) as store:
+        source = scene(name)
+        campaign = Scenario.from_dict(source).build_campaign("lodge-persist-" + name, seed=7)
+        campaign.seed = 7
+        campaign.deterministic = True
+        campaign.play_source = "human"
+        campaign.scenario_revision = store.upsert_scenario_version(
+            "lodge-persist-" + name, source, source="play",
+        )
+        store.create_campaign(campaign)
+        seated = Engine(campaign, store=store, roller=FakeRoller([]))
+        store.save(seated.campaign)
+        with core_bridge.python_gameplay_disabled():
+            execute_action({"type": "propose", "actor": "ada", "text": "Carrier holds",
+                            "cites": [SEED], "command_id": "lodge"}, seated)
+            execute_action({"type": "pass", "actor": "bo", "command_id": "hold"}, seated)
+            execute_action({"type": "seal", "actor": "ada", "command_id": "seal-ada"}, seated)
+            execute_action({"type": "seal", "actor": "bo", "command_id": "seal-bo"}, seated)
+        restored = Engine(store.load_campaign(seated.campaign.id), store=store)
+        assert restored._quorum_state()["frame"][0]["cites"] == [SEED]
+        assert restored._quorum_state()["locked"]
+        assert restored.campaign.status == "won"
+        replay = replay_playthrough(store, seated.campaign.id)
+        assert replay["ok"], replay
+
+
+def test_theater_continue_makes_seal_and_pass_reachable(tmp_path, monkeypatch):
+    path = tmp_path / "continue.yaml"
+    _write_lodge_scene(path, "quorum")
+    token = "continue-lodge"
+    cited = f"I propose a warrant citing {SEED}: Carrier holds at 19.2 kHz"
+    pkg = Path(__file__).resolve().parents[1] / "dmcore" / "web" / "pkg" / "enedi_web.js"
+    assert pkg.is_file(), "WASM desk package is missing"
+    app, httpd, port = _open_host(
+        path, tmp_path / "continue.db", "continue-lodge", token, manual=True, force=True,
+    )
+    chrome = None
+    cdp = None
+    user_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    try:
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        debug_port = sock.getsockname()[1]
+        sock.close()
+        chrome = subprocess.Popen(
+            [
+                _chrome_bin(),
+                "--headless=new",
+                "--disable-gpu",
+                "--no-first-run",
+                "--no-default-browser-check",
+                f"--user-data-dir={user_dir.name}",
+                f"--remote-debugging-port={debug_port}",
+                "about:blank",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        listing = None
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{debug_port}/json/list") as reply:
+                    listing = json.loads(reply.read().decode("utf-8"))
+                if listing:
+                    break
+            except (urllib.error.URLError, TimeoutError, ConnectionError):
+                time.sleep(0.2)
+        assert listing, "Chrome DevTools did not start"
+        page = next(row for row in listing if row.get("type") == "page")
+        cdp = _Cdp(page["webSocketDebuggerUrl"])
+        cdp.call("Page.enable")
+        cdp.call("Runtime.enable")
+        cdp.call("Page.navigate", url=f"http://127.0.0.1:{port}/classic?k={token}")
+        _wait_js(
+            cdp,
+            "document.querySelector('[data-suggest=\"I propose a warrant: \"]') !== null "
+            "|| [...document.querySelectorAll('button')].some((btn) => "
+            "btn.textContent.trim().startsWith('Play as '))",
+        )
+        cdp.evaluate(
+            """
+            (() => {
+              const play = [...document.querySelectorAll('button')]
+                .find((btn) => btn.textContent.trim().startsWith('Play as '));
+              if (play) play.click();
+              return true;
+            })()
+            """
+        )
+        _wait_js(
+            cdp,
+            "document.querySelector('[data-suggest=\"I propose a warrant: \"]') !== null",
+        )
+        cdp.evaluate(
+            "document.querySelector('[data-suggest=\"I propose a warrant: \"]').click()"
+        )
+        _wait_js(cdp, "document.getElementById('input').value.indexOf('propose') !== -1")
+        cdp.evaluate(
+            "document.getElementById('input').value = "
+            + json.dumps(cited)
+            + "; document.getElementById('commit').click(); true"
+        )
+        _wait_js(
+            cdp,
+            "document.getElementById('theater') && "
+            "!document.getElementById('theater').classList.contains('hidden')",
+        )
+        covered = cdp.evaluate(
+            """
+            (() => {
+              const theater = document.getElementById('theater');
+              return {
+                theater: Boolean(theater && !theater.classList.contains('hidden')),
+              };
+            })()
+            """
+        )
+        assert covered["theater"] is True
+        cdp.evaluate("document.getElementById('theater-ok').click()")
+        _wait_js(
+            cdp,
+            "document.getElementById('theater').classList.contains('hidden')",
+        )
+        _wait_js(
+            cdp,
+            "document.body.innerText.indexOf('(Composer)') !== -1 "
+            "|| document.body.innerText.indexOf('(composer)') !== -1",
+        )
+        reachable = cdp.evaluate(
+            """
+            (() => {
+              const chips = [...document.querySelectorAll('button.panel-chip')];
+              const seal = chips.find((btn) => btn.textContent.trim() === 'Seal');
+              const hold = chips.find((btn) => btn.textContent.trim() === 'Pass');
+              const open = (btn) => {
+                if (!btn || btn.disabled) return false;
+                const box = btn.getBoundingClientRect();
+                const hit = document.elementFromPoint(
+                  box.left + box.width / 2, box.top + box.height / 2);
+                return Boolean(hit && (btn === hit || btn.contains(hit)));
+              };
+              return {
+                theaterHidden: document.getElementById('theater').classList.contains('hidden'),
+                seal: open(seal),
+                pass: open(hold),
+                narrative: document.body.innerText,
+              };
+            })()
+            """
+        )
+        assert reachable["theaterHidden"] is True
+        assert reachable["seal"] is True, reachable
+        assert reachable["pass"] is True, reachable
+        assert "(composer)" not in reachable["narrative"]
+        assert "(Composer)" in reachable["narrative"]
+    finally:
+        if cdp is not None:
+            cdp.close()
+        if chrome is not None:
+            try:
+                os.killpg(chrome.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                chrome.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(chrome.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    chrome.kill()
+                chrome.wait(timeout=5)
+        user_dir.cleanup()
+        _close_host(app, httpd)

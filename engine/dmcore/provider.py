@@ -331,6 +331,9 @@ def _remove_action_blobs(text: str) -> str:
     return "".join(out)
 
 
+SCRIPTED_HOLDING = "The moment hangs. The group waits, and the world holds its breath."
+
+
 class ScriptedProvider(Provider):
     """Returns queued canned responses (narration + optional actions).
 
@@ -341,7 +344,7 @@ class ScriptedProvider(Provider):
     name = "scripted"
 
     def __init__(self, responses: list | None = None, fallback_narration: str =
-                 "The moment hangs. The group waits, and the world holds its breath.") -> None:
+                 SCRIPTED_HOLDING) -> None:
         self._queue = list(responses or [])
         self.fallback_narration = fallback_narration
 

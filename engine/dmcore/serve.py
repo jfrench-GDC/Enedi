@@ -443,6 +443,16 @@ _QUORUM_OPS = {
 }
 
 
+def _quorum_role_label(r: dict) -> str:
+    """Authored role label for a Frame result. Never the raw stored id."""
+    from .creation.quorum import role_label
+
+    labelled = str(r.get("role_label") or "").strip()
+    if labelled:
+        return labelled
+    return role_label(str(r.get("role") or ""))
+
+
 def _describe_quorum_move(r: dict) -> str:
     """Human line for a Quorum protocol result — never raw JSON in the log."""
     move = str(r.get("move") or "").strip().lower()
@@ -452,7 +462,7 @@ def _describe_quorum_move(r: dict) -> str:
     actor = str(r.get("actor") or "").strip()
     name = str(r.get("actor_name") or "").strip()
     who = name or (actor if actor and actor != "pc" else "A player")
-    role = str(r.get("role") or "").strip()
+    role = _quorum_role_label(r)
     if role and role != who:
         who = f"{who} ({role})"
     bits: list[str] = []
@@ -1537,6 +1547,7 @@ class App:
                 "fate_points": pc.data.get("fate_points"),
                 "refresh": pc.data.get("refresh"),
                 "role": pc.data.get("role") or "",
+                "role_label": _quorum_role_label({"role": pc.data.get("role") or ""}),
                 "attention": pc.data.get("attention"),
                 "refresh_attention": pc.data.get("refresh_attention"),
                 "stance": list(pc.data.get("stance") or [])
@@ -3942,6 +3953,13 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
         # -- routes --
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
+            if parsed.path in ("/favicon.ico", "/favicon.svg"):
+                icon = WEB_DIR / "favicon.svg"
+                if not icon.is_file():
+                    self._send(404, b"missing icon", "text/plain; charset=utf-8")
+                    return
+                self._send(200, icon.read_bytes(), "image/svg+xml")
+                return
             font_name = parsed.path.removeprefix("/fonts/")
             if parsed.path.startswith("/fonts/") and font_name in FONT_FILES:
                 font = FONT_DIR / font_name
