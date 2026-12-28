@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { type Page, expect, test as base } from "@playwright/test";
+import { type Locator, type Page, expect, test as base } from "@playwright/test";
 
 const ROOT = resolve(__dirname, "../..");
 const HOST = process.env.ENEDI_HOST_BIN ?? join(ROOT, "core/target/debug/enedi_host");
@@ -84,20 +84,20 @@ const test = base.extend<{ table: Table }>({
 const button = (page: Page, name: string | RegExp) =>
   page.locator("[role=button]:not([id^=rune-focus]), button").and(page.getByRole("button", { name, exact: true })).first();
 // A page slides its controls into place when it opens. A forced click does not wait for that.
-async function press(page: Page, name: string | RegExp) {
-  const control = button(page, name);
-  await control.waitFor({ state: "attached" });
+async function settledClick(control: Locator, timeout?: number) {
+  await control.waitFor({ state: "attached", timeout });
   let before = "";
   await expect(async () => {
-    const place = JSON.stringify(await control.boundingBox());
+    const place = JSON.stringify(await control.boundingBox({ timeout }));
     const still = place === before;
     before = place;
-    expect(still, `${name} is still moving`).toBe(true);
+    expect(still, `${control} is still moving`).toBe(true);
   }).toPass({ intervals: [150], timeout: 10_000 });
-  await control.click({ force: true });
+  await control.click({ force: true, timeout });
 }
+const press = (page: Page, name: string | RegExp) => settledClick(button(page, name));
 const go = (page: Page, name: string, timeout?: number) =>
-  page.getByRole("listitem", { name, exact: true }).first().click({ force: true, timeout });
+  settledClick(page.getByRole("listitem", { name, exact: true }).first(), timeout);
 
 async function open(page: Page, table: Table, path: string) {
   await page.goto(`${table.url}${path}?k=host-token`);
@@ -146,14 +146,14 @@ test("rows added on the board are saved in the browser and are there when it ope
   const added = page.locator("[role=button]:not([id^=rune-focus]), button").and(page.getByRole("button", { name: "Add", exact: true }));
   await open(page, table, "/edit");
   await press(page, "NPCs");
-  await added.nth(0).click({ force: true });
+  await settledClick(added.nth(0));
   await expect(button(page, /^Person New/)).toBeAttached();
   await press(page, "Flow");
-  await added.nth(0).click({ force: true });
+  await settledClick(added.nth(0));
   const words = page.getByRole("textbox", { name: "Text", exact: true });
   await words.focus();
   await page.keyboard.type("The tide turns at nine.");
-  await added.nth(1).click({ force: true });
+  await settledClick(added.nth(1));
   await expect(button(page, /^Aim New aim/)).toBeAttached();
   await press(page, "Save");
   await expect.poll(() => readFileSync(file, "utf8")).toContain("The tide turns at nine.");
@@ -179,11 +179,11 @@ test("pictures and sounds are stored on the host, played, and removed", async ({
   };
   await open(page, table, "/edit");
   await go(page, "Asset Library");
-  await page.getByRole("radio", { name: "Icons" }).click({ force: true });
+  await settledClick(page.getByRole("radio", { name: "Icons" }));
   await add({ name: "My pier (1).png", mimeType: "image/png", buffer: PIXEL });
   await expect.poll(() => shelf("icons")).toEqual(["My-pier--1.png"]);
 
-  await page.getByRole("radio", { name: "Amb" }).click({ force: true });
+  await settledClick(page.getByRole("radio", { name: "Amb" }));
   await add({ name: "tide.wav", mimeType: "audio/wav", buffer: tone() });
   await expect.poll(() => shelf("audio")).toEqual(["tide.loop.json", "tide.wav"]);
   const heard = page.waitForResponse((reply) => reply.url().includes("tide.wav"));
@@ -314,7 +314,7 @@ test("every page of Studio opens in a browser", async ({ page, table }) => {
     // The GM desk folds the sidebar away.
     await expect(async () => {
       const folded = button(page, "Show sidebar");
-      if (await folded.isVisible()) await folded.click({ force: true });
+      if (await folded.isVisible()) await settledClick(folded);
       await go(page, name, 1_000);
     }).toPass();
     // Two frames: one to change the page and one to draw it.

@@ -6,6 +6,7 @@
 use serde_json::{json, Value};
 
 use crate::executor::apply_command;
+use crate::{input_sources, procedure_diagnose};
 
 const TEMPLATES: &str = include_str!("try_templates.json");
 
@@ -33,8 +34,8 @@ fn template(name: &str) -> Value {
 }
 
 fn sample(payload: &Value) -> Value {
-    let document = payload.get("document").cloned().unwrap_or(Value::Null);
-    let procedures = document
+    let mut document = payload.get("document").cloned().unwrap_or(Value::Null);
+    let mut procedures = document
         .get("procedures")
         .and_then(Value::as_array)
         .cloned()
@@ -59,20 +60,32 @@ fn sample(payload: &Value) -> Value {
                 .map(str::to_string)
         })
         .unwrap_or_default();
-    let document = match with_sources(document, &procedure) {
-        Ok(document) => document,
-        Err(faults) => {
-            return json!({
-                "diagnostics": faults,
-                "result": Value::Null,
-                "procedure": procedure,
-            });
-        }
-    };
-    let action = document["procedures"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    if document.get("binding_version").is_some() {
+        document = input_sources::only(document, &procedure);
+        let found: Vec<Value> = procedure_diagnose::input_sources(&document)
+            .into_iter()
+            .map(|row| json!({"path": row.path, "message": row.message, "severity": "error"}))
+            .collect();
+        let bound = if found.is_empty() {
+            input_sources::lower(document).map_err(|message| {
+                vec![json!({"path": "procedures", "message": message, "severity": "error"})]
+            })
+        } else {
+            Err(found)
+        };
+        document = match bound {
+            Ok(bound) => bound,
+            Err(found) => {
+                return json!({"diagnostics": found, "result": Value::Null, "procedure": procedure});
+            }
+        };
+        procedures = document["procedures"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+    }
+    let action = procedures
+        .iter()
         .find(|row| row.get("id").and_then(Value::as_str) == Some(procedure.as_str()))
         .cloned()
         .unwrap_or(json!({}));
@@ -160,59 +173,6 @@ fn sample(payload: &Value) -> Value {
         out["fixture"] = fixture;
     }
     out
-}
-
-/// Resolve the number sources the author chose for this action and the actions
-/// it calls. Another action that is not finished yet does not stop the try.
-fn with_sources(mut document: Value, procedure: &str) -> Result<Value, Value> {
-    if document.get("binding_version").is_none() {
-        return Ok(document);
-    }
-    let mut wanted = vec![procedure.to_string()];
-    let mut at = 0;
-    while let Some(id) = wanted.get(at).cloned() {
-        at += 1;
-        let steps = document["procedures"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|row| row["id"] == id.as_str())
-            .map(|row| &row["steps"]);
-        for step in steps {
-            called(step, &mut wanted);
-        }
-    }
-    if let Some(rows) = document["procedures"].as_array_mut() {
-        rows.retain(|row| {
-            row["id"]
-                .as_str()
-                .is_some_and(|id| wanted.iter().any(|name| name == id))
-        });
-    }
-    let faults: Vec<Value> = crate::procedure_diagnose::input_sources(&document)
-        .into_iter()
-        .map(|row| json!({"path": row.path, "message": row.message, "severity": "error"}))
-        .collect();
-    if !faults.is_empty() {
-        return Err(json!(faults));
-    }
-    crate::input_sources::lower(document)
-        .map_err(|error| json!([{"path": procedure, "message": error, "severity": "error"}]))
-}
-
-fn called(node: &Value, wanted: &mut Vec<String>) {
-    match node {
-        Value::Array(items) => items.iter().for_each(|item| called(item, wanted)),
-        Value::Object(map) if !map.contains_key("lit") => {
-            if let Some(id) = map.get("procedure").and_then(Value::as_str) {
-                if !wanted.iter().any(|name| name == id) {
-                    wanted.push(id.into());
-                }
-            }
-            map.values().for_each(|value| called(value, wanted));
-        }
-        _ => {}
-    }
 }
 
 /// The place an isolated try happens in: the actor, the chosen target, and
@@ -583,6 +543,58 @@ mod tests {
         assert_eq!(
             open["diagnostics"][0]["path"],
             "procedures.push.inputs.force.source"
+        );
+    }
+
+    #[test]
+    fn a_try_reads_the_source_the_author_chose() {
+        let slot = |source: Value| json!([{"name": "force", "type": "number", "source": source}]);
+        let steps =
+            |name: &str| json!([{"op": "adjust", "resource": "store", "amount": {"ref": name}}]);
+        let mut document = json!({
+            "version": 1, "revision": "1", "binding_version": 2,
+            "resources": [
+                {"id": "force", "label": "Force", "min": 0, "max": 9, "initial": 4, "owner": "personal"},
+                {"id": "focus", "label": "Focus", "min": 0, "max": 9, "initial": 2, "owner": "personal"},
+                {"id": "store", "label": "Store", "min": 0, "max": 99, "initial": 0, "owner": "shared"},
+            ],
+            "procedures": [
+                {"id": "push", "player_action": true, "inputs": slot(json!({"ref": "resource.focus"})),
+                 "outputs": [], "steps": [{"op": "call", "procedure": "add",
+                    "inputs": {"force": {"ref": "input.force"}}}]},
+                {"id": "add", "player_action": false, "inputs": [{"name": "force", "type": "number"}],
+                 "outputs": [], "steps": steps("input.force")},
+                {"id": "later", "player_action": true, "inputs": [{"name": "force", "type": "number"}],
+                 "outputs": [], "steps": steps("input.force")},
+            ],
+        });
+        let play = |document: &Value, id: &str| {
+            dispatch(&json!({"command": "sample", "document": document, "procedure": id}))
+        };
+        // Force holds 4 and shares the input's name. An unfinished action elsewhere does not matter.
+        let tried = play(&document, "push");
+        assert_eq!(
+            tried["result"]["changes"],
+            json!(["Store · 0 → 2"]),
+            "{tried}"
+        );
+        let open = play(&document, "later");
+        assert!(open["result"].is_null(), "{open}");
+        assert_eq!(
+            open["diagnostics"][0]["path"],
+            "procedures.later.inputs.force.source"
+        );
+        // An older document still fills the number by its name.
+        document.as_object_mut().unwrap().remove("binding_version");
+        document["procedures"][0]["inputs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("source");
+        let older = play(&document, "push");
+        assert_eq!(
+            older["result"]["changes"],
+            json!(["Store · 0 → 4"]),
+            "{older}"
         );
     }
 }
