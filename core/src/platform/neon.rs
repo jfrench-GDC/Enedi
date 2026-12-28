@@ -86,25 +86,8 @@ fn overlay_table(
     Ok(())
 }
 
-pub fn load_reports(client: &mut Client) -> Result<Value, String> {
+fn load_reports(client: &mut Client) -> Result<Value, String> {
     rows_by_id(client, "select * from shop_reports", "id")
-}
-
-pub fn merge_unseen_reports(state: &mut Value, live: &Value) {
-    let Some(live_reports) = live.as_object() else {
-        return;
-    };
-    if !state.is_object() {
-        *state = json!({});
-    }
-    if !state["reports"].is_object() {
-        state["reports"] = json!({});
-    }
-    for (id, report) in live_reports {
-        if state["reports"].get(id).is_none() {
-            state["reports"][id] = report.clone();
-        }
-    }
 }
 
 fn resolve_reports_for_removed_listings(state: &mut Value) {
@@ -254,11 +237,23 @@ fn secrets(client: &mut Client) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
-pub fn save_state(client: &mut Client, state: &Value) -> Result<(), String> {
+/// The host's own collections, which have no table. The rest of the state is in
+/// tables, so this snapshot leaves it out.
+const SNAPSHOT_MAPS: [&str; 4] = ["objects", "entitlements", "installed", "receipts"];
+
+/// Any number that no other user of this database locks.
+const SAVE_LOCK: i64 = 0x656e_6564_6900;
+
+/// Another host changed the same submission after this one read it.
+pub const CHANGED_ELSEWHERE: &str = "This changed while it was being saved. Try again.";
+
+/// Save what differs between `before`, the state this host read, and `after`.
+/// Other hosts write to the same tables, so a row that only they know of stays.
+pub fn save_state(client: &mut Client, before: &Value, after: &Value) -> Result<(), String> {
     client
         .batch_execute("begin")
         .map_err(|err| err.to_string())?;
-    match save_state_in_transaction(client, state) {
+    match save_state_in_transaction(client, before, after) {
         Ok(()) => client
             .batch_execute("commit")
             .map_err(|err| err.to_string()),
@@ -269,96 +264,174 @@ pub fn save_state(client: &mut Client, state: &Value) -> Result<(), String> {
     }
 }
 
-fn save_state_in_transaction(client: &mut Client, state: &Value) -> Result<(), String> {
-    let mut owned = state.clone();
-    let live = load_reports(client)?;
-    merge_unseen_reports(&mut owned, &live);
-    resolve_reports_for_removed_listings(&mut owned);
-    let state = &owned;
-    if let Some(submissions) = state.get("submissions").and_then(Value::as_object) {
-        for (id, row) in submissions {
-            upsert_submission(client, id, row)?;
-        }
-        delete_missing_ids(
-            client,
-            "delete from shop_submissions where not (id::text = any($1::text[]))",
-            "delete from shop_submissions",
-            submissions.keys().cloned().collect(),
-        )?;
+/// The rows of `after` that are new or different, and the ids that are gone.
+fn changes<'a>(
+    before: &'a Value,
+    after: &'a Value,
+    name: &str,
+) -> (Vec<(&'a String, &'a Value)>, Vec<&'a String>) {
+    let Some(rows) = after.get(name).and_then(Value::as_object) else {
+        return (Vec::new(), Vec::new());
+    };
+    let known = before.get(name).and_then(Value::as_object);
+    let changed = rows
+        .iter()
+        .filter(|(id, row)| known.and_then(|known| known.get(*id)) != Some(row))
+        .collect();
+    let gone = known
+        .into_iter()
+        .flat_map(Map::keys)
+        .filter(|id| !rows.contains_key(*id))
+        .collect();
+    (changed, gone)
+}
+
+fn delete_rows(client: &mut Client, sql: &str, ids: Vec<&String>) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
     }
-    if let Some(checks) = state.get("checks").and_then(Value::as_object) {
-        for (id, row) in checks {
-            upsert_check(client, id, row)?;
-        }
-        delete_missing_ids(
-            client,
-            "delete from shop_checks where not (submission_id::text = any($1::text[]))",
-            "delete from shop_checks",
-            checks.keys().cloned().collect(),
-        )?;
+    client
+        .execute(sql, &[&ids])
+        .map(|_| ())
+        .map_err(|err| err.to_string())
+}
+
+fn save_state_in_transaction(
+    client: &mut Client,
+    before: &Value,
+    after: &Value,
+) -> Result<(), String> {
+    client
+        .execute("select pg_advisory_xact_lock($1)", &[&SAVE_LOCK])
+        .map_err(|err| err.to_string())?;
+    let (rows, gone) = changes(before, after, "submissions");
+    for (id, row) in rows {
+        upsert_submission(client, id, before["submissions"].get(id), row)?;
     }
-    if let Some(reports) = state.get("reports").and_then(Value::as_object) {
-        // Players insert reports through the Data API. The host may update a
-        // report it already loaded, but it must not delete a row it never saw.
-        for (id, row) in reports {
-            upsert_report(client, id, row)?;
-        }
+    delete_rows(
+        client,
+        "delete from shop_submissions where id::text = any($1::text[])",
+        gone,
+    )?;
+    let (rows, gone) = changes(before, after, "checks");
+    for (id, row) in rows {
+        upsert_check(client, id, row)?;
     }
-    if let Some(posts) = state.get("posts").and_then(Value::as_object) {
-        for post in posts.values() {
-            upsert_post(client, post)?;
-        }
-        delete_missing_ids(
-            client,
-            "delete from social_posts where not ((platform || ':' || external_id) = any($1::text[]))",
-            "delete from social_posts",
-            posts.keys().cloned().collect(),
-        )?;
+    delete_rows(
+        client,
+        "delete from shop_checks where submission_id::text = any($1::text[])",
+        gone,
+    )?;
+    insert_events(client, before, after)?;
+    save_reports(client, before, after)?;
+    let (rows, gone) = changes(before, after, "posts");
+    for (_, post) in rows {
+        upsert_post(client, post)?;
     }
-    if let Some(tokens) = state.get("tokens").and_then(Value::as_object) {
-        for (key, token) in tokens {
-            if key == HOST_STATE_KEY {
-                continue;
-            }
-            if let Some(value) = token.get("value").and_then(Value::as_str) {
-                client
-                    .execute(
-                        "insert into platform_secrets (key, value) values ($1, $2)
-                         on conflict (key) do update set value = excluded.value, updated_at = now()",
-                        &[&key, &value],
-                    )
-                    .map_err(|err| err.to_string())?;
-            }
+    delete_rows(
+        client,
+        "delete from social_posts where (platform || ':' || external_id) = any($1::text[])",
+        gone,
+    )?;
+    for (key, token) in changes(before, after, "tokens").0 {
+        if key == HOST_STATE_KEY {
+            continue;
         }
-    }
-    if let Some(accounts) = state.get("social_accounts").and_then(Value::as_object) {
-        for (platform, account) in accounts {
-            let source = account
-                .get("source_id")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let error = account
-                .get("last_error")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            client
-                .execute(
-                    "update social_accounts set source_id = coalesce(nullif($2, ''), source_id),
-                       last_error = $3, last_synced_at = now() where platform = $1",
-                    &[&platform, &source, &error],
-                )
-                .map_err(|err| err.to_string())?;
+        if let Some(value) = token.get("value").and_then(Value::as_str) {
+            put_secret(client, key, value)?;
         }
     }
-    let snapshot = state.to_string();
+    for (platform, account) in changes(before, after, "social_accounts").0 {
+        let text = |name: &str| account.get(name).and_then(Value::as_str).unwrap_or("");
+        client
+            .execute(
+                "update social_accounts set source_id = coalesce(nullif($2, ''), source_id),
+                   last_error = $3,
+                   last_synced_at = coalesce(nullif($4, '')::timestamptz, last_synced_at)
+                 where platform = $1",
+                &[
+                    &platform,
+                    &text("source_id"),
+                    &text("last_error"),
+                    &text("last_synced_at"),
+                ],
+            )
+            .map_err(|err| err.to_string())?;
+    }
+    save_snapshot(client, before, after)
+}
+
+fn put_secret(client: &mut Client, key: &str, value: &str) -> Result<(), String> {
     client
         .execute(
             "insert into platform_secrets (key, value) values ($1, $2)
              on conflict (key) do update set value = excluded.value, updated_at = now()",
-            &[&HOST_STATE_KEY, &snapshot],
+            &[&key, &value],
         )
-        .map_err(|err| err.to_string())?;
+        .map(|_| ())
+        .map_err(|err| err.to_string())
+}
+
+/// Events are only ever added, so the new ones are those past the old count.
+fn insert_events(client: &mut Client, before: &Value, after: &Value) -> Result<(), String> {
+    let events = |state: &'_ Value| state.get("events").and_then(Value::as_array).cloned();
+    let known = events(before).map_or(0, |rows| rows.len());
+    for event in events(after).unwrap_or_default().iter().skip(known) {
+        let text = |name: &str| event.get(name).and_then(Value::as_str).unwrap_or("");
+        client
+            .execute(
+                "insert into shop_events (submission_id, actor_id, action, note)
+                 values ($1::uuid, $2, $3, $4)",
+                &[
+                    &uuid_param(text("submission_id"))?,
+                    &text("actor_id"),
+                    &text("action"),
+                    &text("note"),
+                ],
+            )
+            .map_err(|err| err.to_string())?;
+    }
     Ok(())
+}
+
+/// Players and admins write reports through the Data API, so the table is read
+/// again here, and only this host's own changes are laid over it.
+fn save_reports(client: &mut Client, before: &Value, after: &Value) -> Result<(), String> {
+    let live = load_reports(client)?;
+    let mut next = json!({ "reports": live, "submissions": after.get("submissions") });
+    for (id, row) in changes(before, after, "reports").0 {
+        next["reports"][id] = row.clone();
+    }
+    resolve_reports_for_removed_listings(&mut next);
+    for (id, row) in changes(&json!({ "reports": live }), &next, "reports").0 {
+        upsert_report(client, id, row)?;
+    }
+    Ok(())
+}
+
+fn save_snapshot(client: &mut Client, before: &Value, after: &Value) -> Result<(), String> {
+    let stored = load_snapshot(client)?.unwrap_or_else(|| json!({}));
+    let mut next = Map::new();
+    for name in SNAPSHOT_MAPS {
+        let mut rows = stored
+            .get(name)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let (changed, gone) = changes(before, after, name);
+        for (id, row) in changed {
+            rows.insert(id.clone(), row.clone());
+        }
+        for id in gone {
+            rows.remove(id);
+        }
+        next.insert(name.into(), Value::Object(rows));
+    }
+    let next = Value::Object(next);
+    if next == stored {
+        return Ok(());
+    }
+    put_secret(client, HOST_STATE_KEY, &next.to_string())
 }
 
 pub fn merge_loaded_state(live: &Value, loaded: &Value) -> Value {
@@ -397,27 +470,21 @@ pub fn merge_loaded_state(live: &Value, loaded: &Value) -> Value {
     next
 }
 
-fn delete_missing_ids(
-    client: &mut Client,
-    sql: &str,
-    delete_all: &str,
-    ids: Vec<String>,
-) -> Result<(), String> {
-    // rust-postgres cannot serialize an empty Vec without an element type, and
-    // an empty saved map means every leftover row must go.
-    let result = if ids.is_empty() {
-        client.execute(delete_all, &[])
-    } else {
-        client.execute(sql, &[&ids])
-    };
-    result.map(|_| ()).map_err(|err| err.to_string())
-}
-
 fn uuid_param(id: &str) -> Result<Uuid, String> {
     Uuid::parse_str(id).map_err(|err| err.to_string())
 }
 
-fn upsert_submission(client: &mut Client, id: &str, row: &Value) -> Result<(), String> {
+fn upsert_submission(
+    client: &mut Client,
+    id: &str,
+    known: Option<&Value>,
+    row: &Value,
+) -> Result<(), String> {
+    // A submission this host has not seen can only be a new draft.
+    let status_before = known
+        .and_then(|row| row.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("draft");
     let id = uuid_param(id)?;
     let owner = row.get("owner_id").and_then(Value::as_str).unwrap_or("");
     let owner_name = row.get("owner_name").and_then(Value::as_str).unwrap_or("");
@@ -445,14 +512,18 @@ fn upsert_submission(client: &mut Client, id: &str, row: &Value) -> Result<(), S
     let cover = row.get("cover_key").and_then(Value::as_str).unwrap_or("");
     let files = row.get("files").cloned().unwrap_or(json!([]));
     let note = row.get("review_note").and_then(Value::as_str).unwrap_or("");
-    client
+    let text = |name: &str| row.get(name).and_then(Value::as_str).unwrap_or("");
+    let saved = client
         .execute(
             "insert into shop_submissions (
                 id, owner_id, owner_name, kind, item_id, title, summary, credits, declarations,
-                version, status, risk, package_key, package_sha256, package_bytes, cover_key, files, review_note
+                version, status, risk, package_key, package_sha256, package_bytes, cover_key, files, review_note,
+                reviewed_by, reviewed_at, submitted_at, approved_at
              ) values (
                 $1::uuid, $2, $3, $4, $5, $6, $7, $8, $9,
-                $10, $11, $12, $13, $14, $15, $16, $17, $18
+                $10, $11, $12, $13, $14, $15, $16, $17, $18,
+                nullif($19, ''), nullif($20, '')::timestamptz, nullif($21, '')::timestamptz,
+                nullif($22, '')::timestamptz
              )
              on conflict (id) do update set
                 owner_id = excluded.owner_id, owner_name = excluded.owner_name, kind = excluded.kind,
@@ -461,7 +532,10 @@ fn upsert_submission(client: &mut Client, id: &str, row: &Value) -> Result<(), S
                 status = excluded.status, risk = excluded.risk, package_key = excluded.package_key,
                 package_sha256 = excluded.package_sha256, package_bytes = excluded.package_bytes,
                 cover_key = excluded.cover_key, files = excluded.files, review_note = excluded.review_note,
-                updated_at = now()",
+                reviewed_by = excluded.reviewed_by, reviewed_at = excluded.reviewed_at,
+                submitted_at = excluded.submitted_at, approved_at = excluded.approved_at,
+                updated_at = now()
+             where shop_submissions.status = $23",
             &[
                 &id,
                 &owner,
@@ -481,9 +555,17 @@ fn upsert_submission(client: &mut Client, id: &str, row: &Value) -> Result<(), S
                 &cover,
                 &files,
                 &note,
+                &text("reviewed_by"),
+                &text("reviewed_at"),
+                &text("submitted_at"),
+                &text("approved_at"),
+                &status_before,
             ],
         )
         .map_err(|err| err.to_string())?;
+    if saved == 0 {
+        return Err(CHANGED_ELSEWHERE.into());
+    }
     Ok(())
 }
 
@@ -852,6 +934,17 @@ mod tests {
                     title text,
                     fingerprint jsonb
                  );
+                 alter table shop_submissions add column if not exists reviewed_by text;
+                 alter table shop_submissions add column if not exists reviewed_at timestamptz;
+                 alter table shop_submissions add column if not exists submitted_at timestamptz;
+                 alter table shop_submissions add column if not exists approved_at timestamptz;
+                 create table if not exists shop_events (
+                    id bigint generated always as identity primary key,
+                    submission_id uuid not null,
+                    actor_id text not null default '',
+                    action text not null,
+                    note text not null default ''
+                 );
                  alter table shop_reports add column if not exists resolved_by text;
                  alter table shop_reports add column if not exists resolved_at timestamptz;",
             )
@@ -892,8 +985,8 @@ mod tests {
             "external_id": "rejected",
             "text": "no"
         });
-        save_state(&mut client, &rejected).expect("partial save");
-        save_state(&mut client, &previous).expect("rollback save");
+        save_state(&mut client, &previous, &rejected).expect("partial save");
+        save_state(&mut client, &rejected, &previous).expect("rollback save");
         let loaded = load_state(&mut client).expect("reload");
         assert!(
             loaded["submissions"]
@@ -987,7 +1080,18 @@ mod tests {
             .expect("shop tables");
         client
             .batch_execute(
-                "alter table shop_reports add column if not exists resolved_by text;
+                "alter table shop_submissions add column if not exists reviewed_by text;
+                 alter table shop_submissions add column if not exists reviewed_at timestamptz;
+                 alter table shop_submissions add column if not exists submitted_at timestamptz;
+                 alter table shop_submissions add column if not exists approved_at timestamptz;
+                 create table if not exists shop_events (
+                    id bigint generated always as identity primary key,
+                    submission_id uuid not null,
+                    actor_id text not null default '',
+                    action text not null,
+                    note text not null default ''
+                 );
+                 alter table shop_reports add column if not exists resolved_by text;
                  alter table shop_reports add column if not exists resolved_at timestamptz;",
             )
             .expect("report audit columns");
@@ -1010,9 +1114,10 @@ mod tests {
                  values ('bbbbbbbb-cccc-dddd-eeee-ffffffffffff', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', 'player-1', 'other', 'spam', 'open', '');",
             )
             .expect("player report");
-        let mut stale = load_state(&mut client).expect("load before stale save");
+        let before = load_state(&mut client).expect("load before stale save");
+        let mut stale = before.clone();
         stale["reports"] = json!({});
-        save_state(&mut client, &stale).expect("host save");
+        save_state(&mut client, &before, &stale).expect("host save");
         let rows = client
             .query(
                 "select id::text as id from shop_reports where id = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff'",
@@ -1053,14 +1158,15 @@ mod tests {
                  values ('dddddddd-eeee-ffff-0000-111111111111', 'cccccccc-dddd-eeee-ffff-000000000002', 'player-1', 'other', 'spam', 'open', '');",
             )
             .expect("unseen report");
-        let mut stale = load_state(&mut client).expect("load before removal");
+        let before = load_state(&mut client).expect("load before removal");
+        let mut stale = before.clone();
         stale["reports"] = json!({});
         stale["submissions"]["cccccccc-dddd-eeee-ffff-000000000002"]["status"] = json!("removed");
         stale["submissions"]["cccccccc-dddd-eeee-ffff-000000000002"]["review_note"] =
             json!("Taken down.");
         stale["submissions"]["cccccccc-dddd-eeee-ffff-000000000002"]["reviewed_by"] =
             json!("admin-1");
-        save_state(&mut client, &stale).expect("remove listing");
+        save_state(&mut client, &before, &stale).expect("remove listing");
         let rows = client
             .query(
                 "select status, resolution, resolved_by, resolved_at is not null as has_resolved_at
@@ -1132,10 +1238,10 @@ mod tests {
         client
             .batch_execute("alter table platform_secrets rename to platform_secrets_hidden")
             .expect("hide snapshot table");
-        let saved = save_state(&mut client, &removal);
+        let saved = save_state(&mut client, &previous, &removal);
         let _ =
             client.batch_execute("alter table platform_secrets_hidden rename to platform_secrets");
-        let rolled = save_state(&mut client, &previous);
+        let rolled = save_state(&mut client, &previous, &previous);
         let listing = client
             .query(
                 "select status from shop_submissions where id = 'cccccccc-dddd-eeee-ffff-000000000003'",
@@ -1186,7 +1292,8 @@ mod tests {
                  values ('ffffffff-0000-1111-2222-333333333333', 'cccccccc-dddd-eeee-ffff-000000000004', 'player-1', 'other', 'spam', 'open', '');",
             )
             .expect("open report");
-        let mut removal = load_state(&mut client).expect("load before removal");
+        let before = load_state(&mut client).expect("load before removal");
+        let mut removal = before.clone();
         removal["reports"]["ffffffff-0000-1111-2222-333333333333"]["status"] = json!("resolved");
         removal["reports"]["ffffffff-0000-1111-2222-333333333333"]["resolution"] =
             json!("Taken down.");
@@ -1196,7 +1303,7 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("resolved_at");
-        save_state(&mut client, &removal).expect("first resolution save");
+        save_state(&mut client, &before, &removal).expect("first resolution save");
         let first = client
             .query(
                 "select resolved_at::text as resolved_at from shop_reports where id = 'ffffffff-0000-1111-2222-333333333333'",
@@ -1204,7 +1311,7 @@ mod tests {
             )
             .expect("first resolution time");
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        save_state(&mut client, &removal).expect("later save without resolved_at");
+        save_state(&mut client, &before, &removal).expect("later save without resolved_at");
         let later = client
             .query(
                 "select resolved_at::text as resolved_at from shop_reports where id = 'ffffffff-0000-1111-2222-333333333333'",
@@ -1254,7 +1361,7 @@ mod tests {
             )
             .expect("submission row");
         let empty_previous = json!({});
-        save_state(&mut client, &empty_previous).expect("save without table maps");
+        save_state(&mut client, &json!({}), &empty_previous).expect("save without table maps");
         let after_empty = client
             .query(
                 "select id::text as id from shop_submissions where id = 'cccccccc-dddd-eeee-ffff-000000000001'",
@@ -1306,5 +1413,71 @@ mod tests {
             posted.parse::<u64>().is_err(),
             "epoch seconds are not a timestamptz literal: {posted}"
         );
+    }
+
+    fn draft(owner: &str) -> Value {
+        json!({"owner_id": owner, "kind": "scenario", "item_id": "x", "title": "X", "status": "draft"})
+    }
+
+    #[test]
+    fn two_hosts_keep_each_others_rows_and_do_not_undo_each_other() {
+        let _guard = db_guard();
+        let Some(mut client) = local_client() else {
+            return;
+        };
+        ensure_shop_tables(&mut client);
+        let (one, two) = (
+            "10000000-0000-0000-0000-000000000001",
+            "10000000-0000-0000-0000-000000000002",
+        );
+        let clear = format!(
+            "delete from shop_events where submission_id in ('{one}', '{two}');
+             delete from shop_submissions where id in ('{one}', '{two}')"
+        );
+        client.batch_execute(&clear).unwrap();
+        let start = load_state(&mut client).unwrap();
+
+        let mut second = start.clone();
+        second["submissions"][two] = draft("seller-2");
+        second["receipts"]["second"] = json!({"ok": true});
+        save_state(&mut client, &start, &second).unwrap();
+        // The first host has not read the second one's work.
+        let mut first = start.clone();
+        first["submissions"][one] = draft("seller-1");
+        first["receipts"]["first"] = json!({"ok": true});
+        first["events"] = json!([{"submission_id": one, "actor_id": "seller-1", "action": "submitted", "note": "v1"}]);
+        save_state(&mut client, &start, &first).unwrap();
+        let both = load_state(&mut client).unwrap();
+
+        let set = |status: &str| {
+            let mut next = both.clone();
+            next["submissions"][one]["status"] = json!(status);
+            next
+        };
+        let mut withdrawn = set("withdrawn");
+        withdrawn["submissions"][one]["submitted_at"] = json!("2026-12-28T10:00:00.000Z");
+        let done = save_state(&mut client, &both, &withdrawn);
+        let late = save_state(&mut client, &both, &set("pending"));
+        let end = load_state(&mut client).unwrap();
+        let events: i64 = client
+            .query_one(
+                &format!("select count(*) from shop_events where submission_id = '{one}'"),
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        client.batch_execute(&clear).unwrap();
+
+        assert!(both["submissions"].get(two).is_some(), "{both}");
+        assert_eq!(both["receipts"]["first"]["ok"], true);
+        assert_eq!(both["receipts"]["second"]["ok"], true);
+        assert_eq!(done, Ok(()));
+        assert_eq!(late, Err(CHANGED_ELSEWHERE.to_string()));
+        assert_eq!(end["submissions"][one]["status"], "withdrawn");
+        assert_eq!(
+            end["submissions"][one]["submitted_at"],
+            "2026-12-28T10:00:00.000Z"
+        );
+        assert_eq!(events, 1);
     }
 }

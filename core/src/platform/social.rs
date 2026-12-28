@@ -125,9 +125,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
-fn unix_iso(secs: i64) -> String {
-    // Tests compare exact ISO strings from fixtures; unix conversion is only
-    // used for TikTok create_time seconds.
+pub fn unix_iso(secs: i64) -> String {
     let days = secs.div_euclid(86400);
     let tod = secs.rem_euclid(86400);
     let (year, month, day) = civil_from_days(days);

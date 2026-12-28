@@ -5,11 +5,12 @@ use serde_json::{json, Map, Value};
 
 use super::checks::{
     ai_flags, clean_credits, clean_declarations, duplicate_flags, find_duplicates, fingerprint,
-    parse_ai_reply, read_package, risk_of, seller_flags, Rejected, MAX_PACKAGE_BYTES,
+    parse_ai_reply, read_package, risk_of, seller_flags, Package, Rejected, MAX_PACKAGE_BYTES,
 };
 use crate::packages::{compile_note, dependencies, listing_key, Dependency};
 
-use super::sign::{b64_decode, sha256_hex, sign_object_url, sign_object_url_for};
+use super::sign::{sha256_hex, sign_object_url, sign_object_url_for};
+use super::social::unix_iso;
 use super::{account_of, HttpError, PlatformState};
 
 const KINDS: &[&str] = &["scenario", "ruleset"];
@@ -31,14 +32,6 @@ fn event(state: &mut PlatformState, id: &str, actor: &str, action: &str, note: &
         "action": action,
         "note": note,
     }));
-}
-
-fn object_bytes(state: &PlatformState, key: &str) -> Option<Vec<u8>> {
-    state
-        .objects
-        .get(key)
-        .and_then(Value::as_str)
-        .and_then(b64_decode)
 }
 
 /// The approved submission of `need`'s listing, when it is new enough.
@@ -254,14 +247,9 @@ fn uuid_from(seed: &str) -> String {
     )
 }
 
-fn run_checks(
-    state: &mut PlatformState,
-    row: &Value,
-    providers: &Value,
-    now_ms: i64,
-) -> Result<Value, HttpError> {
+fn uploaded_package(state: &PlatformState, row: &Value) -> Result<Package, HttpError> {
     let key = row.get("package_key").and_then(Value::as_str).unwrap_or("");
-    let bytes = object_bytes(state, key).ok_or_else(|| {
+    let bytes = state.object(key).ok_or_else(|| {
         HttpError::new(
             422,
             "The package upload did not arrive. Try submitting again.",
@@ -283,8 +271,62 @@ fn run_checks(
     }
     let kind = row.get("kind").and_then(Value::as_str).unwrap_or("");
     let item_id = row.get("item_id").and_then(Value::as_str).unwrap_or("");
-    let pkg = read_package(&bytes, kind, item_id)
-        .map_err(|Rejected(message)| HttpError::new(422, message))?;
+    read_package(&bytes, kind, item_id).map_err(|Rejected(message)| HttpError::new(422, message))
+}
+
+const AI_PROMPT: &str = r#"You review community uploads for a tabletop RPG store. Sellers upload scenarios (adventures) or rule sets as YAML.
+Your notes help a human moderator; you never decide alone. Watch for: copyrighted or trademarked settings, characters and rules text
+(e.g. D&D, Warhammer, Call of Cthulhu, Pathfinder, Star Wars, Tolkien, published modules), content lifted from other works,
+low-effort or incoherent AI-generated filler ("slop"), and broken or empty content. Original homages using generic fantasy tropes are fine.
+Reply with JSON only: {"summary": string (2 sentences), "originality": "original"|"derivative"|"likely_copied"|"unclear",
+"known_ip": string[] (protected names/works it uses), "ai_generated": "low"|"medium"|"high", "quality": 1-5,
+"red_flags": string[] (short), "recommendation": "approve"|"review"|"reject"}"#;
+
+/// The messages for the AI reviewer, once this caller may have the package checked.
+pub fn ai_prompt(
+    state: &PlatformState,
+    who: &Value,
+    route: &str,
+    body: &Value,
+) -> Result<Value, HttpError> {
+    let row = submission(state, body.get("id").and_then(Value::as_str).unwrap_or(""))?;
+    let draft = row.get("status").and_then(Value::as_str) == Some("draft");
+    let allowed = match route {
+        "/submit/finish" => draft && row.get("owner_id") == who.get("id"),
+        "/admin/recheck" => !draft && who.get("admin") == Some(&json!(true)),
+        _ => false,
+    };
+    if !allowed {
+        return Err(HttpError::new(409, "There is nothing to check."));
+    }
+    let print = fingerprint(&uploaded_package(state, row)?);
+    let count = |name: &str| print[name].as_array().map_or(0, Vec::len);
+    let text = |name: &str| row.get(name).and_then(Value::as_str).unwrap_or("");
+    let user = format!(
+        "Kind: {}\nTitle: {}\nSummary: {}\nCredits: {}\nSeller declarations: {}\n\
+         Files: {} ({} images)\nContent excerpt:\n{}",
+        text("kind"),
+        text("title"),
+        text("summary"),
+        row["credits"],
+        row["declarations"],
+        count("files"),
+        count("images"),
+        print["preview"].as_str().unwrap_or(""),
+    );
+    Ok(json!([
+        {"role": "system", "content": AI_PROMPT},
+        {"role": "user", "content": user},
+    ]))
+}
+
+fn run_checks(
+    state: &mut PlatformState,
+    row: &Value,
+    providers: &Value,
+    now_ms: i64,
+) -> Result<Value, HttpError> {
+    let pkg = uploaded_package(state, row)?;
     needed_listings(state, &pkg.manifest)?;
     let fp = fingerprint(&pkg);
     let mut cover_key = String::new();
@@ -295,10 +337,7 @@ fn run_checks(
             row.get("id").and_then(Value::as_str).unwrap_or(""),
             cover.ext
         );
-        state.objects.insert(
-            cover_key.clone(),
-            json!(super::sign::b64_encode(&cover.data)),
-        );
+        state.put_object(cover_key.clone(), &cover.data);
     }
     let mut others = Vec::new();
     for (key, item) in &state.catalog {
@@ -382,7 +421,7 @@ fn run_checks(
             ),
         }));
     }
-    if kind == "ruleset" {
+    if row.get("kind").and_then(Value::as_str) == Some("ruleset") {
         let main = pkg.manifest.get("main").and_then(Value::as_str);
         let note = pkg
             .files
@@ -474,6 +513,7 @@ pub fn finish(
         current["cover_key"] = result.get("coverKey").cloned().unwrap_or(json!(""));
         current["files"] = result.get("files").cloned().unwrap_or(json!([]));
         current["review_note"] = json!("");
+        current["submitted_at"] = json!(unix_iso(now_ms / 1000));
     }
     event(
         &mut next,
@@ -600,6 +640,7 @@ pub fn review(
     state: &PlatformState,
     who: &Value,
     body: &Value,
+    now: i64,
 ) -> Result<(PlatformState, Value), HttpError> {
     if who.get("admin").and_then(Value::as_bool) != Some(true) {
         return Err(HttpError::new(403, "Admins only."));
@@ -660,6 +701,10 @@ pub fn review(
         current["status"] = json!(to);
         current["review_note"] = json!(note);
         current["reviewed_by"] = who.get("id").cloned().unwrap_or(json!(""));
+        current["reviewed_at"] = json!(unix_iso(now));
+        if to == "approved" {
+            current["approved_at"] = json!(unix_iso(now));
+        }
     }
     if to == "removed" {
         for report in next.reports.values_mut() {
@@ -714,10 +759,23 @@ pub fn recheck(
 
 pub fn put_object(state: &PlatformState, body: &Value) -> Result<PlatformState, HttpError> {
     let key = body.get("key").and_then(Value::as_str).unwrap_or("");
+    #[cfg(not(target_arch = "wasm32"))]
+    if state.blobs.is_some() {
+        // The host holds the bytes, and stores them once this allows it.
+        return ensure_unsent(state, key).map(|()| state.clone());
+    }
     let bytes = body.get("bytes_b64").and_then(Value::as_str).unwrap_or("");
     if key.is_empty() || bytes.is_empty() {
         return Err(HttpError::new(400, "The upload did not arrive."));
     }
+    ensure_unsent(state, key)?;
+    let mut next = state.clone();
+    next.objects.insert(key.to_string(), json!(bytes));
+    Ok(next)
+}
+
+/// Bytes can be replaced only while the submission that names them is a draft.
+fn ensure_unsent(state: &PlatformState, key: &str) -> Result<(), HttpError> {
     for row in state.submissions.values() {
         let package_key = row.get("package_key").and_then(Value::as_str).unwrap_or("");
         let cover_key = row.get("cover_key").and_then(Value::as_str).unwrap_or("");
@@ -727,9 +785,7 @@ pub fn put_object(state: &PlatformState, body: &Value) -> Result<PlatformState, 
             return Err(HttpError::new(409, "This submission was already sent."));
         }
     }
-    let mut next = state.clone();
-    next.objects.insert(key.to_string(), json!(bytes));
-    Ok(next)
+    Ok(())
 }
 
 pub fn install(
@@ -748,7 +804,9 @@ pub fn install(
     let url = info.get("url").and_then(Value::as_str).unwrap_or("");
     let key = super::sign::verify_object_url_for(secret, url, now, "GET")
         .map_err(|message| HttpError::new(403, message))?;
-    let bytes = object_bytes(state, &key).ok_or_else(|| HttpError::new(404, "Not available."))?;
+    let bytes = state
+        .object(&key)
+        .ok_or_else(|| HttpError::new(404, "Not available."))?;
     let text = |name: &str| {
         info.get(name)
             .and_then(Value::as_str)
