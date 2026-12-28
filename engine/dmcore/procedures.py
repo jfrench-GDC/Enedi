@@ -58,6 +58,9 @@ _DOC_KEYS = {
     "tokens", "procedures", "time", "ends", "events", "sheet",     "presents", "facts", "values",
     # Named dice. A seated roll draws these faces instead of a plain dN.
     "instruments",
+    # Travel, growth, talk, world, kit, fights and card play. The Rust core
+    # checks this section and turns it into procedures when a table opens.
+    "journeys",
 }
 _PROC_KEYS = {
     "id", "label", "player_action", "automation_level", "inputs", "outputs", "actor", "available", "cost", "reads",
@@ -484,13 +487,10 @@ def diagnose(document: dict) -> list:
                     if not isinstance(cards, list):
                         diags.append(_diag(path + ".starts", "starting cards are a list"))
                         continue
-                    seen_cards = set()
+                    # A starting deck may hold copies of one card, as a shared pile may.
                     for card in cards:
                         name = card.get("id") if isinstance(card, dict) else card
-                        name = _id(name, path + ".starts", diags)
-                        if name in seen_cards:
-                            diags.append(_diag(path + ".starts", "duplicate card"))
-                        seen_cards.add(name)
+                        _id(name, path + ".starts", diags)
     for index, row in enumerate(document.get("cards") or []):
         path = f"cards.{index}"
         if isinstance(row, str):
@@ -538,6 +538,17 @@ def diagnose(document: dict) -> list:
                 diags.append(_diag(face_path, f"a face may hold at most {int(cap)} points"))
 
     procedures = document.get("procedures")
+    if document.get("journeys") is not None:
+        from . import core_bridge
+        try:
+            diags.extend(
+                {**_diag(row["path"], row["message"]), "repair": row["repair"]}
+                for row in core_bridge.journeys("diagnose", document)
+            )
+        except ProcedureError as exc:
+            diags.append(_diag("journeys", str(exc)))
+    if procedures == [] and document.get("journeys"):
+        return diags
     if not isinstance(procedures, list) or not procedures:
         diags.append(_diag("procedures", "a ruleset needs a procedure"))
         return diags
@@ -625,8 +636,12 @@ def diagnose(document: dict) -> list:
             if isinstance(guard, dict) and any(key in guard for key in ("calc", "all", "any")):
                 if _value_type(guard, env, path + ".available", diags) != "boolean":
                     diags.append(_diag(path + ".available", "a requirement must be boolean"))
-            if _mentions_opposed(guard):
-                diags.append(_diag(path + ".available", "an opposed pile is read when the action resolves"))
+            for kind, message in (
+                ("aim.zone.", "an opposed pile is read when the action resolves"),
+                ("aim.resource.", "another seat's number is read when the action resolves"),
+            ):
+                if _mentions_opposed(guard, kind):
+                    diags.append(_diag(path + ".available", message))
         for cost in proc.get("cost") or []:
             cpath = path + ".cost"
             if not isinstance(cost, dict) or cost.get("resource") not in resources:
@@ -667,16 +682,16 @@ def diagnose(document: dict) -> list:
     return diags
 
 
-def _mentions_opposed(node) -> bool:
+def _mentions_opposed(node, kind) -> bool:
     if isinstance(node, dict):
         if "lit" in node:
             return False
         ref = node.get("ref")
-        if isinstance(ref, str) and ref.startswith("aim.zone."):
+        if isinstance(ref, str) and ref.startswith(kind):
             return True
-        return any(_mentions_opposed(value) for value in node.values())
+        return any(_mentions_opposed(value, kind) for value in node.values())
     if isinstance(node, list):
-        return any(_mentions_opposed(item) for item in node)
+        return any(_mentions_opposed(item, kind) for item in node)
     return False
 
 
@@ -928,6 +943,9 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                 diags.append(_diag(at + ".resource", "missing reference " + str(step.get("resource"))))
             if "amount" in step and not (op == "advance" and _is_int(step["amount"])):
                 _value_type(step["amount"], env, at + ".amount", diags)
+        elif op == "face":
+            if step.get("resource") and step["resource"] not in resources:
+                diags.append(_diag(at + ".resource", "missing reference " + str(step["resource"])))
         elif op == "reroll":
             _value_type({"read": step.get("roll"), "reading": "sum"}, env, at, diags)
         elif op == "target":

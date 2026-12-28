@@ -15,64 +15,96 @@
       "tests/test_m2_wave3.py::CatalogCampaignWave3::test_ember_catalog_campaign_does_not_pin_wave3",
       "tests/test_m2_neutrality.py::MechanicalNeutrality::test_party_custom_fields_survive_construction_refusal_and_replay",
       "tests/test_m2_neutrality.py::MechanicalNeutrality::test_party_custom_tracks_survive_construction_and_seed_the_bound_balance",
-      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_character_choice_keeps_custom_fields_on_the_seated_sheet"
+      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_character_choice_keeps_custom_fields_on_the_seated_sheet",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_every_moved_decision_is_compared_or_named_new",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_d20_decisions_match_the_old_rule",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_fifth_decisions_match_the_old_rule",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_fourth_decisions_match_the_old_rule",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_osr_decisions_match_the_old_rule",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_tiny_decisions_match_the_old_rule",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_icrpg_decisions_match_the_old_rule",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_gurps_decisions_match_the_old_rule",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_ore_decisions_match_the_old_rule",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_a_blow_and_its_answer_match_the_old_fight",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_a_storyteller_blow_matches_the_old_pools",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_a_new_table_never_asks_the_python_rules",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_a_refused_decision_changes_nothing_and_a_run_replays"
     ],
-    "remaining": "Wave 3 overlays now pin onto new catalog campaigns, but resolve_runtime still returns builtin for those families. Compare real offers, private effects and history per leftover decision; the current guard classifies profiles and is not whole-family parity. Studio cannot yet author these overlay documents from a blank Book."
+    "remaining": "Every Wave 3 decision with a Python original matches it on the same faces, and a blow on an enemy and the answer to it match on every profile. No playable profile asks the Python rules on a new table. The Wave 3 hit points and surges are balances of their own and do not write the sheet. The host still rolls damage dice and writes sheet hit points. Studio cannot yet author these overlay documents from a blank Book."
   },
   "CP-01": {
     "tests": [
-      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_cp01_renamed_dice_game_changes_reward_and_next_offer"
+      "tests/test_m2_neutrality.py::MechanicalNeutrality::test_cp01_renamed_dice_game_changes_reward_and_next_offer",
+      "tests/test_requirement_50_regression.py::Requirement50::test_requirement_50_cp01_difficulty_changes_outcome_reward_and_next_action",
+      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_cp01_dock_difficulty_changes_the_look_and_the_recall"
     ],
-    "remaining": "Run the installed propagation matrix on published projects, including shipped Dicebound, not only the authored dice probe."
+    "remaining": "The difficulty case runs on three original books and the shipped dock. Difficulty is not varied on the other shipped profiles."
   },
   "CP-02": {
     "tests": [
-      "tests/test_m2_strike.py::RustStrike::test_cp02_edited_face_funds_a_later_spend_only_for_its_owner"
+      "tests/test_m2_strike.py::RustStrike::test_cp02_edited_face_funds_a_later_spend_only_for_its_owner",
+      "tests/test_requirement_50_regression.py::Requirement50::test_requirement_50_cp02_an_edited_face_changes_proficiency_and_spending",
+      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_cp02_dock_an_edited_face_changes_proficiency_and_spending"
     ],
-    "remaining": "Repeat on the migrated shipped Dicebound route and in the integrated project matrix."
+    "remaining": "The edited face runs on three original books and the shipped dock."
   },
   "CP-03": {
     "tests": [
-      "tests/test_m2_strike.py::RustStrike::test_cp03_reaction_allowance_changes_the_offers_after_reload"
+      "tests/test_m2_strike.py::RustStrike::test_cp03_reaction_allowance_changes_the_offers_after_reload",
+      "tests/test_requirement_50_regression.py::Requirement50::test_requirement_50_cp03_reaction_allowance_changes_the_responses",
+      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_cp03_dock_reaction_allowance_changes_the_responses"
     ],
-    "remaining": "Cover the authored reset windows and installed family reactions; a starting pool size is only a probe."
+    "remaining": "The allowance runs on three original books and the shipped dock. Reset windows are covered by requirement 15, not here."
   },
   "CP-04": {
     "tests": [
-      "tests/test_m2_strike.py::RustStrike::test_cp04_lantern_changes_the_scene_and_another_characters_options"
+      "tests/test_m2_strike.py::RustStrike::test_cp04_lantern_changes_the_scene_and_another_characters_options",
+      "tests/test_requirement_50_regression.py::Requirement50::test_requirement_50_cp04_equipment_changes_the_place_and_the_other_seat",
+      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_cp04_dock_a_lantern_in_hand_holds_back_the_fog"
     ],
-    "remaining": "Run the equipped-item propagation on the published project matrix."
+    "remaining": "The equipped item runs on three original books and the shipped dock."
   },
   "CP-05": {
     "tests": [
-      "tests/test_m2_strike.py::RustStrike::test_cp05_action_duration_fires_the_scheduled_event_once"
+      "tests/test_m2_strike.py::RustStrike::test_cp05_action_duration_fires_the_scheduled_event_once",
+      "tests/test_requirement_50_regression.py::Requirement50::test_requirement_50_cp05_action_timing_moves_clocks_and_events",
+      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_cp05_dock_rounds_move_the_captain_and_a_delay_holds_him"
     ],
-    "remaining": "Repeat on published time-sensitive projects and integrated interrupt/timing routes."
+    "remaining": "Timing runs on three original books and the shipped dock."
   },
   "CP-06": {
     "tests": [
-      "tests/test_m2_strike.py::RustStrike::test_cp06_injury_and_cure_change_only_the_bound_check"
+      "tests/test_m2_strike.py::RustStrike::test_cp06_injury_and_cure_change_only_the_bound_check",
+      "tests/test_requirement_50_regression.py::Requirement50::test_requirement_50_cp06_injury_and_cure_change_the_bound_check",
+      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_cp06_dock_an_injury_stops_a_hand_and_a_cure_returns_it"
     ],
-    "remaining": "Published project and shipped recovery coverage, including the landed Wave 3 injury and recovery overlays."
+    "remaining": "Injury and cure run on three original books and the shipped dock. The Wave 3 hit point balances are separate from the sheet's hit points."
   },
   "CP-07": {
     "tests": [
-      "tests/test_m2_recall_mark.py::RustRecallMark::test_cp07_one_grant_survives_reload_without_opening_the_other_journal"
+      "tests/test_m2_recall_mark.py::RustRecallMark::test_cp07_one_grant_survives_reload_without_opening_the_other_journal",
+      "tests/test_requirement_50_regression.py::Requirement50::test_requirement_50_cp07_a_grant_reaches_only_authorised_places",
+      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_cp07_dock_a_recall_reaches_only_the_seat_that_paid"
     ],
-    "remaining": "Prove cross-surface authorized knowledge propagation on published projects; this slice checks one seated grant and journal."
+    "remaining": "The grant runs on three original books and the shipped dock."
   },
   "CP-08": {
     "tests": [
       "tests/test_m2_neutrality.py::MechanicalNeutrality::test_cp08_acquire_reshuffle_play_and_reload_an_original_deck",
-      "tests/test_m2_strike.py::RustStrike::test_cp08_two_crews_contribute_to_one_shared_procedure"
+      "tests/test_m2_strike.py::RustStrike::test_cp08_two_crews_contribute_to_one_shared_procedure",
+      "tests/test_requirement_50_regression.py::Requirement50::test_requirement_50_cp08_one_procedure_serves_tools_symbols_and_a_crew",
+      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_cp08_dock_one_pool_pays_for_tools_symbols_and_fists",
+      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_one_evening_on_the_dock_from_a_new_face_to_an_answered_blow"
     ],
-    "remaining": "Evidence for a common procedure called from equipment and symbols; complete the published cooperative and deckbuilding cases."
+    "remaining": "One procedure serves equipment, symbols and a crew on the original books. The dock proves one pool pays for each of them."
   },
   "CP-09": {
     "tests": [
       "tests/test_m2_neutrality.py::MechanicalNeutrality::test_cp09_a_missing_face_consumer_blocks_import",
-      "tests/test_publication_repair.py::TestBrokenExecutableLink::test_a_broken_executable_link_refuses_publication_and_names_the_repair"
+      "tests/test_publication_repair.py::TestBrokenExecutableLink::test_a_broken_executable_link_refuses_publication_and_names_the_repair",
+      "tests/test_requirement_50_regression.py::Requirement50::test_requirement_50_cp09_broken_dependencies_never_reach_a_table",
+      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_cp09_dock_a_pin_without_its_procedure_refuses"
     ],
-    "remaining": "Repeat from Studio with each newly supported consumer class after publication, not just missing face and broken-link fixtures. Blank Studio publication replay is a separate cargo probe."
+    "remaining": "Broken links refuse publication on the original books, and a pin without its procedure refuses on the dock. Studio repair is a separate cargo probe."
   }
 }

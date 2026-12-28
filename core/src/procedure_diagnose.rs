@@ -112,6 +112,7 @@ const DOC_KEYS: &[&str] = &[
     "facts",
     "values",
     "instruments",
+    "journeys",
 ];
 const PROC_KEYS: &[&str] = &[
     "id",
@@ -474,7 +475,18 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         diags.push(diag("procedures", "a ruleset needs a procedure"));
         return diags;
     };
+    let journeys = document.get("journeys").is_some_and(|node| !node.is_null());
+    if journeys {
+        diags.extend(
+            crate::journeys::diagnose(document)
+                .iter()
+                .map(|row| diag(&row.path, &row.message)),
+        );
+    }
     if procedures.is_empty() {
+        if journeys {
+            return diags;
+        }
         diags.push(diag("procedures", "a ruleset needs a procedure"));
         return diags;
     }
@@ -676,11 +688,19 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                         "a requirement must be boolean",
                     ));
                 }
-                if mentions_opposed(guard) {
-                    diags.push(diag(
-                        &format!("{path}.available"),
+                for (kind, message) in [
+                    (
+                        "aim.zone.",
                         "an opposed pile is read when the action resolves",
-                    ));
+                    ),
+                    (
+                        "aim.resource.",
+                        "another seat's number is read when the action resolves",
+                    ),
+                ] {
+                    if mentions_opposed(guard, kind) {
+                        diags.push(diag(&format!("{path}.available"), message));
+                    }
                 }
             }
         }
@@ -1180,6 +1200,15 @@ fn walk_steps(
                     procedures,
                     tracks,
                 );
+            }
+            "face" => {
+                let named = step["resource"].as_str().filter(|id| !id.is_empty());
+                if let Some(id) = named.filter(|id| !resources.contains_key(*id)) {
+                    diags.push(diag(
+                        &format!("{at}.resource"),
+                        &format!("missing reference {id}"),
+                    ));
+                }
             }
             "adjust" | "advance" => {
                 if step.get("target").and_then(Value::as_str) == Some("other") {
@@ -1789,7 +1818,10 @@ fn personal_pile(row: &Value, path: &str, diags: &mut Vec<Diagnostic>) {
                     Some(card)
                 }
             });
-            distinct(names, &at, "duplicate card", diags);
+            // A starting deck may hold copies of one card, as a shared pile may.
+            for name in names {
+                ident(name, &at, diags);
+            }
         }
     }
 }
@@ -1808,18 +1840,18 @@ fn distinct<'a>(
     }
 }
 
-/// An offer is shown before the target is chosen, so a guard cannot read its pile.
-fn mentions_opposed(node: &Value) -> bool {
+/// An offer is shown before the target is chosen, so a guard cannot read its piles or numbers.
+fn mentions_opposed(node: &Value, kind: &str) -> bool {
     match node {
         Value::Object(map) => {
             !map.contains_key("lit")
                 && (map
                     .get("ref")
                     .and_then(Value::as_str)
-                    .is_some_and(|name| name.starts_with("aim.zone."))
-                    || map.values().any(mentions_opposed))
+                    .is_some_and(|name| name.starts_with(kind))
+                    || map.values().any(|value| mentions_opposed(value, kind)))
         }
-        Value::Array(rows) => rows.iter().any(mentions_opposed),
+        Value::Array(rows) => rows.iter().any(|row| mentions_opposed(row, kind)),
         _ => false,
     }
 }

@@ -31,12 +31,6 @@ pub fn theater_should_animate(previous_key: &str, next_key: &str) -> bool {
     previous_key != next_key
 }
 
-/// Continue hides the settled roll. The next poll still carries that gate, so
-/// the same face stays dismissed until a different roll arrives.
-pub fn theater_stays_dismissed(dismissed_key: &str, next_key: &str) -> bool {
-    !dismissed_key.is_empty() && dismissed_key == next_key
-}
-
 /// An older tumble must stop writing once a later render has taken the theater.
 pub fn theater_tick_applies(tick_gen: u64, current_gen: u64) -> bool {
     tick_gen == current_gen
@@ -72,6 +66,115 @@ pub fn pick_theater(state: &Value) -> Option<Value> {
                 Some(gate)
             }
         }
+    }
+}
+
+/// What the theater shows for one die: the player's roll, the blow that answers
+/// it, or the omen it left behind.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Beat {
+    pub key: String,
+    pub face: Value,
+    pub omen: bool,
+}
+
+/// The dice waiting to be seen, in table order. Continue steps through them.
+pub fn beats(state: &Value) -> Vec<Beat> {
+    let mut queue: Vec<Beat> = Vec::new();
+    let faces = [
+        (pick_theater(state), false),
+        (theater_object(state.get("last_incoming")), false),
+        (theater_object(state.get("last_omen")), true),
+    ];
+    for (face, omen) in faces {
+        let Some(face) = face else { continue };
+        let key = if omen {
+            format!(
+                "omen {}",
+                serde_json::json!([face["d20"], face["name"], face["line"]])
+            )
+        } else {
+            // Two rolls can show the same numbers. The event tells them apart.
+            face.get("event_id")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| face_key(&face))
+        };
+        if queue.iter().all(|beat| beat.key != key) {
+            queue.push(Beat { key, face, omen });
+        }
+    }
+    queue
+}
+
+/// The first die this seat has not continued past.
+pub fn next_beat(state: &Value, seen: &[String]) -> Option<Beat> {
+    beats(state)
+        .into_iter()
+        .find(|beat| !seen.contains(&beat.key))
+}
+
+/// Remember a continued die, and forget the ones the table no longer holds.
+pub fn see_beat(state: &Value, seen: &[String]) -> Vec<String> {
+    let current = next_beat(state, seen).map(|beat| beat.key);
+    beats(state)
+        .into_iter()
+        .map(|beat| beat.key)
+        .filter(|key| seen.contains(key) || current.as_ref() == Some(key))
+        .collect()
+}
+
+/// Whose die this is. The player's own needs no label.
+pub fn die_kind(beat: &Beat) -> (&'static str, &'static str) {
+    let word = |key: &str| {
+        beat.face
+            .get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    let flag = |key: &str| beat.face.get(key).and_then(|v| v.as_bool()) == Some(true);
+    if beat.omen || word("die") == "red" {
+        ("red-die", "Red Die")
+    } else if word("die") == "boss" || word("tier") == "boss" {
+        ("boss-die", "Boss Die")
+    } else if flag("incoming") || flag("enemy") || word("kind") == "enemy_attack" {
+        ("enemy-die", "Enemy Die")
+    } else {
+        ("", "")
+    }
+}
+
+/// A boss throws two dice, and so does an omen thrown at a disadvantage.
+pub fn second_face(beat: &Beat) -> Option<String> {
+    let (kind, _) = die_kind(beat);
+    if kind != "boss-die" && kind != "red-die" {
+        return None;
+    }
+    let dice = beat.face.get("dice")?.as_array()?;
+    dice.get(1).map(json_text).filter(|text| !text.is_empty())
+}
+
+pub fn first_face(beat: &Beat) -> String {
+    if second_face(beat).is_some() {
+        return json_text(&beat.face["dice"][0]);
+    }
+    theater_face(&beat.face)
+}
+
+pub fn covered_html(beat: &Beat) -> String {
+    if beat.omen {
+        omen_brief(&beat.face)
+    } else {
+        brief_html(&beat.face, false)
+    }
+}
+
+pub fn settled_html(beat: &Beat) -> String {
+    if beat.omen {
+        omen_brief(&beat.face)
+    } else {
+        gate_html(&beat.face)
     }
 }
 
@@ -310,10 +413,15 @@ pub fn gate_html(gate: &Value) -> String {
 }
 
 pub fn omen_brief(omen: &Value) -> String {
-    let name = omen.get("name").and_then(|v| v.as_str()).unwrap_or("Omen");
+    let name = omen
+        .get("name")
+        .and_then(|v| v.as_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("Omen");
     let tier = omen
         .get("tier")
         .and_then(|v| v.as_str())
+        .filter(|tier| !tier.is_empty())
         .map(|tier| format!(" · {tier}"))
         .unwrap_or_default();
     format!(
@@ -374,12 +482,76 @@ mod tests {
 
     #[test]
     fn continue_keeps_the_same_roll_dismissed() {
-        let key = face_key(&serde_json::json!({"d20": 4, "outcome": "fail", "action": "check"}));
-        let later =
-            face_key(&serde_json::json!({"d20": 18, "outcome": "success", "action": "check"}));
-        assert!(theater_stays_dismissed(&key, &key));
-        assert!(!theater_stays_dismissed(&key, &later));
-        assert!(!theater_stays_dismissed("", &key));
+        let roll =
+            |d20: i64| json!({"last_gate": {"d20": d20, "outcome": "fail", "action": "check"}});
+        let seen = see_beat(&roll(4), &[]);
+        assert!(next_beat(&roll(4), &seen).is_none());
+        assert!(next_beat(&roll(18), &seen).is_some());
+        assert!(next_beat(&roll(4), &[]).is_some());
+    }
+
+    #[test]
+    fn continue_steps_from_the_blow_to_its_answer_to_the_omen() {
+        let state = json!({
+            "last_gate": {"d20": 12, "outcome": "success", "action": "Strike"},
+            "last_incoming": {"d20": 17, "outcome": "fail", "action": "Townsman", "event_id": "b"},
+            "last_omen": {"d20": 6, "name": "Fear", "line": "Your hands shake."}
+        });
+        let mut seen = Vec::new();
+        let mut shown = Vec::new();
+        while let Some(beat) = next_beat(&state, &seen) {
+            shown.push((beat.face["d20"].as_i64().unwrap(), beat.omen));
+            seen = see_beat(&state, &seen);
+        }
+        assert_eq!(shown, [(12, false), (17, false), (6, true)]);
+        assert!(
+            next_beat(&state, &seen).is_none(),
+            "a repaint must not reopen them"
+        );
+
+        // A new answer opens alone. The old roll and omen stay put away.
+        let mut later = state.clone();
+        later["last_incoming"]["event_id"] = json!("c");
+        assert_eq!(next_beat(&later, &seen).unwrap().key, "c");
+        let quiet = json!({"last_gate": null});
+        assert!(see_beat(&quiet, &seen).is_empty());
+    }
+
+    #[test]
+    fn an_omen_reads_as_its_own_die() {
+        let state = json!({"last_omen": {
+            "d20": 6, "name": "Fear", "tier": "minor", "line": "Your <hands> shake."}});
+        let beat = next_beat(&state, &[]).unwrap();
+        let html = settled_html(&beat);
+        assert!(
+            html.contains("Red Die") && html.contains("Fear · minor"),
+            "{html}"
+        );
+        assert!(html.contains("Your &lt;hands&gt; shake."), "{html}");
+        assert_eq!(theater_face(&beat.face), "6");
+    }
+
+    #[test]
+    fn each_die_says_whose_it_is() {
+        let state = json!({
+            "last_gate": {"d20": 12, "outcome": "success", "action": "Strike"},
+            "last_incoming": {"d20": 9, "dice": [9, 14], "tier": "boss", "incoming": true},
+            "last_omen": {"d20": 6, "dice": [6], "name": "", "tier": ""}
+        });
+        let shown: Vec<_> = beats(&state)
+            .iter()
+            .map(|beat| (die_kind(beat).1, first_face(beat), second_face(beat)))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("", "12".into(), None),
+                ("Boss Die", "9".into(), Some("14".into())),
+                ("Red Die", "6".into(), None)
+            ]
+        );
+        let omen = settled_html(&beats(&state)[2]);
+        assert!(omen.contains(">Omen</div>"), "{omen}");
     }
 
     #[test]

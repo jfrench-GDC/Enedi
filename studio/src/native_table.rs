@@ -136,7 +136,7 @@ pub fn host_binary() -> Result<PathBuf, String> {
 /// The interpreter for the catalogue worker: an explicit `DM_PYTHON`, the
 /// runtime bundled beside the engine, the usual install locations (a Finder
 /// launch does not see the shell `PATH`), then `PATH`.
-fn worker_python() -> String {
+pub(crate) fn worker_python() -> String {
     static PROGRAM: OnceLock<String> = OnceLock::new();
     PROGRAM.get_or_init(find_python).clone()
 }

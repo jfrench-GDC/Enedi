@@ -389,6 +389,47 @@ impl Studio {
         self.world_seed_label_drafts();
     }
 
+    /// A named place of the author's own. Returns the id it was given.
+    pub fn world_place_add(&mut self, name: &str) -> Option<String> {
+        let stem = slug(name);
+        if stem.is_empty() {
+            return None;
+        }
+        let world = self.world_map()?;
+        let places = world.entry("places").or_insert_with(|| json!({}));
+        let places = places.as_object_mut()?;
+        let mut id = stem.clone();
+        let mut next = 2;
+        while places.contains_key(&id) {
+            id = format!("{stem}-{next}");
+            next += 1;
+        }
+        places.insert(id.clone(), json!({ "name": name.trim() }));
+        self.dirty = true;
+        self.world_seed_label_drafts();
+        Some(id)
+    }
+
+    /// Remove a place and every way that led to it.
+    pub fn world_place_remove(&mut self, id: &str) {
+        let Some(places) = self
+            .world_map()
+            .and_then(|world| world.get_mut("places"))
+            .and_then(Value::as_object_mut)
+        else {
+            return;
+        };
+        if places.remove(id).is_none() {
+            return;
+        }
+        for place in places.values_mut() {
+            if let Some(ways) = place.get_mut("connections").and_then(Value::as_array_mut) {
+                ways.retain(|way| way["to"] != *id && way != &json!(id));
+            }
+        }
+        self.dirty = true;
+    }
+
     /// A door from one stored place to another.
     pub fn set_world_place_link(&mut self, from: &str, to: &str) {
         if from.is_empty() || to.is_empty() || from == to {

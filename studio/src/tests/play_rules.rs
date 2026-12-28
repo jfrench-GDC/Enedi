@@ -1,0 +1,502 @@
+//! Blank books authored through the Play tab, one click and one word at a time.
+//! No test here writes the document: each reads what the controls wrote.
+use super::*;
+use rune::TextEdit;
+use serde_json::{Value, json};
+
+/// One pressed control at a time, on a window tall enough to hold a form.
+const VIEW: (f32, f32) = (1280.0, 1000.0);
+
+pub(super) struct Author(pub Runtime<Studio>);
+
+impl Author {
+    fn blank(name: &str, people: &[&str]) -> Self {
+        let mut rt = studio();
+        rt.set_viewport(VIEW, 1.0);
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = TextEdit::new(name);
+        rt.state.write_ruleset();
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        let mut author = Self(rt);
+        for person in people {
+            author.0.state.set_draft("@character.person", person);
+            author.click("character-add-person");
+            author.0.state.set_draft("@character.trait", "Steady");
+            author.click(&format!("character-trait-{}", person.to_lowercase()));
+        }
+        author.0.state.show_engine_values();
+        author.0.state.inspector.set_open(false);
+        author.0.invalidate();
+        settle(&mut author.0);
+        author
+    }
+
+    fn click(&mut self, key: &str) -> &mut Self {
+        let rt = &mut self.0;
+        rt.set_wheel_glide(false);
+        for _ in 0..60 {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            // The toolbar covers the first band of the page.
+            if (70.0..VIEW.1 - 20.0).contains(&y) {
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                // A new entry slides in, so wait until the page is still.
+                for _ in 0..24 {
+                    rt.frame(1.0 / 60.0);
+                }
+                return self;
+            }
+            rt.wheel(600.0, 500.0, if y > 500.0 { -480.0 } else { 480.0 });
+            rt.frame(1.0 / 60.0);
+        }
+        panic!("{key} stayed off screen");
+    }
+
+    /// Put words in a text control, over whatever it holds.
+    fn words(&mut self, key: &str, words: &str) -> &mut Self {
+        self.click(key);
+        press(&mut self.0, rune::Key::End);
+        for _ in 0..12 {
+            press(&mut self.0, rune::Key::Backspace);
+        }
+        type_into(&mut self.0, words);
+        self
+    }
+
+    fn number(&mut self, key: &str, value: i64) -> &mut Self {
+        self.words(key, &value.to_string());
+        press(&mut self.0, rune::Key::Enter);
+        self
+    }
+
+    fn name(&mut self, list: &str, name: &str) -> &mut Self {
+        self.words(&format!("{list}-new"), name);
+        self.click(&format!("{list}-new-add"))
+    }
+
+    fn tab(&mut self, id: &str) -> &mut Self {
+        self.click(&format!("values-tab-{id}"))
+    }
+
+    fn topic(&mut self, id: &str) -> &mut Self {
+        self.click(&format!("play-topic-{id}"))
+    }
+
+    /// Open or close one entry of a list.
+    fn entry(&mut self, path: &str) -> &mut Self {
+        self.click(&format!("play-{path}"))
+    }
+
+    fn doc(&self) -> Value {
+        self.0.state.mechanic("procedures").unwrap()
+    }
+
+    /// A number or clock from the Tracks tab. Returns the id Studio gave it.
+    fn value(&mut self, kind: &str, name: &str, most: i64, start: i64, shared: bool) -> String {
+        self.click(&format!("value-create-{kind}"));
+        let list = format!("{kind}s");
+        let id = self.last(&list);
+        let book = self.0.state.book.clone().unwrap();
+        let at = format!("definition-{book}-{list}-{id}");
+        self.words(&format!("{at}-name"), name);
+        self.number(&format!("{at}-max"), most);
+        self.number(&format!("{at}-initial"), start);
+        if shared && kind == "resource" {
+            self.click(&format!("{at}-shared"));
+        }
+        id
+    }
+
+    fn fact(&mut self, name: &str) -> String {
+        self.click("value-create-fact");
+        let id = self.last("facts");
+        let book = self.0.state.book.clone().unwrap();
+        self.words(&format!("definition-{book}-facts-{id}-name"), name);
+        id
+    }
+
+    fn last(&self, list: &str) -> String {
+        let doc = self.doc();
+        doc[list].as_array().unwrap().last().unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .into()
+    }
+
+    fn shows(&self, key: &str) -> bool {
+        self.0.find(key).is_some()
+    }
+
+    fn problems(&self) -> usize {
+        (0..8)
+            .filter(|index| self.shows(&format!("play-problem-{index}")))
+            .count()
+    }
+
+    fn shot(&mut self, width: u32, height: u32, path: &str) {
+        self.0.set_viewport((width as f32, height as f32), 1.0);
+        paint_studio(&mut self.0, width, height, path);
+        self.0.set_viewport(VIEW, 1.0);
+        self.0.invalidate();
+        settle(&mut self.0);
+    }
+
+    fn keys(&mut self, part: &str) -> Vec<String> {
+        self.0
+            .elements()
+            .into_iter()
+            .filter_map(|element| element.key)
+            .filter(|key| key.contains(part))
+            .collect()
+    }
+}
+
+/// A harbour: places, a person to ask, a level, weather, a clock, kit and a foe.
+fn harbour() -> Author {
+    let mut a = Author::blank("Harbour", &["Ada", "Bo"]);
+    a.tab("tracks");
+    let coin = a.value("resource", "Coin", 20, 3, false);
+    let grit = a.value("resource", "Grit", 10, 6, false);
+    let store = a.value("resource", "Store", 20, 5, true);
+    let oil = a.value("resource", "Lamp oil", 9, 1, false);
+    let book = a.0.state.book.clone().unwrap();
+    a.click(&format!("definition-{book}-resources-{oil}-place"));
+    let tide = a.value("track", "Tide", 6, 0, false);
+    let word = a.fact("The word at the gate");
+
+    a.tab("play");
+    a.name("play-place", "The quay");
+    a.name("play-place", "The tower");
+    let tower = "world-places-the-tower";
+    a.click(&format!("play-{tower}-climate-darkness"));
+    a.click(&format!("play-{tower}-enter-add-clock"));
+    a.number(&format!("play-{tower}-enter-0-by"), 2);
+    a.number(&format!("play-{tower}-holds-{oil}"), 4);
+    a.entry("world-places-the-quay");
+    let way = "play-world-places-the-quay-connections";
+    a.click(&format!("{way}-add"));
+    a.click(&format!("{way}-0-to-the-tower"));
+    a.words(&format!("{way}-0-label"), "Climb the stair");
+    a.click(&format!("{way}-0-needs-add-fact"));
+    a.click(&format!("{way}-0-cost-add"));
+    a.click(&format!("{way}-0-cost-0-resource-{coin}"));
+    a.number(&format!("{way}-0-cost-0-amount"), 2);
+
+    a.topic("talk");
+    a.name("play-journeys-topics", "Ask about the lamp");
+    let ask = "play-journeys-topics-0";
+    a.name(&format!("{ask}-person"), "Keeper");
+    a.click(&format!("{ask}-success-add-learn"));
+    a.click(&format!("{ask}-check"));
+    a.click(&format!("{ask}-check-plus-{grit}"));
+    a.number(&format!("{ask}-check-against"), 7);
+    a.words(&format!("{ask}-says"), "It was never lit.");
+
+    a.topic("world");
+    a.name("play-journeys-statuses", "Soaked");
+    a.click("play-journeys-statuses-0-each_turn-add-change");
+    a.click(&format!(
+        "play-journeys-statuses-0-each_turn-0-resource-{grit}"
+    ));
+    a.number("play-journeys-statuses-0-each_turn-0-by", -1);
+    a.name("play-journeys-alarms", "High water");
+    let flood = "play-journeys-alarms-0";
+    a.click(&format!("{flood}-track-{tide}"));
+    a.number(&format!("{flood}-at"), 2);
+    a.click(&format!("{flood}-gives-add-status"));
+    a.number(&format!("{flood}-gives-0-turns"), 1);
+    a.words(&format!("{flood}-says"), "Water on the steps.");
+
+    a.topic("growth");
+    a.name("play-journeys-rewards", "Second circle");
+    let level = "play-journeys-rewards-0";
+    a.click(&format!("{level}-needs-add-clock"));
+    a.number(&format!("{level}-needs-0-at_least"), 2);
+    for (index, name, id) in [(0, "Body", &grit), (1, "Purse", &coin)] {
+        a.click(&format!("{level}-choose-add"));
+        a.words(&format!("{level}-choose-{index}-label"), name);
+        a.click(&format!("{level}-choose-{index}-gives-add-change"));
+        a.click(&format!("{level}-choose-{index}-gives-0-resource-{id}"));
+        a.number(&format!("{level}-choose-{index}-gives-0-by"), 3);
+    }
+
+    a.topic("kit");
+    a.name("play-journeys-slots", "Hands");
+    a.name("play-journeys-items", "Boat hook");
+    let hook = "play-journeys-items-0";
+    a.click(&format!("{hook}-slot-hands"));
+    a.name(&format!("{hook}-tags"), "Iron");
+    a.click(&format!("{hook}-starts-add"));
+    a.click(&format!("{hook}-starts-0-who-ada"));
+
+    a.topic("fight");
+    a.name("play-journeys-fight-attacks", "Gaff");
+    let gaff = "play-journeys-fight-attacks-0";
+    a.click(&format!("{gaff}-weapon-boat-hook"));
+    a.click(&format!("{gaff}-needs-add-tag"));
+    a.click(&format!("{gaff}-harm-resource-{grit}"));
+    a.number(&format!("{gaff}-harm-amount"), 2);
+    a.name("play-journeys-fight-defences", "Duck");
+    a.click("play-journeys-fight-defences-0-avoids");
+    a.click("play-journeys-fight-defences-0-cost-add");
+    a.click(&format!(
+        "play-journeys-fight-defences-0-cost-0-resource-{coin}"
+    ));
+    a.name("play-journeys-fight-foes", "Harbour eel");
+    let eel = "play-journeys-fight-foes-0";
+    a.click(&format!("{eel}-health-{grit}"));
+    a.number(&format!("{eel}-starts-{grit}"), 4);
+    a.click(&format!("{eel}-moves-add"));
+    a.words(&format!("{eel}-moves-0-label"), "Lash");
+    a.click(&format!("{eel}-moves-0-harm"));
+    a.click(&format!("{eel}-moves-0-harm-resource-{grit}"));
+    a.click(&format!("{eel}-falls-add-change"));
+    a.click(&format!("{eel}-falls-0-resource-{store}"));
+    let _ = word;
+    a
+}
+
+/// Two suns, three piles and a stall: a deckbuilder nobody shipped.
+fn stalls() -> Author {
+    let mut a = Author::blank("Stalls", &["Ada", "Bo"]);
+    a.tab("tracks");
+    let coin = a.value("resource", "Coin", 20, 3, false);
+    let store = a.value("resource", "Store", 20, 5, true);
+    a.tab("piles");
+    for name in ["Spark", "Wave", "Unspoken"] {
+        a.words("@engine.piles.add-card", name);
+        a.click("@engine.piles.add-card-add");
+    }
+    a.click("pile-select-cards-spark");
+    a.words("@engine.piles.icon", "Sun");
+    a.click("@engine.piles.icon-add");
+    a.number("pile-icon-spark-sun", 2);
+    a.click("pile-select-cards-unspoken");
+    a.number("pile-icon-unspoken-sun", 1);
+    for (name, personal, private) in [
+        ("Deck", true, true),
+        ("Hand", true, true),
+        ("Spent", true, false),
+        ("Supply", false, false),
+        ("Stall", false, false),
+    ] {
+        a.words("@engine.piles.add-zone", name);
+        a.click("@engine.piles.add-zone-add");
+        a.click(&format!("definition-zones-{}", name.to_lowercase()));
+        a.click(if personal {
+            "pile-owner-personal"
+        } else {
+            "pile-owner-shared"
+        });
+        a.click(if private {
+            "pile-visibility-owner"
+        } else {
+            "pile-visibility-public"
+        });
+    }
+    a.click("definition-zones-deck");
+    a.click("definition-pile-deck-starts-ada-spark");
+    a.number("definition-pile-deck-starts-ada-spark-copies", 4);
+    a.click("definition-pile-deck-starts-bo-unspoken");
+    a.number("definition-pile-deck-starts-bo-unspoken-copies", 3);
+    a.click("definition-zones-hand");
+    a.click("definition-pile-hand-icon-sun");
+    a.click("definition-zones-supply");
+    a.click("definition-pile-supply-start-wave");
+    a.number("definition-pile-supply-start-wave-copies", 4);
+
+    a.tab("play");
+    a.topic("cards");
+    let table = "play-journeys-cards";
+    a.click(&format!("{table}-shuffled-deck"));
+    a.click(&format!("{table}-face_down-deck"));
+    a.click(&format!("{table}-face_down-supply"));
+    for (index, from, to, count) in [(0, "deck", "hand", 2), (1, "supply", "stall", 1)] {
+        a.click(&format!("{table}-deals-add"));
+        a.click(&format!("{table}-deals-{index}-from-{from}"));
+        a.click(&format!("{table}-deals-{index}-to-{to}"));
+        a.number(&format!("{table}-deals-{index}-count"), count);
+    }
+    a.number(&format!("{table}-capacity-hand"), 3);
+    a.click(&format!("{table}-reshuffle-deck-spent"));
+
+    a.name(&format!("{table}-draws"), "Draw");
+    a.click(&format!("{table}-draws-0-from-deck"));
+    a.click(&format!("{table}-draws-0-to-hand"));
+    a.name(&format!("{table}-plays"), "Light a spark");
+    a.click(&format!("{table}-plays-0-card-spark"));
+    a.click(&format!("{table}-plays-0-from-hand"));
+    a.click(&format!("{table}-plays-0-to-spent"));
+    a.click(&format!("{table}-plays-0-gives-add-change"));
+    a.click(&format!("{table}-plays-0-gives-0-resource-{coin}"));
+    a.name(&format!("{table}-markets"), "Buy");
+    a.click(&format!("{table}-markets-0-from-stall"));
+    a.click(&format!("{table}-markets-0-to-spent"));
+    a.click(&format!("{table}-markets-0-pays-{coin}"));
+    a.number(&format!("{table}-markets-0-prices-wave"), 2);
+    a.click(&format!("{table}-markets-0-refill-supply"));
+    a.name(&format!("{table}-commits"), "Face them");
+    a.click(&format!("{table}-commits-0-from-hand"));
+    a.click(&format!("{table}-commits-0-to-spent"));
+    a.click(&format!("{table}-commits-0-icon-sun"));
+    a.click(&format!("{table}-commits-0-opposes-hand"));
+    a.click(&format!("{table}-commits-0-success-add-change"));
+    a.click(&format!("{table}-commits-0-success-0-resource-{store}"));
+    a.name(&format!("{table}-passes"), "Hand over");
+    a.click(&format!("{table}-passes-0-from-hand"));
+    a.click(&format!("{table}-passes-0-to-hand"));
+    a.name(&format!("{table}-triggers"), "A wave comes in");
+    a.click(&format!("{table}-triggers-0-card-wave"));
+    a.click(&format!("{table}-triggers-0-enters-spent"));
+    a.click(&format!("{table}-triggers-0-gives-add-change"));
+    a.click(&format!("{table}-triggers-0-gives-0-resource-{store}"));
+    a
+}
+
+/// Seat two players at the saved book and play it through the command route.
+/// The engine side of each campaign is engine/tests/test_m2_studio_journeys.py.
+fn live(campaign: &str, a: &Author) {
+    let engine = crate::hold::engine_root();
+    let studio = env!("CARGO_MANIFEST_DIR");
+    let mut child = std::process::Command::new(crate::native_table::worker_python())
+        .args(["-m", "tests.test_m2_studio_journeys", campaign])
+        .current_dir(&engine)
+        .env("PYTHONPATH", format!("{}:{studio}", engine.display()))
+        .stdin(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("python");
+    let book = a.0.state.open_book_doc().unwrap();
+    serde_json::to_writer(child.stdin.take().unwrap(), book).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn told(a: &Author) -> String {
+    a.0.state
+        .drafts
+        .get("@engine.play.told")
+        .map(|edit| edit.text.clone())
+        .unwrap_or_default()
+}
+
+fn offers(a: &mut Author) -> Vec<String> {
+    a.keys("play-offer-")
+}
+
+/// The authored rules with the World and Kit pages read in, as a table gets them.
+fn whole(a: &Author) -> Value {
+    let kit = &a.0.state.open_book_doc().unwrap().kit;
+    let kit = json!({"items": kit.table("items"), "enemies": kit.table("enemies")});
+    enedi_core::journeys::gather(&a.doc(), &a.0.state.world_view(), &kit).unwrap()["journeys"]
+        .clone()
+}
+
+/// Save the book twice through the engine and open what it returned.
+fn reopen(a: &mut Author) {
+    let before = whole(a);
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
+    let book: model::Book = serde_json::from_value(saved["book"].clone()).expect("reopened book");
+    let slot = a.0.state.books.iter_mut().find(|row| row.id == book.id);
+    *slot.unwrap() = book;
+    a.0.state.load_fields();
+    a.0.invalidate();
+    settle(&mut a.0);
+    assert_eq!(whole(a), before);
+}
+
+#[test]
+fn a_blank_book_authors_every_journey_without_an_id_or_json() {
+    let mut a = harbour();
+    assert_eq!(a.problems(), 0, "{:?}", a.keys("play-problem"));
+    let listed = crate::compiler_status::authored(&a.0.state).expect("the book compiles");
+    for name in ["Climb the stair", "Ask about the lamp", "Gaff"] {
+        assert!(listed.iter().any(|(_, label)| label == name), "{listed:?}");
+    }
+    live("harbour", &a);
+    reopen(&mut a);
+
+    // Try it opens the same table a player would get.
+    a.topic("try");
+    a.click("play-try-start");
+    let open = offers(&mut a);
+    assert!(
+        open.iter()
+            .any(|key| key.contains("talk-ask-about-the-lamp")),
+        "{open:?}"
+    );
+    a.click("play-try-place-foe-harbour-eel-the-tower");
+    let moved = offers(&mut a);
+    assert!(
+        !moved.iter().any(|key| key.contains("foe-turn")),
+        "{moved:?}"
+    );
+    a.click("play-try-place-foe-harbour-eel-the-quay");
+    assert!(offers(&mut a).iter().any(|key| key.contains("foe-turn")));
+    a.click("play-offer-travel-the-quay-the-tower");
+    assert!(told(&a).contains("Refused"), "{}", told(&a));
+    a.click("play-offer-equip-boat-hook");
+    assert!(!told(&a).contains("Refused"), "{}", told(&a));
+    a.shot(1280, 1400, "/tmp/play-table.png");
+    a.shot(1440, 1400, "/tmp/play-table-1440.png");
+
+    // A rule that lost its number says so, points at its control and can be mended.
+    let kept = whole(&a);
+    a.topic("fight");
+    a.entry("journeys-fight-attacks-0");
+    let harm = "play-journeys-fight-attacks-0-harm";
+    a.click(harm);
+    a.click(harm);
+    assert_eq!(a.problems(), 1, "{:?}", a.keys("play-problem"));
+    assert!(crate::compiler_status::authored(&a.0.state).is_none());
+    a.topic("try");
+    assert!(!a.shows("play-try-start"));
+    a.shot(1280, 1000, "/tmp/play-broken.png");
+    a.click("play-problem-0");
+    assert!(a.shows(&format!("{harm}-amount")), "Show opens the control");
+    a.shot(1000, 1000, "/tmp/play-repair.png");
+    a.click(&format!("{harm}-resource-resource-2"));
+    a.number(&format!("{harm}-amount"), 2);
+    assert_eq!(a.problems(), 0, "{:?}", a.keys("play-problem"));
+    assert_eq!(whole(&a), kept);
+}
+
+#[test]
+fn a_blank_book_authors_a_deckbuilder_that_two_seats_try() {
+    let mut a = stalls();
+    a.shot(1280, 2400, "/tmp/play-cards-full.png");
+    assert_eq!(a.problems(), 0, "{:?}", a.keys("play-problem"));
+    live("stalls", &a);
+    reopen(&mut a);
+    a.topic("try");
+    a.click("play-try-start");
+    assert!(
+        a.shows("play-offer-commit-face-them-bo"),
+        "{:?}",
+        offers(&mut a)
+    );
+    a.shot(1280, 1400, "/tmp/play-card-table.png");
+
+    // A page that tries one written action opens on the same hands.
+    for (seat, card) in [("ada", "spark"), ("bo", "unspoken")] {
+        a.0.state.set_draft("@try.actor", seat);
+        let opened = crate::procedure_ui::journeys_page::dealt(&a.0.state, a.doc());
+        let pile = |id: &str| {
+            let zones = opened["zones"].as_array().unwrap();
+            zones.iter().find(|zone| zone["id"] == id).unwrap().clone()
+        };
+        for acting in [seat, "actor", "table"] {
+            assert_eq!(pile("hand")["starts"][acting], json!([card, card]));
+        }
+        assert_eq!(pile("stall")["initial"], json!(["wave"]));
+        assert_eq!(pile("supply")["initial"].as_array().unwrap().len(), 3);
+    }
+}

@@ -420,6 +420,94 @@
           }
         },
         {
+          "op": "set",
+          "name": "successes",
+          "type": "number",
+          "value": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "set",
+          "name": "failures",
+          "type": "number",
+          "value": {
+            "lit": 1
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "successes",
+              "type": "number",
+              "value": {
+                "lit": 1
+              }
+            },
+            {
+              "op": "set",
+              "name": "failures",
+              "type": "number",
+              "value": {
+                "lit": 0
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 20
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "successes",
+              "type": "number",
+              "value": {
+                "lit": 3
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "failures",
+              "type": "number",
+              "value": {
+                "lit": 2
+              }
+            }
+          ]
+        },
+        {
           "op": "branch",
           "when": {
             "ref": "success"
@@ -455,6 +543,14 @@
         {
           "name": "success",
           "type": "boolean"
+        },
+        {
+          "name": "successes",
+          "type": "number"
+        },
+        {
+          "name": "failures",
+          "type": "number"
         },
         {
           "name": "mark",

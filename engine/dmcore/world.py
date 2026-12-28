@@ -314,10 +314,18 @@ def _normalize_places(raw: Any) -> dict[str, dict]:
         links = _connection_rows(row.get("connections"))
         if links:
             place["connections"] = links
+        if isinstance(row.get("enter"), list) and row["enter"]:
+            place["enter"] = copy.deepcopy(row["enter"])
+        if isinstance(row.get("holds"), dict) and row["holds"]:
+            place["holds"] = copy.deepcopy(row["holds"])
         places[ident] = place
         if len(places) >= 40:
             break
     return places
+
+
+# What a way asks, costs and rolls. The Rust core reads and checks these.
+_WAY_KEYS = ("label", "needs", "cost", "boost", "check", "gives", "success", "failure", "says")
 
 
 def _connection_rows(raw: Any) -> list[dict]:
@@ -334,6 +342,7 @@ def _connection_rows(raw: Any) -> list[dict]:
         link = {"to": dest}
         if edge.get("directed"):
             link["directed"] = True
+        link.update({key: copy.deepcopy(edge[key]) for key in _WAY_KEYS if edge.get(key)})
         if not any(seen["to"] == dest for seen in links):
             links.append(link)
         if len(links) >= 12:

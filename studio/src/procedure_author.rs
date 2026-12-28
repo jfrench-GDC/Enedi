@@ -946,6 +946,7 @@ pub(crate) fn value_tabs(s: &Studio, k: &Kit) -> El {
         "cards" => "cards",
         "dice" => "dice",
         "check" => "check",
+        "play" => "play",
         _ => "rules",
     };
     paper::underline_tabs(
@@ -959,6 +960,7 @@ pub(crate) fn value_tabs(s: &Studio, k: &Kit) -> El {
             ("rules", "Rules"),
             ("dice", "Dice"),
             ("check", "Check"),
+            ("play", "Play"),
         ],
         section,
         |studio, kind| {
@@ -976,6 +978,9 @@ pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
     let section = focus(s, SECTION);
     if section == "piles" || section == "zones" {
         return Some(piles::page(s, k));
+    }
+    if section == "play" {
+        return Some(journeys_page::page(s, k));
     }
     if section == "dice" {
         return Some(dice::page(s, k));
@@ -1179,44 +1184,32 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                 k,
                 "Each character",
                 format!("{prefix}-personal"),
-                v["owner"].as_str() != Some("shared"),
+                matches!(v["owner"].as_str(), None | Some("personal")),
                 move |studio| {
                     patch_value(studio, "resources", &personal, "owner", json!("personal"));
                 },
+            ));
+            let located = id.to_string();
+            form = form.child(press(
+                k,
+                "Each place",
+                format!("{prefix}-place"),
+                v["owner"] == "location",
+                move |studio| keep_elsewhere(studio, &located, "location"),
             ));
             form = form.child(press(
                 k,
                 "The table",
                 format!("{prefix}-shared"),
                 v["owner"] == "shared",
-                move |studio| {
-                    if sheet_caption_of(
-                        &definitions(studio, "resources")
-                            .into_iter()
-                            .find(|row| pid(row) == shared)
-                            .unwrap_or(json!({})),
-                    )
-                    .is_some()
-                    {
-                        studio.status =
-                            "Clear the sheet source before sharing this value with the table."
-                                .into();
-                        return;
-                    }
-                    patch_doc(studio, |doc| {
-                        if let Some(row) = doc
-                            .get_mut("resources")
-                            .and_then(Value::as_array_mut)
-                            .and_then(|rows| rows.iter_mut().find(|row| pid(row) == shared))
-                        {
-                            row["owner"] = json!("shared");
-                            if let Some(map) = row.as_object_mut() {
-                                map.remove("other_write");
-                            }
-                        }
-                    });
-                },
+                move |studio| keep_elsewhere(studio, &shared, "shared"),
             ));
+            if v["owner"] == "location" {
+                form = form.child(shell::prose(
+                    k,
+                    "Each place on the Play tab's Travel page keeps its own balance. Set what a place opens with there.",
+                ));
+            }
             if v["owner"] == "shared" {
                 form = form.child(shell::prose(
                     k,
@@ -1544,6 +1537,9 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
     let section = focus(s, SECTION);
     if section == "piles" || section == "zones" {
         return Some(piles::inspector(s, k));
+    }
+    if section == "play" {
+        return Some(journeys_page::inspector(s, k));
     }
     if section == "cards" {
         return Some(piles::card_inspector(s, k, &selected_card(s)));
@@ -3768,6 +3764,17 @@ pub(super) fn pile_form(s: &Studio, k: &Kit, id: &str) -> El {
             on,
             move |studio| toggle_zone_card(studio, &zone_id, &pick, None),
         ));
+        if on {
+            form = form.child(copies(
+                s,
+                k,
+                &format!("{prefix}-start-{card_id}-copies"),
+                id,
+                &card_id,
+                None,
+                held.iter().filter(|have| *have == &card_id).count(),
+            ));
+        }
     }
     if matches!(zone["owner"].as_str(), None | Some("personal")) {
         form = form.child(paper::label(k, "Opposed icons"));
@@ -3831,6 +3838,17 @@ pub(super) fn pile_form(s: &Studio, k: &Kit, id: &str) -> El {
                     on,
                     move |studio| toggle_zone_card(studio, &zone_id, &pick, Some(&who)),
                 ));
+                if on {
+                    form = form.child(copies(
+                        s,
+                        k,
+                        &format!("{prefix}-starts-{actor}-{card_id}-copies"),
+                        id,
+                        &card_id,
+                        Some(&actor),
+                        started.iter().filter(|have| *have == &card_id).count(),
+                    ));
+                }
             }
         }
     }
@@ -3909,6 +3927,76 @@ fn card_icons(s: &Studio) -> Vec<String> {
     icons
 }
 
+/// Let the table or each place keep a number instead of each character.
+fn keep_elsewhere(s: &mut Studio, id: &str, owner: &str) {
+    let row = definitions(s, "resources")
+        .into_iter()
+        .find(|row| pid(row) == id)
+        .unwrap_or(json!({}));
+    if sheet_caption_of(&row).is_some() {
+        s.status = "Clear the sheet source before sharing this value with the table.".into();
+        return;
+    }
+    patch_doc(s, |doc| {
+        if let Some(row) = doc
+            .get_mut("resources")
+            .and_then(Value::as_array_mut)
+            .and_then(|rows| rows.iter_mut().find(|row| pid(row) == id))
+        {
+            row["owner"] = json!(owner);
+            if let Some(map) = row.as_object_mut() {
+                map.remove("other_write");
+            }
+        }
+    });
+}
+
+/// How many of one card a pile starts with.
+fn copies(
+    s: &Studio,
+    k: &Kit,
+    key: &str,
+    zone: &str,
+    card: &str,
+    actor: Option<&str>,
+    now: usize,
+) -> El {
+    let (zone, card) = (zone.to_string(), card.to_string());
+    let actor = actor.map(str::to_string);
+    pickers::number(k, s, key, "Copies", now as i64, 1..=99, move |s, count| {
+        patch_doc(s, |doc| {
+            let held = doc["zones"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .find(|row| pid(row) == zone)
+                .and_then(|row| match &actor {
+                    Some(actor) => row.pointer_mut(&format!("/starts/{actor}")),
+                    None => row.get_mut("initial"),
+                })
+                .and_then(Value::as_array_mut);
+            if let Some(held) = held {
+                set_copies(held, &card, count.max(1) as usize);
+            }
+        });
+    })
+}
+
+/// Extra copies go beside the last one, and the first copies stay where they are.
+fn set_copies(rows: &mut Vec<Value>, card: &str, count: usize) {
+    let is = |row: &Value| row.as_str() == Some(card) || row["id"] == card;
+    let places: Vec<usize> = (0..rows.len()).filter(|at| is(&rows[*at])).collect();
+    let Some(last) = places.last().copied() else {
+        return;
+    };
+    for _ in places.len()..count {
+        rows.insert(last + 1, rows[last].clone());
+    }
+    for at in places.iter().skip(count).rev() {
+        rows.remove(*at);
+    }
+}
+
 fn toggle_zone_card(s: &mut Studio, zone: &str, card: &str, actor: Option<&str>) {
     patch_doc(s, |doc| {
         let Some(row) = doc
@@ -3944,11 +4032,11 @@ fn toggle_card_list(list: &mut Value, card: &str) {
         toggle_card_list(list, card);
         return;
     };
-    if let Some(index) = rows.iter().position(|item| {
-        item.as_str() == Some(card) || item.get("id").and_then(Value::as_str) == Some(card)
-    }) {
-        rows.remove(index);
-    } else {
+    let before = rows.len();
+    rows.retain(|item| {
+        item.as_str() != Some(card) && item.get("id").and_then(Value::as_str) != Some(card)
+    });
+    if rows.len() == before {
         rows.push(json!(card));
     }
 }
