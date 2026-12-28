@@ -23,8 +23,8 @@ from .dice import DiceError, Roll
 from .engine import Engine, EngineError, RollParked
 from .engines.quorum import MOVES as QUORUM_MOVES
 from .gm import GM
-from .provider import (KNOWN_ACTION_TYPES, Provider, ProviderResponse, build_provider,
-                       gate_actions, player_wants_to_glance, player_wants_to_look,
+from .provider import (KNOWN_ACTION_TYPES, Provider, ProviderResponse, SCRIPTED_HOLDING,
+                       build_provider, gate_actions, player_wants_to_glance, player_wants_to_look,
                        player_wants_to_move, player_wants_to_search,
                        player_wants_to_take, text_names_item)
 from .scenario import Scenario
@@ -625,6 +625,18 @@ def _align_narration(narration: str, results: list) -> str:
     return " ".join(s for s in sentences if s.strip()).strip()
 
 
+def _drop_scripted_frame_holding(narration: str, results: list) -> str:
+    """A successful Frame move is the beat. The scripted holding line is leftover."""
+    if not any(r.get("kind") == "quorum_move" and r.get("ok", True) for r in results):
+        return narration or ""
+    text = (narration or "").strip()
+    if not text or text == SCRIPTED_HOLDING:
+        return ""
+    if SCRIPTED_HOLDING in text:
+        return text.replace(SCRIPTED_HOLDING, "").strip()
+    return text
+
+
 def _revealed_item_named(engine: Engine, text: str, actor: str | None = None) -> str | None:
     """The one revealed object here that the player is trying to pick up."""
     if not player_wants_to_take(text):
@@ -1070,6 +1082,7 @@ def _fingerprint(campaign) -> dict | None:
 def _stored_receipt(engine: Engine, result: dict, command_id: str | None = None) -> dict:
     """The outcome this step committed, including an outstanding choice it left open."""
     receipt = dict(result) if isinstance(result, dict) else {"result": result}
+    receipt.pop("own", None)
     campaign = getattr(engine, "campaign", None)
     raw = campaign.procedure_state if campaign is not None else None
     state = raw if isinstance(raw, dict) else {}
@@ -1672,7 +1685,8 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
     if t == "fact":
         engine.record_fact(spec.get("kind", "world"), spec["text"], spec.get("known_by"))
         return {"ok": True, "kind": "fact"}
-    if t in QUORUM_MOVES:
+    quorum_ids = engine.quorum_move_ids() if engine.supports_quorum else QUORUM_MOVES
+    if t in quorum_ids:
         actor = spec.get("actor", "pc")
         r = engine.quorum_move(actor, t, **{
             k: v for k, v in spec.items() if k not in ("type", "actor", "command_id")
@@ -1688,7 +1702,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
 _CMD_RE = re.compile(r"^@(\w+)\s*(.*)$")
 
 
-def parse_human_commands(text: str) -> tuple[str, list[dict]]:
+def parse_human_commands(text: str, *, moves=None, ops=None) -> tuple[str, list[dict]]:
     """Parse a human-GM line into (narration, action specs).
 
     Lines starting with @ are engine actions; everything else is free narration
@@ -1697,6 +1711,8 @@ def parse_human_commands(text: str) -> tuple[str, list[dict]]:
     """
     actions: list[dict] = []
     narration_lines: list[str] = []
+    known = set(moves) if moves is not None else set(QUORUM_MOVES)
+    bindings = ops or {}
     for raw in text.splitlines():
         line = raw.strip()
         if not line:
@@ -1706,8 +1722,8 @@ def parse_human_commands(text: str) -> tuple[str, list[dict]]:
             narration_lines.append(line)
             continue
         name, rest = m.group(1), m.group(2).strip()
-        if name in QUORUM_MOVES:
-            actions.append(_parse_quorum_command(name, rest))
+        if name in known:
+            actions.append(_parse_quorum_command(name, rest, op=bindings.get(name)))
             continue
         spec = {"type": name}
         if rest:
@@ -1721,25 +1737,31 @@ def parse_human_commands(text: str) -> tuple[str, list[dict]]:
     return "\n".join(narration_lines), actions
 
 
-def _parse_quorum_command(move: str, rest: str) -> dict:
-    """Propose takes cites (or 'gap') then text; cite/revise name a warrant first."""
+def _parse_quorum_command(move: str, rest: str, op: str | None = None) -> dict:
+    """Insert takes cites (or 'gap') then text; challenge/cite/revise name a warrant first."""
     spec = {"type": move}
     parts = rest.split(maxsplit=1)
     if not parts:
         return spec
     subject = parts[0]
     detail = parts[1] if len(parts) == 2 else ""
-    if move == "propose":
+    shape = op or {
+        "propose": "insert_warrant",
+        "challenge": "open_challenge",
+        "cite": "add_cites",
+        "revise": "amend_warrant",
+    }.get(move)
+    if shape == "insert_warrant":
         spec["text"] = detail
         if subject.lower() == "gap":
             spec["gap"] = True
         else:
             spec["cites"] = subject
-    elif move in ("challenge", "cite", "revise"):
+    elif shape in ("open_challenge", "add_cites", "amend_warrant"):
         spec["warrant"] = subject
-        if move == "cite":
+        if shape == "add_cites":
             spec["cites"] = detail
-        elif move == "revise":
+        elif shape == "amend_warrant":
             if detail == "--strike":
                 spec["strike"] = True
             else:
@@ -1901,9 +1923,10 @@ class Session:
 
     # -- one turn --
     def turn(self, player_text: str, *, log_player: bool = True,
-             actor: str | None = None) -> TurnResult:
+             actor: str | None = None, commands: bool = True) -> TurnResult:
         """Process one player utterance. In manual mode the human types @commands;
-        in AI mode the GM interprets intent and proposes actions.
+        in AI mode the GM interprets intent and proposes actions. ``commands``
+        is false for a player's line at a human-GM table: its ``@`` lines are talk.
 
         Atomicity is **per action**, not per turn: each action either applies or
         lands in ``rejections`` with the world unchanged for that action. If the
@@ -1931,8 +1954,14 @@ class Session:
                 self.turns.append(tr)
                 return tr
 
-        if self.manual:
-            narration, actions = parse_human_commands(player_text)
+        if self.manual and not commands:
+            narration = player_text
+        elif self.manual:
+            narration, actions = parse_human_commands(
+                player_text,
+                moves=self.engine.quorum_move_ids() if self.engine.supports_quorum else None,
+                ops=self.engine.quorum_move_ops() if self.engine.supports_quorum else None,
+            )
         else:
             assert self.gm is not None, "AI mode needs a GM/provider"
             resp = self.gm.turn(player_text, log_player=log_player, phase="decide")
@@ -1961,13 +1990,31 @@ class Session:
                 a["actor"] = who
 
         # Quorum: inject protocol moves from clear player verbs when the small
-        # decider returned nothing (or forgot propose/seal/pass).
-        if not self.manual and self.engine.supports_quorum:
-            from .quorum_intent import quorum_actions_from_text
-            if not any(a.get("type") in QUORUM_MOVES for a in actions):
+        # decider returned nothing (or forgot propose/seal/pass). A human-GM
+        # table still plays a named Frame line; ordinary talk stays narration.
+        if self.engine.supports_quorum:
+            from .quorum_intent import (
+                quorum_actions_from_text,
+                quorum_insert_needs_text,
+            )
+            pinned = set(self.engine.quorum_move_ids())
+            if not any(a.get("type") in pinned for a in actions):
                 injected_q = quorum_actions_from_text(player_text, self.engine, who)
                 if injected_q:
                     actions = list(actions) + injected_q
+                    if self.manual and (narration or "").strip() == (player_text or "").strip():
+                        narration = ""
+                elif quorum_insert_needs_text(player_text, self.engine):
+                    actions = list(actions) + [{
+                        "type": next(
+                            move for move, op in self.engine.quorum_move_ops().items()
+                            if op == "insert_warrant"
+                        ),
+                        "actor": who,
+                        "text": "",
+                    }]
+                    if self.manual and (narration or "").strip() == (player_text or "").strip():
+                        narration = ""
 
         # Looking is an engine roll, not a sentence the model may invent. If the
         # player tried to see and the model forgot the action, roll anyway.
@@ -2040,9 +2087,10 @@ class Session:
         if not self.manual:
             actions = _drop_unasked_departure(player_text, actions)
             # Journal section names and other invented verbs never reach the engine.
+            pinned = set(self.engine.quorum_move_ids()) if self.engine.supports_quorum else set()
             actions = [a for a in actions
                        if isinstance(a.get("type"), str)
-                       and a.get("type") in KNOWN_ACTION_TYPES]
+                       and (a.get("type") in KNOWN_ACTION_TYPES or a.get("type") in pinned)]
             actions = _drop_placeholder_actions(actions)
 
         # Movement is an engine event: the model must emit a `move`, but a small
@@ -2237,6 +2285,7 @@ class Session:
                 return parked
 
         narration = _align_narration(narration, results)
+        narration = _drop_scripted_frame_holding(narration, results)
         tr = TurnResult(player_text=player_text, narration=narration, actions=actions,
                         results=results, rejections=rejections)
         if replace_last and self.turns:

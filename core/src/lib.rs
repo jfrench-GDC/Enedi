@@ -9,12 +9,15 @@ pub mod assist;
 pub mod catalog_worker;
 mod catalogues;
 pub mod checks;
+pub mod clocks;
 mod compiler;
 pub mod content;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desk_voice;
+pub mod disclosure;
 pub mod document;
 pub mod executor;
+pub mod frame;
 pub mod gm_context;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod graph_mirror;
@@ -449,6 +452,18 @@ mod python {
         checks::evaluate(request).map_err(PyValueError::new_err)
     }
     #[pyfunction]
+    fn project_frame(request: &str) -> PyResult<String> {
+        frame::project(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn decide_clock(request: &str) -> PyResult<String> {
+        clocks::decide(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn split_outputs(request: &str) -> PyResult<String> {
+        disclosure::split(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
     fn seat_offers(view: &str) -> PyResult<String> {
         crate::offers::offers(view).map_err(PyValueError::new_err)
     }
@@ -879,6 +894,9 @@ mod python {
         m.add_function(wrap_pyfunction!(complete_command, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_kernel, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_check, m)?)?;
+        m.add_function(wrap_pyfunction!(project_frame, m)?)?;
+        m.add_function(wrap_pyfunction!(split_outputs, m)?)?;
+        m.add_function(wrap_pyfunction!(decide_clock, m)?)?;
         m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
         m.add_function(wrap_pyfunction!(compare_state, m)?)?;
         m.add_function(wrap_pyfunction!(fingerprint, m)?)?;

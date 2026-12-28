@@ -13,7 +13,8 @@ use serde_json::{json, Value};
 
 use crate::asset_file;
 use crate::desk_voice;
-use crate::native_host::{HttpMessage, NativeHost};
+use crate::media;
+use crate::native_host::{HttpMessage, Launch, NativeHost};
 use crate::offers::offers;
 use crate::protocol::ProtocolHello;
 use crate::rules_file;
@@ -49,6 +50,16 @@ struct DeskSession {
 pub fn handle(host: &NativeHost, http: &HttpMessage) -> Option<DeskReply> {
     if let Some(reply) = static_file(http) {
         return Some(reply);
+    }
+    if http.path == "/healthz" {
+        return Some(json_reply(200, json!({"ok": true}), Vec::new()));
+    }
+    if http.method.eq_ignore_ascii_case("GET") {
+        for (prefix, media) in [("/audio/", &LOOPS), ("/portrait/", &PORTRAITS)] {
+            if let Some(name) = http.path.strip_prefix(prefix) {
+                return Some(media_file(host, http, media, name));
+            }
+        }
     }
     if is_desk_page(http) {
         return Some(desk_page(host, http));
@@ -120,7 +131,7 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
             with_session(host, http, |session| platform_relay(session, http))
         }
         ("GET", "/api/library") => {
-            with_session(host, http, |session| library_payload(host, session))
+            with_session(host, http, |session| library_payload(host, session, http))
         }
         ("GET", "/api/gm/world") => with_session(host, http, |session| {
             if host.has_catalog() {
@@ -201,6 +212,19 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
             }
             None => not_joined(),
         },
+        ("GET", "/api/audio") => media_list(host, http, &LOOPS),
+        ("GET", "/api/portraits") => media_list(host, http, &PORTRAITS),
+        ("POST", "/api/audio") => with_session(host, http, |session| {
+            media_upload(host, session, http, &LOOPS)
+        }),
+        ("POST", "/api/portraits") => with_session(host, http, |session| {
+            media_upload(host, session, http, &PORTRAITS)
+        }),
+        ("POST", "/api/reset") => with_session(host, http, |session| new_game(host, session, http)),
+        ("POST", "/api/launch") => with_session(host, http, |session| launch(host, session, http)),
+        ("POST", "/api/invite/rotate") => {
+            with_session(host, http, |session| rotate_invite(host, session, http))
+        }
         ("GET", "/api/stream") => with_session(host, http, |session| stream_payload(host, session)),
         ("GET", "/api/turn-status") => {
             if token_role(host, token_of(http)).is_none() {
@@ -247,15 +271,191 @@ fn not_joined() -> DeskReply {
     json_reply(403, json!({"error": "join the table first"}), Vec::new())
 }
 
-/// The largest body this request may send. A recording is larger than the rest.
+/// The largest body this request may send. A recording, a loop, or a portrait
+/// is larger than the rest.
 pub(crate) fn upload_limit(host: &NativeHost, http: &HttpMessage) -> usize {
-    if http.method != "POST" {
-        return 0;
-    }
-    match (http.path.as_str(), token_role(host, token_of(http))) {
-        ("/api/transcribe", Some(_)) => crate::voice::MAX_AUDIO_BYTES,
-        ("/api/studio/asset", Some("host")) => asset_file::MAX_BYTES,
+    let role = token_role(host, token_of(http));
+    match http.path.as_str() {
+        _ if http.method != "POST" => 0,
+        "/api/transcribe" if role.is_some() => crate::voice::MAX_AUDIO_BYTES,
+        // One byte over is read, so the desk can say which limit was passed.
+        "/api/studio/asset" if role == Some("host") => asset_file::MAX_BYTES,
+        "/api/audio" if role == Some("host") => media::MAX_LOOP_BYTES + 1,
+        "/api/portraits" if role == Some("host") => media::MAX_PORTRAIT_BYTES + 1,
         _ => 0,
+    }
+}
+
+/// Place loops and portraits are the same requests over two folders.
+struct Media {
+    missing: &'static str,
+    resolve: fn(&str, &str) -> Option<PathBuf>,
+    list: fn(&str) -> Vec<Value>,
+    store: fn(&str, &str, &[u8]) -> Result<Value, String>,
+    content_type: fn(&str) -> &'static str,
+    limit: usize,
+}
+
+const LOOPS: Media = Media {
+    missing: "no such loop",
+    resolve: media::resolve_loop,
+    list: media::list_loops,
+    store: media::store_loop,
+    content_type: media::audio_content_type,
+    limit: media::MAX_LOOP_BYTES,
+};
+
+const PORTRAITS: Media = Media {
+    missing: "no such portrait",
+    resolve: media::resolve_portrait,
+    list: media::list_portraits,
+    store: media::store_portrait,
+    content_type: media::portrait_content_type,
+    limit: media::MAX_PORTRAIT_BYTES,
+};
+
+fn scenario_path(host: &NativeHost) -> Option<String> {
+    Some(host.scenario()?.to_string_lossy().into_owned())
+}
+
+fn media_file(host: &NativeHost, http: &HttpMessage, kind: &Media, name: &str) -> DeskReply {
+    if token_role(host, token_of(http)).is_none() {
+        return DeskReply {
+            status: 403,
+            content_type: "text/plain; charset=utf-8".into(),
+            body: b"unauthorized".to_vec(),
+            cookies: Vec::new(),
+            extra: Vec::new(),
+        };
+    }
+    let found = scenario_path(host)
+        .and_then(|scenario| (kind.resolve)(&scenario, &percent_decode(name)))
+        .and_then(|path| {
+            Some((
+                path.file_name()?.to_str()?.to_string(),
+                fs::read(&path).ok()?,
+            ))
+        });
+    let Some((name, body)) = found else {
+        return json_reply(404, json!({"error": kind.missing}), Vec::new());
+    };
+    DeskReply {
+        status: 200,
+        content_type: (kind.content_type)(&name).into(),
+        body,
+        cookies: Vec::new(),
+        extra: Vec::new(),
+    }
+}
+
+fn media_list(host: &NativeHost, http: &HttpMessage, kind: &Media) -> DeskReply {
+    if token_role(host, token_of(http)).is_none() {
+        return not_joined();
+    }
+    let files = scenario_path(host).map_or(Vec::new(), |scenario| (kind.list)(&scenario));
+    json_reply(200, json!({"files": files}), Vec::new())
+}
+
+fn media_upload(
+    host: &NativeHost,
+    session: &DeskSession,
+    http: &HttpMessage,
+    kind: &Media,
+) -> DeskReply {
+    let refuse =
+        |status, error: &str| json_reply(status, json!({"error": error}), session.cookies.clone());
+    if session.role != "gm" {
+        return refuse(403, "asset uploads are for the host");
+    }
+    let Some(scenario) = scenario_path(host) else {
+        return refuse(
+            400,
+            "this table has no scenario file to keep the upload beside",
+        );
+    };
+    if http.raw.is_empty() {
+        return refuse(400, "the file was empty");
+    }
+    let name = query_decoded(&http.query, "name").unwrap_or_default();
+    match (kind.store)(&scenario, &name, &http.raw) {
+        Ok(saved) => json_reply(200, saved, session.cookies.clone()),
+        Err(error) if http.raw.len() > kind.limit => refuse(413, &error),
+        Err(error) => refuse(400, &error),
+    }
+}
+
+const HOST_ONLY: &str = "Open the GM desk (/gm) to change this party table.";
+
+fn new_game(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    match change_table(host, session, None, Launch::NewGame) {
+        Some(refused) => refused,
+        None => state_payload(host, session, http),
+    }
+}
+
+fn launch(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    let body = parse_body(http);
+    let file = body.get("file").and_then(Value::as_str).unwrap_or("");
+    let refuse = |error: &str| json_reply(400, json!({"error": error}), session.cookies.clone());
+    let Ok(path) = scenario_file::library_path(&scenarios_dir(), file) else {
+        return refuse("pick a scenario from the library");
+    };
+    if session.role == "gm" && !path.is_file() {
+        return refuse("that scenario is not in the library");
+    }
+    let launch = if body.get("fresh") == Some(&json!(false)) {
+        Launch::Resume
+    } else {
+        Launch::Fresh
+    };
+    match change_table(host, session, Some(&path), launch) {
+        Some(refused) => refused,
+        None => library_payload(host, session, http),
+    }
+}
+
+/// The refusal, or nothing once the table has changed.
+fn change_table(
+    host: &NativeHost,
+    session: &DeskSession,
+    scenario: Option<&Path>,
+    launch: Launch,
+) -> Option<DeskReply> {
+    let refuse =
+        |status, error: &str| json_reply(status, json!({"error": error}), session.cookies.clone());
+    if session.role != "gm" {
+        return Some(refuse(403, HOST_ONLY));
+    }
+    let Some(_pending) = host.begin_turn() else {
+        return Some(refuse(409, STILL_ANSWERING));
+    };
+    host.launch(scenario, launch)
+        .err()
+        .map(|error| refuse(400, &error))
+}
+
+fn rotate_invite(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    if session.role != "gm" {
+        return json_reply(403, json!({"error": HOST_ONLY}), session.cookies.clone());
+    }
+    let token = crate::host_http::random_secret();
+    match host.request(json!({"op": "rotate", "guest_token": token})) {
+        Ok(reply) if reply.get("ok") == Some(&json!(true)) => json_reply(
+            200,
+            json!({
+                "ok": true,
+                "guest_token": token,
+                "join_url": join_url(host, http),
+                "state_revision": revision_of(&host.snapshot()),
+            }),
+            session.cookies.clone(),
+        ),
+        Ok(reply) => json_reply(
+            400,
+            json!({"error": reply["message"].as_str().unwrap_or("the invite was not replaced")}),
+            session.cookies.clone(),
+        ),
+        Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
     }
 }
 
@@ -293,6 +493,7 @@ fn ensure_session(host: &NativeHost, http: &HttpMessage) -> Result<DeskSession, 
             "connection_id": held_id,
             "connection_token": held_token,
             "campaign_id": host.campaign_id,
+            "token": token,
         });
         if !held_seat.is_empty() {
             reconnect["seat"] = json!(held_seat);
@@ -478,9 +679,12 @@ fn catalog_call(
                 return Ok((200, view));
             }
         }
-        let (status, view) = host.catalog_request(request)?;
+        let (status, mut view) = host.catalog_request(request)?;
         if status == 200 {
             host.remember_catalog_view(key, &view);
+        }
+        if http.path == "/api/state" {
+            view["turn_pending"] = json!(false);
         }
         return Ok((status, view));
     }
@@ -506,24 +710,23 @@ fn overlay_catalog_session(
     let snapshot = host.snapshot();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
     let party = roster(&snapshot, campaign);
-    if session.role != "gm" {
-        if let Some(rows) = body.get_mut("seats").and_then(Value::as_array_mut) {
-            for row in rows {
-                let id = row
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let filled = party.iter().any(|seat| {
-                    seat.get("id").and_then(Value::as_str) == Some(id.as_str())
-                        && seat.get("filled") == Some(&json!(true))
-                });
-                row["open"] = json!(!filled);
-                row["filled"] = json!(filled);
-            }
-        } else if session.seat.is_empty() {
-            body["seats"] = json!(party);
+    // The worker holds no claims, so its rows say every seat is open.
+    for list in ["seats", "party"] {
+        for row in body
+            .get_mut(list)
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            let filled = party
+                .iter()
+                .any(|seat| seat["id"] == row["id"] && seat["filled"] == json!(true));
+            row["open"] = json!(!filled);
+            row["filled"] = json!(filled);
         }
+    }
+    if session.role != "gm" && session.seat.is_empty() && !body["seats"].is_array() {
+        body["seats"] = json!(party);
     }
     if session.role == "gm" {
         body["join_url"] = json!(join_url(host, http));
@@ -533,6 +736,10 @@ fn overlay_catalog_session(
     }
     if session.seat.is_empty() {
         body["seated"] = json!(false);
+    }
+    // A refusal carries the table beside its reason.
+    if let Some(state) = body.get_mut("state").filter(|state| state.is_object()) {
+        overlay_catalog_session(host, session, http, state);
     }
     strip_secrets(body, session.role == "gm");
 }
@@ -608,20 +815,47 @@ fn claim_seat(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> D
     }
 }
 
-fn release_seat(_host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
-    if session.role != "gm" {
-        return json_reply(
-            403,
-            json!({"error": "the host frees a seat"}),
-            session.cookies.clone(),
-        );
+fn release_seat(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    let body = parse_body(http);
+    let seat = body.get("seat").and_then(Value::as_str).unwrap_or("");
+    let released = host.client_request(json!({
+        "op": "release",
+        "connection_id": session.connection_id,
+        "connection_token": session.connection_token,
+        "seat": seat,
+    }));
+    let refuse =
+        |status, error: &str| json_reply(status, json!({"error": error}), session.cookies.clone());
+    match released {
+        Ok(reply) if reply.get("ok") == Some(&json!(true)) => {
+            let mut cookies = session.cookies.clone();
+            if session.seat == seat {
+                cookies.push(clear_cookie(SEAT_COOKIE));
+                cookies.push(clear_cookie(CLAIM_COOKIE));
+            }
+            let snapshot = host.snapshot();
+            let campaign = campaign_of(&snapshot, &host.campaign_id);
+            json_reply(
+                200,
+                json!({"ok": true, "seats": roster(&snapshot, campaign)}),
+                cookies,
+            )
+        }
+        Ok(reply) => {
+            let status = if reply["code"] == json!("DENIED") {
+                403
+            } else {
+                400
+            };
+            refuse(
+                status,
+                reply["message"]
+                    .as_str()
+                    .unwrap_or("that seat was not freed"),
+            )
+        }
+        Err(message) => refuse(400, &message),
     }
-    let _ = http;
-    json_reply(
-        400,
-        json!({"error": "Freeing a seat stays on the saved claim until the host restarts the table."}),
-        session.cookies.clone(),
-    )
 }
 
 fn run_act(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
@@ -1308,12 +1542,14 @@ fn revision_of(snapshot: &Value) -> i64 {
 }
 
 fn join_url(host: &NativeHost, http: &HttpMessage) -> String {
-    let host_header = header(http, "host");
-    let port = host_header
+    host.invite(header(http, "host"), desk_port(http))
+}
+
+fn desk_port(http: &HttpMessage) -> u16 {
+    header(http, "host")
         .rsplit_once(':')
         .and_then(|(_, port)| port.parse().ok())
-        .unwrap_or(80);
-    host.invite(host_header, port)
+        .unwrap_or(80)
 }
 
 fn token_role(host: &NativeHost, token: &str) -> Option<&'static str> {
@@ -1331,7 +1567,8 @@ fn protocol_body() -> Value {
     json!({"schema": hello.schema, "client": hello.client})
 }
 
-fn library_payload(host: &NativeHost, session: &DeskSession) -> DeskReply {
+/// Scenarios on disk, which one is on the table, and how a phone joins.
+fn library_payload(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
     if session.role != "gm" {
         return json_reply(
             403,
@@ -1345,18 +1582,90 @@ fn library_payload(host: &NativeHost, session: &DeskSession) -> DeskReply {
         .get("title")
         .and_then(Value::as_str)
         .unwrap_or(&host.campaign_id);
+    let whole = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let running = host.scenario().map(|path| whole(&path));
+    let running_file = running
+        .as_deref()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .unwrap_or(&host.campaign_id)
+        .to_string();
+    let mut files: Vec<PathBuf> = fs::read_dir(scenarios_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "yaml"))
+        .collect();
+    files.sort();
+    if let Some(running) = &running {
+        if running.is_file() && !files.iter().any(|path| whole(path) == *running) {
+            files.push(running.clone());
+        }
+    }
+    let mut scenarios: Vec<Value> = files
+        .iter()
+        .filter_map(|path| library_row(path, running.as_ref() == Some(&whole(path))))
+        .collect();
+    if running.is_none() {
+        scenarios.push(json!({"file": running_file, "title": title, "running": true}));
+    }
+    let port = desk_port(http);
+    let bases = crate::table_host::join_bases(header(http, "host"), port, &host.lan_ips());
     json_reply(
         200,
         json!({
-            "running_file": host.campaign_id,
-            "scenarios": [{
-                "file": host.campaign_id,
-                "title": title,
-                "running": true,
-            }],
+            "ok": true,
+            "running_file": running_file,
+            "running_title": title,
+            "token": host.host_token(),
+            "bases": bases,
+            "join_url": join_url(host, http),
+            "public_url": host.public_url(),
+            "scenarios": scenarios,
         }),
         session.cookies.clone(),
     )
+}
+
+/// One scenario on the shelf. A file with nowhere to start, such as a journal
+/// kept beside its scenario, is left off.
+fn library_row(path: &Path, running: bool) -> Option<Value> {
+    let file = path.file_name()?.to_str()?;
+    let (document, _) = match crate::content::import_table_file(
+        &path.to_string_lossy(),
+        crate::content::TABLE_KEYS,
+    ) {
+        Ok(read) => read,
+        Err(error) => {
+            return Some(json!({
+                "file": file, "running": running, "error": error,
+                "title": path.file_stem()?.to_str()?,
+            }))
+        }
+    };
+    let document = document?;
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_string();
+    let start = text(&document, "starting_location");
+    let place = document["locations"]
+        .as_array()?
+        .iter()
+        .find(|place| place["id"].as_str() == Some(start.as_str()))?;
+    let ready = crate::scenario_check::issues(&document)
+        .iter()
+        .all(|issue| issue.starts_with("warning:"));
+    ready.then(|| {
+        json!({
+            "file": file,
+            "running": running,
+            "id": text(&document, "id"),
+            "title": text(&document, "title"),
+            "ruleset": text(&document, "ruleset"),
+            "description": text(&document, "description"),
+            "setup": text(&document, "setup"),
+            "start": place["name"].as_str().unwrap_or(&start),
+        })
+    })
 }
 
 fn gm_world(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
@@ -1925,7 +2234,13 @@ fn html(status: u16, body: &str, cookies: Vec<String>) -> DeskReply {
 fn strip_secrets(value: &mut Value, gm: bool) {
     match value {
         Value::Object(map) => {
-            map.remove("tokens");
+            // A book may name its own tokens, such as map counters.
+            if map
+                .get("tokens")
+                .is_some_and(|tokens| tokens["host"].is_string() || tokens["guest"].is_string())
+            {
+                map.remove("tokens");
+            }
             map.remove("connection_tokens");
             map.remove("host_token");
             map.remove("guest_token");

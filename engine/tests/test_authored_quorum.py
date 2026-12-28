@@ -96,6 +96,9 @@ def test_custom_protocol_plays_on_desk_and_stays_pinned(variant, tmp_path):
 
         ok, err, state = app.run_act({"type": "retrieve", "actor": "wing"})
         assert ok, err
+        assert state["waiting"] and state["quorum"]["ledger"][-1]["id"] == "relay.status"
+        ok, err, state = app.run_act({"type": "continue_roll"})
+        assert ok, err
         assert state["quorum"]["ledger"][-1]["id"] == "arrival.vector"
         assert state["last_theater"]["family"] == "quorum"
         assert app.engine.campaign.entities["wing"].data["attention"] == 1

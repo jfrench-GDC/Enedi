@@ -1310,6 +1310,14 @@ def _resume(engine, pending, choice, command_id=None):
     return _settle(engine, runner, runner.procedures[pending["name"]], pending["actor"], runner._drive(), executor)
 
 
+def _told(outputs):
+    margin = outputs.get("margin")
+    told = {"outputs": dict(outputs)}
+    if isinstance(margin, (int, float)) and not isinstance(margin, bool):
+        told["margin"] = margin
+    return told
+
+
 def _settle(engine, runner, row, actor, result, executor, command=None):
     from .engine import EngineError
     from .state import EventRecord, RollRecord, new_id, now
@@ -1389,12 +1397,11 @@ def _settle(engine, runner, row, actor, result, executor, command=None):
             raise EngineError("Missing scenario fact")
     outputs = result.get("outputs") if isinstance(result.get("outputs"), dict) else {}
     success = outputs.get("success")
+    shown = core_bridge.split_outputs(session.get("document") or engine.procedure_doc, name, outputs)
     public = {"kind": "kernel_action", "action": name, "actor": actor, "label": row["label"],
-              "roll": receipt.get("exploded_total", _numeric_total(drawn[0][1])) if drawn else None,
-              "outputs": dict(outputs)}
-    margin = outputs.get("margin")
-    if isinstance(margin, (int, float)) and not isinstance(margin, bool):
-        public["margin"] = margin
+              "roll": (receipt.get("exploded_total", _numeric_total(drawn[0][1]))
+                       if drawn and shown["dice"] else None),
+              **_told(shown["table"])}
     if resolution.get("id") in ("success", "failure", "resolved"):
         public["outcome"] = {"id": resolution["id"], "label": resolution.get("label") or "Resolved"}
         if "hit" in resolution:
@@ -1426,4 +1433,6 @@ def _settle(engine, runner, row, actor, result, executor, command=None):
         raise
     finally:
         engine.persist = persist
-    return public
+    mine = shown["actor"]
+    # Only the caller gets this part. The log, the receipt and the transcript do not.
+    return {**public, "own": _told({**shown["table"], **mine})} if mine else public

@@ -106,7 +106,7 @@ class PythonRelayRetrieve(unittest.TestCase):
             NATIVE_STILL,
         )
         self.assertIn(
-            "Engine.quorum_move still retrieves against opacity from the catalog",
+            "new Relay Compact campaigns pin retrieve checks to Rust",
             NATIVE_STILL,
         )
 

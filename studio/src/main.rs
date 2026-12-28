@@ -4581,6 +4581,43 @@ mod tests {
         assert_eq!(stored, Some(1), "a refused play leaves the authored start");
     }
 
+    #[test]
+    fn m2_blank_studio_book_runs_on_the_installed_seat() {
+        let mut rt = authored_tide_house();
+        set_character_number(&mut rt, "mara", "tide", 1);
+        rt.state.show_design(model::DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-tracks");
+        settle(&mut rt);
+        click(&mut rt, "definition-resources-tide");
+        settle(&mut rt);
+        click(
+            &mut rt,
+            "definition-tide-house-resources-tide-visibility-owner",
+        );
+        settle(&mut rt);
+
+        let book = rt.state.open_book_doc().expect("blank ruleset draft");
+        let played = run_book_probe(
+            book,
+            "import json, sys\n\
+             from tests._m2_studio_publication import prove_blank_studio_book\n\
+             json.dump(prove_blank_studio_book(json.load(sys.stdin)), sys.stdout)",
+        );
+        assert_eq!(
+            played["outcomes"],
+            serde_json::json!([{"hit": false, "roll": 5}, {"hit": true, "roll": 15}])
+        );
+        assert_eq!(
+            played["action"].as_str(),
+            rt.state
+                .drafts
+                .get("@engine.proc")
+                .map(|edit| edit.text.as_str())
+        );
+    }
+
     fn set_character_number(rt: &mut Runtime<Studio>, person: &str, field: &str, value: i64) {
         let book_id = rt.state.book.clone().unwrap_or_default();
         if let Some(book) = rt.state.books.iter_mut().find(|book| book.id == book_id) {
@@ -7109,6 +7146,10 @@ with tempfile.TemporaryDirectory() as directory:
 "#;
 
     fn save_book(book: &model::Book) -> serde_json::Value {
+        run_book_probe(book, SAVE_BOOK)
+    }
+
+    fn run_book_probe(book: &model::Book, script: &str) -> serde_json::Value {
         use std::io::Write;
         use std::process::Stdio;
         let engine = crate::hold::engine_root();
@@ -7116,11 +7157,11 @@ with tempfile.TemporaryDirectory() as directory:
         let mut command = std::process::Command::new("python3");
         command
             .arg("-c")
-            .arg(SAVE_BOOK)
+            .arg(script)
             .current_dir(&engine)
             .env(
                 "PYTHONPATH",
-                format!("{}:{}", engine.display(), studio.display()),
+                std::env::join_paths([&engine, &studio]).unwrap(),
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -7951,6 +7992,94 @@ with tempfile.TemporaryDirectory() as directory:
                 shoot(&mut rt, "procedure");
             }
         }
+    }
+
+    /// Quorum Engine editor with the Move name field. `cargo test shoot_quorum_move_name -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_quorum_move_name() {
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
+        let mut rt = Runtime::new(Studio::sample(), view, (1400.0, 1600.0), env);
+        rt.frame(0.0);
+        rt.state.show_my_rules();
+        rt.state.draft_name = rune::TextEdit::new("Rename Quorum");
+        rt.state.write_ruleset();
+        rt.state.show_design(model::DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.start_engine_named(model::EngineSpec::QUORUM);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "quorum-choose-propose");
+        settle(&mut rt);
+        std::fs::create_dir_all("/tmp/engine").ok();
+        paint_studio(&mut rt, 2800, 3200, "/tmp/engine/quorum-move-name.png");
+        click(&mut rt, "quorum-move-id");
+        press(&mut rt, rune::Key::End);
+        for _ in 0..16 {
+            press(&mut rt, rune::Key::Backspace);
+        }
+        type_into(&mut rt, "lodge");
+        click(&mut rt, "quorum-choose-cite");
+        settle(&mut rt);
+        click(&mut rt, "quorum-choose-lodge");
+        settle(&mut rt);
+        paint_studio(&mut rt, 2800, 3200, "/tmp/engine/quorum-move-renamed.png");
+        click(&mut rt, "quorum-move-id");
+        press(&mut rt, rune::Key::End);
+        for _ in 0..16 {
+            press(&mut rt, rune::Key::Backspace);
+        }
+        type_into(&mut rt, "Lodge Move");
+        rt.state.check();
+        rt.invalidate();
+        settle(&mut rt);
+        paint_studio(&mut rt, 2800, 3200, "/tmp/engine/quorum-move-invalid.png");
+
+        rt.state.surface = model::Surface::Desk;
+        rt.state.table_state = Some(serde_json::json!({
+            "status":"active",
+            "pc":{"role":"Archivist","attention":2,"refresh_attention":3},
+            "system":{"id":"quorum","family":"quorum","sheet":"quorum","hands":true,
+                "rail":{"play":"Frame","you":"Role","pack":"Ledger","hands":"Pulse"},
+                "layout":{"player":{"play":["actions"],"hero":["sheet"],"pack":["pack"],"hands":["hands"]}}},
+            "quorum":{"frame":[{"id":"w1","text":"Protect the signal","cites":["f1"]}],
+                 "ledger":[{"id":"f1","text":"The beacon is active"}],"cache_remaining":1,
+                 "offers":[
+                    {"id":"lodge","op":"insert_warrant"},
+                    {"id":"contest","op":"open_challenge"},
+                    {"id":"ground","op":"add_cites"},
+                    {"id":"rewrite","op":"amend_warrant"},
+                    {"id":"fetch","op":"reveal_fact"},
+                    {"id":"bind","op":"seal_frame"},
+                    {"id":"hold","op":"wait"}
+                 ],
+                 "desk":{"frame_label":"Frame","ledger_label":"Ledger",
+                    "frame_summary":"Frame: 1 warrant","ledger_summary":"Ledger: 1 fact",
+                    "frame_count":1,"ledger_count":1,"visible":true}}
+        }));
+        rt.invalidate();
+        settle(&mut rt);
+        paint_studio(&mut rt, 2800, 3200, "/tmp/engine/quorum-desk-renamed.png");
+
+        rt.state.table_state = Some(serde_json::json!({
+            "status":"active",
+            "pc":{"role":"Archivist","attention":2,"refresh_attention":3},
+            "system":{"id":"quorum","family":"quorum","sheet":"quorum","hands":true,
+                "rail":{"play":"Frame","you":"Role","pack":"Ledger","hands":"Pulse"},
+                "layout":{"player":{"play":["actions"],"hero":["sheet"],"pack":["pack"],"hands":["hands"]}}},
+            "quorum":{"frame":[{"id":"w1","text":"Protect the signal","cites":["f1"]}],
+                 "ledger":[{"id":"f1","text":"The beacon is active"}],"cache_remaining":1,
+                 "desk":{"frame_label":"Frame","ledger_label":"Ledger",
+                    "frame_summary":"Frame: 1 warrant","ledger_summary":"Ledger: 1 fact",
+                    "frame_count":1,"ledger_count":1,"visible":true}}
+        }));
+        rt.invalidate();
+        settle(&mut rt);
+        paint_studio(&mut rt, 2800, 3200, "/tmp/engine/quorum-desk-revise.png");
     }
 
     /// The Engine page for a few families, tall. `cargo test shoot_engine_values -- --ignored`.
@@ -8842,9 +8971,12 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(rt.find("quorum-cue-ledger").is_some());
         assert!(rt.find("quorum-frame").is_some());
         assert!(rt.find("quorum-challenge-w1").is_some());
+        assert!(rt.find("quorum-revise-w1").is_some());
         assert!(rt.find("quorum-retrieve").is_some());
         click(&mut rt, "quorum-propose");
         assert!(rt.state.desk_line.text.contains("propose a warrant"));
+        click(&mut rt, "quorum-revise-w1");
+        assert!(rt.state.desk_line.text.contains("revise warrant w1"));
         click(&mut rt, "quorum-cue-ledger");
         assert_eq!(rt.state.desk_tab, "pack");
         assert!(rt.find("quorum-ledger").is_some());
@@ -8858,6 +8990,110 @@ with tempfile.TemporaryDirectory() as directory:
         rt.frame(0.0);
         assert!(rt.find("quorum-frame").is_some());
         assert!(rt.find("quorum-pass").is_none());
+    }
+
+    #[test]
+    fn quorum_desk_uses_the_authored_move_names() {
+        let mut rt = studio();
+        rt.state.surface = model::Surface::Desk;
+        rt.state.table_state = Some(serde_json::json!({
+            "status":"active",
+            "pc":{"role":"Archivist","attention":2,"refresh_attention":3},
+            "system":{"id":"quorum","family":"quorum","sheet":"quorum","hands":true,
+                "rail":{"play":"Frame","you":"Role","pack":"Ledger","hands":"Pulse"},
+                "layout":{"player":{"play":["actions"],"hero":["sheet"],"pack":["pack"],"hands":["hands"]}}},
+            "quorum":{"frame":[{"id":"w1","text":"Protect the signal","cites":["f1"]}],
+                 "ledger":[{"id":"f1","text":"The beacon is active"}],"cache_remaining":1,
+                 "offers":[
+                    {"id":"lodge","op":"insert_warrant"},
+                    {"id":"contest","op":"open_challenge"},
+                    {"id":"ground","op":"add_cites"},
+                    {"id":"rewrite","op":"amend_warrant"},
+                    {"id":"fetch","op":"reveal_fact"},
+                    {"id":"bind","op":"seal_frame"},
+                    {"id":"hold","op":"wait"}
+                 ],
+                 "desk":{"frame_label":"Frame","ledger_label":"Ledger",
+                    "frame_summary":"Frame: 1 warrant","ledger_summary":"Ledger: 1 fact",
+                    "frame_count":1,"ledger_count":1,"visible":true}}
+        }));
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("quorum-lodge").is_some());
+        assert!(rt.find("quorum-contest-w1").is_some());
+        assert!(rt.find("quorum-rewrite-w1").is_some());
+        assert!(rt.find("quorum-fetch").is_some());
+        assert!(rt.find("quorum-bind").is_some());
+        assert!(rt.find("quorum-hold").is_some());
+        assert!(rt.find("quorum-propose").is_none());
+        assert!(rt.find("quorum-revise-w1").is_none());
+        click(&mut rt, "quorum-lodge");
+        assert!(rt.state.desk_line.text.contains("lodge a warrant"));
+        click(&mut rt, "quorum-rewrite-w1");
+        assert!(rt.state.desk_line.text.contains("rewrite warrant w1"));
+    }
+
+    #[test]
+    fn quorum_engine_renames_a_move_from_the_name_field() {
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_name = rune::TextEdit::new("Rename Quorum");
+        rt.state.write_ruleset();
+        rt.state.show_design(model::DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.start_engine_named(model::EngineSpec::QUORUM);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "quorum-choose-propose");
+        settle(&mut rt);
+        assert!(rt.find("quorum-move-id").is_some());
+        click(&mut rt, "quorum-move-id");
+        press(&mut rt, rune::Key::End);
+        for _ in 0..16 {
+            press(&mut rt, rune::Key::Backspace);
+        }
+        type_into(&mut rt, "lodge");
+        click(&mut rt, "quorum-choose-cite");
+        settle(&mut rt);
+        let draft = rt.state.engine_draft().unwrap();
+        let lodge = draft
+            .quorum
+            .as_ref()
+            .unwrap()
+            .moves
+            .iter()
+            .find(|row| row.id == "lodge")
+            .unwrap();
+        assert_eq!(lodge.op.as_deref(), Some("insert_warrant"));
+        assert!(rt.find("quorum-choose-lodge").is_some());
+        assert!(rt.find("quorum-choose-propose").is_none());
+        click(&mut rt, "quorum-choose-lodge");
+        settle(&mut rt);
+        click(&mut rt, "quorum-move-id");
+        press(&mut rt, rune::Key::End);
+        for _ in 0..16 {
+            press(&mut rt, rune::Key::Backspace);
+        }
+        type_into(&mut rt, "Lodge Move");
+        click(&mut rt, "quorum-check");
+        settle(&mut rt);
+        assert!(rt.find("engine-note").is_some());
+        assert!(rt.state.engine_draft().unwrap().note.contains("Lodge Move"));
+        assert_eq!(
+            rt.state
+                .engine_draft()
+                .unwrap()
+                .quorum
+                .as_ref()
+                .unwrap()
+                .moves
+                .iter()
+                .find(|row| row.op.as_deref() == Some("insert_warrant"))
+                .unwrap()
+                .id,
+            "lodge"
+        );
     }
 
     #[test]

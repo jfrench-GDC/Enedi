@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const MAX_LOOP_BYTES: usize = 24 * 1024 * 1024;
-const MAX_PORTRAIT_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_LOOP_BYTES: usize = 24 * 1024 * 1024;
+pub const MAX_PORTRAIT_BYTES: usize = 8 * 1024 * 1024;
 
 const AUDIO_EXT: &[(&str, &str)] = &[
     (".ogg", "audio/ogg"),

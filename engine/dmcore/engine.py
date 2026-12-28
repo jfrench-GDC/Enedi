@@ -502,6 +502,8 @@ class Engine:
         runtime = campaign.runtime or {}
         checks = runtime if runtime.get("kind") == "checks" else runtime.get("check")
         self._check_spec = deepcopy(checks["spec"]) if checks else None
+        self._frame_pinned = self._check_spec is not None and "frame" in self._check_spec
+        self._frame_program = self._check_spec.get("frame") if self._frame_pinned else None
         self._kernel_executor = runtime.get("executor") if runtime.get("kind") == "declarative" else None
         from .wave3_play import procedure_document
         self.procedure_doc = procedure_document(campaign.runtime)
@@ -660,7 +662,8 @@ class Engine:
         previous = getattr(self, "_in_seated_command", False)
         self._in_seated_command = True
         try:
-            result = self.quorum_move(actor, "retrieve")
+            result = self.quorum_move(actor, resume.get("frame_move", "retrieve"),
+                                      **resume.get("move_inputs", {}))
         finally:
             self._resume_check = None
             self._in_seated_command = previous
@@ -1144,6 +1147,16 @@ class Engine:
     @property
     def supports_quorum(self) -> bool:
         return self._quorum_protocol is not None
+
+    def quorum_move_ids(self) -> tuple[str, ...]:
+        from .frame_play import move_bindings
+
+        return tuple(move for move, _ in move_bindings(self))
+
+    def quorum_move_ops(self) -> dict[str, str]:
+        from .frame_play import move_bindings
+
+        return dict(move_bindings(self))
 
     def _kernel_actor(self, actor: str) -> Entity:
         ent = self.campaign.entities.get(actor) if isinstance(actor, str) else None
@@ -4962,25 +4975,7 @@ class Engine:
             return out
         # Schedule — captain_delay still shifts dock cast_off for legacy feel.
         delay = int(scene.get("captain_delay") or 0) if isinstance(scene, dict) else 0
-        due_raw = clocklib.advance_schedule(clock, runtime)
-        # Re-map due beats when delay pushes cast_off and later beats.
-        if delay:
-            token = int(runtime.get("token") or 0)
-            cast_at = 0
-            for beat in clock.get("beats") or []:
-                if isinstance(beat, dict) and str(beat.get("op") or beat.get("do") or "") == "cast_off":
-                    cast_at = int(beat.get("after") or beat.get("after_round") or 0)
-                    break
-            due_raw = []
-            fired = {str(x) for x in (runtime.get("fired") or [])}
-            for index, beat in enumerate(clock.get("beats") or []):
-                if not isinstance(beat, dict):
-                    continue
-                when = int(beat.get("after") or beat.get("after_round") or 0)
-                due = when + delay if delay and cast_at and when >= cast_at else when
-                key = f"{when}:{beat.get('op') or beat.get('do') or 'note'}"
-                if due == token and key not in fired:
-                    due_raw.append((key, dict(beat)))
+        due_raw = clocklib.advance_schedule(clock, runtime, delay=delay)
         keys = []
         for key, beat in due_raw:
             row = self._fire_clock_beat(actor, owner, clock, beat, scene, ctx)
@@ -5026,6 +5021,9 @@ class Engine:
         # Normalize for legacy runner.
         legacy = dict(beat)
         legacy["do"] = op
+        if ctx.get("kind") in ("place_round", "world_round") and actor is not None:
+            from . import dicebound_play
+            dicebound_play.mark_beat(self, actor.id, op)
         line = self._run_clock_beat(actor, scene if isinstance(scene, dict) else {}, legacy, owner=owner)
         row = {
             "kind": "clock",
@@ -8685,6 +8683,12 @@ class Engine:
 
     def order_quorum_actions(self, actions: list[dict]) -> list[dict]:
         """Sort authored protocol moves within a batch, preserving other action slots."""
+        if self._frame_pinned:
+            from .frame_play import project
+
+            order = project(type="order", program=self._frame_program,
+                            moves=[spec.get("type") for spec in actions])["order"]
+            return [actions[i] for i in order]
         if self.runtime_host != kernels.PROTOCOL_HOST:
             return actions
         from .engines import quorum
@@ -8693,11 +8697,17 @@ class Engine:
                                          protocol=self._quorum_protocol))
         return [next(ordered) if move else spec for spec, move in zip(actions, is_move)]
 
-    def quorum_snapshot(self) -> dict:
+    def quorum_snapshot(self, actor: str | None = None) -> dict:
         """Public Quorum block for serve / desk."""
         from . import engines as _eng
         if not self.supports_quorum or self._quorum_meta() is None:
             return {}
+        if self._frame_pinned:
+            from .frame_play import project, snapshot
+
+            view = project(type="inspect", actor=actor, **snapshot(self))
+            view["desk"] = _eng.quorum.desk_find_cues(view["frame"], view["ledger"])
+            return view
         state = self._quorum_state()
         frame = list(state.get("frame") or [])
         ledger = list(state.get("ledger") or [])
@@ -8735,12 +8745,28 @@ class Engine:
             command_id = kwargs.pop("command_id", None)
             spec = {"type": str(move or kwargs.get("type") or "").strip().lower(),
                     "actor": actor, **kwargs}
+            if self.supports_quorum and spec["type"] not in self.quorum_move_ids():
+                raise EngineError(f"unknown Quorum move {spec['type']!r}")
             if command_id:
                 spec["command_id"] = command_id
             return self._direct_seated(spec, lambda result: {
                 key: value for key, value in result.items() if key != "ok"
             })
-        from . import engines as _eng
+        from . import core_bridge, engines as _eng
+
+        if self._frame_pinned:
+            from . import frame_play
+
+            try:
+                return frame_play.move(self, self._resolve(actor),
+                                       str(move or kwargs.get("type") or "").strip().lower(), kwargs)
+            except core_bridge.ProcedureError as exc:
+                raise EngineError(str(exc)) from exc
+
+        try:
+            core_bridge.require_python_gameplay("legacy Frame move")
+        except core_bridge.ProcedureError as exc:
+            raise EngineError(str(exc)) from exc
         protocol = self._quorum_protocol
         if protocol is None:
             raise EngineError("Quorum moves require the Quorum ruleset")
@@ -8773,8 +8799,14 @@ class Engine:
             raise EngineError(f"{ent.name} needs {cost} Attention (has {attention})")
 
         act_pulse = int(state.get("pulse") or 1)
+        from .creation.quorum import role_label
         payload: dict = {
-            "kind": "quorum_move", "move": move, "actor": ent.id, "role": role,
+            "kind": "quorum_move", "move": move, "actor": ent.id, "actor_name": ent.name,
+            "role": role, "role_label": role_label(role), "op": {
+                "cite": "add_cites", "challenge": "open_challenge", "revise": "amend_warrant",
+                "propose": "insert_warrant", "retrieve": "reveal_fact", "seal": "seal_frame",
+                "pass": "wait",
+            }.get(move),
             # Act-time pulse for graph projection (``pulse`` may advance on close).
             "pulse": act_pulse,
             "in_pulse": act_pulse,
@@ -8825,14 +8857,14 @@ class Engine:
         from . import engines as _eng
         text = str(kwargs.get("text") or kwargs.get("warrant") or "").strip()
         if not text:
-            raise EngineError("propose needs warrant text")
+            raise EngineError("the warrant needs text")
         cites = kwargs.get("cites") or []
         if isinstance(cites, str):
             cites = [c.strip() for c in cites.split(",") if c.strip()]
         cites = [str(c).strip() for c in cites if str(c).strip()]
         gap = bool(kwargs.get("gap"))
         if not cites and not gap:
-            raise EngineError("propose needs cites from the Ledger or gap: true")
+            raise EngineError("the warrant needs a Ledger cite or an honest Gap")
         ledger_ids = {str(f.get("id")) for f in (state.get("ledger") or []) if isinstance(f, dict)}
         for cid in cites:
             if cid not in ledger_ids:
