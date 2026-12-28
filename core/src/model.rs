@@ -53,14 +53,45 @@ record!(Ruleset {
     rules: Rules,
     presentation: Presentation,
 });
-record!(#[derive(Default)] Rules {
-    owners: Vec<Owner>, fields: Vec<Field>, facts: Vec<Fact>, tracks: Vec<Balance>, resources: Vec<Balance>,
-    dice: Vec<Die>, zones: Vec<Zone>, decks: Vec<Deck>, object_types: Vec<ObjectType>,
-    templates: Vec<Template>, places: Vec<Place>, connections: Vec<Connection>,
-    climates: Vec<Climate>, conditions: Vec<Condition>, clocks: Vec<Clock>,
-    tables: Vec<Table>, values: Vec<Field>, procedures: Vec<Procedure>,
-    actions: Vec<Action>, seats: Vec<Seat>, book_entries: Vec<BookEntry>, book_links: Vec<BookLink>,
-});
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Rules {
+    pub owners: Vec<Owner>,
+    pub fields: Vec<Field>,
+    pub facts: Vec<Fact>,
+    pub tracks: Vec<Balance>,
+    pub resources: Vec<Balance>,
+    pub dice: Vec<Die>,
+    pub zones: Vec<Zone>,
+    pub decks: Vec<Deck>,
+    pub object_types: Vec<ObjectType>,
+    pub templates: Vec<Template>,
+    pub places: Vec<Place>,
+    pub connections: Vec<Connection>,
+    pub climates: Vec<Climate>,
+    pub conditions: Vec<Condition>,
+    pub clocks: Vec<Clock>,
+    pub tables: Vec<Table>,
+    pub values: Vec<Field>,
+    pub procedures: Vec<Procedure>,
+    pub actions: Vec<Action>,
+    pub seats: Vec<Seat>,
+    pub book_entries: Vec<BookEntry>,
+    pub book_links: Vec<BookLink>,
+    /// Played cards, with the icons a pile reading counts. Empty when none are declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<Card>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Card {
+    pub id: String,
+    pub owner: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub icons: BTreeMap<String, i64>,
+}
 record!(Owner {
     id: String,
     scope: Scope
@@ -101,6 +132,9 @@ pub struct Balance {
     pub sheet: Option<SheetBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other_write: Option<bool>,
+    /// Tracks are shared unless explicitly stored once per character.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub per_character: Option<bool>,
     /// Who may see this balance. Absent keeps the current seat view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<Visibility>,
@@ -126,6 +160,38 @@ pub struct Zone {
     /// Cards placed here when the zone is declared. Empty when it starts bare.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cards: Vec<String>,
+    /// Only these icon totals may defend against an action targeting the owner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opposed_icons: Vec<String>,
+    /// Cards each actor starts with. Empty uses `cards` for every actor.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub starts: BTreeMap<String, Vec<String>>,
+}
+
+/// A stored procedure expression. The host document keeps the original shape.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(transparent)]
+pub struct JsonExpr(pub serde_json::Value);
+
+impl JsonSchema for JsonExpr {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "JsonExpr".into()
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "A stored number, boolean, or condition the procedure names.",
+            "oneOf": [
+                {"type": "object"},
+                {"type": "array"},
+                {"type": "boolean"},
+                {"type": "integer"},
+                {"type": "number"},
+                {"type": "string"},
+                {"type": "null"}
+            ]
+        })
+    }
 }
 record!(Deck {id:String,owner:String,zone:String,cards:Vec<String>});
 record!(ObjectType {id:String,owner:String,fields:Vec<String>});
@@ -179,6 +245,14 @@ pub struct Procedure {
     /// When the procedure may be offered. Absent when it is always available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub available: Option<Guard>,
+    /// An explicit audience for actions that select someone in the scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<ProcedureTarget>,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcedureTarget {
+    OtherActor,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -186,6 +260,9 @@ pub enum FaceValue {
     Number(i64),
     Symbol(String),
     Blank,
+    /// Named pips on one character-die face. Numbers on an instrument still
+    /// use `Number`; a face's pip count is not its numerical roll value.
+    Pips(BTreeMap<String, i64>),
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -432,6 +509,9 @@ pub enum Step {
         seat: String,
         prompt: String,
         options: Vec<ChoiceOption>,
+        /// Seats that answer together. Empty when only `seat` answers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        participants: Vec<String>,
     },
     Check {
         die: String,
@@ -491,6 +571,10 @@ pub enum Step {
     Invoke {
         ability: String,
         window: Window,
+        /// A before or after window can always be passed. A reaction uses this
+        /// flag: true lets the seat pass, false requires the play.
+        #[serde(default = "default_true")]
+        optional: bool,
     },
     Compare {
         left: Amount,
@@ -504,4 +588,26 @@ pub enum Step {
         pass: Vec<Effect>,
         fail: Vec<Effect>,
     },
+    /// Store a compared margin. Later steps read the named result.
+    Diff {
+        name: String,
+        left: Amount,
+        right: Amount,
+    },
+    /// Store a named number or boolean for a later branch.
+    Hold {
+        name: String,
+        kind: String,
+        value: JsonExpr,
+    },
+    /// Run one effect list when a stored condition holds.
+    WhenCalc {
+        when: JsonExpr,
+        pass: Vec<Effect>,
+        fail: Vec<Effect>,
+    },
+}
+
+fn default_true() -> bool {
+    true
 }

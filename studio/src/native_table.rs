@@ -1279,13 +1279,11 @@ pub mod tests {
         assert!(refused.is_err(), "{refused:?}");
         let foe = townsman_after_rounds(port, &token);
         let before = foe_hp(&foe);
-        let struck = desk_http(
+        let struck = post_and_continue(
             port,
             &token,
-            true,
-            "POST",
             "/api/strike",
-            Some(&json!({"target": foe["id"], "attribute": "Brawn"})),
+            &json!({"target": foe["id"], "attribute": "Brawn"}),
         )
         .expect("strike the Red Townsman");
         let after = foe_hp_of(&struck, "Red Townsman").unwrap_or_else(|| {
@@ -1327,10 +1325,24 @@ pub mod tests {
             .and_then(|rows| rows.iter().find(|row| row["name"] == name).map(foe_hp))
     }
 
+    /// Send a command, then press Continue for each roll it stops on.
+    fn post_and_continue(
+        port: u16,
+        token: &str,
+        path: &str,
+        body: &Value,
+    ) -> Result<Value, String> {
+        let mut state = desk_http(port, token, true, "POST", path, Some(body))?;
+        while state["roll_continue"] == true {
+            let next = json!({"type": "continue_roll"});
+            state = desk_http(port, token, true, "POST", "/api/act", Some(&next))?;
+        }
+        Ok(state)
+    }
+
     fn townsman_after_rounds(port: u16, token: &str) -> Value {
         for _ in 0..8 {
-            let round = desk_http(port, token, true, "POST", "/api/round", Some(&json!({})))
-                .expect("round");
+            let round = post_and_continue(port, token, "/api/round", &json!({})).expect("round");
             if let Some(foe) = round["enemies"].as_array().and_then(|rows| {
                 rows.iter()
                     .find(|row| row["name"] == "Red Townsman")
@@ -1394,13 +1406,11 @@ pub mod tests {
         assert!(held_lantern(&taken), "{taken}");
         let foe = townsman_after_rounds(port, &token);
         let before = foe_hp(&foe);
-        let struck = desk_http(
+        let struck = post_and_continue(
             port,
             &token,
-            true,
-            "POST",
             "/api/strike",
-            Some(&json!({"target": foe["id"], "attribute": "Brawn"})),
+            &json!({"target": foe["id"], "attribute": "Brawn"}),
         )
         .expect("strike");
         let wounded = foe_hp_of(&struck, "Red Townsman").unwrap_or_else(|| {
@@ -1602,7 +1612,7 @@ pub mod tests {
         };
         let desk = open(true);
         let post = |path: &str, body: Value| {
-            desk_http(desk.port, desk.token(), true, "POST", path, Some(&body))
+            post_and_continue(desk.port, desk.token(), path, &body)
                 .unwrap_or_else(|err| panic!("{path}: {err}"))
         };
         let holds = |state: &Value| {

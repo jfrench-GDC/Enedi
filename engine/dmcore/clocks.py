@@ -46,6 +46,16 @@ def legacy_place_clocks(raw) -> list[dict]:
             beat["miss_text"] = str(row.get("miss_text") or "")
         if isinstance(row.get("effect"), dict):
             beat["effect"] = dict(row["effect"])
+        if row.get("status"):
+            beat["status"] = row.get("status")
+        if row.get("rounds") is not None:
+            beat["rounds"] = row.get("rounds")
+        if row.get("item"):
+            beat["item"] = str(row.get("item") or "").strip()
+        if row.get("ability") is not None:
+            beat["ability"] = row.get("ability")
+        if row.get("event"):
+            beat["event"] = str(row.get("event") or "").strip()
         beats.append(beat)
     if not beats:
         return []

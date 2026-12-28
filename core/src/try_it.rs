@@ -85,12 +85,14 @@ fn sample(payload: &Value) -> Value {
     if let Some(force) = payload.get("force") {
         session["force"] = force.clone();
     }
-    let actor = payload
-        .get("seat")
-        .and_then(Value::as_str)
-        .filter(|name| !name.is_empty())
-        .unwrap_or("table");
-    let play = json!({
+    let named = |key: &str| {
+        payload
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+    };
+    let actor = named("actor").or_else(|| named("seat")).unwrap_or("table");
+    let mut play = json!({
         "schema": 1,
         "type": "play",
         "id": "sample-1",
@@ -98,6 +100,10 @@ fn sample(payload: &Value) -> Value {
         "actor": actor,
         "inputs": inputs,
     });
+    if let Some(target) = named("target") {
+        play["target"] = json!(target);
+        play["view"] = scene(&session["document"], &procedure, actor, target);
+    }
     let mut body = match apply_command(&session.to_string(), &play.to_string()) {
         Ok(text) => serde_json::from_str(&text).unwrap_or(json!({})),
         Err(error) => {
@@ -135,12 +141,92 @@ fn sample(payload: &Value) -> Value {
                 rows[start..].to_vec()
             }).unwrap_or_default(),
             "pool": pool_counts(session.get("values")),
+            "zones": session.get("zones").cloned().unwrap_or(json!({})),
         },
     });
     if !fixture.is_null() {
         out["fixture"] = fixture;
     }
     out
+}
+
+/// The place an isolated try happens in: the actor, the chosen target, and
+/// anyone else the document deals starting cards to. Only the procedure being
+/// tried is offered, as in the Python bench.
+fn scene(document: &Value, procedure: &str, actor: &str, target: &str) -> Value {
+    let rows = |key: &str| {
+        document
+            .get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut names = vec![actor.to_string()];
+    let dealt: Vec<String> = rows("zones")
+        .iter()
+        .filter_map(|zone| zone["starts"].as_object())
+        .flat_map(|starts| starts.keys().cloned())
+        .collect();
+    for name in std::iter::once(target.to_string()).chain(dealt) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let seats: Vec<Value> = names
+        .iter()
+        .map(|name| {
+            json!({
+                "id": name, "name": name, "kind": if name == actor { "pc" } else { "enemy" },
+                "location": "try", "alive": true, "hidden": false,
+            })
+        })
+        .collect();
+    let by_id = |key: &str| -> Value {
+        rows(key)
+            .into_iter()
+            .filter_map(|row| Some((row["id"].as_str()?.to_string(), row)))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    let mut zones = json!({});
+    for zone in rows("zones") {
+        let Some(id) = zone["id"].as_str() else {
+            continue;
+        };
+        let opening = zone.get("initial").cloned().unwrap_or(json!([]));
+        if zone["owner"] == "personal" {
+            for name in &names {
+                let cards = zone["starts"].get(name.as_str()).unwrap_or(&opening);
+                zones[format!("{name}/{id}")] = cards.clone();
+            }
+        } else {
+            zones[id] = opening;
+        }
+    }
+    let profile: serde_json::Map<String, Value> = rows("values")
+        .iter()
+        .filter_map(|row| Some((row["id"].as_str()?.to_string(), row["initial"].clone())))
+        .collect();
+    let mut offered = rows("procedures");
+    if offered.iter().any(|row| row.get("player_action").is_some()) {
+        for row in &mut offered {
+            row["player_action"] = json!(row["id"] == procedure);
+        }
+    }
+    json!({
+        "actor": actor, "kind": "pc", "location": "try",
+        "alive": true, "present": true, "ended": false,
+        "seats": seats, "scene_actors": seats,
+        "procedures": offered,
+        "resources": by_id("resources"),
+        "tracks": by_id("tracks"),
+        "zones": zones,
+        "zone_meta": rows("zones"),
+        "cards": rows("cards"),
+        "instruments": rows("instruments"),
+        "profile": profile,
+        "values": {},
+    })
 }
 
 fn fill_inputs(document: &Value, action: &Value, inputs: &mut Value) {
@@ -293,6 +379,25 @@ fn changes(document: &Value, session: &Value, body: &Value) -> Vec<Value> {
             mutation.get("before").cloned().unwrap_or(Value::Null),
             mutation.get("after").cloned().unwrap_or(Value::Null)
         )));
+    }
+    for (key, cards) in session["zones"].as_object().into_iter().flatten() {
+        // A personal pile is stored as `mara/hand` or `mara.zone.hand`.
+        let (owner, id) = key
+            .split_once(".zone.")
+            .or_else(|| key.split_once('/'))
+            .unwrap_or(("", key));
+        let zone = document["zones"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["id"] == id)
+            .unwrap_or(&Value::Null);
+        let count = |cards: &Value| cards.as_array().map_or(0, Vec::len);
+        let before = count(zone["starts"].get(owner).unwrap_or(&zone["initial"]));
+        let after = count(cards);
+        if before != after {
+            lines.push(json!(format!("{key} · {before} → {after} cards")));
+        }
     }
     for event in body
         .get("events")

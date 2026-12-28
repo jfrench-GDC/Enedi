@@ -51,8 +51,26 @@ fn runtime() -> &'static Value {
     })
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    static TEST_OVERLAY: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `then` with saved books kept in `dir`, away from the reader's own.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub fn in_overlay<T>(dir: &std::path::Path, then: impl FnOnce() -> T) -> T {
+    TEST_OVERLAY.set(Some(dir.to_path_buf()));
+    let done = then();
+    TEST_OVERLAY.set(None);
+    done
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn overlay_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Some(dir) = TEST_OVERLAY.with_borrow(Clone::clone) {
+        return dir;
+    }
     if let Ok(path) = std::env::var("DM_RULESETS") {
         if !path.is_empty() {
             return PathBuf::from(path);

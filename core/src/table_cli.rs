@@ -137,12 +137,18 @@ pub fn demo(scenario: &str, seed: Option<&str>, out: &mut dyn Write) -> Result<(
 fn say(host: &NativeHost, line: &str, as_gm: bool) -> Result<Value, String> {
     if host.has_catalog() {
         let voice = if as_gm { "gm" } else { "" };
-        return ask(
+        let mut state = ask(
             host,
             "POST",
             "/api/turn",
             json!({"text": line, "as": voice}),
-        );
+        )?;
+        // A live roll stops until its player presses Continue. Nobody is at
+        // the demo's table to press it.
+        while state["roll_continue"] == true {
+            state = ask(host, "POST", "/api/act", json!({"type": "continue_roll"}))?;
+        }
+        return Ok(state);
     }
     table_ai::hosted(host, |connection_id, connection_token| {
         if as_gm {
