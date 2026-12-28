@@ -105,12 +105,12 @@ struct Scope {
 }
 #[derive(Serialize)]
 enum Task<'a> {
-    Step(&'a str, usize, u32),
+    Step(String, usize, u32),
     Effect(&'a Effect, u32),
     /// Check the guard and pay, or wait for a person, before the steps run.
-    Open(&'a str),
+    Open(String),
     /// The procedure's steps and nested calls have finished.
-    Finish(&'a str),
+    Finish(String),
 }
 enum Pending<'a> {
     Choice {
@@ -119,6 +119,8 @@ enum Pending<'a> {
         prompt: &'a str,
         options: &'a [ChoiceOption],
         depth: u32,
+        participants: &'a [String],
+        answers: BTreeMap<String, String>,
     },
     Release {
         ticket: usize,
@@ -134,6 +136,7 @@ enum Pending<'a> {
         ability: String,
         window: Window,
         depth: u32,
+        optional: bool,
     },
 }
 fn window_name(window: Window) -> &'static str {
@@ -144,11 +147,12 @@ fn window_name(window: Window) -> &'static str {
         Window::Reaction => "reaction",
     }
 }
-fn window_prompt(window: Window) -> &'static str {
+fn window_prompt(window: Window, optional: bool) -> &'static str {
     match window {
         Window::Before => "Play before this step or pass.",
         Window::After => "Play after this step or pass.",
-        Window::Reaction | Window::Action => "Play a reaction or pass.",
+        Window::Reaction | Window::Action if optional => "Play a reaction or pass.",
+        Window::Reaction | Window::Action => "Play a reaction.",
     }
 }
 impl Pending<'_> {
@@ -159,13 +163,21 @@ impl Pending<'_> {
                 ticket,
                 prompt,
                 options,
+                participants,
+                answers,
                 ..
             } => {
                 let choices: Vec<_> = options
                     .iter()
                     .map(|o| json!({"id":o.id,"label":o.label}))
                     .collect();
-                json!({"seat":seat,"ticket":ticket,"prompt":prompt,"options":choices})
+                let mut view =
+                    json!({"seat":seat,"ticket":ticket,"prompt":prompt,"options":choices});
+                if participants.len() >= 2 {
+                    view["participants"] = json!(participants);
+                    view["answers"] = json!(answers);
+                }
+                view
             }
             Pending::Release {
                 seat,
@@ -179,18 +191,25 @@ impl Pending<'_> {
                 ticket,
                 ability,
                 window,
+                optional,
                 ..
             } => {
+                let options = if *optional {
+                    json!([
+                        {"id": "play", "label": "Play"},
+                        {"id": "pass", "label": "Pass"}
+                    ])
+                } else {
+                    json!([{"id": "play", "label": "Play"}])
+                };
                 json!({
                     "seat": seat,
                     "ticket": ticket,
-                    "prompt": window_prompt(*window),
+                    "prompt": window_prompt(*window, *optional),
                     "window": window_name(*window),
                     "ability": ability,
-                    "options": [
-                        {"id": "play", "label": "Play"},
-                        {"id": "pass", "label": "Pass"}
-                    ]
+                    "optional": optional,
+                    "options": options
                 })
             }
         }
@@ -213,7 +232,7 @@ struct Trial<'a> {
     /// One scope per open procedure. A nested check writes here, not into its caller.
     scopes: Vec<Scope>,
     /// Paid after a person releases the procedure, before its steps run.
-    owe: Option<&'a str>,
+    owe: Option<String>,
     budget: usize,
     actor: String,
     seat: String,
@@ -242,10 +261,14 @@ impl<'a> Trial<'a> {
             &self.scopes,
             &self.outputs,
             &self.captures,
-            self.owe,
+            self.owe.clone(),
             self.budget,
             &self.actor,
             &self.modifiers,
+            self.waiting.as_ref().and_then(|pending| match pending {
+                Pending::Choice { answers, .. } => Some(answers),
+                _ => None,
+            }),
         ))
         .map_err(|e| e.to_string())?;
         Ok(format!("{:x}", Sha256::digest(bytes)))
@@ -817,15 +840,18 @@ impl<'a> Trial<'a> {
         }
         let step_count = p.steps.len();
         // Finish runs last. Open runs first, so a person approves before the cost is paid.
-        self.stack.push(Task::Finish(id));
-        self.stack
-            .extend((0..step_count).rev().map(|i| Task::Step(id, i, depth)));
-        self.stack.push(Task::Open(id));
+        self.stack.push(Task::Finish(id.to_string()));
+        self.stack.extend(
+            (0..step_count)
+                .rev()
+                .map(|i| Task::Step(id.to_string(), i, depth)),
+        );
+        self.stack.push(Task::Open(id.to_string()));
         Ok(())
     }
     fn advance(&mut self, ticket: usize) -> Result<()> {
         if let Some(id) = self.owe.take() {
-            self.admit(id)?;
+            self.admit(&id)?;
         }
         let r = self.r;
         while let Some(task) = self.stack.pop() {
@@ -836,8 +862,8 @@ impl<'a> Trial<'a> {
                     continue;
                 }
                 Task::Open(id) => {
-                    self.read_book(id)?;
-                    let level = find!(r.procedures, "procedure", id).automation_level;
+                    self.read_book(&id)?;
+                    let level = find!(r.procedures, "procedure", &id).automation_level;
                     if level != Automation::Automated {
                         let prompt = match level {
                             Automation::Assisted => "Confirm this action before it runs.",
@@ -854,17 +880,17 @@ impl<'a> Trial<'a> {
                         });
                         return Ok(());
                     }
-                    self.admit(id)?;
+                    self.admit(&id)?;
                     continue;
                 }
                 Task::Finish(id) => {
                     self.finish_scope();
-                    self.state.done.insert(id.to_string());
+                    self.state.done.insert(id);
                     continue;
                 }
                 Task::Step(id, i, d) => (id, i, d),
             };
-            let step = &find!(r.procedures, "procedure", id).steps[i];
+            let step = &find!(r.procedures, "procedure", &id).steps[i];
             self.events
                 .push(json!({"procedure":id,"step":i,"depth":depth}));
             match step {
@@ -872,6 +898,7 @@ impl<'a> Trial<'a> {
                     seat,
                     prompt,
                     options,
+                    participants,
                 } => {
                     self.waiting = Some(Pending::Choice {
                         ticket,
@@ -879,6 +906,8 @@ impl<'a> Trial<'a> {
                         prompt,
                         options,
                         depth,
+                        participants,
+                        answers: BTreeMap::new(),
                     });
                     return Ok(());
                 }
@@ -1005,7 +1034,11 @@ impl<'a> Trial<'a> {
                     self.events.push(json!({"output":output,"pass":ok}));
                     self.effects(if ok { pass } else { fail }, depth);
                 }
-                Step::Invoke { ability, window } => {
+                Step::Invoke {
+                    ability,
+                    window,
+                    optional,
+                } => {
                     // An action pays now. A reaction, and a before or after
                     // timing window, pause until this seat plays or passes.
                     if *window != Window::Action {
@@ -1017,6 +1050,7 @@ impl<'a> Trial<'a> {
                             ability: ability.clone(),
                             window: *window,
                             depth,
+                            optional: *optional || matches!(window, Window::Before | Window::After),
                         });
                         return Ok(());
                     }
@@ -1144,8 +1178,54 @@ impl<'a> Trial<'a> {
         self.effects(&reaction.effects, depth);
         Ok(())
     }
+    /// The procedure a window names, when that procedure is still on the ruleset.
+    fn window_procedure(&self, ability: &str) -> Option<String> {
+        let id = ability.rsplit_once(".ability.")?.1;
+        self.r
+            .procedures
+            .iter()
+            .find(|row| row.id == id)
+            .map(|row| format!("{}.procedure.{}", row.owner, row.id))
+    }
+    /// Run the named procedure from a window. A payment or guard that does not
+    /// fit leaves the parent going, with that play omitted.
+    fn play_window(&mut self, ability: &str, depth: u32) -> Result<()> {
+        let Some(procedure) = self.window_procedure(ability) else {
+            return self.play_ability(ability, depth);
+        };
+        if depth > 32 {
+            return Err("Call depth exceeded".into());
+        }
+        let saved = self.state.balances.clone();
+        if let Err(reason) = self.read_book(&procedure) {
+            self.state.balances = saved;
+            return Err(reason);
+        }
+        if let Err(reason) = self.admit(&procedure) {
+            self.state.balances = saved;
+            return Err(reason);
+        }
+        let step_count = find!(self.r.procedures, "procedure", &procedure)
+            .steps
+            .len();
+        self.events
+            .push(json!({"ability": ability, "procedure": procedure}));
+        self.stack.push(Task::Finish(procedure.clone()));
+        self.stack.extend(
+            (0..step_count)
+                .rev()
+                .map(|i| Task::Step(procedure.clone(), i, depth + 1)),
+        );
+        Ok(())
+    }
     fn answer(&mut self, cmd: &Command) -> Result<()> {
         // The interaction stays put until this answer is valid or the cancel is accepted.
+        if matches!(
+            self.waiting.as_ref(),
+            Some(Pending::Choice { participants, .. }) if participants.len() >= 2
+        ) {
+            return self.answer_simultaneous(cmd);
+        }
         let (pending_ticket, pending_seat) = {
             let Some(pending) = self.waiting.as_ref() else {
                 return Err("No pending choice".into());
@@ -1179,7 +1259,9 @@ impl<'a> Trial<'a> {
         let known = match self.waiting.as_ref() {
             Some(Pending::Release { .. }) => option == "proceed",
             Some(Pending::Choice { options, .. }) => options.iter().any(|o| o.id == option),
-            Some(Pending::Interrupt { .. }) => option == "play" || option == "pass",
+            Some(Pending::Interrupt { optional, .. }) => {
+                option == "play" || (*optional && option == "pass")
+            }
             None => false,
         };
         if !known {
@@ -1217,7 +1299,7 @@ impl<'a> Trial<'a> {
                 if option == "play" {
                     // A window the seat cannot pay does not abort the parent
                     // and does not keep the payment.
-                    if let Err(reason) = self.play_ability(&ability, depth) {
+                    if let Err(reason) = self.play_window(&ability, depth) {
                         if window == Window::Reaction {
                             self.events.push(json!({"reaction": reason}));
                         } else {
@@ -1227,6 +1309,71 @@ impl<'a> Trial<'a> {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+    /// Collect one seat's answer. The procedure continues only after every
+    /// named seat has answered. A refusal leaves the collected answers.
+    fn answer_simultaneous(&mut self, cmd: &Command) -> Result<()> {
+        let (pending_ticket, participants) = {
+            let Some(Pending::Choice {
+                ticket,
+                participants,
+                ..
+            }) = self.waiting.as_ref()
+            else {
+                return Err("No pending choice".into());
+            };
+            (*ticket, participants.to_vec())
+        };
+        let (seat, ticket, option) = match cmd {
+            Command::Answer {
+                seat,
+                ticket,
+                option,
+            } => (seat.as_str(), *ticket, Some(option.as_str())),
+            Command::Cancel { seat, ticket } => (seat.as_str(), *ticket, None),
+            _ => return Err("Choice pending".into()),
+        };
+        if ticket != pending_ticket {
+            return Err("Stale choice".into());
+        }
+        if !participants.iter().any(|who| who == seat) {
+            return Err("Wrong seat".into());
+        }
+        // Live play refuses a cancel of a simultaneous choice. The pause stays.
+        let Some(option) = option else {
+            return Err("Unknown option".into());
+        };
+        let already = matches!(
+            self.waiting.as_ref(),
+            Some(Pending::Choice { answers, .. }) if answers.contains_key(seat)
+        );
+        if already {
+            return Err("That seat already answered".into());
+        }
+        let known = matches!(
+            self.waiting.as_ref(),
+            Some(Pending::Choice { options, .. }) if options.iter().any(|row| row.id == option)
+        );
+        if !known {
+            return Err("Unknown option".into());
+        }
+        if let Some(Pending::Choice { answers, .. }) = self.waiting.as_mut() {
+            answers.insert(seat.to_string(), option.to_string());
+        }
+        self.events
+            .push(json!({"seat": seat, "option": option, "ticket": ticket}));
+        let finished = matches!(
+            self.waiting.as_ref(),
+            Some(Pending::Choice {
+                participants,
+                answers,
+                ..
+            }) if answers.len() >= participants.len()
+        );
+        if finished {
+            self.waiting = None;
         }
         Ok(())
     }
@@ -1342,6 +1489,9 @@ pub fn execute_plan(plan: &Value, case: Case, digest: Option<&str>) -> Result<Va
             }
             let result = if matches!(command, Command::Cancel { .. }) {
                 Err("Cancelled".into())
+            } else if trial.waiting.is_some() {
+                // A simultaneous choice stays open until the last seat answers.
+                Ok(())
             } else {
                 trial.advance(ticket)
             };

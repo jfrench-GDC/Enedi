@@ -46,6 +46,7 @@ struct GmDesk {
 struct TheaterRun {
     gen: u64,
     key: String,
+    dismissed: String,
     timer: i32,
     tick: Option<Closure<dyn FnMut()>>,
 }
@@ -93,6 +94,22 @@ fn cancel_theater() {
         run.gen += 1;
         run.key.clear();
     });
+}
+
+fn dismiss_theater() {
+    let key = PLAYER.with(|desk| {
+        desk.borrow()
+            .state
+            .as_ref()
+            .and_then(crate::theater::pick_theater)
+            .map(|gate| crate::theater::face_key(&gate))
+            .unwrap_or_default()
+    });
+    cancel_theater();
+    THEATER.with(|run| run.borrow_mut().dismissed = key);
+    if let Some(theater) = by_id("theater") {
+        let _ = theater.class_list().add_1("hidden");
+    }
 }
 
 pub fn start_join() {
@@ -848,6 +865,13 @@ fn wire_player() {
             handler.forget();
         }
     }
+    if let Some(ok) = by_id("theater-ok") {
+        let handler = Closure::wrap(Box::new(move |_event: Event| {
+            dismiss_theater();
+        }) as Box<dyn FnMut(Event)>);
+        let _ = ok.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
+        handler.forget();
+    }
 }
 
 async fn player_run_then_reload(path: &str, body: serde_json::Value) {
@@ -1142,10 +1166,17 @@ fn paint_theater(state: &serde_json::Value) {
         }
         return;
     };
+    let key = crate::theater::face_key(&gate);
+    let dismissed = THEATER.with(|run| run.borrow().dismissed.clone());
+    if crate::theater::theater_stays_dismissed(&dismissed, &key) {
+        if let Some(theater) = by_id("theater") {
+            let _ = theater.class_list().add_1("hidden");
+        }
+        return;
+    }
     if let Some(theater) = by_id("theater") {
         let _ = theater.class_list().remove_1("hidden");
     }
-    let key = crate::theater::face_key(&gate);
     let previous = THEATER.with(|run| run.borrow().key.clone());
     if !crate::theater::theater_should_animate(&previous, &key) {
         return;

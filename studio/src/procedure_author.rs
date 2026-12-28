@@ -2723,6 +2723,8 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                         ));
                     }
                 }
+            } else {
+                body = body.child(super::choice_seats(s, k, at, step));
             }
         }
         "roll" => {
@@ -2861,6 +2863,9 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                     },
                 ));
             }
+        }
+        "wait" => {
+            body = body.child(super::window_controls(s, k, step));
         }
         "adjust" | "advance" => {
             body = body.child(adjustment_target(s, k, &prefix, at, None, step));
