@@ -134,9 +134,11 @@ fn each_call(node: &Value, visit: &mut impl FnMut(&Value)) {
 
 /// Resolve every chosen source, once, before a table pins the document.
 ///
-/// Each read of the input becomes a read of its source, so the executor never
-/// looks a number up by the input's name. Lowering a lowered document changes
-/// nothing. A procedure that is not a player action keeps its call arguments.
+/// An action takes its numbers when it starts, before any cost is paid. A
+/// source nothing changes is read where it is used. Any other keeps its input,
+/// and [`at_start`] fills it from the source, never from a shared name.
+/// Lowering a lowered document changes nothing. A procedure that is not a
+/// player action keeps its call arguments.
 pub fn lower(mut document: Value) -> Result<Value, String> {
     if document.get("binding_version").is_none() {
         return Ok(document);
@@ -155,11 +157,28 @@ pub fn lower(mut document: Value) -> Result<Value, String> {
             }
         });
     }
+    let mut changes = BTreeSet::new();
+    for (key, part) in document.as_object().into_iter().flatten() {
+        if key != "resources" && key != "instruments" {
+            changed_resources(part, &mut changes);
+        }
+    }
+    let fixed = |source: &str| {
+        source
+            .strip_prefix("resource.")
+            .is_none_or(|name| !changes.contains(name))
+    };
     for row in document["procedures"].as_array_mut().into_iter().flatten() {
         let bindings: BTreeMap<String, String> = rows(row, "inputs")
             .filter_map(|slot| {
                 let name = slot["name"].as_str()?;
-                Some((name.into(), slot["source"]["ref"].as_str()?.into()))
+                let source = slot["source"]["ref"].as_str()?;
+                let read = if fixed(source) {
+                    source.into()
+                } else {
+                    format!("input.{name}")
+                };
+                Some((name.into(), read))
             })
             .collect();
         if bindings.is_empty() {
@@ -171,7 +190,11 @@ pub fn lower(mut document: Value) -> Result<Value, String> {
         stored_names(&row["steps"], &mut stored);
         stored.extend(rows(row, "reads").filter_map(|read| read["name"].as_str().map(Into::into)));
         if let Some(inputs) = row["inputs"].as_array_mut() {
-            inputs.retain(|slot| slot.get("source").is_none());
+            inputs.retain(|slot| {
+                slot["source"]["ref"]
+                    .as_str()
+                    .is_none_or(|source| !fixed(source))
+            });
         }
         for key in ["steps", "available"] {
             if let Some(node) = row.get_mut(key) {
@@ -202,6 +225,32 @@ pub(crate) fn only(mut document: Value, procedure: &str) -> Value {
         list.retain(|row| row["id"].as_str().is_some_and(|id| wanted.contains(id)));
     }
     document
+}
+
+/// Every resource some step, cost, effect or clock can change.
+fn changed_resources(node: &Value, out: &mut BTreeSet<String>) {
+    match node {
+        Value::Array(items) => items.iter().for_each(|item| changed_resources(item, out)),
+        Value::Object(map) if !map.contains_key("lit") => {
+            out.extend(
+                map.get("resource")
+                    .and_then(Value::as_str)
+                    .map(String::from),
+            );
+            map.values().for_each(|value| changed_resources(value, out));
+        }
+        _ => {}
+    }
+}
+
+/// The inputs an action starts with, and the resource or value each one reads.
+pub(crate) fn at_start(procedure: &Value) -> Vec<(String, String)> {
+    rows(procedure, "inputs")
+        .filter_map(|slot| {
+            let source = slot["source"]["ref"].as_str()?;
+            Some((slot["name"].as_str()?.into(), source.into()))
+        })
+        .collect()
 }
 
 fn stored_names(node: &Value, out: &mut BTreeSet<String>) {
@@ -299,9 +348,16 @@ mod tests {
                 {"op": "adjust", "resource": "focus", "amount": {"ref": "input.force"}}
             ])
         )]));
-        let steps = lower(doc).unwrap()["procedures"][0]["steps"].clone();
-        assert_eq!(steps[1]["amount"]["ref"], "force");
-        assert_eq!(steps[2]["amount"]["ref"], "resource.focus");
+        let lowered = lower(doc).unwrap();
+        let row = &lowered["procedures"][0];
+        assert_eq!(row["steps"][1]["amount"]["ref"], "force");
+        // The action changes Focus, so the number is the one it started with.
+        assert_eq!(row["steps"][2]["amount"]["ref"], "input.force");
+        assert_eq!(
+            at_start(row),
+            [("force".to_string(), "resource.focus".to_string())]
+        );
+        assert_eq!(lower(lowered.clone()).unwrap(), lowered);
     }
 
     #[test]

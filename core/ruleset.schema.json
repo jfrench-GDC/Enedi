@@ -453,7 +453,7 @@
           "x-enedi-role": "executable"
         },
         "read": {
-          "description": "Whether the sheet seeds once or is read at execution.",
+          "description": "Whether the sheet seeds once, is read at execution, or keeps the number itself.",
           "anyOf": [
             {
               "$ref": "#/$defs/ReadWhen"
@@ -511,7 +511,8 @@
       "type": "string",
       "enum": [
         "seed",
-        "execution"
+        "execution",
+        "linked"
       ]
     },
     "Die": {

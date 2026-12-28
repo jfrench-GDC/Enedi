@@ -1739,6 +1739,9 @@ def lower_v2(document: dict) -> dict:
     values = document.get("values")
     if isinstance(values, list) and values:
         lowered["values"] = copy.deepcopy(values)
+    if any(isinstance(slot, dict) and "source" in slot
+           for proc in procedures if isinstance(proc, dict) for slot in proc.get("inputs") or []):
+        lowered["binding_version"] = 2
     return lowered
 
 

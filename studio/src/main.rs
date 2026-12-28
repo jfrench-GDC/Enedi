@@ -4321,6 +4321,24 @@ mod tests {
                 .any(|row| row["id"] == "tide" && row["label"] == "Sounding")
         );
 
+        // The number can also stay on the sheet, and publishes and plays that way.
+        for read in ["linked", "seed"] {
+            // Bring the choices out from under the page header.
+            rt.wheel(530.0, 420.0, 240.0);
+            settle(&mut rt);
+            click(
+                &mut rt,
+                &format!("definition-tide-house-resources-tide-read-{read}"),
+            );
+            settle(&mut rt);
+            let doc = rt.state.mechanic("procedures").unwrap();
+            let rows = doc["resources"].as_array().unwrap();
+            let tide = rows.iter().find(|row| row["id"] == "tide").unwrap();
+            assert_eq!(tide["read"], read);
+            let played = procedure_ui::sample_procedure(&mut rt.state, "tide-house", &linked);
+            assert!(played.is_ok(), "{played:?}");
+        }
+
         match crate::compiler_status::view(&rt.state) {
             crate::compiler_status::CompilerView::Ready { procedures, .. } => {
                 assert!(procedures >= 1);

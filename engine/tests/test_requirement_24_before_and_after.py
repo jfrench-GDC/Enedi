@@ -19,10 +19,11 @@ from unittest.mock import patch
 
 from dmcore import core_bridge, engines, rules, systems
 from dmcore import engine as engine_module
+from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError
 from dmcore.engines import d20sys, fifth, fourth, gurps, icrpg, ore, osr, tiny
 from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import TableRunner, ensure_executor
+from dmcore.procedure_play import TableRunner, ensure_executor, panel
 from dmcore.procedures import ProcedureError
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
@@ -263,14 +264,14 @@ class Requirement24(unittest.TestCase):
         self.store = StateStore(enable_mirror=False)
         self.addCleanup(self.store.close)
 
-    def table(self, ruleset, name, sheet, runtime=None):
+    def table(self, ruleset, name, sheet, runtime=None, **other):
         scene = {
             "id": name, "title": "Hall", "ruleset": ruleset, "starting_location": "hall",
             "locations": [{"id": "hall", "name": "Hall"}],
             "party": [
                 {"id": "mara", "name": "Mara", "hp": 10, "max_hp": 10, "ac": 12,
                  "to_hit": 2, "damage": "1d6", **sheet},
-                {"id": "bo", "name": "Bo", "hp": 10, "max_hp": 10, "ac": 11, **MARA},
+                {"id": "bo", "name": "Bo", "hp": 10, "max_hp": 10, "ac": 11, **MARA, **other},
             ],
         }
         built = Scenario.from_dict(scene).build_campaign(name, seed=7, pinned_runtime=runtime)
@@ -286,6 +287,10 @@ class Requirement24(unittest.TestCase):
         runner.ensure_actor(seat)
         if value is None:
             return runner.amount(key, seat)
+        if key in runner.linked:
+            # The sheet is the one place this number is kept.
+            engine.campaign.entities[seat].data[key] = value
+            return value
         runner.values[seat, key] = value
         engine.campaign.procedure_state["values"] = {
             json.dumps(row): amount for row, amount in runner.values.items()}
@@ -336,6 +341,9 @@ class Requirement24(unittest.TestCase):
         self.family("ore")
 
     def compare(self, engine, decision, before, sheet, faces, state, number):
+        # Nobody carries a wound from the case before into this one.
+        for seat in ("mara", "bo"):
+            engine.campaign.entities[seat].data.update(hp=10, conditions=[])
         for key, value in state.items():
             seat, key = ("bo", "hp") if key == "other_hp" else ("mara", key)
             self.balance(engine, seat, key, value)
@@ -482,8 +490,71 @@ class Requirement24(unittest.TestCase):
                             self.assertEqual(asked, [])
         self.assertEqual(book_only, {"deathtodice", "ui-smoke-rites"})
 
+    def test_requirement_24_published_actions_and_the_sheet_share_one_hit_point_total(self):
+        """A blow, a published action, healing and the page all read the same number."""
+        for family in ("d20", "fifth", "fourth", "osr", "ore", "gurps"):
+            with self.subTest(family=family), core_bridge.python_gameplay_disabled():
+                engine = self.table(family, f"{family}-one-total", MARA, hp=140, max_hp=150)
+                people = engine.campaign.entities
+                hurt = {"ore": "strike", "gurps": "injury"}.get(family, "attack")
+                engine.roller = Roller(seed=7)
+                for number in range(20):
+                    execute_action({"type": "kernel_action", "actor": "mara", "action": hurt,
+                                    "target": "bo", "command_id": f"hurt-{number}"}, engine)
+                    if people["bo"].hp < 140:
+                        break
+                left = people["bo"].hp
+                self.assertLess(left, 140)
+                self.assertEqual(self.balance(engine, "bo", "hp"), left)
+                for kind, after in (("damage", left - 10), ("heal", left - 5)):
+                    execute_action({"type": kind, "target": "bo", "command_id": kind,
+                                    "amount": 10 if kind == "damage" else 5}, engine)
+                    self.assertEqual(self.balance(engine, "bo", "hp"), after)
+                replayed = replay_playthrough(self.store, engine.campaign.id)
+                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+                again = Engine(self.store.load_campaign(engine.campaign.id), store=self.store)
+                self.assertEqual(self.balance(again, "bo", "hp"), left - 5)
+
+    def test_requirement_24_spent_dice_and_surges_stay_on_the_sheet(self):
+        for family, action, held, healed in (("fifth", "spend_hit_die", "hit_dice", 1),
+                                             ("fourth", "spend_surge", "surges", 5)):
+            for hp, cap in ((8, 20), (20, 20)):
+                with self.subTest(family=family, hp=hp), core_bridge.python_gameplay_disabled():
+                    engine = self.table(family, f"{family}-{hp}-rest",
+                                        {**MARA, "hp": hp, "max_hp": cap, held: 12})
+                    mara = engine.campaign.entities["mara"]
+                    execute_action({"type": "kernel_action", "actor": "mara", "action": action,
+                                    "command_id": "rest"}, engine)
+                    self.assertEqual((mara.hp, mara.data[held]), (min(cap, hp + healed), 11))
+
+    def test_requirement_24_a_character_at_no_hit_points_may_only_ask_about_them(self):
+        """A death save is for someone who is down. Nothing else is, nor is it for the dead."""
+        for family, allowed in (("fifth", {"death_save"}), ("d20", {"hit_points"}),
+                                ("tiny", {"fallen"}), ("icrpg", {"dying"}),
+                                ("fourth", {"spend_surge", "bloodied"}), ("osr", set())):
+            with self.subTest(family=family), core_bridge.python_gameplay_disabled():
+                engine = self.table(family, f"{family}-down", MARA)
+                mara = engine.campaign.entities["mara"]
+                execute_action({"type": "damage", "target": "mara", "amount": 99,
+                                "command_id": "fall"}, engine)
+                self.assertEqual((mara.hp, mara.conditions), (0, ["down"]))
+
+                def offered():
+                    return {row["id"] for row in panel(engine, mara)["actions"]
+                            if not row["blocked"] and row["id"] != "end-turn"}
+                self.assertEqual(offered(), allowed)
+                with self.assertRaises(EngineError):
+                    execute_action({"type": "kernel_action", "actor": "mara", "action": "attack",
+                                    "target": "bo", "command_id": "no"}, engine)
+                if family == "fourth":
+                    execute_action({"type": "kernel_action", "actor": "mara",
+                                    "action": "spend_surge", "command_id": "up"}, engine)
+                    self.assertEqual((mara.hp, mara.conditions), (2, []))
+                mara.data.update(hp=0, conditions=["dead"])
+                self.assertEqual(offered(), set())
+
     def test_requirement_24_a_refused_decision_changes_nothing_and_a_run_replays(self):
-        engine = self.table("fourth", "fourth-refusal", MARA)
+        engine = self.table("fourth", "fourth-refusal", {**MARA, "hp": 4})
         with core_bridge.python_gameplay_disabled():
             engine.roller = FakeRoller()
             spend = {"type": "kernel_action", "actor": "mara", "action": "spend_surge",

@@ -205,6 +205,7 @@ const DETAILS: &[&str] = &[
     "thac0",
     "hunger",
     "power",
+    "hit_dice",
     "fields",
     "tracks",
 ];

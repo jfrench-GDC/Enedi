@@ -1,6 +1,8 @@
 //! The actions a game writes out for itself, played by the procedure executor
 //! from the same saved campaign.
 
+use std::collections::BTreeSet;
+
 use serde_json::{json, Map, Value};
 
 use super::table::{missing, new_id, now, refuse, Play, Table};
@@ -92,37 +94,137 @@ impl Table {
         refuse("Waiting for the roll")
     }
 
-    /// The saved balances, with this actor's own seeded from the sheet once.
-    fn balances(&self, book: &Value, who: &str) -> Result<Map<String, Value>, String> {
-        let mut values = fields(&self.campaign["procedure_state"]["values"]);
+    /// The saved balances, with those whose only home is a sheet as the sheets give them.
+    fn shared_balances(&self, book: &Value) -> Result<Balances, String> {
+        let mut out = Balances {
+            values: fields(&self.campaign["procedure_state"]["values"]),
+            unread: Map::new(),
+        };
+        let linked = linked(book);
+        if linked.is_empty() {
+            return Ok(out);
+        }
+        let held: BTreeSet<String> = out
+            .values
+            .keys()
+            .filter_map(|key| balance(key))
+            .filter(|(_, id)| linked.contains_key(id))
+            .map(|(who, _)| who)
+            .collect();
+        for entity in self.entities() {
+            let id = raw_text(&entity["id"]);
+            if entity["kind"] == "pc" || held.contains(&id) {
+                self.read_sheet(&mut out, &id, &linked)?;
+            }
+        }
+        Ok(out)
+    }
+
+    /// The same, with this actor's own seeded from the sheet once.
+    fn balances(&self, book: &Value, who: &str) -> Result<Balances, String> {
+        let mut out = self.shared_balances(book)?;
+        self.add_balances(&mut out, book, who)?;
+        Ok(out)
+    }
+
+    fn add_balances(&self, out: &mut Balances, book: &Value, who: &str) -> Result<(), String> {
         let resources = by_id(&book["resources"]);
-        let unread: Map<String, Value> = resources
+        let wanted: Map<String, Value> = resources
             .iter()
             .filter(|(id, meta)| {
                 !meta["sheet"].is_null()
-                    && (meta["read"] == "execution" || !values.contains_key(&slot(who, id)))
+                    && (matches!(meta["read"].as_str(), Some("execution" | "linked"))
+                        || !out.values.contains_key(&slot(who, id)))
             })
             .map(|(id, meta)| (id.clone(), meta.clone()))
             .collect();
-        if !unread.is_empty() {
-            let data = match self.data(who) {
-                Value::Null => json!({}),
-                data => data.clone(),
-            };
-            for (id, value) in fields(&sheet::seed(&Value::Object(unread), &data)?) {
-                values.insert(slot(who, &id), value);
-            }
-        }
+        self.read_sheet(out, who, &wanted)?;
         for (id, meta) in &resources {
-            values
+            if out.lacks(who, id) {
+                out.values.remove(&slot(who, id));
+                continue;
+            }
+            out.values
                 .entry(slot(owner(meta, who), id))
                 .or_insert_with(|| json!(whole(&meta["initial"])));
         }
-        Ok(values)
+        Ok(())
+    }
+
+    /// Read these balances from one sheet, and note why any of them cannot be read.
+    fn read_sheet(
+        &self,
+        out: &mut Balances,
+        who: &str,
+        wanted: &Map<String, Value>,
+    ) -> Result<(), String> {
+        let data = match self.data(who) {
+            Value::Null => json!({}),
+            data => data.clone(),
+        };
+        let found = sheet::read(&Value::Object(wanted.clone()), &data)?;
+        for (id, value) in fields(&found["values"]) {
+            out.values.insert(slot(who, &id), value);
+        }
+        let mut unread = fields(&out.unread.remove(who).unwrap_or_default());
+        unread.retain(|id, _| !wanted.contains_key(id));
+        unread.extend(fields(&found["unread"]));
+        out.unread.insert(who.into(), Value::Object(unread));
+        Ok(())
+    }
+
+    /// Write each balance that lives on a sheet back to it.
+    ///
+    /// Lost and regained hit points go through the table's own damage and healing, so
+    /// a character who falls is down and a finished foe counts as beaten.
+    fn keep_sheets(&mut self, book: &Value, source: &Value) -> Play<()> {
+        let linked = linked(book);
+        let mut held: Vec<(String, Value)> = Vec::new();
+        for (key, value) in &fields(&self.campaign["procedure_state"]["values"]) {
+            let Some((who, id)) = balance(key)
+                .filter(|(who, id)| linked.contains_key(id) && self.by_id(who).is_some())
+            else {
+                continue;
+            };
+            let at = held.iter().position(|row| row.0 == who).unwrap_or_else(|| {
+                held.push((who, json!({})));
+                held.len() - 1
+            });
+            held[at].1[id] = value.clone();
+        }
+        let linked = Value::Object(linked);
+        for (who, values) in held {
+            let changed = match sheet::write(&linked, self.data(&who), &values) {
+                Ok(changed) => changed,
+                Err(reason) => return refuse(reason),
+            };
+            let mut changed = fields(&changed);
+            let after = changed.remove("hp").as_ref().and_then(Value::as_i64);
+            let before = self.data(&who)["hp"].as_i64();
+            for (key, value) in changed {
+                self.data_mut(&who)[key] = value;
+            }
+            let Some(after) = after else {
+                continue;
+            };
+            match before {
+                Some(before) if after < before => self.damage(&who, before - after, source)?,
+                Some(before) => self.heal(&who, after - before, source)?,
+                None => 0,
+            };
+            let data = self.data_mut(&who);
+            // The game sets its own floor and ceiling, such as ten below zero.
+            data["hp"] = json!(after);
+            let conditions = data.get_mut("conditions").and_then(Value::as_array_mut);
+            if let Some(conditions) = conditions.filter(|_| after > 0) {
+                conditions.retain(|name| name != "down");
+            }
+        }
+        Ok(())
     }
 
     /// What the offer rules read about the scene around this actor.
-    fn seat_view(&self, book: &Value, who: &str, values: &Map<String, Value>) -> Value {
+    fn seat_view(&self, book: &Value, who: &str, held: &Balances) -> Value {
         let here = |entity: &Value| either(raw_text(&entity["data"]["location"]), self.here());
         let row = |entity: &Value, place: String| {
             json!({
@@ -168,6 +270,11 @@ impl Table {
             "scene_actors": scene,
             "present": entity.is_some(),
             "alive": entity.is_some_and(Self::alive),
+            "down": entity.is_some_and(|entity| {
+                let data = &entity["data"];
+                data["hp"].as_i64().is_some_and(|hp| hp <= 0)
+                    && !has(&ids(&data["conditions"]), "dead")
+            }),
             "ended": truthy(&state["ended"]),
             "pending": match &state["pending"] {
                 Value::Null => Value::Null,
@@ -179,12 +286,15 @@ impl Table {
             "resources": by_id(&book["resources"]),
             "tracks": {}, "zones": {}, "zone_meta": [], "cards": [],
             "dice": {}, "pool": {}, "blows": {}, "wounds": {},
-            "values": values,
+            "values": held.values,
             "known_facts": self.knows(who),
             "scenario_facts": all,
             "done_procs": rows(&state["done_procs"]),
             "profile": starting_values(book),
         });
+        if held.any_unread() {
+            view["unread"] = json!(held.unread);
+        }
         let face = if view["kind"] == "gm" { "gm" } else { "player" };
         let layout = &self.profile["layout"][face];
         if layout.is_object() {
@@ -203,14 +313,14 @@ impl Table {
         known
     }
 
-    fn session(&self, book: &Value, values: &Map<String, Value>) -> Value {
+    fn session(&self, book: &Value, held: &Balances) -> Value {
         let state = &self.campaign["procedure_state"];
         let kept = |key: &str, empty: Value| match &state[key] {
             Value::Null => empty,
             value => value.clone(),
         };
         let mut session = json!({
-            "revision": book["revision"], "document": book, "values": values,
+            "revision": book["revision"], "document": book, "values": held.values,
             "seats": self.ids_of("pc"), "external_roller": true,
             "zones": {}, "effects": kept("effects", json!([])),
             "conditions": kept("conditions", json!([])),
@@ -218,6 +328,9 @@ impl Table {
             "unlocked": kept("unlocked", json!({})), "ended": state["ended"],
             "revealed": truthy(&state["revealed"]),
         });
+        if held.any_unread() {
+            session["unread"] = json!(held.unread);
+        }
         if truthy(&state["command_log"]) {
             session["command_log"] = state["command_log"].clone();
         }
@@ -291,13 +404,8 @@ impl Table {
             && self.offered_sheet(&command["view"], &action, &target)
         {
             // Another seat's sheet is read only once the action has offered that seat.
-            match self.balances(&book, &target) {
-                Ok(theirs) => {
-                    for (key, value) in theirs {
-                        values.entry(key).or_insert(value);
-                    }
-                }
-                Err(_) => return refuse("No available target"),
+            if self.add_balances(&mut values, &book, &target).is_err() {
+                return refuse("No available target");
             }
         }
         let mut session = self.session(&book, &values);
@@ -430,6 +538,7 @@ impl Table {
             public["says"] = json!(said);
         }
         self.keep_book(done, receipt["state"].clone());
+        self.keep_sheets(book, &row["label"])?;
         let mut grants = ids(&receipt["grants"]);
         grants.sort();
         grants.retain(|fact| self.impart(who, fact));
@@ -470,7 +579,10 @@ impl Table {
         if truthy(&spec["command_id"]) {
             command["id"] = spec["command_id"].clone();
         }
-        let values = fields(&self.campaign["procedure_state"]["values"]);
+        let values = match self.shared_balances(&book) {
+            Ok(values) => values,
+            Err(error) => return refuse(sheet_reason(&error)),
+        };
         let session = self.session(&book, &values);
         let done = match self.run(&session, &command) {
             Ok(done) => done,
@@ -522,6 +634,37 @@ fn lines(done: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The balances an action starts from, and why a sheet could not give some of them.
+struct Balances {
+    values: Map<String, Value>,
+    unread: Map<String, Value>,
+}
+
+impl Balances {
+    fn lacks(&self, who: &str, id: &str) -> bool {
+        self.unread
+            .get(who)
+            .is_some_and(|rows| rows.get(id).is_some())
+    }
+
+    fn any_unread(&self) -> bool {
+        self.unread.values().any(truthy)
+    }
+}
+
+/// The resources whose only home is a character sheet.
+fn linked(book: &Value) -> Map<String, Value> {
+    let mut resources = by_id(&book["resources"]);
+    resources.retain(|_, meta| meta["read"] == "linked");
+    resources
+}
+
+/// Whose balance a saved key names, and of what.
+fn balance(key: &str) -> Option<(String, String)> {
+    let parts: Vec<String> = serde_json::from_str(key).ok()?;
+    Some((parts.first()?.clone(), parts.last()?.clone()))
+}
+
 fn starting_values(book: &Value) -> Map<String, Value> {
     rows(&book["values"])
         .iter()
@@ -531,16 +674,23 @@ fn starting_values(book: &Value) -> Map<String, Value> {
 }
 
 /// The inputs a procedure asks for that the seat already has.
-fn inputs(book: &Value, row: &Value, who: &str, values: &Map<String, Value>) -> Value {
+fn inputs(book: &Value, row: &Value, who: &str, held: &Balances) -> Value {
     let (resources, start) = (by_id(&book["resources"]), starting_values(book));
     let mut out = json!({"actor": who});
     for input in rows(&row["inputs"]) {
         let name = raw_text(&input["name"]);
-        if name == "actor" {
+        // The executor reads a chosen source itself.
+        if name == "actor" || input.get("source").is_some() {
+            continue;
+        }
+        if held.lacks(who, &name) {
             continue;
         }
         if let Some(meta) = resources.get(&name) {
-            out[&name] = json!(values.get(&slot(owner(meta, who), &name)).map_or(0, whole));
+            out[&name] = json!(held
+                .values
+                .get(&slot(owner(meta, who), &name))
+                .map_or(0, whole));
         } else if let Some(value) = start.get(&name) {
             out[&name] = value.clone();
         }

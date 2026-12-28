@@ -377,7 +377,7 @@ class RustWave3(unittest.TestCase):
 
     def test_fifth_death_save_hit_die_and_rest(self):
         party = [
-            {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 10,
+            {"id": "ada", "name": "Ada", "hp": 10, "max_hp": 12,
              "abilities": {"STR": 4, "WIS": 4, "CON": 1}},
             {"id": "bo", "name": "Bo", "hp": 10, "max_hp": 10,
              "abilities": {"STR": 1, "WIS": 1, "CON": 0}},
@@ -526,11 +526,11 @@ class RustWave3(unittest.TestCase):
 
     def test_icrpg_hard_effort_wear_and_dying(self):
         party = [
-            {"id": "ada", "name": "Ada", "hp": 10, "stats": {"DEX": 4, "STR": 1}},
+            {"id": "ada", "name": "Ada", "hp": 1, "stats": {"DEX": 4, "STR": 1}},
             {"id": "bo", "name": "Bo", "hp": 1, "stats": {"DEX": 1, "STR": 8}},
         ]
         engine = self._open(
-            "icrpg-wave3", "icrpg-wave3", icrpg_wave3_document(target=12, hp=1), party,
+            "icrpg-wave3", "icrpg-wave3", icrpg_wave3_document(target=12), party,
         )
         with core_bridge.python_gameplay_disabled():
             engine.roller = Roller(seed=7)
@@ -732,18 +732,14 @@ class RustWave3(unittest.TestCase):
             {"id": "bo", "name": "Bo", "hp": 4, "max_hp": 10,
              "abilities": {"STR": 1, "WIS": 1}},
         ]
-        doc = fourth_wave3_document()
-        for row in doc["resources"]:
-            if row["id"] == "hp":
-                row["initial"] = 9
-        engine = self._open("fourth-surge-cap", "fourth-wave3", doc, party)
+        engine = self._open("fourth-surge-cap", "fourth-wave3", fourth_wave3_document(), party)
         with core_bridge.python_gameplay_disabled():
             self.assertEqual(_current(engine, "ada", "hp"), 9)
             _play(engine, "ada", "spend_surge", "fourth-surge-cap")
             # Quarter of 10 is 2, but catalog healing stops at maximum 10.
             self.assertEqual(_current(engine, "ada", "hp"), 10)
             self.assertEqual(_current(engine, "ada", "surges"), 0)
-            self.assertEqual(_current(engine, "bo", "hp"), 9)
+            self.assertEqual(_current(engine, "bo", "hp"), 4)
 
     def test_d20_confirm_damage_opportunity_and_bands(self):
         party = [
@@ -787,10 +783,10 @@ class RustWave3(unittest.TestCase):
             engine.roller = FakeRoller(faces=[20, 1])
             self.assertTrue(_play(engine, "ada", "attack", "fifth-crit", target="bo")["hit"])
             self.assertEqual(_current(engine, "ada", "critical"), 1)
-            self.assertEqual(_current(engine, "bo", "hp"), 9)
+            self.assertEqual(_current(engine, "bo", "hp"), 19)
             _play(engine, "ada", "damage", "fifth-dmg", target="bo")
             # Crit doubles the d8 only: 1*2 + Strength 4 = 6.
-            self.assertEqual(_current(engine, "bo", "hp"), 3)
+            self.assertEqual(_current(engine, "bo", "hp"), 13)
             self.assertEqual(_current(engine, "ada", "critical"), 0)
             self.assertEqual(_current(engine, "ada", "hp"), 10)
 
@@ -1256,8 +1252,8 @@ class CatalogCampaignWave3(unittest.TestCase):
             engine.roller = FakeRoller(faces=[20, 1])
             self.assertTrue(_play(engine, "ada", "attack", "catalog-fifth-crit", target="bo")["hit"])
             _play(engine, "ada", "damage", "catalog-fifth-dmg", target="bo")
-            # Overlay hit points start at 10. Attack wounds 1, then crit damage 6.
-            self.assertEqual(_current(engine, "bo", "hp"), 3)
+            # The sheet says 20. Attack wounds 1, then crit damage 6.
+            self.assertEqual(_current(engine, "bo", "hp"), 13)
             self.assertEqual(_current(engine, "ada", "critical"), 0)
 
     def test_catalog_fourth_leftovers_run_on_rust(self):

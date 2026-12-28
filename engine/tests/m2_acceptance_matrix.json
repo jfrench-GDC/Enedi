@@ -30,15 +30,17 @@
       "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_a_new_table_never_asks_the_python_rules",
       "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_a_refused_decision_changes_nothing_and_a_run_replays"
     ],
-    "remaining": "Every Wave 3 decision with a Python original matches it on the same faces, and a blow on an enemy and the answer to it match on every profile. No playable profile asks the Python rules on a new table. The Wave 3 hit points and surges are balances of their own and do not write the sheet. The host still rolls damage dice and writes sheet hit points. Studio cannot yet author these overlay documents from a blank Book."
+    "remaining": "Every Wave 3 decision with a Python original matches it on the same faces, and a blow on an enemy and the answer to it match on every profile. No playable profile asks the Python rules on a new table. The Wave 3 hit points, surges and hit dice are read from the sheet and written to it. The host still rolls damage dice and writes sheet hit points. Studio cannot yet author these overlay documents from a blank Book."
   },
   "CP-01": {
     "tests": [
       "tests/test_m2_neutrality.py::MechanicalNeutrality::test_cp01_renamed_dice_game_changes_reward_and_next_offer",
       "tests/test_requirement_50_regression.py::Requirement50::test_requirement_50_cp01_difficulty_changes_outcome_reward_and_next_action",
-      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_cp01_dock_difficulty_changes_the_look_and_the_recall"
+      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_cp01_dock_difficulty_changes_the_look_and_the_recall",
+      "tests/test_requirement_50_regression.py::ShippedRulesets::test_requirement_50_cp01_every_shipped_ruleset_has_a_harder_try",
+      "tests/test_requirement_50_regression.py::ShippedRulesets::test_requirement_50_cp01_shipped_difficulty_changes_the_wound_and_the_next_action"
     ],
-    "remaining": "The difficulty case runs on three original books and the shipped dock. Difficulty is not varied on the other shipped profiles."
+    "remaining": "The difficulty case runs on three original books, the shipped dock and every shipped ruleset that has checks. Ash Ledger and Lantern Struggle have none. The wound and the next action are followed in the d20, Fifth, Fourth and OSR rulesets."
   },
   "CP-02": {
     "tests": [
