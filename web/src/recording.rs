@@ -1,4 +1,5 @@
-//! Microphone capture in the browser, for a reviewed composer draft.
+//! Microphone capture in the browser, for a reviewed composer draft. The
+//! player's desk and Studio's browser build share it.
 //!
 //! The browser asks the person first, so a recording begins by waiting. The
 //! desk polls it, and a refusal ends it with words that say what to do next.
@@ -64,13 +65,15 @@ impl Recording {
         let asked = devices
             .get_user_media_with_constraints(&wants)
             .map_err(|error| refusal(&error))?;
+        // Opened while the person's press still counts, or it may stay silent.
+        let context = web_sys::AudioContext::new().map_err(|error| refusal(&error))?;
         let shared = Rc::new(RefCell::new(Shared {
             phase: Phase::Asking,
             samples: Vec::new(),
             rate: 0,
         }));
         let held = Rc::clone(&shared);
-        crate::net::spawn(async move {
+        wasm_bindgen_futures::spawn_local(async move {
             let answer = JsFuture::from(asked).await;
             let stream: Result<web_sys::MediaStream, JsValue> =
                 answer.and_then(|stream| stream.dyn_into());
@@ -78,26 +81,42 @@ impl Recording {
                 if let Ok(stream) = stream {
                     release(&stream);
                 }
+                let _ = context.close();
                 return;
             }
             let next = match stream {
-                Ok(stream) => match listen(&stream, &held) {
-                    Ok(capture) => Phase::Listening(capture),
+                Ok(stream) => match listen(&stream, &context, &held) {
+                    Ok((tap, hear)) => Phase::Listening(Capture {
+                        stream,
+                        context,
+                        tap,
+                        _hear: hear,
+                    }),
                     Err(error) => {
                         release(&stream);
+                        let _ = context.close();
                         Phase::Failed(refusal(&error))
                     }
                 },
-                Err(error) => Phase::Failed(refusal(&error)),
+                Err(error) => {
+                    let _ = context.close();
+                    Phase::Failed(refusal(&error))
+                }
             };
             held.borrow_mut().phase = next;
         });
         Ok(Self { shared })
     }
 
-    /// Whether the browser is still waiting for the person to allow the microphone.
+    /// Whether nothing is heard yet: the person has not allowed the microphone,
+    /// or it is still warming up and would miss the first words.
     pub fn asking(&self) -> bool {
-        matches!(self.shared.borrow().phase, Phase::Asking)
+        let shared = self.shared.borrow();
+        match shared.phase {
+            Phase::Asking => true,
+            Phase::Listening(_) => shared.samples.is_empty(),
+            Phase::Failed(_) | Phase::Stopped => false,
+        }
     }
 
     pub fn finished(&self) -> bool {
@@ -121,15 +140,23 @@ impl Recording {
         if shared.samples.is_empty() {
             return Err("No audio was captured. Check the microphone and try again.".into());
         }
-        Ok(crate::wav::encode(shared.rate, &shared.samples))
+        Ok(enedi_core::wav::encode(shared.rate, &shared.samples))
     }
 }
 
 const INSECURE: &str =
     "The browser allows the microphone only on a secure page. You can still type your line.";
 
-fn listen(stream: &web_sys::MediaStream, shared: &Rc<RefCell<Shared>>) -> Result<Capture, JsValue> {
-    let context = web_sys::AudioContext::new()?;
+type Tap = (
+    web_sys::ScriptProcessorNode,
+    Closure<dyn FnMut(web_sys::AudioProcessingEvent)>,
+);
+
+fn listen(
+    stream: &web_sys::MediaStream,
+    context: &web_sys::AudioContext,
+    shared: &Rc<RefCell<Shared>>,
+) -> Result<Tap, JsValue> {
     let source = context.create_media_stream_source(stream)?;
     let tap = context.create_script_processor_with_buffer_size_and_number_of_input_channels_and_number_of_output_channels(4096, 1, 1)?;
     let rate = context.sample_rate() as u32;
@@ -157,12 +184,7 @@ fn listen(stream: &web_sys::MediaStream, shared: &Rc<RefCell<Shared>>) -> Result
     // The tap runs only while it is connected. It writes silence.
     tap.connect_with_audio_node(&context.destination())?;
     let _ = context.resume();
-    Ok(Capture {
-        stream: stream.clone(),
-        context,
-        tap,
-        _hear: hear,
-    })
+    Ok((tap, hear))
 }
 
 fn release(stream: &web_sys::MediaStream) {

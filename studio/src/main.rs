@@ -58,7 +58,7 @@ mod procedure_ui;
 #[cfg(feature = "native")]
 mod recording;
 #[cfg(not(feature = "native"))]
-#[path = "web/recording.rs"]
+#[path = "../../web/src/recording.rs"]
 mod recording;
 mod review;
 mod rules;
@@ -81,7 +81,6 @@ mod voice;
 #[cfg(not(feature = "native"))]
 #[path = "web/voice.rs"]
 mod voice;
-mod wav;
 mod wave;
 mod welcome;
 mod world_edit;
