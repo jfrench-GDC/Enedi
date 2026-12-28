@@ -366,7 +366,12 @@ pub fn procedure(title: &str, row: &Value, mechanics: &Value) -> String {
     }
     for input in rows(row, "inputs") {
         let mut line = format!("takes {}", listed(&input["name"]));
-        line.push_str(&rest(&words, input, &["name"]));
+        let mut said = vec!["name"];
+        if input["source"]["ref"].is_string() {
+            line.push_str(&format!(" from {}", words.value(&input["source"])));
+            said.push("source");
+        }
+        line.push_str(&rest(&words, input, &said));
         parts.push(line);
     }
     parts.extend(
@@ -1338,6 +1343,11 @@ mod tests {
              rolls 1d20 against Target (12) as die; if the margin of die is at least 0 \
              (runs Find a clue [max depth 4]) otherwise (changes Light by -1)."
         );
+        let mut bound = search.clone();
+        bound["inputs"] =
+            json!([{"name": "force", "type": "number", "source": {"ref": "resource.light"}}]);
+        let words = procedure("Search", &bound, mechanics);
+        assert!(words.contains("takes force from Light"), "{words}");
         assert_eq!(
             row("Lamp", &rules["kit"]["items"]["lamp"]),
             "Lamp: light 2."

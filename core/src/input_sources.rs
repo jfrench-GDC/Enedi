@@ -182,6 +182,28 @@ pub fn lower(mut document: Value) -> Result<Value, String> {
     Ok(document)
 }
 
+/// The document with only `procedure` and the procedures it calls, so a try is
+/// not stopped by an unfinished action elsewhere in the draft.
+pub(crate) fn only(mut document: Value, procedure: &str) -> Value {
+    let mut wanted = BTreeSet::from([procedure.to_string()]);
+    let mut open = vec![procedure.to_string()];
+    while let Some(id) = open.pop() {
+        for row in rows(&document, "procedures").filter(|row| row["id"] == id.as_str()) {
+            each_call(&row["steps"], &mut |call| {
+                if let Some(name) = call["procedure"].as_str() {
+                    if wanted.insert(name.into()) {
+                        open.push(name.into());
+                    }
+                }
+            });
+        }
+    }
+    if let Some(list) = document["procedures"].as_array_mut() {
+        list.retain(|row| row["id"].as_str().is_some_and(|id| wanted.contains(id)));
+    }
+    document
+}
+
 fn stored_names(node: &Value, out: &mut BTreeSet<String>) {
     match node {
         Value::Array(items) => items.iter().for_each(|item| stored_names(item, out)),

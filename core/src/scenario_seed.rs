@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 
 use crate::content;
+use crate::input_sources;
 use crate::scenario_play;
 use crate::store::Store;
 
@@ -36,7 +37,8 @@ pub fn campaign_from_parts(
         .and_then(Value::as_str)
         .unwrap_or(campaign_id);
     let seats = party_seats(source);
-    let mut document = procedure_document(path, source, beside);
+    // Before the stamp, which would make a player action of a helper that does not say.
+    let mut document = input_sources::lower(procedure_document(path, source, beside))?;
     stamp_player_actions(&mut document);
     let mut campaign = json!({
         "id": campaign_id,
@@ -243,5 +245,49 @@ mod tests {
         let campaign = campaign_from_scenario(&path, "dock").unwrap();
         assert_eq!(campaign["document"]["procedures"][0]["id"], "mark");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_table_opens_with_each_chosen_number_source_resolved() {
+        let open = |source: Value| {
+            let beside = json!({"procedures": {
+                "version": 1, "revision": "1", "binding_version": 2,
+                "resources": [
+                    {"id": "force", "min": 0, "max": 9, "initial": 4, "owner": "personal"},
+                    {"id": "focus", "min": 0, "max": 9, "initial": 2, "owner": "personal"},
+                    {"id": "store", "min": 0, "max": 99, "initial": 0, "owner": "shared"},
+                ],
+                "procedures": [
+                    {"id": "push", "player_action": true, "outputs": [],
+                     "inputs": [{"name": "force", "type": "number", "source": source}],
+                     "steps": [{"op": "adjust", "resource": "store", "amount": {"ref": "input.force"}}]},
+                    {"id": "add", "inputs": [{"name": "force", "type": "number"}],
+                     "outputs": [], "steps": []},
+                ],
+            }});
+            campaign_from_parts(
+                Path::new("dock.yaml"),
+                None,
+                beside.as_object().unwrap(),
+                "dock",
+            )
+        };
+        let campaign = open(json!({"ref": "resource.focus"})).unwrap();
+        let push = &campaign["document"]["procedures"][0];
+        assert_eq!(push["inputs"], json!([]));
+        assert_eq!(push["steps"][0]["amount"], json!({"ref": "resource.focus"}));
+        let command = json!({"schema": 1, "type": "play", "id": "once", "procedure": "push",
+            "actor": "ada", "inputs": {}});
+        let session = json!({"document": campaign["document"], "seed": 1});
+        let played =
+            crate::executor::apply_command(&session.to_string(), &command.to_string()).unwrap();
+        let played: Value = serde_json::from_str(&played).unwrap();
+        assert_eq!(played["mutations"][0]["after"], 2, "{played}");
+
+        let refused = open(json!({"ref": "resource.gone"})).unwrap_err();
+        assert!(
+            refused.contains("choose the resource or value that force reads"),
+            "{refused}"
+        );
     }
 }
