@@ -1,6 +1,6 @@
 // Two browser pages and a GM page play a catalogue table, then reconnect
 // after the native host restarts. A strike must wound the foe.
-import { chromium } from "../../e2e/node_modules/playwright/index.mjs";
+import * as playwright from "../../e2e/node_modules/playwright/index.mjs";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -120,29 +120,44 @@ async function openDesk(page, path) {
   }
 }
 
-async function clickNamed(page, name) {
-  const button = page.getByRole("button", { name, exact: true });
+/** The page draws its buttons itself, so a click cannot wait for one the desk still greys out. */
+async function press(button) {
   await button.first().waitFor({ timeout: 15000 });
+  const late = Date.now() + 15000;
+  while (!(await button.first().isEnabled())) {
+    if (Date.now() > late) throw new Error(`still greyed out: ${button}`);
+    await button.page().waitForTimeout(50);
+  }
   await button.first().click({ force: true });
+}
+
+async function clickNamed(page, name) {
+  await press(page.getByRole("button", { name, exact: true }));
 }
 
 async function clickMatch(page, pattern) {
-  const button = page.getByRole("button", { name: pattern });
-  await button.first().waitFor({ timeout: 15000 });
-  await button.first().click({ force: true });
+  await press(page.getByRole("button", { name: pattern }));
 }
 
-/** Press Continue for each roll the table stops on, and return the settled state. */
+/**
+ * Press Continue for each roll the table stops on, and return the settled state.
+ * A press that lands while the page is redrawing is lost, so it is made again,
+ * as a person would.
+ */
 async function continued(page) {
+  const late = Date.now() + 60000;
   let state = await pageState(page);
   while (state.body.roll_continue) {
-    const settled = page.waitForResponse(
-      (response) => response.url().includes("/api/act") && response.request().method() === "POST",
-      { timeout: 15000 },
-    );
+    if (Date.now() > late) throw new Error("Continue never settled the roll");
+    const settled = page
+      .waitForResponse(
+        (response) => response.url().includes("/api/act") && response.request().method() === "POST",
+        { timeout: 5000 },
+      )
+      .catch(() => null);
     await clickNamed(page, "Continue");
     const reply = await settled;
-    if (!reply.ok()) throw new Error(`continue refused ${reply.status()}`);
+    if (reply && !reply.ok()) throw new Error(`continue refused ${reply.status()}`);
     state = await pageState(page);
   }
   return state;
@@ -168,7 +183,7 @@ async function stopHost(child) {
   await new Promise((resolve) => child.on("exit", resolve));
 }
 
-const browser = await chromium.launch();
+const browser = await playwright[process.env.ENEDI_BROWSER || "chromium"].launch();
 let host = await startHost(true);
 try {
   const view = { viewport: { width: 1280, height: 1200 } };
@@ -186,7 +201,12 @@ try {
   await clickNamed(player, "Take the example dice");
   await player.getByRole("button", { name: "Look around", exact: true }).waitFor({ timeout: 15000 });
   await clickNamed(player, "Look around");
+  const took = player.waitForResponse(
+    (response) => response.request().method() === "POST" && response.url().includes("/api/"),
+    { timeout: 15000 },
+  );
   await clickNamed(player, "Dock Lantern");
+  await took;
   const taken = await pageState(player);
   if (!heldLantern(taken.body)) {
     throw new Error(`lantern was not taken: ${JSON.stringify(taken.body.pc)}`);
@@ -253,7 +273,8 @@ try {
   const fact = gm.getByLabel("Fact");
   await fact.waitFor({ timeout: 15000 });
   await fact.click({ force: true });
-  await fact.fill(SECRET);
+  // The page swaps in a text field when the box takes focus.
+  await fact.and(gm.locator("input, textarea, [contenteditable]")).first().fill(SECRET, { timeout: 15000 });
   const noted = gm.waitForResponse(
     (response) => response.url().includes("/api/gm/act") && response.request().method() === "POST",
     { timeout: 15000 },

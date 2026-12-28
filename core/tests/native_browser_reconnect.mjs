@@ -1,6 +1,6 @@
 // Two browser pages join a native host, survive a process restart, and keep
 // transcript, turn order, idempotency, one pending decision, and per-seat visibility.
-import { chromium } from "../../e2e/node_modules/playwright/index.mjs";
+import * as playwright from "../../e2e/node_modules/playwright/index.mjs";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -130,6 +130,12 @@ async function openDesk(page, path) {
 async function clickNamed(page, name) {
   const button = page.getByRole("button", { name, exact: true });
   await button.first().waitFor({ timeout: 15000 });
+  // The page draws its buttons itself, so a click cannot wait for one the desk still greys out.
+  const late = Date.now() + 15000;
+  while (!(await button.first().isEnabled())) {
+    if (Date.now() > late) throw new Error(`still greyed out: ${name}`);
+    await page.waitForTimeout(50);
+  }
   await button.first().click({ force: true });
 }
 
@@ -247,7 +253,7 @@ async function stopHost(child) {
   await new Promise((resolve) => child.on("exit", resolve));
 }
 
-const browser = await chromium.launch();
+const browser = await playwright[process.env.ENEDI_BROWSER || "chromium"].launch();
 let host = await startHost(true);
 try {
   const view = { viewport: { width: 1280, height: 1200 } };
