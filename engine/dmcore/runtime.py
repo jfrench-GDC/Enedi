@@ -23,6 +23,77 @@ from .contract import digest_of
 from .contract import _require_public
 from .procedures import ProcedureError, Runner, _checked, view
 
+def _sandbox_view(actor: str, target, document: dict) -> dict:
+    """A host-supplied scene for an isolated try. The client does not invent it."""
+    names = [actor]
+    if target and str(target) not in names:
+        names.append(str(target))
+    for zone in document.get("zones") or []:
+        starts = zone.get("starts") if isinstance(zone, dict) else None
+        if isinstance(starts, dict):
+            for name in starts:
+                if name and str(name) not in names:
+                    names.append(str(name))
+    seats = []
+    scene = []
+    for name in names:
+        kind = "pc" if name == actor else "enemy"
+        seats.append({
+            "id": name, "name": name, "kind": kind,
+            "location": "try", "alive": True, "hidden": False,
+        })
+        scene.append({
+            "id": name, "kind": kind, "alive": True,
+            "location": "try", "hidden": False,
+        })
+    resources = {
+        row["id"]: row
+        for row in document.get("resources") or []
+        if isinstance(row, dict) and row.get("id")
+    }
+    tracks = {
+        row["id"]: row
+        for row in document.get("tracks") or []
+        if isinstance(row, dict) and row.get("id")
+    }
+    zones = {}
+    for zone in document.get("zones") or []:
+        if not isinstance(zone, dict) or not zone.get("id"):
+            continue
+        zone_id = zone["id"]
+        if zone.get("owner") == "personal":
+            starts = zone.get("starts") if isinstance(zone.get("starts"), dict) else {}
+            for name in names:
+                cards = starts.get(name, zone.get("initial") or [])
+                zones[f"{name}/{zone_id}"] = list(cards)
+        else:
+            zones[zone_id] = list(zone.get("initial") or [])
+    profile = {
+        row["id"]: row.get("initial")
+        for row in document.get("values") or []
+        if isinstance(row, dict) and row.get("id")
+    }
+    return {
+        "actor": actor,
+        "kind": "pc",
+        "location": "try",
+        "alive": True,
+        "present": True,
+        "ended": False,
+        "seats": seats,
+        "scene_actors": scene,
+        "procedures": list(document.get("procedures") or []),
+        "resources": resources,
+        "tracks": tracks,
+        "zones": zones,
+        "zone_meta": list(document.get("zones") or []),
+        "cards": list(document.get("cards") or []),
+        "instruments": list(document.get("instruments") or []),
+        "profile": profile,
+        "values": {},
+    }
+
+
 def _connection_path(connection) -> str | None:
     """Filesystem path for a sqlite connection, when it is not in-memory."""
     try:
@@ -1338,22 +1409,37 @@ class Host:
         inputs = dict(command.get("inputs") or {})
         inputs.pop("actor", None)
         seat = command.get("seat")
-        actor = str(seat) if seat else "table"
+        actor = str(command.get("actor") or seat or "table")
         isolated = getattr(self.archive, "isolated", True)
+        target = command.get("target")
+        view = command.get("view")
+        needs_scene = any(
+            isinstance(row, dict)
+            and row.get("id") == procedure
+            and row.get("target") == "other_actor"
+            for row in rows
+        )
+        if isolated and not isinstance(view, dict) and (target or needs_scene):
+            view = _sandbox_view(actor, target, plan["document"])
         if current is not None and current.get("session") and current["phase"] in ("completed", "refused", "cancelled"):
             runner = Runner.from_dict(current["session"])
             runner.listeners = list(self.listeners)
             if isolated and command.get("force"):
                 runner.force = {key: list(value) for key, value in command["force"].items()}
             if self.executor == core_bridge.RUST:
-                return self._rust_command(runner.to_dict(), {
+                play = {
                     "type": "play",
                     "procedure": procedure,
                     "actor": actor,
                     "inputs": inputs,
                     "listeners": list(self.listeners),
                     "id": command.get("command_id"),
-                })
+                }
+                if target:
+                    play["target"] = target
+                if isinstance(view, dict):
+                    play["view"] = view
+                return self._rust_command(runner.to_dict(), play)
             return core_bridge.start_runner(self.executor, runner, procedure, inputs, actor=actor)
         if self.executor == core_bridge.RUST:
             runner = Runner(
@@ -1362,14 +1448,19 @@ class Host:
                 force=command.get("force") if isolated else None,
                 listeners=self.listeners,
             )
-            return self._rust_command(runner.to_dict(), {
+            play = {
                 "type": "play",
                 "procedure": procedure,
                 "actor": actor,
                 "inputs": inputs,
                 "listeners": list(self.listeners),
                 "id": command.get("command_id"),
-            })
+            }
+            if target:
+                play["target"] = target
+            if isinstance(view, dict):
+                play["view"] = view
+            return self._rust_command(runner.to_dict(), play)
         return core_bridge.run(
             self.executor,
             plan["document"],

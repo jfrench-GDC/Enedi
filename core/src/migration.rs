@@ -209,7 +209,17 @@ fn balance(
             "read",
         ]
     } else {
-        &["id", "label", "min", "max", "initial", "type", "visibility"]
+        &[
+            "id",
+            "label",
+            "min",
+            "max",
+            "initial",
+            "type",
+            "visibility",
+            "owner",
+            "other_write",
+        ]
     };
     keys(row, allowed, path)?;
     let id = ident(&row["id"], &format!("{path}/id"))?;
@@ -303,6 +313,7 @@ fn balance(
     }
     let row_balance = Balance {
         other_write: if shared { None } else { other_write },
+        per_character: (kind == "track" && row["owner"] == "personal").then_some(true),
         sheet,
         visibility,
         missing,
@@ -340,10 +351,15 @@ fn effect_one(step: &Value, at: &str, owned: &Owned) -> Result<Option<Effect>, S
         let key = balance_key(owned, kind, id)
             .ok_or_else(|| format!("{at}/{field}: missing {kind} {id}"))?;
         if let Some(target) = step.get("target") {
-            keys(step, &["op", "resource", "amount", "target"], at)?;
-            if op != "adjust" || target != "other" || owned.resources.get(&key) != Some(&true) {
+            keys(step, &["op", field, "amount", "target"], at)?;
+            let accounts = if kind == "resource" {
+                &owned.resources
+            } else {
+                &owned.tracks
+            };
+            if target != "other" || accounts.get(&key) != Some(&true) {
                 return Err(format!(
-                    "{at}/target: select another seat only for a permitted personal resource"
+                    "{at}/target: select another actor only for a permitted personal {kind}"
                 ));
             }
             keys(&step["amount"], &["lit"], &format!("{at}/amount"))?;
@@ -656,7 +672,18 @@ fn import_zones(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
     };
     for (index, row) in rows.iter().enumerate() {
         let path = format!("/procedures/zones/{index}");
-        keys(row, &["id", "initial", "owner", "visibility"], &path)?;
+        keys(
+            row,
+            &[
+                "id",
+                "initial",
+                "owner",
+                "visibility",
+                "opposed_icons",
+                "starts",
+            ],
+            &path,
+        )?;
         let id = ident(&row["id"], &format!("{path}/id"))?;
         if draft.rules.zones.iter().any(|zone| zone.id == id) {
             return Err(format!("{path}/id: duplicate zone"));
@@ -693,14 +720,93 @@ fn import_zones(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
             }
             cards.push(name.to_string());
         }
-        let capacity = u32::try_from(cards.len().max(1))
-            .map_err(|_| format!("{path}/initial: too many cards"))?;
+        let mut opening = cards.len();
+        let mut starts = BTreeMap::new();
+        if let Some(starts_row) = row.get("starts") {
+            if let Some(map) = starts_row.as_object() {
+                for held in map.values() {
+                    if let Some(list) = held.as_array() {
+                        for card in list {
+                            let name = if card.is_string() {
+                                card.as_str().unwrap_or("").to_string()
+                            } else {
+                                card.get("id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string()
+                            };
+                            if !name.is_empty() && !cards.iter().any(|known| known == &name) {
+                                cards.push(name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(starts_row) = row.get("starts") {
+            if row["owner"] != "personal" {
+                return Err(format!(
+                    "{path}/starts: choose starting cards for each actor on a personal pile"
+                ));
+            }
+            let map = starts_row
+                .as_object()
+                .ok_or_else(|| format!("{path}/starts: expected cards for each actor"))?;
+            for (actor, held) in map {
+                if !atom(actor) {
+                    return Err(format!("{path}/starts: expected a short name"));
+                }
+                let list = held
+                    .as_array()
+                    .ok_or_else(|| format!("{path}/starts/{actor}: expected cards"))?;
+                opening = opening.max(list.len());
+                let mut seen = Vec::new();
+                for (card_index, card) in list.iter().enumerate() {
+                    let card_path = format!("{path}/starts/{actor}/{card_index}");
+                    let name = if card.is_string() {
+                        ident(card, &card_path)?
+                    } else {
+                        keys(card, &["id"], &card_path)?;
+                        ident(&card["id"], &format!("{card_path}/id"))?
+                    };
+                    if seen.iter().any(|known| known == name) {
+                        return Err(format!("{card_path}: duplicate card"));
+                    }
+                    seen.push(name.to_string());
+                }
+                starts.insert(actor.clone(), seen);
+            }
+        }
+        let capacity =
+            u32::try_from(opening.max(1)).map_err(|_| format!("{path}/initial: too many cards"))?;
+        let mut opposed_icons = Vec::new();
+        if let Some(icons) = row.get("opposed_icons") {
+            if row["owner"] != "personal" || visibility != Visibility::Owner {
+                return Err(format!(
+                    "{path}/opposed_icons: select an owner-visible personal pile"
+                ));
+            }
+            for (index, icon) in icons
+                .as_array()
+                .ok_or_else(|| format!("{path}/opposed_icons: select the allowed icons"))?
+                .iter()
+                .enumerate()
+            {
+                let id = ident(icon, &format!("{path}/opposed_icons/{index}"))?;
+                if opposed_icons.iter().any(|known| known == id) {
+                    return Err(format!("{path}/opposed_icons/{index}: duplicate icon"));
+                }
+                opposed_icons.push(id.to_string());
+            }
+        }
         draft.rules.zones.push(Zone {
             owner: "actor".into(),
             id: id.into(),
             visibility,
             capacity,
             cards,
+            opposed_icons,
+            starts,
         });
     }
     Ok(())
@@ -720,16 +826,33 @@ fn import_cards(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
         let id = ident(&row["id"], &format!("{path}/id"))?;
         if draft
             .rules
-            .values
+            .cards
             .iter()
-            .any(|value| value.owner == "actor" && value.id == id)
+            .any(|card| card.owner == "actor" && card.id == id)
         {
             return Err(format!("{path}/id: duplicate card"));
         }
-        draft.rules.values.push(Field {
+        let mut icons = BTreeMap::new();
+        if let Some(row_icons) = row.get("icons") {
+            let map = row_icons
+                .as_object()
+                .ok_or_else(|| format!("{path}/icons: expected icon counts"))?;
+            for (icon, count) in map {
+                if !atom(icon) {
+                    return Err(format!("{path}/icons: expected a short name"));
+                }
+                icons.insert(icon.clone(), whole(count, &format!("{path}/icons/{icon}"))?);
+            }
+        }
+        draft.rules.cards.push(crate::model::Card {
             owner: "actor".into(),
             id: id.into(),
-            initial: TypedValue::Number(0),
+            label: row
+                .get("label")
+                .and_then(Value::as_str)
+                .unwrap_or(id)
+                .to_string(),
+            icons,
         });
     }
     Ok(())
@@ -825,9 +948,33 @@ fn amount_of(v: &Value, path: &str, owned: &Owned) -> Result<Amount, String> {
     }
     if let Some(name) = v.get("ref").and_then(Value::as_str) {
         keys(v, &["ref", "reading", "at"], path)?;
+        if let Some(zone) = name.strip_prefix("aim.zone.") {
+            if !atom(zone) {
+                return Err(format!("{path}/ref: expected a short name"));
+            }
+            if v.get("reading").and_then(Value::as_str) != Some("icons") {
+                return Err(format!("{path}/reading: an opposed pile reading is icons"));
+            }
+            let icon = v
+                .get("at")
+                .and_then(|node| {
+                    node.get("lit")
+                        .and_then(Value::as_str)
+                        .or_else(|| node.as_str())
+                })
+                .filter(|icon| atom(icon))
+                .ok_or_else(|| format!("{path}/at: name the opposed icon"))?;
+            return Ok(Amount::pile(
+                format!("aim.zone.{zone}"),
+                "icons",
+                Some(json!(icon)),
+            ));
+        }
+        // A name with no kind is an earlier result of this procedure. The full
+        // document runs that comparison; the narrow plan has no word for it.
         let (kind, id) = name
             .split_once('.')
-            .ok_or_else(|| format!("{path}/ref: expected a reference"))?;
+            .ok_or_else(|| format!("{path}/ref: unsupported condition"))?;
         if !atom(id) {
             return Err(format!("{path}/ref: expected a short name"));
         }
@@ -871,7 +1018,25 @@ fn amount_of(v: &Value, path: &str, owned: &Owned) -> Result<Amount, String> {
     Err(format!("{path}: unsupported condition"))
 }
 
+fn opposed_read(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            map.get("ref")
+                .and_then(Value::as_str)
+                .is_some_and(|name| name.starts_with("aim.zone."))
+                || map.values().any(opposed_read)
+        }
+        Value::Array(rows) => rows.iter().any(opposed_read),
+        _ => false,
+    }
+}
+
 fn parse_guard(value: &Value, at: &str, owned: &Owned) -> Result<Guard, String> {
+    if opposed_read(value) {
+        return Err(format!(
+            "{at}/available: an opposed pile is read when the action resolves"
+        ));
+    }
     parse_guard_at(value, &format!("{at}/available"), owned)
 }
 
@@ -1066,12 +1231,69 @@ enum Piece {
         procedure: String,
         optional: bool,
     },
+    Diff {
+        name: String,
+        left: Amount,
+        right: Amount,
+    },
+    Hold {
+        name: String,
+        kind: String,
+        value: Value,
+    },
+    WhenCalc {
+        when: Value,
+        then: Vec<Effect>,
+        fail: Vec<Effect>,
+    },
+}
+
+fn reads_capture(value: &Value, capture: &str) -> bool {
+    match value {
+        Value::Object(map) => {
+            map.get("read").and_then(Value::as_str) == Some(capture)
+                || map.get("ref").and_then(Value::as_str) == Some(capture)
+                || map.values().any(|child| reads_capture(child, capture))
+        }
+        Value::Array(rows) => rows.iter().any(|child| reads_capture(child, capture)),
+        _ => false,
+    }
 }
 
 fn known_fields(value: &Value, allowed: &[&str]) -> bool {
     value
         .as_object()
         .is_some_and(|map| map.keys().all(|key| allowed.contains(&key.as_str())))
+}
+
+/// True when the rehearsal evaluates every part of this expression. Anything
+/// else keeps the whole procedure document, which the pinned runtime reads.
+fn rehearsed_expression(node: &Value) -> bool {
+    if let Some(lit) = node.get("lit") {
+        return lit.is_boolean() || lit.is_number();
+    }
+    if let Some(name) = node["ref"].as_str() {
+        let pile = ["zone.", "card.", "aim.zone."]
+            .iter()
+            .any(|kind| name.starts_with(kind));
+        return if pile {
+            node["reading"].is_string()
+        } else {
+            atom(name) && node.get("reading").is_none()
+        };
+    }
+    if node["read"].is_string() {
+        return node["reading"] == "sum";
+    }
+    if let Some(op) = node["calc"].as_str() {
+        return matches!(op, "add" | "sub" | "gt" | "gte" | "lt" | "lte" | "eq")
+            && node["of"]
+                .as_array()
+                .is_some_and(|of| of.len() == 2 && of.iter().all(rehearsed_expression));
+    }
+    node["all"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().all(rehearsed_expression))
 }
 
 fn short_name(value: &Value) -> Option<&str> {
@@ -1813,6 +2035,9 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
             "actor",
             "cost",
             "available",
+            "target",
+            "group",
+            "when",
         ],
         at,
     )?;
@@ -1832,6 +2057,15 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
         Some(_) => return Err(format!("{at}/player_action: expected true or false")),
     };
     let automation_level = automation_of(row, at)?;
+    let target = match row.get("target") {
+        None => None,
+        Some(value) if value == "other_actor" && public => Some(ProcedureTarget::OtherActor),
+        Some(_) => {
+            return Err(format!(
+                "{at}/target: select another scene actor on a player action"
+            ))
+        }
+    };
     let costs = procedure_costs(row, at, owned)?;
     let available = match row.get("available") {
         None | Some(Value::Null) => None,
@@ -1924,6 +2158,18 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                             cursor = steps.len();
                             continue;
                         }
+                    }
+                    if summed
+                        && steps[cursor + 1..]
+                            .iter()
+                            .any(|later| reads_capture(later, capture))
+                    {
+                        pieces.push(Piece::Sum {
+                            die,
+                            capture: capture.into(),
+                        });
+                        cursor += 1;
+                        continue;
                     }
                     if steps.len() != 1 {
                         return Err(format!(
@@ -2050,9 +2296,51 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                         return Err(format!("{path}/when/type: expected a boolean"));
                     }
                     pieces.push(Piece::Always(then));
+                } else if rehearsed_expression(&step["when"]) {
+                    pieces.push(Piece::WhenCalc {
+                        when: step["when"].clone(),
+                        then,
+                        fail,
+                    });
                 } else {
                     return Err(format!("{path}/when: unsupported condition"));
                 }
+                cursor += 1;
+            }
+            "compare" => {
+                keys(
+                    step,
+                    &["op", "as", "left", "right", "lower_wins", "label"],
+                    &path,
+                )?;
+                if step.get("lower_wins").is_some_and(|flag| flag != false) {
+                    return Err(format!(
+                        "{path}/lower_wins: this comparison keeps the higher side"
+                    ));
+                }
+                let name = ident(&step["as"], &format!("{path}/as"))?;
+                pieces.push(Piece::Diff {
+                    name: name.into(),
+                    left: amount_of(&step["left"], &format!("{path}/left"), owned)?,
+                    right: amount_of(&step["right"], &format!("{path}/right"), owned)?,
+                });
+                cursor += 1;
+            }
+            "set" => {
+                keys(step, &["op", "name", "type", "value", "label"], &path)?;
+                let name = ident(&step["name"], &format!("{path}/name"))?;
+                let kind = step.get("type").and_then(Value::as_str).unwrap_or("number");
+                if kind != "number" && kind != "boolean" {
+                    return Err(format!("{path}/type: expected a number or a boolean"));
+                }
+                if !rehearsed_expression(&step["value"]) {
+                    return Err(format!("{path}/value: unsupported condition"));
+                }
+                pieces.push(Piece::Hold {
+                    name: name.into(),
+                    kind: kind.into(),
+                    value: step["value"].clone(),
+                });
                 cursor += 1;
             }
             "adjust" | "advance" | "condition" | "call" => {
@@ -2152,6 +2440,21 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                 amount: amount.clone(),
                 output: output.clone(),
             }),
+            Piece::Diff { name, left, right } => typed.push(Step::Diff {
+                name: name.clone(),
+                left: left.clone(),
+                right: right.clone(),
+            }),
+            Piece::Hold { name, kind, value } => typed.push(Step::Hold {
+                name: name.clone(),
+                kind: kind.clone(),
+                value: JsonExpr(value.clone()),
+            }),
+            Piece::WhenCalc { when, then, fail } => typed.push(Step::WhenCalc {
+                when: JsonExpr(when.clone()),
+                pass: then.clone(),
+                fail: fail.clone(),
+            }),
             Piece::Always(list) => {
                 for effect in list {
                     typed.push(Step::Effect {
@@ -2237,11 +2540,10 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
                 });
             }
             Piece::Branch { gate, then, fail } => {
-                let known = typed.iter().any(|step| {
-                    matches!(
-                        step,
-                        Step::Check { output, .. } | Step::Pass { output, .. } if output == gate
-                    )
+                let known = typed.iter().any(|step| match step {
+                    Step::Check { output, .. } | Step::Pass { output, .. } => output == gate,
+                    Step::Hold { name, kind, .. } => name == gate && kind == "boolean",
+                    _ => false,
                 });
                 if !known {
                     return Err(format!("{at}/steps: unsupported condition {gate}"));
@@ -2267,10 +2569,12 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
     if typed.is_empty() {
         return Err(format!("{at}/steps: expected at least one step"));
     }
-    if !typed
-        .iter()
-        .any(|step| matches!(step, Step::Check { .. } | Step::Pass { .. }))
-        && row.get("outputs").is_some_and(|v| v != &json!([]))
+    if !typed.iter().any(|step| {
+        matches!(
+            step,
+            Step::Check { .. } | Step::Pass { .. } | Step::Diff { .. } | Step::Hold { .. }
+        )
+    }) && row.get("outputs").is_some_and(|v| v != &json!([]))
     {
         return Err(format!("{at}/outputs: this procedure declares no result"));
     }
@@ -2291,6 +2595,7 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
         steps: typed,
         costs,
         available,
+        target,
     });
     if public {
         doc.rules.actions.push(Action {

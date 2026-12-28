@@ -478,10 +478,10 @@ def _walk_names_another(doc, node, seen) -> bool:
         op = node.get("op")
         if op == "strike":
             return True
-        if op == "adjust" and node.get("target") == "other":
+        if op in ("adjust", "advance") and node.get("target") == "other":
             return True
         ref = node.get("ref")
-        if isinstance(ref, str) and ref.startswith("aim.resource."):
+        if isinstance(ref, str) and ref.startswith(("aim.resource.", "aim.zone.")):
             return True
         if op == "call":
             helper_id = node.get("procedure")
@@ -504,16 +504,28 @@ def _names_another(doc, proc_id) -> bool:
         return False
     for row in doc.get("procedures") or []:
         if isinstance(row, dict) and row.get("id") == proc_id:
-            return _walk_names_another(doc, row.get("steps"), {proc_id})
+            return (row.get("target") == "other_actor"
+                    or _walk_names_another(doc, row.get("steps"), {proc_id}))
     return False
+
+
+def _seeds_scene_piles(doc) -> bool:
+    if any(isinstance(zone, dict) and zone.get("opposed_icons")
+           for zone in (doc or {}).get("zones") or []):
+        return True
+    return any(isinstance(row, dict) and row.get("target") == "other_actor"
+               for row in (doc or {}).get("procedures") or [])
 
 
 def _seed_party_piles(engine, runner) -> None:
     """Seed each seat's personal piles without reading another seat's sheet."""
     seats = []
+    scene = _seeds_scene_piles(runner.doc)
     for seat in engine.campaign.entities.values():
         if seat.kind == "pc":
             seats.append(seat.id)
+            procedures._seed_personal_zones(runner.doc, runner.zones, seat.id)
+        elif scene and seat.kind in ("npc", "enemy"):
             procedures._seed_personal_zones(runner.doc, runner.zones, seat.id)
     runner.seats = seats
 
@@ -590,6 +602,13 @@ def _offer_view(engine, runner, actor, pending) -> dict:
             {"id": seat.id, "name": seat.name, "kind": seat.kind, "alive": bool(seat.alive()),
              "location": Engine._actor_here(engine, seat), "hidden": bool(seat.data.get("hidden"))}
             for seat in engine.campaign.entities.values() if seat.kind in ("pc", "enemy")
+        ],
+        "scene_actors": [
+            {"id": other.id, "name": other.name, "kind": other.kind, "alive": other.alive(),
+             "location": (Engine._actor_here(engine, other) if other.kind == "pc"
+                          else other.data.get("location") or ""),
+             "hidden": bool(other.data.get("hidden"))}
+            for other in engine.campaign.entities.values() if other.kind in ("pc", "npc", "enemy")
         ],
         "present": entity is not None,
         "alive": bool(entity and entity.alive()),
@@ -1007,7 +1026,10 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None, keep_s
     if target not in (None, "", actor):
         # Do not inspect a private sheet until Rust offers that seat. The
         # executor still checks the target again on submission and resume.
-        actions = core_bridge.offers(dict(command["view"], include_sheet_request=True))["actions"]
+        try:
+            actions = core_bridge.offers(dict(command["view"], include_sheet_request=True))["actions"]
+        except ProcedureError as exc:
+            raise EngineError(str(exc)) from exc
         offered = next((item for item in actions if item["id"] == name), None)
         if (offered and offered.get("target_sheet") and not offered["blocked"]
                 and any(t["id"] == target for t in offered["targets"])):
@@ -1365,10 +1387,14 @@ def _settle(engine, runner, row, actor, result, executor, command=None):
                   if e.get("for") == "scenario" and e.get("id") == "learn"}
         if grants - {f.id for f in campaign.facts}:
             raise EngineError("Missing scenario fact")
-    success = result["outputs"].get("success")
+    outputs = result.get("outputs") if isinstance(result.get("outputs"), dict) else {}
+    success = outputs.get("success")
     public = {"kind": "kernel_action", "action": name, "actor": actor, "label": row["label"],
               "roll": receipt.get("exploded_total", _numeric_total(drawn[0][1])) if drawn else None,
-              "outputs": dict(result.get("outputs") or {})}
+              "outputs": dict(outputs)}
+    margin = outputs.get("margin")
+    if isinstance(margin, (int, float)) and not isinstance(margin, bool):
+        public["margin"] = margin
     if resolution.get("id") in ("success", "failure", "resolved"):
         public["outcome"] = {"id": resolution["id"], "label": resolution.get("label") or "Resolved"}
         if "hit" in resolution:

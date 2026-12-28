@@ -2,8 +2,20 @@
   "seed": 1,
   "locations": {"ada":"port.place.pier"},
   "climates": ["port.climate.fog"],
+  "target_view": {
+    "actor": "ada",
+    "kind": "pc",
+    "location": "port.place.pier",
+    "alive": true,
+    "present": true,
+    "ended": false,
+    "scene_actors": [
+      {"id": "ada", "kind": "pc", "alive": true, "location": "port.place.pier", "hidden": false},
+      {"id": "bo", "kind": "pc", "alive": true, "location": "port.place.pier", "hidden": false}
+    ]
+  },
   "commands": [
-    {"kind":"play","seat":"ada.seat.player","action":"ada.action.board","positions":[1,2]},
+    {"kind":"play","seat":"ada.seat.player","action":"ada.action.board","target":"bo","positions":[1,2]},
     {"kind":"end_turn"}
   ]
 }
