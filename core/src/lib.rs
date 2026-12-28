@@ -18,6 +18,7 @@ pub mod graph_mirror;
 pub mod host_http;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_store;
+pub mod input_sources;
 pub mod journeys;
 pub mod kernel;
 pub mod media;
@@ -231,6 +232,21 @@ mod python {
     #[pyfunction]
     fn checked_add(left: i64, right: i64) -> Option<i64> {
         resolution::checked_add(left, right)
+    }
+    /// Where each chosen number source is missing or wrong, as editor paths.
+    #[pyfunction]
+    fn input_faults(source: &str) -> PyResult<String> {
+        let rows: Vec<Value> = procedure_diagnose::input_sources(&decode(source)?)
+            .into_iter()
+            .map(|row| serde_json::json!({"path": row.path, "message": row.message}))
+            .collect();
+        Ok(Value::from(rows).to_string())
+    }
+    #[pyfunction]
+    fn lower_inputs(source: &str) -> PyResult<String> {
+        input_sources::lower(decode(source)?)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
     }
     #[pyfunction]
     fn import_checks(source: &str) -> PyResult<String> {
@@ -724,6 +740,8 @@ mod python {
         m.add_function(wrap_pyfunction!(succeeds, m)?)?;
         m.add_function(wrap_pyfunction!(can_afford, m)?)?;
         m.add_function(wrap_pyfunction!(checked_add, m)?)?;
+        m.add_function(wrap_pyfunction!(input_faults, m)?)?;
+        m.add_function(wrap_pyfunction!(lower_inputs, m)?)?;
         m.add_function(wrap_pyfunction!(import_checks, m)?)?;
         m.add_function(wrap_pyfunction!(compile_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(authoring_schema, m)?)?;

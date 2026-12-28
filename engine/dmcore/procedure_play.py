@@ -12,7 +12,7 @@ def _numeric_total(faces) -> int:
 
 
 def pin(document, revision):
-    doc = procedures.normalize(document)
+    doc = procedures.runnable(document)
     if not revision:
         raise ValueError("Missing procedure revision")
     return {"kind": "procedures", "revision": revision, "document": doc,

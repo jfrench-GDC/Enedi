@@ -4100,6 +4100,104 @@ mod tests {
             .unwrap_or_else(|| serde_json::json!({}))
     }
 
+    fn number_action(name: &str, version: Option<i64>) -> Runtime<Studio> {
+        let mut rt = blank_sheet_house(name);
+        let mut doc = serde_json::json!({"version":1,"revision":"1",
+            "resources":[
+                {"id":"force","label":"Force","min":0,"max":9,"initial":4,"owner":"personal"},
+                {"id":"focus","label":"Focus","min":0,"max":9,"initial":2,"owner":"personal"},
+                {"id":"store","label":"Store","min":0,"max":99,"initial":0,"owner":"shared"}],
+            "values":[{"id":"limit","label":"Limit","type":"number","initial":7}],
+            "procedures":[{"id":"push","label":"Push","player_action":true,
+                "inputs":[{"name":"force","type":"number"}],"outputs":[],
+                "steps":[{"op":"adjust","resource":"store","amount":{"ref":"input.force"}}]}]});
+        if let Some(version) = version {
+            doc["binding_version"] = serde_json::json!(version);
+        }
+        rt.state.set_mechanic("procedures", doc);
+        rt.state.open_named_procedure("push");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-authority");
+        settle(&mut rt);
+        rt
+    }
+
+    fn number_source(rt: &Runtime<Studio>) -> serde_json::Value {
+        procedures_doc(rt)["procedures"][0]["inputs"][0]["source"].clone()
+    }
+
+    #[test]
+    fn choose_and_clear_a_numeric_input_source() {
+        use crate::compiler_status::{CompilerView, view as compiled};
+        let mut rt = number_action("Source House", Some(2));
+        assert!(number_source(&rt).is_null());
+        match compiled(&rt.state) {
+            CompilerView::Faults(faults) => assert!(
+                faults
+                    .iter()
+                    .any(|fault| fault.path == "procedures.push.inputs.force.source"),
+                "{faults:?}"
+            ),
+            _ => panic!("a resource with the input's name must not fill it"),
+        }
+        for (reference, stored) in [
+            ("value.limit", 7),
+            ("resource.focus", 2),
+            ("resource.force", 4),
+        ] {
+            click(&mut rt, &format!("bind-input-force-{reference}"));
+            settle(&mut rt);
+            assert_eq!(number_source(&rt)["ref"], reference);
+            assert!(matches!(compiled(&rt.state), CompilerView::Ready { .. }));
+            let house = rt.state.book.clone().unwrap();
+            let played = procedure_ui::sample_procedure(&rt.state, &house, "push").unwrap();
+            assert_eq!(
+                sample_change(&played, "Store"),
+                format!("Store · 0 → {stored}"),
+                "{played}"
+            );
+        }
+        // The sheet lists this number before the document stores it.
+        click(&mut rt, "bind-input-force-resource.tide");
+        settle(&mut rt);
+        let rows = procedures_doc(&rt)["resources"].clone();
+        assert!(
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == "tide")
+        );
+        click(&mut rt, "unbind-input-force");
+        settle(&mut rt);
+        assert!(number_source(&rt).is_null());
+
+        click(&mut rt, "bind-input-force-value.limit");
+        settle(&mut rt);
+        click(&mut rt, "role-false");
+        settle(&mut rt);
+        assert!(number_source(&rt).is_null(), "a caller supplies the number");
+    }
+
+    #[test]
+    fn an_older_book_can_turn_shared_names_into_chosen_sources() {
+        let mut rt = number_action("Older House", None);
+        assert!(rt.find("unbind-input-force").is_none());
+        assert!(procedures_doc(&rt).get("binding_version").is_none());
+        click(&mut rt, "choose-input-sources");
+        settle(&mut rt);
+        assert_eq!(procedures_doc(&rt)["binding_version"], 2);
+        assert_eq!(number_source(&rt)["ref"], "resource.force");
+        assert!(rt.find("unbind-input-force").is_some());
+        let saved = save_book(&rt.state.open_book_doc().unwrap().clone());
+        assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
+        let kept = &saved["book"]["mechanics"]["procedures"];
+        assert_eq!(
+            kept["procedures"][0]["inputs"][0]["source"]["ref"],
+            "resource.force"
+        );
+    }
+
     #[test]
     fn sheet_track_resource_keeps_its_own_editor() {
         use model::DesignTool;

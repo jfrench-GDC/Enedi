@@ -1109,7 +1109,8 @@ def _studio_document(document: dict, profile: dict | None = None) -> dict:
         if errors:
             raise procedures.ProcedureError(errors[0]["message"], errors)
         return copy.deepcopy(document)
-    return procedures.normalize(document)
+    procedures.runnable(document)
+    return copy.deepcopy(document)
 
 
 def _attach_procedures(merged: dict, overlay: dict | None) -> None:
@@ -1366,7 +1367,10 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
             character = merged.get("character") or {}
             for resource in doc.get("resources") or []:
                 key = resource["id"]
-                source = resource.get("sheet_source") or {"light": "tracks", "insight": "fields"}.get(key)
+                source = resource.get("sheet_source")
+                if not source and "binding_version" not in doc:
+                    # Older books read these two sheet numbers by name alone.
+                    source = {"light": "tracks", "insight": "fields"}.get(key)
                 if source not in ("fields", "tracks"):
                     continue
                 initial = next((v.get("initial") for v in character.get(source) or []

@@ -121,6 +121,25 @@ def host_plan(document: dict) -> dict:
     return {"ok": True, "diagnostics": [], "ruleset": ruleset, "plan": plan}
 
 
+def input_faults(document: dict) -> list:
+    """Each number source the author still has to choose or repair."""
+    return _call(_input_sources("input_faults"), json.dumps(document, allow_nan=False))
+
+
+def lower_inputs(document: dict) -> dict:
+    """Read each player number from its chosen source. An older document is unchanged."""
+    if "binding_version" not in document:
+        return document
+    return _call(_input_sources("lower_inputs"), json.dumps(document, allow_nan=False))
+
+
+def _input_sources(name: str):
+    function = getattr(_core(), name, None)
+    if not callable(function):
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core for number sources")
+    return function
+
+
 def import_checks(profile: dict) -> dict:
     """Return a reversible, procedure-only draft without changing the saved profile."""
     try:
