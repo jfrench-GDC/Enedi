@@ -67,6 +67,49 @@ fn initials(name: &str) -> String {
     }
 }
 
+/// The numbers a written book declares for its characters, under its own labels.
+fn declared(pc: &Value, system: &Value, kind: &str) -> String {
+    if kind == "attributes" {
+        return system
+            .get("attributes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|name| {
+                let value = ["stats", "modifiers", "attributes"]
+                    .iter()
+                    .find_map(|key| pc.get(*key)?.get(name))
+                    .cloned()
+                    .unwrap_or(Value::from(0));
+                stat(name, &value, "")
+            })
+            .collect();
+    }
+    system
+        .pointer("/character/fields")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let id = row.get("id").and_then(Value::as_str)?;
+            let label = row
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    let words = id.replace(['-', '_'], " ");
+                    let mut letters = words.chars();
+                    letters
+                        .next()
+                        .map(|first| first.to_uppercase().chain(letters).collect())
+                        .unwrap_or_default()
+                });
+            Some(stat(&label, pc.get("fields")?.get(id)?, ""))
+        })
+        .collect()
+}
+
 pub fn sheet(pc: &Value, system: &Value) -> String {
     let hp = pc.get("hp").cloned().unwrap_or(Value::from(0));
     let max = pc.get("max_hp").cloned().unwrap_or(Value::from(0));
@@ -118,6 +161,10 @@ pub fn sheet(pc: &Value, system: &Value) -> String {
             }
         }
         "quorum" => {}
+        "written" => {
+            tiles.push_str(&declared(pc, system, "attributes"));
+            tiles.push_str(&declared(pc, system, "fields"));
+        }
         _ => {
             let mods = pc
                 .get("modifiers")
@@ -147,7 +194,7 @@ pub fn sheet(pc: &Value, system: &Value) -> String {
             }
         }
     }
-    if sheet_kind != "percentile" && sheet_kind != "quorum" {
+    if !["percentile", "quorum", "written"].contains(&sheet_kind) {
         if let Some(ac) = pc.get("ac") {
             tiles.push_str(&stat("AC", ac, ""));
         }
@@ -176,6 +223,15 @@ pub fn sheet(pc: &Value, system: &Value) -> String {
     if sheet_kind == "quorum" {
         return head;
     }
+    // A book that runs its own procedures keeps health, if it has any, as one of
+    // its own numbers. Nothing in it reads the built-in one.
+    let own_rules = sheet_kind == "written"
+        && system.get("runtime_status").and_then(Value::as_str) == Some("procedures");
+    let body = if own_rules {
+        String::new()
+    } else {
+        track("Body", &hp, &max, "")
+    };
     let mind_label = system
         .pointer("/labels/sanity")
         .and_then(Value::as_str)
@@ -190,10 +246,7 @@ pub fn sheet(pc: &Value, system: &Value) -> String {
             "mind",
         )
     };
-    format!(
-        "{head}{}{mind}<div class=\"stats\">{tiles}</div>{extra}",
-        track("Body", &hp, &max, "")
-    )
+    format!("{head}{body}{mind}<div class=\"stats\">{tiles}</div>{extra}")
 }
 
 pub fn pack(items: &Value) -> String {
@@ -628,6 +681,22 @@ pub fn card_plays(hand: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_written_sheet_shows_only_the_numbers_its_book_declares() {
+        let pc = json!({"name": "Ada", "hp": 10, "max_hp": 10, "ac": 10,
+            "modifiers": {"STR": 2}, "fields": {"sea-legs": 3}});
+        let mut system = json!({"sheet": "written", "runtime_status": "procedures",
+            "sanity": false, "attributes": [],
+            "character": {"fields": [{"id": "sea-legs", "min": 0, "max": 5}]}});
+        let seen = sheet(&pc, &system);
+        assert!(seen.contains("Sea legs") && seen.contains(">3<"), "{seen}");
+        for built_in in ["STR", ">AC<", "Body", "sea-legs"] {
+            assert!(!seen.contains(built_in), "{built_in}: {seen}");
+        }
+        system["attributes"] = json!(["STR"]);
+        assert!(sheet(&pc, &system).contains("STR"), "an authored one shows");
+    }
 
     #[test]
     fn empty_authored_actions_do_not_paint_a_blank_heading() {

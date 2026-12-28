@@ -1630,6 +1630,10 @@ def _save_profile(posted: dict) -> dict:
         # An overlay saved before books existed names a sheet and no family.
         kept = not fresh and sheet == current.get("sheet")
         family = current["family"] if kept else books.family_for_sheet(sheet)
+    if fresh and sheet == "written":
+        # An unknown id reads as a d20 sheet. A new written book has only the
+        # numbers its author declares, so none of that sheet's rules are saved.
+        current = {**current, "attributes": [], "rules": {}, "sanity": False}
     out = {
         "id": ruleset_id,
         "name": str(posted.get("name") or current.get("name") or ruleset_id).strip()[:80],
