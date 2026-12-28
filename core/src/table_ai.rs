@@ -122,7 +122,7 @@ pub fn turn(
         Some(guard) => guard,
         None => None,
     };
-    let before = host.snapshot();
+    let before = host.table();
     let mut spoken = transcript(&before);
     // The desk puts an unanswered line back in the box, so the same words sent
     // again are that line, not a second one.
@@ -154,7 +154,7 @@ pub fn turn(
     else {
         return Turn::Stopped;
     };
-    let proposal = gm_context::proposal(&campaign(host, &host.snapshot()), &reply);
+    let proposal = gm_context::proposal(&campaign(host, &host.table()), &reply);
     if proposal.error.is_some() {
         return Turn::Unanswered(model.unavailable());
     }
@@ -167,7 +167,7 @@ pub fn turn(
         .and_then(Value::as_array)
         .is_some_and(|rows| rows.iter().any(is_move));
     let commands: Vec<Value> = proposal.commands.into_iter().take(MOST_COMMANDS).collect();
-    if asked_to_move && !would_move(campaign(host, &host.snapshot()), &commands) {
+    if asked_to_move && !would_move(campaign(host, &host.table()), &commands) {
         // The prose describes an arrival that cannot happen, so it is not read
         // out, and nothing else it proposed changes unseen.
         return Turn::Unanswered(
@@ -186,7 +186,7 @@ pub fn turn(
         );
     }
     // The words are checked after the changes, since a move can teach a name.
-    let words = gm_context::proposal(&campaign(host, &host.snapshot()), &reply).narration;
+    let words = gm_context::proposal(&campaign(host, &host.table()), &reply).narration;
     if words.is_empty() {
         return Turn::Unanswered(
             "The reply had nothing the table may hear, so it was not read out. Your line is saved. Try again."

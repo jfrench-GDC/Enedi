@@ -1072,3 +1072,86 @@ fn cookie_jar(reply: &str) -> String {
         .collect::<Vec<_>>()
         .join("; ")
 }
+
+/// A table where one action teaches a fact and another does nothing much.
+fn teaching_campaign() -> Value {
+    let mut campaign = procedure_campaign();
+    let teach = json!({
+        "id": "learn-tides", "actor": "self", "player_action": true, "inputs": [],
+        "steps": [{"op": "emit", "event": "learn", "for": "scenario",
+                   "payload": {"fact": "tide-table"}}],
+    });
+    for doc in ["/document", "/session/document"] {
+        if let Some(rows) = campaign
+            .pointer_mut(&format!("{doc}/procedures"))
+            .and_then(Value::as_array_mut)
+        {
+            rows.push(teach.clone());
+        }
+    }
+    campaign["facts"] = json!([
+        {"id": "tide-table", "text": "The tide turns at nine.", "known_by": []}
+    ]);
+    campaign
+}
+
+#[test]
+fn a_long_game_adds_the_same_amount_to_the_save_with_each_action() {
+    let (dir, path) = temp_db("enedi-host-long-game");
+    let host = NativeHost::open(&path, "dock-campaign", teaching_campaign()).unwrap();
+    let ask = |seat: &str, procedure: &str, turn: usize| {
+        let reply = host
+            .request(json!({
+                "op": "submit", "connection_id": seat,
+                "command": {"type": "play", "schema": 1, "id": format!("{procedure}-{turn}"),
+                            "procedure": procedure, "actor": seat, "inputs": {}},
+            }))
+            .unwrap();
+        assert_eq!(reply["code"], "APPLIED", "{reply}");
+    };
+    for seat in ["ada", "bram"] {
+        host.request(json!({"op": "join", "connection_id": seat, "seat": seat,
+                            "claim_id": format!("claim-{seat}")}))
+            .unwrap();
+    }
+    let sizes: Vec<usize> = (0..60)
+        .map(|turn| {
+            ask("ada", "learn-tides", turn);
+            host.snapshot().to_string().len()
+        })
+        .collect();
+    let (early, late) = (sizes[19] - sizes[9], sizes[59] - sizes[49]);
+    assert!(late < early * 11 / 10, "each action costs more: {sizes:?}");
+
+    // What the first seat learned is theirs. The next seat to act does not learn it.
+    ask("bram", "mark", 0);
+    let known = host.snapshot()["campaigns"]["dock-campaign"]["facts"][0]["known_by"].clone();
+    assert_eq!(known, json!(["ada"]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reading_the_table_does_not_write_the_save() {
+    let (dir, host, addr) = served_desk("enedi-host-read-only");
+    let (_, _, ada) = desk_call(addr, "dm_token=guest-token", "GET", "/api/state", "");
+    let (_, _, ada) = desk_call(addr, &ada, "POST", "/api/seats/claim", r#"{"seat":"ada"}"#);
+    // This number moves when any other connection writes the file.
+    let watch = enedi_core::store::Store::open(&host.path).unwrap();
+    let writes = || {
+        watch
+            .connection()
+            .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    desk_call(addr, &ada, "GET", "/api/state", "");
+    let before = writes();
+    for _ in 0..3 {
+        let (status, _, _) = desk_call(addr, &ada, "GET", "/api/state", "");
+        assert_eq!(status, 200);
+    }
+    assert_eq!(writes(), before);
+    let act = r#"{"type":"kernel_action","action":"mark","command_id":"cmd-write"}"#;
+    desk_call(addr, &ada, "POST", "/api/act", act);
+    assert_ne!(writes(), before, "an action is saved");
+    let _ = std::fs::remove_dir_all(&dir);
+}

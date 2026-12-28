@@ -273,6 +273,36 @@ fn outcome_field(body: &Value, field: &str) -> Value {
     }
 }
 
+/// The session as the next action finds it.
+///
+/// What the last action did stays in its session until another one starts, and
+/// in its receipt after that. Carrying it on would report it again, teach its
+/// facts to whoever acts next, and grow the save with every action.
+pub fn between_actions(mut session: Value) -> Value {
+    if session.get("pause").is_some_and(Value::is_object) {
+        return session;
+    }
+    if let Some(session) = session.as_object_mut() {
+        for told in [
+            "events",
+            "trace",
+            "mutations",
+            "explanation",
+            "projection",
+            "snapshots",
+            "tape",
+            "spent",
+        ] {
+            session.remove(told);
+        }
+        if let Some(done) = session.get_mut("done_procs").and_then(Value::as_array_mut) {
+            let mut seen = std::collections::HashSet::new();
+            done.retain(|id| seen.insert(id.to_string()));
+        }
+    }
+    session
+}
+
 /// Campaign commands and their receipts. The host sends this, and every receipt carries it.
 pub const COMMAND_SCHEMA: i64 = 1;
 
@@ -293,6 +323,8 @@ pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
         .get("type")
         .and_then(Value::as_str)
         .ok_or_else(|| "a command type is required".to_string())?;
+    let session_value = between_actions(session_value);
+    let session = &session_value.to_string();
     let body = match kind {
         "end_turn" => end_turn_body(session)?,
         "play" => play_body(session, &command)?,

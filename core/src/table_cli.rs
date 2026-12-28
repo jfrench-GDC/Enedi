@@ -55,7 +55,7 @@ fn state(host: &NativeHost) -> Result<Value, String> {
     if host.has_catalog() {
         return ask(host, "GET", "/api/state", json!({}));
     }
-    let snapshot = host.snapshot();
+    let snapshot = host.table();
     let mut campaign = snapshot["campaigns"][&host.campaign_id].clone();
     campaign["transcript"] = snapshot["transcript"].clone();
     Ok(campaign)

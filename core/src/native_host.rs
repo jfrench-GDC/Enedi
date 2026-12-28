@@ -23,7 +23,7 @@ use crate::content;
 use crate::scenario_edit;
 use crate::scenario_file::{self, Expect};
 use crate::scenario_seed::{campaign_from_parts, campaign_from_scenario, scenario_is_catalog};
-use crate::session_host::session_host;
+use crate::session_host::session_host_value;
 use crate::store::Store;
 use crate::table_ai::TableAi;
 
@@ -643,6 +643,12 @@ impl NativeHost {
         locked(&self.state).clone()
     }
 
+    /// The table as a desk shows it: the snapshot without its receipts, which
+    /// only answer a repeated command.
+    pub fn table(&self) -> Value {
+        for_one_request(&locked(&self.state), &Value::Null)
+    }
+
     pub fn request(&self, body: Value) -> Result<Value, String> {
         self.apply(body, false)
     }
@@ -660,17 +666,38 @@ impl NativeHost {
             }
             strip_client_fields(&mut request);
         }
-        request["state"] = state.clone();
         if request.get("campaign_id").is_none() {
             request["campaign_id"] = json!(self.campaign_id);
         }
         if request.get("path").is_none() {
             request["path"] = json!(self.path);
         }
-        let response = call(request.clone())?;
-        if let Some(next) = response.get("state") {
-            persist(&self.path, &self.campaign_id, next)?;
-            *state = next.clone();
+        // These replace the receipts or show them, so they need them all.
+        let whole = matches!(
+            request["op"].as_str(),
+            Some("save" | "launch" | "persist" | "restore" | "reconnect")
+        );
+        let held = if whole {
+            state.clone()
+        } else {
+            for_one_request(&state, &request)
+        };
+        let mut asked = request.clone();
+        asked["state"] = held.clone();
+        let mut response = call(asked)?;
+        if let Some(mut next) = response.get_mut("state").map(Value::take) {
+            // A request that changed nothing writes nothing.
+            if next != held {
+                if !whole {
+                    keep_receipts(&mut next, &state);
+                }
+                next["previous"] = Value::Null;
+                persist(&self.path, &self.campaign_id, &next)?;
+                *state = next;
+            }
+            if !client {
+                response["state"] = state.clone();
+            }
         }
         if client {
             Ok(client_payload(response, &state, &request))
@@ -777,26 +804,39 @@ fn lift_campaign(mut campaign: Value) -> Value {
 }
 
 fn persist(path: &str, campaign_id: &str, state: &Value) -> Result<(), String> {
-    let saved = call(json!({
-        "op": "persist",
-        "state": state,
-        "path": path,
-        "campaign_id": campaign_id,
-    }))?;
-    if saved.get("ok") == Some(&json!(true)) {
-        Ok(())
-    } else {
-        Err(saved
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("could not persist session presence")
-            .to_string())
-    }
+    Store::open(path)?.save_session_host(campaign_id, &state.to_string())
 }
 
 fn call(request: Value) -> Result<Value, String> {
-    let body = session_host(&request.to_string())?;
-    serde_json::from_str(&body).map_err(|err| err.to_string())
+    session_host_value(request)
+}
+
+/// The table as one request needs it: everything but the campaign as it was
+/// before the last change, and the receipts of other commands.
+fn for_one_request(state: &Value, request: &Value) -> Value {
+    let mut out = Map::new();
+    for (key, value) in state.as_object().into_iter().flatten() {
+        let kept = match key.as_str() {
+            "previous" => Value::Null,
+            "receipts" => {
+                let id = request.pointer("/command/id").and_then(Value::as_str);
+                let receipt = id.and_then(|id| Some((id.to_string(), value.get(id)?.clone())));
+                Value::Object(receipt.into_iter().collect())
+            }
+            _ => value.clone(),
+        };
+        out.insert(key.clone(), kept);
+    }
+    Value::Object(out)
+}
+
+/// Put the receipts a request did not see back in front of the ones it made.
+fn keep_receipts(next: &mut Value, state: &Value) {
+    let mut all = state["receipts"].as_object().cloned().unwrap_or_default();
+    if let Some(Value::Object(made)) = next.get_mut("receipts").map(Value::take) {
+        all.extend(made);
+    }
+    next["receipts"] = Value::Object(all);
 }
 
 fn strip_client_fields(request: &mut Value) {
@@ -913,7 +953,7 @@ fn require_any_role(state: &Value, request: &Value) -> Option<Value> {
         .and_then(|roles| roles.get(connection_id))
         .and_then(Value::as_str);
     if role != Some("gm") && role != Some("player") {
-        return Some(denied(state, "this connection is not authenticated"));
+        return Some(denied("this connection is not authenticated"));
     }
     require_connection_token(state, request, connection_id)
 }
@@ -928,10 +968,7 @@ fn require_role(state: &Value, request: &Value, needed: &str) -> Option<Value> {
         .and_then(|roles| roles.get(connection_id))
         .and_then(Value::as_str);
     if role != Some(needed) {
-        return Some(denied(
-            state,
-            "this connection cannot run that host operation",
-        ));
+        return Some(denied("this connection cannot run that host operation"));
     }
     require_connection_token(state, request, connection_id)
 }
@@ -950,19 +987,17 @@ fn require_connection_token(state: &Value, request: &Value, connection_id: &str)
         None
     } else {
         Some(denied(
-            state,
             "this request is not bound to the authenticated connection",
         ))
     }
 }
 
-fn denied(state: &Value, message: &str) -> Value {
+fn denied(message: &str) -> Value {
     json!({
         "ok": false,
         "applied": false,
         "code": "DENIED",
         "message": message,
-        "state": state,
     })
 }
 
@@ -981,7 +1016,7 @@ fn client_payload(mut response: Value, state: &Value, request: &Value) -> Value 
         if response.get("view").is_some() && !connection_id.is_empty() {
             let projected = call(json!({
                 "op": "project",
-                "state": state,
+                "state": for_one_request(state, request),
                 "connection_id": connection_id,
             }))
             .ok();
