@@ -139,7 +139,8 @@ pub(crate) fn campaign(
     if runtime["kind"] != "checks" || truthy(&rules["profile"]["pool"]) {
         return missing("a new game of these rules");
     }
-    if truthy(&rules["profile"]["quorum"]) {
+    let debate = &runtime["spec"]["frame"];
+    if truthy(&rules["profile"]["quorum"]) && !debate.is_object() {
         return missing("a new debate");
     }
     let start = raw_text(&document["starting_location"]);
@@ -201,6 +202,9 @@ pub(crate) fn campaign(
         "runtime": runtime, "procedure_state": {}, "play_source": "unknown",
         "scenario_revision": null, "seed": null, "deterministic": true, "roller_state": null,
     });
+    if debate.is_object() {
+        super::debate::lay_out(&mut campaign, document, debate)?;
+    }
     index(&mut campaign);
     choose_case(&mut campaign, &document["case_variants"], seed);
     Ok(campaign)
@@ -217,6 +221,7 @@ pub(crate) fn open(table: &mut Table) {
         }
     }
     index(&mut table.campaign);
+    table.relate_speech();
     table.settle();
     for who in &party {
         let carried: Vec<String> = rows(&table.data(who)["inventory"])

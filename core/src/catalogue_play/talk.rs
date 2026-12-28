@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
+use super::argue::{self, Said};
 use super::desk::{for_the_table, Desk, Done};
 use super::lines::line;
 use super::speech::sentences;
@@ -128,10 +129,12 @@ impl Table {
     /// Set out who said what, and which found things they named.
     pub fn relate_speech(&mut self) {
         let lines = rows(&self.campaign["utterances"]).to_vec();
-        if lines.is_empty() {
+        let argued = self.debate_state().is_object();
+        if lines.is_empty() && !argued {
             return;
         }
         self.clear_speech();
+        let round = self.relate_debate();
         let here = self.campaign["current_location"].clone();
         let speakers: Vec<String> = self
             .entities()
@@ -168,6 +171,9 @@ impl Table {
                          "text": said, "ts": raw_text(&row["ts"]), "source": "speech"},
             });
             self.link(&who, &node, "said");
+            if let Some(round) = &round {
+                self.link(&node, round, "in_pulse");
+            }
             for (thing, names) in &found {
                 if names
                     .iter()
@@ -177,11 +183,14 @@ impl Table {
                 }
             }
         }
+        if argued {
+            self.settle();
+        }
     }
 }
 
 /// A GM's line as what is read aloud, and the actions typed into it.
-fn commands(typed: &str) -> (String, Vec<Value>) {
+fn commands(typed: &str, moves: &[(String, String)]) -> (String, Vec<Value>) {
     let mut told = Vec::new();
     let mut actions = Vec::new();
     for line in typed.lines().map(str::trim).filter(|line| !line.is_empty()) {
@@ -193,6 +202,8 @@ fn commands(typed: &str) -> (String, Vec<Value>) {
         let (name, rest) = command.split_at(end.unwrap_or(command.len()));
         if name.is_empty() {
             told.push(line);
+        } else if let Some((_, op)) = moves.iter().find(|(kind, _)| kind == name) {
+            actions.push(argue::command(name, op, rest));
         } else {
             actions.push(command_spec(name, rest));
         }
@@ -382,6 +393,8 @@ struct Turn {
     actions: Vec<Value>,
     results: Vec<Value>,
     refused: Vec<Value>,
+    /// A player typed it, and their line is not in the transcript yet.
+    by_player: bool,
 }
 
 impl Desk {
@@ -395,17 +408,23 @@ impl Desk {
             return self.no(400, "that message is too long");
         }
         let who = self.seat.clone();
-        if !(self.gm && body["as"] == "gm") {
-            let name = self.table.name(&who);
-            self.say(json!({"role": "player", "text": typed, "who": name, "seat": who}));
-            self.table.utter("player", &name, &typed);
+        let narrates = self.gm && body["as"] == "gm";
+        let argued = self.table.argued_in(&typed, &who);
+        if !narrates && argued.is_none() {
+            self.player_says(&typed);
             return Ok(());
         }
-        let (told, mut actions) = commands(&typed);
+        let moves = self.table.debate_moves();
+        let (mut told, mut actions) = commands(&typed, &moves);
         for action in &mut actions {
             if matches!(raw_text(&action["actor"]).as_str(), "" | "pc") && who != "pc" {
                 action["actor"] = json!(who);
             }
+        }
+        if let Some(Said::Move(spec) | Said::Unfinished(spec)) = argued {
+            // The line is the move, so it is not also read out.
+            actions.push(spec);
+            told.clear();
         }
         let turn = Turn {
             typed,
@@ -413,8 +432,17 @@ impl Desk {
             actions: actions.clone(),
             results: Vec::new(),
             refused: Vec::new(),
+            by_player: !self.gm,
         };
+        let actions = self.table.debate_order(&actions);
         self.go_on(turn, actions)
+    }
+
+    fn player_says(&mut self, said: &str) {
+        let who = self.seat.clone();
+        let name = self.table.name(&who);
+        self.say(json!({"role": "player", "text": said, "who": name, "seat": who}));
+        self.table.utter("player", &name, said);
     }
 
     /// The roll that stopped a turn has fallen, so the rest of it is played.
@@ -435,6 +463,7 @@ impl Desk {
             actions: list("actions"),
             results,
             refused: list("rejections"),
+            by_player: false,
         };
         self.go_on(turn, list("remaining"))
     }
@@ -461,6 +490,9 @@ impl Desk {
     }
 
     fn hold(&mut self, turn: &Turn, remaining: &[Value]) {
+        if turn.by_player {
+            self.player_says(&turn.typed);
+        }
         self.memory["last_held_turn"] = json!({
             "text": turn.typed,
             "tr": {
@@ -481,6 +513,9 @@ impl Desk {
         let mut told = aligned(&turn.told, &turn.results);
         let named = told.clone();
         self.table.places_mentioned(&who, &told);
+        if turn.by_player {
+            self.player_says(&turn.typed);
+        }
         let moved = |row: &Value| row["kind"] == "move";
         let stopped = turn
             .refused

@@ -308,6 +308,7 @@ impl Table {
             for item in rows(&data["inventory"]) {
                 reached.push(raw_text(if item.is_string() { item } else { &item["id"] }));
             }
+            reached.extend(self.argued(person));
         }
         for id in reached {
             self.link(person, &id, "knows");

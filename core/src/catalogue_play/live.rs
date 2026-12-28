@@ -105,10 +105,8 @@ fn rules(ruleset: &str) -> Result<Value, Stop> {
     if rules["edited"] != found.as_str() {
         return Err(elsewhere("edited rules"));
     }
-    for kind in ["pool", "quorum"] {
-        if truthy(&rules["profile"][kind]) {
-            return Err(elsewhere("this game's table"));
-        }
+    if truthy(&rules["profile"]["pool"]) {
+        return Err(elsewhere("this game's table"));
     }
     Ok(rules)
 }

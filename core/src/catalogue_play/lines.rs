@@ -404,6 +404,7 @@ pub(crate) fn line(result: &Value) -> String {
         "third_die" if truthy(&result["already"]) => "A third die is already yours.".into(),
         "third_die" => "A third die unlocks — blank faces waiting for face-points.".into(),
         "quilp_bargain" => or(&["text"], "Quilp keeps his bargain."),
+        "quorum_move" => super::debate::line(result),
         "advance_turn" => with_says("Turn ended.".into(), result),
         "kernel_action" => {
             let label = or(&["label"], "Action");

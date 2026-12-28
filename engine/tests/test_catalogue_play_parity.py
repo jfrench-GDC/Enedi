@@ -18,6 +18,7 @@ import pytest
 from dmcore import gm_desk, serve
 from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError, player_rejection
+from dmcore.graph import sync_perception
 from dmcore.scenario import Scenario, load_scenario
 from dmcore.serve import build_app
 from dmcore.session import execute_action
@@ -27,11 +28,11 @@ from dmcore.wave3_play import catalog_procedure_pin
 
 SCENARIOS = Path(__file__).resolve().parents[1] / "scenarios"
 SCENES = ["ember_hollow", "army-of-the-damned", "the_haunting", "year_zero_smoke",
-          "vampire_smoke", "lattice_handshake", "furnished"]
+          "vampire_smoke", "lattice_handshake", "signal_accord", "furnished"]
 # What these scenes hold that only the Python table plays so far.
 NOT_YET = {"a place that has to be forced open is not on this host yet"}
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT[0-9:.]+(?:Z|\+00:00)?")
-MADE_ID = re.compile(r"\b(ev|f|r|roll|st|atk)_[0-9a-f]{8,}\b")
+MADE_ID = re.compile(r"\b(ev|f|r|roll|st|atk|utt)_[0-9a-f]{8,}\b")
 
 
 # Ids the Python table keeps special rules for, and plain ones to use instead.
@@ -116,8 +117,16 @@ def _differences(ours, theirs, path=""):
     return [] if ours == theirs else [f"{path}: rust {ours!r}, python {theirs!r}"]
 
 
+def _in_order(value, campaign: dict):
+    """The same value with moves and spoken lines, which are nodes, told apart by when they came."""
+    kept = [*(campaign.get("event_log") or []), *(campaign.get("utterances") or [])]
+    told = {str(row["id"]): f"row-{at}" for at, row in enumerate(kept)}
+    text = MADE_ID.sub(lambda found: told.get(found[0], found[0]), json.dumps(value))
+    return json.loads(text)
+
+
 def _save(campaign: dict) -> dict:
-    save = _plain(campaign)
+    save = _plain(_in_order(campaign, campaign))
     save.pop("updated_at", None)
     save["edges"] = sorted(json.dumps(edge, sort_keys=True) for edge in save["edges"])
     return save
@@ -692,6 +701,9 @@ def _asked(app, request: dict, missing: set[str]) -> bool:
         missing.add(native["reason"])
         return status == 200
     app.engine.campaign.roller_state = app.engine.roller.capture()
+    for pc in app._party_pcs():
+        # Python forgets who knows the ledger when someone speaks, until it next saves a play.
+        sync_perception(app.engine.campaign, pc.id)
     unlike = _differences(_event_less(_plain(native["body"])),
                           _event_less(_plain(json.loads(json.dumps(body)))))
     assert not unlike and native["status"] == status, (request, unlike)
@@ -713,6 +725,8 @@ def _hand_over(app, native: dict):
     campaign = _campaign_from_snapshot(native["campaign"])
     app.engine.campaign = campaign
     app.engine.roller.restore(campaign.roller_state)
+    if app.last_held_turn and pending:
+        app.last_held_turn["decision"] = pending["decision"]
 
 
 def _held(save: dict) -> dict:
@@ -734,6 +748,7 @@ def _held(save: dict) -> dict:
 def _event_less(value):
     """Numbers that only tell one showing of a card from the next."""
     if isinstance(value, dict):
+        value = {key: row for key, row in value.items() if key != "last_turn_ms"}
         return {key: "new" if key in ("event_id", "decision") and row else _event_less(row)
                 for key, row in value.items()}
     return [_event_less(row) for row in value] if isinstance(value, list) else value
@@ -814,13 +829,95 @@ def test_each_familys_buttons_answer_and_save_the_same(ruleset, tmp_path):
     assert played > 8
 
 
+LINES_ARGUED = [
+    "Propose a warrant: The bearing holds", "I propose citing {fact}: The guard is 12 ms", "propose",
+    "I'll propose the bearing is an honest gap", "we want to seal the frame", "Seal now", "seal it now.",
+    "pass", "Hold for this pulse", "hold the door", "skip my turn?", "Let me retrieve from the cache",
+    "pull the cache", "pull the lever", "search the scrap", "Search for a way out", "retrieve?",
+    "Challenge warrant {warrant}", "contest {warrant}", "strike the warrant", "Strike the clock",
+    "Cite {fact} on {warrant}", "ground it in {fact}", "cite the clock", "Revise {warrant}: strike",
+    "Revise the warrant {warrant} citing {fact}: The guard interval holds", "amend warrant {warrant} to say It holds",
+    "Rewrite my warrant", "I challenge you to a race", "Put this on the frame: One seal is enough",
+    "propose on the frame with cites from the ledger", "Propose a warrant citing the ledger", "Good evening, all.",
+    "let's pass", "Let\u2019s hold here.", "I would like to retrieve evidence", "PROPOSE: Two\nlines citing {fact}",
+    "Add a warrant: The bearing holds", "commit warrant: x",
+]
+COMMANDS = [
+    "@propose {fact} The bearing holds", "@propose gap Nobody knows", "@propose", "@propose {fact}",
+    "@cite {warrant} {fact}", "@challenge {warrant}", "@challenge", "@revise {warrant} --strike",
+    "@revise {warrant} The guard is 14 ms", "@retrieve", "@seal", "@pass",
+    "The lamps dim.\n@seal\n@retrieve\n@propose gap Later", "@glance\n@pass", "@retrieve\n@glance",
+]
+
+
+def _arguments(app, seat: str, pick: random.Random) -> list[tuple[str, dict]]:
+    """What the seats of a debate press and type, rightly and wrongly."""
+    state = app.engine.campaign.entities["__quorum__"].data
+    named = {"fact": pick.choice([row["id"] for row in state["ledger"]] or ["nothing"]),
+             "warrant": pick.choice([row["id"] for row in state["frame"]] or ["w_none"])}
+    press = [{"type": kind, **more} for kind, more in [
+        ("retrieve", {}), ("seal", {}), ("pass", {}), ("challenge", {"warrant": named["warrant"]}),
+        ("challenge", {}), ("propose", {"text": "The bearing holds", "cites": [named["fact"]]}),
+        ("propose", {"text": "Unsure", "gap": True}), ("propose", {"text": "Bare"}), ("propose", {}),
+        ("cite", {"warrant": named["warrant"], "cites": [named["fact"]]}),
+        ("revise", {"warrant": named["warrant"], "text": "Reworded"}), ("retrieve", {"command_id": "again"}),
+        ("check", {"ability": "WIS"}), ("check", {"ability": "INT", "dc": 3})]]
+    return [*(("/api/act", body) for body in press),
+            *(("/api/turn", {"text": line.format(**named)}) for line in LINES_ARGUED),
+            *(("/api/turn", {"text": line.format(**named), "as": "gm"}) for line in COMMANDS),
+            *(("/api/turn", {"text": line.format(**named), "as": "gm"}) for line in LINES_ARGUED[:8])]
+
+
+@pytest.mark.parametrize("seed", range(1, 7))
+def test_a_debate_answers_and_saves_the_same(seed):
+    app = build_app(str(SCENARIOS / "signal_accord.yaml"), seed=seed, manual=True, reset=True)
+    app._hold_live_rolls()
+    app.engine.session_host = None
+    pick, missing, moves = random.Random(seed), set(), 0
+    seats = [pc.id for pc in app._party_pcs()]
+    for turn in range(45):
+        seat = seats[turn % len(seats)]
+        gm = pick.random() < 0.3
+        if app.engine.campaign.status != "active" and pick.random() < 0.2:
+            break
+        path, body = pick.choice(_arguments(app, seat, pick))
+        _asked(app, {"method": "POST", "path": path, "seat": seat, "gm": gm, "body": body}, missing)
+        if (app.engine.campaign.procedure_state or {}).get("pending"):
+            _asked(app, {"method": "POST", "path": "/api/act", "seat": seat, "gm": gm,
+                         "body": {"type": "continue_roll"}}, missing)
+        _asked(app, {"method": "GET", "path": "/api/state", "seat": seat, "gm": gm}, missing)
+        moves = sum(row.type == "quorum_move" for row in app.engine.campaign.event_log)
+    assert not missing
+    assert moves > 5
+
+
+@pytest.mark.parametrize("opening, ending", [
+    ({"type": "propose", "text": "The guard interval is unknown", "gap": True}, "won"),
+    ({"type": "pass"}, "lost"), ({"type": "propose", "text": "It holds"}, "lost")])
+def test_a_debate_ends_the_same(opening, ending):
+    app = build_app(str(SCENARIOS / "signal_accord.yaml"), seed=1, manual=True, reset=True)
+    app._hold_live_rolls()
+    app.engine.session_host = None
+    missing = set()
+    for turn in range(40):
+        seat = app._party_pcs()[turn % 3].id
+        play = {"type": "seal"} if ending == "won" and turn else opening
+        for body in (play, {"type": "pass"}):
+            _asked(app, {"method": "POST", "path": "/api/act", "seat": seat, "gm": True, "body": body}, missing)
+        _asked(app, {"method": "GET", "path": "/api/state", "seat": seat, "gm": False}, missing)
+        if app.engine.campaign.status != "active":
+            break
+    assert not missing
+    assert app.engine.campaign.status == ending
+
+
 @pytest.mark.parametrize("path", sorted(
     path for path in SCENARIOS.glob("*.yaml") if "ruleset:" in path.read_text(encoding="utf-8")),
     ids=lambda path: path.stem)
 def test_a_new_game_starts_the_same(path, monkeypatch):
     scenario = load_scenario(str(path))
     profile = profile_for(scenario.ruleset)
-    if profile.get("pool") or profile.get("quorum"):
+    if profile.get("pool"):
         pytest.skip("this game still starts on the Python table")
     for seed in (1, 2, 3):
         theirs = scenario.build_campaign("table", seed=seed)

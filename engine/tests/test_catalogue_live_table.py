@@ -16,13 +16,14 @@ from pathlib import Path
 import pytest
 
 from dmcore import gm_desk, serve
+from dmcore.graph import sync_perception
 from dmcore.provider import ScriptedProvider
 from dmcore.serve import build_app
 from dmcore.state import StateStore
 from dmcore.systems import profile_for
 
 from .test_catalogue_play_parity import (
-    SCENARIOS, _differences, _event_less, _held, _plain, _save,
+    SCENARIOS, _differences, _event_less, _held, _in_order, _plain, _save,
 )
 
 HOST = Path(__file__).resolve().parents[2] / "core" / "target" / "debug" / "enedi_host"
@@ -86,26 +87,38 @@ def _log(database: Path) -> dict:
         for key in ("spec", "state", "receipt", "result"):
             if row.get(key):
                 row[key] = json.loads(row[key])
-    return _event_less(_plain({"rows": rows, "commands": commands, "version": version}))
+    log = {"rows": rows, "commands": commands, "version": version}
+    return _event_less(_plain(_in_order(log, _campaign(database).to_dict())))
 
 
-def _saved(database: Path) -> dict:
+def _campaign(database: Path):
     with sqlite3.connect(database) as saved:
         (current,), = saved.execute("SELECT campaign_id FROM campaign_heads WHERE slot='table'")
     store = StateStore(str(database))
     try:
         campaign = store.load_campaign(current)
-        words = json.loads(store.read_transcript(campaign.id))
-        # They are read back by id, and a note taken in play gets a new one.
-        campaign.facts.sort(key=lambda fact: (fact.kind, fact.text))
-        saved = _held(_save(json.loads(json.dumps(campaign.to_dict()))))
-        # A table that opens a game writes down its dice. Python waits for the first throw.
-        if not saved["roll_log"]:
-            saved["roller_state"] = None
-        return {"campaign": saved,
-                "transcript": _event_less(_plain(words))}
     finally:
         store.close()
+    for pc in [ent.id for ent in campaign.entities.values() if ent.kind == "pc"]:
+        # Python forgets who knows the ledger when someone speaks, until it next saves a play.
+        sync_perception(campaign, pc)
+    return campaign
+
+
+def _saved(database: Path) -> dict:
+    campaign = _campaign(database)
+    store = StateStore(str(database))
+    try:
+        words = json.loads(store.read_transcript(campaign.id))
+    finally:
+        store.close()
+    # They are read back by id, and a note taken in play gets a new one.
+    campaign.facts.sort(key=lambda fact: (fact.kind, fact.text))
+    saved = _held(_save(json.loads(json.dumps(campaign.to_dict()))))
+    # A table that opens a game writes down its dice. Python waits for the first throw.
+    if not saved["roll_log"]:
+        saved["roller_state"] = None
+    return {"campaign": saved, "transcript": _event_less(_plain(words))}
 
 
 def _presses(scenario) -> list[tuple[str, str, dict]]:
@@ -126,6 +139,11 @@ def _presses(scenario) -> list[tuple[str, str, dict]]:
         for foe in foes[:2]:
             player += [("/api/act", {"type": "attack", "target": foe}), throw]
         player += [("/api/resolve", {}), throw]
+    if scenario.ruleset == "quorum":
+        player += [("/api/act", {"type": "retrieve", "command_id": "r-1"}), throw,
+                   ("/api/act", {"type": "retrieve", "command_id": "r-1"}),
+                   ("/api/act", {"type": "seal"}), ("/api/turn", {"text": "Propose a warrant: It holds"}),
+                   ("/api/turn", {"text": "Good evening, all."}), ("/api/act", {"type": "pass"})]
     told = {"type": "check", "ability": "Listen", "dc": 9, "command_id": "gm-1"}
     gm = [("/api/act", told), ("/api/act", told), throw, ("/api/act", told),
           ("/api/act", {**told, "dc": 4}), ("/api/act", {"type": "advance_turn", "command_id": "t-1"}),
@@ -169,7 +187,7 @@ def _numbered(value, seen: dict):
 
 
 @pytest.mark.parametrize("name", ["ember_hollow", "the_haunting", "vampire_smoke", "year_zero_smoke",
-                                  "lattice_handshake", "army-of-the-damned", *GAMES])
+                                  "lattice_handshake", "army-of-the-damned", "signal_accord", *GAMES])
 def test_a_live_table_plays_without_python_and_saves_what_python_saves(name, tmp_path):
     path = _scenario(name, tmp_path)
     theirs = tmp_path / "python.sqlite"
@@ -279,8 +297,12 @@ def _talk(scenario) -> list[tuple[str, dict]]:
     way = list(scenario.locations.values())[-1]
     def gm(text):
         return "gm", {"text": text, "as": "gm"}
+    argued = [
+        ("player", {"text": "Retrieve from the cache"}), gm("@propose gap Nobody knows"),
+        ("gm", {"text": "Pass this turn", "as": "gm"}), gm("@seal"),
+    ] if scenario.ruleset == "quorum" else []
     return [
-        ("player", {"text": "I look at the " + (thing.name if thing else "wall") + ". Is it safe?"}),
+        *argued, ("player", {"text": "I look at the " + (thing.name if thing else "wall") + ". Is it safe?"}),
         ("player", {"text": "@damage pc 3"}), ("player", {"text": " "}),
         gm(f"Rain on the stones. You can see {way.name} from here.\nYou slip the key into your coat."),
         gm("@glance"), gm("The room is quiet.\n@objective Get out"), gm("@objective done Get out"),
@@ -297,7 +319,7 @@ def _numbered(value, seen: dict):
 
 
 @pytest.mark.parametrize("name", ["ember_hollow", "the_haunting", "vampire_smoke", "year_zero_smoke",
-                                  "lattice_handshake", "army-of-the-damned", *GAMES])
+                                  "lattice_handshake", "army-of-the-damned", "signal_accord", *GAMES])
 def test_a_gm_runs_a_live_table_without_python(name, tmp_path):
     path = _scenario(name, tmp_path)
     theirs = tmp_path / "python.sqlite"
@@ -365,8 +387,6 @@ def test_a_gm_runs_a_live_table_without_python(name, tmp_path):
             compare(f"the throw after {line}", *both("gm", "/api/act", {"type": "continue_roll"}))
     app.store.close()
     ours = tmp_path / "table.sqlite.catalog.sqlite"
-    for path, names in zip((ours, theirs), seen):
-        _numbered(_saved(path)["campaign"]["utterances"], names)
     for kept in (_saved, _log):
         sides = [_numbered(kept(path), names) for path, names in zip((ours, theirs), seen)]
         for side in sides:

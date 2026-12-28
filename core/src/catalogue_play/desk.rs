@@ -136,8 +136,7 @@ pub(crate) fn answer(mut request: Value) -> Value {
 impl Desk {
     fn respond(&mut self, asked: &Value) -> Play<(u16, Value)> {
         let path = raw_text(&asked["path"]);
-        let kinds = ["pool", "quorum"];
-        if kinds.iter().any(|kind| truthy(&self.table.profile[*kind])) {
+        if truthy(&self.table.profile["pool"]) {
             return missing("this game's table");
         }
         if ["the-captain", "the-dock"]
@@ -281,6 +280,7 @@ impl Desk {
             }
             None => Value::Null,
         };
+        let debate = self.table.debate_view(&who)?;
         let status = self.table.campaign["status"].clone();
         if matches!(status.as_str(), Some("won" | "lost")) {
             // The next blow does not ride along on the ending.
@@ -316,7 +316,7 @@ impl Desk {
             ("intro", json!(raw_text(&self.around["intro"]))),
             ("transcript", json!(rows(&self.memory["transcript"]))),
             ("callout", self.memory["last_callout"].clone()),
-            ("quorum", Value::Null),
+            ("quorum", debate),
             ("shown", self.around["shown"].clone()),
         ] {
             out[key] = value;
@@ -339,7 +339,10 @@ impl Desk {
             ("in_combat", json!(false)),
             ("phase", Value::Null),
             ("combat_round", json!(0)),
-            ("role_label", json!(raw_text(&data["role"]))),
+            (
+                "role_label",
+                json!(super::debate::role_label(&data["role"])),
+            ),
         ] {
             out["pc"][key] = value;
         }
@@ -522,14 +525,19 @@ impl Desk {
             .iter()
             .find(|(thrown, _)| *thrown == kind)
             // A game without dice still lets the player say when to compare.
-            .filter(|_| ends_in_a_roll(&kind, &done) || self.table.dice.moved);
+            .filter(|_| ends_in_a_roll(&kind, &done) || self.table.dice.moved)
+            .map(|(_, route)| *route)
+            .or_else(|| {
+                let argued = self.table.dice.moved && self.table.debates_with(&kind);
+                argued.then_some("quorum_retrieve")
+            });
         if done.as_ref().is_err_and(|refusal| refusal.missing) {
             return done;
         }
-        if let Some((_, route)) = route {
+        if let Some(route) = route {
             let route = match &done {
-                Ok(done) if *route == "attack" && done["kind"] == "kernel_action" => "procedure",
-                _ if *route == "attack" && self.table.family() != "storyteller" => "pinned",
+                Ok(done) if route == "attack" && done["kind"] == "kernel_action" => "procedure",
+                _ if route == "attack" && self.table.family() != "storyteller" => "pinned",
                 _ => route,
             };
             self.table.campaign = campaign;
@@ -751,7 +759,7 @@ impl Desk {
             self.tell(&for_the_table(&done));
             return Ok(());
         }
-        let family = self.table.family();
+        let family = self.family();
         let mut spec = json!({"type": kind});
         if self.gm {
             spec = body.clone();
@@ -762,13 +770,8 @@ impl Desk {
                 "check" => &["ability", "difficulty", "purpose", "dc", "invokes"],
                 "attack" => &["target"],
                 "extinguish" | "relight" => &["item"],
-                "challenge" | "retrieve" | "seal" | "pass" => {
-                    return Err(No::from(Refusal {
-                        reason: "debate play is not on this host yet".into(),
-                        told: String::new(),
-                        missing: true,
-                    }))
-                }
+                "challenge" => &["warrant"],
+                "retrieve" | "seal" | "pass" => &[],
                 _ => return no("this move is unavailable to a guest"),
             };
             for key in fields {
@@ -791,6 +794,9 @@ impl Desk {
                 {
                     return no("choose a hostile target");
                 }
+            }
+            if kind == "challenge" && !spec["warrant"].is_string() {
+                return no("choose a warrant");
             }
             spec["actor"] = json!(self.seat);
         }
@@ -827,6 +833,14 @@ impl Desk {
             self.present(&spec, &done);
         }
         Ok(())
+    }
+
+    /// The family whose words and dice the screen shows.
+    fn family(&self) -> String {
+        match self.table.debate() {
+            Some(_) => "quorum".into(),
+            None => self.table.family(),
+        }
     }
 
     fn medium(&self) -> i64 {
@@ -890,7 +904,7 @@ impl Desk {
         } else {
             self.table.data(&self.seat)["pending_attack"].clone()
         };
-        let family = self.table.family();
+        let family = self.family();
         let mut coming =
             theater::incoming(&next, &family, &self.table.data(&self.seat)["pool"].clone());
         if coming.is_object() {
@@ -903,7 +917,7 @@ impl Desk {
     }
 
     fn show_dice(&mut self, result: &Value) {
-        let mut shown = theater::shown(result, &self.table.family());
+        let mut shown = theater::shown(result, &self.family());
         if shown.is_null() {
             return;
         }
@@ -925,7 +939,12 @@ impl Desk {
     }
 
     pub fn show_gate(&mut self, result: &Value) {
-        if truthy(&result["gate"]) || matches!(result["kind"].as_str(), Some("check" | "attack")) {
+        if truthy(&result["gate"])
+            || matches!(
+                result["kind"].as_str(),
+                Some("check" | "attack" | "quorum_move")
+            )
+        {
             self.show_dice(result);
         }
     }

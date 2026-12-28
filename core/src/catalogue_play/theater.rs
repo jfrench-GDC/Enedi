@@ -616,6 +616,7 @@ pub(crate) fn shown(result: &Value, family: &str) -> Value {
         "use_ability" | "improvise" => from_use(result, &with_dice),
         "enemy_attack" => foe_landed(result, &with_dice),
         "check" => from_check(result, family),
+        "quorum_move" => super::debate::shown(result, d6),
         _ => Value::Null,
     }
 }

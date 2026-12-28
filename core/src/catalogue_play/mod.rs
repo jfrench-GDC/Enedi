@@ -2,8 +2,10 @@
 //! Python table keeps. A rule this host does not have yet comes back marked
 //! `missing`, with nothing changed, so the caller can leave the game where it is.
 
+mod argue;
 mod check;
 mod clocks;
+mod debate;
 mod desk;
 mod dice;
 mod fight;
@@ -50,13 +52,6 @@ const LATER: &[&str] = &[
     "look",
     "study",
     "recall",
-    "challenge",
-    "retrieve",
-    "propose",
-    "cite",
-    "revise",
-    "seal",
-    "pass",
 ];
 
 pub use table::Refusal;
@@ -123,10 +118,8 @@ fn begin(request: &Value) -> Value {
 fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
     // These change what walking, talking and looking do, so they are not
     // half-played here.
-    for (kind, what) in [("pool", "play with a dice pool"), ("quorum", "debate play")] {
-        if truthy(&table.profile[kind]) {
-            return missing(what);
-        }
+    if truthy(&table.profile["pool"]) {
+        return missing("play with a dice pool");
     }
     let actor = &either(raw_text(&spec["actor"]), "pc");
     let word = |key: &str| raw_text(&spec[key]);
@@ -194,6 +187,8 @@ fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
         "defence" => table.defence(spec),
         "damage_bonus" | "insanity" | "skill_tick" | "chase" | "stress" | "absorb"
         | "consequence" | "concede" | "taken_out" | "aspects" => table.protocol(&kind, spec),
+        _ if table.debates_with(&kind) => table.debate_move(actor, &kind, spec),
+        _ if debate::is_move(&kind) => refuse("Quorum moves require the Quorum ruleset"),
         _ if provider::KNOWN_ACTION_TYPES.contains(&kind.as_str())
             || LATER.contains(&kind.as_str()) =>
         {

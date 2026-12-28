@@ -404,7 +404,7 @@ impl Table {
         let data = self.data(who);
         let kind = text(&spec["difficulty"]).to_lowercase();
         let mut inputs = json!({
-            "standalone": true, "opacity": null,
+            "standalone": true, "opacity": self.debate_state()["opacity"],
             "ability": spec["ability"], "difficulty": spec["difficulty"], "dc": spec["dc"],
             "bonus": whole(&spec["bonus"]), "penalty": whole(&spec["penalty"]),
             "spend": whole(&spec["spend"]), "invokes": whole(&spec["invokes"]),
