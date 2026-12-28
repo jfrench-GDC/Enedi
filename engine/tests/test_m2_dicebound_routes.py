@@ -44,7 +44,7 @@ class DiceboundRoutes(unittest.TestCase):
         held = engine.campaign.runtime.get("dicebound")
         self.assertEqual(engine.campaign.runtime.get("kind"), "checks")
         self.assertEqual(held.get("kind"), "procedures")
-        self.assertEqual(held.get("revision"), "dicebound-routes-6")
+        self.assertEqual(held.get("revision"), "dicebound-routes-7")
         ids = [row["id"] for row in held["document"]["procedures"]]
         self.assertEqual(ids, PINNED)
 

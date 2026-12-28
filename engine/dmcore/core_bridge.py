@@ -161,6 +161,15 @@ class SheetBindingError(ProcedureError):
     """One seat cannot initialise an authored resource from its sheet."""
 
 
+def split_outputs(document, procedure, outputs) -> dict:
+    """The outputs the table may see, those only the acting seat may, and whether dice show."""
+    split = getattr(_core(), "split_outputs", None)
+    if not callable(split):
+        raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for shared receipts")
+    return _call(split, json.dumps(
+        {"document": document, "procedure": procedure, "outputs": outputs}, allow_nan=False))
+
+
 def resolve_kernel(spec, action, actor, target, state, roller, *, hold=False, face=None):
     resolve = getattr(_core(), "resolve_kernel", None)
     if not callable(resolve):

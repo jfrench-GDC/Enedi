@@ -144,19 +144,23 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                         .and_then(Value::as_object)
                         .is_none_or(|rows| !rows.contains_key(&actor))
             });
-        if pending.get("actor").and_then(Value::as_str) == Some(actor.as_str()) || simultaneous {
+        let voted = pause["answers"]
+            .as_object()
+            .is_some_and(|rows| rows.contains_key(&actor));
+        let acting = pending.get("actor").and_then(Value::as_str) == Some(actor.as_str());
+        if (acting && !voted) || simultaneous {
             let pause = pending.get("pause").cloned().unwrap_or(json!({}));
             if pause.get("kind").and_then(Value::as_str) == Some("waiting_reaction") {
                 let window = pause.get("window").and_then(Value::as_str);
                 if matches!(window, Some("before" | "after")) {
-                    actions.push(chip("play", "Play", json!({}), ""));
+                    actions.push(reaction_chip(view, &actor, &pause, "play", "Play")?);
                     actions.push(chip("pass", "Pass", json!({}), ""));
                 } else if let Some(procedure) = pause
                     .get("procedure")
                     .and_then(Value::as_str)
                     .filter(|name| !name.is_empty())
                 {
-                    actions.push(chip(procedure, procedure, json!({}), ""));
+                    actions.push(reaction_chip(view, &actor, &pause, procedure, "")?);
                     if pause.get("optional") == Some(&json!(true)) {
                         actions.push(chip("pass", "Pass", json!({}), ""));
                     }
@@ -474,25 +478,49 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     {
         return Ok("Add a step in Studio".into());
     }
+    shortage(view, actor, row)
+}
+
+/// The first balance this seat cannot pay from, or nothing.
+fn shortage(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     for (rid, need) in cost_pairs(view, actor, row)? {
-        let have = amount(view, &rid, actor);
-        let min = view
-            .get("resources")
-            .and_then(|rows| rows.get(&rid))
-            .and_then(|meta| meta.get("min"))
-            .and_then(i64_of)
-            .unwrap_or(0);
-        if have - need < min {
-            let label = view
-                .get("resources")
-                .and_then(|rows| rows.get(&rid))
-                .and_then(|meta| meta.get("label"))
-                .and_then(Value::as_str)
-                .unwrap_or(rid.as_str());
-            return Ok(format!("Insufficient {label}"));
+        let meta = &view["resources"][&rid];
+        let min = meta.get("min").and_then(i64_of).unwrap_or(0);
+        if amount(view, &rid, actor) - need < min {
+            return Ok(format!(
+                "Insufficient {}",
+                meta["label"].as_str().unwrap_or(rid.as_str())
+            ));
         }
     }
     Ok(String::new())
+}
+
+/// One reaction this seat may play. An optional one it cannot pay for is shown with the reason.
+/// A required one stays open, because the table could not go on without an answer.
+fn reaction_chip(
+    view: &Value,
+    actor: &str,
+    pause: &Value,
+    id: &str,
+    label: &str,
+) -> Result<Value, String> {
+    let name = text(pause.get("procedure"));
+    let row = procedures(view)
+        .into_iter()
+        .find(|row| text(row.get("id")) == name)
+        .unwrap_or(Value::Null);
+    let blocked = if pause["optional"] == json!(true) {
+        shortage(view, actor, &row)?
+    } else {
+        String::new()
+    };
+    let label = row["label"]
+        .as_str()
+        .filter(|text| !text.is_empty() && label.is_empty())
+        .unwrap_or(if label.is_empty() { id } else { label });
+    let cost = cost_of(view, actor, &row)?;
+    Ok(chip(id, label, cost, &blocked))
 }
 
 fn seat_waiting(view: &Value) -> String {
@@ -556,6 +584,12 @@ fn waiting(pending: &Value, actor: &str) -> String {
     if pause.get("participant").and_then(Value::as_str) == Some("gm") {
         return "Waiting for the GM".into();
     }
+    let voted = pause["answers"]
+        .as_object()
+        .is_some_and(|rows| rows.contains_key(actor));
+    if voted {
+        return "Waiting for the other seats".into();
+    }
     if pending.get("actor").and_then(Value::as_str) == Some(actor) {
         return pause
             .get("prompt")
@@ -569,13 +603,6 @@ fn waiting(pending: &Value, actor: &str) -> String {
         .and_then(Value::as_array)
         .is_some_and(|seats| seats.iter().any(|seat| seat.as_str() == Some(actor)))
     {
-        if pause
-            .get("answers")
-            .and_then(Value::as_object)
-            .is_some_and(|rows| rows.contains_key(actor))
-        {
-            return "Waiting for the other seats".into();
-        }
         return pause
             .get("prompt")
             .and_then(Value::as_str)
@@ -874,14 +901,50 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             if !known {
                 return Err("Missing scenario fact".into());
             }
+        } else if op == "reroll" {
+            check_reroll(&steps, step)?;
+        } else if op == "effect" {
+            check_effect(view, step)?;
         } else if !matches!(
             op,
-            "roll" | "read" | "compare" | "set" | "commit" | "journey"
+            "roll" | "read" | "compare" | "set" | "commit" | "cancel" | "journey"
         ) {
             return Err("This step needs another table adapter".into());
         }
     }
     Ok(())
+}
+
+/// A reroll draws plain dice, so it names their size and leaves named dice alone.
+fn check_reroll(steps: &[Value], step: &Value) -> Result<(), String> {
+    if step.get("sides").and_then(i64_of).is_none_or(|n| n < 2) {
+        return Err("Name the die to roll again".into());
+    }
+    if steps.iter().any(|row| {
+        row["op"] == "roll" && row["as"] == step["roll"] && truthy(row.get("instrument"))
+    }) {
+        return Err("A named die cannot be rolled again".into());
+    }
+    Ok(())
+}
+
+/// A lasting effect belongs to the acting seat and watches a balance this table holds.
+fn check_effect(view: &Value, step: &Value) -> Result<(), String> {
+    if step.get("owner").is_some_and(|owner| !owner.is_null()) {
+        return Err("Choose a self action".into());
+    }
+    if !matches!(
+        step.get("listen").and_then(Value::as_str),
+        Some("adjust" | "gain" | "draw")
+    ) {
+        return Err("Missing event consumer".into());
+    }
+    match step.get("resource").filter(|id| !id.is_null()) {
+        Some(id) if view["resources"].get(text(Some(id)).as_str()).is_none() => {
+            Err("Missing resource".into())
+        }
+        _ => Ok(()),
+    }
 }
 
 fn check_roll(view: &Value, step: &Value) -> Result<(), String> {

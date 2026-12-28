@@ -30,6 +30,10 @@ def _pile(engine, actor, zone):
 
 
 def _live_margin(played):
+    """The rolling seat's margin. The piles are private, so the shared part has none."""
+    if (played or {}).get("margin") is not None:
+        raise AssertionError(f"the shared receipt gives away a private pile: {played}")
+    played = (played or {}).get("own")
     if isinstance(played, dict) and played.get("margin") is not None:
         return played.get("margin")
     outputs = (played or {}).get("outputs") if isinstance(played, dict) else None

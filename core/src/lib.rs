@@ -5,8 +5,10 @@ pub mod archive;
 pub mod assist;
 mod catalogues;
 pub mod checks;
+pub mod clocks;
 mod compiler;
 pub mod content;
+pub mod disclosure;
 pub mod document;
 pub mod executor;
 pub mod frame;
@@ -322,6 +324,14 @@ mod python {
     #[pyfunction]
     fn project_frame(request: &str) -> PyResult<String> {
         frame::project(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn decide_clock(request: &str) -> PyResult<String> {
+        clocks::decide(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn split_outputs(request: &str) -> PyResult<String> {
+        disclosure::split(request).map_err(PyValueError::new_err)
     }
     #[pyfunction]
     fn seat_offers(view: &str) -> PyResult<String> {
@@ -740,6 +750,8 @@ mod python {
         m.add_function(wrap_pyfunction!(resolve_kernel, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_check, m)?)?;
         m.add_function(wrap_pyfunction!(project_frame, m)?)?;
+        m.add_function(wrap_pyfunction!(split_outputs, m)?)?;
+        m.add_function(wrap_pyfunction!(decide_clock, m)?)?;
         m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
         m.add_function(wrap_pyfunction!(author_journeys, m)?)?;
         m.add_function(wrap_pyfunction!(compare_state, m)?)?;

@@ -27,7 +27,7 @@ from .procedures import (
     _STEP_KEYS,
     _calc,
     construct,
-    diagnose,
+    publication_errors,
     document,
     normalize,
     run,
@@ -136,6 +136,7 @@ _FIELDS = {
     "listen": ("enum", "choice"),
     "add": ("number", "number"),
     "when_other": ("boolean", "switch"),
+    "replace": ("number", "number"),
     "owner": ("entity", "reference"),
     "on_expire": ("text", "text"),
     "event": ("text", "text"),
@@ -1147,7 +1148,7 @@ def compile_profile(profile: dict) -> dict:
             own(str(row.get("id") or "die"), "sides", row["sides"], f"kit.{row.get('kind')}.{row.get('id')}.sides", low=1, high=max(2, int(row["sides"])))
     _lower_plays(procedures, resources, templates)
     templates = []
-    for key in ("fields", "templates", "places", "tables", "instruments"):
+    for key in ("fields", "templates", "places", "tables"):
         _refuse_stored(diagnostics, body, key)
     _refuse_stored(diagnostics, body, "abilities", root="behaviour")
     for row in conditions:
@@ -1175,6 +1176,9 @@ def compile_profile(profile: dict) -> dict:
         stored["cards"] = cards
     if tokens:
         stored["tokens"] = tokens
+    instruments = _copy_list(body, "instruments")
+    if instruments:
+        stored["instruments"] = instruments
     if facts:
         stored["facts"] = facts
     if time is not None:
@@ -1198,7 +1202,6 @@ def compile_profile(profile: dict) -> dict:
             "tables": tables,
             "zones": zones,
             "tracks": tracks,
-            "instruments": [],
             **stored,
             **limits,
         },
@@ -1390,7 +1393,7 @@ def compile_document(document: dict) -> dict:
         return compiled
     if version != 1:
         return {"ok": False, "diagnostics": [_diag("procedures.version", "version 1 or 2 is required", "INVALID")]}
-    found = diagnose(document)
+    found = publication_errors(document)
     if found:
         diagnostics = []
         for row in found:
@@ -1595,7 +1598,7 @@ def _require_public(plan: dict, procedure_id: str) -> None:
 # Anything else in definitions is refused, so a plan cannot publish without it.
 _EXECUTED_DEFINITIONS = {
     "resources", "tracks", "zones", "cards", "tokens", "conditions",
-    "time", "ends", "events", "sheet", "facts", "values",
+    "time", "ends", "events", "sheet", "facts", "values", "instruments",
 }
 
 
@@ -1705,7 +1708,7 @@ def diagnose_v2(document: dict) -> list:
     diags.extend(_unexecutable_definitions(document))
     if not diags:
         lowered = lower_v2(document)
-        for row in diagnose(lowered):
+        for row in publication_errors(lowered):
             item = dict(row)
             item["code"] = code_for(row)
             diags.append(item)
@@ -1801,6 +1804,7 @@ def document_from_parts(procedures: list, *, revision: str, definitions: dict) -
         sheet=definitions.get("sheet"),
         facts=definitions.get("facts"),
         values=definitions.get("values"),
+        instruments=definitions.get("instruments"),
     )
 
 
