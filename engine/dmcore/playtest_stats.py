@@ -1287,7 +1287,9 @@ def _run_command(
     # A lightweight dossier is pinned to the run, so it only needs the ID
     # for scope validation, not the current YAML or any cohort aggregates.
     pinned_dossier = args.cmd == "dossier" and args.no_compare and sid
-    if not pinned_dossier and (args.scenario or sid):
+    # A replay is pinned too. It plays the version the game started from.
+    pinned = pinned_dossier or args.cmd == "replay"
+    if not pinned and (args.scenario or sid):
         scenario = load(args.scenario, sid, root)
         doc = scenario.raw
         sid = scenario.id

@@ -16,6 +16,11 @@ fn native_query(args: &[String]) -> Result {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
+        enedi_core::catalog_worker::set_home(|| enedi_core::catalog_worker::Home {
+            python: crate::native_table::worker_python(),
+            engine: crate::hold::engine_root(),
+            content: crate::hold::content_root(),
+        });
         let db = crate::hold::data_root().join("studio.sqlite");
         match enedi_core::stats::query(
             db.to_str().unwrap_or(""),

@@ -4,7 +4,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::{json, Value};
 
@@ -146,6 +146,56 @@ fn worker_command(mode: &str, scenario: &Path) -> Command {
     command
 }
 
+/// Where a program that is not the host keeps the interpreter, the engine and
+/// its content. An environment variable still wins.
+pub struct Home {
+    pub python: String,
+    pub engine: PathBuf,
+    pub content: PathBuf,
+}
+
+static HOME: OnceLock<Home> = OnceLock::new();
+
+/// Say where they are, once, before the first call that needs them.
+pub fn set_home(home: impl FnOnce() -> Home) {
+    HOME.get_or_init(home);
+}
+
+/// Run one Stats command on catalogue games. The builtins that ran a game are
+/// the ones that replay it, so a replay is a second game and not a second look
+/// at the log.
+pub fn stats(database: &str, args: &[String]) -> Result<Value, String> {
+    let engine = engine_dir();
+    let mut command = Command::new(python_program());
+    command
+        .args(["-m", "dmcore.playtest_stats", "--db"])
+        .arg(absolute(database))
+        .args(args)
+        .current_dir(&engine)
+        .env("PYTHONPATH", python_path(&engine))
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8");
+    if let (Some(home), Err(_)) = (HOME.get(), std::env::var("DM_CONTENT")) {
+        command.env("DM_CONTENT", &home.content);
+    }
+    let done = command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| format!("The catalog engine did not start: {err}"))?;
+    if !done.status.success() {
+        let said = String::from_utf8_lossy(&done.stderr);
+        let last = said.lines().rfind(|line| !line.trim().is_empty());
+        let last = last.unwrap_or("it stopped without a reason");
+        return Err(format!("The catalog engine did not finish: {last}"));
+    }
+    serde_json::from_slice(&done.stdout)
+        .map_err(|err| format!("The catalog engine gave an answer that cannot be read: {err}"))
+}
+
+pub(crate) fn absolute(path: &str) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))
+}
+
 /// What the catalogue builtins find wrong with a scenario.
 pub fn check(scenario: &Path) -> Result<Vec<String>, String> {
     let done = worker_command("--catalog-check", scenario)
@@ -159,7 +209,7 @@ pub fn check(scenario: &Path) -> Result<Vec<String>, String> {
         .ok_or_else(|| "the catalogue check did not finish".into())
 }
 
-pub(crate) fn catalog_database(database: &str) -> String {
+pub fn catalog_database(database: &str) -> String {
     format!("{database}.catalog.sqlite")
 }
 
@@ -200,6 +250,9 @@ fn python_program() -> String {
             return path;
         }
     }
+    if let Some(home) = HOME.get() {
+        return home.python.clone();
+    }
     "python3".into()
 }
 
@@ -209,6 +262,9 @@ fn engine_dir() -> PathBuf {
         if path.is_dir() {
             return path;
         }
+    }
+    if let Some(home) = HOME.get() {
+        return home.engine.clone();
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
