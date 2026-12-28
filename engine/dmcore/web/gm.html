@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#121A24">
+<meta name="theme-color" content="#181511">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>DungeonMaster — GM (master)</title>
 <script>
@@ -70,9 +70,9 @@
     font: 650 .72rem var(--font-sans); letter-spacing: .06em; text-transform: uppercase;
     cursor: pointer;
   }
-  button:disabled { opacity: .4; cursor: default; }
+  button:disabled { opacity: .7; border-style: dashed; cursor: default; }
   button.primary {
-    background: var(--interactive); border-color: var(--interactive); color: var(--interactive-ink);
+    background: var(--action); border-color: var(--interactive); color: var(--interactive-ink);
   }
   button.secondary {
     border-color: var(--border-strong); color: var(--text-primary); background: transparent;
@@ -142,7 +142,7 @@
   .entry .bubble {
     margin-top: var(--space-02); padding: var(--space-03) var(--space-04);
     border-left: var(--border-width-strong) solid var(--interactive);
-    background: rgba(var(--brass-rgb), .10);
+    background: rgba(var(--accent-rgb), .10);
     border-radius: 0 var(--radius-md) var(--radius-md) 0;
     font: .92rem var(--font-serif);
   }
@@ -177,7 +177,7 @@
     font: 700 .58rem var(--font-sans); letter-spacing: .07em; text-transform: uppercase;
   }
   .pill.success { background: rgba(61, 122, 82, .25); color: #8fd39a; }
-  .pill.partial { background: rgba(var(--brass-rgb), .2); color: var(--label-accent); }
+  .pill.partial { background: rgba(var(--accent-rgb), .2); color: var(--label-accent); }
   .pill.fail { background: rgba(196, 74, 58, .22); color: #e08b80; }
   .enemy {
     border: var(--border-width) solid var(--border-strong);
@@ -246,7 +246,7 @@
     padding: var(--space-04) var(--space-05);
     font: 15px/1.35 var(--font-serif);
   }
-  textarea:focus { outline: 2px solid var(--interactive); outline-offset: 0; }
+  textarea:focus { outline: 2px solid var(--text-primary); outline-offset: 0; }
   footer {
     flex: 0 0 auto;
     padding: var(--space-04) var(--space-06);
@@ -330,7 +330,8 @@
       color: var(--text-primary);
     }
     button.primary:not(:disabled):hover {
-      background: #D4B56E;
+      background: var(--action);
+      filter: brightness(1.15);
       color: var(--interactive-ink);
     }
   }

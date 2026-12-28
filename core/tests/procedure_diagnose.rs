@@ -72,8 +72,8 @@ fn an_opposed_pile_names_the_control_that_owns_the_fault() {
         ),
         (
             format!("{hand}/starts/mark"),
-            json!(["snare", "snare"]),
-            "duplicate card",
+            json!(["snare", "two words"]),
+            "short name",
         ),
         (
             "/tracks/0/owner".into(),

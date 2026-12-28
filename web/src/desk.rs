@@ -2,6 +2,7 @@
 
 #![cfg(target_arch = "wasm32")]
 
+use crate::commands::CommandStore as _;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -46,7 +47,6 @@ struct GmDesk {
 struct TheaterRun {
     gen: u64,
     key: String,
-    dismissed: String,
     timer: i32,
     tick: Option<Closure<dyn FnMut()>>,
 }
@@ -96,21 +96,29 @@ fn cancel_theater() {
     });
 }
 
+const SEEN_BEATS: &str = "dm-theater-seen";
+
+/// The dice this tab has continued past. A refresh must not show them again.
+fn seen_beats() -> Vec<String> {
+    bind::BrowserStore
+        .get(SEEN_BEATS)
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
 fn dismiss_theater() {
-    let key = PLAYER.with(|desk| {
-        desk.borrow()
-            .state
-            .as_ref()
-            .and_then(crate::theater::pick_theater)
-            .map(|gate| crate::theater::face_key(&gate))
-            .unwrap_or_default()
-    });
+    let state = PLAYER.with(|desk| desk.borrow().state.clone());
     cancel_theater();
-    THEATER.with(|run| run.borrow_mut().dismissed = key);
-    if let Some(theater) = by_id("theater") {
-        let _ = theater.class_list().add_1("hidden");
+    let state = state.unwrap_or(serde_json::Value::Null);
+    let seen = crate::theater::see_beat(&state, &seen_beats());
+    bind::BrowserStore.set(
+        SEEN_BEATS,
+        &serde_json::to_string(&seen).unwrap_or_default(),
+    );
+    paint_theater(&state);
+    if crate::theater::next_beat(&state, &seen).is_none() {
+        focus_control("input");
     }
-    focus_control("input");
 }
 
 pub fn start_join() {
@@ -881,11 +889,16 @@ fn wire_player() {
             handler.forget();
         }
     }
-    if let Some(ok) = by_id("theater-ok") {
-        let handler = Closure::wrap(Box::new(move |_event: Event| {
-            dismiss_theater();
-        }) as Box<dyn FnMut(Event)>);
-        let _ = ok.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
+    if let Some(theater) = by_id("theater") {
+        // Continue is the dialog's only control, so Tab has nowhere else to go.
+        let handler = Closure::wrap(Box::new(move |event: KeyboardEvent| {
+            if event.key() == "Tab" {
+                event.prevent_default();
+                focus_control("theater-ok");
+            }
+        }) as Box<dyn FnMut(KeyboardEvent)>);
+        let _ =
+            theater.add_event_listener_with_callback("keydown", handler.as_ref().unchecked_ref());
         handler.forget();
     }
 }
@@ -1044,8 +1057,13 @@ fn render_player() {
         actions = ui::card_plays(state.get("hand").unwrap_or(&serde_json::Value::Null));
     }
     actions = panels::play(&state, &actions);
-    if let Some(exits) = state.pointer("/location/exits") {
+    // An authored travel map offers its own ways, with what each one asks.
+    let mapped = state.pointer("/authored/journey/place").is_some();
+    if let Some(exits) = state.pointer("/location/exits").filter(|_| !mapped) {
         actions.push_str(&ui::ways(exits));
+    }
+    if by_id("place-mount").is_some() {
+        set_html("place-mount", &ui::place(&state));
     }
     if by_id("story").is_some() {
         set_html("story", &story);
@@ -1061,6 +1079,7 @@ fn render_player() {
     bind_player_chips();
     bind_story_switch();
     bind_rail();
+    bind_dock();
     run_typewriter();
 }
 
@@ -1200,22 +1219,13 @@ fn focus_control(id: &str) {
 }
 
 fn paint_theater(state: &serde_json::Value) {
-    let Some(gate) = crate::theater::pick_theater(state) else {
+    let Some(beat) = crate::theater::next_beat(state, &seen_beats()) else {
         cancel_theater();
-        THEATER.with(|run| run.borrow_mut().dismissed.clear());
         if let Some(theater) = by_id("theater") {
             let _ = theater.class_list().add_1("hidden");
         }
         return;
     };
-    let key = crate::theater::face_key(&gate);
-    let dismissed = THEATER.with(|run| run.borrow().dismissed.clone());
-    if crate::theater::theater_stays_dismissed(&dismissed, &key) {
-        if let Some(theater) = by_id("theater") {
-            let _ = theater.class_list().add_1("hidden");
-        }
-        return;
-    }
     let opened = if let Some(theater) = by_id("theater") {
         let hidden = theater.class_list().contains("hidden");
         let _ = theater.class_list().remove_1("hidden");
@@ -1227,7 +1237,7 @@ fn paint_theater(state: &serde_json::Value) {
         focus_control("theater-ok");
     }
     let previous = THEATER.with(|run| run.borrow().key.clone());
-    if !crate::theater::theater_should_animate(&previous, &key) {
+    if !crate::theater::theater_should_animate(&previous, &beat.key) {
         return;
     }
     THEATER.with(|run| {
@@ -1238,30 +1248,61 @@ fn paint_theater(state: &serde_json::Value) {
         }
         run.tick = None;
         run.gen += 1;
-        if run.dismissed != key {
-            run.dismissed.clear();
-        }
-        run.key = key;
+        run.key = beat.key.clone();
     });
-    set_html("theater-read", &crate::theater::brief_html(&gate, false));
-    let face = crate::theater::theater_face(&gate);
-    set_text("theater-die-label", &face);
+    set_html("theater-read", &crate::theater::covered_html(&beat));
+    let face = crate::theater::first_face(&beat);
+    dress_theater_dice(&beat);
     let gen = THEATER.with(|run| run.borrow().gen);
-    animate_theater_die(&gate, &face, gen);
+    animate_theater_die(&beat, &face, gen);
 }
 
-fn theater_paint_face(text: &str) {
-    let draw = Draw {
-        sides: 20,
-        content: Some(dice::FaceContent::Text {
-            text: text.to_string(),
-        }),
-        ink: dice::INK.into(),
-        ..Draw::default()
+/// Name whose die is falling, and give it that side's colours.
+fn dress_theater_dice(beat: &crate::theater::Beat) {
+    let (kind, label) = crate::theater::die_kind(beat);
+    set_text("theater-die-label", label);
+    let hidden = |on: bool| if on { " hidden" } else { "" };
+    let second = crate::theater::second_face(beat);
+    for (id, class) in [
+        (
+            "theater-die-label",
+            format!("theater-die-label {kind}{}", hidden(label.is_empty())),
+        ),
+        ("theater-die", format!("d20 {kind}")),
+        (
+            "theater-die-b",
+            format!("d20 {kind}{}", hidden(second.is_none())),
+        ),
+    ] {
+        if let Some(el) = by_id(id) {
+            el.set_class_name(&class);
+        }
+    }
+}
+
+/// Bone is the player's die, obsidian the enemy's, oxblood the omen's.
+fn theater_paint_face(beat: &crate::theater::Beat, first: &str, second: &str) {
+    let (fill, rim, ink) = match crate::theater::die_kind(beat).0 {
+        "red-die" => (dice::OXBLOOD, dice::KICKER, dice::BONE),
+        "enemy-die" => (dice::INK, dice::OXBLOOD, dice::BONE),
+        "boss-die" => (dice::INK, dice::KICKER, dice::BONE),
+        _ => (dice::BONE, dice::MUTED_ON_PAPER, dice::INK),
     };
-    if let Some(die) = by_id("theater-die") {
-        die.set_inner_html(&dice::svg(&draw));
-        let _ = die.class_list().add_1("dsolid");
+    for (id, text) in [("theater-die", first), ("theater-die-b", second)] {
+        let draw = Draw {
+            sides: 20,
+            content: Some(dice::FaceContent::Text {
+                text: text.to_string(),
+            }),
+            fill: fill.into(),
+            rim: rim.into(),
+            ink: ink.into(),
+            ..Draw::default()
+        };
+        if let Some(die) = by_id(id) {
+            die.set_inner_html(&dice::svg(&draw));
+            let _ = die.class_list().add_1("dsolid");
+        }
     }
 }
 
@@ -1269,22 +1310,23 @@ fn theater_tick_live(gen: u64) -> bool {
     THEATER.with(|run| crate::theater::theater_tick_applies(gen, run.borrow().gen))
 }
 
-fn animate_theater_die(gate: &serde_json::Value, settled: &str, gen: u64) {
+fn animate_theater_die(beat: &crate::theater::Beat, settled: &str, gen: u64) {
     if by_id("theater-die").is_none() {
         return;
     }
-    let frames = crate::theater::frames(gate);
+    let frames = crate::theater::frames(&beat.face);
+    let second = crate::theater::second_face(beat).unwrap_or_default();
     if !theater_tick_live(gen) {
         return;
     }
     if !bind::motion_ok() || frames.is_empty() {
-        theater_paint_face(settled);
-        set_html("theater-read", &crate::theater::gate_html(gate));
+        theater_paint_face(beat, settled, &second);
+        set_html("theater-read", &crate::theater::settled_html(beat));
         return;
     }
-    theater_paint_face(frames[0]);
+    theater_paint_face(beat, frames[0], frames[0]);
     let settled = settled.to_string();
-    let gate = gate.clone();
+    let beat = beat.clone();
     let step = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let tick = Closure::wrap(Box::new(move || {
         if !theater_tick_live(gen) {
@@ -1293,11 +1335,11 @@ fn animate_theater_die(gate: &serde_json::Value, settled: &str, gen: u64) {
         let index = step.get() + 1;
         step.set(index);
         if index >= frames.len() {
-            theater_paint_face(&settled);
-            set_html("theater-read", &crate::theater::gate_html(&gate));
+            theater_paint_face(&beat, &settled, &second);
+            set_html("theater-read", &crate::theater::settled_html(&beat));
             return;
         }
-        theater_paint_face(frames[index]);
+        theater_paint_face(&beat, frames[index], frames[frames.len() - 1 - index]);
         THEATER.with(|run| {
             let mut run = run.borrow_mut();
             if let Some(callback) = run.tick.as_ref() {
@@ -1334,6 +1376,34 @@ fn bind_rail() {
                 let _ = scroll
                     .class_list()
                     .toggle_with_force("rail-on", ui::rail_scroll_open(&name));
+            }
+        }) as Box<dyn FnMut(Event)>);
+        let _ = button.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
+        handler.forget();
+    }
+}
+
+/// The phone's bottom tabs. Each shows one surface and stays chosen as play goes on.
+fn bind_dock() {
+    for button in query_all("nav.dock [data-tab]:not([data-bound])") {
+        let _ = button.set_attribute("data-bound", "true");
+        let name = button.get_attribute("data-tab").unwrap_or_default();
+        let handler = Closure::wrap(Box::new(move |_event: Event| {
+            for tab in query_all("nav.dock [data-tab]") {
+                let on = tab.get_attribute("data-tab").as_deref() == Some(name.as_str());
+                let _ = tab.class_list().toggle_with_force("active", on);
+                if on {
+                    let _ = tab.set_attribute("aria-current", "page");
+                } else {
+                    let _ = tab.remove_attribute("aria-current");
+                }
+                let surface = tab.get_attribute("data-tab").unwrap_or_default();
+                if let Some(panel) = by_id(&format!("tab-{surface}")) {
+                    let _ = panel.class_list().toggle_with_force("active", on);
+                }
+            }
+            if let Some(root) = query_all("html").into_iter().next() {
+                let _ = root.set_attribute("data-surface", &name);
             }
         }) as Box<dyn FnMut(Event)>);
         let _ = button.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
