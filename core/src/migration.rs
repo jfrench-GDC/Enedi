@@ -716,7 +716,8 @@ fn import_zones(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
                 ident(&card["id"], &format!("{card_path}/id"))?
             };
             if cards.iter().any(|known| known == name) {
-                return Err(format!("{card_path}: duplicate card"));
+                // Copies play on the full document. The typed ruleset holds one of each.
+                return Err(format!("{card_path}: unsupported field copies"));
             }
             cards.push(name.to_string());
         }
@@ -770,7 +771,8 @@ fn import_zones(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
                         ident(&card["id"], &format!("{card_path}/id"))?
                     };
                     if seen.iter().any(|known| known == name) {
-                        return Err(format!("{card_path}: duplicate card"));
+                        // Copies play on the full document. The typed ruleset holds one of each.
+                        return Err(format!("{card_path}: unsupported field copies"));
                     }
                     seen.push(name.to_string());
                 }

@@ -175,6 +175,8 @@ enum Aim {
     Nobody,
     Foe,
     Seat,
+    /// A foe or another player's character.
+    Anyone,
 }
 
 struct Made<'a> {
@@ -225,7 +227,11 @@ fn row(made: Made) -> Value {
     }
     if aim != Aim::Nobody {
         out["target"] = json!("other_actor");
-        out["journey"]["aims"] = json!(if aim == Aim::Foe { "foe" } else { "seat" });
+        out["journey"]["aims"] = json!(match aim {
+            Aim::Seat => "seat",
+            Aim::Anyone => "anyone",
+            _ => "foe",
+        });
     }
     out
 }
@@ -349,7 +355,7 @@ fn use_row(book: &Journeys, item: &Item, used: &Deed) -> Value {
             ..Scope::default()
         }),
         aim: if aims_at_target(&deed) {
-            Aim::Foe
+            Aim::Anyone
         } else {
             Aim::Nobody
         },
@@ -505,6 +511,7 @@ fn cards(book: &Journeys, out: &mut Vec<Value>) {
             deed: &draw.deed,
             guard: Guard {
                 space: Some(draw.to.clone()),
+                stock: Some(draw.from.clone()),
                 ..Guard::default()
             },
             aim: Aim::Nobody,
@@ -533,7 +540,7 @@ fn cards(book: &Journeys, out: &mut Vec<Value>) {
                 ..Guard::default()
             },
             aim: if aims_at_target(&play.deed) {
-                Aim::Foe
+                Aim::Anyone
             } else {
                 Aim::Nobody
             },
@@ -621,7 +628,7 @@ pub fn granted_procedures(book: &Journeys) -> BTreeSet<String> {
         .flat_map(|item| item.grants.iter().cloned())
         .collect();
     super::check::each_effect(book, &mut |_, effect| {
-        if let Effect::Grant { ability } = effect {
+        if let Effect::Grant { ability, .. } = effect {
             out.insert(ability.clone());
         }
     });

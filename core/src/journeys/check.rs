@@ -39,27 +39,28 @@ impl Report<'_> {
 
     fn known(&mut self, path: &str, kind: &'static str, id: &str) {
         let (word, home) = match kind {
-            "resources" => ("balance", "Add it under Engine, Values"),
-            "tracks" => ("clock", "Add it under Engine, Clocks"),
-            "conditions" => ("status", "Add it under World, Statuses"),
-            "facts" => ("fact", "Add it under Engine, Facts"),
-            "zones" => ("pile", "Add it under Engine, Piles"),
-            "cards" => ("card", "Add it under Engine, Cards"),
-            "procedures" => ("action", "Add it on the Engine page"),
-            "places" => ("place", "Add it under World, Places"),
-            "climates" => ("climate", "Add it under World, Climates"),
-            "items" => ("item", "Add it under Kit play"),
-            "slots" => ("slot", "Add it under Kit play"),
-            "tables" => ("table", "Add it under World play"),
-            "tokens" => ("token", "Add it under World play"),
-            "rewards" => ("reward", "Add it under Growth"),
+            "resources" => ("number", "Add one on the Tracks tab"),
+            "tracks" => ("clock", "Add one on the Tracks tab"),
+            "conditions" => ("status", "Name one under World"),
+            "facts" => ("fact", "Add one on the Tracks tab"),
+            "zones" => ("pile", "Add one on the Piles tab"),
+            "cards" => ("card", "Add one on the Cards tab"),
+            "procedures" => ("action", "Add one on the Engine page"),
+            "places" => ("place", "Name one under Travel"),
+            "climates" => ("climate", "Name one under World"),
+            "items" => ("item", "Name one under Kit"),
+            "tags" => ("tag", "Put one on an item under Kit"),
+            "slots" => ("place to wear things", "Name one under Kit"),
+            "tables" => ("roll table", "Name one under World"),
+            "tokens" => ("token", "Name one under World"),
+            "rewards" => ("reward", "Name one under Growth"),
             _ => ("entry", "Add it first"),
         };
         if id.trim().is_empty() {
             self.say(
                 path,
                 format!("Choose a {word}."),
-                format!("{home}, then choose it here."),
+                format!("Choose one here. {home} if there is none."),
             );
         } else if !self.known.get(kind).is_some_and(|ids| ids.contains(id)) {
             self.say(
@@ -68,6 +69,11 @@ impl Report<'_> {
                 format!("Choose another {word}, or remove this."),
             );
         }
+    }
+
+    fn each_place(&self, resource: &str) -> bool {
+        (self.doc["resources"].as_array().into_iter().flatten())
+            .any(|row| row["id"] == *resource && row["owner"] == "location")
     }
 
     fn personal(&mut self, path: &str, resource: &str) {
@@ -85,8 +91,8 @@ impl Report<'_> {
         if shared {
             self.say(
                 path,
-                "The whole table shares this balance, so one character cannot lose their own.",
-                "Choose a balance each character keeps.",
+                "The whole table shares this number, so one character cannot lose their own.",
+                "Choose a number each character keeps.",
             );
         }
     }
@@ -127,6 +133,7 @@ impl Report<'_> {
             Need::Climate { climate, .. } => self.known(path, "climates", climate),
             Need::Place { place, .. } => self.known(path, "places", place),
             Need::Item { item, .. } => self.known(path, "items", item),
+            Need::Tag { tag, .. } => self.known(path, "tags", tag),
             Need::Reward { reward, .. } => self.known(path, "rewards", reward),
             Need::Token { token, .. } => self.known(path, "tokens", token),
         }
@@ -195,7 +202,7 @@ impl Report<'_> {
                 Effect::Gain { item, .. } | Effect::Lose { item, .. } => {
                     self.known(&path, "items", item)
                 }
-                Effect::Grant { ability } => self.known(&path, "procedures", ability),
+                Effect::Grant { ability, .. } => self.known(&path, "procedures", ability),
                 Effect::Token { token, by, .. } => {
                     self.known(&path, "tokens", token);
                     if *by == 0 {
@@ -253,7 +260,7 @@ impl Report<'_> {
                 self.say(
                     &path,
                     "Nothing here has a target to oppose this.",
-                    "Remove the opposed balance.",
+                    "Remove the opposed number.",
                 );
             }
         }
@@ -522,6 +529,10 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
     .into_iter()
     .map(|list| (list, ids(doc, list)))
     .collect();
+    known.insert(
+        "tags",
+        own(&mut book.items.iter().flat_map(|row| &row.tags)),
+    );
     known.insert("places", own(&mut book.places.iter().map(|row| &row.id)));
     known.insert(
         "climates",
@@ -562,6 +573,17 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
     for (index, place) in book.places.iter().enumerate() {
         let at = format!("places.{index}");
         report.effects(&format!("{at}.enter"), &place.enter, Site::Automatic);
+        for id in place.holds.keys() {
+            let path = format!("{at}.holds");
+            report.known(&path, "resources", id);
+            if !report.each_place(id) {
+                report.say(
+                    &path,
+                    "Places do not keep this number of their own.",
+                    "Set its scope to Each place on the Tracks tab, or clear it here.",
+                );
+            }
+        }
         if place
             .enter
             .iter()
@@ -596,6 +618,23 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
             );
         }
         report.deed(&at, &topic.deed, true, false);
+    }
+    let untended = (book.alarms.iter().enumerate())
+        .map(|(index, row)| (format!("alarms.{index}"), &row.gives))
+        .chain(
+            (book.beats.iter().enumerate())
+                .map(|(index, row)| (format!("beats.{index}"), &row.gives)),
+        );
+    for (at, gives) in untended {
+        for effect in gives {
+            if matches!(effect, Effect::Change { resource, .. } if report.each_place(resource)) {
+                report.say(
+                    &at,
+                    "Each place keeps this number, and this happens in no one place.",
+                    "Use a number the table or each character keeps.",
+                );
+            }
+        }
     }
     let rules: BTreeSet<String> = expand(doc)
         .map(|doc| ids(&doc, "procedures"))

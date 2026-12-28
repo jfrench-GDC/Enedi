@@ -233,7 +233,12 @@ fn describe(receipt: &Value) -> Result<String, String> {
 }
 
 fn resolve(input: &Value) -> Result<String, String> {
-    let source = json!({"family":"blank","sheet":"written","procedures":input["document"]});
+    let mut document = input["document"].clone();
+    if let Some(map) = document.as_object_mut() {
+        // This page tries one written action. The Play tab has its own table.
+        map.remove("journeys");
+    }
+    let source = json!({"family":"blank","sheet":"written","procedures":document});
     let imported = migration::import_checks(&source)?;
     if imported.get("scope").and_then(Value::as_str) == Some("procedure_document") {
         return preview_procedure(input, &imported["document"]);

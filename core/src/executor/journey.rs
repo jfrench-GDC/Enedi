@@ -111,6 +111,18 @@ impl Runner {
                     None | Some("personal")
                 ) {
                     continue;
+                } else if meta["owner"] == "location" && book.travel.is_some() {
+                    for place in &book.places {
+                        let start = place.holds.get(id).map(|held| json!(held));
+                        let start = start.or_else(|| meta.get("initial").cloned());
+                        self.values
+                            .entry(super::py_key(&[
+                                json!(format!("place:{}", place.id)),
+                                json!(id),
+                            ]))
+                            .or_insert(start.unwrap_or(json!(0)));
+                    }
+                    continue;
                 } else {
                     self.slot(id, "")
                 };
@@ -564,13 +576,15 @@ impl Runner {
                         self.drop_copy(&one, item);
                     }
                 }
-                Effect::Grant { ability } => {
+                Effect::Grant { ability, remove } => {
                     let slot = state::nested(&mut self.journey, "abilities", actor);
                     if !slot.is_array() {
                         *slot = json!([]);
                     }
                     if let Some(rows) = slot.as_array_mut() {
-                        if !rows.iter().any(|row| row.as_str() == Some(ability)) {
+                        if *remove {
+                            rows.retain(|row| row.as_str() != Some(ability));
+                        } else if !rows.iter().any(|row| row.as_str() == Some(ability)) {
                             rows.push(json!(ability));
                         }
                     }

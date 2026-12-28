@@ -96,6 +96,11 @@ pub fn describe(doc: &Value, need: &Need) -> String {
                 _ => format!("Needs {name}"),
             }
         }
+        Need::Tag { tag, worn, not } => match (not, worn) {
+            (true, _) => format!("Not while you have something {tag}"),
+            (_, true) => format!("Equip something {tag} first"),
+            _ => format!("Needs something {tag}"),
+        },
         Need::Reward { reward, not } => {
             let name = label(doc, "rewards", reward);
             if *not {

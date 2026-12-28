@@ -1796,7 +1796,10 @@ fn personal_pile(row: &Value, path: &str, diags: &mut Vec<Diagnostic>) {
                     Some(card)
                 }
             });
-            distinct(names, &at, "duplicate card", diags);
+            // A starting deck may hold copies of one card, as a shared pile may.
+            for name in names {
+                ident(name, &at, diags);
+            }
         }
     }
 }

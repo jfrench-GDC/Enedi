@@ -484,6 +484,8 @@ mod tests {
     use super::*;
     use rune::{Env, Runtime};
 
+    mod play_rules;
+
     fn studio() -> Runtime<Studio> {
         let env = Env {
             system_dark: true,

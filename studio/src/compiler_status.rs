@@ -61,7 +61,56 @@ pub fn view(s: &Studio) -> CompilerView {
     let mut procedures = s.mechanic("procedures").unwrap_or_else(|| json!({}));
     if let Some(object) = procedures.as_object_mut() {
         crate::procedure_ui::author::apply_sheet(s, object);
+        // The Play tab's rules have their own checks and become actions of their own.
+        if object
+            .remove("journeys")
+            .is_some_and(|held| !held.is_null())
+        {
+            return with_journeys(s, compile(book, procedures));
+        }
     }
+    compile(book, procedures)
+}
+
+fn with_journeys(s: &Studio, rest: CompilerView) -> CompilerView {
+    match (crate::procedure_ui::journeys_page::compiled(s), rest) {
+        (Err(found), _) => CompilerView::Faults(
+            found
+                .into_iter()
+                .map(|problem| Fault {
+                    code: "INVALID".into(),
+                    message: format!("{} {}", problem.message, problem.repair),
+                    path: problem.path,
+                })
+                .collect(),
+        ),
+        (
+            Ok(made),
+            CompilerView::Ready {
+                procedures,
+                values,
+                mut actions,
+                mut authored,
+            },
+        ) => {
+            let shown = s.open_book_doc().is_some_and(player_shows_actions);
+            if shown {
+                actions.extend(made.iter().cloned());
+            }
+            let procedures = procedures + made.len();
+            authored.extend(made);
+            CompilerView::Ready {
+                procedures,
+                values,
+                actions,
+                authored,
+            }
+        }
+        (Ok(_), refused) => refused,
+    }
+}
+
+fn compile(book: &Book, procedures: Value) -> CompilerView {
     let source = authored_source(book, &procedures);
     let bundle = compile_bundle(&source);
     if bundle.get("ok").and_then(Value::as_bool) == Some(true) {

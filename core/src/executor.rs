@@ -4871,11 +4871,9 @@ impl Runner {
             .and_then(|m| m.get("owner"))
             .and_then(Value::as_str)
             .unwrap_or("personal");
-        if owner == "personal" {
-            py_key(&[json!(actor), json!(resource)])
-        } else {
-            py_key(&[json!(owner), json!(resource)])
-        }
+        let keeper =
+            crate::journeys::state::keeper(self.book.as_deref(), Some(&self.journey), owner, actor);
+        py_key(&[json!(keeper), json!(resource)])
     }
 
     fn track(&self, id: &str, actor: &str) -> (Vec<Value>, i64) {
@@ -5022,11 +5020,9 @@ impl Runner {
             .and_then(|m| m.get("owner"))
             .and_then(Value::as_str)
             .unwrap_or("personal");
-        if owner == "personal" {
-            (actor.into(), resource.into())
-        } else {
-            (owner.into(), resource.into())
-        }
+        let keeper =
+            crate::journeys::state::keeper(self.book.as_deref(), Some(&self.journey), owner, actor);
+        (keeper, resource.into())
     }
 
     fn record(

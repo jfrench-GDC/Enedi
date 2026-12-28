@@ -98,6 +98,9 @@ pub enum Effect {
     },
     Grant {
         ability: String,
+        /// Take away what an earlier grant gave.
+        #[serde(default, skip_serializing_if = "is_false")]
+        remove: bool,
     },
     Token {
         token: String,
@@ -158,6 +161,14 @@ pub enum Need {
     },
     Item {
         item: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        worn: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    /// Any item the author marked with this word.
+    Tag {
+        tag: String,
         #[serde(default, skip_serializing_if = "is_false")]
         worn: bool,
         #[serde(default, skip_serializing_if = "is_false")]
@@ -277,6 +288,9 @@ pub struct Place {
     pub ways: Vec<Way>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub enter: Vec<Effect>,
+    /// What a number each place keeps opens at here, when it is not the usual start.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub holds: BTreeMap<String, i64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -346,6 +360,9 @@ pub struct Token {
 #[serde(default, deny_unknown_fields)]
 pub struct Alarm {
     pub id: String,
+    /// What the author calls it. Only Studio shows this.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
     pub track: String,
     pub at: i64,
     pub gives: Vec<Effect>,
@@ -422,6 +439,9 @@ pub struct Item {
     pub slot: String,
     #[serde(default = "one")]
     pub size: i64,
+    /// Words a requirement can ask for, whatever the item is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// Actions its wearer may take, and nobody else.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub grants: Vec<String>,
@@ -604,6 +624,9 @@ pub struct Pass {
 #[serde(default, deny_unknown_fields)]
 pub struct Trigger {
     pub id: String,
+    /// What the author calls it. Only Studio shows this.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
     /// A card, or empty for any card.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub card: String,
