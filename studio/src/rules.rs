@@ -453,7 +453,10 @@ fn overview(s: &Studio, _k: &Kit) -> El {
             "overview-new-action",
             true,
             false,
-            |studio| crate::procedure_ui::author::new_action(studio),
+            |studio| {
+                studio.show_engine_procedures();
+                crate::procedure_ui::add_procedure(studio);
+            },
         ));
     }
     body = body.child(workspace);

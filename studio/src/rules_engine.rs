@@ -2264,7 +2264,7 @@ mod tests {
             rt.pointer_up(x, y);
             rt.frame(1.0 / 60.0);
         };
-        click(&mut rt, "procedure-new");
+        click(&mut rt, "procedure-new-check");
         click(&mut rt, "engine-step-0");
         assert!(rt.find("procedure-insert-above").is_some());
         click(&mut rt, "procedure-insert-above");
@@ -2314,7 +2314,7 @@ mod tests {
         };
         let mut rt = Runtime::new(studio, view, (800.0, 1400.0), env);
         rt.frame(0.0);
-        let (x, y) = rt.find("procedure-new").expect("new check");
+        let (x, y) = rt.find("procedure-new-check").expect("new check");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);

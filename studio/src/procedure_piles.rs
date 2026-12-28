@@ -67,9 +67,11 @@ fn row_edit(s: &mut Studio, kind: &str, id: &str, edit: impl FnOnce(&mut Value))
     });
 }
 
-fn select(s: &mut Studio, kind: &str, id: &str) {
+pub(super) fn select(s: &mut Studio, kind: &str, id: &str) {
     let doc = document(s);
     remember(s, SELECTED, &format!("{kind}/{id}"));
+    // The Cards tab opens on this card, or on the first one after a pile.
+    remember(s, author::VALUE, id);
     let name = if kind == "zones" {
         pile_name(&doc, id)
     } else {
@@ -121,10 +123,13 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
     let mut body = col()
         .w_full().min_w(0.0).gap(10.0)
         .child(author::value_tabs(s, k))
-        .child(paper::lead(k, "Define the card piles this Book runs. Select a pile to set ownership, who may see it, and which cards start there."))
+        .child(paper::lead(k, "Define the card piles this Book runs. Select a pile to set ownership, who may see it, and which cards start there.").key("engine-piles-lead"))
         .child(pickers::text_line(k, s, FILTER, "Find a pile or card", |_, _| {}));
     if s.book_editable() {
         body = body
+            .child(press(k, "+ Pile", "value-create-pile", true, |s| {
+                author::create_pile(s);
+            }))
             .child(pickers::add_row(
                 k,
                 s,
@@ -171,7 +176,11 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
             let pick = id.clone();
             body = body.child(paper::entry(
                 k,
-                format!("pile-select-{kind}-{id}"),
+                if kind == "zones" {
+                    format!("definition-zones-{id}")
+                } else {
+                    format!("pile-select-cards-{id}")
+                },
                 if kind == "zones" { "P" } else { "C" },
                 name,
                 &note,
@@ -179,6 +188,9 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
                 selected,
                 move |s| select(s, kind, &pick),
             ));
+            if selected && kind == "zones" && s.book_editable() {
+                body = body.child(author::pile_form(s, k, &id));
+            }
         }
     }
     if s.book_editable() {
@@ -397,6 +409,34 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
     shell::scrolling(side)
 }
 
+/// The Cards tab edits a card's name and icons. Its warrant, citations and
+/// artwork stay with the piles, so this side names the card and opens them.
+pub(super) fn card_inspector(s: &Studio, k: &Kit, id: &str) -> El {
+    let doc = document(s);
+    let mut side = col()
+        .w_full()
+        .min_w(0.0)
+        .padding(16.0)
+        .gap(10.0)
+        .child(shell::kicker(k, "Procedure card"));
+    if !rows(&doc, "cards").any(|row| card_id(row) == id) {
+        return shell::scrolling(side.child(shell::prose(k, "Add a card to view its rules.")));
+    }
+    let card = id.to_owned();
+    side = side
+        .child(paper::side_title(k, card_name(&doc, id)))
+        .child(follow(
+            k,
+            "card-open-warrant".into(),
+            "Edit warrant, citations and artwork",
+            move |s| {
+                open(s);
+                select(s, "cards", &card);
+            },
+        ));
+    shell::scrolling(side)
+}
+
 fn uses_binding(value: &Value, kind: &str, id: &str) -> bool {
     match value {
         Value::Array(values) => values.iter().any(|v| uses_binding(v, kind, id)),
@@ -467,6 +507,13 @@ fn zone_editor(s: &Studio, k: &Kit, doc: &Value, id: &str, item: &Value, mut sid
         .child(choices(k, "pile-owner", "Who owns the pile?", &owners, current_owner, move |s, owner| {
             row_edit(s, "zones", &owned, |row| {
                 row["owner"] = json!(owner);
+                if owner != "personal" {
+                    // Starting hands and opposed icons need a pile per character.
+                    if let Some(map) = row.as_object_mut() {
+                        map.remove("opposed_icons");
+                        map.remove("starts");
+                    }
+                }
                 if owner == "shared" && row["visibility"] == "owner" {
                     row["visibility"] = json!("gm");
                 }
@@ -519,25 +566,7 @@ fn zone_editor(s: &Studio, k: &Kit, doc: &Value, id: &str, item: &Value, mut sid
         }
         side = side.child(line);
     }
-    let member = id.to_string();
-    let cards = card_options(doc);
-    if cards.is_empty() {
-        side.child(shell::prose(
-            k,
-            "Create or use a Kit card to give this pile starting cards.",
-        ))
-    } else {
-        side.child(pickers::choice_chips(
-            k,
-            "Starting cards",
-            "pile-card",
-            &cards,
-            &initial,
-            move |s, card| {
-                row_edit(s, "zones", &member, |row| toggle(&mut row["initial"], card));
-            },
-        ))
-    }
+    side
 }
 
 fn card_editor(s: &Studio, k: &Kit, doc: &Value, id: &str, item: &Value, mut side: El) -> El {

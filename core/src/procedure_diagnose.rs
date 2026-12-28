@@ -128,6 +128,7 @@ const PROC_KEYS: &[&str] = &[
     "group",
     "when",
     "sources",
+    "target",
 ];
 const STEP_COMMON: &[&str] = &[
     "op",
@@ -331,6 +332,21 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             {
                 diags.push(diag(&path, "check the starting value and track bounds"));
             }
+            let owner = row.get("owner").map(|owner| owner.as_str().unwrap_or(""));
+            if owner.is_some_and(|name| !matches!(name, "personal" | "shared")) {
+                diags.push(diag(
+                    &format!("{path}.owner"),
+                    "a track is shared unless it belongs to each character",
+                ));
+            }
+            if row.get("other_write").is_some_and(|flag| {
+                !flag.is_boolean() || (flag == &Value::Bool(true) && owner != Some("personal"))
+            }) {
+                diags.push(diag(
+                    &format!("{path}.other_write"),
+                    "choose a personal track and a boolean permission",
+                ));
+            }
         } else {
             diags.push(diag(&path, "a track needs an id"));
         }
@@ -345,7 +361,14 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         unknown(
             map,
             &path,
-            &["id", "initial", "owner", "visibility"],
+            &[
+                "id",
+                "initial",
+                "owner",
+                "visibility",
+                "opposed_icons",
+                "starts",
+            ],
             &mut diags,
         );
         ident(row.get("id"), &format!("{path}.id"), &mut diags);
@@ -363,6 +386,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                 diags.push(diag(&format!("{path}.visibility"), "unknown visibility"));
             }
         }
+        personal_pile(row, &path, &mut diags);
     }
     for (index, row) in rows(document, "cards").iter().enumerate() {
         let path = format!("cards.{index}");
@@ -476,6 +500,14 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             diags.push(diag(
                 &format!("{path}.player_action"),
                 "choose player action or internal call",
+            ));
+        }
+        if proc.get("target").is_some_and(|target| {
+            target != "other_actor" || proc.get("player_action") != Some(&Value::Bool(true))
+        }) {
+            diags.push(diag(
+                &format!("{path}.target"),
+                "select another scene actor on a player action",
             ));
         }
         let pid = ident(proc.get("id"), &format!("{path}.id"), &mut diags);
@@ -620,6 +652,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         for zone in rows(document, "zones") {
             if let Some(id) = zone.get("id").and_then(Value::as_str) {
                 env.insert(format!("zone.{id}"), "collection".into());
+                env.insert(format!("aim.zone.{id}"), "collection".into());
             }
         }
         for card in rows(document, "cards") {
@@ -640,6 +673,12 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                     diags.push(diag(
                         &format!("{path}.available"),
                         "a requirement must be boolean",
+                    ));
+                }
+                if mentions_opposed(guard) {
+                    diags.push(diag(
+                        &format!("{path}.available"),
+                        "an opposed pile is read when the action resolves",
                     ));
                 }
             }
@@ -696,6 +735,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             &mut diags,
             &resources,
             &known,
+            &tracks,
         );
         refuse_sum_without_difficulty(
             steps.map(Vec::as_slice).unwrap_or(&[]),
@@ -755,6 +795,7 @@ fn walk_steps(
     diags: &mut Vec<Diagnostic>,
     resources: &BTreeMap<String, &Value>,
     procedures: &BTreeMap<String, &Value>,
+    tracks: &BTreeMap<String, &Value>,
 ) {
     for (index, step) in steps.iter().enumerate() {
         let at = format!("{path}.{index}");
@@ -1090,6 +1131,7 @@ fn walk_steps(
                     diags,
                     resources,
                     procedures,
+                    tracks,
                 );
             }
             "branch" => {
@@ -1124,6 +1166,7 @@ fn walk_steps(
                     diags,
                     resources,
                     procedures,
+                    tracks,
                 );
                 walk_steps(
                     step.get("else")
@@ -1137,14 +1180,20 @@ fn walk_steps(
                     diags,
                     resources,
                     procedures,
+                    tracks,
                 );
             }
             "adjust" | "advance" => {
                 if step.get("target").and_then(Value::as_str) == Some("other") {
+                    let (kind, defined) = if op == "advance" {
+                        ("track", tracks)
+                    } else {
+                        ("resource", resources)
+                    };
                     let target = step
-                        .get("resource")
+                        .get(kind)
                         .and_then(Value::as_str)
-                        .and_then(|id| resources.get(id));
+                        .and_then(|id| defined.get(id));
                     let personal = target
                         .and_then(|row| row.get("owner"))
                         .and_then(Value::as_str)
@@ -1153,10 +1202,11 @@ fn walk_steps(
                         .and_then(|row| row.get("other_write"))
                         .and_then(Value::as_bool)
                         == Some(true);
-                    if op != "adjust" || step.get("track").is_some() || !personal || !writable {
+                    let mixed = op == "adjust" && step.get("track").is_some();
+                    if mixed || !personal || !writable {
                         diags.push(diag(
                             &format!("{at}.target"),
-                            "allow another seat to write this personal resource",
+                            &format!("allow another seat to write this personal {kind}"),
                         ));
                     }
                 }
@@ -1335,7 +1385,19 @@ fn value_type(
                 {
                     diags.push(diag(&format!("{path}.reading"), "unknown reading"));
                 }
-                if !(name.starts_with("zone.") || name.starts_with("card.")) {
+                if name.starts_with("aim.zone.") {
+                    if reading.as_str() != Some("icons") {
+                        diags.push(diag(path, "an opposed pile reading is icons"));
+                    }
+                    if map
+                        .get("at")
+                        .and_then(|at| at.get("lit"))
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty)
+                    {
+                        diags.push(diag(&format!("{path}.at"), "name the opposed icon"));
+                    }
+                } else if !(name.starts_with("zone.") || name.starts_with("card.")) {
                     diags.push(diag(path, "a pile reading needs a zone or a card"));
                 }
                 if reading.as_str() == Some("icons") && map.get("at").is_none() {
@@ -1640,7 +1702,7 @@ fn step_keys(op: &str) -> Vec<&'static str> {
         ],
         "emit" => &["event", "for", "payload"],
         "end" => &["outcome"],
-        "advance" => &["track", "amount"],
+        "advance" => &["track", "amount", "target"],
         "unlock" => &["ability", "target"],
         "target" => &["who", "of"],
         "reroll" => &["roll", "count", "indices", "success_at", "sides"],
@@ -1683,6 +1745,78 @@ fn ident(value: Option<&Value>, path: &str, diags: &mut Vec<Diagnostic>) -> Stri
         diags.push(diag(path, "needs a short name with no spaces"));
     }
     text
+}
+
+/// Opposed icons and starting hands need a pile that each character owns.
+fn personal_pile(row: &Value, path: &str, diags: &mut Vec<Diagnostic>) {
+    let personal = row.get("owner").and_then(Value::as_str) == Some("personal");
+    if let Some(icons) = row.get("opposed_icons") {
+        let at = format!("{path}.opposed_icons");
+        let hidden = row
+            .get("visibility")
+            .is_none_or(|sight| sight.is_null() || sight == "owner");
+        match icons.as_array().filter(|icons| !icons.is_empty()) {
+            Some(icons) if personal && hidden => {
+                distinct(icons.iter().map(Some), &at, "duplicate icon", diags);
+            }
+            _ => diags.push(diag(&at, "choose icons on an owner-visible personal pile")),
+        }
+    }
+    if let Some(starts) = row.get("starts") {
+        let at = format!("{path}.starts");
+        let Some(starts) = starts.as_object().filter(|_| personal) else {
+            diags.push(diag(
+                &at,
+                "choose starting cards for each actor on a personal pile",
+            ));
+            return;
+        };
+        for (actor, cards) in starts {
+            ident(Some(&Value::String(actor.clone())), &at, diags);
+            let Some(cards) = cards.as_array() else {
+                diags.push(diag(&at, "starting cards are a list"));
+                continue;
+            };
+            let names = cards.iter().map(|card| {
+                if card.is_object() {
+                    card.get("id")
+                } else {
+                    Some(card)
+                }
+            });
+            distinct(names, &at, "duplicate card", diags);
+        }
+    }
+}
+
+fn distinct<'a>(
+    names: impl Iterator<Item = Option<&'a Value>>,
+    path: &str,
+    message: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let mut seen = BTreeSet::new();
+    for name in names {
+        if !seen.insert(ident(name, path, diags)) {
+            diags.push(diag(path, message));
+        }
+    }
+}
+
+/// An offer is shown before the target is chosen, so a guard cannot read its pile.
+fn mentions_opposed(node: &Value) -> bool {
+    match node {
+        Value::Object(map) => {
+            !map.contains_key("lit")
+                && (map
+                    .get("ref")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| name.starts_with("aim.zone."))
+                    || map.values().any(mentions_opposed))
+        }
+        Value::Array(rows) => rows.iter().any(mentions_opposed),
+        _ => false,
+    }
 }
 
 fn is_int(value: &Value) -> bool {

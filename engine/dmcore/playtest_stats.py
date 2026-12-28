@@ -922,7 +922,7 @@ def _fingerprint_snapshot(campaign) -> dict:
         if entity.kind == "pc"
     ]
     return {
-        "state": state,
+        "state": dict(state, executor=_fingerprint_executor(campaign, state)),
         "rolls": [
             {
                 "actor": record.actor,
@@ -989,7 +989,7 @@ def _legacy_fingerprint(campaign) -> dict:
         "unlocked": state.get("unlocked") or [],
         "ended": state.get("ended") or [],
         "revealed": state.get("revealed") or {},
-        "executor": state.get("executor"),
+        "executor": _fingerprint_executor(campaign, state),
         "pending": _pending_view(state.get("pending")),
         "inventories": inventories,
         "entities": _entity_view(campaign),
@@ -998,6 +998,20 @@ def _legacy_fingerprint(campaign) -> dict:
         "rolls": rolls,
         "facts": facts,
     }
+
+
+def _fingerprint_executor(campaign, state):
+    """The executor a table plays on, including one it has not saved yet.
+
+    An attack can be logged before the first procedure command records the pin.
+    Replay starts with that pin, so an absent one means the same executor.
+    """
+    runtime = campaign.runtime if isinstance(campaign.runtime, dict) else {}
+    if runtime.get("kind") != "procedures" or state.get("executor"):
+        return state.get("executor")
+    from . import procedure_play
+
+    return procedure_play._executor_pin(state)
 
 
 def _same_fingerprint(left, right) -> bool:

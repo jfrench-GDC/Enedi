@@ -1142,7 +1142,8 @@ def test_requirement_15_catalog_lantern_fixture_parks_leftover_attack(tmp_path):
             )
             store.create_campaign(campaign)
             engine = Engine(campaign, store=store, roller=Roller(seed=5))
-            assert engine.kernel_spec is not None
+            assert engine.procedure_doc is not None
+            assert "attack" not in engine._procedure_action_ids()
             before = deepcopy(store.load_campaign("lantern-struggle").entities)
             with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
                   pytest.raises(InterruptedError)):
