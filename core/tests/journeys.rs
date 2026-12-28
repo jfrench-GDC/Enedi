@@ -977,3 +977,16 @@ fn an_empty_pile_is_refused_before_it_is_paid_for() {
     desk.refuses("ada", "draw-one", None);
     assert_eq!(desk.value("ada", "coin"), coin);
 }
+
+#[test]
+fn the_acting_seat_is_told_that_its_roll_waits() {
+    let desk = Desk::new(talking()).with("keeper", keeper());
+    let seen = |actor: &str| {
+        let mut view = desk.view(actor);
+        view["pending"] = json!({"actor": "ada", "pause": {"kind": "waiting_roll"}});
+        let panel: Value = serde_json::from_str(&offers(&view.to_string()).unwrap()).unwrap();
+        panel["waiting"].clone()
+    };
+    assert_eq!(seen("ada"), "Waiting for the roll");
+    assert_ne!(seen("bo"), "Waiting for the roll");
+}
