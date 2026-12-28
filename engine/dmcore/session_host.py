@@ -16,7 +16,7 @@ from .procedures import ProcedureError
 
 CLI_CONNECTION = "cli"
 
-# These requests carry a campaign's event log without reading or showing it.
+# These requests carry a campaign's logs without reading or showing them.
 _LOG_ONLY_CARRIED = frozenset({"save", "gate", "attach", "claim", "detach"})
 
 
@@ -55,10 +55,17 @@ def _native_store(store):
 
 
 def _swap_logs(state: dict, extra: list, swap) -> tuple[dict, list]:
-    """The state and the extra campaigns with ``swap`` applied to each event log."""
+    """The state and the extra campaigns with ``swap`` applied to each of their logs."""
     def one(campaign):
-        if isinstance(campaign, dict) and isinstance(campaign.get("events"), list):
-            return {**campaign, "events": swap(campaign["events"])}
+        if not isinstance(campaign, dict):
+            return campaign
+        campaign = dict(campaign)
+        if isinstance(campaign.get("events"), list):
+            campaign["events"] = swap(campaign["events"])
+        for part in ("session", "procedure_state"):
+            held = campaign.get(part)
+            if isinstance(held, dict) and isinstance(held.get("command_log"), dict):
+                campaign[part] = {**held, "command_log": swap(held["command_log"])}
         return campaign
 
     out = dict(state)
@@ -69,21 +76,34 @@ def _swap_logs(state: dict, extra: list, swap) -> tuple[dict, list]:
 
 
 def _call_without_logs(request: dict) -> dict:
-    """Send a request with a short mark where each event log stood, then put the logs back.
+    """Send a request with a short mark where each log stood, then put the logs back.
 
-    The log is most of a long game's campaign, and the host only copies it.
+    The logs are most of a long game's campaign, and the host only copies them. It
+    reads one row of the command log, the one that says this command was played.
     """
     held: list = []
+    command = request.get("command")
+    asked = command.get("id") if isinstance(command, dict) else None
 
-    def mark(events):
-        held.append(events)
-        return [f"held-log:{len(held) - 1}"]
+    def mark(log):
+        name = f"held-log:{len(held)}"
+        held.append(log)
+        if isinstance(log, list):
+            return [name]
+        # The next command is numbered after the last one.
+        last = max((row["seq"] for row in log.values()
+                    if isinstance(row, dict) and isinstance(row.get("seq"), int)), default=0)
+        return {name: {"seq": last}, **({asked: log[asked]} if asked in log else {})}
 
-    def fill(events):
-        name = events[0] if len(events) == 1 else None
-        if isinstance(name, str) and name.startswith("held-log:"):
-            return held[int(name.partition(":")[2])]
-        return events
+    def fill(log):
+        name = next((key for key in log if isinstance(key, str) and key.startswith("held-log:")),
+                    None)
+        if name is None:
+            return log
+        kept = held[int(name.partition(":")[2])]
+        if isinstance(log, list):
+            return kept
+        return {**kept, **{key: row for key, row in log.items() if key != name}}
 
     state, (campaign,) = _swap_logs(request["state"], [request.get("campaign")], mark)
     sent = {**request, "state": state}

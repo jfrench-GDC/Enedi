@@ -505,11 +505,11 @@ def test_a_card_struggle_plays_the_same_live_without_python(plays, tmp_path):
     engine, pc = Engine(campaign, store=store), campaign.entities["pc"]
 
     def shown(desk, thrown=False):
-        # Each table throws its own die for a survey, and the alarm rises by it.
+        # Each table throws its own die for a survey, and it raises one of these two.
         return {"piles": {row["id"]: row["count"] for row in desk["zones"]},
                 "numbers": {row["id"]: row["current"] for key in ("resources", "tracks")
                             for row in desk[key]
-                            if not (thrown and row["id"] == "alarm")},
+                            if not (thrown and row["id"] in ("alarm", "resolve"))},
                 "actions": {row["id"]: (row["blocked"], sorted(row["targets"]), row["cost"])
                             for row in desk["actions"]}}
 
