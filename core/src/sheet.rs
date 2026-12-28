@@ -2,6 +2,11 @@
 //! resources and one character sheet, never another seat or the whole campaign.
 use serde_json::{Map, Value};
 
+use crate::model::SheetBinding;
+
+pub(crate) const NOT_WRITABLE: &str =
+    "this sheet number is worked out from others, so an action cannot change it";
+
 fn lookup<'a>(table: Option<&'a Value>, field: &str) -> Result<Option<&'a Value>, String> {
     let Some(table) = table.and_then(Value::as_object) else {
         return Ok(None);
@@ -116,6 +121,80 @@ pub fn read(resources: &Value, sheet: &Value) -> Result<Value, String> {
     Ok(serde_json::json!({"values": out, "unread": unread}))
 }
 
+/// The sheet's table for a binding, or nothing when the number stands on its own.
+fn table(source: &str) -> Option<&'static str> {
+    Some(match source {
+        "field" => "fields",
+        "track" => "tracks",
+        "skill" => "skills",
+        "action" => "actions",
+        "investigative" => "investigative",
+        "stat" => "stats",
+        "attribute" => "ranks",
+        _ => return None,
+    })
+}
+
+/// A modifier or a role bonus is worked out from other numbers on the sheet.
+pub(crate) fn writable(binding: &SheetBinding) -> bool {
+    table(&binding.source).is_some()
+        || (binding.source == "scalar" && crate::catalogues::stored_sheet_scalar(&binding.field))
+}
+
+/// What finished balances change on one character's sheet, as whole top-level fields.
+///
+/// Only a resource whose `read` is `linked` is written. The sheet is its one home,
+/// so `values` must come from an action that began with [`read`] of this sheet. A
+/// number the sheet could not give was never played, so it is left alone.
+pub fn write(resources: &Value, sheet: &Value, values: &Value) -> Result<Value, String> {
+    let linked: Map<String, Value> = resources
+        .as_object()
+        .ok_or("Expected resource definitions")?
+        .iter()
+        .filter(|(_, resource)| resource["read"] == "linked")
+        .map(|(id, resource)| (id.clone(), resource.clone()))
+        .collect();
+    let linked = Value::Object(linked);
+    let found = read(&linked, sheet)?;
+    let mut out = Map::new();
+    for (id, resource) in linked.as_object().into_iter().flatten() {
+        let Some(value) = values.get(id).and_then(Value::as_i64) else {
+            continue;
+        };
+        let before = found["values"].get(id).or_else(|| resource.get("initial"));
+        if found["unread"].get(id).is_some() || before.and_then(Value::as_i64) == Some(value) {
+            continue;
+        }
+        let path = format!("resources/{id}/sheet");
+        let binding = crate::migration::sheet_binding(&resource["sheet"], &path)?;
+        if !writable(&binding) {
+            return Err(format!("{path}: {NOT_WRITABLE}"));
+        }
+        let Some(name) = table(&binding.source) else {
+            out.insert(binding.field, value.into());
+            continue;
+        };
+        let rows = out
+            .entry(name)
+            .or_insert_with(|| match sheet.get(name) {
+                Some(rows @ Value::Object(_)) => rows.clone(),
+                _ => Value::Object(Map::new()),
+            })
+            .as_object_mut()
+            .ok_or("Expected a sheet table")?;
+        // Custom fields and tracks are exact. Older tables match any case.
+        let exact = matches!(name, "fields" | "tracks") || rows.contains_key(&binding.field);
+        let wanted = binding.field.trim().to_lowercase();
+        let key = rows
+            .keys()
+            .find(|key| !exact && key.trim().to_lowercase() == wanted)
+            .cloned()
+            .unwrap_or(binding.field);
+        rows.insert(key, value.into());
+    }
+    Ok(Value::Object(out))
+}
+
 /// The same numbers for a caller that needs all of them. The first bad one is an error.
 pub fn seed(resources: &Value, sheet: &Value) -> Result<Value, String> {
     let mut found = read(resources, sheet)?;
@@ -135,6 +214,29 @@ pub fn seed(resources: &Value, sheet: &Value) -> Result<Value, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn a_linked_number_is_written_back_where_it_was_read() {
+        let rules = json!({
+            "hp":{"sheet":{"hp":true},"read":"linked","min":-10,"max":999,"initial":10},
+            "surges":{"sheet":{"surges":true},"read":"linked","max":9,"initial":1},
+            "tide":{"sheet":{"field":"Tide"},"read":"linked","max":9},
+            "aim":{"sheet":{"skill":"Aim"},"read":"linked","max":9},
+            "seeded":{"sheet":{"field":"Tide"},"max":9}
+        });
+        let data = json!({"hp":7,"fields":{"Tide":2,"other":5},"skills":{" aim":3}});
+        let same = json!({"hp":7,"surges":1,"tide":2,"aim":3,"seeded":8});
+        assert_eq!(write(&rules, &data, &same).unwrap(), json!({}));
+        let after = json!({"hp":-3,"surges":0,"tide":4,"aim":1,"seeded":8});
+        assert_eq!(
+            write(&rules, &data, &after).unwrap(),
+            json!({"hp":-3,"surges":0,"fields":{"Tide":4,"other":5},"skills":{" aim":1}})
+        );
+        // A number the sheet could not give was never played.
+        let broken = json!({"hp":"many"});
+        assert_eq!(write(&rules, &broken, &json!({"hp":4})).unwrap(), json!({}));
+        let derived = json!({"m":{"sheet":{"modifier":"STR"},"read":"linked","max":9}});
+        assert!(write(&derived, &json!({}), &json!({"m":4})).is_err());
+    }
     #[test]
     fn missing_zero_invalid_and_cross_scope_are_distinct() {
         let mut rules = json!({

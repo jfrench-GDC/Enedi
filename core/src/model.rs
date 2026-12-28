@@ -31,7 +31,11 @@ choices!(Scope {
 choices!(Access { Player, Gm, Helper });
 choices!(Visibility { Owner, Gm, Public });
 choices!(MissingPolicy { Optional, Required });
-choices!(ReadWhen { Seed, Execution });
+choices!(ReadWhen {
+    Seed,
+    Execution,
+    Linked
+});
 choices!(Window {
     Before,
     After,
@@ -141,7 +145,7 @@ pub struct Balance {
     /// What a missing sheet value does. Absent leaves the starting value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing: Option<MissingPolicy>,
-    /// Whether the sheet seeds once or is read at execution.
+    /// Whether the sheet seeds once, is read at execution, or keeps the number itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<ReadWhen>,
 }

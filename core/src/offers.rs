@@ -446,6 +446,7 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     let present = view.get("present") == Some(&json!(true));
     let alive = view.get("alive") == Some(&json!(true));
     let kind = view.get("kind").and_then(Value::as_str).unwrap_or("");
+    let alive = alive || (view["down"] == true && asks_about_health(view, row));
     if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
         return Ok("Actor unavailable".into());
     }
@@ -492,6 +493,24 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
         return Ok("Add a step in Studio".into());
     }
     shortage(view, actor, row)
+}
+
+/// An action whose own requirement reads the sheet's hit points decides for itself
+/// whether a character with none left may take it, as a death save does.
+fn asks_about_health(view: &Value, row: &Value) -> bool {
+    fn reads(view: &Value, node: &Value) -> bool {
+        let named = node["ref"]
+            .as_str()
+            .and_then(|name| name.strip_prefix("resource."))
+            .is_some_and(|id| view["resources"][id]["sheet"]["hp"] == true);
+        named
+            || match node {
+                Value::Array(rows) => rows.iter().any(|row| reads(view, row)),
+                Value::Object(map) => map.values().any(|row| reads(view, row)),
+                _ => false,
+            }
+    }
+    reads(view, &row["available"])
 }
 
 /// A number only the GM sees. Neither its name nor its size is told to a player.

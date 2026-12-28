@@ -153,7 +153,15 @@ const SHEET_NAMED: &[&str] = &[
     "stat",
     "attribute",
 ];
-const SHEET_FLAGS: &[&str] = &["fate_points", "stress", "retrieve_bonus"];
+const SHEET_FLAGS: &[&str] = &[
+    "fate_points",
+    "stress",
+    "retrieve_bonus",
+    "hp",
+    "max_hp",
+    "surges",
+    "hit_dice",
+];
 const FAMILY_IGNORED: &[&str] = &[
     "difficulty",
     "again",
@@ -316,11 +324,18 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             }
         }
         if let Some(read) = row.get("read") {
-            if !matches!(read.as_str(), Some("seed" | "execution")) {
+            if !matches!(read.as_str(), Some("seed" | "execution" | "linked")) {
                 diags.push(diag(
                     &format!("{path}.read"),
-                    "seed once or read the sheet at execution",
+                    "seed once, read the sheet at execution, or keep the number on the sheet",
                 ));
+            } else if read == "linked"
+                && row.get("sheet").is_some_and(|sheet| {
+                    crate::migration::sheet_binding(sheet, "")
+                        .is_ok_and(|binding| !crate::sheet::writable(&binding))
+                })
+            {
+                diags.push(diag(&format!("{path}.read"), crate::sheet::NOT_WRITABLE));
             }
         }
         if (row.get("missing").is_some() || row.get("read").is_some()) && row.get("sheet").is_none()

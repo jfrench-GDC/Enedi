@@ -133,6 +133,34 @@ def test_a_live_number_can_be_spent_only_inside_one_action():
         table.refuse("lean")
 
 
+def test_a_number_kept_on_the_sheet_is_read_and_written_there():
+    """The author's own field, spent by an action and changed at the table in between."""
+    dive = action("dive", [adjust("depth", 1)], cost=[{"resource": "breath", "amount": 2}])
+    authored = book("kept", [dive], resources=[
+        resource("breath", 3, sheet={"field": "lung"}, read="linked"), resource("depth", 0)])
+    with published(authored, party=party({"lung": 6, "other": 1}, {})) as table:
+        people = table.engine.campaign.entities
+        table.play("dive")
+        assert people["ada"].data["fields"] == {"lung": 4, "other": 1}
+        people["ada"].data["fields"]["lung"] = 3
+        assert table.balance("breath") == 3
+        table.play("dive")
+        table.refuse("dive")
+        assert people["ada"].data["fields"]["lung"] == 1
+        # A sheet without the number starts from the book's, and keeps what is left.
+        assert people["bo"].data.get("fields", {}) == {}
+        table.play("dive", "bo")
+        assert people["bo"].data["fields"] == {"lung": 1}
+        table.reload()
+        assert (table.balance("breath"), table.balance("breath", "bo")) == (1, 1)
+
+
+def test_a_number_worked_out_from_others_cannot_be_kept_on_the_sheet():
+    reasons = refused_publication(book("derived", [action("wait", [adjust("aim", 1)])], resources=[
+        resource("aim", 0, sheet={"modifier": "STR"}, read="linked")]))
+    assert any("worked out from others" in reason for reason in reasons), reasons
+
+
 # --- whom a seat may act on
 
 def crew_book(name, *, other_write=True, **parts):

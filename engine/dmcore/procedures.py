@@ -206,7 +206,9 @@ def _unknown(row: dict, path: str, allowed: set, diags: list) -> None:
 _SHEET_NAMED = frozenset({
     "field", "track", "skill", "action", "investigative", "modifier", "stat", "attribute",
 })
-_SHEET_FLAGS = frozenset({"fate_points", "stress", "retrieve_bonus"})
+_SHEET_FLAGS = frozenset({
+    "fate_points", "stress", "retrieve_bonus", "hp", "max_hp", "surges", "hit_dice",
+})
 
 
 def _fact_ids(rows) -> set:
@@ -417,8 +419,13 @@ def diagnose(document: dict) -> list:
             diags.append(_diag(path + ".sheet", "a sheet binding requires a personal resource"))
         if "missing" in row and row.get("missing") not in ("optional", "required"):
             diags.append(_diag(path + ".missing", "keep the starting value or require the sheet"))
-        if "read" in row and row.get("read") not in ("seed", "execution"):
-            diags.append(_diag(path + ".read", "seed once or read the sheet at execution"))
+        if "read" in row and row.get("read") not in ("seed", "execution", "linked"):
+            diags.append(_diag(
+                path + ".read", "seed once, read the sheet at execution, or keep the number on the sheet"))
+        elif row.get("read") == "linked" and isinstance(row.get("sheet"), dict) and (
+                {"modifier", "retrieve_bonus"} & set(row["sheet"])):
+            diags.append(_diag(
+                path + ".read", "this sheet number is worked out from others, so an action cannot change it"))
         if ("missing" in row or "read" in row) and row.get("sheet") is None:
             diags.append(_diag(path, "missing and read need a sheet binding"))
 

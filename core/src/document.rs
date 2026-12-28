@@ -1885,6 +1885,7 @@ fn copy_balance_policy(row: &mut Value, balance: &Balance) {
         row["read"] = json!(match read {
             ReadWhen::Seed => "seed",
             ReadWhen::Execution => "execution",
+            ReadWhen::Linked => "linked",
         });
     }
 }

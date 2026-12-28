@@ -173,7 +173,7 @@ pub(crate) fn sheet_binding(sheet: &Value, path: &str) -> Result<SheetBinding, S
                 field: name.into(),
             })
         }
-        "fate_points" | "stress" | "retrieve_bonus" => {
+        "fate_points" | "stress" | "retrieve_bonus" | "hp" | "max_hp" | "surges" | "hit_dice" => {
             if value != &Value::Bool(true) {
                 return Err(format!("{path}: sheet flag must be true"));
             }
@@ -295,16 +295,24 @@ fn balance(
         None => None,
         Some("seed") => Some(ReadWhen::Seed),
         Some("execution") => Some(ReadWhen::Execution),
+        Some("linked") => Some(ReadWhen::Linked),
         Some(_) => {
             return Err(format!(
-                "{path}/read: seed once or read the sheet at execution"
-            ))
+            "{path}/read: seed once, read the sheet at execution, or keep the number on the sheet"
+        ))
         }
     };
     if (missing.is_some() || read.is_some()) && sheet.is_none() {
         return Err(format!(
             "{path}/sheet: choose a sheet source before setting how it is read"
         ));
+    }
+    if read == Some(ReadWhen::Linked)
+        && sheet
+            .as_ref()
+            .is_some_and(|binding| !crate::sheet::writable(binding))
+    {
+        return Err(format!("{path}/read: {}", crate::sheet::NOT_WRITABLE));
     }
     let owner = if shared { "table" } else { "actor" };
     let key = format!("{owner}.{kind}.{id}");

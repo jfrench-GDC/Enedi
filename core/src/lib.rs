@@ -615,6 +615,12 @@ mod python {
             .map_err(PyValueError::new_err)
     }
     #[pyfunction]
+    fn sheet_write(resources: &str, data: &str, values: &str) -> PyResult<String> {
+        sheet::write(&decode(resources)?, &decode(data)?, &decode(values)?)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
     fn sheet_seeds(resources: &str, data: &str) -> PyResult<String> {
         sheet::seed(&decode(resources)?, &decode(data)?)
             .map(|v| v.to_string())
@@ -746,6 +752,7 @@ mod python {
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
         m.add_function(wrap_pyfunction!(sheet_read, m)?)?;
+        m.add_function(wrap_pyfunction!(sheet_write, m)?)?;
         m.add_function(wrap_pyfunction!(unplayable, m)?)?;
         m.add_function(wrap_pyfunction!(sheet_seeds, m)?)?;
         m.add_function(wrap_pyfunction!(weighted_faces, m)?)?;

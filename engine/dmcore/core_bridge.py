@@ -270,6 +270,14 @@ def sheet_read(resources: dict, data: dict) -> dict:
         raise SheetBindingError(str(exc)) from exc
 
 
+def sheet_write(resources: dict, data: dict, values: dict) -> dict:
+    """The sheet fields that one character's finished balances change."""
+    keep = getattr(_core(), "sheet_write", None)
+    if not callable(keep):
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core for sheet bindings")
+    return _call(keep, *(json.dumps(part, allow_nan=False) for part in (resources, data, values)))
+
+
 def check(executor: str) -> str:
     if executor not in EXECUTORS:
         raise ProcedureError(f"unknown executor {executor}")

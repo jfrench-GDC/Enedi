@@ -111,7 +111,7 @@ Running `python -m pytest -q tests/test_m2*.py -k test_cp0` from engine with the
 - test_requirement_50_regression.py runs CP-01 to CP-09 on three original books (a dice game, a deckbuilder and a cooperative crossing) and on the shipped Dicebound dock. Each book is published, installed with Python gameplay off, reloaded and retried. The original books are also replayed.
 - test_requirement_24_before_and_after.py plays every Wave 3 decision that Python once decided on two different sheets and compares it with the catalogue function on the same faces. A decision added to an overlay without a row fails the test. Eight decisions are listed as new because Python left them to the table.
 - The comparison changed three rules. A Fifth death save reports two failures on a 1 and a revival on a 20. ICRPG keeps effort up to 24. A new d20, Fifth, Fourth or OSR campaign can attack an enemy, which it refused before.
-- Still separate: the Wave 3 hit points, surges and hit dice are balances of their own. They start from the overlay and do not read or write the sheet's hit points. An attack procedure on another seat wounds by one, and the d20 and Fifth damage procedures add to that wound.
+- The Wave 3 hit points, surges and hit dice are the sheet's own numbers. A published action reads them before it starts and writes them back when it finishes. A character at no hit points may take only an action whose requirement asks about them, such as a death save. An attack procedure on another seat wounds by one, and the d20 and Fifth damage procedures add to that wound.
 
 ### Blows, answers, sheets and offers on 28 December
 
