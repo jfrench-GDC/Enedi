@@ -112,6 +112,7 @@ const DOC_KEYS: &[&str] = &[
     "facts",
     "values",
     "instruments",
+    "journeys",
 ];
 const PROC_KEYS: &[&str] = &[
     "id",
@@ -474,7 +475,18 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         diags.push(diag("procedures", "a ruleset needs a procedure"));
         return diags;
     };
+    let journeys = document.get("journeys").is_some_and(|node| !node.is_null());
+    if journeys {
+        diags.extend(
+            crate::journeys::diagnose(document)
+                .iter()
+                .map(|row| diag(&row.path, &row.message)),
+        );
+    }
     if procedures.is_empty() {
+        if journeys {
+            return diags;
+        }
         diags.push(diag("procedures", "a ruleset needs a procedure"));
         return diags;
     }
@@ -1798,7 +1810,10 @@ fn personal_pile(row: &Value, path: &str, diags: &mut Vec<Diagnostic>) {
                     Some(card)
                 }
             });
-            distinct(names, &at, "duplicate card", diags);
+            // A starting deck may hold copies of one card, as a shared pile may.
+            for name in names {
+                ident(name, &at, diags);
+            }
         }
     }
 }

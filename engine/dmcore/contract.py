@@ -1221,6 +1221,8 @@ def compile_profile(profile: dict) -> dict:
         "presentation": {},
     }
     compiled = compile_document(document)
+    if body.get("journeys"):
+        _judge_journeys(body, compiled, any_written=bool(procedures))
     compiled["builtin"] = False
     compiled["document"] = document
     compiled["sources"] = sources
@@ -1233,6 +1235,22 @@ def compile_profile(profile: dict) -> dict:
         notes = book.get("advice") if isinstance(book.get("advice"), list) else []
         compiled["reading"] = keep_advice(reading(compiled), notes)
     return compiled
+
+
+def _judge_journeys(body: dict, compiled: dict, *, any_written: bool) -> None:
+    """Rust checks the Play tab's rules and turns them into the table's actions.
+
+    A book may hold only those, so having no written procedure is not a fault then.
+    """
+    from . import core_bridge
+
+    kept = compiled.get("diagnostics") or []
+    if not any_written:
+        kept = [row for row in kept if row.get("path") not in ("behaviour.procedures", "entry.start")]
+    for row in core_bridge.journeys("diagnose", body):
+        kept.append({**_diag(f"procedures.{row['path']}", row["message"], "INVALID"), "repair": row["repair"]})
+    compiled["diagnostics"] = kept
+    compiled["ok"] = not any(row.get("severity") == "error" for row in kept)
 
 
 def project_seats(compiled: dict) -> dict:

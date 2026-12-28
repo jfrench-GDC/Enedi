@@ -484,6 +484,8 @@ mod tests {
     use super::*;
     use rune::{Env, Runtime};
 
+    mod play_rules;
+
     fn studio() -> Runtime<Studio> {
         let env = Env {
             system_dark: true,
@@ -3069,7 +3071,7 @@ mod tests {
                 .drafts
                 .get("definition-card-card-1-name")
                 .map(|edit| edit.text.as_str()),
-            Some("Card-1")
+            Some("Card 1")
         );
         rt.state.show_engine_values();
         rt.invalidate();
@@ -3079,7 +3081,7 @@ mod tests {
                 .drafts
                 .get("definition-card-card-1-name")
                 .map(|edit| edit.text.as_str()),
-            Some("Card-1")
+            Some("Card 1")
         );
         click(rt, "values-tab-cards");
         settle(rt);
