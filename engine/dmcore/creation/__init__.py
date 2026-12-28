@@ -40,7 +40,10 @@ RUNTIME_KEYS = frozenset({"quorum_free_challenge", "quorum_free_propose_used"})
 def sheet_keys() -> tuple[str, ...]:
     """Every sheet key a character choice replaces on a player character."""
     from ..scenario import CREATION_KEYS, pc_sheet_data
-    return tuple(k for k in pc_sheet_data({}) if k not in RUNTIME_KEYS) + tuple(CREATION_KEYS)
+    keys = tuple(k for k in pc_sheet_data({}) if k not in RUNTIME_KEYS) + tuple(CREATION_KEYS)
+    # Custom maps are copied only when a member has them, so an empty sheet
+    # does not list them. A choice still has to replace or clear them.
+    return keys + tuple(key for key in ("fields", "tracks") if key not in keys)
 
 
 class Result:
@@ -340,10 +343,33 @@ def member_sheet(member: dict) -> dict:
     return pc_sheet_data(member)
 
 
+def _custom_maps(member: dict, profile: dict | None) -> tuple[dict, dict]:
+    """Collect custom field and track values the seated sheet reads."""
+    fields = deepcopy(member["fields"]) if isinstance(member.get("fields"), dict) else {}
+    tracks = deepcopy(member["tracks"]) if isinstance(member.get("tracks"), dict) else {}
+    spec = profile.get("character") if isinstance(profile, dict) else None
+    if isinstance(spec, dict):
+        for source, dest in (("fields", fields), ("tracks", tracks)):
+            for row in spec.get(source) or []:
+                if not isinstance(row, dict):
+                    continue
+                key = str(row.get("id") or "").strip()
+                if key and key in member and key not in dest:
+                    dest[key] = deepcopy(member[key])
+    return fields, tracks
+
+
 def apply(engine, pc_id: str, member: dict, *, source: str) -> dict:
     """Lay a chosen character over a player character. Runtime state stays."""
+    from ..systems import profile_for
+
     ent = engine.campaign.entity(pc_id)
     data = member_sheet(member)
+    fields, tracks = _custom_maps(member, profile_for(engine.campaign.ruleset))
+    if fields:
+        data["fields"] = fields
+    if tracks:
+        data["tracks"] = tracks
     for key in sheet_keys():
         if key in data:
             ent.data[key] = deepcopy(data[key])

@@ -13,18 +13,21 @@ from __future__ import annotations
 import json
 import re
 from copy import deepcopy
+from fractions import Fraction
 
 from .dice import canonical_attribute, normalise_face
 from .procedures import construct, document
 
 
-REVISION = "dicebound-routes-6"
+REVISION = "dicebound-routes-7"
 OWNED = (
     "roll_round", "spend_face", "strike", "study", "recall", "equip",
     "react", "resolve", "use_ability", "improvise", "quilp_bargain",
 )
 # The verbs that wait for Continue before their first die, on a pin or not.
 WAITS = ("roll_round", "strike", "study", "react", "use_ability", "improvise")
+# Room for any authored hit points. The book sets the real maximum on the sheet.
+_MOST = 1_000_000
 _DAMAGE = re.compile(r"^\s*(\d*)d(\d+)([+-]\d+)?\s*$", re.IGNORECASE)
 
 
@@ -58,11 +61,11 @@ def catalog_document(profile: dict | None = None) -> dict:
          "initial": 0, "owner": "personal"},
         {"id": "sigil", "label": "Sigil", "min": 0, "max": 1, "initial": 0, "owner": "personal"},
         {"id": "recalled", "label": "Recalled", "min": 0, "max": 1, "initial": 0, "owner": "personal"},
-        {"id": "hp", "label": "Hit points", "min": 0, "max": 999, "initial": 1, "owner": "personal"},
+        {"id": "hp", "label": "Hit points", "min": 0, "max": _MOST, "initial": 1, "owner": "personal"},
         {"id": "shown_hurt", "label": "Hurt faces shown", "min": 0, "max": 9,
          "initial": 0, "owner": "personal"},
         {"id": "delay", "label": "Delay", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
-        {"id": "sanity", "label": "Sanity", "min": 0, "max": 999, "initial": 1, "owner": "personal"},
+        {"id": "sanity", "label": "Sanity", "min": 0, "max": _MOST, "initial": 1, "owner": "personal"},
         {"id": "due_beat", "label": "Due beat", "min": 0, "max": 32, "initial": 0, "owner": "personal"},
         {"id": "dice_unlocked", "label": "Dice unlocked", "min": 0, "max": 9,
          "initial": 0, "owner": "personal"},
@@ -76,7 +79,7 @@ def catalog_document(profile: dict | None = None) -> dict:
          "initial": 0, "owner": "personal"},
         {"id": "light_level", "label": "Light", "min": -20, "max": 20,
          "initial": 0, "owner": "personal"},
-        {"id": "scaled_damage", "label": "Scaled damage", "min": 0, "max": 999,
+        {"id": "scaled_damage", "label": "Scaled damage", "min": 0, "max": _MOST,
          "initial": 0, "owner": "personal"},
         {"id": "status_on", "label": "Status beat", "min": 0, "max": 1,
          "initial": 0, "owner": "personal"},
@@ -108,6 +111,7 @@ def catalog_document(profile: dict | None = None) -> dict:
     damage = max(1, int(rules.get("fist_damage") or 1))
     fumble = int(rules.get("fumble_natural") or 1)
     critical = int(rules.get("crit_natural") or 20)
+    rungs = _light_rungs(profile, rules)
     named = set(attributes)
     fists = [str(attribute) for attribute in (rules.get("fist_attributes") or []) if str(attribute).strip()]
     fists = [name for name in fists if not named or name in named] or list(attributes[:2])
@@ -122,7 +126,7 @@ def catalog_document(profile: dict | None = None) -> dict:
         procedures.append(strike)
     procedures.extend(_study_recall_equip_react(rules, attributes))
     procedures.extend(_clock_hurt_blow())
-    procedures.extend(_card_and_bargain(rules, attributes))
+    procedures.extend(_card_and_bargain(rules, attributes, rungs))
     return document(
         procedures,
         revision=REVISION,
@@ -151,16 +155,8 @@ def catalog_document(profile: dict | None = None) -> dict:
              "initial": int(rules.get("crit_multiplier") or 2)},
             {"id": "natural", "label": "Natural", "type": "number", "initial": 0},
             {"id": "light_total", "label": "Light", "type": "number", "initial": 0},
-            {"id": "sanity_lit", "label": "Lit toll", "type": "number",
-             "initial": int((rules.get("env_sanity") or {}).get("lit", 0))},
-            {"id": "sanity_dim", "label": "Dim toll", "type": "number",
-             "initial": int((rules.get("env_sanity") or {}).get("dim", 0))},
-            {"id": "sanity_fog", "label": "Fog toll", "type": "number",
-             "initial": int((rules.get("env_sanity") or {}).get("fog", -1))},
-            {"id": "sanity_darkness", "label": "Darkness toll", "type": "number",
-             "initial": int((rules.get("env_sanity") or {}).get("darkness", -2))},
-            {"id": "sanity_pitch", "label": "Pitch toll", "type": "number",
-             "initial": int((rules.get("env_sanity") or {}).get("pitch", -3))},
+            *[{"id": row["value"], "label": f"{row['name'].capitalize()} toll",
+               "type": "number", "initial": row["toll"]} for row in rungs],
             {"id": "table_total", "label": "Table total", "type": "number", "initial": 0},
             {"id": "base_light", "label": "Place light", "type": "number", "initial": 0},
             {"id": "weather_light", "label": "Weather light", "type": "number", "initial": 0},
@@ -173,7 +169,8 @@ def catalog_document(profile: dict | None = None) -> dict:
             {"id": "glance", "label": "Glance", "type": "number", "initial": 0},
             {"id": "mark_aimed", "label": "Aimed mark", "type": "number", "initial": 0},
             {"id": "mark_bonus", "label": "Mark bonus", "type": "number", "initial": 0},
-            {"id": "mark_mult_pct", "label": "Mark multiplier", "type": "number", "initial": 100},
+            {"id": "mark_mult", "label": "Mark multiplier", "type": "number", "initial": 1},
+            {"id": "mark_mult_over", "label": "Mark divisor", "type": "number", "initial": 1},
         ],
         cards=[{"id": "lantern", "label": "Lantern"}],
     )
@@ -291,7 +288,24 @@ def _study_recall_equip_react(rules: dict, attributes: list[str]) -> list:
     return [study, recall, equip, react]
 
 
-def _card_and_bargain(rules: dict, attributes: list[str]) -> list:
+def _light_rungs(profile: dict, rules: dict) -> list[dict]:
+    """The book's light ladder, brightest first, with the Sanity each rung costs.
+
+    ``lit`` leads and has no reading of its own: a place is lit, a flame is not.
+    """
+    from .environment import light_value, tables_from_world
+
+    severity, _vision, sanity = tables_from_world(profile.get("world"))[:3]
+    severity = rules.get("env_severity") or severity
+    sanity = rules.get("env_sanity") or sanity
+    by_light = {light_value(name, severity): str(name) for name in severity}
+    rows = [{"name": "lit", "light": None}]
+    rows += [{"name": by_light[light], "light": light} for light in sorted(by_light, reverse=True)]
+    return [{**row, "value": f"sanity_{re.sub(r'[^a-z0-9_]+', '_', row['name'].lower())}",
+             "toll": int(sanity.get(row["name"], 0) or 0)} for row in rows]
+
+
+def _card_and_bargain(rules: dict, attributes: list[str], rungs: list[dict]) -> list:
     cost = _placeholder_cost(rules, attributes)
     play = construct(
         "play_card", "Play a card",
@@ -359,23 +373,16 @@ def _card_and_bargain(rules: dict, attributes: list[str]) -> list:
             {"op": "set", "name": "light_total", "type": "number",
              "value": {"ref": "resource.light_level"}},
             {"op": "set", "name": "toll", "type": "number",
-             "value": {"ref": "value.sanity_dim"}},
+             "value": {"ref": f"value.{rungs[min(1, len(rungs) - 1)]['value']}"}},
+            # A reading between two rungs plays as the brighter one.
+            *[{"op": "branch", "when": {"calc": "lte", "of": [
+                {"ref": "reading"}, {"lit": row["light"]},
+            ]}, "then": [{"op": "set", "name": "toll", "type": "number",
+                          "value": {"ref": f"value.{row['value']}"}}]} for row in rungs[1:]],
             {"op": "branch", "when": {"calc": "gte", "of": [
-                {"ref": "resource.light_level"}, {"lit": 1},
+                {"ref": "place"}, {"ref": "value.lit_at"},
             ]}, "then": [{"op": "set", "name": "toll", "type": "number",
-                          "value": {"ref": "value.sanity_lit"}}]},
-            {"op": "branch", "when": {"calc": "eq", "of": [
-                {"ref": "resource.light_level"}, {"lit": -1},
-            ]}, "then": [{"op": "set", "name": "toll", "type": "number",
-                          "value": {"ref": "value.sanity_fog"}}]},
-            {"op": "branch", "when": {"calc": "eq", "of": [
-                {"ref": "resource.light_level"}, {"lit": -2},
-            ]}, "then": [{"op": "set", "name": "toll", "type": "number",
-                          "value": {"ref": "value.sanity_darkness"}}]},
-            {"op": "branch", "when": {"calc": "lte", "of": [
-                {"ref": "resource.light_level"}, {"lit": -3},
-            ]}, "then": [{"op": "set", "name": "toll", "type": "number",
-                          "value": {"ref": "value.sanity_pitch"}}]},
+                          "value": {"ref": f"value.{rungs[0]['value']}"}}]},
             {"op": "adjust", "resource": "sanity", "amount": {"ref": "toll"}},
         ],
         outputs=[
@@ -457,16 +464,16 @@ def _card_and_bargain(rules: dict, attributes: list[str]) -> list:
                     "calc": "add", "of": [{"ref": "scaled"}, {"ref": "value.mark_bonus"}],
                 }},
                 {"op": "branch", "when": {"calc": "eq", "of": [
-                    {"ref": "value.mark_mult_pct"}, {"lit": 100},
+                    {"ref": "value.mark_mult"}, {"ref": "value.mark_mult_over"},
                 ]}, "then": [
                     {"op": "set", "name": "scaled", "type": "number", "value": {"ref": "scaled"}},
                 ], "else": [
                     {"op": "set", "name": "scaled", "type": "number", "value": {
-                        "calc": "div", "round": "nearest", "of": [
+                        "calc": "div", "round": "even", "of": [
                             {"calc": "mul", "of": [
-                                {"ref": "scaled"}, {"ref": "value.mark_mult_pct"},
+                                {"ref": "scaled"}, {"ref": "value.mark_mult"},
                             ]},
-                            {"lit": 100},
+                            {"ref": "value.mark_mult_over"},
                         ],
                     }},
                     {"op": "branch", "when": {"calc": "lt", "of": [
@@ -1185,7 +1192,7 @@ def _light_seeds(engine, ent) -> dict:
         "source_light": int(engine._actor_light_tier(ent) or 0),
         "lit_at": int(environment.light_value("lit", ladder) or 1),
         "light_floor": int(-max(ladder.values()) if ladder else 0),
-        "light_top": 0,
+        "light_top": int(-min(ladder.values()) if ladder else 0),
     }
 
 
@@ -1196,22 +1203,10 @@ def _charge_sanity(engine, actor: str) -> None:
         return
     status = engine._environment_status()
     tier = engine._actor_light_tier(ent)
-    _severity, _vision, sanity_table = engine._light_tables()
     seeds = _light_seeds(engine, ent)
     ent.data["env_round"] = token
     held = pinned(engine)
     doc = deepcopy(held["document"])
-    authored = {
-        str(row.get("id")): row.get("initial")
-        for row in (doc.get("values") or [])
-        if isinstance(row, dict)
-    }
-    table = sanity_table if isinstance(sanity_table, dict) else {}
-    def _toll(name: str, fallback: int) -> int:
-        held_value = authored.get(name)
-        if type(held_value) is int:
-            return held_value
-        return int(table.get(name.split("_", 1)[-1], fallback))
     _ensure_values(doc, [
         {"id": "base_light", "label": "Place light", "type": "number",
          "initial": seeds["base_light"]},
@@ -1227,16 +1222,6 @@ def _charge_sanity(engine, actor: str) -> None:
          "initial": seeds["light_floor"]},
         {"id": "light_top", "label": "Dim light", "type": "number",
          "initial": seeds["light_top"]},
-        {"id": "sanity_lit", "label": "Lit toll", "type": "number",
-         "initial": _toll("sanity_lit", 0)},
-        {"id": "sanity_dim", "label": "Dim toll", "type": "number",
-         "initial": _toll("sanity_dim", 0)},
-        {"id": "sanity_fog", "label": "Fog toll", "type": "number",
-         "initial": _toll("sanity_fog", -1)},
-        {"id": "sanity_darkness", "label": "Darkness toll", "type": "number",
-         "initial": _toll("sanity_darkness", -2)},
-        {"id": "sanity_pitch", "label": "Pitch toll", "type": "number",
-         "initial": _toll("sanity_pitch", -3)},
     ])
     before = int(ent.data.get("sanity") or 0)
     _seed(engine, actor, extra={"sanity": before, "light_level": 0})
@@ -1248,189 +1233,27 @@ def _charge_sanity(engine, actor: str) -> None:
     _commit_sanity(engine, ent, after, f"{status} (light {tier})" if status else "environment")
 
 
-def _place_beats(engine) -> tuple[object, dict, list]:
-    from . import clocks as clocklib
-
-    here = engine.campaign.entities.get(engine.campaign.current_location or "")
-    if here is None:
-        return None, {}, []
-    if here.data.get("clock") and not here.data.get("clocks"):
-        here.data["clocks"] = clocklib.legacy_place_clocks(here.data.get("clock"))
-    clocks = clocklib.entity_clocks(here.data)
-    clock = next((row for row in clocks if str(row.get("shape") or "schedule") == "schedule"), None)
-    if clock is None and clocks:
-        clock = clocks[0]
-    if clock is None:
-        return here, {}, []
-    runtime = clocklib.runtime_bucket(here.data, str(clock.get("id") or "clock"))
-    beats = [dict(beat) for beat in (clock.get("beats") or []) if isinstance(beat, dict)]
-    return here, runtime, beats
+_BEAT_FLAGS = {
+    "cast_off": "captain_left", "close_in": "threat_up", "draw": "threat_up",
+    "wake": "threat_up", "climate": "climate_shift", "status": "status_on",
+    "emit_event": "event_on", "unlock_ability": "unlock_on",
+    "break_item": "break_on", "effect": "effect_on",
+}
 
 
-def _fire_due_beat(engine, actor: str, counted: int) -> str:
-    from . import clocks as clocklib
-
-    ent = engine._resolve(actor)
-    here, runtime, beats = _place_beats(engine)
-    if here is None or not beats:
-        engine.emit_clock_event("world_round", actor=ent, place=engine.campaign.current_location)
-        return ""
-    scene = engine._scene(ent, create=True)
-    delay = int(scene.get("captain_delay") or 0)
-    cast_at = 0
-    for beat in beats:
-        verb = str(beat.get("op") or beat.get("do") or "")
-        if verb == "cast_off":
-            cast_at = int(beat.get("after") or beat.get("after_round") or 0)
-            break
-    runtime["token"] = int(counted)
-    fired = {str(x) for x in (runtime.get("fired") or [])}
+def mark_beat(engine, actor: str, op: str) -> None:
+    """Write one due beat's effect on the pin. The engine then copies it to the table."""
+    flag = _BEAT_FLAGS.get(op)
     held = pinned(engine)
+    if held is None or flag is None:
+        return
     doc = deepcopy(held["document"])
-    steps = [{"op": "adjust", "resource": "due_beat", "amount": {
-        "calc": "sub", "of": [{"lit": 0}, {"ref": "resource.due_beat"}],
-    }}]
-    for flag in ("status_on", "event_on", "unlock_on", "break_on", "effect_on"):
-        steps.append({"op": "adjust", "resource": flag, "set": {"lit": 0}})
-    due_rows = []
-    for index, beat in enumerate(beats):
-        when = int(beat.get("after") or beat.get("after_round") or 0)
-        due = when + delay if delay and cast_at and when >= cast_at else when
-        op = str(beat.get("op") or beat.get("do") or "note")
-        key = f"{when}:{op}"
-        due_rows.append((index, key, beat, due))
-        value_id = f"beat_due_{index}"
-        _ensure_values(doc, [
-            {"id": value_id, "label": f"Beat {index}", "type": "number", "initial": due},
-            {"id": "counted", "label": "Counted round", "type": "number", "initial": int(counted)},
-        ])
-        steps.append({
-            "op": "compare", "as": f"beat_match_{index}",
-            "left": {"ref": "value.counted"},
-            "right": {"ref": f"value.{value_id}"},
-        })
-        then = [{"op": "adjust", "resource": "due_beat", "amount": {"lit": index + 1}}]
-        if op == "cast_off":
-            then.append({
-                "op": "branch",
-                "when": {"calc": "eq", "of": [{"ref": "resource.captain_left"}, {"lit": 0}]},
-                "then": [{"op": "adjust", "resource": "captain_left", "amount": {"lit": 1}}],
-            })
-        elif op in ("close_in", "draw", "wake"):
-            then.append({
-                "op": "branch",
-                "when": {"calc": "eq", "of": [{"ref": "resource.threat_up"}, {"lit": 0}]},
-                "then": [{"op": "adjust", "resource": "threat_up", "amount": {"lit": 1}}],
-            })
-        elif op == "climate":
-            then.append({"op": "adjust", "resource": "climate_shift", "amount": {"lit": 1}})
-        elif op == "status":
-            then.append({"op": "adjust", "resource": "status_on", "set": {"lit": 1}})
-        elif op == "emit_event":
-            then.append({"op": "adjust", "resource": "event_on", "set": {"lit": 1}})
-        elif op == "unlock_ability":
-            then.append({"op": "adjust", "resource": "unlock_on", "set": {"lit": 1}})
-        elif op == "break_item":
-            then.append({"op": "adjust", "resource": "break_on", "set": {"lit": 1}})
-        elif op == "effect":
-            then.append({"op": "adjust", "resource": "effect_on", "set": {"lit": 1}})
-        steps.append({
-            "op": "branch",
-            "when": {"calc": "eq", "of": [{"ref": f"beat_match_{index}"}, {"lit": 0}]},
-            "then": then,
-        })
-    steps.append({"op": "commit"})
     for row in doc["procedures"]:
         if row.get("id") == "fire_clock":
-            row["steps"] = steps
-            row["outputs"] = [{"name": "due_beat", "type": "number"}]
-    _seed(engine, actor, extra={
-        "due_beat": 0, "status_on": 0, "event_on": 0,
-        "unlock_on": 0, "break_on": 0, "effect_on": 0,
-    })
+            row["steps"] = [{"op": "adjust", "resource": flag, "set": {"lit": 1}}, {"op": "commit"}]
+            row["outputs"] = []
+    _seed(engine, actor)
     _play(engine, actor, "fire_clock", document=doc, keep_seat=True)
-    chosen = _read_value(engine, _key(actor, "due_beat"), 0)
-    said = ""
-    if 1 <= chosen <= len(due_rows):
-        index, key, beat, _due = due_rows[chosen - 1]
-        if key not in fired:
-            said = _project_clock_beat(engine, ent, here, beat, scene)
-            clocklib.mark_fired(runtime, [key])
-    engine.emit_clock_event("world_round", actor=ent, place=engine.campaign.current_location)
-    return said
-
-
-def _project_clock_beat(engine, ent, here, beat: dict, scene: dict) -> str:
-    """Copy the mechanical clock result Rust already wrote. The authored line stays."""
-    from . import world as worlds
-
-    verb = str(beat.get("op") or beat.get("do") or "note").strip() or "note"
-    authored = str(beat.get("text") or "").strip()
-    actor = ent.id
-    if verb == "cast_off" and _read_value(engine, _key(actor, "captain_left"), 0):
-        if engine.captain_state(actor) == "here":
-            engine._captain_leaves(scene, "left")
-            engine.record_event("remain", {"actor": actor, "captain": "left", "clock": True})
-        said = authored or (
-            "The skiffman casts off without you. The fog closes over "
-            "the gap he left.")
-    elif verb in ("close_in", "draw", "wake") and _read_value(engine, _key(actor, "threat_up"), 0):
-        if verb != "wake" or not scene.get("threat"):
-            engine._raise_threat(scene)
-            encounter = str(beat.get("encounter") or "") or None
-            if verb == "wake":
-                woke = engine.wake_encounter_here(actor)
-                said = woke or authored
-            else:
-                engine._draw_threat(encounter=encounter if verb == "draw" else None)
-                said = engine._appearance_line() or authored or (
-                    "Something in the fog comes up the slipway."
-                    if verb == "close_in"
-                    else "Something steps into the place with you.")
-        else:
-            said = authored
-        engine.record_event("remain", {"actor": actor, "threat": True, "clock": True})
-    elif verb == "climate" and _read_value(engine, _key(actor, "climate_shift"), 0):
-        climate = str(beat.get("climate") or "").strip().lower()
-        place = here if here is not None and getattr(here, "kind", None) == "location" else None
-        if place is None:
-            place = engine.campaign.entities.get(engine.campaign.current_location or "")
-        if place is not None and climate:
-            if climate in worlds.weather_climates(engine._world_catalog()):
-                weather = engine._environment_weather(place)
-                if climate not in weather:
-                    place.data["weather"] = weather + [climate]
-            else:
-                place.data["environment"] = climate
-                place.data.pop("weather", None)
-            engine.record_event("climate", {"place": place.id, "climate": climate, "clock": True})
-        said = authored or (f"The air shifts — {climate}." if climate else "")
-    elif verb == "status" and _read_value(engine, _key(actor, "status_on"), 0):
-        said = engine._run_clock_beat(ent, scene, beat, here)
-    elif verb == "emit_event" and _read_value(engine, _key(actor, "event_on"), 0):
-        said = engine._run_clock_beat(ent, scene, beat, here)
-    elif verb == "unlock_ability" and _read_value(engine, _key(actor, "unlock_on"), 0):
-        said = engine._run_clock_beat(ent, scene, beat, here)
-    elif verb == "break_item" and _read_value(engine, _key(actor, "break_on"), 0):
-        said = engine._run_clock_beat(ent, scene, beat, here)
-    elif verb == "effect" and _read_value(engine, _key(actor, "effect_on"), 0):
-        said = engine._run_clock_beat(ent, scene, beat, here)
-    else:
-        said = authored
-        if said:
-            engine.record_fact("character", said, [actor])
-    row = {
-        "kind": "clock",
-        "clock": said,
-        "line": said,
-        "note": said,
-        "owner": getattr(here, "id", None),
-        "op": verb,
-        "sfx": str(beat.get("stinger") or beat.get("sfx") or "").strip() or None,
-        "event_id": f"clock:{getattr(here, 'id', '')}:{verb}",
-    }
-    engine._results.append(row)
-    return said
 
 
 def _match_hurt(engine, actor: str, shown: list) -> int:
@@ -1502,12 +1325,7 @@ def _count_clock(engine, actor: str, tick_clock: bool) -> str:
     counted = _read_value(engine, _track_key("counted_round"), 0)
     scene = engine._scene(ent, create=True)
     scene["clock_round"] = counted
-    said = _fire_due_beat(engine, actor, counted)
-    here, runtime, _beats = _place_beats(engine)
-    if here is not None and getattr(here, "kind", None) == "location":
-        scene["clock_fired"] = list(runtime.get("fired") or [])
-        ent.data["clock_round"] = int(counted)
-    return said
+    return engine._tick_clock(ent)
 
 
 def _stage_face(engine, actor: str, foe, command_id=None) -> tuple[int, list[int]]:
@@ -1597,6 +1415,8 @@ def _pin_table_row(engine, actor: str, table: list, total: int, *, key: str):
             "when": {"all": [
                 {"calc": "gte", "of": [{"ref": "value.table_total"}, {"lit": span[0]}]},
                 {"calc": "lte", "of": [{"ref": "value.table_total"}, {"lit": span[1]}]},
+                # The first row that holds the number wins when two overlap.
+                {"calc": "eq", "of": [{"ref": "resource.attack_row"}, {"lit": 0}]},
             ]},
             "then": [{"op": "adjust", "resource": "attack_row", "amount": {"lit": index + 1}}],
         })
@@ -1667,7 +1487,12 @@ def _pending_from_face(engine, actor_ent, foe, natural: int, faces: list[int] | 
             chosen = (first, None) if len(attacks) == 1 and first else None
         else:
             face = _choice_face(engine, actor_ent.id, sides, foe)
-            table = [row for row in (rule.get("table") or []) if isinstance(row, dict)]
+            # A row whose attack is missing cannot be picked, and keeps its place.
+            table = [
+                row if isinstance(row, dict)
+                and attacks_mod.attack_by_id(foe.data, str(row.get("attack") or "")) else {}
+                for row in (rule.get("table") or [])
+            ]
             picked_row = _pin_table_row(engine, actor_ent.id, table, face, key="range")
             if picked_row is not None:
                 row_index = table.index(picked_row)
@@ -2235,12 +2060,12 @@ def _scale_on_pin(engine, actor: str, raw: int, foe, aim_point) -> tuple[int, bo
     glance = aim_point is None and engine._body_shot_glances(foe)
     aimed = aim_point is not None
     bonus = int((aim_point or {}).get("damage_bonus") or 0) if aimed else 0
-    mult_pct = 100
+    mult = Fraction(1)
     if aimed and (aim_point or {}).get("damage_mult") is not None:
         try:
-            mult_pct = int(round(float(aim_point.get("damage_mult")) * 100))
-        except (TypeError, ValueError):
-            mult_pct = 100
+            mult = Fraction(str(aim_point.get("damage_mult")))
+        except (ValueError, ZeroDivisionError):
+            pass
     held = pinned(engine)
     doc = deepcopy(held["document"])
     _ensure_values(doc, [
@@ -2248,7 +2073,13 @@ def _scale_on_pin(engine, actor: str, raw: int, foe, aim_point) -> tuple[int, bo
         {"id": "glance", "label": "Glance", "type": "number", "initial": 1 if glance else 0},
         {"id": "mark_aimed", "label": "Aimed mark", "type": "number", "initial": 1 if aimed else 0},
         {"id": "mark_bonus", "label": "Mark bonus", "type": "number", "initial": bonus},
-        {"id": "mark_mult_pct", "label": "Mark multiplier", "type": "number", "initial": mult_pct},
+        {"id": "mark_mult", "label": "Mark multiplier", "type": "number",
+         "initial": mult.numerator},
+        {"id": "mark_mult_over", "label": "Mark divisor", "type": "number",
+         "initial": mult.denominator},
+        # A table saved before the exact ratio still reads the percentage.
+        {"id": "mark_mult_pct", "label": "Mark multiplier", "type": "number",
+         "initial": int(round(mult * 100))},
     ])
     _seed(engine, actor, extra={"scaled_damage": 0})
     played = _play(engine, actor, "scale_damage", document=doc)

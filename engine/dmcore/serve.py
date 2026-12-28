@@ -582,6 +582,12 @@ def _needs_target(ab: dict) -> bool:
     return False
 
 
+def _for_the_table(result: dict) -> dict:
+    """A kernel receipt without saved state or what only the acting seat may read."""
+    return {key: value for key, value in result.items()
+            if key not in kernels.STATE_FIELDS and key != "own"}
+
+
 # --------------------------------------------------------------------------- #
 # The app: one campaign, one session, one in-memory transcript
 # --------------------------------------------------------------------------- #
@@ -808,6 +814,11 @@ class App:
                 self.last_check = saved["last_check"]
             if isinstance(saved.get("last_attack"), dict):
                 self.last_attack = saved["last_attack"]
+            held = saved.get("last_held_turn")
+            if isinstance(held, dict) and isinstance(held.get("tr"), dict):
+                self.last_held_turn = held
+            if isinstance(saved.get("last_roll_prior_token"), int):
+                self.last_roll_prior_token = saved["last_roll_prior_token"]
 
     def _dump_transcript(self) -> str:
         return json.dumps({
@@ -820,6 +831,10 @@ class App:
             "last_incoming": self.last_incoming,
             "last_check": self.last_check,
             "last_attack": self.last_attack,
+            # The rest of a turn that stopped on a roll. It commits with the parked
+            # roll, so Continue finishes the same turn after a restart.
+            "last_held_turn": self.last_held_turn,
+            "last_roll_prior_token": self.last_roll_prior_token,
         }, ensure_ascii=False)
 
     def _persist_transcript(self) -> None:
@@ -2536,7 +2551,7 @@ class App:
                 result = execute_action(command, self.engine)
             except EngineError as exc:
                 return False, str(exc), self.state_payload()
-            public = {key: value for key, value in result.items() if key not in kernels.STATE_FIELDS}
+            public = _for_the_table(result)
             self.transcript.append({"role": "system", "text": describe_result(public), "meta": public})
             return True, None, self.state_payload()
         if act_type == "kernel_action":
@@ -2554,7 +2569,7 @@ class App:
                 result = execute_action(command, self.engine)
             except EngineError as exc:
                 return False, str(exc), self.state_payload()
-            public = {key: value for key, value in result.items() if key not in kernels.STATE_FIELDS}
+            public = _for_the_table(result)
             self.transcript.append({"role": "system", "text": describe_result(public), "meta": public})
             return True, None, self.state_payload()
         if self.engine.runtime_host == kernels.HOST or (
@@ -2691,12 +2706,12 @@ class App:
         return True
 
     def _may_continue(self, pending: dict, *, player_only: bool = False) -> bool:
-        """The acting seat continues its own roll. A host with no seat, who may
-        direct any party member, may also continue the roll that move asked for."""
+        """The acting seat continues its own roll. The GM, or a host with no seat,
+        continues a roll they directed, which may belong to a foe."""
         if pending.get("actor") == self._actor():
             return True
-        return (not player_only and not getattr(_request_ctx, "seat", None)
-                and pending.get("actor") in {member.id for member in self._party_pcs()})
+        return not player_only and (bool(getattr(_request_ctx, "gm", False))
+                                    or not getattr(_request_ctx, "seat", None))
 
     def _continue_parked_roll(self, *, player_only: bool = False) -> tuple[bool, str | None, dict]:
         pending = ((self.engine.campaign.procedure_state or {}).get("pending")
@@ -2711,8 +2726,9 @@ class App:
         held = self.engine.stop_at_roll_pause
         self._set_roll_pause(False)
         try:
-            if self.last_held_turn:
-                return self._resume_held_turn(dict(saved))
+            turn = self.last_held_turn
+            if turn and turn.get("decision") == pending.get("decision"):
+                return self._resume_held_turn(dict(saved), pause=held)
             return self._finish_saved_live_command(dict(saved))
         finally:
             self._set_roll_pause(held)
@@ -2733,9 +2749,20 @@ class App:
         self._present_finished_command(saved, result)
         return True, None, self.state_payload()
 
-    def _resume_held_turn(self, saved: dict) -> tuple[bool, str | None, dict]:
+    def _hold_turn(self, text: str, tr) -> None:
+        pending = (self.engine.campaign.procedure_state or {}).get("pending") or {}
+        self.last_held_turn = {"text": text, "tr": vars(tr).copy(),
+                               "decision": pending.get("decision")}
+        self.transcript.append({
+            "role": "system", "text": "Waiting for the roll",
+            "meta": {"kind": "waiting_roll", "status": "waiting_roll"},
+        })
+
+    def _resume_held_turn(self, saved: dict, *, pause: bool) -> tuple[bool, str | None, dict]:
+        from .session import TurnResult
+
         held = self.last_held_turn or {}
-        parked = held.get("tr")
+        parked = TurnResult(**held["tr"])
         text = str(held.get("text") or "")
         try:
             finished = execute_action(saved, self.engine)
@@ -2749,15 +2776,13 @@ class App:
         if finished.get("status") == "waiting_roll":
             self.transcript.append({"role": "system", "text": describe_result(finished), "meta": finished})
             return True, None, self.state_payload()
+        # One press settles one roll. The next action that rolls waits for its own.
+        self._set_roll_pause(pause)
         tr = self.session.continue_parked_turn(parked, finished)
         if tr.parked or any(
             isinstance(row, dict) and row.get("status") == "waiting_roll" for row in tr.results
         ):
-            self.last_held_turn = {"text": text, "tr": tr}
-            self.transcript.append({
-                "role": "system", "text": "Waiting for the roll",
-                "meta": {"kind": "waiting_roll", "status": "waiting_roll"},
-            })
+            self._hold_turn(text, tr)
             return True, None, self.state_payload()
         self.last_held_turn = None
         return True, None, self._present_turn(text, tr, player_already=True)
@@ -2863,7 +2888,7 @@ class App:
             self._append_omens()
             return
         if kind == "kernel_action":
-            public = {key: value for key, value in result.items() if key not in kernels.STATE_FIELDS}
+            public = _for_the_table(result)
             self.transcript.append({"role": "system", "text": describe_result(public), "meta": public})
             return
         self._remember_theater(result)
@@ -3613,11 +3638,7 @@ class App:
                 }
                 self.transcript.append(player_entry)
                 self._remember_utterance(player_entry)
-            self.last_held_turn = {"text": text, "tr": tr}
-            self.transcript.append({
-                "role": "system", "text": "Waiting for the roll",
-                "meta": {"kind": "waiting_roll", "status": "waiting_roll"},
-            })
+            self._hold_turn(text, tr)
             return self.state_payload()
         return self._present_turn(text, tr)
 
@@ -3672,7 +3693,7 @@ class App:
             })
         for r in tr.results:
             if r.get("kind") == "kernel_action":
-                r = {key: value for key, value in r.items() if key not in kernels.STATE_FIELDS}
+                r = _for_the_table(r)
             r = self._enrich(r)
             self._remember_gate(r)
             if r.get("kind") == "check" and r.get("result"):

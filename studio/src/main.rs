@@ -4569,6 +4569,43 @@ mod tests {
         assert_eq!(stored, Some(1), "a refused play leaves the authored start");
     }
 
+    #[test]
+    fn m2_blank_studio_book_runs_on_the_installed_seat() {
+        let mut rt = authored_tide_house();
+        set_character_number(&mut rt, "mara", "tide", 1);
+        rt.state.show_design(model::DesignTool::Values);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "values-tab-tracks");
+        settle(&mut rt);
+        click(&mut rt, "definition-resources-tide");
+        settle(&mut rt);
+        click(
+            &mut rt,
+            "definition-tide-house-resources-tide-visibility-owner",
+        );
+        settle(&mut rt);
+
+        let book = rt.state.open_book_doc().expect("blank ruleset draft");
+        let played = run_book_probe(
+            book,
+            "import json, sys\n\
+             from tests._m2_studio_publication import prove_blank_studio_book\n\
+             json.dump(prove_blank_studio_book(json.load(sys.stdin)), sys.stdout)",
+        );
+        assert_eq!(
+            played["outcomes"],
+            serde_json::json!([{"hit": false, "roll": 5}, {"hit": true, "roll": 15}])
+        );
+        assert_eq!(
+            played["action"].as_str(),
+            rt.state
+                .drafts
+                .get("@engine.proc")
+                .map(|edit| edit.text.as_str())
+        );
+    }
+
     fn set_character_number(rt: &mut Runtime<Studio>, person: &str, field: &str, value: i64) {
         let book_id = rt.state.book.clone().unwrap_or_default();
         if let Some(book) = rt.state.books.iter_mut().find(|book| book.id == book_id) {
@@ -7097,6 +7134,10 @@ with tempfile.TemporaryDirectory() as directory:
 "#;
 
     fn save_book(book: &model::Book) -> serde_json::Value {
+        run_book_probe(book, SAVE_BOOK)
+    }
+
+    fn run_book_probe(book: &model::Book, script: &str) -> serde_json::Value {
         use std::io::Write;
         use std::process::Stdio;
         let engine = crate::hold::engine_root();
@@ -7104,11 +7145,11 @@ with tempfile.TemporaryDirectory() as directory:
         let mut command = std::process::Command::new("python3");
         command
             .arg("-c")
-            .arg(SAVE_BOOK)
+            .arg(script)
             .current_dir(&engine)
             .env(
                 "PYTHONPATH",
-                format!("{}:{}", engine.display(), studio.display()),
+                std::env::join_paths([&engine, &studio]).unwrap(),
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
