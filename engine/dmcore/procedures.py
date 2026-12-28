@@ -58,6 +58,9 @@ _DOC_KEYS = {
     "tokens", "procedures", "time", "ends", "events", "sheet",     "presents", "facts", "values",
     # Named dice. A seated roll draws these faces instead of a plain dN.
     "instruments",
+    # Travel, growth, talk, world, kit, fights and card play. The Rust core
+    # checks this section and turns it into procedures when a table opens.
+    "journeys",
 }
 _PROC_KEYS = {
     "id", "label", "player_action", "automation_level", "inputs", "outputs", "actor", "available", "cost", "reads",
@@ -495,6 +498,17 @@ def diagnose(document: dict) -> list:
         _id(row.get("id"), path + ".id", diags)
 
     procedures = document.get("procedures")
+    if document.get("journeys") is not None:
+        from . import core_bridge
+        try:
+            diags.extend(
+                {**_diag(row["path"], row["message"]), "repair": row["repair"]}
+                for row in core_bridge.journeys("diagnose", document)
+            )
+        except ProcedureError as exc:
+            diags.append(_diag("journeys", str(exc)))
+    if procedures == [] and document.get("journeys"):
+        return diags
     if not isinstance(procedures, list) or not procedures:
         diags.append(_diag("procedures", "a ruleset needs a procedure"))
         return diags
