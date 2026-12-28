@@ -104,12 +104,14 @@ def _from_map(item: dict) -> dict:
     }
 
 
-def _def_lines(path: Path) -> dict[str, int]:
-    """The first line of every function in ``path``. Missing files are empty."""
-    key = str(path)
+def _def_lines(file: str) -> dict[str, int]:
+    """The first line of every function in ``file``. Missing files are empty."""
+    # Every action reads its rules profile, so a known file must cost no path work.
+    key = file
     cached = _DEF_LINES.get(key)
     if cached is not None:
         return cached
+    path = _ENGINE.parent / file
     found: dict[str, int] = {}
     try:
         text = path.read_text(encoding="utf-8")
@@ -130,7 +132,7 @@ def _locate(source: dict) -> dict:
     file = str(recorded.get("file") or "").replace("prototype/dmcore/", "engine/dmcore/")
     recorded["file"] = file
     symbol = str(recorded.get("symbol") or "")
-    start = _def_lines(_ENGINE.parent / file).get(symbol)
+    start = _def_lines(file).get(symbol)
     if not start:
         return recorded
     try:
