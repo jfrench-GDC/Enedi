@@ -11,6 +11,7 @@ mod compiler;
 pub mod content;
 pub mod document;
 pub mod executor;
+pub mod gm_context;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod graph_mirror;
 #[cfg(not(target_arch = "wasm32"))]
@@ -44,6 +45,7 @@ mod python_persist;
 pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
+pub mod scenario_play;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario_seed;
 pub mod session_host;

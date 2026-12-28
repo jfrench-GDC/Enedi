@@ -1157,19 +1157,53 @@ pub fn import_scenario_file(path: &str) -> String {
             )])
         }
     };
-    match parse_text(&text).and_then(load_scenario) {
-        Ok(mut document) => {
-            if let Err(diagnostics) = merge_journal_file(&mut document, path) {
-                return refused(diagnostics);
-            }
-            serde_json::to_string(&json!({
-                "ok": true,
-                "document": document,
-            }))
-            .expect("scenario file import report")
-        }
+    match parse_text(&text).and_then(|value| scenario_beside(value, path)) {
+        Ok(document) => serde_json::to_string(&json!({
+            "ok": true,
+            "document": document,
+        }))
+        .expect("scenario file import report"),
         Err(diagnostics) => refused(diagnostics),
     }
+}
+
+/// Read a scenario file for a table. `lifted` names the keys a table file may
+/// carry beside the scenario. They are returned as written and are not imported.
+/// A file with table keys and no places is a table without a scenario.
+pub fn import_table_file(
+    path: &str,
+    lifted: &[&str],
+) -> Result<(Option<Value>, Map<String, Value>), String> {
+    let text = std::fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?;
+    let mut value = parse_text(&text).map_err(|problems| spoken(&problems))?;
+    let mut beside = Map::new();
+    if let Some(object) = value.as_object_mut() {
+        for key in lifted {
+            if let Some(found) = object.remove(*key) {
+                beside.insert((*key).to_string(), found);
+            }
+        }
+        if !beside.is_empty() && !object.contains_key("locations") {
+            beside.append(object);
+            return Ok((None, beside));
+        }
+    }
+    let document = scenario_beside(value, path).map_err(|problems| spoken(&problems))?;
+    Ok((Some(document), beside))
+}
+
+fn scenario_beside(value: Value, path: &str) -> Result<Value, Vec<Diagnostic>> {
+    let mut document = load_scenario(value)?;
+    merge_journal_file(&mut document, path)?;
+    Ok(document)
+}
+
+fn spoken(problems: &[Diagnostic]) -> String {
+    problems
+        .iter()
+        .map(|problem| format!("{}: {}", problem.path, problem.message))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn merge_journal_file(document: &mut Value, path: &str) -> Result<(), Vec<Diagnostic>> {

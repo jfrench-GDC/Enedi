@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use crate::native_host::{HttpMessage, NativeHost};
 use crate::offers::offers;
 use crate::protocol::ProtocolHello;
+use crate::scenario_play;
 use crate::table_host::{cookie_token, stream_event};
 
 const CONN_COOKIE: &str = "enedi_conn";
@@ -163,6 +164,22 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
                 run_turn(host, session, http)
             }
         }),
+        ("POST", "/api/move" | "/api/examine" | "/api/take" | "/api/read" | "/api/talk") => {
+            with_session(host, http, |session| {
+                if host.has_catalog() {
+                    catalog_reply(host, session, http)
+                } else {
+                    // The path names the action, so a body cannot ask for another.
+                    let mut command = parse_body(http);
+                    if let Some(object) = command.as_object_mut() {
+                        object.remove("op");
+                        object.remove("by");
+                        object.insert("type".into(), json!(http.path.trim_start_matches("/api/")));
+                    }
+                    scenario_act(host, session, http, &command)
+                }
+            })
+        }
         ("GET", "/api/stream") => with_session(host, http, |session| stream_payload(host, session)),
         ("GET", "/api/turn-status") => json_reply(200, json!({"pending": false}), Vec::new()),
         _ => with_session(host, http, |session| {
@@ -542,6 +559,10 @@ fn release_seat(_host: &NativeHost, session: &DeskSession, http: &HttpMessage) -
 
 fn run_act(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
     let body = parse_body(http);
+    let kind = body.get("type").and_then(Value::as_str).unwrap_or("");
+    if scenario_play::is_scenario_command(kind) {
+        return scenario_act(host, session, http, &body);
+    }
     let Some(command) = procedure_command(&body, session) else {
         let state = desk_state(host, session, http).unwrap_or(json!({}));
         return json_reply(
@@ -638,136 +659,54 @@ fn gm_act(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskR
     }
     let body = parse_body(http);
     let op = body.get("op").and_then(Value::as_str).unwrap_or("");
-    if matches!(op, "add_fact" | "reveal_fact") {
-        return gm_fact(host, session, http, &body, op);
+    if scenario_play::is_scenario_command(op) {
+        return scenario_act(host, session, http, &body);
     }
     run_act(host, session, http)
 }
 
-fn gm_fact(
+/// Change the scenario through the session host, which decides who is asking
+/// from the connection.
+fn scenario_act(
     host: &NativeHost,
     session: &DeskSession,
     http: &HttpMessage,
     body: &Value,
-    op: &str,
 ) -> DeskReply {
-    let snapshot = host.snapshot();
-    let mut campaign = campaign_of(&snapshot, &host.campaign_id).clone();
-    if !campaign.is_object() {
-        return json_reply(
-            400,
-            json!({"error": "this table has no saved campaign"}),
-            session.cookies.clone(),
-        );
+    let mut command = body.clone();
+    if let Some(object) = command.as_object_mut() {
+        let id = object
+            .remove("command_id")
+            .or_else(|| object.get("id").cloned())
+            .filter(|id| id.as_str().is_some_and(|id| !id.is_empty()))
+            .unwrap_or_else(|| json!(fresh_id("cmd")));
+        object.insert("id".into(), id);
     }
-    if campaign.get("facts").and_then(Value::as_array).is_none() {
-        campaign["facts"] = json!([]);
-    }
-    let seats = campaign.get("seats").cloned().unwrap_or_else(|| json!([]));
-    let facts = campaign["facts"].as_array_mut().expect("facts");
-    if op == "add_fact" {
-        let text = body
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        if text.is_empty() {
-            return json_reply(
-                400,
-                json!({"error": "a fact needs text"}),
-                session.cookies.clone(),
-            );
-        }
-        let secret = body.get("secret") == Some(&json!(true));
-        let reveal = body.get("reveal") == Some(&json!(true));
-        let known = if reveal { seats.clone() } else { json!([]) };
-        let kind = if secret { "gm_secret" } else { "world" };
-        // A retry carries the same command id, so the fact it already saved answers it.
-        let id = match body.get("command_id").and_then(Value::as_str) {
-            Some(command) if !command.is_empty() => format!("fact-{command}"),
-            _ => fresh_id("fact"),
-        };
-        if let Some(saved) = facts.iter().find(|row| row["id"] == json!(id)) {
-            if saved["text"] != json!(text) {
-                return json_reply(
-                    400,
-                    json!({"error": "this command id already stored a different fact"}),
-                    session.cookies.clone(),
-                );
-            }
-            return state_payload(host, session, http);
-        }
-        facts.push(json!({
-            "id": id,
-            "text": text,
-            "kind": kind,
-            "known_by": known,
-        }));
-    } else {
-        let fact_id = body.get("fact").and_then(Value::as_str).unwrap_or("");
-        let Some(fact) = facts
-            .iter_mut()
-            .find(|row| row.get("id").and_then(Value::as_str) == Some(fact_id))
-        else {
-            return json_reply(
-                400,
-                json!({"error": "there is no such fact"}),
-                session.cookies.clone(),
-            );
-        };
-        let to = body.get("to").and_then(Value::as_str).unwrap_or("all");
-        if to == "all" {
-            fact["known_by"] = seats.clone();
-            if fact.get("kind").and_then(Value::as_str) == Some("gm_secret") {
-                fact["kind"] = json!("world");
-            }
-        } else {
-            let seated = seats
-                .as_array()
-                .is_some_and(|rows| rows.iter().any(|row| row.as_str() == Some(to)));
-            if !seated {
-                return json_reply(
-                    400,
-                    json!({"error": "there is no such seat"}),
-                    session.cookies.clone(),
-                );
-            }
-            // Known to one seat, so it is no longer the GM's alone.
-            if fact.get("kind").and_then(Value::as_str) == Some("gm_secret") {
-                fact["kind"] = json!("character");
-            }
-            let mut known = fact
-                .get("known_by")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            if !known.iter().any(|who| who.as_str() == Some(to)) {
-                known.push(json!(to));
-            }
-            fact["known_by"] = json!(known);
-        }
-    }
-    match host.client_request(json!({
-        "op": "save",
+    let error = match host.client_request(json!({
+        "op": "scenario",
         "connection_id": session.connection_id,
         "connection_token": session.connection_token,
-        "campaign_id": host.campaign_id,
-        "campaign": campaign,
+        "command": command,
     })) {
-        Ok(reply) if reply.get("ok") == Some(&json!(true)) => match desk_state(host, session, http)
-        {
-            Ok(state) => json_reply(200, state, session.cookies.clone()),
-            Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
-        },
-        Ok(reply) => json_reply(
-            400,
-            json!({
-                "error": reply.get("message").and_then(Value::as_str).unwrap_or("the fact was not saved"),
-            }),
-            session.cookies.clone(),
-        ),
-        Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
-    }
+        Ok(reply) if reply.get("ok") == Some(&json!(true)) => {
+            return match desk_state(host, session, http) {
+                Ok(state) => json_reply(200, state, session.cookies.clone()),
+                Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
+            };
+        }
+        Ok(reply) => reply
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("the scenario did not change")
+            .to_string(),
+        Err(message) => message,
+    };
+    let state = desk_state(host, session, http).unwrap_or(json!({}));
+    json_reply(
+        400,
+        json!({"error": error, "state": state}),
+        session.cookies.clone(),
+    )
 }
 
 fn run_turn(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
@@ -885,6 +824,9 @@ fn desk_state(
         "state_revision": revision_of(&snapshot),
         "join": "/join",
     });
+    if campaign.get("scenario").is_some_and(Value::is_object) {
+        show_scenario(&mut state, campaign, &view, session);
+    }
     if let Some(prompt) = projected
         .get("prompt")
         .cloned()
@@ -923,6 +865,63 @@ fn desk_state(
     }
     strip_secrets(&mut state, session.role == "gm");
     Ok(state)
+}
+
+/// Put what this seat may see of the scenario where the desks already look.
+fn show_scenario(state: &mut Value, campaign: &Value, view: &Value, session: &DeskSession) {
+    let gm = session.role == "gm";
+    let play = if gm {
+        scenario_play::view(campaign, &session.seat)
+    } else {
+        view.get("play").cloned().unwrap_or(json!({}))
+    };
+    for key in ["location", "present", "objectives", "journal"] {
+        if !play[key].is_null() {
+            state[key] = play[key].clone();
+        }
+    }
+    state["scenario_description"] = campaign["scenario"]
+        .get("description")
+        .cloned()
+        .unwrap_or(json!(""));
+    state["scenario_revision"] = campaign["scenario_revision"].clone();
+    state["pc"]["inventory"] = play["held"].clone();
+    // The desk's "places" are things to look at here, not places on the map.
+    state["places"] = play
+        .pointer("/location/features")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row["found"] != json!(true))
+        .map(|row| json!({"id": row["id"], "name": row["name"]}))
+        .collect();
+    state["ground"] = play.get("items").cloned().unwrap_or(json!([]));
+    let known: Vec<Value> = play["places"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| json!({"id": row["id"], "title": row["name"], "text": ""}))
+        .collect();
+    state["journal_codex"] = json!({
+        "scenario": play.get("journal").cloned().unwrap_or(json!([])),
+        "locations": known,
+        "evidence": play.get("evidence").cloned().unwrap_or(json!([])),
+    });
+    state["play"] = play;
+    if gm {
+        let world = scenario_play::world(campaign);
+        for (key, rows) in world.as_object().into_iter().flatten() {
+            state[key] = rows.clone();
+        }
+        // The GM's own view has no seat, so the desk shows every way out.
+        state["location"]["exits"] = world["locations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["here"] == json!(true))
+            .map(|row| row["exits"].clone())
+            .unwrap_or(json!([]));
+    }
 }
 
 fn authored_panel(campaign: &Value, projected: &Value, seat: &str, role: &str) -> Value {
@@ -966,6 +965,7 @@ fn authored_panel(campaign: &Value, projected: &Value, seat: &str, role: &str) -
         "resources": document.get("resources").cloned().unwrap_or(json!({})),
         "tracks": document.get("tracks").cloned().unwrap_or(json!({})),
         "seats": seats,
+        "scenario_facts": scenario_play::fact_ids(campaign),
     });
     offers(&view.to_string())
         .ok()
