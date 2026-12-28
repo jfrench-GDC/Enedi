@@ -328,3 +328,56 @@ def test_a_table_changes_scenario_and_goes_back(tables, content):
     assert gm.post("/api/reset")[0] == 200
     assert "Wet boards" not in said(gm)
     assert gm.get("/api/library")[1]["running_file"] == "dock.yaml"
+
+
+def test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without_python(tmp_path, content, monkeypatch):
+    """The host decides the play, the GM desk and the save. Python only serves the catalogue families."""
+    called = tmp_path / "python-was-called"
+    trap = tmp_path / "trap" / "python3"
+    trap.parent.mkdir()
+    trap.write_text(f"#!/bin/sh\necho \"$@\" >> '{called}'\nexit 1\n", encoding="utf-8")
+    trap.chmod(0o755)
+    shutil.copy(trap, trap.with_name("python"))
+    shelf = content / "scenarios"
+    monkeypatch.setenv("DM_PYTHON", str(trap))
+    monkeypatch.setenv("PATH", f"{trap.parent}{os.pathsep}{os.environ['PATH']}")
+    table = NativeTable(tmp_path, shelf / "dock.yaml", content)
+    try:
+        gm = Desk(table.port, HOST_TOKEN, gm=True)
+        players = {name: Desk(table.port, GUEST_TOKEN) for name in ("ada", "bram")}
+        for name, desk in players.items():
+            assert desk.post("/api/seats/claim", {"seat": name})[0] == 200
+        status, played = players["ada"].post(
+            "/api/act", {"type": "play", "procedure": "mark", "command_id": "mark-1"})
+        assert status == 200, played
+        assert gm.post("/api/gm/act", {"op": "note_save", "title": "Tide", "body": "It turns."})[0] == 200
+        assert gm.post("/api/gm/act", {"op": "show", "kind": "title", "title": "Low tide"})[0] == 200
+        before = [desk.get("/api/state")[1] for desk in players.values()]
+        assert before[1]["shown"]["show"]["title"] == "Low tide"
+
+        table.stop()
+        table.start(shelf / "dock.yaml")
+        again = {name: Desk(table.port, GUEST_TOKEN) for name in players}
+        for name, desk in again.items():
+            desk.jar = players[name].jar
+            desk.opener = players[name].opener
+        after = [desk.get("/api/state")[1] for desk in again.values()]
+        for old, new in zip(before, after):
+            assert new["seat"] == old["seat"]
+            assert new["shown"] == old["shown"]
+            assert new["authored"] == old["authored"]
+        notes = Desk(table.port, HOST_TOKEN, gm=True).get("/api/gm/world")[1]["desk"]["notes"]
+        assert [note["body"] for note in notes] == ["It turns."]
+        table.stop()
+        assert not called.exists(), called.read_text(encoding="utf-8")
+
+        # The same trap catches a catalogue table, whose builtins still need Python.
+        host = subprocess.run(
+            [*table.args[:2], str(tmp_path / "ember.sqlite"), *table.args[3:],
+             "--scenario", str(shelf / "ember_hollow.yaml"), "--reset"],
+            cwd=ROOT, env=table.env, capture_output=True, text=True, timeout=60)
+        assert host.returncode != 0
+        assert "--catalog-worker" in called.read_text(encoding="utf-8")
+    finally:
+        if table.proc.poll() is None:
+            table.stop()

@@ -9,7 +9,7 @@ Three parts:
 * :class:`Desk` — GM-only material that is not game state (notes, roll
   tables, calendar, weather, map pins, battle tokens and fog, initiative,
   what the players are being shown). It lives in a sidecar beside the
-  campaign database.
+  campaign database. Its rules are in ``core/src/gm_desk.rs``.
 
 Players only ever see :func:`public_show`, which is redacted.
 """
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -25,19 +24,7 @@ from typing import Any
 from . import kit as kits
 from .clocks import entity_clocks, runtime_bucket
 from .engine import EngineError
-from .portraits import public_url
 from .state import Entity, new_id
-
-CALENDAR_MONTHS = [
-    "Deepwinter", "Thaw", "Seedtime", "Rains", "Bloom", "Highsun",
-    "Harvest", "Gold", "Leaffall", "Mist", "Frost", "Longnight",
-]
-CIVIL_MONTHS = [
-    "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December",
-]
-DAY_MINUTES = 24 * 60
-DAYS_PER_MONTH = 30
 
 GENRES = {
     "dicebound": "gothic",
@@ -48,112 +35,17 @@ GENRES = {
     "quorum": "scifi",
     "contextbound": "scifi",
 }
-
-NAMES = {
-    "gothic": (
-        ["Ansel", "Brigid", "Corwin", "Dagny", "Elias", "Fenna", "Gideon", "Hester",
-         "Isolde", "Jasper", "Katrin", "Lucan", "Mirela", "Nikolai", "Odile", "Pell",
-         "Rosamund", "Silas", "Tamsin", "Ulric", "Vesna", "Wendel"],
-        ["Ashgrove", "Blackwood", "Crane", "Dunmore", "Ebbridge", "Fallow", "Graves",
-         "Holloway", "Ivers", "Kettle", "Lowmoor", "Marsh", "Nettle", "Rook", "Saltash",
-         "Thorne", "Vane", "Wick"],
-    ),
-    "fantasy": (
-        ["Aldric", "Brynn", "Cael", "Dara", "Eldon", "Faye", "Garrick", "Hollis",
-         "Iona", "Joren", "Kesta", "Lorien", "Maelis", "Nerys", "Orin", "Perrin",
-         "Quill", "Rhoswen", "Soren", "Tilda", "Vardan", "Wynn"],
-        ["Amberly", "Brightwater", "Copperhand", "Dawnridge", "Emberfall", "Fairwind",
-         "Greenhollow", "Hartwell", "Ironside", "Kestrel", "Longstride", "Mossbank",
-         "Oakheart", "Ravensworth", "Stonebrook", "Thistledown", "Underhill"],
-    ),
-    "1920s": (
-        ["Agnes", "Bernard", "Clara", "Desmond", "Edith", "Floyd", "Gertrude", "Harold",
-         "Irene", "Jerome", "Louise", "Mabel", "Norman", "Opal", "Percy", "Ruth",
-         "Stanley", "Thelma", "Vernon", "Wilbur"],
-        ["Abbott", "Barlow", "Carver", "Doyle", "Ellery", "Fitch", "Garland", "Hobbs",
-         "Ingram", "Jarvis", "Keller", "Lomax", "Mercer", "Nolan", "Osgood", "Pruitt",
-         "Quincy", "Rowe", "Sterling", "Whately"],
-    ),
-    "modern": (
-        ["Adrian", "Bianca", "Cyrus", "Delphine", "Elena", "Felix", "Gemma", "Hugo",
-         "Ines", "Julian", "Lena", "Marco", "Nadia", "Oscar", "Petra", "Rafael",
-         "Simone", "Theo", "Vera", "Zane"],
-        ["Albescu", "Bellamy", "Castellan", "Draven", "Esterhazy", "Fontaine", "Grimaldi",
-         "Halloran", "Ivanova", "Kessler", "Laurent", "Moreau", "Novak", "Orlov",
-         "Petrakis", "Sinclair", "Vasquez", "Wolfe"],
-    ),
-    "wasteland": (
-        ["Ash", "Boone", "Cinder", "Dusty", "Echo", "Flint", "Grit", "Hex", "Jinx",
-         "Kit", "Lark", "Moss", "Nix", "Patch", "Rook", "Scrap", "Tin", "Vex", "Wren"],
-        ["of the Ditch", "Ninefingers", "Rustwater", "the Quiet", "Oldroad", "Saltlick",
-         "Two-Shoes", "the Mender", "Lastlight", "Burnside", "Dryhollow"],
-    ),
-    "scifi": (
-        ["Ada", "Bex", "Cass", "Dov", "Eris", "Fen", "Galen", "Halo", "Ivo", "Juno",
-         "Kai", "Lyra", "Milo", "Nova", "Orrin", "Pax", "Rhea", "Sol", "Tamsin", "Vega"],
-        ["Achterberg", "Baptiste", "Chen-Okafor", "Delacroix", "Esposito", "Farrow",
-         "Hale", "Ishikawa", "Kovacs", "Lindqvist", "Mbeki", "Nakamura", "Oyelaran",
-         "Petrov", "Quaye", "Sorensen", "Tanaka", "Varga"],
-    ),
-}
-
-TRAITS = [
-    "nervous, keeps glancing at the door", "warm and over-familiar", "curt and suspicious",
-    "cheerful until money comes up", "grief-stricken and distracted", "proud, quick to take offence",
-    "soft-spoken and precise", "loud, laughs at their own jokes", "pious, quotes scripture",
-    "bored and half asleep", "watchful, says little", "kind, but hiding something",
-    "greedy and blunt", "brave to the point of foolishness", "superstitious, wears charms",
-]
-MOTIVATIONS = [
-    "wants to leave town before something happens", "owes money to the wrong people",
-    "is protecting a family member", "wants revenge for an old wrong",
-    "is looking for someone who went missing", "wants to be left alone",
-    "is selling information to whoever pays", "believes the party can save them",
-    "is secretly working for the enemy", "wants to prove themselves",
-    "hopes to find a lost heirloom", "fears what they saw last night",
-]
-LOOKS = [
-    "a scar through one eyebrow", "ink-stained fingers", "a too-large coat",
-    "a missing front tooth", "immaculate gloves", "a limp they hide badly",
-    "bright, tired eyes", "a heavy silver ring", "rain-soaked boots", "a smell of smoke",
-]
-VOICES = [
-    "whispers", "talks fast", "drawls", "stammers when lying", "hums between sentences",
-    "uses your name too often", "never finishes a sentence", "speaks in a flat monotone",
-]
-ROLES = {
-    "gothic": ["innkeeper", "gravedigger", "priest", "fisher", "lamplighter", "watchman", "widow", "apothecary"],
-    "fantasy": ["innkeeper", "smith", "guard", "merchant", "hedge witch", "farmer", "bard", "ranger"],
-    "1920s": ["librarian", "bootlegger", "police sergeant", "reporter", "doctor", "socialite", "dock worker", "professor"],
-    "modern": ["bartender", "detective", "night nurse", "art dealer", "cab driver", "priest", "club owner", "fixer"],
-    "wasteland": ["scavenger", "trader", "medic", "raider", "mechanic", "water-seller", "preacher", "scout"],
-    "scifi": ["engineer", "quartermaster", "pilot", "medic", "security chief", "broker", "archivist", "deckhand"],
-}
-WEATHER = {
-    "gothic": [("Thick fog", "fog"), ("Cold drizzle", ""), ("Heavy rain", ""), ("Grey and still", "dim"),
-               ("Storm over the water", ""), ("Clear, bitter night", "darkness"), ("Sea mist", "fog")],
-    "fantasy": [("Clear and bright", "lit"), ("Light rain", ""), ("Overcast", "dim"), ("Thunderstorm", ""),
-                ("Morning mist", "fog"), ("Gusting wind", ""), ("Snow flurries", "")],
-    "1920s": [("Grey drizzle", ""), ("Clear autumn day", "lit"), ("Harbour fog", "fog"), ("Sleet", ""),
-              ("Muggy heat", ""), ("Windy and cold", "")],
-    "modern": [("Rain on neon", ""), ("Clear night", "darkness"), ("Smog", "dim"), ("Heatwave", ""),
-               ("Fog off the river", "fog"), ("Thunderstorm", "")],
-    "wasteland": [("Dust storm", "fog"), ("Blistering sun", "lit"), ("Acid drizzle", ""), ("Still and grey", "dim"),
-                  ("Cold, clear night", "darkness"), ("Ash fall", "dim")],
-    "scifi": [("Nominal", "lit"), ("Power brownout", "dim"), ("Coolant leak haze", "fog"),
-              ("Lights out", "darkness"), ("Hull vibration", ""), ("Solar flare warning", "")],
-}
-SHOPS = {
-    "gothic": ["chandlery", "apothecary", "pawnbroker", "fishmonger", "curio shop"],
-    "fantasy": ["general store", "smithy", "alchemist", "fletcher", "curio stall"],
-    "1920s": ["hardware store", "pharmacy", "pawn shop", "bookshop", "gun shop"],
-    "modern": ["corner shop", "pawn shop", "pharmacy", "hardware store", "occult boutique"],
-    "wasteland": ["scrap stall", "water trader", "arms bench", "med tent"],
-    "scifi": ["supply depot", "parts broker", "med bay", "black-market stall"],
-}
-
 ENVIRONMENTS = ("", "lit", "dim", "fog", "darkness")
-SHOW_KINDS = ("card", "handout", "map", "battle", "title", "image")
+
+
+def _core(call: str, **request) -> dict:
+    """The desk's own rules are in Rust, shared with tables that have no Python worker."""
+    from . import core_bridge
+
+    decide = getattr(core_bridge._core(), "gm_desk", None)
+    if not callable(decide):
+        raise core_bridge.ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for the GM desk")
+    return core_bridge._call(decide, json.dumps(dict(request, call=call), default=str))
 
 
 def genre_for(ruleset: str) -> str:
@@ -163,57 +55,19 @@ def genre_for(ruleset: str) -> str:
 # --------------------------------------------------------------------------- #
 # Desk data (GM-only, persisted per campaign)
 # --------------------------------------------------------------------------- #
-def months_for(genre: str) -> list[str]:
-    """Invented fantasy months only for fantasy; period and modern play use civil months."""
-    return list(CALENDAR_MONTHS if genre == "fantasy" else CIVIL_MONTHS)
-
-
-def _default_desk(genre: str = "fantasy") -> dict:
-    return {
-        "notes": [],
-        "stickies": [],
-        "tables": [],
-        # The players see the date only once the GM shares it. An untouched
-        # default calendar is not the scenario's date.
-        "calendar": {"day": 1, "minute": 8 * 60, "months": months_for(genre),
-                     "travel_minutes": 30, "share": False, "share_set": False},
-        "weather": {"label": "", "climate": ""},
-        "map": {"pos": {}},
-        "battle": {},
-        "initiative": {"order": [], "turn": 0, "round": 0},
-        "show": {"kind": "", "ref": "", "title": "", "text": "", "art": ""},
-        "curtain": False,
-        "sets": [],
-        "sound": {"ambience": "", "music": ""},
-        "rolls": [],
-        "generated": {"npc": None, "shop": None},
-    }
-
-
 class Desk:
     """GM-only data for one campaign, saved as JSON beside the campaign store."""
 
     def __init__(self, campaign_id: str, path: Path | None, genre: str = "fantasy") -> None:
         self.campaign_id = campaign_id
         self.path = path
-        self.data = _default_desk(genre)
+        loaded: Any = {}
         if path is not None and path.exists():
             try:
                 loaded = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 loaded = {}
-            if isinstance(loaded, dict):
-                for key, value in loaded.items():
-                    if key in self.data and isinstance(value, type(self.data[key])):
-                        self.data[key] = value
-                cal = self.data["calendar"]
-                if "share_set" not in cal:
-                    # Saved before sharing was a GM choice: it was on by default.
-                    cal["share"] = False
-                if genre != "fantasy" and cal.get("months") == CALENDAR_MONTHS:
-                    cal["months"] = months_for(genre)
-                for key, value in _default_desk(genre)["calendar"].items():
-                    cal.setdefault(key, value)
+        self.data = _core("open", desk=loaded, genre=genre)["desk"]
 
     def save(self) -> None:
         if self.path is None:
@@ -267,41 +121,6 @@ def _seen_enemies(campaign) -> set[str]:
     return seen
 
 
-def _layout(campaign, start: str) -> dict[str, list[float]]:
-    """Breadth-first columns from the start; places nobody can reach go last."""
-    locs = [e for e in campaign.entities.values() if e.kind == "location"]
-    ids = {e.id for e in locs}
-    depth: dict[str, int] = {}
-    order: list[str] = []
-    if start in ids:
-        depth[start] = 0
-        queue = [start]
-        while queue:
-            cur = queue.pop(0)
-            order.append(cur)
-            for nxt in campaign.entities[cur].data.get("exits") or []:
-                if nxt in ids and nxt not in depth:
-                    depth[nxt] = depth[cur] + 1
-                    queue.append(nxt)
-    deepest = max(depth.values(), default=0)
-    for e in sorted(locs, key=lambda e: e.name):
-        if e.id not in depth:
-            deepest += 1 if not order or depth.get(order[-1], -1) != deepest else 0
-            depth[e.id] = deepest + 1
-            order.append(e.id)
-    columns: dict[int, list[str]] = {}
-    for loc_id in order:
-        columns.setdefault(depth[loc_id], []).append(loc_id)
-    width = max(1, len(columns) - 1)
-    out: dict[str, list[float]] = {}
-    for col_index, (level, members) in enumerate(sorted(columns.items())):
-        for row_index, loc_id in enumerate(members):
-            x = 0.08 + 0.84 * (col_index / width if len(columns) > 1 else 0.5)
-            y = (row_index + 1) / (len(members) + 1)
-            out[loc_id] = [round(x, 3), round(0.1 + 0.8 * y, 3)]
-    return out
-
-
 def _clock_rows(owner: Entity) -> list[dict]:
     rows = []
     store = owner.data.get("clock_runtime") if isinstance(owner.data.get("clock_runtime"), dict) else {}
@@ -335,34 +154,50 @@ def _kit_rows(kit: dict, kind: str) -> list[dict]:
     return [dict(row, id=key) for key, row in table.items() if isinstance(row, dict)]
 
 
-def _tables(app, desk: Desk, genre: str, kit: dict) -> list[dict]:
+def _scene(app, *, show: dict | None = None, stock: bool = False) -> dict:
+    """Who and what is where, for the desk. ``stock`` adds what its tables and shops draw on."""
     c = app.engine.campaign
-    first, last = NAMES.get(genre, NAMES["fantasy"])
-    known = {pc.id for pc in _pcs(c)}
-    rumours = [f.text for f in c.facts
-               if f.kind in ("world", "uncertain") and not (set(f.known_by or []) & known)]
-    foes = sorted({row.get("name") or row["id"] for row in _kit_rows(kit, "enemies")}
-                  | {e.name for e in c.entities.values() if e.kind == "enemy"})
-    loot = sorted({row.get("name") or row["id"] for row in _kit_rows(kit, "items")}
-                  | {e.name for e in c.entities.values() if e.kind == "object" and not e.data.get("improvised")})
-    built = [
-        {"id": "names", "name": "Names", "rows": [f"{a} {b}" for a in first[:12] for b in last[:2]][:24]},
-        {"id": "weather", "name": "Weather", "rows": [label for label, _ in WEATHER.get(genre, WEATHER["fantasy"])]},
-        {"id": "traits", "name": "Personality", "rows": list(TRAITS)},
-        {"id": "motives", "name": "Motivations", "rows": list(MOTIVATIONS)},
-    ]
-    if foes:
-        built.append({"id": "encounters", "name": "Encounters", "rows": foes})
-    if loot:
-        built.append({"id": "loot", "name": "Loot", "rows": loot})
-    if rumours:
-        built.append({"id": "rumours", "name": "Rumours", "rows": rumours})
-    out = [dict(t, source="built-in") for t in built]
-    for t in desk.data["tables"]:
-        if isinstance(t, dict) and t.get("id"):
-            out.append({"id": t["id"], "name": t.get("name") or "Table",
-                        "rows": [str(r) for r in t.get("rows") or [] if str(r).strip()], "source": "gm"})
-    return out
+    known = _known_places(c)
+    entities = []
+    for e in c.entities.values():
+        row = {"id": e.id, "name": e.name, "kind": e.kind}
+        if e.kind == "location":
+            row.update(art=str(e.data.get("art") or ""), known=e.id in known,
+                       exits=[str(x) for x in e.data.get("exits") or []])
+        elif e.kind in ("pc", "enemy", "npc"):
+            row.update(location=str(e.data.get("location") or ""), alive=e.alive(), hp=e.hp, max_hp=e.max_hp,
+                       art=str(e.data.get("portrait") or e.data.get("art") or ""))
+        entities.append(row)
+    here = c.current_location or ""
+    start = getattr(getattr(app, "scenario", None), "starting_location", "")
+    scene = {"genre": genre_for(c.ruleset), "here": here, "start": start if isinstance(start, str) and start else here,
+             "entities": entities}
+    if show and show.get("kind") == "card":
+        ent = c.entities.get(str(show.get("ref") or ""))
+        if ent is not None:
+            scene["card"] = {
+                "kind": {"enemy": "enemies", "npc": "npcs", "object": "items"}.get(ent.kind, "items"),
+                "row": _public_card_row(ent),
+            }
+    if stock:
+        from .systems import profile_for
+
+        kit = profile_for(c.ruleset).get("kit") or kits.empty_kit()
+        objects = [e for e in c.entities.values() if e.kind == "object" and not e.data.get("improvised")]
+        kit_items = _kit_rows(kit, "items")
+        shelf = {row["id"]: row for row in kit_items}
+        for e in objects:
+            shelf.setdefault(e.id, {"id": e.id, "name": e.name, "kind": e.data.get("kind") or ""})
+        party = {pc.id for pc in _pcs(c)}
+        scene.update(
+            stock=[{key: str(row.get(key) or "") for key in ("id", "name", "kind")} for row in shelf.values()],
+            foes=sorted({row.get("name") or row["id"] for row in _kit_rows(kit, "enemies")}
+                        | {e.name for e in c.entities.values() if e.kind == "enemy"}),
+            loot=sorted({row.get("name") or row["id"] for row in kit_items} | {e.name for e in objects}),
+            rumours=[f.text for f in c.facts
+                     if f.kind in ("world", "uncertain") and not (set(f.known_by or []) & party)],
+        )
+    return scene
 
 
 def world(app) -> dict:
@@ -374,7 +209,8 @@ def world(app) -> dict:
     scenario = app.scenario
     profile = profile_for(c.ruleset)
     kit = profile.get("kit") if isinstance(profile.get("kit"), dict) else kits.empty_kit()
-    genre = genre_for(c.ruleset)
+    board = _core("world", desk=desk.data, scene=_scene(app, show=desk.data["show"], stock=True))
+    desk.data["battle"] = board["desk"]["battle"]
     here = c.current_location or ""
     pcs = _pcs(c)
     lead = pcs[0] if pcs else None
@@ -384,8 +220,6 @@ def world(app) -> dict:
     revealed = _revealed(c)
     seen = _seen_enemies(c)
     visited = {str(ev.payload.get("to")) for ev in c.event_log if ev.type == "move"} | ({here} if here else set())
-    layout = _layout(c, scenario.starting_location or here)
-    pos = desk.data["map"].get("pos") or {}
 
     locations = []
     loc_ids = [e.id for e in c.entities.values() if e.kind == "location"]
@@ -410,7 +244,7 @@ def world(app) -> dict:
             "clocks": _clock_rows(e),
             "npcs": npcs, "enemies": foes, "items": items, "encounters": encounters,
             "known": e.id in known, "visited": e.id in visited, "here": e.id == here,
-            "pos": pos.get(e.id) or layout.get(e.id) or [0.5, 0.5],
+            "pos": board["positions"][e.id],
         })
 
     def portrait(ent: Entity) -> str:
@@ -532,7 +366,7 @@ def world(app) -> dict:
         "scenario": scenario.title,
         "scenario_id": scenario.id,
         "ruleset": c.ruleset,
-        "genre": genre,
+        "genre": board["genre"],
         "status": c.status,
         "here": here,
         "threat": bool(scene.get("threat")),
@@ -549,13 +383,13 @@ def world(app) -> dict:
         "bestiary": _kit_rows(kit, "enemies"),
         "npc_library": _kit_rows(kit, "npcs"),
         "kit_items": _kit_rows(kit, "items"),
-        "tables": _tables(app, desk, genre, kit),
-        "environments": list(ENVIRONMENTS),
+        "tables": board["tables"],
+        "environments": board["environments"],
         "audio": audio,
         "events": events,
-        "calendar_label": calendar_label(desk.data["calendar"]),
-        "battles": {loc_id: battle_board(app, loc_id) for loc_id in loc_ids},
-        "public": public_show(app),
+        "calendar_label": board["calendar_label"],
+        "battles": board["battles"],
+        "public": board["public"],
         "desk": desk.data,
     }
 
@@ -587,13 +421,7 @@ def _event_text(c, kind: str, payload: dict) -> str:
 
 
 def calendar_label(cal: dict) -> str:
-    day = max(1, int(cal.get("day") or 1))
-    minute = int(cal.get("minute") or 0) % DAY_MINUTES
-    months = [str(m) for m in cal.get("months") or CALENDAR_MONTHS] or CALENDAR_MONTHS
-    month = months[((day - 1) // DAYS_PER_MONTH) % len(months)]
-    year = (day - 1) // (DAYS_PER_MONTH * len(months)) + 1
-    dom = (day - 1) % DAYS_PER_MONTH + 1
-    return f"{dom} {month}, year {year} · {minute // 60:02d}:{minute % 60:02d}"
+    return _core("label", calendar=cal)["label"]
 
 
 # --------------------------------------------------------------------------- #
@@ -602,38 +430,9 @@ def calendar_label(cal: dict) -> str:
 def public_show(app) -> dict:
     """The redacted player screen. Never carries GM-only rows."""
     desk = app.gm_desk()
-    d = desk.data
-    cal = d["calendar"]
-    out: dict[str, Any] = {"curtain": bool(d.get("curtain"))}
-    if cal.get("share"):
-        out["clock"] = calendar_label(cal)
-        if d["weather"].get("label"):
-            out["weather"] = d["weather"]["label"]
-    if out["curtain"]:
-        return out
-    show = d.get("show") or {}
-    kind = str(show.get("kind") or "")
-    if kind not in SHOW_KINDS:
-        return out
-    c = app.engine.campaign
-    view: dict[str, Any] = {"kind": kind, "title": str(show.get("title") or ""),
-                            "text": str(show.get("text") or ""), "art": str(show.get("art") or "")}
-    ref = str(show.get("ref") or "")
-    if kind == "card":
-        ent = c.entities.get(ref)
-        if ent is not None:
-            view["card_kind"] = {"enemy": "enemies", "npc": "npcs", "object": "items"}.get(ent.kind, "items")
-            view["row"] = _public_card_row(ent)
-            view["title"] = view["title"] or ent.name
-    elif kind == "map":
-        view["map"] = _public_map(app)
-    elif kind == "battle":
-        view["battle"] = _public_battle(app, ref or c.current_location or "")
-    view["art_url"] = public_url(view["art"])
-    if isinstance(view.get("row"), dict):
-        view["row"]["art_url"] = public_url(str(view["row"].get("art") or ""))
-    out["show"] = view
-    return out
+    seen = _core("shown", desk=desk.data, scene=_scene(app, show=desk.data["show"]))
+    desk.data["battle"] = seen["battle"]
+    return seen["shown"]
 
 
 def _public_card_row(ent: Entity) -> dict:
@@ -653,100 +452,12 @@ def _public_card_row(ent: Entity) -> dict:
     return row
 
 
-def _public_map(app) -> dict:
-    c = app.engine.campaign
-    known = _known_places(c)
-    layout = _layout(c, app.scenario.starting_location or c.current_location or "")
-    pos = app.gm_desk().data["map"].get("pos") or {}
-    places = [e for e in c.entities.values() if e.kind == "location" and e.id in known]
-    nodes = [{"id": e.id, "name": e.name, "pos": pos.get(e.id) or layout.get(e.id) or [0.5, 0.5],
-              "here": e.id == c.current_location} for e in sorted(places, key=lambda e: e.name)]
-    ids = {n["id"] for n in nodes}
-    edges = sorted({tuple(sorted((e.id, x))) for e in places
-                    for x in e.data.get("exits") or [] if x in ids})
-    return {"nodes": nodes, "edges": [list(e) for e in edges]}
-
-
-def _on_grid(value, size: int) -> int:
-    """A token coordinate kept on the board after the grid shrinks."""
-    return max(0, min(int(size) - 1, int(value or 0)))
-
-
 def battle_board(app, location: str) -> dict:
     """The battle grid for a place, with default tokens for who is there."""
-    c = app.engine.campaign
     desk = app.gm_desk()
-    board = desk.data["battle"].setdefault(location, {})
-    board.setdefault("cols", 16)
-    board.setdefault("rows", 10)
-    board.setdefault("cell_feet", 5)
-    board.setdefault("fog", False)
-    board.setdefault("revealed", [])
-    board.setdefault("tokens", {})
-    board.setdefault("markers", [])
-    tokens = board["tokens"]
-    here = c.current_location == location
-    present = []
-    if here:
-        present += [("pc", e) for e in _pcs(c)]
-    present += [("enemy", e) for e in c.entities.values()
-                if e.kind == "enemy" and e.data.get("location") == location and e.alive()]
-    present += [("npc", e) for e in c.entities.values()
-                if e.kind == "npc" and e.data.get("location") == location]
-    cols, rows = int(board["cols"]), int(board["rows"])
-    slots = {"pc": (1, rows // 2), "enemy": (cols - 2, rows // 2), "npc": (cols // 2, 1)}
-    counts: dict[str, int] = {}
-    live = []
-    for kind, ent in present:
-        live.append(ent.id)
-        if ent.id not in tokens:
-            n = counts.get(kind, 0)
-            counts[kind] = n + 1
-            x0, y0 = slots[kind]
-            tokens[ent.id] = {"x": max(0, min(cols - 1, x0 + (n // rows) * (1 if kind == "pc" else -1))),
-                              "y": (y0 + n) % rows,
-                              "hidden": kind == "enemy"}
-    out_tokens = []
-    for tid, tok in tokens.items():
-        ent = c.entities.get(tid)
-        if tid not in live:
-            continue
-        out_tokens.append({
-            "id": tid, "name": ent.name if ent is not None else tid,
-            "kind": ent.kind if ent is not None else "marker",
-            "x": _on_grid(tok.get("x"), cols), "y": _on_grid(tok.get("y"), rows),
-            "hidden": bool(tok.get("hidden")),
-            "hp": ent.hp if ent is not None else None,
-            "max_hp": ent.max_hp if ent is not None else None,
-            "art": str((ent.data.get("portrait") or ent.data.get("art") or "") if ent is not None else ""),
-        })
-    for m in board["markers"]:
-        if isinstance(m, dict):
-            out_tokens.append({"id": m.get("id"), "name": m.get("label") or "Marker", "kind": "marker",
-                               "x": _on_grid(m.get("x"), cols), "y": _on_grid(m.get("y"), rows),
-                               "hidden": bool(m.get("hidden")), "hp": None, "max_hp": None, "art": ""})
-    loc = c.entities.get(location)
-    return {
-        "location": location, "name": loc.name if loc is not None else location,
-        "art": str(loc.data.get("art") or "") if loc is not None else "",
-        "cols": cols, "rows": rows, "cell_feet": int(board["cell_feet"]),
-        "fog": bool(board["fog"]), "revealed": [list(x) for x in board["revealed"]],
-        "tokens": out_tokens,
-    }
-
-
-def _public_battle(app, location: str) -> dict:
-    board = battle_board(app, location)
-    shown = {tuple(x) for x in board["revealed"]}
-
-    def visible(tok) -> bool:
-        if tok["hidden"]:
-            return False
-        return not board["fog"] or (tok["x"], tok["y"]) in shown
-
-    board["tokens"] = [dict(t, hp=None, max_hp=None) if t["kind"] == "enemy" else t
-                       for t in board["tokens"] if visible(t)]
-    return board
+    laid = _core("board", desk=desk.data, scene=_scene(app), location=location)
+    desk.data["battle"] = laid["battle"]
+    return laid["board"]
 
 
 # --------------------------------------------------------------------------- #
@@ -813,27 +524,31 @@ def _path(c, start: str, goal: str) -> list[str]:
     return []
 
 
-def _advance_time(desk: Desk, minutes: int) -> None:
-    cal = desk.data["calendar"]
-    total = (int(cal.get("day") or 1) - 1) * DAY_MINUTES + int(cal.get("minute") or 0) + int(minutes)
-    total = max(0, total)
-    cal["day"] = total // DAY_MINUTES + 1
-    cal["minute"] = total % DAY_MINUTES
-
-
-def _roll_index(app, n: int, purpose: str) -> int:
-    if n <= 1:
-        return 0
-    rec = app.engine.roll(f"1d{n}", actor="gm", purpose=purpose)
-    return max(0, min(n - 1, int(rec.total) - 1))
-
-
-def _log_roll(desk: Desk, label: str, text: str, total=None) -> dict:
-    row = {"id": new_id("gr"), "label": label, "text": text}
-    if total is not None:
-        row["total"] = total
-    desk.data["rolls"] = ([row] + list(desk.data["rolls"]))[:40]
-    return row
+def _desk_act(app, desk: Desk, body: dict, *, stock: bool = False) -> dict:
+    """Run one power that touches only the desk. The dice come from the campaign's own stream."""
+    eng = app.engine
+    c = eng.campaign
+    scene = _scene(app, stock=stock)
+    draws: list[dict] = []
+    while True:
+        done = _core("act", desk=desk.data, body=body, scene=scene, draws=draws)
+        if done.get("error"):
+            raise EngineError(done["error"])
+        draw = done.get("draw")
+        if draw is None:
+            break
+        formula = draw.get("formula") or f"1d{draw['sides']}"
+        try:
+            rec = eng.roll(formula, actor="gm", purpose=draw["purpose"])
+        except Exception as exc:  # DiceError
+            raise EngineError(f"cannot roll {formula!r}: {exc}") from exc
+        draws.append({"total": int(rec.total), "dice": list(rec.dice)})
+    desk.data = done["desk"]
+    for line in done["say"]:
+        _say(app, line["text"], role=line["role"])
+    if done["climate"] and c.current_location:
+        c.entities[c.current_location].data["environment"] = done["climate"]
+    return done["out"]
 
 
 def _spawn_from(eng, template: dict, location: str, *, name: str = "", template_id: str = "") -> Entity:
@@ -859,44 +574,6 @@ def _spawn_from(eng, template: dict, location: str, *, name: str = "", template_
                  name=name or str(template.get("name") or template_id or "Foe"), data=data)
     eng.campaign.entities[ent.id] = ent
     return ent
-
-
-def generate_npc(app, genre: str) -> dict:
-    first, last = NAMES.get(genre, NAMES["fantasy"])
-    pick = lambda rows, why: rows[_roll_index(app, len(rows), why)]
-    return {
-        "name": f"{pick(first, 'npc name')} {pick(last, 'npc surname')}",
-        "role": pick(ROLES.get(genre, ROLES["fantasy"]), "npc role"),
-        "personality": pick(TRAITS, "npc trait"),
-        "motivations": pick(MOTIVATIONS, "npc motive"),
-        "look": pick(LOOKS, "npc look"),
-        "voice": pick(VOICES, "npc voice"),
-    }
-
-
-def generate_shop(app, genre: str, kit: dict, size: int) -> dict:
-    c = app.engine.campaign
-    stock = {row["id"]: row for row in _kit_rows(kit, "items")}
-    for e in c.entities.values():
-        if e.kind == "object" and not e.data.get("improvised") and e.id not in stock:
-            stock[e.id] = {"id": e.id, "name": e.name, "kind": e.data.get("kind") or ""}
-    pool = sorted(stock.values(), key=lambda r: r["id"])
-    first, last = NAMES.get(genre, NAMES["fantasy"])
-    kind = SHOPS.get(genre, SHOPS["fantasy"])
-    owner = f"{first[_roll_index(app, len(first), 'shopkeeper')]} {last[_roll_index(app, len(last), 'shopkeeper')]}"
-    shop_kind = kind[_roll_index(app, len(kind), "shop kind")]
-    rows = []
-    taken: set[str] = set()
-    for _ in range(min(max(1, size), len(pool))):
-        row = pool[_roll_index(app, len(pool), "shop stock")]
-        if row["id"] in taken:
-            row = next((r for r in pool if r["id"] not in taken), row)
-        taken.add(row["id"])
-        base = {"weapon": 12, "armor": 20, "consumable": 3, "clue": 1, "light": 4}.get(str(row.get("kind") or ""), 6)
-        price = base + _roll_index(app, max(2, base), "shop price")
-        rows.append({"id": row["id"], "name": row.get("name") or row["id"],
-                     "kind": str(row.get("kind") or ""), "price": price})
-    return {"name": f"{owner}'s {shop_kind}", "owner": owner, "kind": shop_kind, "stock": rows}
 
 
 def _give(app, ref: str, to: Entity) -> dict:
@@ -987,8 +664,6 @@ def act(app, body: dict) -> dict:
         return {"message": "Turn ended", "result": result}
     c = eng.campaign
     desk = app.gm_desk()
-    d = desk.data
-    genre = genre_for(c.ruleset)
     kit = profile_for(c.ruleset).get("kit") or kits.empty_kit()
     pcs = _pcs(c)
     lead = pcs[0] if pcs else None
@@ -1005,8 +680,8 @@ def act(app, body: dict) -> dict:
         if not path:
             raise EngineError(f"no road leads to {loc.name}; use Move party there instead")
         steps = max(0, len(path) - 1)
-        minutes = steps * int(d["calendar"].get("travel_minutes") or 30)
-        _advance_time(desk, minutes)
+        minutes = steps * int(desk.data["calendar"].get("travel_minutes") or 30)
+        _desk_act(app, desk, {"op": "time", "minutes": minutes})
         out.update(_arrive(app, loc, path=path[:-1]))
         out["message"] = f"Travelled to {loc.name}: {steps} legs, {minutes} minutes."
     elif op == "reveal_place":
@@ -1022,13 +697,6 @@ def act(app, body: dict) -> dict:
         loc.data["environment"] = env
         eng.record_event("gm_environment", {"location": loc.id, "text": f"{loc.name} is now {env or 'clear'}"})
         out["message"] = f"{loc.name}: {env or 'no special climate'}."
-    elif op == "map_pos":
-        loc = _location(c, _need(body, "location"))
-        x = min(0.97, max(0.03, float(body.get("x") or 0)))
-        y = min(0.95, max(0.05, float(body.get("y") or 0)))
-        d["map"].setdefault("pos", {})[loc.id] = [round(x, 3), round(y, 3)]
-        out["message"] = f"Moved {loc.name} on the map."
-
     # -- people and foes ---------------------------------------------------------
     elif op in ("damage", "heal"):
         target = _entity(c, _need(body, "target"))
@@ -1097,7 +765,7 @@ def act(app, body: dict) -> dict:
             scene["threat"] = False
             scene.pop("combat_round", None)
             pc.data.pop("pending_attack", None)
-        d["initiative"] = {"order": [], "turn": 0, "round": 0}
+        _desk_act(app, desk, {"op": "init_clear"})
         _say(app, "The fight is over.")
         out["message"] = "Fight ended."
     elif op == "defeat":
@@ -1205,7 +873,7 @@ def act(app, body: dict) -> dict:
             _say(app, f"Objective {status}: {name}.")
         out["message"] = f"{name}: {status.replace('_', ' ')}."
 
-    # -- clocks, time, weather ---------------------------------------------------
+    # -- clocks ------------------------------------------------------------------
     elif op == "clock":
         owner = _entity(c, _need(body, "owner"))
         clock_id = _need(body, "clock")
@@ -1236,271 +904,14 @@ def act(app, body: dict) -> dict:
         if isinstance(store, dict):
             store.pop(clock_id, None)
         out["message"] = "Clock reset."
-    elif op == "time":
-        minutes = int(body.get("minutes") or 0)
-        _advance_time(desk, minutes)
-        out["message"] = calendar_label(d["calendar"])
-    elif op == "calendar":
-        cal = d["calendar"]
-        for key in ("day", "minute", "travel_minutes"):
-            if body.get(key) is not None:
-                cal[key] = max(0 if key != "day" else 1, int(body[key]))
-        if isinstance(body.get("months"), list) and body["months"]:
-            cal["months"] = [str(m) for m in body["months"] if str(m).strip()][:24] or CALENDAR_MONTHS
-        if body.get("share") is not None:
-            cal["share"] = bool(body["share"])
-            cal["share_set"] = True
-        out["message"] = calendar_label(cal)
-    elif op == "weather_roll":
-        rows = WEATHER.get(genre, WEATHER["fantasy"])
-        label, climate = rows[_roll_index(app, len(rows), "weather")]
-        d["weather"] = {"label": label, "climate": climate}
-        _log_roll(desk, "Weather", label)
-        if body.get("apply") and climate and c.current_location:
-            c.entities[c.current_location].data["environment"] = climate
-        out["message"] = label
-    elif op == "weather_set":
-        d["weather"] = {"label": str(body.get("label") or ""), "climate": str(body.get("climate") or "")}
-        out["message"] = d["weather"]["label"] or "Weather cleared."
-
-    # -- dice, tables, generators ------------------------------------------------
-    elif op == "roll":
-        formula = _need(body, "formula")
-        try:
-            rec = eng.roll(formula, actor="gm", purpose=str(body.get("label") or "GM roll"))
-        except Exception as exc:  # DiceError
-            raise EngineError(f"cannot roll {formula!r}: {exc}") from exc
-        row = _log_roll(desk, str(body.get("label") or formula), f"{formula} → {rec.total} {rec.dice}", rec.total)
-        if body.get("public"):
-            _say(app, f"The GM rolls {formula}: {rec.total}.", role="system")
-        out["roll"] = row
-        out["message"] = f"{formula} = {rec.total}"
-    elif op == "table_roll":
-        tid = _need(body, "table")
-        table = next((t for t in _tables(app, desk, genre, kit) if t["id"] == tid), None)
-        if table is None or not table["rows"]:
-            raise EngineError("that table is empty")
-        pick = table["rows"][_roll_index(app, len(table["rows"]), f"table {tid}")]
-        out["roll"] = _log_roll(desk, table["name"], pick)
-        out["message"] = pick
-    elif op == "table_save":
-        name = _need(body, "name")
-        rows = [str(r).strip() for r in (body.get("rows") or []) if str(r).strip()]
-        if not rows:
-            raise EngineError("a table needs at least one row")
-        tid = str(body.get("id") or "") or new_id("tbl")
-        d["tables"] = [t for t in d["tables"] if t.get("id") != tid] + [{"id": tid, "name": name, "rows": rows}]
-        out["table"] = tid
-        out["message"] = f"Saved table {name}."
-    elif op == "table_delete":
-        tid = _need(body, "table")
-        d["tables"] = [t for t in d["tables"] if t.get("id") != tid]
-        out["message"] = "Table deleted."
-    elif op == "generate_npc":
-        d["generated"]["npc"] = generate_npc(app, genre)
-        out["message"] = d["generated"]["npc"]["name"]
-    elif op == "generate_shop":
-        d["generated"]["shop"] = generate_shop(app, genre, kit, int(body.get("size") or 5))
-        out["message"] = d["generated"]["shop"]["name"]
-
-    # -- initiative --------------------------------------------------------------
-    elif op == "init_roll":
-        here = c.current_location
-        fighters = [(pc, "pc") for pc in pcs if pc.alive()]
-        fighters += [(e, "enemy") for e in c.entities.values()
-                     if e.kind == "enemy" and e.alive() and e.data.get("location") == here]
-        order = []
-        for ent, kind in fighters:
-            rec = eng.roll("1d20", actor="gm", purpose=f"initiative {ent.name}")
-            order.append({"id": ent.id, "name": ent.name, "kind": kind, "value": int(rec.total)})
-        order.sort(key=lambda r: (-r["value"], r["kind"] != "pc", r["name"]))
-        d["initiative"] = {"order": order, "turn": 0, "round": 1 if order else 0}
-        out["message"] = "Initiative rolled." if order else "Nobody here to fight."
-    elif op == "init_set":
-        rid = _need(body, "id")
-        init = d["initiative"]
-        row = next((r for r in init["order"] if r["id"] == rid), None)
-        if row is None:
-            ent = _entity(c, rid)
-            row = {"id": ent.id, "name": ent.name, "kind": ent.kind, "value": 0}
-            init["order"].append(row)
-            init["round"] = init["round"] or 1
-        row["value"] = int(body.get("value") or 0)
-        current = init["order"][init["turn"]]["id"] if init["order"] and init["turn"] < len(init["order"]) else None
-        init["order"].sort(key=lambda r: (-r["value"], r["kind"] != "pc", r["name"]))
-        init["turn"] = next((i for i, r in enumerate(init["order"]) if r["id"] == current), 0)
-        out["message"] = f"{row['name']}: {row['value']}."
-    elif op == "init_drop":
-        rid = _need(body, "id")
-        init = d["initiative"]
-        init["order"] = [r for r in init["order"] if r["id"] != rid]
-        init["turn"] = min(init["turn"], max(0, len(init["order"]) - 1))
-        out["message"] = "Removed from the order."
-    elif op in ("init_next", "init_prev"):
-        init = d["initiative"]
-        n = len(init["order"])
-        if not n:
-            raise EngineError("roll initiative first")
-        step = 1 if op == "init_next" else -1
-        turn = int(init["turn"]) + step
-        if turn >= n:
-            turn = 0
-            init["round"] = int(init["round"] or 1) + 1
-        elif turn < 0:
-            turn = n - 1
-            init["round"] = max(1, int(init["round"] or 1) - 1)
-        init["turn"] = turn
-        out["message"] = f"Round {init['round']}: {init['order'][turn]['name']}."
-    elif op == "init_clear":
-        d["initiative"] = {"order": [], "turn": 0, "round": 0}
-        out["message"] = "Initiative cleared."
-
-    # -- notes ---------------------------------------------------------------------
-    elif op == "note_save":
-        title = str(body.get("title") or "").strip() or "Untitled note"
-        text = str(body.get("body") or "")
-        nid = str(body.get("id") or "") or new_id("note")
-        notes = [n for n in d["notes"] if n.get("id") != nid]
-        old = next((n for n in d["notes"] if n.get("id") == nid), None)
-        notes.insert(0, {"id": nid, "title": title, "body": text,
-                         "pinned": bool(body.get("pinned", (old or {}).get("pinned", False))),
-                         "updated": calendar_label(d["calendar"])})
-        d["notes"] = notes
-        out["note"] = nid
-        out["message"] = f"Saved {title}."
-    elif op == "note_delete":
-        nid = _need(body, "id")
-        d["notes"] = [n for n in d["notes"] if n.get("id") != nid]
-        out["message"] = "Note deleted."
-    elif op == "sticky_save":
-        text = _need(body, "text")
-        sid = str(body.get("id") or "") or new_id("sticky")
-        d["stickies"] = [s for s in d["stickies"] if s.get("id") != sid] + [
-            {"id": sid, "text": text, "tone": str(body.get("tone") or "amber")}]
-        out["message"] = "Sticky saved."
-    elif op == "sticky_delete":
-        sid = _need(body, "id")
-        d["stickies"] = [s for s in d["stickies"] if s.get("id") != sid]
-        out["message"] = "Sticky removed."
     elif op == "export_log":
         path = _export_log(app)
         out["path"] = str(path) if path else ""
         out["message"] = f"Session log saved to {path}." if path else "This table has no save folder."
-    elif op == "narrate":
-        text = _need(body, "text")
-        _say(app, text)
-        out["message"] = "Narrated."
 
-    # -- battle map ----------------------------------------------------------------
-    elif op.startswith("battle_"):
-        location = str(body.get("location") or c.current_location or "")
-        _location(c, location)
-        battle_board(app, location)
-        board = d["battle"][location]
-        if op == "battle_grid":
-            board["cols"] = max(4, min(40, int(body.get("cols") or board["cols"])))
-            board["rows"] = max(4, min(30, int(body.get("rows") or board["rows"])))
-            if body.get("cell_feet") is not None:
-                board["cell_feet"] = max(1, int(body["cell_feet"]))
-            out["message"] = f"Grid {board['cols']} × {board['rows']}."
-        elif op == "battle_token":
-            tid = _need(body, "token")
-            x = max(0, min(int(board["cols"]) - 1, int(body.get("x") or 0)))
-            y = max(0, min(int(board["rows"]) - 1, int(body.get("y") or 0)))
-            marker = next((m for m in board["markers"] if m.get("id") == tid), None)
-            if marker is not None:
-                marker.update(x=x, y=y)
-            else:
-                board["tokens"].setdefault(tid, {}).update(x=x, y=y)
-            out["message"] = "Token moved."
-        elif op == "battle_hide":
-            tid = _need(body, "token")
-            hidden = bool(body.get("hidden"))
-            marker = next((m for m in board["markers"] if m.get("id") == tid), None)
-            (marker if marker is not None else board["tokens"].setdefault(tid, {}))["hidden"] = hidden
-            out["message"] = "Hidden from players." if hidden else "Shown to players."
-        elif op == "battle_fog":
-            if body.get("enabled") is not None:
-                board["fog"] = bool(body["enabled"])
-            if body.get("clear"):
-                board["revealed"] = []
-            if body.get("reveal_all"):
-                board["revealed"] = [[x, y] for x in range(int(board["cols"])) for y in range(int(board["rows"]))]
-            cells = body.get("cells") or []
-            reveal = bool(body.get("reveal", True))
-            have = {tuple(x) for x in board["revealed"]}
-            for cell in cells:
-                if isinstance(cell, (list, tuple)) and len(cell) == 2:
-                    key = (int(cell[0]), int(cell[1]))
-                    if reveal:
-                        have.add(key)
-                    else:
-                        have.discard(key)
-            board["revealed"] = sorted([list(k) for k in have])
-            out["message"] = "Fog updated."
-        elif op == "battle_marker":
-            label = _need(body, "label")
-            board["markers"].append({"id": new_id("mk"), "label": label,
-                                     "x": int(body.get("x") or 0), "y": int(body.get("y") or 0),
-                                     "hidden": bool(body.get("hidden"))})
-            out["message"] = f"Marker {label} placed."
-        elif op == "battle_marker_remove":
-            mid = _need(body, "token")
-            board["markers"] = [m for m in board["markers"] if m.get("id") != mid]
-            out["message"] = "Marker removed."
-        else:
-            raise EngineError(f"unknown battle action {op!r}")
-
-    # -- what the players see ------------------------------------------------------
-    elif op == "show":
-        kind = _need(body, "kind")
-        if kind not in SHOW_KINDS:
-            raise EngineError(f"cannot show {kind!r}")
-        ref = str(body.get("ref") or "")
-        if kind == "card":
-            _entity(c, ref)
-        d["show"] = {"kind": kind, "ref": ref, "title": str(body.get("title") or ""),
-                     "text": str(body.get("text") or ""), "art": str(body.get("art") or "")}
-        out["message"] = "Showing it to the players."
-    elif op == "show_clear":
-        d["show"] = _default_desk()["show"]
-        out["message"] = "Player screen cleared."
-    elif op == "curtain":
-        d["curtain"] = bool(body.get("on"))
-        out["message"] = "Curtain down." if d["curtain"] else "Curtain up."
-    elif op == "set_save":
-        name = _need(body, "name")
-        sid = str(body.get("id") or "") or new_id("set")
-        d["sets"] = [s for s in d["sets"] if s.get("id") != sid] + [
-            {"id": sid, "name": name, "show": deepcopy(d["show"])}]
-        out["message"] = f"Saved set {name}."
-    elif op == "set_apply":
-        sid = _need(body, "id")
-        found = next((s for s in d["sets"] if s.get("id") == sid), None)
-        if found is None:
-            raise EngineError("there is no such set")
-        d["show"] = deepcopy(found.get("show") or _default_desk()["show"])
-        d["curtain"] = False
-        out["message"] = f"Showing {found.get('name')}."
-    elif op == "set_delete":
-        sid = _need(body, "id")
-        d["sets"] = [s for s in d["sets"] if s.get("id") != sid]
-        out["message"] = "Set deleted."
-
-    # -- sound ---------------------------------------------------------------------
-    elif op == "sound":
-        for key in ("ambience", "music"):
-            if key in body:
-                name = str(body.get(key) or "").strip()
-                if "/" in name or "\\" in name or name.startswith("."):
-                    raise EngineError("pick a sound from the table's audio")
-                d["sound"][key] = name
-        out["message"] = "Sound updated."
-    elif op == "sound_clear":
-        d["sound"] = {"ambience": "", "music": ""}
-        out["message"] = "Back to each place's own sound."
+    # -- notes, calendar, dice, maps, the player screen, sound: Rust decides ------
     else:
-        raise EngineError(f"unknown GM action {op!r}")
+        out = _desk_act(app, desk, body, stock=op in ("table_roll", "generate_shop"))
 
     eng._save()
     desk.save()
@@ -1514,19 +925,7 @@ def _export_log(app) -> Path | None:
     path = campaign_sidecar(getattr(app.store, "path", None), c.id, "session-log.md")
     if path is None:
         return None
-    lines = [f"# {app.scenario.title}", "", f"_{calendar_label(app.gm_desk().data['calendar'])}_", ""]
-    for row in app.transcript:
-        who = {"gm": "GM", "player": str(row.get("who") or "Player"), "system": "Table"}.get(
-            str(row.get("role")), str(row.get("role") or ""))
-        text = re.sub(r"\s+", " ", str(row.get("text") or "")).strip()
-        if text:
-            lines.append(f"**{who}:** {text}")
-            lines.append("")
-    notes = app.gm_desk().data["notes"]
-    if notes:
-        lines += ["## GM notes", ""]
-        for note in notes:
-            lines += [f"### {note.get('title')}", "", str(note.get("body") or ""), ""]
+    log = _core("log", title=app.scenario.title, desk=app.gm_desk().data, transcript=list(app.transcript))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines), encoding="utf-8")
+    path.write_text(log["text"], encoding="utf-8")
     return path

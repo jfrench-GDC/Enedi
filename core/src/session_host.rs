@@ -116,6 +116,8 @@ pub fn session_host(request: &str) -> Result<String, String> {
             &request.session,
         ),
         "scenario" => scenario_command(&state, &request.connection_id, &request.command),
+        #[cfg(not(target_arch = "wasm32"))]
+        "desk" => desk_command(&state, &request.connection_id, &request.command),
         "prompt" => prompt(&state, &request.connection_id, &request.seat, &request.role),
         "project" => project_view(&state, &request.connection_id, &request.seat, &request.role),
         "join" => join(
@@ -624,6 +626,95 @@ fn scenario_command(state: &HostState, connection_id: &Value, command: &Value) -
         Some(&connection_id),
         true,
     )
+}
+
+/// Use the GM's own desk: notes, calendar, dice, maps, the player screen, sound.
+/// It never touches the rules, so a waiting decision does not hold it up.
+#[cfg(not(target_arch = "wasm32"))]
+fn desk_command(state: &HostState, connection_id: &Value, command: &Value) -> Value {
+    if state.shutdown {
+        return refusal(
+            state,
+            "SHUTDOWN",
+            "this table has shut down; a command is not applied".into(),
+            None,
+        );
+    }
+    let (connection_id, campaign_id, campaign) = match session_campaign(state, connection_id) {
+        Ok(found) => found,
+        Err(body) => return body,
+    };
+    if role_for(state, &connection_id, &Value::Null) != "gm" {
+        return refusal(
+            state,
+            "ROLE_DENIED",
+            "the GM desk is for the host".into(),
+            None,
+        );
+    }
+    let Some(id) = command["id"].as_str().filter(|id| !id.is_empty()) else {
+        return refusal(
+            state,
+            "COMMAND_ID",
+            "a desk command needs an id".into(),
+            Some("id"),
+        );
+    };
+    let answer = |code: &str, state: &HostState, out: &Value, applied: bool| {
+        let mut body = ok(
+            code,
+            "the GM used the desk".into(),
+            state,
+            None,
+            Some(campaign_id),
+            Some(&connection_id),
+            applied,
+        );
+        body["result"] = out.clone();
+        body
+    };
+    if let Some(stored) = state.receipts.get(id) {
+        if stored["command"] != *command || stored["connection_id"] != json!(connection_id) {
+            return refusal(
+                state,
+                "COMMAND_CONFLICT",
+                "this command id already stored a different payload".into(),
+                None,
+            );
+        }
+        return answer("DUPLICATE", state, &stored["result"], false);
+    }
+    let done = match crate::gm_desk::act_at_table(campaign, &command["power"]) {
+        Ok(done) => done,
+        Err(message) => return refusal(state, "REFUSED", message, None),
+    };
+    let mut next = state.clone();
+    next.previous = Some(next.campaigns.clone());
+    if next.fail_next_save {
+        next.fail_next_save = false;
+        return refusal(
+            &next,
+            "SAVE_FAILED",
+            "the save failed; the desk is as it was before".into(),
+            None,
+        );
+    }
+    let mut saved = campaign.clone();
+    saved["gm_desk"] = done["desk"].clone();
+    next.campaigns.insert(campaign_id.to_string(), saved);
+    for line in done["say"].as_array().into_iter().flatten() {
+        next.transcript.push(json!({
+            "connection_id": connection_id, "role": line["role"], "text": line["text"],
+        }));
+    }
+    next.receipts.insert(
+        id.to_string(),
+        json!({
+            "kind": "desk", "connection_id": connection_id, "command": command,
+            "result": done["out"],
+        }),
+    );
+    answer("APPLIED", &next, &done["out"], true)
 }
 
 fn apply_attached(
@@ -3029,6 +3120,7 @@ fn is_secret_key(key: &str) -> bool {
             | "gm_secret"
             | "gm_secrets"
             | "unrevealed"
+            | "gm_desk"
             | "host_token"
             | "guest_token"
     )

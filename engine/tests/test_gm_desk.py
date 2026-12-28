@@ -244,7 +244,7 @@ class TestDeskPersistence(GmDeskCase):
         # A desk saved when sharing was on by default, with the fantasy months.
         legacy = json.loads(desk.path.read_text(encoding="utf-8"))
         legacy["calendar"] = {"day": 1, "minute": 480, "share": True,
-                              "months": list(gm_desk.CALENDAR_MONTHS)}
+                              "months": list(gm_desk.Desk("", None).data["calendar"]["months"])}
         desk.path.write_text(json.dumps(legacy), encoding="utf-8")
         old = gm_desk.Desk(desk.campaign_id, desk.path, genre="gothic")
         self.assertFalse(old.data["calendar"]["share"])
