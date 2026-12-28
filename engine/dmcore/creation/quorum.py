@@ -21,6 +21,20 @@ ROLES = {
 }
 
 
+def role_label(role: str | None) -> str:
+    """Player-facing role name from the authored Quorum chargen labels."""
+    key = str(role or "").strip()
+    if not key:
+        return ""
+    packed = ROLES.get(key.lower())
+    if packed:
+        return packed[0]
+    for label, _about in ROLES.values():
+        if key == label:
+            return label
+    return key
+
+
 def _abilities(profile: dict) -> list[str]:
     rules = profile.get("rules") or {}
     return [str(a) for a in (rules.get("abilities") or [])]

@@ -322,6 +322,13 @@ fn engine_discard_restores_saved_order_and_blocks_referenced_resource_removal() 
 fn quorum_draft_round_trips_order_cost_discounts_and_predicates() {
     let mut studio = Studio::sample();
     let template = studio.kernel_catalog.templates[EngineSpec::QUORUM].clone();
+    assert!(
+        template["protocol"]["moves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["op"].is_string())
+    );
     studio.open_rules_book("quorum");
     studio.show_engine();
     assert!(studio.engine_draft().is_none());
@@ -365,6 +372,7 @@ fn quorum_draft_round_trips_order_cost_discounts_and_predicates() {
         edited["protocol"]["moves"][0],
         serde_json::json!({
             "id": "propose", "cost": {"Attention": 3}, "discounts": {"composer": 1, "scout": 2},
+            "op": "insert_warrant",
         })
     );
     assert_eq!(
@@ -425,6 +433,132 @@ fn quorum_draft_round_trips_order_cost_discounts_and_predicates() {
     let mut unsupported = template;
     unsupported["protocol"]["win"]["future"] = true.into();
     assert!(serde_json::from_value::<EngineSpec>(unsupported).is_err());
+}
+
+#[test]
+fn quorum_draft_keeps_a_renamed_move_and_its_operation() {
+    let mut studio = Studio::sample();
+    let mut renamed = studio.kernel_catalog.templates[EngineSpec::QUORUM].clone();
+    for row in renamed["protocol"]["moves"].as_array_mut().unwrap() {
+        if row["id"] == "propose" {
+            row["id"] = "lodge".into();
+        }
+    }
+    let spec: EngineSpec = serde_json::from_value(renamed.clone()).unwrap();
+    assert!(spec.supported(&studio.kernel_catalog));
+    let mut book = card_struggle();
+    book.kernels = Some(renamed);
+    studio.books.push(book);
+    studio.open_rules_book("card-struggle");
+    studio.show_engine();
+    let kept = serde_json::to_value(studio.engine_draft().unwrap().spec().unwrap()).unwrap();
+    assert_eq!(kept["protocol"]["moves"][3]["id"], "lodge");
+    assert_eq!(kept["protocol"]["moves"][3]["op"], "insert_warrant");
+}
+
+#[test]
+fn quorum_draft_renames_a_move_and_keeps_its_operation() {
+    let mut studio = Studio::sample();
+    let template = studio.kernel_catalog.templates[EngineSpec::QUORUM].clone();
+    let mut book = card_struggle();
+    book.kernels = Some(template);
+    studio.books.push(book);
+    studio.open_rules_book("card-struggle");
+    studio.show_engine();
+    studio.engine_edit().select("propose");
+    studio
+        .engine_edit()
+        .quorum
+        .as_mut()
+        .unwrap()
+        .moves
+        .iter_mut()
+        .find(|row| row.id == "propose")
+        .unwrap()
+        .id_edit = rune::TextEdit::new("lodge");
+    let draft = studio.engine_edit();
+    let mut action = draft.action.clone();
+    let index = draft
+        .quorum
+        .as_ref()
+        .unwrap()
+        .moves
+        .iter()
+        .position(|row| row.id == "propose")
+        .unwrap();
+    draft
+        .quorum
+        .as_mut()
+        .unwrap()
+        .rename_move(index, &mut action)
+        .unwrap();
+    draft.action = action;
+    let kept = serde_json::to_value(draft.spec().unwrap()).unwrap();
+    let lodge = kept["protocol"]["moves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "lodge")
+        .unwrap();
+    assert_eq!(lodge["op"], "insert_warrant");
+    assert!(
+        kept["protocol"]["moves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["op"].is_string())
+    );
+    studio.engine_edit().select("lodge");
+    studio.preview_engine();
+    let draft = studio.engine_edit();
+    let preview = draft
+        .quorum
+        .as_ref()
+        .unwrap()
+        .preview
+        .as_ref()
+        .unwrap_or_else(|| panic!("{}", draft.note));
+    assert!(preview.blocked.is_none());
+
+    let draft = studio.engine_edit();
+    draft
+        .quorum
+        .as_mut()
+        .unwrap()
+        .moves
+        .iter_mut()
+        .find(|row| row.id == "lodge")
+        .unwrap()
+        .id_edit = rune::TextEdit::new("Lodge Move");
+    let mut action = draft.action.clone();
+    let index = draft
+        .quorum
+        .as_ref()
+        .unwrap()
+        .moves
+        .iter()
+        .position(|row| row.id == "lodge")
+        .unwrap();
+    let refused = draft
+        .quorum
+        .as_mut()
+        .unwrap()
+        .rename_move(index, &mut action)
+        .unwrap_err();
+    assert!(refused.contains("short lowercase key"));
+    assert_eq!(
+        draft
+            .quorum
+            .as_ref()
+            .unwrap()
+            .moves
+            .iter()
+            .find(|row| row.id == "lodge")
+            .unwrap()
+            .id,
+        "lodge"
+    );
+    assert!(draft.spec().unwrap_err().contains("Lodge Move"));
 }
 
 #[test]
