@@ -135,6 +135,9 @@ class PythonFateInvoke(unittest.TestCase):
             "type": "check", "ability": "Fight", "purpose": "invoke", "dc": TARGET,
         })
         self.assertTrue(ok, err)
+        if payload.get("waiting") == "Waiting for the roll":
+            ok, err, payload = app.run_act({"type": "continue_roll"})
+            self.assertTrue(ok, err)
         check = payload["last_check"]
         self.assertEqual(check["natural"], 0)
         self.assertEqual(check["total"], TARGET)

@@ -1827,7 +1827,7 @@ class StateStore:
         pending = state.get("pending")
         archive.put_session(campaign_id, {
             "digest": digest,
-            "sequence": len(self.load_action_log(campaign_id)) or 1,
+            "sequence": self.last_action_seq(campaign_id) or 1,
             "phase": "waiting" if pending else "running",
             "session": state,
             "random_state": campaign.roller_state or {},
@@ -1968,6 +1968,39 @@ class StateStore:
             return write()
         with self.conn:
             return write()
+
+    def last_action_seq(self, campaign_id: str) -> int:
+        """The latest action-log sequence, without loading campaign fingerprints."""
+        row = self.conn.execute(
+            "SELECT COALESCE(MAX(seq), 0) AS m FROM action_log WHERE campaign_id=?",
+            (campaign_id,),
+        ).fetchone()
+        if row is None:
+            return 0
+        try:
+            return int(row["m"] or 0)
+        except (KeyError, TypeError, IndexError):
+            return int(row[0] or 0)
+
+    def waiting_roll_seq(self, campaign_id: str) -> int | None:
+        """The sequence of the latest waiting_roll receipt, without fingerprint blobs."""
+        rows = self.conn.execute(
+            """SELECT seq, receipt FROM action_log
+               WHERE campaign_id=? ORDER BY seq DESC""",
+            (campaign_id,),
+        ).fetchall()
+        for row in rows:
+            raw = row["receipt"] if not isinstance(row, tuple) else row[1]
+            if isinstance(raw, dict):
+                receipt = raw
+            elif isinstance(raw, str) and raw:
+                receipt = json.loads(raw)
+            else:
+                continue
+            if isinstance(receipt, dict) and receipt.get("status") == "waiting_roll":
+                seq = row["seq"] if not isinstance(row, tuple) else row[0]
+                return int(seq)
+        return None
 
     def load_action_log(self, campaign_id: str) -> list[dict]:
         if self._native is not None:

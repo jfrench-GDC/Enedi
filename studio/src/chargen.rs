@@ -663,7 +663,7 @@ fn limit_field(k: &Kit, book: &Book, key: &str, label: &str) -> El {
     let id = book.id.clone();
     let write = key.to_string();
     let state = NumberFieldState::new(Some(current as f64));
-    NumberField::new(&state)
+    let field = NumberField::new(&state)
         .label(label)
         .integer()
         .stepper(true)
@@ -676,7 +676,8 @@ fn limit_field(k: &Kit, book: &Book, key: &str, label: &str) -> El {
             set_character_number(s, &id, &write, next.round() as i64);
         })
         .build(k)
-        .key(format!("character-{key}"))
+        .key(format!("character-{key}"));
+    crate::pickers::name_number_focus(field, &format!("character-{key}"))
 }
 
 fn character_object(book: &mut Book) -> &mut Map<String, Value> {
@@ -824,22 +825,24 @@ fn person_numbers(k: &Kit, book: &Book, person: &Value) -> El {
             let who = person_id.clone();
             let stat = field_id.to_string();
             let state = NumberFieldState::new(Some(current as f64));
-            line = line.child(
-                NumberField::new(&state)
-                    .label(field_id)
-                    .integer()
-                    .stepper(true)
-                    .step(1.0)
-                    .range(0.0..=99.0)
-                    .allow_empty(false)
-                    .width(Some(120.0))
-                    .on_change(move |s: &mut Studio, next: Option<f64>| {
-                        let Some(next) = next else { return };
-                        set_person_number(s, &book_id, &who, &stat, next.round() as i64);
-                    })
-                    .build(k)
-                    .key(format!("character-{person_id}-{field_id}")),
-            );
+            let field = NumberField::new(&state)
+                .label(field_id)
+                .integer()
+                .stepper(true)
+                .step(1.0)
+                .range(0.0..=99.0)
+                .allow_empty(false)
+                .width(Some(120.0))
+                .on_change(move |s: &mut Studio, next: Option<f64>| {
+                    let Some(next) = next else { return };
+                    set_person_number(s, &book_id, &who, &stat, next.round() as i64);
+                })
+                .build(k)
+                .key(format!("character-{person_id}-{field_id}"));
+            line = line.child(crate::pickers::name_number_focus(
+                field,
+                &format!("character-{person_id}-{field_id}"),
+            ));
         }
     }
     line
@@ -2641,12 +2644,13 @@ fn fields_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet:
                 {
                     field_ = field_.range(min as f64..=max as f64);
                 }
-                field_
+                let built = field_
                     .on_edit(move |s: &mut Studio| number_edit(s, &lens, initial))
                     .on_change(move |s: &mut Studio, value: Option<f64>| {
                         set(s, &path, value.map(|v| json!(v.round() as i64)))
                     })
-                    .build(k)
+                    .build(k);
+                crate::pickers::name_number_focus(built, &id)
             }
             "longtext" => {
                 let id = format!("t:{key}");
@@ -2914,14 +2918,15 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
             {
                 field = field.suffix("%");
             }
-            field
+            let built = field
                 .on_edit(move |s: &mut Studio| number_edit(s, &lens, Some(value)))
                 .on_change(move |s: &mut Studio, next: Option<f64>| {
                     if let Some(next) = next {
                         set(s, &write, Some(json!(next.round() as i64)));
                     }
                 })
-                .build(k)
+                .build(k);
+            crate::pickers::name_number_focus(built, &id)
         };
         let mut label = row().grow(1.0).min_w(0.0).gap(6.0).center_y().child(
             text(name.clone())
