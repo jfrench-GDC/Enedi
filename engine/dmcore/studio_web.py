@@ -450,44 +450,40 @@ def _scenario_name(name: str) -> str:
     return name
 
 
+def _library(name: str, *args: str) -> dict:
+    """The scenario library is read and saved by the Rust core, for every host."""
+    try:
+        import enedi_core
+    except ImportError as err:
+        raise Refused("The scenario library needs enedi_core, which is not installed.") from err
+    reply = json.loads(getattr(enedi_core, name)(str(paths.scenarios_dir()), *args))
+    if reply.get("error"):
+        raise Refused(reply["error"])
+    return reply
+
+
 def scenario_files() -> dict:
     """Every scenario document, as text; Studio parses them as it does on the desktop."""
-    root = paths.scenarios_dir()
-    files = []
-    for path in sorted(root.glob("*.y*ml")) if root.is_dir() else []:
-        if path.suffix in (".yaml", ".yml") and path.is_file():
-            try:
-                files.append({"file": path.name, "text": path.read_text(encoding="utf-8")})
-            except (OSError, UnicodeDecodeError):
-                continue
-    return {"files": files}
+    return _library("scenario_shelf")
 
 
 def scenario_file(name: str) -> dict:
-    name = _scenario_name(name)
-    path = paths.scenarios_dir() / name
-    if not path.is_file():
-        raise Refused("that scenario is not in the library")
-    return {"file": name, "text": path.read_text(encoding="utf-8")}
+    return _library("scenario_open", str(name or ""))
 
 
 def write_scenario(body: dict) -> dict:
-    """Write scenario text the browser already authored. Conversion stays in Studio."""
-    name = _scenario_name(str(body.get("file") or ""))
-    text = body.get("text")
-    if not isinstance(text, str) or not text.strip():
-        raise Refused("The scenario writer returned no document.")
-    root = paths.scenarios_dir()
-    root.mkdir(parents=True, exist_ok=True)
-    path = root / name
-    path.write_text(text, encoding="utf-8")
-    journal = str(body.get("journal_file") or "").strip()
-    journal_text = body.get("journal_text")
-    if journal and isinstance(journal_text, str):
-        if ".." in journal or journal.startswith("/") or "\\" in journal:
-            raise Refused("Choose a scenario from the local library.")
-        (root / journal).write_text(journal_text, encoding="utf-8")
-    return {"ok": True, "file": name, "id": path.stem}
+    """Save scenario text the browser already authored. The core checks it first."""
+    return _library("scenario_save", json.dumps(body))
+
+
+def copy_scenario(body: dict) -> dict:
+    """Copy a whole scenario, its journal and its files under a new id."""
+    return _library("scenario_copy", json.dumps(body))
+
+
+def import_scenario(body: dict) -> dict:
+    """Bring a scenario file on this computer into the library."""
+    return _library("scenario_import", json.dumps(body))
 
 
 def pack_folder(raw: str) -> dict:
@@ -619,4 +615,4 @@ def writes(route: str, body: dict) -> bool:
     if route == "author":
         payload = body if isinstance(body, dict) else {}
         return not payload.get("dry")
-    return route in ("create-scenario", "pack", "scenario")
+    return route in ("create-scenario", "pack", "scenario", "scenario-copy", "scenario-import")

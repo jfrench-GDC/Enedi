@@ -65,6 +65,7 @@ mod review;
 mod rules;
 mod rules_catalog;
 mod scenario_author;
+mod scenario_exchange;
 mod shell;
 mod stats;
 mod stats_jobs;

@@ -8209,55 +8209,15 @@ impl Studio {
             self.status = "Editable copy created.".into();
             return;
         }
-        let created = match crate::catalog::create_scenario(&new_id, &title, &source.ruleset) {
-            Ok(scene) => scene,
-            Err(error) => {
-                self.status = format!("Could not copy. {error}");
-                return;
-            }
-        };
-        let file = created.file.clone();
-        let source_yaml = created.source_yaml.clone();
-        let mut scene = source;
-        scene.id = created.id;
-        scene.title = title;
-        scene.file = file;
-        scene.source_yaml = source_yaml;
-        scene.built_in = false;
-        scene.credit = Credits::from_fork(&scene.credit, &self.account.name);
-        match crate::catalog::apply_board(&scene, false, false) {
-            Ok(reply) if reply.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
-                let path = crate::hold::scenarios_dir().join(&scene.file);
-                if let Some(reloaded) = crate::catalog::read_scenario(&path) {
-                    if let Some(existing) =
-                        self.scenarios.iter_mut().find(|row| row.id == reloaded.id)
-                    {
-                        *existing = reloaded.clone();
-                    } else {
-                        self.scenarios.push(reloaded);
-                    }
-                } else if let Some(existing) =
-                    self.scenarios.iter_mut().find(|row| row.id == scene.id)
-                {
-                    *existing = scene.clone();
-                } else {
-                    self.scenarios.push(scene.clone());
-                }
-                self.open_scenario_board(&new_id);
+        let credit = Credits::from_fork(&source.credit, &self.account.name);
+        match crate::catalog::copy_scenario(&source, &new_id, &title, &credit) {
+            Ok(copy) => {
+                let id = copy.id.clone();
+                self.scenarios.push(copy);
+                self.open_scenario_board(&id);
                 self.dirty = false;
                 self.status = "Editable copy created.".into();
                 self.show_flash("Editable copy created.");
-            }
-            Ok(reply) => {
-                let issues = reply
-                    .get("issues")
-                    .and_then(|v| v.as_array())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|v| v.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                self.status = format!("Could not copy. {issues}");
             }
             Err(error) => self.status = format!("Could not copy. {error}"),
         }
@@ -11532,6 +11492,7 @@ pub fn shop_offer_scenario(id: &str) -> Option<Scenario> {
 fn vestry_lamp() -> Scenario {
     Scenario {
         source_yaml: String::new(),
+        source_journal: None,
         id: "vestry-lamp".into(),
         title: "Vestry Lamp".into(),
         ruleset: "ember-lite".into(),

@@ -45,6 +45,7 @@ mod python_persist;
 pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
+pub mod scenario_file;
 pub mod scenario_play;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario_seed;
@@ -200,6 +201,49 @@ mod python {
     fn save_pack_queue(request: &str) -> String {
         crate::pack_launch::save_queue(request)
     }
+    #[pyfunction]
+    fn scenario_shelf(root: &str) -> String {
+        crate::scenario_file::shelf(std::path::Path::new(root)).to_string()
+    }
+
+    /// `error` is set when the library refused.
+    #[pyfunction]
+    fn scenario_open(root: &str, name: &str) -> String {
+        crate::scenario_file::open(std::path::Path::new(root), name)
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was copied.
+    #[pyfunction]
+    fn scenario_copy(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::scenario_file::copy(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was imported.
+    #[pyfunction]
+    fn scenario_import(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::scenario_file::import(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was saved.
+    #[pyfunction]
+    fn scenario_save(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::scenario_file::save(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
     #[pyfunction]
     fn commit_pack(request: &str) -> String {
         crate::pack_launch::commit_pack(request)
@@ -703,6 +747,11 @@ mod python {
         m.add_function(wrap_pyfunction!(scan_pack, m)?)?;
         m.add_function(wrap_pyfunction!(save_pack_queue, m)?)?;
         m.add_function(wrap_pyfunction!(commit_pack, m)?)?;
+        m.add_function(wrap_pyfunction!(scenario_shelf, m)?)?;
+        m.add_function(wrap_pyfunction!(scenario_open, m)?)?;
+        m.add_function(wrap_pyfunction!(scenario_save, m)?)?;
+        m.add_function(wrap_pyfunction!(scenario_copy, m)?)?;
+        m.add_function(wrap_pyfunction!(scenario_import, m)?)?;
         m.add_function(wrap_pyfunction!(round_trip, m)?)?;
         m.add_function(wrap_pyfunction!(start, m)?)?;
         m.add_function(wrap_pyfunction!(resume, m)?)?;

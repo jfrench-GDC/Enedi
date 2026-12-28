@@ -3928,6 +3928,10 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     result = studio_web.create_scenario(body)
                 elif route == "scenario":
                     result = studio_web.write_scenario(body)
+                elif route == "scenario-copy":
+                    result = studio_web.copy_scenario(body)
+                elif route == "scenario-import":
+                    result = studio_web.import_scenario(body)
                 else:
                     self._json(404, {"error": "not found"})
                     return

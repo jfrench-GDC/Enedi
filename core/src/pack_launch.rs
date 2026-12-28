@@ -10,6 +10,7 @@ use crate::pack_harvest::{
     body_harvest_to_ops, guess_title, handout_markers, harvest_adventure_body, kit_from_pdf_text,
     looks_like_sentence, setup_from_pdf_text, slug, title_from_stem,
 };
+use crate::scenario_file::{self, asset_folder, Expect, Source, SHELVES};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,6 @@ const STUB_HUB: &str = "hub";
 const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
 const AUDIO_EXT: &[&str] = &["ogg", "mp3", "wav", "m4a", "aac", "flac", "webm"];
 const DOC_EXT: &[&str] = &["pdf", "txt", "md", "html", "docx"];
-const SHELVES: &[&str] = &["art", "locations", "portraits", "audio", "docs"];
 const BUILTIN_KINDS: &[&str] = &["items", "npcs", "enemies", "puzzles", "tokens"];
 
 pub fn create_scenario(
@@ -84,19 +84,8 @@ fn create_scenario_inner(
     if sid.is_empty() {
         sid = "imported-pack".into();
     }
-    let mut path = scenarios_dir.join(format!("{sid}.yaml"));
-    if path.exists() {
-        let mut n = 2;
-        loop {
-            let candidate = scenarios_dir.join(format!("{sid}-{n}.yaml"));
-            if !candidate.exists() {
-                path = candidate;
-                sid = format!("{sid}-{n}");
-                break;
-            }
-            n += 1;
-        }
-    }
+    let sid = scenario_file::free_name(scenarios_dir, &sid);
+    let path = scenarios_dir.join(format!("{sid}.yaml"));
     let title = if title.trim().is_empty() {
         sid.clone()
     } else {
@@ -286,13 +275,21 @@ fn commit_pack_inner(request: &str) -> Result<Value, String> {
         Ok(json!(copied))
     })();
 
+    let written = written.and_then(|assets| {
+        if rulesets_dir.is_empty() {
+            return Ok((assets, json!({"ok": true, "skipped": true, "kinds": []})));
+        }
+        let kit = upsert_kit(&queue, &ruleset, Path::new(&rulesets_dir));
+        match kit["error"].as_str().filter(|_| brings_kit(&queue)) {
+            Some(error) => Err(vec![format!(
+                "The kit could not be saved, so nothing was imported: {error}"
+            )]),
+            None => Ok((assets, kit)),
+        }
+    });
+
     match written {
-        Ok(assets) => {
-            let kit = if rulesets_dir.is_empty() {
-                json!({"ok": true, "skipped": true, "kinds": []})
-            } else {
-                upsert_kit(&queue, &ruleset, Path::new(&rulesets_dir))
-            };
+        Ok((assets, kit)) => {
             let _ = fs::write(
                 stage.join("queue.json"),
                 serde_json::to_string_pretty(&queue).unwrap_or_else(|_| "{}".into()),
@@ -849,21 +846,15 @@ fn accept_document(doc: &Value) -> Result<Value, Vec<String>> {
 fn write_accepted_scenario(path: &Path, doc: &Value) -> Result<(), String> {
     let accepted = accept_document(doc).map_err(|issues| issues.join("; "))?;
     let yaml = serde_yaml::to_string(&accepted).map_err(|err| err.to_string())?;
-    fs::write(path, yaml).map_err(|err| err.to_string())?;
-    let written = fs::read_to_string(path).map_err(|err| err.to_string())?;
-    let report: Value = serde_json::from_str(&crate::content::import_scenario(&written))
-        .unwrap_or_else(|_| json!({"ok": false}));
-    if report["ok"] != true {
-        discard_written_scenario(path);
-        return Err(diagnostics_of(&report).join("; "));
-    }
-    Ok(())
+    let before = scenario_file::read(path).ok().map(|now| now.revision());
+    let expect = before.as_deref().map_or(Expect::New, Expect::Revision);
+    scenario_file::write(path, &Source::new(yaml), expect).map(|_| ())
 }
 
 fn discard_written_scenario(path: &Path) {
     let _ = fs::remove_file(path);
     for kind in SHELVES {
-        let shelf = scenario_shelf(path, kind);
+        let shelf = asset_folder(path, kind);
         if shelf.is_dir() {
             let _ = fs::remove_dir_all(shelf);
         }
@@ -920,7 +911,7 @@ fn copy_accepted_assets(
         } else if action == "pdf" {
             shelf = "docs";
         }
-        let dest_dir = scenario_shelf(scenario_path, shelf);
+        let dest_dir = asset_folder(scenario_path, shelf);
         fs::create_dir_all(&dest_dir).map_err(|err| err.to_string())?;
         let dest_name = if (action == "location" || kind == "portraits")
             && IMAGE_EXT.contains(&ext.as_str())
@@ -950,7 +941,7 @@ fn copy_accepted_assets(
         payload["shelf"] = json!(shelf);
         row["payload"] = payload;
         if shelf == "locations" && IMAGE_EXT.contains(&ext.as_str()) {
-            let art_dir = scenario_shelf(scenario_path, "art");
+            let art_dir = asset_folder(scenario_path, "art");
             fs::create_dir_all(&art_dir).map_err(|err| err.to_string())?;
             let mirror = art_dir.join(&dest_name);
             if !mirror.exists() {
@@ -1007,6 +998,19 @@ fn bind_assets(scenario_path: &Path, queue: &Value) -> Result<(), String> {
         doc["art"] = json!(cover);
     }
     write_accepted_scenario(scenario_path, &doc)
+}
+
+/// Whether this pack has rules entries the ruleset must hold.
+fn brings_kit(queue: &Value) -> bool {
+    let drafted = queue["kit"]["tables"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .any(|(_, table)| table.as_object().is_some_and(|rows| !rows.is_empty()));
+    drafted
+        || queue["rows"].as_array().into_iter().flatten().any(|row| {
+            row["selected"] == true && row["action"] == "kit" && row["payload"]["encounter"] != true
+        })
 }
 
 fn upsert_kit(queue: &Value, ruleset: &str, rulesets_dir: &Path) -> Value {
@@ -1078,18 +1082,20 @@ fn upsert_kit(queue: &Value, ruleset: &str, rulesets_dir: &Path) -> Value {
         return json!({"ok": true, "skipped": true, "kinds": kinds});
     }
     profile["kit"] = kit;
-    if fs::write(
-        &path,
+    let part = rulesets_dir.join(format!("{ruleset}.json.part"));
+    let saved = fs::write(
+        &part,
         serde_json::to_string_pretty(&profile).unwrap_or(text),
     )
-    .is_err()
-    {
+    .and_then(|()| fs::rename(&part, &path));
+    if saved.is_err() {
+        let _ = fs::remove_file(&part);
         return json!({"ok": false, "error": format!("could not write ruleset {ruleset}")});
     }
     json!({"ok": true, "kinds": kinds})
 }
 
-fn expand_home(path: &str) -> PathBuf {
+pub(crate) fn expand_home(path: &str) -> PathBuf {
     if path == "~" {
         return home_dir();
     }
@@ -1480,17 +1486,6 @@ fn local_file(row: &Value, stage: &Path) -> Option<PathBuf> {
         .unwrap_or("");
     let dest = stage.join(rel);
     dest.is_file().then_some(dest)
-}
-
-fn scenario_shelf(scenario_path: &Path, kind: &str) -> PathBuf {
-    let stem = scenario_path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("scenario");
-    scenario_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(format!("{stem}.{kind}"))
 }
 
 fn required_path(body: &Value, key: &str) -> Result<PathBuf, String> {
@@ -1899,6 +1894,48 @@ mod tests {
         .unwrap();
         assert_eq!(map_only["ok"], true, "{map_only}");
         assert_eq!(fs::read_to_string(&ruleset_path).unwrap(), before);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn requirement_28_a_failed_kit_leaves_no_scenario_and_no_one_elses_files() {
+        let root = scratch("kit-refused");
+        let scenarios = root.join("scenarios");
+        let old_shelf = scenarios.join("quay.art");
+        fs::create_dir_all(&old_shelf).unwrap();
+        fs::write(old_shelf.join("mine.png"), b"mine").unwrap();
+        let staging = root.join("pack-import");
+        fs::create_dir_all(staging.join("s")).unwrap();
+        fs::write(staging.join("s").join("map.png"), b"map").unwrap();
+        let committed: Value = serde_json::from_str(&commit_pack(
+            &json!({
+                "staging_root": staging,
+                "scenarios_dir": scenarios,
+                "rulesets_dir": root.join("rulesets"),
+                "session": "s",
+                "queue": {
+                    "session": "s", "ruleset": "gone", "title": "Quay", "scenario_id": "quay",
+                    "ops": [],
+                    "kit": {"tables": {"enemies": {"rat": {"id": "rat", "name": "Rat"}}}},
+                    "rows": [{
+                        "id": "map", "source": "map.png",
+                        "local": staging.join("s").join("map.png"),
+                        "action": "asset", "kind": "art", "slug": "map", "label": "Map",
+                        "selected": true
+                    }]
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+        assert_eq!(committed["ok"], false, "{committed}");
+        assert!(committed["issues"][0].as_str().unwrap().contains("gone"));
+        let left: Vec<_> = fs::read_dir(&scenarios)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(left, ["quay.art"]);
+        assert_eq!(fs::read(old_shelf.join("mine.png")).unwrap(), b"mine");
         let _ = fs::remove_dir_all(&root);
     }
 

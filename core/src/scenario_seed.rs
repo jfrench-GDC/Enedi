@@ -12,15 +12,13 @@ use crate::content;
 use crate::scenario_play;
 use crate::store::Store;
 
-/// Keys a table file may carry beside the scenario it plays.
-const TABLE_KEYS: &[&str] = &["procedures", "document", "secret"];
-
 /// Open a scenario for play. The document is the one [`content`] imported, so a
 /// file the reader refuses never reaches a table, and the campaign pins the
 /// revision it started from.
 pub fn campaign_from_scenario(path: &Path, campaign_id: &str) -> Result<Value, String> {
-    let (scenario, beside) = content::import_table_file(&path.to_string_lossy(), TABLE_KEYS)
-        .map_err(|err| format!("The scenario could not be read: {err}"))?;
+    let (scenario, beside) =
+        content::import_table_file(&path.to_string_lossy(), content::TABLE_KEYS)
+            .map_err(|err| format!("The scenario could not be read: {err}"))?;
     let bare = Value::Object(beside.clone());
     let source = scenario.as_ref().unwrap_or(&bare);
     let title = source

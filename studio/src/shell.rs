@@ -1599,6 +1599,12 @@ fn actions(s: &Studio, k: &Kit) -> El {
             .build(k)
             .key("check"),
     );
+    let band = if s.surface == Surface::Board && s.scenario.is_some() {
+        band.child(export_button(k, "Export YAML", "yaml"))
+            .child(export_button(k, "Export JSON", "json"))
+    } else {
+        band
+    };
     if locked {
         let copy_id = match s.surface {
             Surface::Rules => s.book.clone().unwrap_or_default(),
@@ -1642,6 +1648,15 @@ fn actions(s: &Studio, k: &Kit) -> El {
         ));
     }
     band
+}
+
+fn export_button(k: &Kit, label: &'static str, encoding: &'static str) -> El {
+    Button::new(label)
+        .variant(ButtonVariant::Outline)
+        .help("Save this scenario as a file you can import again")
+        .on_press(move |s: &mut Studio| s.export_scenario(encoding))
+        .build(k)
+        .key(format!("export-{encoding}"))
 }
 
 /// Pending "New campaign?" confirm — toast + Play button label, never sticky chrome.
