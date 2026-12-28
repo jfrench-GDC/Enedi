@@ -613,6 +613,12 @@ impl Studio {
                         crate::commands::settle_last(!dropped);
                     }
                     self.status = err;
+                    if let Some(line) = note.unsaid {
+                        // Anything typed meanwhile stays.
+                        if self.desk_line.text.trim().is_empty() {
+                            self.desk_line = TextEdit::new(&line);
+                        }
+                    }
                 } else if note.acted {
                     crate::commands::settle_last(true);
                 }

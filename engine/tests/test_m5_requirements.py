@@ -47,6 +47,7 @@ def test_requirement_21_the_scenario_is_played_by_every_seat() -> None:
         "requirement_21_a_retry_changes_nothing_twice_and_a_failed_save_changes_nothing",
         "requirement_21_the_desk_paths_play_the_scenario_for_their_own_seat",
         "requirement_21_a_person_runs_the_whole_game_to_its_ending_without_a_model",
+        "requirement_21_a_rule_that_ends_the_game_ends_it_for_the_table",
     }
 
 
@@ -61,6 +62,9 @@ def test_requirement_23_the_book_reads_the_rule_the_engine_runs() -> None:
         "requirement_23_one_edit_reaches_its_words_its_play_and_only_its_evidence",
         "requirement_23_an_entry_moves_to_the_engine_and_undo_puts_it_back",
         "requirement_23_a_rule_written_in_the_book_opens_in_the_engine",
+        "requirement_23_a_moved_table_clock_or_track_is_written_once",
+        "requirement_23_a_travel_talk_or_clock_rule_is_read_and_goes_stale",
+        "requirement_23_a_topic_and_an_alarm_are_read_in_the_book",
     }
 
 
@@ -91,6 +95,7 @@ def test_requirement_28_one_way_to_save_load_import_and_version() -> None:
         "requirement_28_a_scenario_goes_in_and_out_and_plays_the_same",
         "requirement_28_the_design_sheet_saves_on_a_table_with_attached_rules",
         "requirement_28_an_added_chapter_keeps_its_words_place_and_reader",
+        "requirement_28_an_import_names_the_pdf_text_it_left_out",
     }
     # Saved games, their migration and their recovery.
     run(sys.executable, "-m", "pytest", "-q", "tests/test_m3_persistence.py", cwd=ROOT / "engine")
