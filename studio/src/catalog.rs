@@ -297,7 +297,7 @@ fn create_scenario_in_page(payload: &serde_json::Value) -> Result<serde_json::Va
     });
     let text = format!(
         "# Written by the scenario editor.\n{}",
-        serde_yaml::to_string(&document).map_err(|err| err.to_string())?
+        enedi_core::yaml_out::to_string(&document)?
     );
     crate::net::table_json(
         "POST",

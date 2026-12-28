@@ -1450,7 +1450,60 @@ pub mod tests {
             .unwrap_or_else(|| panic!("Red Townsman missing after restart: {state}"));
         assert_eq!(after, wounded, "{state}");
         drop(resumed);
+        stats_replays_the_table(&db, &scenario);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Stats finds the table that was just played and says that its dice were
+    /// live. A seeded game of the same scenario ends in the same place when it
+    /// is played again, and a log that someone changed does not.
+    fn stats_replays_the_table(db: &Path, scenario: &Path) {
+        enedi_core::catalog_worker::set_home(|| enedi_core::catalog_worker::Home {
+            python: worker_python(),
+            engine: crate::hold::engine_root(),
+            content: crate::hold::content_root(),
+        });
+        let ask = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|word| word.to_string()).collect();
+            enedi_core::stats::query(db.to_str().unwrap(), "", &args)
+                .expect("Stats answers")
+                .expect("Stats knows the command")
+        };
+        let live = ask(&["--cmd", "replay", "--campaign", "minster-requiem"]);
+        assert_eq!(live["reason"], "non_deterministic", "{live}");
+
+        let file = scenario.to_str().unwrap();
+        let batch = ask(&[
+            "--cmd",
+            "batch",
+            "--scenario",
+            file,
+            "--n-det",
+            "1",
+            "--n-live",
+            "0",
+            "--step-cap",
+            "12",
+        ]);
+        let game = batch["runs"][0]["campaign_id"].as_str().unwrap();
+        assert_eq!(batch["runs"][0]["steps"], 12, "{batch}");
+        let played = ask(&["--cmd", "replay", "--campaign", game]);
+        assert_eq!(played["ok"], true, "{played}");
+
+        let beside = enedi_core::catalog_worker::catalog_database(db.to_str().unwrap());
+        let edit = "import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+done = db.execute(\"DELETE FROM action_log WHERE campaign_id = ? AND spec LIKE '%move%'\", sys.argv[2:])
+db.commit()
+print(done.rowcount)";
+        let done = std::process::Command::new(worker_python())
+            .args(["-c", edit, &beside, game])
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+        assert_ne!(String::from_utf8_lossy(&done.stdout).trim(), "0");
+        let changed = ask(&["--cmd", "replay", "--campaign", game]);
+        assert_ne!(changed["ok"], true, "{changed}");
     }
 
     pub fn a_saved_campaign_stays_on_its_version_until_it_is_moved() {

@@ -2600,15 +2600,21 @@ fn preview_controls(s: &Studio, k: &Kit, proc: &Value) -> El {
         }
     }
     let ruleset = s.book.clone().unwrap_or_default();
-    let key = preview_key(s, &id, "result");
+    let tested = s.try_evidence(&id);
     panel = panel.child(press(k, "Run this case", "try-case", true, move |s| {
         try_it(s, &ruleset, &id)
     }));
-    if let Some(result) = s.drafts.get(&key) {
+    if let Some((result, current)) = tested {
         panel = panel
             .child(crate::paper::hairline())
             .child(crate::paper::label(k, "Last result"));
-        for line in result.text.lines() {
+        if !current {
+            panel = panel.child(
+                crate::paper::support(k, "The rule changed after this test. Run it again.")
+                    .key("try-result-stale"),
+            );
+        }
+        for line in result.lines() {
             panel = panel.child(crate::paper::support(k, line));
         }
     }
@@ -4767,8 +4773,7 @@ pub fn try_it(s: &mut Studio, ruleset: &str, procedure: &str) {
         Ok(body) => render_sample(&body),
         Err(error) => error,
     };
-    let key = preview_key(s, procedure, "result");
-    remember(s, &key, &result);
+    s.keep_try_evidence(procedure, &result);
     note(&result);
 }
 

@@ -12,6 +12,12 @@ runs:
         channel=$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
         rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
         cargo --version
+    - name: Install what Studio needs to compile
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
     - name: Build and install the checkout's Python extension
       shell: bash
       run: |

@@ -65,16 +65,28 @@ pub fn merge(current: &Value, posted: &Value) -> Value {
     merged
 }
 
+/// The reader's refusals end with what became of an import. A check imports
+/// nothing, so it leaves that out.
+fn as_checked(issue: &str) -> String {
+    issue.replace(" This file was not imported.", "")
+}
+
 /// `{ok, issues, warnings, document}`. An issue stops the save.
 pub fn check(document: &Value) -> Value {
-    let text = serde_yaml::to_string(document).unwrap_or_default();
+    let text = crate::yaml_out::to_string(document).unwrap_or_default();
     let report: Value = serde_json::from_str(&content::import_scenario(&text)).unwrap_or(json!({}));
     let (warnings, issues): (Vec<String>, Vec<String>) = if report["ok"] == json!(true) {
         scenario_check::issues(&report["document"])
             .into_iter()
             .partition(|issue| issue.starts_with("warning:"))
     } else {
-        (Vec::new(), refusals(&report))
+        (
+            Vec::new(),
+            refusals(&report)
+                .iter()
+                .map(|issue| as_checked(issue))
+                .collect(),
+        )
     };
     json!({"ok": issues.is_empty(), "issues": issues, "warnings": warnings, "document": document})
 }
@@ -85,7 +97,8 @@ pub fn check_file(path: &std::path::Path) -> Result<Value, String> {
     let held = crate::scenario_file::read(path)
         .map_err(|err| format!("{} could not be read: {err}", path.display()))?;
     let journal = held.journal.as_ref().map(|(_, text)| text.as_str());
-    let (scenario, _) = content::table_text(&held.text, journal)?;
+    let (scenario, _) =
+        content::table_text(&held.text, journal).map_err(|issue| as_checked(&issue))?;
     Ok(check(&scenario.ok_or(
         "The file has no places, so it is not a scenario.",
     )?))
@@ -118,14 +131,14 @@ pub fn written(
     merged: &Value,
     beside: &Map<String, Value>,
 ) -> Result<Source, String> {
-    let yaml = |value: &Value| serde_yaml::to_string(value).map_err(|err| err.to_string());
+    let yaml = |value: &Value| crate::yaml_out::to_string(value);
     let mut main = merged.clone();
     let name = merged["journal_file"].as_str().unwrap_or("").trim();
     let mut journal = None;
     if !name.is_empty() {
         // Entries written in the scenario itself move to the journal's file too.
-        let split = serde_yaml::from_str::<Value>(&held.text)
-            .is_ok_and(|file| file.get("journal").is_some());
+        let split =
+            crate::yaml_out::read(&held.text).is_ok_and(|file| file.get("journal").is_some());
         if let Some(rows) = merged.get("journal") {
             if split || current.get("journal") != Some(rows) {
                 journal = Some((

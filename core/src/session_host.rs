@@ -744,6 +744,14 @@ fn apply_attached(
             );
         }
     }
+    // A choice that an ending rule still waits for can be answered.
+    let waiting = campaign.get("pending").is_some_and(|row| !row.is_null());
+    if scenario_play::over(campaign)
+        && !waiting
+        && role_for(state, connection_id, &Value::Null) != "gm"
+    {
+        return refusal(state, "REFUSED", scenario_play::OVER.into(), None);
+    }
     let mut applied = match apply_command(&session.to_string(), &command.to_string()) {
         Ok(body) => match serde_json::from_str::<Value>(&body) {
             Ok(value) => value,
@@ -776,10 +784,8 @@ fn apply_attached(
             }
             object.insert("session".into(), session);
         }
-        if let Some(status) = applied.get("status") {
-            object.insert("status".into(), status.clone());
-        }
     }
+    scenario_play::settle_rule(&mut saved);
     if applied.get("status").and_then(Value::as_str) == Some("completed") {
         let actor = command.get("actor").and_then(Value::as_str).unwrap_or("");
         for fact in applied
@@ -842,8 +848,6 @@ fn apply_attached(
     if let Some(id) = command.get("id").and_then(Value::as_str) {
         let mut stored = body.clone();
         if let Some(stored_object) = stored.as_object_mut() {
-            // The state holds every earlier receipt. Keeping it here doubles the save.
-            stored_object.remove("state");
             stored_object.insert("command".into(), command.clone());
             stored_object.insert("payload".into(), command_payload(&command));
         }
@@ -3453,7 +3457,7 @@ mod tests {
         assert_eq!(played["result"]["status"], "completed");
         assert_eq!(
             played["state"]["campaigns"]["dock-campaign"]["status"],
-            "completed"
+            "active"
         );
         assert_eq!(played["result"]["session"]["done_procs"], json!(["mark"]));
         let again = call(json!({

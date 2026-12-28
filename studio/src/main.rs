@@ -155,7 +155,15 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .child(shell::frame(s, cx, &k, sidebar, main, inspector))
         .children(layer)
         .on_layout_tx(|s: &mut Studio, size, tx: &mut Tx| {
-            if cfg!(test) || s.display_fit {
+            // The navigation would take over half of a phone, so it folds on arrival there.
+            let phone = s.phone.get();
+            if phone && !s.phone_folded {
+                s.sidebar.set_open(false);
+            }
+            s.phone_folded = phone;
+            // A browser owns its window: asking for a size there only stretches the page
+            // below its bottom edge.
+            if cfg!(any(test, target_arch = "wasm32")) || s.display_fit {
                 return;
             }
             s.display_fit = true;
@@ -2550,6 +2558,223 @@ mod tests {
         assert_eq!(generated.owner, "procedures.search");
     }
 
+    /// A rule written as a topic or an alarm has its own words in the Book, and
+    /// they open where it is edited.
+    #[test]
+    fn requirement_23_a_topic_and_an_alarm_are_read_in_the_book() {
+        use serde_json::json;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("One Tide");
+        rt.state.write_ruleset();
+        rt.state.set_mechanic(
+            "procedures",
+            json!({
+                "version": 1, "revision": "1", "procedures": [],
+                "tracks": [{"id": "doom", "label": "Doom", "min": 0, "max": 4, "owner": "shared"}],
+                "journeys": {
+                    "version": 1,
+                    "topics": [{"id": "tide", "label": "Ask about the tide", "person": "mara",
+                                "gives": [{"do": "clock", "track": "doom", "by": 1}]}],
+                    "alarms": [{"id": "bell", "label": "The bell", "track": "doom", "at": 4,
+                                "gives": [], "resets": true}],
+                },
+            }),
+        );
+        let sections = rt.state.generated_reading();
+        for (kind, says) in [
+            ("derived", "raises Doom by 1"),
+            ("automatic", "when Doom reaches 4"),
+        ] {
+            let section = sections.iter().find(|section| section.kind == kind);
+            let section = section.expect(kind);
+            assert!(section.generated.contains(says), "{}", section.generated);
+            rt.state.open_reading(kind, &section.id);
+            assert_eq!(rt.state.draft_mut("@engine.value_section").text, "play");
+        }
+    }
+
+    /// One changed number: the readable rule follows it, the play changes, and only
+    /// the advice and the test that belong to that rule are marked, also after a save.
+    #[test]
+    fn requirement_23_one_edit_reaches_its_words_its_play_and_only_its_evidence() {
+        use model::DesignTool;
+        use serde_json::json;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("One Edit");
+        rt.state.write_ruleset();
+        rt.state.set_mechanic("target", json!(1));
+        rt.state.set_mechanic("price", json!(2));
+        rt.state.set_mechanic(
+            "procedures",
+            json!({
+                "version": 1, "revision": "1",
+                "resources": [{"id": "gold", "label": "Gold", "min": 0, "max": 9, "initial": 5, "owner": "personal"}],
+                "values": [
+                    {"id": "target", "label": "Target", "type": "number", "initial": 1},
+                    {"id": "price", "label": "Price", "type": "number", "initial": 2},
+                ],
+                "procedures": [
+                    {"id": "search", "label": "Search", "actor": "self", "player_action": true, "inputs": [],
+                     "outputs": [{"name": "success", "type": "boolean"}],
+                     "steps": [
+                        {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 20, "mode": "sum",
+                         "against": {"ref": "value.target"}},
+                        {"op": "set", "name": "success", "type": "boolean", "value": {
+                            "calc": "gte", "of": [{"read": "die", "reading": "margin"}, {"lit": 0}]}},
+                     ]},
+                    {"id": "shop", "label": "Shop", "actor": "self", "player_action": true, "inputs": [],
+                     "outputs": [],
+                     "steps": [{"op": "adjust", "resource": "gold", "amount": {
+                        "calc": "sub", "of": [{"lit": 0}, {"ref": "value.price"}]}}]},
+                ],
+            }),
+        );
+        let found = |rt: &Runtime<Studio>| {
+            procedure_ui::sample_procedure(&rt.state, "one-edit", "search").expect("play")["result"]
+                ["outputs"]["success"]
+                .clone()
+        };
+        for (id, words) in [("search", "Bring a lamp."), ("shop", "Haggle first.")] {
+            rt.state.draft_mut(&format!("@book.note.{id}")).text = words.into();
+            rt.state.write_book_note(id);
+            procedure_ui::try_it(&mut rt.state, "one-edit", id);
+            assert!(rt.state.try_evidence(id).expect("a result").1);
+        }
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("book-tested-search").is_some());
+        assert!(rt.find("book-stale-search").is_none());
+        assert_eq!(found(&rt), true);
+
+        rt.state.set_mechanic("target", json!(21));
+        rt.invalidate();
+        settle(&mut rt);
+        let words = |rt: &Runtime<Studio>, id: &str| {
+            let sections = rt.state.generated_reading();
+            let section = sections.iter().find(|section| section.id == id);
+            section.expect("a section").generated.clone()
+        };
+        assert!(words(&rt, "search").contains("against Target (21)"));
+        assert!(words(&rt, "shop").contains("Price (2)"));
+        assert_eq!(found(&rt), false, "the edit changes the play");
+        assert!(rt.find("book-stale-search").is_some());
+        assert!(rt.find("book-untested-search").is_some());
+        assert!(!rt.state.advice_is_stale("shop"));
+        assert!(rt.state.try_evidence("shop").expect("a result").1);
+
+        let dir = std::env::temp_dir().join(format!("studio-one-edit-{}", std::process::id()));
+        let book = crate::rules_catalog::in_overlay(&dir, || {
+            let mut book = rt.state.open_book_doc().unwrap().clone();
+            book.revision = String::new();
+            crate::rules_catalog::save(&book, false).expect("saved");
+            let (_, books, _) = crate::rules_catalog::load().expect("loaded");
+            books
+                .into_iter()
+                .find(|book| book.id == "one-edit")
+                .unwrap()
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        *rt.state
+            .books
+            .iter_mut()
+            .find(|held| held.id == "one-edit")
+            .unwrap() = book;
+        assert_eq!(rt.state.advice_text("search"), "Bring a lamp.");
+        assert!(rt.state.advice_is_stale("search"));
+        assert!(!rt.state.advice_is_stale("shop"));
+
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "book-confirm-search");
+        settle(&mut rt);
+        assert!(rt.find("book-stale-search").is_none());
+        click(&mut rt, "book-test-search");
+        settle(&mut rt);
+        assert!(rt.state.try_evidence("search").expect("a result").1);
+    }
+
+    #[test]
+    fn requirement_23_an_entry_moves_to_the_engine_and_undo_puts_it_back() {
+        use serde_json::json;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Moved Rule");
+        rt.state.write_ruleset();
+        rt.state.show_design(model::DesignTool::Book);
+        rt.state.add_rule_chapter("resolution");
+        rt.state.add_rule_entry(model::EntryKind::Resolution);
+        let id = rt.state.selected_rule_entry().unwrap().id.clone();
+        for (key, text) in [("die-sides", "20"), ("die-count", "1"), ("target", "12")] {
+            let field = match key {
+                "die-sides" => model::RuleField::DieSides,
+                "die-count" => model::RuleField::DieCount,
+                _ => model::RuleField::Target,
+            };
+            rt.state.set_draft(&field.key(), text);
+            rt.state.write_rule_field(field);
+        }
+        rt.state.body_edit = rune::TextEdit::new("Climb when it matters.");
+        rt.state.write_body();
+        rt.state.inspector.set_open(true);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "entry-move-to-engine");
+        settle(&mut rt);
+        let entry = rt.state.selected_rule_entry().unwrap().clone();
+        assert_eq!(entry.kind, "rule");
+        assert_eq!(entry.text, "Climb when it matters.");
+        assert!(entry.details.die_sides.is_empty() && entry.details.target.is_empty());
+        let document = rt.state.mechanic("procedures").unwrap();
+        assert_eq!(document["procedures"][0]["steps"][0]["sides"], 20);
+        assert_eq!(
+            document["presents"]["studio_book"][&id]["entry"],
+            id.as_str()
+        );
+        assert!(rt.find("entry-move-to-engine").is_none());
+        assert!(!rt.state.passage_is_stale("resolution", &id));
+        let played = procedure_ui::sample_procedure(&rt.state, "moved-rule", &id).expect("play");
+        assert!(
+            played["result"]["outputs"]["success"].is_boolean(),
+            "{played}"
+        );
+
+        rt.state.undo_book();
+        assert_eq!(
+            rt.state.selected_rule_entry().unwrap().details.die_sides,
+            "20"
+        );
+        assert!(
+            rt.state
+                .mechanic("procedures")
+                .is_none_or(|doc| { doc["procedures"].as_array().is_none_or(Vec::is_empty) })
+        );
+        rt.state.redo_book();
+        assert_eq!(rt.state.selected_rule_entry().unwrap().kind, "rule");
+
+        // The rule now changes in Engine alone. Its wording is flagged, and undo
+        // does not write the rule a second time.
+        let mut changed = rt.state.mechanic("procedures").unwrap();
+        changed["procedures"][0]["steps"][0]["against"] = json!({"lit": 15});
+        rt.state.set_mechanic("procedures", changed.clone());
+        assert!(rt.state.passage_is_stale("resolution", &id));
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("entry-passage-stale").is_some());
+        rt.state.undo_book();
+        assert_eq!(rt.state.mechanic("procedures").unwrap(), changed);
+        assert_eq!(rt.state.selected_rule_entry().unwrap().kind, "rule");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "entry-passage-fits");
+        assert!(!rt.state.passage_is_stale("resolution", &id));
+    }
+
     #[test]
     fn a_changed_rule_drops_the_try_it_result_that_belonged_to_the_previous_rule() {
         use rune::TextEdit;
@@ -3807,6 +4032,19 @@ mod tests {
                     || card.get("id").and_then(|id| id.as_str()) == Some("card-1")),
             "Draw a card fills from Engine values, not Kit: {draw}"
         );
+    }
+
+    #[test]
+    fn a_phone_folds_the_navigation_and_keeps_its_toggle() {
+        let mut rt = studio();
+        assert!(rt.state.sidebar.is_open());
+        rt.set_viewport((390.0, 844.0), 2.0);
+        settle(&mut rt);
+        assert!(!rt.state.sidebar.is_open(), "the page has the whole phone");
+        rt.state.sidebar.set_open(true);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.state.sidebar.is_open(), "opened by hand, it stays");
     }
 
     /// Piles, cards, and a scene target on Engine values and the procedure.

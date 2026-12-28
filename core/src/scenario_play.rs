@@ -106,6 +106,9 @@ pub fn apply(campaign: &Value, command: &Value, by: Authority) -> Result<Value, 
     if matches!(by, Authority::Seat("")) {
         return Err("Choose a seat first.".into());
     }
+    if by != Authority::Gm && over(campaign) {
+        return Err(OVER.into());
+    }
     let mut next = campaign.clone();
     if !next["progress"].is_object() {
         let names = seats(campaign);
@@ -130,9 +133,10 @@ pub fn apply(campaign: &Value, command: &Value, by: Authority) -> Result<Value, 
                 return Err("Only a seated player talks to someone.".into());
             };
             let person = text(command, "npc");
+            // A hidden person gets the same answer as nobody, so a guess learns nothing.
             if !people_here(campaign)
                 .iter()
-                .any(|row| text(row, "id") == person)
+                .any(|row| text(row, "id") == person && !flag(row, "hidden"))
             {
                 return Err("Nobody by that name is here.".into());
             }
@@ -229,7 +233,66 @@ pub fn apply(campaign: &Value, command: &Value, by: Authority) -> Result<Value, 
         }
         _ => unreachable!("checked by is_scenario_command"),
     }
+    if matches!(kind, "move" | "travel" | "teleport" | "objective") {
+        settle_ending(&mut next);
+    }
     Ok(next)
+}
+
+/// The author marks the place where the story ends. The game ends when the
+/// party stands there and no objective that a seat can see is still open. It
+/// is lost when there were objectives and none was completed, and won
+/// otherwise. If the GM opens an objective again, the game goes on. An ending
+/// that a rule reached stays.
+fn settle_ending(next: &mut Value) {
+    let ending = text(document(next), "ending_location");
+    if ending.is_empty() || !next["session"]["ended"].is_null() {
+        return;
+    }
+    let here = text(next, "current_location");
+    let arrived = ending == here || ending == place_name(next, here);
+    let aims: Vec<String> = seats(next)
+        .iter()
+        .flat_map(|seat| seat_objectives(next, seat))
+        .map(|aim| text(&aim, "status").to_string())
+        .collect();
+    let open = aims
+        .iter()
+        .any(|status| matches!(status.as_str(), "open" | "in_progress"));
+    if arrived && !open {
+        let lost = !aims.is_empty() && aims.iter().all(|status| status != "complete");
+        next["status"] = json!(if lost { "lost" } else { "won" });
+    } else if open && over(next) {
+        next["status"] = json!("active");
+    }
+}
+
+/// What a player reads when they act after the end.
+pub const OVER: &str = "This game is over.";
+
+/// Whether the game has ended. Only the GM changes the table after that.
+pub fn over(campaign: &Value) -> bool {
+    matches!(text(campaign, "status"), "won" | "lost" | "ended")
+}
+
+/// The table's status once a rule has played. A rule's own result, such as
+/// "completed", says nothing about the game.
+pub fn settle_rule(campaign: &mut Value) {
+    let ended = &campaign["session"]["ended"];
+    if ended.is_null() {
+        if !over(campaign) {
+            campaign["status"] = json!("active");
+        }
+        return;
+    }
+    // Authors name an outcome in their own words. One that is neither a win nor
+    // a loss still ends the game.
+    let status = match ended.as_str().unwrap_or("").to_lowercase().as_str() {
+        "won" | "win" | "victory" | "success" | "passed" | "complete" => "won",
+        "lost" | "lose" | "loss" | "defeat" | "failure" | "failed" | "dead" | "death" => "lost",
+        _ => "ended",
+    };
+    campaign["status"] = json!(status);
 }
 
 /// Turn one proposal from a model into a scenario command. Anything the

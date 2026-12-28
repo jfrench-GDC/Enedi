@@ -117,11 +117,14 @@ fn requirement_28_the_terminal_gives_the_reasons_studio_gives_and_writes_nothing
         assert!(checked["issues"].to_string().contains(says), "{checked}");
         let editor: Value = serde_json::from_str(&content::import_scenario(&text)).unwrap();
         for reason in scenario_edit::refusals(&editor) {
+            // A check imports nothing, so it does not say that it did not.
+            let reason = reason.replace(" This file was not imported.", "");
             assert!(
                 checked["issues"][0].as_str().unwrap().contains(&reason),
                 "{reason}\n{checked}"
             );
         }
+        assert!(!checked.to_string().contains("not imported"), "{checked}");
         let (ok, refused) = run(
             &["import", path.to_str().unwrap(), library.to_str().unwrap()],
             "",
@@ -130,6 +133,28 @@ fn requirement_28_the_terminal_gives_the_reasons_studio_gives_and_writes_nothing
         let left = std::fs::read_dir(&library).map_or(0, |rows| rows.count());
         assert_eq!(left, 0, "{refused}");
     }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Many programs write an emoji in JSON as two escapes, which YAML refuses.
+#[test]
+fn requirement_28_a_json_scenario_with_escaped_letters_is_imported() {
+    let root = room("escapes");
+    let path = root.join("ghost.json");
+    std::fs::write(
+        &path,
+        r#"{"id": "ghost", "title": "Ghost \ud83d\udc7b", "ruleset": "r", "starting_location": "p",
+            "locations": [{"id": "p", "name": "P", "exits": []}], "party": [{"id": "a", "name": "A"}]}"#,
+    )
+    .unwrap();
+    let library = root.join("library");
+    let (ok, made) = run(
+        &["import", path.to_str().unwrap(), library.to_str().unwrap()],
+        "",
+    );
+    assert!(ok, "{made}");
+    let held = document(&library.join(made["file"].as_str().unwrap()));
+    assert_eq!(held["title"], "Ghost \u{1f47b}");
     std::fs::remove_dir_all(&root).unwrap();
 }
 

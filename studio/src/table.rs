@@ -372,6 +372,8 @@ pub struct DeskNote {
     pub message: Option<String>,
     /// True when this note is the reply to a desk action, not a plain refresh.
     pub acted: bool,
+    /// The line that got no reply, for the box it was typed in.
+    pub unsaid: Option<String>,
 }
 
 /// A scenario document fetched or saved for the in-play editor.
@@ -426,6 +428,27 @@ pub fn clear_seat() {
     if let Ok(mut pending) = box_.pending.lock() {
         *pending = None;
     }
+}
+
+/// Ask the table to stop waiting for the model. This does not queue behind the
+/// line it stops, whose own request then ends and brings the desk up to date.
+pub fn stop_turn(port: u16, token: &str, gm: bool) {
+    let token = token.to_string();
+    #[cfg(not(target_arch = "wasm32"))]
+    thread::spawn(move || {
+        crate::native_table::desk_http(
+            port,
+            &token,
+            gm,
+            "POST",
+            "/api/turn/stop",
+            Some(&Value::Null),
+        )
+    });
+    #[cfg(target_arch = "wasm32")]
+    crate::net::spawn(async move {
+        let _ = call(port, &token, gm, "POST", "/api/turn/stop", Some("{}")).await;
+    });
 }
 
 pub fn busy() -> bool {
@@ -603,6 +626,12 @@ async fn drain() {
         }
         let mut note = run_job(&job).await;
         note.acted = job.action.is_some();
+        note.unsaid = job
+            .action
+            .as_ref()
+            .filter(|(path, _)| path == "/api/turn" && note.error.is_some())
+            .and_then(|(_, body)| serde_json::from_str::<Value>(body).ok())
+            .and_then(|body| body["text"].as_str().map(str::to_owned));
         *inbox()
             .inflight
             .lock()
@@ -1364,6 +1393,107 @@ mod live_tests {
     #[test]
     fn studio_procedure_tables_reconnect_across_a_restart() {
         crate::native_table::tests::studio_procedure_tables_reconnect_across_a_restart();
+    }
+
+    /// One scenario through the parts of the Studio model: written on the board,
+    /// saved, kept when a save is refused, opened again, and played.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn requirement_27_a_scenario_is_written_saved_reopened_and_played() {
+        use crate::catalog::{apply_board_in, read_scenario};
+        use crate::model::Studio;
+
+        let root = std::env::temp_dir().join(format!("studio-model-27-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("rulesets")).unwrap();
+        std::fs::write(
+            root.join("rulesets/harbour.json"),
+            r#"{"id": "harbour", "procedures": {"procedures": [{"id": "mark", "steps": []}]}}"#,
+        )
+        .unwrap();
+        let path = root.join("pier.yaml");
+        std::fs::write(
+            &path,
+            "id: pier\ntitle: Pier\nruleset: harbour\nstarting_location: quay\n\
+             locations:\n- {id: quay, name: Quay}\nparty:\n- {id: ada, name: Ada}\n",
+        )
+        .unwrap();
+        let open = || {
+            let mut studio = Studio::sample();
+            let mut scene = read_scenario(&path).expect("the file opens");
+            scene.built_in = false;
+            studio.scenarios = vec![scene];
+            studio.open_scenario_board("pier");
+            studio
+        };
+        let save =
+            |studio: &Studio| apply_board_in(studio.open_scenario().unwrap(), false, false, &root);
+
+        // A second window opens the file before the first one saves it.
+        let mut late = open();
+        let mut studio = open();
+        studio.add_place();
+        studio.set_draft("name", "The Boathouse");
+        let place = studio.open_scenario().unwrap().places[1].id.clone();
+        studio.connect("quay", &place);
+        studio.add_layer();
+        studio.add_clock();
+        studio.set_draft("clock.0.text", "A bell rings.");
+        studio.add_feature_here();
+        studio.select_place(&place);
+        studio.add_person();
+        studio.set_draft("name", "Mara");
+        studio.add_item();
+        studio.set_draft("name", "A ledger");
+        studio.add_weapon();
+        studio.add_threat();
+        studio.set_draft("enemies", r#"[{"id": "rat", "name": "Rat", "hp": 2}]"#);
+        studio.add_sheet();
+        studio.add_aim();
+        studio.set_draft("name", "Cross the water");
+        studio.add_fact();
+        studio.set_draft("text", "The tide turns at nine.");
+        assert!(studio.has_unsaved());
+        let saved = save(&studio).expect("the first window saves");
+        assert_eq!(saved["ok"], true, "{saved}");
+        let written = std::fs::read_to_string(&path).unwrap();
+
+        late.select_place("quay");
+        late.set_draft("name", "Lost Quay");
+        let refused = save(&late);
+        assert!(
+            !refused.as_ref().is_ok_and(|reply| reply["ok"] == true),
+            "{refused:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
+        assert_eq!(late.open_scenario().unwrap().places[0].name, "Lost Quay");
+
+        let again = open();
+        let scene = again.open_scenario().unwrap();
+        assert_eq!(scene.places[1].name, "The Boathouse");
+        assert_eq!(scene.places[0].exits, [place.clone()]);
+        assert_eq!(scene.facts[0].text, "The tide turns at nine.");
+        assert_eq!(scene.people[0].name, "Mara");
+        assert_eq!(scene.aims[0].name, "Cross the water");
+        let count = |scene: &crate::model::Scenario| {
+            let place = &scene.places[1];
+            let rows = [place.layers.len(), place.clock.len(), place.features.len()];
+            let lists = [scene.items.len(), scene.threats.len(), scene.sheets.len()];
+            (rows, lists)
+        };
+        assert_eq!(count(scene), count(studio.open_scenario().unwrap()));
+        assert_eq!(count(scene), ([1, 1, 1], [2, 1, 2]));
+
+        let desk = crate::native_table::tests::start_pier(&path, &root.join("pier.sqlite"));
+        let ask = |method: &str, path: &str, body: Option<&Value>| {
+            crate::native_table::desk_http(desk.port, desk.token(), true, method, path, body)
+        };
+        let moved = serde_json::json!({"location": place});
+        ask("POST", "/api/move", Some(&moved)).expect("the party walks through the new door");
+        let state = ask("GET", "/api/state", None).unwrap();
+        assert_eq!(state["location"]["id"], place, "{state}");
+        drop(desk);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -157,6 +157,7 @@ fn say(host: &NativeHost, line: &str, as_gm: bool) -> Result<Value, String> {
         match table_ai::turn(host, connection_id, connection_token, "", line) {
             Turn::Done => Ok(()),
             Turn::Busy => Err("the table is still answering".into()),
+            Turn::Stopped => Err("the reply was stopped".into()),
             Turn::Refused(message) | Turn::Unanswered(message) => Err(message),
         }
     })?;

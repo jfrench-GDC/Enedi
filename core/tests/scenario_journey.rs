@@ -433,5 +433,14 @@ fn requirement_28_a_design_edit_saves_the_file_and_the_game_goes_on_with_it() {
         saved_campaign(database, "harbour").unwrap()["scenario"],
         live["scenario"]
     );
+
+    // Someone deletes the file. The sheet says so in plain words, and play goes on.
+    std::fs::remove_file(&path).unwrap();
+    let (status, gone) = ask_desk(port, "host", "GET", "/api/scenario", None);
+    assert_eq!(status, 400, "{gone}");
+    let said = gone["error"].as_str().unwrap();
+    assert!(said.contains("no longer in the library"), "{said}");
+    let (status, state) = ask_desk(port, "host", "GET", "/api/state", None);
+    assert_eq!(status, 200, "{state}");
     std::fs::remove_dir_all(&root).unwrap();
 }

@@ -243,7 +243,7 @@ fn refused(diagnostics: Vec<Diagnostic>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::Value;
 
@@ -289,11 +289,23 @@ mod tests {
     }
 
     fn lantern_ferry_pdf() -> Vec<u8> {
-        let stream = "BT /F1 24 Tf 40 80 Td (Lantern Ferry) Tj ET\n";
+        pdf("BT /F1 24 Tf 40 80 Td (Lantern Ferry) Tj ET\n")
+    }
+
+    /// A one-page PDF that writes each line under the last.
+    pub fn pdf_of(lines: &[&str]) -> Vec<u8> {
+        let rows: String = lines
+            .iter()
+            .map(|line| format!("({line}) Tj 0 -30 Td "))
+            .collect();
+        pdf(&format!("BT /F1 12 Tf 20 380 Td {rows}ET\n"))
+    }
+
+    fn pdf(stream: &str) -> Vec<u8> {
         let objects = [
             "1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n".to_string(),
             "2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n".to_string(),
-            "3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj\n".to_string(),
+            "3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 400] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj\n".to_string(),
             format!(
                 "4 0 obj<< /Length {} >>stream\n{stream}endstream\nendobj\n",
                 stream.len()

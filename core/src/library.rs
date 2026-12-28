@@ -401,6 +401,8 @@ pub fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// Rewrite a top-level `key:` of a scenario document.
 fn set_top_level(yaml: &str, key: &str, value: &str) -> String {
+    let value = crate::yaml_out::to_string(&value).unwrap_or_else(|_| value.to_string());
+    let value = value.trim_end();
     let mut done = false;
     yaml.lines()
         .map(|line| {
@@ -421,7 +423,7 @@ fn set_top_level(yaml: &str, key: &str, value: &str) -> String {
 }
 
 fn top_level(yaml: &str, key: &str) -> Option<String> {
-    let value: serde_yaml::Value = serde_yaml::from_str(yaml).ok()?;
+    let value: serde_yaml::Value = crate::yaml_out::read(yaml).ok()?;
     Some(value.get(key)?.as_str()?.trim().to_string())
 }
 

@@ -85,6 +85,7 @@ fn campaign() -> Value {
             {"id": "quay", "name": "The Quay", "description": "Wet boards.", "exits": ["loft"]},
             {"id": "loft", "name": "The Loft", "exits": ["quay"]}
         ],
+        "objectives": [{"name": "Find the boat"}],
         "party": [{"id": "ada", "name": "Ada"}, {"id": "bram", "name": "Bram"}]
     });
     let seats = vec!["ada".to_string(), "bram".to_string()];
@@ -299,6 +300,57 @@ fn the_other_seat_plays_on_while_the_model_writes() {
 }
 
 #[test]
+fn a_reply_can_be_stopped_and_arrives_to_nobody() {
+    let model = model();
+    let table = table("stopped", ai(&model.url));
+    let mut ada = Browser::seated(&table, "ada");
+    let mut bram = Browser::seated(&table, "bram");
+    let mut gm = Browser::open(&table, "host-secret");
+    let stop = |browser: &mut Browser| browser.send("POST", "/api/turn/stop", json!({}));
+    assert_eq!(ada.state()["can_stop_turn"], true);
+    let (status, idle) = stop(&mut ada);
+    assert_eq!(status, 409, "{idle}");
+
+    // First the player who spoke stops it, then the GM stops the second try.
+    for by_gm in [false, true] {
+        let mut asking = ada.clone();
+        let turn = thread::spawn(move || {
+            asking.send("POST", "/api/turn", json!({"text": "I climb the mast."}))
+        });
+        model.asked.recv_timeout(SOON).unwrap();
+        assert_eq!(bram.state()["can_stop_turn"], false);
+        let (status, refused) = stop(&mut bram);
+        assert_eq!(status, 409, "{refused}");
+        assert_eq!(bram.state()["turn_pending"], true);
+
+        let by = if by_gm { &mut gm } else { &mut ada };
+        assert_eq!(by.state()["can_stop_turn"], true);
+        assert_eq!(stop(by), (200, json!({"ok": true})));
+        let (status, body) = turn.join().unwrap();
+        assert_eq!(status, 409, "{body}");
+        assert!(body["error"].as_str().unwrap().contains("was stopped"));
+        assert_eq!(
+            spoken(&body["state"]),
+            vec![line("player", "I climb the mast.")]
+        );
+        // The model finishes afterwards, and the table never hears it.
+        model.say.send("You fall into the sea.".into()).unwrap();
+        assert_eq!(ada.state()["turn_pending"], false);
+    }
+
+    model.say.send("The mast holds.".into()).unwrap();
+    let (status, state) = ada.send("POST", "/api/turn", json!({"text": "I climb the mast."}));
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(
+        spoken(&state),
+        vec![
+            line("player", "I climb the mast."),
+            line("gm", "The mast holds.")
+        ]
+    );
+}
+
+#[test]
 fn a_model_that_is_down_keeps_the_line_and_says_so() {
     let gone = {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -352,6 +404,37 @@ fn the_model_moves_the_party_only_when_the_gm_allowed_it() {
         spoken(&state).last(),
         Some(&line("gm", "You climb to the loft."))
     );
+}
+
+#[test]
+fn a_reply_with_an_impossible_move_changes_nothing_at_all() {
+    let model = model();
+    let table = table("half", ai(&model.url));
+    let mut ada = Browser::seated(&table, "ada");
+    let mut gm = Browser::open(&table, "host-secret");
+    let allow =
+        json!({"op": "ai_permissions", "type": "ai_permissions", "allow": ["move", "objective"]});
+    let (status, allowed) = gm.send("POST", "/api/gm/act", allow);
+    assert_eq!(status, 200, "{allowed}");
+    let say = |place: &str| {
+        let actions = json!({"actions": [
+            {"type": "objective", "name": "Find the boat", "status": "failed"},
+            {"type": "move", "location": place},
+        ]});
+        format!("The boat is gone.\n```json\n{actions}\n```")
+    };
+
+    model.say.send(say("moon")).unwrap();
+    let (_, body) = ada.send("POST", "/api/turn", json!({"text": "Where to?"}));
+    let error = body["error"].as_str().unwrap();
+    assert!(error.contains("nothing else changed"), "{body}");
+    assert_eq!(body["state"]["objectives"][0]["status"], "open");
+
+    model.say.send(say("loft")).unwrap();
+    let (status, state) = ada.send("POST", "/api/turn", json!({"text": "Up, then."}));
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(state["location"]["id"], "loft");
+    assert_eq!(state["objectives"][0]["status"], "failed");
 }
 
 #[test]

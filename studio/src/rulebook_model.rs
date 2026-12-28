@@ -461,6 +461,9 @@ pub(super) struct BookSnap {
     chapter: String,
     selection: Selection,
     page: String,
+    /// The procedure document on each side of a rule that moved to Engine: the
+    /// one that must still be there, and the one to put back.
+    moved: Option<(serde_json::Value, serde_json::Value)>,
 }
 
 impl Chapter {
@@ -885,8 +888,11 @@ impl Studio {
         let Some(previous) = self.book_undo.pop() else {
             return;
         };
+        let Some(moved) = self.move_back(&previous) else {
+            return;
+        };
         if let Some(now) = self.capture_book() {
-            self.book_redo.push(now);
+            self.book_redo.push(BookSnap { moved, ..now });
         }
         self.book_coalesce = None;
         self.restore_book(previous);
@@ -896,11 +902,74 @@ impl Studio {
         let Some(next) = self.book_redo.pop() else {
             return;
         };
+        let Some(moved) = self.move_back(&next) else {
+            return;
+        };
         if let Some(now) = self.capture_book() {
-            self.book_undo.push(now);
+            self.book_undo.push(BookSnap { moved, ..now });
         }
         self.book_coalesce = None;
         self.restore_book(next);
+    }
+
+    /// Put a moved rule back where it was, and say how to move it again. `None`
+    /// when Engine changed it since: undo would then lose that work, or leave
+    /// the rule written twice.
+    #[allow(clippy::type_complexity)]
+    fn move_back(
+        &mut self,
+        snap: &BookSnap,
+    ) -> Option<Option<(serde_json::Value, serde_json::Value)>> {
+        let Some((there, back)) = snap.moved.clone() else {
+            return Some(None);
+        };
+        if self.mechanic("procedures").unwrap_or_default() != there {
+            self.status = "Engine changed after this rule moved. Change the rule there.".into();
+            return None;
+        }
+        if back.is_null() {
+            let open = self.book.clone();
+            if let Some(book) = self
+                .books
+                .iter_mut()
+                .find(|book| Some(&book.id) == open.as_ref())
+            {
+                book.mechanics.remove("procedures");
+            }
+        } else {
+            self.set_mechanic("procedures", back.clone());
+        }
+        Some(Some((back, there)))
+    }
+
+    /// Start an undo step for a rule that moves to Engine.
+    pub(crate) fn remember_move(&mut self) {
+        self.remember_book(None);
+        let before = self.mechanic("procedures").unwrap_or_default();
+        if let Some(snap) = self.book_undo.last_mut() {
+            snap.moved = Some((serde_json::Value::Null, before));
+        }
+    }
+
+    /// The move is done. Undo works while Engine still holds this document.
+    pub(crate) fn settle_move(&mut self) {
+        let after = self.mechanic("procedures").unwrap_or_default();
+        if let Some((there, _)) = self
+            .book_undo
+            .last_mut()
+            .and_then(|snap| snap.moved.as_mut())
+        {
+            *there = after;
+        }
+        self.load_fields();
+    }
+
+    /// Replace the open entry with the same entry, rewritten.
+    pub(crate) fn put_rule_entry(&mut self, next: Entry) {
+        self.edit_rule_entry(|entry| {
+            *entry = next;
+            true
+        });
     }
 
     pub(super) fn remember_book(&mut self, key: Option<&str>) {
@@ -931,6 +1000,7 @@ impl Studio {
             chapter: self.chapter.clone(),
             selection: self.selection.clone(),
             page: self.book_page().to_string(),
+            moved: None,
         })
     }
 
@@ -941,6 +1011,7 @@ impl Studio {
             chapter,
             selection,
             page,
+            moved: _,
         } = snap;
         if let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) {
             book.chapters = chapters;

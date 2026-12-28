@@ -1018,7 +1018,8 @@ fn render_player() {
             mode
         }
     });
-    let story = crate::story::scene_html(&state, &mode);
+    let mut story = crate::story::scene_html(&state, &mode);
+    story.push_str(&crate::story::ending_html(&state));
     let dice = pool_dice(&state);
     let (resources, authored_actions) = ui::authored_play(&state, true);
     let mut actions = authored_actions;

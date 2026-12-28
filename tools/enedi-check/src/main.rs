@@ -1355,7 +1355,8 @@ fn run_rustfmt(
 /// changed file fails a comment-only edit of a crate root because the sibling
 /// modules are absent. The snapshot therefore contains every tracked Rust file
 /// in that file's crate, read from the same view, and rustfmt checks only the
-/// paths that changed.
+/// paths that changed. A module that the crate takes from another crate by a
+/// `path` attribute is included too.
 fn materialize(root: &Path, view: &View, changes: &[Change]) -> Result<Option<PathBuf>, String> {
     if matches!(view, View::Worktree) {
         return Ok(None);
@@ -1372,6 +1373,18 @@ fn materialize(root: &Path, view: &View, changes: &[Change]) -> Result<Option<Pa
             }
         }
         expand_modules(root, view, &change.path, &mut files)?;
+    }
+    // A crate can share a module of another crate through a `path` attribute.
+    let mut shared = Vec::new();
+    for path in &files {
+        if let Ok(text) = file_text(root, path, view) {
+            shared.extend(path_modules(path, &text));
+        }
+    }
+    for path in shared {
+        if blob_exists(root, view, &path) {
+            expand_modules(root, view, &path, &mut files)?;
+        }
     }
     for path in &files {
         let bytes = match file_bytes(root, path, view) {
@@ -1478,6 +1491,31 @@ fn expand_modules(
         }
     }
     Ok(())
+}
+
+/// The files that `#[path = "..."]` names, from the repository root.
+fn path_modules(file: &str, text: &str) -> Vec<String> {
+    let parent = Path::new(file).parent().unwrap_or(Path::new(""));
+    text.lines()
+        .filter_map(|line| {
+            let named = line
+                .trim()
+                .strip_prefix("#[path = \"")?
+                .strip_suffix("\"]")?;
+            let mut parts: Vec<&str> = Vec::new();
+            let joined = parent.join(named).to_string_lossy().replace('\\', "/");
+            for part in joined.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        parts.pop()?;
+                    }
+                    part => parts.push(part),
+                }
+            }
+            Some(parts.join("/"))
+        })
+        .collect()
 }
 
 fn module_names(text: &str) -> Vec<String> {

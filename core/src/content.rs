@@ -169,7 +169,7 @@ pub fn export_saved(document: &str, encoding: &str) -> String {
         // importer does not read back.
         "yaml" => serde_json::to_value(&saved)
             .map_err(|err| err.to_string())
-            .and_then(|value| serde_yaml::to_string(&value).map_err(|err| err.to_string())),
+            .and_then(|value| crate::yaml_out::to_string(&value)),
         _ => unreachable!("encoding is checked above"),
     };
     match body {
@@ -1347,7 +1347,7 @@ pub fn export_scenario(document: &str, encoding: &str) -> String {
     };
     let body = match encoding {
         "json" => serde_json::to_string(&saved).map_err(|err| err.to_string()),
-        "yaml" => serde_yaml::to_string(&saved).map_err(|err| err.to_string()),
+        "yaml" => crate::yaml_out::to_string(&saved),
         _ => unreachable!("encoding is checked above"),
     };
     match body {
@@ -2181,6 +2181,10 @@ fn fact_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
             return Some(problem);
         }
         drop_if_blank(fact, "kind");
+        // Older Studio versions wrote "fact" for a fact about the world.
+        if fact.get("kind").and_then(Value::as_str) == Some("fact") {
+            fact.insert("kind".into(), json!("world"));
+        }
         match fact.get("kind").and_then(Value::as_str) {
             None => {}
             Some(kind) if FACT_KINDS.contains(&kind) => {}
@@ -3754,6 +3758,12 @@ mod tests {
             refused_person["diagnostics"][0]["path"],
             "/facts/0/known_by/0"
         );
+
+        let mut older = with_cold(with_maren(corridor()));
+        older["facts"][0]["kind"] = json!("fact");
+        let opened = parsed(&import_scenario(&older.to_string()));
+        assert_eq!(opened["ok"], json!(true), "{opened}");
+        assert_eq!(opened["document"]["facts"][0]["kind"], "world");
 
         let mut kind = with_cold(with_maren(corridor()));
         kind["facts"][0]["kind"] = json!("rumour");
