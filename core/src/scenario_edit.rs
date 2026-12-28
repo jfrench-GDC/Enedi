@@ -79,6 +79,18 @@ pub fn check(document: &Value) -> Value {
     json!({"ok": issues.is_empty(), "issues": issues, "warnings": warnings, "document": document})
 }
 
+/// [`check`] a file that may be a table file, with the journal beside it.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check_file(path: &std::path::Path) -> Result<Value, String> {
+    let held = crate::scenario_file::read(path)
+        .map_err(|err| format!("{} could not be read: {err}", path.display()))?;
+    let journal = held.journal.as_ref().map(|(_, text)| text.as_str());
+    let (scenario, _) = content::table_text(&held.text, journal)?;
+    Ok(check(&scenario.ok_or(
+        "The file has no places, so it is not a scenario.",
+    )?))
+}
+
 /// What an import refused, one line for each problem.
 pub fn refusals(report: &Value) -> Vec<String> {
     report["diagnostics"]
