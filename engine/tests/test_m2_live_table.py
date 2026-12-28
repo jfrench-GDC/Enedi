@@ -114,9 +114,7 @@ class LiveTable(unittest.TestCase):
         call, asked = session_host._call, []
 
         def measured(request):
-            # The campaign keeps its own event log. Everything else must stay the same size.
-            state = {key: row for key, row in request["state"].items() if key not in ("campaigns", "previous")}
-            asked[-1] += len(json.dumps(state))
+            asked[-1] += len(json.dumps(request))
             return call(request)
 
         with patch.object(session_host, "_call", measured):
@@ -124,7 +122,12 @@ class LiveTable(unittest.TestCase):
                 asked.append(0)
                 self.signal(f"signal-{turn}")
         self.assertLess(asked[29], asked[4] * 1.1, asked)
-        self.assertEqual(len(self.saved()["receipts"]), 30)
+        saved = self.saved()
+        self.assertEqual(len(saved["receipts"]), 30)
+        # The event log stays behind, and the save still holds all of it.
+        campaign, = saved["campaigns"].values()
+        self.assertGreater(len(campaign["events"]), 29)
+        self.assertNotIn("held-log", json.dumps(saved))
         # An early command is still known, although its receipt no longer travels each time.
         self.signal("signal-2")
         self.assertEqual(self.store(), 30)
