@@ -267,7 +267,9 @@ class TestDesignModeStateGains(unittest.TestCase):
         forged = call("/api/character", {"dice": dice, "hp": 15, "sanity": 10})
         self.assertTrue(forged["pc"]["vitals_chosen"])
         call("/api/glance", {})
-        rolled = call("/api/round", {})
+        parked = call("/api/round", {})
+        self.assertEqual(parked.get("waiting"), "Waiting for the roll")
+        rolled = call("/api/act", {"type": "continue_roll"})
         self.assertTrue(rolled["last_shown"])
         active = self.app.engine.campaign.id
 

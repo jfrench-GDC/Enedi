@@ -38,6 +38,10 @@ class TurnResult:
     actions: list = field(default_factory=list)
     results: list = field(default_factory=list)  # engine results, incl. rejections
     rejections: list = field(default_factory=list)
+    remaining: list = field(default_factory=list)
+    injected_look: bool = False
+    injected_move: bool = False
+    parked: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -2084,24 +2088,72 @@ class Session:
 
         results: list[dict] = []
         rejections: list[dict] = []
+        ordered = self.engine.order_quorum_actions(actions)
+        remaining = self._run_turn_actions(ordered, results, rejections)
+        if remaining is not None:
+            tr = TurnResult(
+                player_text=player_text, narration=narration, actions=actions,
+                results=results, rejections=rejections, remaining=remaining,
+                injected_look=injected_look, injected_move=injected_move, parked=True,
+            )
+            self.turns.append(tr)
+            return tr
+        return self._finish_turn_narration(
+            player_text, narration, actions, results, rejections,
+            injected_look=injected_look, injected_move=injected_move,
+        )
 
-        def _run(specs: list) -> None:
-            for spec in specs:
-                try:
-                    results.append(execute_action(spec, self.engine))
-                    for extra in self.engine._results:
-                        if extra.get("kind") == "omen" and extra not in results:
-                            results.append(extra)
-                except EngineError as e:
-                    # Rejected action: the world is unchanged. Surface it for narration.
-                    rejections.append({"action": spec, "reason": str(e),
-                                       "player": e.player_message})
-                except (KeyError, DiceError, ValueError, TypeError) as e:
-                    # Bad amount/bonus (or other non-numeric LLM fields) must not
-                    # crash the turn — treat like a rejected action.
-                    rejections.append({"action": spec, "reason": f"bad action: {e}"})
+    def _run_turn_actions(self, specs: list, results: list, rejections: list) -> list | None:
+        """Run specs until one parks. Return the unrun tail, or None when all ran."""
+        for index, spec in enumerate(specs):
+            try:
+                result = execute_action(spec, self.engine)
+                results.append(result)
+                for extra in self.engine._results:
+                    if extra.get("kind") == "omen" and extra not in results:
+                        results.append(extra)
+                if result.get("status") == "waiting_roll":
+                    return list(specs[index + 1:])
+            except EngineError as e:
+                # Rejected action: the world is unchanged. Surface it for narration.
+                rejections.append({"action": spec, "reason": str(e),
+                                   "player": e.player_message})
+            except (KeyError, DiceError, ValueError, TypeError) as e:
+                # Bad amount/bonus (or other non-numeric LLM fields) must not
+                # crash the turn — treat like a rejected action.
+                rejections.append({"action": spec, "reason": f"bad action: {e}"})
+        return None
 
-        _run(self.engine.order_quorum_actions(actions))
+    def continue_parked_turn(self, tr: TurnResult, finished: dict) -> TurnResult:
+        """Replace the parked receipt with the finished draw, then run the rest."""
+        results = list(tr.results)
+        for index, result in enumerate(results):
+            if isinstance(result, dict) and result.get("status") == "waiting_roll":
+                results[index] = finished
+                break
+        rejections = list(tr.rejections)
+        remaining = self._run_turn_actions(list(tr.remaining), results, rejections)
+        if remaining is not None:
+            parked = TurnResult(
+                player_text=tr.player_text, narration=tr.narration, actions=tr.actions,
+                results=results, rejections=rejections, remaining=remaining,
+                injected_look=tr.injected_look, injected_move=tr.injected_move, parked=True,
+            )
+            if self.turns:
+                self.turns[-1] = parked
+            return parked
+        finished_turn = self._finish_turn_narration(
+            tr.player_text, tr.narration, tr.actions, results, rejections,
+            injected_look=tr.injected_look, injected_move=tr.injected_move,
+            replace_last=True,
+        )
+        return finished_turn
+
+    def _finish_turn_narration(
+        self, player_text: str, narration: str, actions: list, results: list,
+        rejections: list, *, injected_look: bool, injected_move: bool,
+        replace_last: bool = False,
+    ) -> TurnResult:
         # A check or a look is unresolved fiction until the GM hears the result
         # and answers in character. One follow-up, so this cannot loop.
         looked = any(r.get("kind") == "look" for r in results)
@@ -2149,14 +2201,31 @@ class Session:
                     getattr(getattr(self.engine, "store", None), "mirror", None),
                 )
             actions = actions + list(follow.actions)
-            _run(_drop_unasked_departure(
-                player_text,
-                [a for a in follow.actions if a.get("type") in ("depart", "remain")]))
+            remaining = self._run_turn_actions(
+                _drop_unasked_departure(
+                    player_text,
+                    [a for a in follow.actions if a.get("type") in ("depart", "remain")]),
+                results, rejections,
+            )
+            if remaining is not None:
+                parked = TurnResult(
+                    player_text=player_text, narration=narration, actions=actions,
+                    results=results, rejections=rejections, remaining=remaining,
+                    injected_look=injected_look, injected_move=injected_move, parked=True,
+                )
+                if replace_last and self.turns:
+                    self.turns[-1] = parked
+                else:
+                    self.turns.append(parked)
+                return parked
 
         narration = _align_narration(narration, results)
         tr = TurnResult(player_text=player_text, narration=narration, actions=actions,
                         results=results, rejections=rejections)
-        self.turns.append(tr)
+        if replace_last and self.turns:
+            self.turns[-1] = tr
+        else:
+            self.turns.append(tr)
         if self.presence is not None:
             from .session_host import publish_cli_campaign
             publish_cli_campaign(self.presence, self.engine)

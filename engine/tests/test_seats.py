@@ -344,6 +344,9 @@ class TestRoleScopedTable(SeatHTTPCase):
             "type": "check", "ability": "Craft", "actor": "beta", "purpose": "create", "dc": 99,
         })
         self.assertEqual(code, 200, checked)
+        if checked.get("waiting") == "Waiting for the roll":
+            code, checked = self._post(guest, "/api/act", {"type": "continue_roll"})
+            self.assertEqual(code, 200, checked)
         self.assertEqual(self.app.engine.campaign.roll_log[-1].actor, "alpha")
         self.assertEqual(checked["last_check"]["difficulty"], 0)
         self.assertEqual(self._post(guest, "/api/act", {

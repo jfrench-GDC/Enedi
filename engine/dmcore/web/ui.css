@@ -14,10 +14,12 @@
 .skill:active:not(:disabled) { transform: translateY(1px); }
 .skill:disabled {
   opacity: 1;
-  color: var(--text-on-layer);
-  background: var(--layer-inverse);
+  color: var(--text-primary);
+  background: var(--layer-01);
   border-color: var(--border-strong);
+  cursor: default;
 }
+.skill:disabled .skill-name { color: var(--text-primary); }
 .skill.ghost {
   background: transparent; color: var(--text-primary); box-shadow: none;
   border: var(--border-width) dashed var(--border-strong);

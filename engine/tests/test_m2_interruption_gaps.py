@@ -922,7 +922,7 @@ def test_requirement_15_dicebound_recall_refuses_an_open_look_and_does_not_park(
 @pytest.mark.parametrize("name", [
     "coc7", "brp", "dicebound", "quorum", "relay-compact", "fitd", "year-zero",
     "storyteller", "vampire-masquerade", "world-of-darkness", "fate",
-    "contextbound", "gumshoe", "amber", "lantern-struggle",
+    "contextbound", "gumshoe", "amber",
 ])
 def test_requirement_15_leftover_catalog_attack_parks_without_a_wave3_overlay(name, tmp_path):
     source = scene(name)
@@ -932,8 +932,7 @@ def test_requirement_15_leftover_catalog_attack_parks_without_a_wave3_overlay(na
     with core_bridge.python_gameplay_disabled():
         with StateStore(str(path), enable_mirror=False) as store:
             engine = _store_campaign(store, name, source, 5)
-            if name != "lantern-struggle":
-                assert engine.procedure_doc is None
+            assert engine.procedure_doc is None
             before = deepcopy(store.load_campaign(name).entities)
             with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
                   pytest.raises(InterruptedError)):
@@ -954,6 +953,50 @@ def test_requirement_15_leftover_catalog_attack_parks_without_a_wave3_overlay(na
                 again = engine.attack("ada", "bo", command_id="leftover-blow")
             assert again.natural == outcome.natural
             replay = replay_playthrough(store, name)
+            assert replay["ok"], replay
+
+
+def test_requirement_15_catalog_lantern_fixture_parks_leftover_attack(tmp_path):
+    from pathlib import Path
+
+    from dmcore.scenario import load_scenario
+
+    fixture = Path(__file__).resolve().parents[1] / "scenarios" / "fixtures" / "lantern_struggle.yaml"
+    scenario = load_scenario(str(fixture))
+    path = tmp_path / "lantern-fixture.sqlite"
+    with core_bridge.python_gameplay_disabled():
+        with StateStore(str(path), enable_mirror=False) as store:
+            campaign = scenario.build_campaign("lantern-struggle", seed=5)
+            campaign.seed = 5
+            campaign.deterministic = True
+            campaign.play_source = "human"
+            campaign.scenario_revision = store.upsert_scenario_version(
+                "lantern-struggle", scenario.raw, source="play",
+            )
+            store.create_campaign(campaign)
+            engine = Engine(campaign, store=store, roller=Roller(seed=5))
+            assert engine.kernel_spec is not None
+            before = deepcopy(store.load_campaign("lantern-struggle").entities)
+            with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+                  pytest.raises(InterruptedError)):
+                engine.attack("pc", "mark", command_id="leftover-blow")
+            saved = store.load_campaign("lantern-struggle")
+            assert saved.entities["pc"].hp == before["pc"].hp
+            assert saved.entities["mark"].hp == before["mark"].hp
+            assert saved.procedure_state["pending"]["kind"] == "waiting_roll"
+            assert saved.procedure_state["pending"]["route"] == "attack"
+            assert saved.procedure_state["pending"]["spec"]["command_id"] == "leftover-blow"
+
+        with StateStore(str(path), enable_mirror=False) as store:
+            engine = Engine(store.load_campaign("lantern-struggle"), store=store, roller=Roller(seed=5))
+            with pytest.raises(EngineError, match="Waiting for the roll"):
+                engine.kernel_action("pc", "survey", command_id="other-survey")
+            outcome = engine.attack("pc", "mark", command_id="leftover-blow")
+            assert outcome.natural >= 1
+            with patch.object(engine.roller, "roll", side_effect=AssertionError("unexpected redraw")):
+                again = engine.attack("pc", "mark", command_id="leftover-blow")
+            assert again.natural == outcome.natural
+            replay = replay_playthrough(store, "lantern-struggle")
             assert replay["ok"], replay
 
 
