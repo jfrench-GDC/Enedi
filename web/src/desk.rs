@@ -1162,6 +1162,14 @@ fn pool_dice(state: &serde_json::Value) -> String {
     format!("<div class=\"dice\">{dice}</div>")
 }
 
+fn focus_control(id: &str) {
+    if let Some(el) = by_id(id) {
+        if let Ok(element) = el.dyn_into::<HtmlElement>() {
+            let _ = element.focus();
+        }
+    }
+}
+
 fn dismiss_theater() {
     THEATER.with(|run| {
         let mut run = run.borrow_mut();
@@ -1171,6 +1179,7 @@ fn dismiss_theater() {
     if let Some(theater) = by_id("theater") {
         let _ = theater.class_list().add_1("hidden");
     }
+    focus_control("input");
 }
 
 fn paint_theater(state: &serde_json::Value) {
@@ -1190,8 +1199,15 @@ fn paint_theater(state: &serde_json::Value) {
         }
         return;
     }
-    if let Some(theater) = by_id("theater") {
+    let opened = if let Some(theater) = by_id("theater") {
+        let hidden = theater.class_list().contains("hidden");
         let _ = theater.class_list().remove_1("hidden");
+        hidden
+    } else {
+        false
+    };
+    if opened {
+        focus_control("theater-ok");
     }
     let previous = THEATER.with(|run| run.borrow().key.clone());
     if !crate::theater::theater_should_animate(&previous, &key) {

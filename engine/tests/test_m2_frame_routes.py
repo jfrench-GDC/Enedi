@@ -1010,3 +1010,334 @@ def test_theater_continue_makes_seal_and_pass_reachable(tmp_path, monkeypatch):
                 chrome.wait(timeout=5)
         user_dir.cleanup()
         _close_host(app, httpd)
+
+
+@pytest.mark.parametrize("name", ["quorum", "relay-compact"])
+def test_frame_drift_changes_after_a_peek_penalty_or_ungrounded_recount(name):
+    peeked = open_table(name, "drift-peek-" + name)
+    with core_bridge.python_gameplay_disabled(), patch(
+        "dmcore.engines.quorum.recount_drift", side_effect=AssertionError,
+    ):
+        peeked.quorum_move("ada", "propose", text="Carrier holds", cites=[SEED])
+        closed = peeked.quorum_move("bo", "pass")
+        assert closed.get("pulse_closed")
+        assert peeked._quorum_state()["drift"] == 0
+        peeked._quorum_state()["peeked"] = True
+        peeked.quorum_move("ada", "pass")
+        penalty = peeked.quorum_move("bo", "pass")
+    assert penalty.get("pulse_closed")
+    assert peeked._quorum_state()["drift"] == 2
+    assert penalty.get("drift") == 2
+
+    rumour = open_table(name, "drift-rumour-" + name)
+    with core_bridge.python_gameplay_disabled(), patch(
+        "dmcore.engines.quorum.recount_drift", side_effect=AssertionError,
+    ):
+        rumour.quorum_move("ada", "propose", text="Carrier holds", cites=[SEED])
+        rumour.quorum_move("bo", "pass")
+        assert rumour._quorum_state()["drift"] == 0
+        frame = list(rumour._quorum_state()["frame"])
+        frame.append({
+            "id": "w-rumour", "text": "Uncited rumour", "cites": [], "gap": False,
+            "author": "ada",
+        })
+        rumour._quorum_state()["frame"] = frame
+        rumour.quorum_move("ada", "pass")
+        recounted = rumour.quorum_move("bo", "pass")
+    assert recounted.get("pulse_closed")
+    assert rumour._quorum_state()["drift"] == 1
+    assert recounted.get("drift") == 1
+
+
+def test_api_turn_cites_a_ledger_id_without_the_seed_prefix(tmp_path, monkeypatch):
+    profile = _renamed_protocol(tmp_path, monkeypatch)
+    path = tmp_path / "carrier.yaml"
+    _write_lodge_scene(path, profile["id"], fact_id=CARRIER)
+    token = "carrier-lodge"
+    cited = f"I lodge a warrant citing {CARRIER}: Carrier holds at 19.2 kHz"
+    app, httpd, port = _open_host(
+        path, tmp_path / "carrier.db", "carrier-lodge", token, manual=True, force=True,
+    )
+    get, post = _table_client(port)
+    try:
+        assert get(f"/join?k={token}")[0] == 200
+        assert post("/api/seats/claim", {"seat": "pc"})[0] == 200
+        code, uncited = post("/api/turn", {"text": "I lodge a warrant: Carrier holds at 19.2 kHz"})
+        assert code == 200, uncited
+        assert uncited["quorum"]["frame"] == []
+        code, state = post("/api/turn", {"text": cited})
+        assert code == 200, state
+        assert state["quorum"]["frame"][0]["text"] == "Carrier holds at 19.2 kHz"
+        assert state["quorum"]["frame"][0]["cites"] == [CARRIER]
+        assert SEED not in state["quorum"]["frame"][0]["cites"]
+    finally:
+        _close_host(app, httpd)
+
+
+@pytest.mark.parametrize("name", ["quorum", "relay-compact"])
+def test_sealed_frame_survives_http_host_reload(name, tmp_path):
+    path = tmp_path / f"{name}-seal.yaml"
+    path.write_text(json.dumps(scene(name)), encoding="utf-8")
+    db = tmp_path / f"{name}-seal.db"
+    token = f"seal-{name}"
+    cited = f"I propose a warrant citing {SEED}: Carrier holds at 19.2 kHz"
+    app, httpd, port = _open_host(path, db, f"seal-{name}", token, manual=True, force=True)
+    ada_get, ada_post = _table_client(port)
+    bo_get, bo_post = _table_client(port)
+    try:
+        assert ada_get(f"/join?k={token}")[0] == 200
+        assert bo_get(f"/join?k={token}")[0] == 200
+        assert ada_post("/api/seats/claim", {"seat": "ada"})[0] == 200
+        assert bo_post("/api/seats/claim", {"seat": "bo"})[0] == 200
+        code, lodged = ada_post("/api/turn", {"text": cited})
+        assert code == 200, lodged
+        assert lodged["quorum"]["frame"][0]["cites"] == [SEED]
+        code, held = bo_post("/api/turn", {"text": "I pass"})
+        assert code == 200, held
+        code, sealed = ada_post("/api/turn", {"text": "I seal the Frame"})
+        assert code == 200, sealed
+        code, won = bo_post("/api/turn", {"text": "I seal the Frame"})
+        assert code == 200, won
+        assert won["quorum"]["locked"] is True
+        assert won["status"] == "won"
+        assert won["quorum"]["frame"][0]["cites"] == [SEED]
+    finally:
+        _close_host(app, httpd)
+
+    app, httpd, port = _open_host(path, db, f"seal-{name}", token, manual=True, force=False)
+    ada_get, ada_post = _table_client(port)
+    try:
+        assert ada_get(f"/join?k={token}")[0] == 200
+        assert ada_post("/api/seats/claim", {"seat": "ada", "resume": True})[0] == 200
+        code, state = ada_get("/api/state")
+        assert code == 200, state
+        assert state["quorum"]["locked"] is True
+        assert state["status"] == "won"
+        assert state["quorum"]["frame"][0]["cites"] == [SEED]
+        assert state["quorum"]["frame"][0]["text"] == "Carrier holds at 19.2 kHz"
+    finally:
+        _close_host(app, httpd)
+
+
+def _press(cdp, key, code, vk, text=""):
+    payload = {
+        "type": "keyDown",
+        "key": key,
+        "code": code,
+        "windowsVirtualKeyCode": vk,
+        "nativeVirtualKeyCode": vk,
+    }
+    if text:
+        payload["text"] = text
+    cdp.call("Input.dispatchKeyEvent", **payload)
+    cdp.call(
+        "Input.dispatchKeyEvent",
+        type="keyUp",
+        key=key,
+        code=code,
+        windowsVirtualKeyCode=vk,
+        nativeVirtualKeyCode=vk,
+    )
+
+
+def _tab_until(cdp, predicate, limit=40):
+    for _ in range(limit):
+        current = cdp.evaluate(
+            """
+            (() => {
+              const el = document.activeElement;
+              if (!el) return {tag: '', id: '', name: '', text: ''};
+              const name = el.getAttribute('aria-label')
+                || el.getAttribute('title')
+                || (el.innerText || '').trim()
+                || el.getAttribute('placeholder')
+                || '';
+              return {tag: el.tagName, id: el.id || '', name, text: (el.innerText || '').trim()};
+            })()
+            """
+        )
+        if predicate(current):
+            return current
+        _press(cdp, "Tab", "Tab", 9)
+    raise AssertionError("keyboard never reached the Frame control")
+
+
+def test_wasm_frame_desk_keyboard_focus_and_accessible_names(tmp_path, monkeypatch):
+    path = tmp_path / "a11y.yaml"
+    _write_lodge_scene(path, "quorum")
+    token = "a11y-lodge"
+    cited = f"I propose a warrant citing {SEED}: Carrier holds at 19.2 kHz"
+    pkg = Path(__file__).resolve().parents[1] / "dmcore" / "web" / "pkg" / "enedi_web.js"
+    assert pkg.is_file(), "WASM desk package is missing"
+    app, httpd, port = _open_host(
+        path, tmp_path / "a11y.db", "a11y-lodge", token, manual=True, force=True,
+    )
+    chrome = None
+    cdp = None
+    user_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    try:
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        debug_port = sock.getsockname()[1]
+        sock.close()
+        chrome = subprocess.Popen(
+            [
+                _chrome_bin(),
+                "--headless=new",
+                "--disable-gpu",
+                "--no-first-run",
+                "--no-default-browser-check",
+                f"--user-data-dir={user_dir.name}",
+                f"--remote-debugging-port={debug_port}",
+                "about:blank",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        listing = None
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{debug_port}/json/list") as reply:
+                    listing = json.loads(reply.read().decode("utf-8"))
+                if listing:
+                    break
+            except (urllib.error.URLError, TimeoutError, ConnectionError):
+                time.sleep(0.2)
+        assert listing, "Chrome DevTools did not start"
+        page = next(row for row in listing if row.get("type") == "page")
+        cdp = _Cdp(page["webSocketDebuggerUrl"])
+        cdp.call("Page.enable")
+        cdp.call("Runtime.enable")
+        cdp.call("Page.navigate", url=f"http://127.0.0.1:{port}/classic?k={token}")
+        _wait_js(
+            cdp,
+            "document.querySelector('[data-suggest=\"I propose a warrant: \"]') !== null "
+            "|| [...document.querySelectorAll('button')].some((btn) => "
+            "btn.textContent.trim().startsWith('Play as '))",
+        )
+        cdp.evaluate(
+            """
+            (() => {
+              const play = [...document.querySelectorAll('button')]
+                .find((btn) => btn.textContent.trim().startsWith('Play as '));
+              if (play) play.click();
+              return true;
+            })()
+            """
+        )
+        _wait_js(
+            cdp,
+            "document.querySelector('[data-suggest=\"I propose a warrant: \"]') !== null",
+        )
+        names = cdp.evaluate(
+            """
+            (() => {
+              const named = (el) => (el && (
+                el.getAttribute('aria-label')
+                || el.getAttribute('title')
+                || (el.innerText || '').trim()
+                || el.getAttribute('placeholder')
+                || ''
+              )) || '';
+              const chips = [...document.querySelectorAll('button.panel-chip')];
+              const chip = (label) => chips.find((btn) => named(btn) === label);
+              return {
+                turn: named(document.getElementById('input')),
+                send: named(document.getElementById('commit')),
+                play: named(document.querySelector('[data-rail="play"]')),
+                you: named(document.querySelector('[data-rail="you"]')),
+                pack: named(document.querySelector('[data-rail="pack"]')),
+                propose: named(chip('Propose')),
+                seal: named(chip('Seal')),
+                pass: named(chip('Pass')),
+              };
+            })()
+            """
+        )
+        assert names["turn"] == "Turn", names
+        assert names["send"] == "Send", names
+        assert names["play"] == "Play", names
+        assert names["you"] == "You", names
+        assert names["pack"] == "Pack", names
+        assert names["propose"] == "Propose", names
+        assert names["seal"] == "Seal", names
+        assert names["pass"] == "Pass", names
+        _tab_until(cdp, lambda row: row["name"] == "Propose")
+        _press(cdp, "Enter", "Enter", 13, text="\r")
+        _wait_js(cdp, "document.activeElement && document.activeElement.id === 'input'")
+        filled = cdp.evaluate("document.getElementById('input').value")
+        assert "propose" in filled
+        cdp.evaluate(
+            "document.getElementById('input').value = " + json.dumps(cited) + "; true"
+        )
+        cdp.evaluate("document.getElementById('input').focus()")
+        _press(cdp, "Enter", "Enter", 13, text="\r")
+        _wait_js(
+            cdp,
+            "document.getElementById('theater') && "
+            "!document.getElementById('theater').classList.contains('hidden')",
+        )
+        theater = cdp.evaluate(
+            """
+            (() => {
+              const theater = document.getElementById('theater');
+              const ok = document.getElementById('theater-ok');
+              return {
+                role: theater.getAttribute('role'),
+                modal: theater.getAttribute('aria-modal'),
+                name: theater.getAttribute('aria-label'),
+                continueName: (ok.getAttribute('aria-label') || ok.innerText || '').trim(),
+                focused: document.activeElement && document.activeElement.id,
+              };
+            })()
+            """
+        )
+        assert theater["role"] == "dialog", theater
+        assert theater["modal"] == "true", theater
+        assert theater["name"] == "Theater", theater
+        assert theater["continueName"] == "Continue", theater
+        assert theater["focused"] == "theater-ok", theater
+        _press(cdp, "Enter", "Enter", 13, text="\r")
+        _wait_js(
+            cdp,
+            "document.getElementById('theater').classList.contains('hidden')",
+        )
+        _wait_js(cdp, "document.activeElement && document.activeElement.id === 'input'")
+        _tab_until(cdp, lambda row: row["name"] == "Seal")
+        seal = cdp.evaluate(
+            """
+            (() => {
+              const chips = [...document.querySelectorAll('button.panel-chip')];
+              const seal = chips.find((btn) => (btn.getAttribute('aria-label') || btn.innerText.trim()) === 'Seal');
+              const hold = chips.find((btn) => (btn.getAttribute('aria-label') || btn.innerText.trim()) === 'Pass');
+              return {
+                seal: Boolean(seal && !seal.disabled && document.activeElement === seal),
+                pass: Boolean(hold && !hold.disabled),
+                passName: hold ? (hold.getAttribute('aria-label') || hold.innerText.trim()) : '',
+              };
+            })()
+            """
+        )
+        assert seal["seal"] is True, seal
+        assert seal["pass"] is True, seal
+        assert seal["passName"] == "Pass", seal
+    finally:
+        if cdp is not None:
+            cdp.close()
+        if chrome is not None:
+            try:
+                os.killpg(chrome.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                chrome.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(chrome.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    chrome.kill()
+                chrome.wait(timeout=5)
+        user_dir.cleanup()
+        _close_host(app, httpd)

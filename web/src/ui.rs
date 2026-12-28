@@ -386,8 +386,9 @@ mod tests {
 
 pub fn chip(label: &str, spec: &Value, disabled: bool) -> String {
     format!(
-        "<button type=\"button\" class=\"skill panel-chip\" data-act=\"{}\" {}><div class=\"skill-name\">{}</div></button>",
+        "<button type=\"button\" class=\"skill panel-chip\" data-act=\"{}\" aria-label=\"{}\" {}><div class=\"skill-name\">{}</div></button>",
         esc(&spec.to_string()),
+        esc(label),
         if disabled { "disabled" } else { "" },
         esc(label)
     )
@@ -402,8 +403,9 @@ pub fn rail_scroll_open(panel: &str) -> bool {
 /// text the chip cannot send on its own.
 pub fn suggest_chip(label: &str, line: &str) -> String {
     format!(
-        "<button type=\"button\" class=\"skill panel-chip\" data-suggest=\"{}\"><div class=\"skill-name\">{}</div></button>",
+        "<button type=\"button\" class=\"skill panel-chip\" data-suggest=\"{}\" aria-label=\"{}\"><div class=\"skill-name\">{}</div></button>",
         esc(line),
+        esc(label),
         esc(label)
     )
 }
