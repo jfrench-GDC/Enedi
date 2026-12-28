@@ -357,6 +357,158 @@ pub fn view(campaign: &Value, seat: &str) -> Value {
     })
 }
 
+/// What every seat at the table may hear said aloud. One seat's private find
+/// stays off it, so a line written from this view tells nobody a secret.
+pub fn shared(campaign: &Value) -> Value {
+    let names = seats(campaign);
+    let mut views = names.iter().map(|seat| view(campaign, seat));
+    let Some(mut open) = views.next() else {
+        return view(campaign, "");
+    };
+    for other in views {
+        for list in [
+            "/location/features",
+            "/places",
+            "/evidence",
+            "/items",
+            "/objectives",
+            "/journal",
+        ] {
+            let theirs = other.pointer(list).cloned().unwrap_or(json!([]));
+            if let Some(rows) = open.pointer_mut(list).and_then(Value::as_array_mut) {
+                rows.retain(|row| holds_row(&theirs, row));
+            }
+        }
+        // A way is named only when both seats know it. It stays listed either way.
+        let theirs = other
+            .pointer("/location/exits")
+            .cloned()
+            .unwrap_or(json!([]));
+        for exit in open
+            .pointer_mut("/location/exits")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            let same = theirs
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|row| row["id"] == exit["id"]);
+            if let Some(same) = same.filter(|row| row["known"] == json!(false)) {
+                *exit = same.clone();
+            } else if same.is_some_and(|row| row["locked"] == json!(true)) {
+                exit["locked"] = json!(true);
+            }
+        }
+    }
+    let mut carried = Vec::new();
+    for seat in &names {
+        for item in held_by(campaign, seat) {
+            let noticed = rows(document(campaign), "items")
+                .find(|row| row["id"] == item["id"])
+                .is_some_and(|row| names.iter().all(|other| item_noticed(campaign, row, other)));
+            if noticed {
+                carried.push(json!({"id": item["id"], "name": item["name"], "seat": seat}));
+            }
+        }
+    }
+    let facts: Vec<Value> = rows(campaign, "facts")
+        .filter(|fact| text(fact, "kind") != "gm_secret")
+        .filter(|fact| names.iter().all(|seat| learned(fact, seat)))
+        .map(|fact| json!({"id": text(fact, "id"), "text": text(fact, "text")}))
+        .collect();
+    open["held"] = json!(carried);
+    open["facts"] = json!(facts);
+    open
+}
+
+/// The names and secrets a line said to the whole table must not contain.
+pub fn unspoken(campaign: &Value) -> Vec<String> {
+    let doc = document(campaign);
+    let open = shared(campaign);
+    let names = seats(campaign);
+    let known = |list: &str, id: &str| {
+        !names.is_empty()
+            && names
+                .iter()
+                .all(|seat| listed(campaign, list, seat).iter().any(|row| row == id))
+    };
+    let mut hidden: Vec<String> = Vec::new();
+    for row in rows(doc, "locations") {
+        let id = text(row, "id");
+        if !known("known_places", id) && id != text(campaign, "current_location") {
+            hidden.push(place_name(campaign, id));
+        }
+        for feature in rows(row, "features") {
+            if flag(feature, "hidden") && !known("found", text(feature, "id")) {
+                hidden.push(text(feature, "name").to_string());
+            }
+        }
+    }
+    for item in rows(doc, "items") {
+        if !names.iter().all(|seat| item_noticed(campaign, item, seat)) {
+            hidden.push(text(item, "name").to_string());
+        }
+    }
+    for person in rows(doc, "npcs").filter(|row| flag(row, "hidden")) {
+        hidden.push(text(person, "name").to_string());
+    }
+    for fact in rows(campaign, "facts") {
+        if !open["facts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| row["id"] == fact["id"])
+        {
+            hidden.push(text(fact, "text").trim_end_matches('.').to_string());
+        }
+    }
+    // A name the table already reads somewhere is not a secret. An id is not read.
+    let mut said = Vec::new();
+    read_aloud(&open, &mut said);
+    hidden
+        .into_iter()
+        .map(|name| bare_name(&name).to_string())
+        .filter(|name| {
+            !name.is_empty()
+                && !said
+                    .iter()
+                    .any(|words| crate::provider::phrase_in_sentence(words, name))
+        })
+        .collect()
+}
+
+fn read_aloud<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+    match value {
+        Value::String(words) => out.push(words),
+        Value::Array(rows) => rows.iter().for_each(|row| read_aloud(row, out)),
+        Value::Object(rows) => rows
+            .iter()
+            .filter(|(key, _)| *key != "id")
+            .for_each(|(_, row)| read_aloud(row, out)),
+        _ => {}
+    }
+}
+
+/// "The Vault" and "vault" are one name.
+fn bare_name(name: &str) -> &str {
+    let name = name.trim();
+    for article in ["the ", "an ", "a "] {
+        if name
+            .get(..article.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(article))
+        {
+            return name[article.len()..].trim();
+        }
+    }
+    name
+}
+
+fn holds_row(list: &Value, row: &Value) -> bool {
+    list.as_array().is_some_and(|rows| rows.contains(row))
+}
+
 /// The whole scenario for the GM, linked by id.
 pub fn world(campaign: &Value) -> Value {
     let doc = document(campaign);
@@ -806,23 +958,31 @@ fn items_in_reach(campaign: &Value, seat: &str) -> Vec<Value> {
         return Vec::new();
     }
     let here = text(campaign, "current_location");
-    let found = listed(campaign, "found", seat);
     rows(document(campaign), "items")
         .filter(|item| {
             let at = [text(item, "at"), text(item, "location")]
                 .into_iter()
                 .find(|id| !id.is_empty())
                 .unwrap_or("");
-            let feature = text(item, "feature");
-            let behind = !feature.is_empty() || flag(item, "tucked");
             at == here
                 && !here.is_empty()
                 && text(item, "held_by").is_empty()
                 && holder(campaign, text(item, "id")).is_none()
-                && (!behind || found.iter().any(|id| id == feature))
+                && item_noticed(campaign, item, seat)
         })
         .map(|item| item_row(campaign, item, seat))
         .collect()
+}
+
+/// Whether this seat has come across the item: it lies in the open, or the seat
+/// found what it was behind.
+fn item_noticed(campaign: &Value, item: &Value, seat: &str) -> bool {
+    let feature = text(item, "feature");
+    let behind = !feature.is_empty() || flag(item, "tucked");
+    !behind
+        || listed(campaign, "found", seat)
+            .iter()
+            .any(|id| id == feature)
 }
 
 fn held_by(campaign: &Value, seat: &str) -> Vec<Value> {

@@ -425,7 +425,7 @@ fn phrase_parts(phrase: &str) -> Vec<String> {
         .collect()
 }
 
-fn phrase_in_sentence(sentence: &str, phrase: &str) -> bool {
+pub(crate) fn phrase_in_sentence(sentence: &str, phrase: &str) -> bool {
     let parts = phrase_parts(phrase);
     if parts.is_empty() {
         return false;
