@@ -777,6 +777,7 @@ fn apply_attached(
         if let Some(session) = applied.get("session") {
             let mut session = session.clone();
             keep_party_session_seats(&mut session, campaign);
+            tidy_log(&mut session);
             if let Some(pending) = pending_from_session(&session, &applied) {
                 object.insert("pending".into(), pending);
             } else {
@@ -785,9 +786,10 @@ fn apply_attached(
             object.insert("session".into(), session);
         }
     }
+    own_log_only(&mut applied, command.get("id").and_then(Value::as_str));
     scenario_play::settle_rule(&mut saved);
     if applied.get("status").and_then(Value::as_str) == Some("completed") {
-        let actor = command.get("actor").and_then(Value::as_str).unwrap_or("");
+        let learner = learner(campaign, session, &command);
         for fact in applied
             .pointer("/receipt/grants")
             .and_then(Value::as_array)
@@ -795,7 +797,9 @@ fn apply_attached(
             .flatten()
             .filter_map(Value::as_str)
         {
-            scenario_play::learn(&mut saved, actor, fact);
+            if let Some(learner) = &learner {
+                scenario_play::learn(&mut saved, learner, fact);
+            }
         }
     }
     if next.fail_next_save {
@@ -1830,6 +1834,51 @@ fn command_payload(command: &Value) -> Value {
     payload
 }
 
+/// The campaign keeps every command. The offers a player saw with one are not
+/// part of it: the table works them out again.
+fn tidy_log(session: &mut Value) {
+    let rows = session
+        .get_mut("command_log")
+        .and_then(Value::as_object_mut)
+        .into_iter()
+        .flat_map(|rows| rows.values_mut());
+    for row in rows {
+        if let Some(request) = row.get_mut("request").and_then(Value::as_object_mut) {
+            request.remove("view");
+        }
+    }
+}
+
+/// A reply and its receipt carry their own command and not the whole history,
+/// which would be saved again with each action.
+fn own_log_only(applied: &mut Value, id: Option<&str>) {
+    if let Some(session) = applied.get_mut("session").and_then(Value::as_object_mut) {
+        session.remove("command_log");
+    }
+    if let Some(log) = applied
+        .get_mut("command_log")
+        .and_then(Value::as_object_mut)
+    {
+        log.retain(|key, _| Some(key.as_str()) == id);
+    }
+}
+
+/// Who learns what a rule teaches: the seat whose action it is, also when
+/// someone else answered for it. A rule that belongs to no seat teaches nobody.
+fn learner(campaign: &Value, session: &Value, command: &Value) -> Option<String> {
+    let begun = session
+        .get("pause")
+        .filter(|pause| pause.is_object())
+        .and_then(|_| session.pointer("/frames/0/actor"));
+    let seats = scenario_play::seats(campaign);
+    begun
+        .into_iter()
+        .chain(command.get("actor"))
+        .filter_map(Value::as_str)
+        .find(|name| seats.iter().any(|seat| seat == name))
+        .map(str::to_string)
+}
+
 fn pending_from_session(session: &Value, applied: &Value) -> Option<Value> {
     let status = applied.get("status").and_then(Value::as_str).unwrap_or("");
     if !matches!(
@@ -1837,6 +1886,10 @@ fn pending_from_session(session: &Value, applied: &Value) -> Option<Value> {
         "waiting_choice" | "waiting_participant" | "waiting_reaction" | "waiting_roll"
     ) {
         return None;
+    }
+    let mut session = session.clone();
+    if let Some(session) = session.as_object_mut() {
+        session.remove("command_log");
     }
     Some(json!({
         "decision": applied.get("decision").cloned().unwrap_or(json!("pending")),
@@ -2515,9 +2568,15 @@ fn rebind_seat(state: &mut HostState, connection_id: &str, seat: &str, claim_id:
 }
 
 fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
-    if role == "gm" {
-        return campaign.clone();
+    // The command history belongs to the save. No desk shows it.
+    let mut campaign = campaign.clone();
+    if let Some(session) = campaign.get_mut("session").and_then(Value::as_object_mut) {
+        session.remove("command_log");
     }
+    if role == "gm" {
+        return campaign;
+    }
+    let campaign = &campaign;
     let catalog = fact_catalog(campaign, campaign);
     let mut view = redact_value(campaign, seat, &catalog);
     hide_piles(&mut view, campaign, seat);

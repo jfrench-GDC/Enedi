@@ -200,6 +200,8 @@ pub fn join_links(
     lan: bool,
     lan_ips: &[String],
 ) -> Vec<String> {
+    // Nobody else reaches a host that listens only on this computer.
+    let lan_ips = if lan { lan_ips } else { &[] };
     if !public_url.is_empty() || !guest_token.is_empty() {
         return vec![join_url(
             public_url,
@@ -309,6 +311,19 @@ mod tests {
             &["192.168.4.20".into()],
         );
         assert_eq!(url, "http://192.168.4.20:8765/join?k=host-token");
+    }
+
+    #[test]
+    fn join_links_name_a_lan_address_only_on_an_open_host() {
+        let ips = ["192.168.4.20".to_string()];
+        assert_eq!(
+            join_links("", 8765, "host", "guest", false, &ips),
+            ["http://127.0.0.1:8765/join?k=guest"]
+        );
+        assert_eq!(
+            join_links("", 8765, "host", "guest", true, &ips),
+            ["http://192.168.4.20:8765/join?k=guest"]
+        );
     }
 
     #[test]

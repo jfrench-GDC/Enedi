@@ -12,6 +12,8 @@ mod catalogues;
 pub mod checks;
 pub mod clocks;
 mod compiler;
+#[cfg(not(target_arch = "wasm32"))]
+mod connections;
 pub mod content;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desk_voice;

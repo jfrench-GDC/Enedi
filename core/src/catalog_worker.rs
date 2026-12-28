@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -81,6 +82,19 @@ impl CatalogWorker {
         })
     }
 
+    /// Whether the process has ended. Its pipes close a moment before it does,
+    /// so `wait` is how long to give it.
+    pub fn stopped(&mut self, wait: Duration) -> bool {
+        let deadline = Instant::now() + wait;
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
     pub fn request(&self, body: Value) -> Result<(u16, Value), String> {
         let mut stdin = self.stdin.lock().map_err(|err| err.to_string())?;
         let mut stdout = self.stdout.lock().map_err(|err| err.to_string())?;
@@ -92,6 +106,9 @@ impl CatalogWorker {
         stdout
             .read_line(&mut line)
             .map_err(|err| format!("the catalogue worker stopped: {err}"))?;
+        if line.is_empty() {
+            return Err("the catalogue worker stopped".into());
+        }
         let reply: Value = serde_json::from_str(line.trim())
             .map_err(|err| format!("the catalogue worker sent a bad reply: {err}"))?;
         let status = reply.get("status").and_then(Value::as_u64).unwrap_or(500) as u16;
@@ -106,12 +123,12 @@ impl Drop for CatalogWorker {
             let _ = writeln!(stdin, "{}", json!({"op": "shutdown"}));
             let _ = stdin.flush();
         }
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             match self.child.try_wait() {
                 Ok(Some(_)) => return,
-                Ok(None) if std::time::Instant::now() < deadline => {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
                 }
                 _ => break,
             }

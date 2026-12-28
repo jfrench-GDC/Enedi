@@ -5,18 +5,20 @@
 //! worker to apply glance, take, strike, and the other builtins.
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::catalog_worker::CatalogWorker;
+use crate::connections::{body_time, read_before, Place, HEAD_TIME, WRITE_TIMEOUT};
 use crate::content;
 use crate::scenario_edit;
 use crate::scenario_file::{self, Expect};
@@ -24,6 +26,13 @@ use crate::scenario_seed::{campaign_from_parts, campaign_from_scenario, scenario
 use crate::session_host::session_host;
 use crate::store::Store;
 use crate::table_ai::TableAi;
+
+/// Take a lock, also after a fault while it was held. Everything kept here is
+/// replaced whole once it is ready, so what is left is the last good value, and
+/// one bad request does not end the table for everyone.
+fn locked<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(|err| err.into_inner())
+}
 
 pub struct NativeHost {
     pub path: String,
@@ -158,7 +167,8 @@ impl NativeHost {
     /// `seeded` says the campaign came from Studio and not from the file.
     pub fn with_scenario(self, scenario: &str, seeded: bool) -> Self {
         if !scenario.is_empty() {
-            if let Ok(mut running) = self.running.lock() {
+            {
+                let mut running = locked(&self.running);
                 running.scenario = Some(PathBuf::from(scenario));
                 if !seeded {
                     running.seed = None;
@@ -226,7 +236,7 @@ impl NativeHost {
     ) -> Option<Value> {
         let (stop, heard) = channel();
         let answer = stop.clone();
-        *self.asked.lock().unwrap_or_else(|err| err.into_inner()) = Some(Asked {
+        *locked(&self.asked) = Some(Asked {
             seat: seat.to_string(),
             stop,
         });
@@ -245,14 +255,14 @@ impl NativeHost {
     }
 
     fn forget_reply(&self) -> bool {
-        let mut asked = self.asked.lock().unwrap_or_else(|err| err.into_inner());
+        let mut asked = locked(&self.asked);
         asked.take().is_some()
     }
 
     /// Stop waiting for the model. The seat that spoke may, and so may the GM.
     /// False when no reply is awaited, or it is not theirs to stop.
     pub fn stop_reply(&self, seat: &str, gm: bool) -> bool {
-        let mut asked = self.asked.lock().unwrap_or_else(|err| err.into_inner());
+        let mut asked = locked(&self.asked);
         if !asked.as_ref().is_some_and(|turn| gm || turn.seat == seat) {
             return false;
         }
@@ -264,7 +274,7 @@ impl NativeHost {
     /// Whether this seat may stop the reply the table waits for, or could stop
     /// one to its own line.
     pub fn may_stop_reply(&self, seat: &str, gm: bool) -> bool {
-        let asked = self.asked.lock().unwrap_or_else(|err| err.into_inner());
+        let asked = locked(&self.asked);
         match asked.as_ref() {
             Some(turn) => gm || turn.seat == seat,
             None => self.ai.is_some() && !gm && !self.turn_pending(),
@@ -272,13 +282,14 @@ impl NativeHost {
     }
 
     pub fn remember_catalog_view(&self, key: String, view: &Value) {
-        if let Ok(mut views) = self.catalog_views.lock() {
+        {
+            let mut views = locked(&self.catalog_views);
             views.insert(key, view.clone());
         }
     }
 
     pub fn catalog_view(&self, key: &str) -> Option<Value> {
-        self.catalog_views.lock().ok()?.get(key).cloned()
+        locked(&self.catalog_views).get(key).cloned()
     }
 
     pub fn start_catalog(
@@ -297,8 +308,12 @@ impl NativeHost {
             self.ai.is_none(),
             extra,
         )?;
-        *self.catalog.lock().map_err(|err| err.to_string())? = Some(worker);
-        if let Ok(mut running) = self.running.lock() {
+        *locked(&self.catalog) = Some(worker);
+        {
+            let mut running = locked(&self.running);
+            running
+                .scenario
+                .get_or_insert_with(|| PathBuf::from(scenario));
             running.dice = seed.map(str::to_string);
             running.worker = extra.to_vec();
         }
@@ -307,7 +322,7 @@ impl NativeHost {
 
     /// The scenario file on the table, when the table has one.
     pub fn scenario(&self) -> Option<PathBuf> {
-        self.running.lock().ok()?.scenario.clone()
+        locked(&self.running).scenario.clone()
     }
 
     /// Where this table's session log goes: beside its save file.
@@ -327,7 +342,7 @@ impl NativeHost {
         let wanted = self
             .running_seed()
             .map_or_else(|| campaign_from_scenario(&path, &self.campaign_id), Ok)?;
-        let mut state = self.state.lock().map_err(|err| err.to_string())?;
+        let mut state = locked(&self.state);
         let current = state["campaigns"][&self.campaign_id].clone();
         match (scenario_id(&current), scenario_id(&wanted)) {
             (Some(saved), Some(wanted_id)) if saved != wanted_id => {
@@ -341,14 +356,14 @@ impl NativeHost {
     }
 
     fn running_seed(&self) -> Option<Value> {
-        self.running.lock().ok()?.seed.clone()
+        locked(&self.running).seed.clone()
     }
 
     /// Put a scenario on the table, or start its game again. The campaign that
     /// leaves stays saved, and the players keep their connections. Refused
     /// launches leave the table as it was.
     pub fn launch(&self, scenario: Option<&Path>, launch: Launch) -> Result<(), String> {
-        let running = self.running.lock().map_err(|err| err.to_string())?.clone();
+        let running = locked(&self.running).clone();
         let path = scenario.map(Path::to_path_buf).or(running.scenario.clone());
         let campaign = match (&path, &running.seed) {
             (_, Some(seed)) if launch == Launch::NewGame => seed.clone(),
@@ -356,7 +371,7 @@ impl NativeHost {
             _ => return Err("This table has no scenario to start again.".into()),
         };
         let campaign = lift_campaign(campaign);
-        let mut state = self.state.lock().map_err(|err| err.to_string())?;
+        let mut state = locked(&self.state);
         let next = self.next_state(&state, campaign, launch)?;
         persist(&self.path, &self.campaign_id, &next)?;
         if let Err(err) = self.launch_catalog(path.as_deref(), launch, &running) {
@@ -364,10 +379,12 @@ impl NativeHost {
             return Err(err);
         }
         *state = next;
-        if let Ok(mut views) = self.catalog_views.lock() {
+        {
+            let mut views = locked(&self.catalog_views);
             views.clear();
         }
-        if let Ok(mut running) = self.running.lock() {
+        {
+            let mut running = locked(&self.running);
             if launch != Launch::NewGame {
                 running.seed = None;
             }
@@ -411,7 +428,7 @@ impl NativeHost {
         }
         let source = scenario_edit::written(&held, &current, &merged, &beside)?;
 
-        let mut state = self.state.lock().map_err(|err| err.to_string())?;
+        let mut state = locked(&self.state);
         let live = &state["campaigns"][&self.campaign_id];
         if crate::packages::campaign_pin(live).is_some() {
             return Err("This scenario came from the Shop. Make a copy to edit it.".into());
@@ -445,7 +462,8 @@ impl NativeHost {
             return Err(err);
         }
         *state = next;
-        if let Ok(mut running) = self.running.lock() {
+        {
+            let mut running = locked(&self.running);
             // A new game starts from the edited file.
             running.seed = None;
         }
@@ -495,7 +513,7 @@ impl NativeHost {
         launch: Launch,
         running: &Running,
     ) -> Result<(), String> {
-        let mut slot = self.catalog.lock().map_err(|err| err.to_string())?;
+        let mut slot = locked(&self.catalog);
         let catalog = match path {
             Some(path) => scenario_is_catalog(path)?,
             None => slot.is_some(),
@@ -540,22 +558,48 @@ impl NativeHost {
         Ok(())
     }
 
+    /// Start the worker again after it stopped. It goes on from its save.
+    fn restart_catalog(&self) -> Result<CatalogWorker, String> {
+        let running = locked(&self.running).clone();
+        CatalogWorker::start(
+            running.scenario.as_deref().ok_or(NO_SCENARIO)?,
+            &self.path,
+            &self.campaign_id,
+            false,
+            running.dice.as_deref(),
+            self.ai.is_none(),
+            &running.worker,
+        )
+    }
+
     pub fn has_catalog(&self) -> bool {
-        self.catalog.lock().ok().is_some_and(|slot| slot.is_some())
+        locked(&self.catalog).is_some()
     }
 
     pub fn catalog_request(&self, body: Value) -> Result<(u16, Value), String> {
-        let slot = self.catalog.lock().map_err(|err| err.to_string())?;
-        let Some(worker) = slot.as_ref() else {
+        let mut slot = locked(&self.catalog);
+        let Some(worker) = slot.as_mut() else {
             return Err("this table is not a catalogue campaign".into());
         };
-        worker.request(body)
+        if worker.stopped(Duration::ZERO) {
+            *worker = self.restart_catalog()?;
+        }
+        let reads = body["method"] == json!("GET");
+        let failed = match worker.request(body.clone()) {
+            Err(err) if worker.stopped(Duration::from_secs(1)) => err,
+            answer => return answer,
+        };
+        eprintln!("{failed}");
+        *worker = self.restart_catalog()?;
+        if reads {
+            return worker.request(body);
+        }
+        // It may have been saved before the worker stopped, so it is not sent twice.
+        Err("The rules engine stopped during that action and was started again. Check the table, then try again.".into())
     }
 
     pub fn has_table_tokens(&self) -> bool {
-        let Ok(state) = self.state.lock() else {
-            return false;
-        };
+        let state = locked(&self.state);
         state
             .get("tokens")
             .and_then(|tokens| tokens.get("host"))
@@ -586,9 +630,7 @@ impl NativeHost {
     }
 
     fn token_named(&self, name: &str) -> String {
-        let Ok(state) = self.state.lock() else {
-            return String::new();
-        };
+        let state = locked(&self.state);
         state
             .get("tokens")
             .and_then(|tokens| tokens.get(name))
@@ -598,10 +640,7 @@ impl NativeHost {
     }
 
     pub fn snapshot(&self) -> Value {
-        self.state
-            .lock()
-            .map(|state| state.clone())
-            .unwrap_or(Value::Null)
+        locked(&self.state).clone()
     }
 
     pub fn request(&self, body: Value) -> Result<Value, String> {
@@ -614,7 +653,7 @@ impl NativeHost {
 
     fn apply(&self, body: Value, client: bool) -> Result<Value, String> {
         let mut request = body;
-        let mut state = self.state.lock().map_err(|err| err.to_string())?;
+        let mut state = locked(&self.state);
         if client {
             if let Some(denied) = authorize(&state, &request) {
                 return Ok(client_payload(denied, &state, &request));
@@ -1030,11 +1069,30 @@ pub fn serve(_host: Arc<NativeHost>, addr: &str) -> Result<TcpListener, String> 
     Ok(listener)
 }
 
+/// How many requests a table answers at once.
+const MAX_CONNECTIONS: usize = 256;
+
 pub fn serve_forever(host: Arc<NativeHost>, listener: TcpListener) {
+    let open = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
+        let Ok(mut stream) = stream else {
+            // Out of file handles: wait for one instead of spinning.
+            thread::sleep(Duration::from_millis(50));
+            continue;
+        };
+        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+        let Some(place) = Place::claim(&open, MAX_CONNECTIONS) else {
+            let _ = write_http(
+                &mut stream,
+                503,
+                "application/json",
+                br#"{"error": "The table is busy. Try again in a moment."}"#,
+            );
+            continue;
+        };
         let host = Arc::clone(&host);
         thread::spawn(move || {
+            let _place = place;
             let _ = handle(host, stream);
         });
     }
@@ -1101,6 +1159,7 @@ fn write_desk(stream: &mut TcpStream, reply: crate::native_desk::DeskReply) -> R
         413 => "Content Too Large",
         416 => "Range Not Satisfiable",
         502 => "Bad Gateway",
+        503 => "Service Unavailable",
         _ => "Error",
     };
     let mut headers = format!(
@@ -1341,8 +1400,10 @@ fn read_http(
 ) -> Result<HttpMessage, String> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
+    let started = Instant::now();
+    let deadline = started + HEAD_TIME;
     let header_end = loop {
-        let n = stream.read(&mut chunk).map_err(|err| err.to_string())?;
+        let n = read_before(stream, &mut chunk, deadline).map_err(|err| err.to_string())?;
         if n == 0 {
             break buf
                 .windows(4)
@@ -1388,8 +1449,9 @@ fn read_http(
     if length > MAX_BODY && length > limit(&http) {
         return Err("the request is too large".into());
     }
+    let deadline = started + body_time(length as u64);
     while buf.len() < header_end + length {
-        let n = stream.read(&mut chunk).map_err(|err| err.to_string())?;
+        let n = read_before(stream, &mut chunk, deadline).map_err(|err| err.to_string())?;
         if n == 0 {
             break;
         }
@@ -1418,4 +1480,34 @@ fn content_length(headers: &str) -> Option<usize> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fault_during_one_request_leaves_the_table_open_for_the_rest() {
+        let name = format!("enedi-held-{}.sqlite", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let path = path.to_str().unwrap();
+        let host = NativeHost::open(path, "t", json!({"seats": ["ada"]})).unwrap();
+        host.request(json!({"op": "tokens", "host_token": "h", "guest_token": "g"}))
+            .unwrap();
+        let fault = thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _state = host.state.lock();
+                    panic!("a fault while the table is held");
+                })
+                .join()
+        });
+        assert!(fault.is_err());
+        assert!(host.guest_token_matches("g"));
+        let joined = host.client_request(json!({
+            "op": "join", "connection_id": "ada", "token": "g", "seat": "ada",
+        }));
+        assert_eq!(joined.unwrap()["ok"], true);
+        let _ = std::fs::remove_file(path);
+    }
 }

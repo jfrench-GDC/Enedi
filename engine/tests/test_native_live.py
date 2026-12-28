@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -151,6 +152,42 @@ def test_the_live_server_starts_the_native_host_for_a_catalogue_table(tmp_path):
             page = response.read().decode("utf-8", "replace")
         assert response.status == 200
         assert "Sign in to play" not in page
+    finally:
+        _stop(proc)
+
+
+def test_a_catalogue_table_goes_on_after_its_worker_stops(tmp_path):
+    if not _host_ready():
+        raise AssertionError("build enedi_host before this test")
+    env = os.environ.copy()
+    env.update(ENEDI_HOST_TOKEN="hosttok", ENEDI_GUEST_TOKEN="guesttok",
+               DM_PYTHON=sys.executable, DM_ENGINE_DIR=str(ROOT))
+    env.pop("DM_PROVIDER", None)
+    proc = subprocess.Popen(
+        [str(HOST), "--db", str(tmp_path / "t.sqlite"), "--campaign", "t",
+         "--scenario", str(ROOT / "scenarios" / "ember_hollow.yaml")],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        start_new_session=True,
+    )
+
+    def world() -> dict:
+        request = urllib.request.Request(base + "/api/gm/world", headers={"Cookie": "dm_token=hosttok"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read())
+
+    def workers() -> list[int]:
+        rows = subprocess.check_output(["ps", "-A", "-o", "pid=,ppid="], text=True).splitlines()
+        return [int(pid) for pid, parent in map(str.split, rows) if int(parent) == proc.pid]
+
+    try:
+        base = "http://" + proc.stdout.readline().split()[1]
+        before = world()
+        first = workers()
+        assert len(first) == 1
+        os.kill(first[0], signal.SIGKILL)
+        after = world()
+        assert after["scenario"] == before["scenario"]
+        assert len(workers()) == 1 and workers() != first
     finally:
         _stop(proc)
 

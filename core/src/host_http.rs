@@ -10,12 +10,13 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
+use crate::connections::{body_time, read_before, Place, HEAD_TIME, READ_TIMEOUT, WRITE_TIMEOUT};
 use crate::platform::blobs::{content_type, Blobs};
 use crate::platform::neon::CHANGED_ELSEWHERE;
 use crate::platform::objects::ObjectStore;
@@ -503,42 +504,13 @@ const MAX_JSON_BODY: usize = 16 * 1024 * 1024;
 const MAX_PORTRAIT_BODY: usize = 8 * 1024 * 1024;
 const MAX_LOOP_BODY: usize = 24 * 1024 * 1024;
 const MAX_TRANSCRIBE_BODY: usize = 25 * 1024 * 1024;
-const READ_TIMEOUT: Duration = Duration::from_secs(10);
-const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
-const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
-const BODY_DEADLINE: Duration = Duration::from_secs(60);
-const MIN_BODY_BYTES_PER_SEC: u64 = 32 * 1024;
 const MAX_PROXY_RESPONSE: usize = MAX_OBJECT_BODY + 1024 * 1024;
 
-static OPEN_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
-
-struct ConnGuard;
-
-impl Drop for ConnGuard {
-    fn drop(&mut self) {
-        OPEN_CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-fn claim_connection() -> bool {
-    loop {
-        let open = OPEN_CONNECTIONS.load(Ordering::SeqCst);
-        if open >= MAX_CONNECTIONS {
-            return false;
-        }
-        if OPEN_CONNECTIONS
-            .compare_exchange(open, open + 1, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
-        {
-            return true;
-        }
-    }
-}
-
 pub fn serve(listener: TcpListener, host: Arc<Mutex<Host>>) -> std::io::Result<()> {
+    let open = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let stream = stream?;
-        if !claim_connection() {
+        let Some(place) = Place::claim(&open, MAX_CONNECTIONS) else {
             let mut busy = stream;
             let _ = busy.set_write_timeout(Some(WRITE_TIMEOUT));
             let _ = write_response(
@@ -546,10 +518,10 @@ pub fn serve(listener: TcpListener, host: Arc<Mutex<Host>>) -> std::io::Result<(
                 &json_response(503, json!({"error": "The host is busy."}), vec![]),
             );
             continue;
-        }
+        };
         let host = Arc::clone(&host);
         std::thread::spawn(move || {
-            let _guard = ConnGuard;
+            let _place = place;
             let _ = handle_client(stream, host);
         });
     }
@@ -559,7 +531,7 @@ pub fn serve(listener: TcpListener, host: Arc<Mutex<Host>>) -> std::io::Result<(
 pub fn handle_client(mut stream: TcpStream, host: Arc<Mutex<Host>>) -> std::io::Result<()> {
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let started = Instant::now();
-    let mut request = match read_request_head(&mut stream, started + REQUEST_DEADLINE)? {
+    let mut request = match read_request_head(&mut stream, started + HEAD_TIME)? {
         RequestHead::Ready(request) => request,
         RequestHead::Refuse(response) => return write_response(&mut stream, &response),
     };
@@ -1036,44 +1008,21 @@ fn body_read_deadline(started: Instant, request: &HttpRequest) -> Instant {
     let scaled_upload = is_object_write(&request.method, &request.path)
         || table_upload_limit(&request.path, &request.method).is_some();
     if !scaled_upload {
-        return started + BODY_DEADLINE;
+        return started + body_time(0);
     }
     let length = request
         .headers
         .get("content-length")
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
-    let scaled = length.div_ceil(MIN_BODY_BYTES_PER_SEC);
-    started + Duration::from_secs(scaled.max(BODY_DEADLINE.as_secs()))
-}
-
-fn set_read_deadline(stream: &TcpStream, deadline: Instant) -> std::io::Result<()> {
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::TimedOut,
-            "The request took too long.",
-        ));
-    }
-    stream.set_read_timeout(Some(remaining.min(READ_TIMEOUT)))
-}
-
-fn deadline_passed(deadline: Instant) -> bool {
-    Instant::now() >= deadline
+    started + body_time(length)
 }
 
 fn read_request_head(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<RequestHead> {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 1024];
     loop {
-        set_read_deadline(stream, deadline)?;
-        let n = stream.read(&mut tmp)?;
-        if deadline_passed(deadline) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "The request took too long.",
-            ));
-        }
+        let n = read_before(stream, &mut tmp, deadline)?;
         if n == 0 {
             break;
         }
@@ -1138,27 +1087,13 @@ fn read_request_body(
         .unwrap_or(0);
     let mut tmp = [0u8; 1024];
     while request.body.len() < length {
-        if set_read_deadline(stream, deadline).is_err() {
-            return Err(json_response(
-                400,
-                json!({"error": "The request body was incomplete."}),
-                vec![],
-            ));
-        }
-        let n = stream.read(&mut tmp).map_err(|_| {
+        let n = read_before(stream, &mut tmp, deadline).map_err(|_| {
             json_response(
                 400,
                 json!({"error": "The request body was incomplete."}),
                 vec![],
             )
         })?;
-        if deadline_passed(deadline) {
-            return Err(json_response(
-                400,
-                json!({"error": "The request body was incomplete."}),
-                vec![],
-            ));
-        }
         if n == 0 {
             break;
         }

@@ -287,6 +287,21 @@ fn a_repeated_command_does_not_tick_again_and_a_changed_payload_conflicts() {
 }
 
 #[test]
+fn an_earlier_command_survives_a_later_one_in_the_session_they_share() {
+    let run = |session: &str, id: &str| -> serde_json::Value {
+        let command = json!({"schema": 1, "id": id, "type": "end_turn"});
+        serde_json::from_str(&submit(session, &command.to_string()).unwrap()).unwrap()
+    };
+    let first = run(&session(json!({})), "one");
+    let second = run(&first["session"].to_string(), "two");
+    let log = &second["session"]["command_log"];
+    assert_eq!(log["one"]["seq"], 1);
+    assert_eq!(log["two"]["seq"], 2);
+    let retried = run(&second["session"].to_string(), "one");
+    assert_eq!(retried["duplicate"], true);
+}
+
+#[test]
 fn a_rebuilt_view_and_host_context_do_not_change_request_identity() {
     let started = session(json!({
         "document": {
