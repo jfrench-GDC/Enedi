@@ -131,7 +131,20 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         actions.push(cancel);
     }
     if let Some(pending) = pending {
-        if pending.get("actor").and_then(Value::as_str) == Some(actor.as_str()) {
+        let pause = pending.get("pause").cloned().unwrap_or(json!({}));
+        let simultaneous = pause
+            .get("participants")
+            .and_then(Value::as_array)
+            .is_some_and(|seats| {
+                seats
+                    .iter()
+                    .any(|seat| seat.as_str() == Some(actor.as_str()))
+                    && pause
+                        .get("answers")
+                        .and_then(Value::as_object)
+                        .is_none_or(|rows| !rows.contains_key(&actor))
+            });
+        if pending.get("actor").and_then(Value::as_str) == Some(actor.as_str()) || simultaneous {
             let pause = pending.get("pause").cloned().unwrap_or(json!({}));
             if pause.get("kind").and_then(Value::as_str) == Some("waiting_reaction") {
                 let window = pause.get("window").and_then(Value::as_str);
@@ -207,7 +220,7 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                     action["target_sheet"] = json!(true);
                 }
                 action["target"] = json!("other");
-                action["targets"] = json!(aimable(view, row, target.scene_actor));
+                action["targets"] = json!(aimable(view, row, target.audience));
             }
             actions.push(action);
         }
@@ -228,20 +241,39 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
     Ok(actions)
 }
 
+/// Who an action may aim at.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Audience {
+    /// Another party seat.
+    #[default]
+    Party,
+    /// A foe first, then a party seat.
+    Strike,
+    /// Everyone in the scene.
+    Scene,
+}
+
 #[derive(Default)]
 pub(crate) struct TargetUse {
     pub another: bool,
-    pub scene_actor: bool,
+    pub audience: Audience,
     sheet: bool,
 }
 
 /// Walk the same call graph for the offer, sheet request and submission.
 /// A literal object is data even if it contains a step-shaped value.
 pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
-    let scene_actor = row["target"] == "other_actor";
+    let scene = row["target"] == "other_actor";
+    let strike = row["steps"]
+        .as_array()
+        .is_some_and(|steps| steps.iter().any(|step| step["op"] == "strike"));
     let mut usage = TargetUse {
-        another: scene_actor,
-        scene_actor,
+        another: scene,
+        audience: match (scene, strike) {
+            (true, _) => Audience::Scene,
+            (_, true) => Audience::Strike,
+            _ => Audience::Party,
+        },
         ..TargetUse::default()
     };
     let mut seen = std::collections::BTreeSet::new();
@@ -288,8 +320,9 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
     usage
 }
 
-// Only the host supplies this scene snapshot. Never trust a client target list.
-fn eligible_targets(view: &Value, scene_actor: bool) -> Vec<Value> {
+/// Only the host supplies this scene snapshot. Never trust a client target list.
+fn eligible_targets(view: &Value, audience: Audience) -> Vec<Value> {
+    let scene_actor = audience == Audience::Scene;
     let rows = view[if scene_actor { "scene_actors" } else { "seats" }]
         .as_array()
         .map(Vec::as_slice)
@@ -307,10 +340,13 @@ fn eligible_targets(view: &Value, scene_actor: bool) -> Vec<Value> {
     else {
         return Vec::new();
     };
-    rows.iter()
-        .filter(|seat| {
-            seat["kind"] == "pc"
-                || (scene_actor && matches!(seat["kind"].as_str(), Some("npc" | "enemy")))
+    let mut targets: Vec<Value> = rows
+        .iter()
+        .filter(|seat| match seat["kind"].as_str() {
+            Some("pc") => true,
+            Some("enemy") => audience != Audience::Party,
+            Some("npc") => scene_actor,
+            _ => false,
         })
         .filter(|seat| {
             seat.get("id")
@@ -321,11 +357,15 @@ fn eligible_targets(view: &Value, scene_actor: bool) -> Vec<Value> {
                 && seat.get("hidden").and_then(Value::as_bool) == Some(false)
         })
         .map(|seat| json!({"id": seat["id"], "name": seat["name"], "kind": seat["kind"]}))
-        .collect()
+        .collect();
+    if audience == Audience::Strike {
+        targets.sort_by_key(|seat| seat["kind"] != "enemy");
+    }
+    targets
 }
 
-fn aimable(view: &Value, row: &Value, scene_actor: bool) -> Vec<Value> {
-    eligible_targets(view, scene_actor)
+fn aimable(view: &Value, row: &Value, audience: Audience) -> Vec<Value> {
+    eligible_targets(view, audience)
         .into_iter()
         .filter(|seat| {
             crate::journeys::offer::may_aim(view, row, seat["id"].as_str().unwrap_or(""))
@@ -342,7 +382,7 @@ pub(crate) fn require_target(
     view: &Value,
     actor: &str,
     aim: &str,
-    scene_actor: bool,
+    audience: Audience,
 ) -> Result<(), String> {
     let view = crate::journeys::offer::seat(view)?;
     let view: &Value = &view;
@@ -351,7 +391,7 @@ pub(crate) fn require_target(
         || view.get("alive").and_then(Value::as_bool) != Some(true)
         || view.get("present").and_then(Value::as_bool) != Some(true)
         || view.get("ended").and_then(Value::as_bool) != Some(false)
-        || !eligible_targets(view, scene_actor)
+        || !eligible_targets(view, audience)
             .iter()
             .any(|seat| seat["id"] == aim)
     {
@@ -396,7 +436,7 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
         return Ok("Actor unavailable".into());
     }
     let target = target_use(view, row);
-    if target.another && aimable(view, row, target.scene_actor).is_empty() {
+    if target.another && aimable(view, row, target.audience).is_empty() {
         return Ok("No available target".into());
     }
     if let Some(reason) = crate::journeys::offer::reason(view, actor, row) {
@@ -498,6 +538,14 @@ fn zone_rows(view: &Value) -> Vec<Value> {
                         "id": id,
                         "count": cards.as_array().map(|cards| cards.len()).unwrap_or(0),
                     });
+                    let meta = &view["zone_meta"];
+                    let named = meta.as_array().into_iter().flatten();
+                    if let Some(label) = named
+                        .filter(|zone| zone["id"] == **id)
+                        .find_map(|zone| zone["label"].as_str())
+                    {
+                        pile["label"] = json!(label);
+                    }
                     if let Some(shown) = crate::journeys::offer::cards_shown(view, id, cards) {
                         pile["cards"] = shown;
                     }
@@ -519,6 +567,25 @@ fn waiting(pending: &Value, actor: &str) -> String {
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty())
             .unwrap_or("Choose how to continue")
+            .to_string();
+    }
+    if pause
+        .get("participants")
+        .and_then(Value::as_array)
+        .is_some_and(|seats| seats.iter().any(|seat| seat.as_str() == Some(actor)))
+    {
+        if pause
+            .get("answers")
+            .and_then(Value::as_object)
+            .is_some_and(|rows| rows.contains_key(actor))
+        {
+            return "Waiting for the other seats".into();
+        }
+        return pause
+            .get("prompt")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("Choose at the same time.")
             .to_string();
     }
     "Waiting for the acting player".into()
@@ -742,31 +809,16 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             }
             let actor = text(view.get("actor"));
             let id = text(step.get("die"));
-            let index = step.get("index").and_then(i64_of).unwrap_or(-1);
-            let dice = view
-                .get("dice")
-                .and_then(|dice| dice.get(&actor))
-                .and_then(Value::as_array)
-                .ok_or_else(|| format!("no such die {id}"))?;
-            let die = dice
-                .iter()
-                .find(|die| text(die.get("id")) == id)
-                .ok_or_else(|| format!("no such die {id}"))?;
-            let faces = die
-                .get("faces")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "no such face".to_string())?;
-            if index < 0 || index as usize >= faces.len() {
-                return Err("no such face".into());
-            }
-            let sum = faces[index as usize]
-                .as_object()
-                .map(|pips| pips.values().filter_map(i64_of).sum::<i64>())
-                .unwrap_or(0);
-            let cap = die.get("cap").and_then(i64_of).unwrap_or(1);
-            if sum + 1 > cap {
-                return Err(format!("a face may hold at most {cap} points"));
-            }
+            let index = step
+                .get("index")
+                .and_then(i64_of)
+                .and_then(|n| usize::try_from(n).ok());
+            crate::symbol_dice::saved_raise(
+                view.get("dice").and_then(|dice| dice.get(&actor)),
+                &id,
+                index,
+                &text(step.get("attribute")),
+            )?;
         } else if op == "pool" {
             let actor = text(view.get("actor"));
             let dice = view
@@ -774,21 +826,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 .and_then(|dice| dice.get(&actor))
                 .and_then(Value::as_array)
                 .ok_or_else(|| "no such die".to_string())?;
-            if dice.is_empty() {
-                return Err("no such die".into());
-            }
-            let width = dice
-                .first()
-                .and_then(|die| die.get("faces"))
-                .and_then(Value::as_array)
-                .map(Vec::len)
-                .unwrap_or(0);
-            let same = dice
-                .iter()
-                .all(|die| die.get("faces").and_then(Value::as_array).map(Vec::len) == Some(width));
-            if width < 2 || !same {
-                return Err("dice must share a face count".into());
-            }
+            crate::symbol_dice::pool_draw(dice.iter().map(crate::symbol_dice::saved_die_width))?;
         } else if op == "react" {
             react_room(view, step)?;
         } else if op == "strike" {

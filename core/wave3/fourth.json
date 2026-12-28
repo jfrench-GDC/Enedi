@@ -1,0 +1,1150 @@
+{
+  "version": 1,
+  "revision": "m2-fourth-wave3",
+  "procedures": [
+    {
+      "id": "attack",
+      "label": "Attack",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 20,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "natural",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "calc": "add",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "ref": "resource.modifier"
+              }
+            ]
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "ref": "value.defence"
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "success",
+              "type": "boolean",
+              "value": {
+                "lit": false,
+                "type": "boolean"
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "dealt",
+          "type": "number",
+          "value": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "dealt",
+              "type": "number",
+              "value": {
+                "lit": 1
+              }
+            },
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            },
+            {
+              "op": "set",
+              "name": "loss",
+              "type": "number",
+              "value": {
+                "calc": "sub",
+                "of": [
+                  {
+                    "lit": 0
+                  },
+                  {
+                    "ref": "dealt"
+                  }
+                ]
+              }
+            },
+            {
+              "op": "adjust",
+              "resource": "hp",
+              "target": "other",
+              "amount": {
+                "ref": "loss"
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "dealt",
+          "type": "number"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "spend_surge",
+      "label": "Spend a surge",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "set",
+          "name": "quarter",
+          "type": "number",
+          "value": {
+            "calc": "div",
+            "round": "floor",
+            "of": [
+              {
+                "ref": "value.max_hp"
+              },
+              {
+                "lit": 4
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "name": "heal",
+          "type": "number",
+          "value": {
+            "calc": "max",
+            "of": [
+              {
+                "lit": 1
+              },
+              {
+                "ref": "quarter"
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "name": "room",
+          "type": "number",
+          "value": {
+            "calc": "max",
+            "of": [
+              {
+                "lit": 0
+              },
+              {
+                "calc": "sub",
+                "of": [
+                  {
+                    "ref": "value.max_hp"
+                  },
+                  {
+                    "ref": "resource.hp"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "name": "heal",
+          "type": "number",
+          "value": {
+            "calc": "min",
+            "of": [
+              {
+                "ref": "heal"
+              },
+              {
+                "ref": "room"
+              }
+            ]
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "hp",
+          "amount": {
+            "ref": "heal"
+          }
+        },
+        {
+          "op": "set",
+          "name": "hp",
+          "type": "number",
+          "value": {
+            "ref": "resource.hp"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "heal",
+          "type": "number"
+        },
+        {
+          "name": "hp",
+          "type": "number"
+        }
+      ],
+      "cost": [
+        {
+          "resource": "surges",
+          "amount": 1
+        }
+      ],
+      "available": {
+        "calc": "gte",
+        "of": [
+          {
+            "ref": "resource.surges"
+          },
+          {
+            "lit": 1
+          }
+        ]
+      },
+      "player_action": true
+    },
+    {
+      "id": "bloodied",
+      "label": "Bloodied",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "set",
+          "name": "half",
+          "type": "number",
+          "value": {
+            "calc": "div",
+            "round": "floor",
+            "of": [
+              {
+                "ref": "value.max_hp"
+              },
+              {
+                "lit": 2
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "lte",
+            "of": [
+              {
+                "ref": "resource.hp"
+              },
+              {
+                "ref": "half"
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "skill_challenge",
+      "label": "Skill challenge",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "adjust",
+          "resource": "successes",
+          "amount": {
+            "lit": 1
+          }
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "ref": "resource.successes"
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "ref": "value.need"
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "degrees",
+      "label": "Degrees",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 20,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "natural",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "calc": "add",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "ref": "resource.modifier"
+              }
+            ]
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "ref": "value.defence"
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "name": "degree",
+          "type": "number",
+          "value": {
+            "lit": 1
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 10
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "degree",
+              "type": "number",
+              "value": {
+                "lit": 2
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "lt",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "degree",
+              "type": "number",
+              "value": {
+                "lit": 0
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "lte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": -10
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "degree",
+              "type": "number",
+              "value": {
+                "lit": -1
+              }
+            }
+          ]
+        },
+        {
+          "op": "adjust",
+          "resource": "degree",
+          "set": {
+            "ref": "degree"
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        },
+        {
+          "name": "degree",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "draw_steel",
+      "label": "Draw Steel",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 2
+          },
+          "sides": 10,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "natural",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "calc": "add",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "ref": "resource.modifier"
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "name": "tier",
+          "type": "number",
+          "value": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 12
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "tier",
+              "type": "number",
+              "value": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 17
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "tier",
+              "type": "number",
+              "value": {
+                "lit": 2
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "tier"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "tier",
+          "set": {
+            "ref": "tier"
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        },
+        {
+          "name": "tier",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "trespasser",
+      "label": "Trespasser",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 20,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "natural",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "calc": "add",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "ref": "resource.modifier"
+              }
+            ]
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "ref": "value.defence"
+          }
+        },
+        {
+          "op": "set",
+          "name": "sparks",
+          "type": "number",
+          "value": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "set",
+          "name": "shadows",
+          "type": "number",
+          "value": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "sparks",
+              "type": "number",
+              "value": {
+                "calc": "div",
+                "round": "floor",
+                "of": [
+                  {
+                    "ref": "margin"
+                  },
+                  {
+                    "lit": 5
+                  }
+                ]
+              }
+            }
+          ],
+          "else": [
+            {
+              "op": "set",
+              "name": "shadows",
+              "type": "number",
+              "value": {
+                "calc": "div",
+                "round": "floor",
+                "of": [
+                  {
+                    "calc": "sub",
+                    "of": [
+                      {
+                        "lit": 0
+                      },
+                      {
+                        "ref": "margin"
+                      }
+                    ]
+                  },
+                  {
+                    "lit": 5
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "op": "adjust",
+          "resource": "sparks",
+          "set": {
+            "ref": "sparks"
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "shadows",
+          "set": {
+            "ref": "shadows"
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        },
+        {
+          "name": "sparks",
+          "type": "number"
+        },
+        {
+          "name": "shadows",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    }
+  ],
+  "resources": [
+    {
+      "id": "modifier",
+      "label": "Bonus",
+      "min": -5,
+      "max": 20,
+      "initial": 0,
+      "owner": "personal",
+      "sheet": {
+        "modifier": "WIS"
+      }
+    },
+    {
+      "id": "mark",
+      "label": "Mark",
+      "min": 0,
+      "max": 9,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "surges",
+      "label": "Surges",
+      "min": 0,
+      "max": 9,
+      "initial": 1,
+      "owner": "personal"
+    },
+    {
+      "id": "successes",
+      "label": "Challenge successes",
+      "min": 0,
+      "max": 9,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "degree",
+      "label": "Degree",
+      "min": -1,
+      "max": 2,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "tier",
+      "label": "Steel tier",
+      "min": 0,
+      "max": 2,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "sparks",
+      "label": "Sparks",
+      "min": 0,
+      "max": 9,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "shadows",
+      "label": "Shadows",
+      "min": 0,
+      "max": 9,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "hp",
+      "label": "Hit points",
+      "min": 0,
+      "max": 99,
+      "initial": 4,
+      "owner": "personal",
+      "other_write": true
+    }
+  ],
+  "values": [
+    {
+      "id": "defence",
+      "label": "Defence",
+      "type": "number",
+      "initial": 15
+    },
+    {
+      "id": "max_hp",
+      "label": "Maximum hit points",
+      "type": "number",
+      "initial": 10
+    },
+    {
+      "id": "need",
+      "label": "Successes needed",
+      "type": "number",
+      "initial": 2
+    }
+  ]
+}

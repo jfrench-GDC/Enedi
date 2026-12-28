@@ -260,6 +260,9 @@ pub enum FaceValue {
     Number(i64),
     Symbol(String),
     Blank,
+    /// Named pips on one character-die face. Numbers on an instrument still
+    /// use `Number`; a face's pip count is not its numerical roll value.
+    Pips(BTreeMap<String, i64>),
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -506,6 +509,9 @@ pub enum Step {
         seat: String,
         prompt: String,
         options: Vec<ChoiceOption>,
+        /// Seats that answer together. Empty when only `seat` answers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        participants: Vec<String>,
     },
     Check {
         die: String,
@@ -565,6 +571,10 @@ pub enum Step {
     Invoke {
         ability: String,
         window: Window,
+        /// A before or after window can always be passed. A reaction uses this
+        /// flag: true lets the seat pass, false requires the play.
+        #[serde(default = "default_true")]
+        optional: bool,
     },
     Compare {
         left: Amount,
@@ -596,4 +606,8 @@ pub enum Step {
         pass: Vec<Effect>,
         fail: Vec<Effect>,
     },
+}
+
+fn default_true() -> bool {
+    true
 }

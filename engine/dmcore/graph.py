@@ -1343,10 +1343,11 @@ def _forbidden(campaign, allowed: set[str]) -> tuple[list, list]:
         if ident and ("-" in ident or " " in ident):
             raws.append(ident)
         for raw in raws:
-            pat = _phrase(str(raw or ""))
+            text = str(raw or "")
+            pat = _phrase(text)
             if pat is None or pat.search(corpus):
                 continue
-            phrases.append(pat)
+            phrases.append(text)
     for ent in campaign.entities.values():
         if ent.kind != "object" or ent.id not in allowed:
             continue
@@ -1360,7 +1361,7 @@ def _forbidden(campaign, allowed: set[str]) -> tuple[list, list]:
             pat = _phrase(sent)
             if pat is None or pat.search(corpus):
                 continue
-            phrases.append(pat)
+            phrases.append(sent)
     return phrases, []
 
 
@@ -1388,6 +1389,11 @@ def ground_text(campaign, text: str, mirror=None, *, listeners=None) -> str:
     allowed = set.intersection(*packs) if packs else set()
     _ = mirror
     phrases, _tokens = _forbidden(campaign, allowed)
+    grounded = _rust_ground_speech(text, phrases)
+    if grounded is not None:
+        return grounded
+    compiled = [_phrase(phrase) for phrase in phrases]
+    compiled = [pat for pat in compiled if pat is not None]
     # Line breaks carry structure: ``Name: "line"`` dialogue sits on its own line,
     # and the dialogue split downstream reads it per line.
     out_lines = []
@@ -1397,11 +1403,24 @@ def ground_text(campaign, text: str, mirror=None, *, listeners=None) -> str:
             sentence = match.group(0)
             if not sentence.strip():
                 continue
-            if any(p.search(sentence.lower()) for p in phrases):
+            if any(p.search(sentence.lower()) for p in compiled):
                 continue
             kept.append(sentence)
         out_lines.append(re.sub(r"[ \t]{2,}", " ", "".join(kept)).strip())
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out_lines)).strip()
+
+
+def _rust_ground_speech(text: str, phrases: list) -> str | None:
+    try:
+        import enedi_core
+    except ImportError:
+        return None
+    call = getattr(enedi_core, "ground_speech", None)
+    if not callable(call):
+        return None
+    report = json.loads(call(json.dumps({"text": str(text), "forbidden": list(phrases)})))
+    grounded = report.get("text")
+    return str(grounded) if grounded is not None else None
 
 
 # Authored lines the engine speaks for a resolved outcome (a failed knife grab, a

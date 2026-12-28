@@ -1,0 +1,1050 @@
+{
+  "version": 1,
+  "revision": "m2-osr-wave3",
+  "procedures": [
+    {
+      "id": "attack",
+      "label": "Attack",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 20,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "natural",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "calc": "add",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "ref": "resource.to_hit"
+              }
+            ]
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "ref": "value.attack_target"
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "success",
+              "type": "boolean",
+              "value": {
+                "lit": false,
+                "type": "boolean"
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "natural"
+              },
+              {
+                "lit": 20
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "success",
+              "type": "boolean",
+              "value": {
+                "lit": true,
+                "type": "boolean"
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "dealt",
+          "type": "number",
+          "value": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "dealt",
+              "type": "number",
+              "value": {
+                "lit": 1
+              }
+            },
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            },
+            {
+              "op": "set",
+              "name": "loss",
+              "type": "number",
+              "value": {
+                "calc": "sub",
+                "of": [
+                  {
+                    "lit": 0
+                  },
+                  {
+                    "ref": "dealt"
+                  }
+                ]
+              }
+            },
+            {
+              "op": "adjust",
+              "resource": "hp",
+              "target": "other",
+              "amount": {
+                "ref": "loss"
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "dealt",
+          "type": "number"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "torch",
+      "label": "Burn a torch turn",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "adjust",
+          "resource": "mark",
+          "amount": {
+            "lit": 1
+          }
+        },
+        {
+          "op": "set",
+          "name": "torch",
+          "type": "number",
+          "value": {
+            "ref": "resource.torch"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "torch",
+          "type": "number"
+        }
+      ],
+      "cost": [
+        {
+          "resource": "torch",
+          "amount": 1
+        }
+      ],
+      "available": {
+        "calc": "gte",
+        "of": [
+          {
+            "ref": "resource.torch"
+          },
+          {
+            "lit": 1
+          }
+        ]
+      },
+      "player_action": true
+    },
+    {
+      "id": "wandering",
+      "label": "Wandering check",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "lit": 1
+          },
+          "lower_wins": true
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "thief",
+      "label": "Thief skill",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 100,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "ref": "resource.locks"
+          },
+          "lower_wins": true
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "morale",
+      "label": "Morale",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 2
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "ref": "value.morale"
+          },
+          "lower_wins": true
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "chance",
+      "label": "Dungeon chance",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "ref": "value.chance"
+          },
+          "lower_wins": true
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "reaction",
+      "label": "Reaction",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 2
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "set",
+          "name": "band",
+          "type": "number",
+          "value": {
+            "lit": 2
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "lte",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 2
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "band",
+              "type": "number",
+              "value": {
+                "lit": 0
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "lte",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 5
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "gte",
+                "of": [
+                  {
+                    "ref": "total"
+                  },
+                  {
+                    "lit": 3
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "set",
+                  "name": "band",
+                  "type": "number",
+                  "value": {
+                    "lit": 1
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 9
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "band",
+              "type": "number",
+              "value": {
+                "lit": 3
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 12
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "band",
+              "type": "number",
+              "value": {
+                "lit": 4
+              }
+            }
+          ]
+        },
+        {
+          "op": "adjust",
+          "resource": "reaction",
+          "set": {
+            "ref": "band"
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "band"
+              },
+              {
+                "lit": 2
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        },
+        {
+          "name": "band",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "initiative",
+      "label": "Initiative",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "ours",
+          "count": {
+            "lit": 1
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "ours_total",
+          "type": "number",
+          "value": {
+            "read": "ours",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "roll",
+          "as": "theirs",
+          "count": {
+            "lit": 1
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "theirs_total",
+          "type": "number",
+          "value": {
+            "read": "theirs",
+            "reading": "sum"
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "ours_total"
+              },
+              {
+                "ref": "theirs_total"
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "ref": "ours_total"
+          }
+        },
+        {
+          "op": "adjust",
+          "resource": "order",
+          "set": {
+            "ref": "ours_total"
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    }
+  ],
+  "resources": [
+    {
+      "id": "to_hit",
+      "label": "Attack",
+      "min": -5,
+      "max": 20,
+      "initial": 0,
+      "owner": "personal",
+      "sheet": {
+        "modifier": "STR"
+      }
+    },
+    {
+      "id": "locks",
+      "label": "Open Locks",
+      "min": 0,
+      "max": 100,
+      "initial": 0,
+      "owner": "personal",
+      "sheet": {
+        "skill": "Open Locks"
+      }
+    },
+    {
+      "id": "mark",
+      "label": "Mark",
+      "min": 0,
+      "max": 9,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "torch",
+      "label": "Torch turns",
+      "min": 0,
+      "max": 24,
+      "initial": 1,
+      "owner": "personal"
+    },
+    {
+      "id": "reaction",
+      "label": "Reaction",
+      "min": 0,
+      "max": 4,
+      "initial": 2,
+      "owner": "personal"
+    },
+    {
+      "id": "order",
+      "label": "Initiative",
+      "min": 0,
+      "max": 6,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "hp",
+      "label": "Hit points",
+      "min": 0,
+      "max": 99,
+      "initial": 10,
+      "owner": "personal",
+      "other_write": true
+    }
+  ],
+  "values": [
+    {
+      "id": "attack_target",
+      "label": "Attack target",
+      "type": "number",
+      "initial": 15
+    },
+    {
+      "id": "morale",
+      "label": "Morale",
+      "type": "number",
+      "initial": 7
+    },
+    {
+      "id": "chance",
+      "label": "Dungeon chance",
+      "type": "number",
+      "initial": 1
+    }
+  ]
+}

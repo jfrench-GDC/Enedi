@@ -294,7 +294,14 @@ fn an_unsupported_condition_is_refused_without_a_partial_plan() {
          "then":[{"op":"commit"}],"else":[]}
     ]));
     let err = import_checks(&profile(body)).unwrap_err();
-    assert!(err.contains("unsupported condition"), "{err}");
+    assert!(err.contains("steps"), "{err}");
+
+    let body = check(json!([
+        {"op":"branch","when":{"calc":"gte","of":[{"read":"roll","reading":"margin"},{"lit":0}]},
+         "then":[{"op":"commit"}],"else":[]}
+    ]));
+    let imported = import_checks(&profile(body)).expect("procedure branch");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 fn search_source(target: i64, light: i64) -> Value {
@@ -440,6 +447,29 @@ fn a_sum_search_keeps_the_die_the_insight_and_the_target_apart() {
 fn an_unknown_roll_mode_is_refused_before_a_missing_difficulty() {
     let body = json!({
         "version": 1,
+        "revision": "1",
+        "resources": [
+            {"id": "light", "label": "Light", "min": 0, "max": 6, "initial": 1, "owner": "personal"}
+        ],
+        "procedures": [{
+            "id": "search",
+            "label": "Search",
+            "steps": [
+                {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sideways"},
+                {"op": "adjust", "resource": "light", "amount": {"lit": 1}}
+            ]
+        }]
+    });
+    let err = import_checks(&profile(body)).unwrap_err();
+    assert!(err.contains("/mode:"), "{err}");
+    assert!(!err.contains("without a difficulty"), "{err}");
+}
+
+#[test]
+fn a_pool_roll_the_pin_runs_is_accepted() {
+    let body = json!({
+        "version": 1,
+        "revision": "1",
         "resources": [
             {"id": "light", "label": "Light", "min": 0, "max": 6, "initial": 1, "owner": "personal"}
         ],
@@ -452,9 +482,33 @@ fn an_unknown_roll_mode_is_refused_before_a_missing_difficulty() {
             ]
         }]
     });
-    let err = import_checks(&profile(body)).unwrap_err();
-    assert!(err.contains("/mode: unsupported field"), "{err}");
-    assert!(!err.contains("without a difficulty"), "{err}");
+    let imported = import_checks(&profile(body)).expect("pool roll");
+    assert_eq!(imported["scope"], json!("procedure_document"));
+    assert_eq!(
+        imported["document"]["procedures"][0]["steps"][0]["mode"],
+        json!("pool")
+    );
+}
+
+#[test]
+fn a_wave3_overlay_is_accepted_as_a_procedure_document() {
+    for family in [
+        "d20", "fifth", "fourth", "osr", "tiny", "icrpg", "gurps", "ore",
+    ] {
+        let document = enedi_core::wave3::document(family).expect(family);
+        let imported = import_checks(&json!({
+            "family": "blank",
+            "sheet": "written",
+            "procedures": document,
+        }))
+        .unwrap_or_else(|error| panic!("{family} overlay: {error}"));
+        assert_eq!(imported["scope"], json!("procedure_document"), "{family}");
+        assert_eq!(
+            imported["document"]["revision"],
+            json!(format!("m2-{family}-wave3")),
+            "{family}"
+        );
+    }
 }
 
 #[test]
@@ -474,21 +528,37 @@ fn a_sum_roll_without_the_separate_comparison_still_needs_a_difficulty() {
         }]
     });
     let err = import_checks(&profile(body.clone())).unwrap_err();
-    assert!(
-        err.contains("a roll without a difficulty cannot carry other steps"),
-        "{err}"
-    );
+    assert!(err.contains("a ruleset revision is required"), "{err}");
     assert!(!err.contains("/mode:"), "{err}");
 
-    let mut plain = body;
+    let mut plain = body.clone();
     plain["procedures"][0]["steps"][0]
         .as_object_mut()
         .unwrap()
         .remove("mode");
     let err = import_checks(&profile(plain)).unwrap_err();
+    assert!(err.contains("a ruleset revision is required"), "{err}");
+
+    let mut revised = body;
+    revised["revision"] = json!("1");
+    let err = import_checks(&profile(revised.clone())).unwrap_err();
     assert!(
-        err.contains("a roll without a difficulty cannot carry other steps"),
+        err.contains("a sum roll without a difficulty needs a comparison"),
         "{err}"
+    );
+    let compiled = compile_bundle(&profile(revised));
+    assert_eq!(compiled["ok"], json!(false), "{compiled}");
+    let paths: Vec<&str> = compiled["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["path"].as_str().unwrap_or(""))
+        .collect();
+    assert!(
+        paths
+            .iter()
+            .any(|path| *path != "/procedures" && path.contains("steps")),
+        "{paths:?}"
     );
 }
 
@@ -649,18 +719,17 @@ fn a_declared_fact_can_be_granted_and_a_branch_cannot() {
     narrative["procedures"][0]["steps"] = json!([
         {"op": "emit", "event": "marked", "for": "table", "payload": {}}
     ]);
-    let err = import_checks(&profile(narrative)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
+    let imported = import_checks(&profile(narrative)).expect("table emit");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 
     let mut branched = check(json!([
         {"op": "branch", "when": {"ref": "success"}, "then": [
             {"op": "emit", "event": "learn", "for": "scenario", "payload": {"fact": "dock-barrel"}}
-        ], "else": []}
+        ]}
     ]));
     branched["facts"] = json!(["dock-barrel"]);
-    let err = import_checks(&profile(branched)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
-    assert!(!err.contains("missing fact"), "{err}");
+    let imported = import_checks(&profile(branched)).expect("branched fact");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 #[test]
@@ -729,10 +798,9 @@ fn a_placed_card_moves_from_the_pack_to_the_hand() {
         "op": "branch",
         "when": {"lit": true, "type": "boolean"},
         "then": [{"op": "move", "card": "lantern", "from": "pack", "to": "hand"}],
-        "else": []
     }]);
-    let err = import_checks(&profile(branched)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
+    let imported = import_checks(&profile(branched)).expect("branched move");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 #[test]
@@ -840,10 +908,9 @@ fn a_face_point_writes_brawn_on_a_blank_face() {
         "op": "branch",
         "when": {"lit": true, "type": "boolean"},
         "then": [{"op": "face", "resource": "brawn", "die": "iron", "index": 0, "attribute": "Brawn"}],
-        "else": []
     }]);
-    let err = import_checks(&profile(branched)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
+    let imported = import_checks(&profile(branched)).expect("branched face");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 #[test]
@@ -893,10 +960,9 @@ fn a_roll_replaces_the_pool_and_a_blank_face_adds_nothing() {
         "op": "branch",
         "when": {"lit": true, "type": "boolean"},
         "then": [{"op": "pool"}],
-        "else": []
     }]);
-    let err = import_checks(&profile(branched)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
+    let imported = import_checks(&profile(branched)).expect("branched pool");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 fn ability_check(modifier: i64) -> Value {
@@ -1210,10 +1276,9 @@ fn a_reaction_meets_the_standing_face_and_a_short_pool_spends_nothing() {
         "op": "branch",
         "when": {"lit": true, "type": "boolean"},
         "then": [{"op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2}],
-        "else": []
     }]);
-    let err = import_checks(&profile(branched)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
+    let imported = import_checks(&profile(branched)).expect("branched react");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 #[test]
@@ -1310,10 +1375,9 @@ fn a_strike_spends_one_point_and_a_natural_twenty_is_not_doubled() {
         "op": "branch",
         "when": {"lit": true, "type": "boolean"},
         "then": [{"op": "strike", "attribute": "Brawn", "damage": 1, "ac": 10}],
-        "else": []
     }]);
-    let err = import_checks(&profile(branched)).unwrap_err();
-    assert!(err.contains("unsupported effect"), "{err}");
+    let imported = import_checks(&profile(branched)).expect("branched strike");
+    assert_eq!(imported["scope"], json!("procedure_document"));
 }
 
 #[test]
@@ -1620,6 +1684,7 @@ fn assigning_a_setting_overwrites_an_existing_balance_on_every_play() {
 fn shared_visibility_and_sheet_policy_import() {
     let body = json!({
         "version": 1,
+        "revision": "1",
         "resources": [
             {
                 "id": "hope",
@@ -1667,6 +1732,7 @@ fn shared_visibility_and_sheet_policy_import() {
 fn a_shared_resource_publishes_when_other_write_is_false() {
     let body = json!({
         "version": 1,
+        "revision": "1",
         "resources": [{
             "id": "alarm",
             "label": "Alarm",
@@ -1710,6 +1776,899 @@ fn other_write_without_personal_owner_is_refused() {
         err.contains("declare personal ownership before granting access"),
         "{err}"
     );
+}
+
+fn vote_body() -> Value {
+    json!({
+        "version": 1,
+        "revision": "together",
+        "tracks": [{"id": "tide", "label": "Tide", "min": 0, "max": 4, "initial": 0}],
+        "procedures": [{
+            "id": "vote",
+            "label": "Vote",
+            "player_action": true,
+            "steps": [
+                {
+                    "op": "choice",
+                    "as": "votes",
+                    "prompt": "Choose at the same time.",
+                    "participants": ["ada", "bo"],
+                    "options": [
+                        {"id": "yes", "label": "Yes"},
+                        {"id": "no", "label": "No"}
+                    ]
+                },
+                {"op": "advance", "track": "tide", "amount": {"lit": 1}}
+            ]
+        }]
+    })
+}
+
+#[test]
+fn procedure_import_keeps_simultaneous_participants() {
+    let imported = import_checks(&profile(vote_body())).expect("import");
+    let choice = &imported["draft"]["rules"]["procedures"][0]["steps"][0];
+    assert_eq!(
+        choice["participants"],
+        json!(["ada.seat.player", "bo.seat.player"])
+    );
+    assert_eq!(choice["seat"], "ada.seat.player");
+    let seats = imported["draft"]["rules"]["seats"].as_array().unwrap();
+    assert!(seats
+        .iter()
+        .any(|seat| seat["owner"] == "ada" && seat["id"] == "player"));
+    assert!(seats
+        .iter()
+        .any(|seat| seat["owner"] == "bo" && seat["id"] == "player"));
+
+    let rules = serde_json::from_value(imported["draft"].clone()).unwrap();
+    let play = |commands: Value| {
+        rehearse(
+            &rules,
+            serde_json::from_value(json!({"seed": 1, "commands": commands})).unwrap(),
+        )
+        .unwrap()
+    };
+    let waiting = play(json!([
+        {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.vote"}
+    ]));
+    assert_eq!(
+        waiting["receipts"][0]["pending"]["participants"],
+        json!(["ada.seat.player", "bo.seat.player"])
+    );
+    assert_eq!(
+        waiting["receipts"][0]["state"]["balances"]["actor.track.tide"],
+        0
+    );
+    let finished = play(json!([
+        {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.vote"},
+        {"kind": "answer", "seat": "bo.seat.player", "ticket": 1, "option": "yes"},
+        {"kind": "answer", "seat": "ada.seat.player", "ticket": 1, "option": "no"}
+    ]));
+    assert_eq!(finished["receipts"][2]["accepted"], true, "{finished}");
+    assert_eq!(
+        finished["receipts"][2]["state"]["balances"]["actor.track.tide"],
+        1
+    );
+
+    let mut one = vote_body();
+    one["procedures"][0]["steps"][0]["participants"] = json!(["ada"]);
+    let err = import_checks(&profile(one)).unwrap_err();
+    assert!(err.contains("at least two seats"), "{err}");
+}
+
+#[test]
+fn the_host_lowers_a_rehearsal_choice_including_simultaneous_seats() {
+    let imported = import_checks(&profile(vote_body())).expect("import");
+    let host = enedi_core::document::host_plan(&imported["draft"]);
+    assert_eq!(host["ok"], true, "{host}");
+    let step = &host["plan"]["procedures"][0]["steps"][0];
+    assert_eq!(step["op"], "choice");
+    assert_eq!(step["participants"], json!(["ada", "bo"]));
+    assert_eq!(
+        host["plan"]["procedures"][0]["steps"][1],
+        json!({"op": "advance", "track": "actor.tide", "amount": {"lit": 1}})
+    );
+
+    let session = json!({
+        "document": host["plan"],
+        "values": {"[\"track\", \"actor.tide\"]": 0}
+    })
+    .to_string();
+    let opened: Value = serde_json::from_str(
+        &enedi_core::executor::start(&session, "vote", "{}", "ada", "[]", false).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(opened["status"], "waiting_choice");
+    assert_eq!(opened["waiting"]["participants"], json!(["ada", "bo"]));
+    assert_eq!(opened["values"]["[\"track\", \"actor.tide\"]"], 0);
+    let first: Value = serde_json::from_str(
+        &enedi_core::executor::resume(
+            &opened["session"].to_string(),
+            &json!({"option": "yes", "actor": "bo"}).to_string(),
+            false,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(first["status"], "waiting_choice");
+    assert_eq!(first["values"]["[\"track\", \"actor.tide\"]"], 0);
+    let done: Value = serde_json::from_str(
+        &enedi_core::executor::resume(
+            &first["session"].to_string(),
+            &json!({"option": "no", "actor": "ada"}).to_string(),
+            false,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(done["values"]["[\"track\", \"actor.tide\"]"], 1);
+
+    let single = check(json!([
+        {"op":"choice","as":"answer_1","type":"boolean","prompt":"Accept or refuse?",
+         "options":[{"id":"accept","label":"Accept","value":true},{"id":"refuse","label":"Refuse","value":false}]},
+        {"op":"branch","when":{"ref":"answer_1"},
+         "then":[{"op":"adjust","resource":"hope","amount":{"lit":1}}],
+         "else":[{"op":"adjust","resource":"hope","amount":{"lit":-1}}]}
+    ]));
+    let mut single = single;
+    single["resources"] =
+        json!([{"id":"hope","label":"Hope","min":0,"max":6,"initial":1,"owner":"personal"}]);
+    let imported = import_checks(&profile(single)).expect("single-seat import");
+    let host = enedi_core::document::host_plan(&imported["draft"]);
+    assert_eq!(host["ok"], true, "{host}");
+    let steps = host["plan"]["procedures"][0]["steps"].as_array().unwrap();
+    assert!(steps.iter().any(|step| step["op"] == "choice"));
+    assert!(steps.iter().any(|step| {
+        step["op"] == "branch" && step["when"]["calc"] == "eq" && step["then"][0]["op"] == "adjust"
+    }));
+    let session = json!({
+        "document": host["plan"],
+        "values": {"[\"resource\", \"actor.hope\"]": 1}
+    })
+    .to_string();
+    let opened: Value = serde_json::from_str(
+        &enedi_core::executor::start(&session, "check-1", "{}", "actor", "[]", false).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(opened["status"], "waiting_choice", "{opened}");
+    let accepted: Value = serde_json::from_str(
+        &enedi_core::executor::resume(
+            &opened["session"].to_string(),
+            &json!({"option": "accept", "actor": "actor"}).to_string(),
+            false,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(accepted["status"], "completed", "{accepted}");
+    assert_eq!(accepted["values"]["[\"actor\", \"actor.hope\"]"], 2);
+    assert_eq!(accepted["mutations"][0]["committed"], true, "{accepted}");
+}
+
+fn window_body(window: &str) -> Value {
+    let wait = json!({
+        "op": "wait",
+        "kind": window,
+        "procedure": "brace",
+        "optional": true,
+        "prompt": if window == "after" {
+            "Play after this step or pass."
+        } else {
+            "Play before this step or pass."
+        }
+    });
+    let tide = json!({"op": "advance", "track": "tide", "amount": {"lit": 1}});
+    let steps = if window == "after" {
+        json!([tide, wait])
+    } else {
+        json!([wait, tide])
+    };
+    json!({
+        "version": 1,
+        "revision": "timing",
+        "resources": [{"id": "oil", "label": "Oil", "min": 0, "max": 9, "initial": 2, "owner": "personal"}],
+        "tracks": [
+            {"id": "light", "label": "Light", "min": 0, "max": 6, "initial": 1},
+            {"id": "tide", "label": "Tide", "min": 0, "max": 4, "initial": 0}
+        ],
+        "procedures": [
+            {
+                "id": "brace",
+                "label": "Brace",
+                "player_action": false,
+                "cost": [{"resource": "oil", "amount": 1}],
+                "steps": [{"op": "advance", "track": "light", "amount": {"lit": 1}}]
+            },
+            {
+                "id": "search",
+                "label": "Search",
+                "player_action": true,
+                "steps": steps
+            }
+        ]
+    })
+}
+
+#[test]
+fn procedure_import_keeps_before_and_after_windows() {
+    for window in ["before", "after"] {
+        let imported = import_checks(&profile(window_body(window))).expect("import");
+        let search = imported["draft"]["rules"]["procedures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "search")
+            .unwrap();
+        let invoke = search["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["op"] == "invoke")
+            .unwrap();
+        assert_eq!(invoke["window"], window);
+        assert_eq!(
+            invoke["ability"],
+            format!("actor.template.brace-{window}.ability.brace")
+        );
+        let ability = &imported["draft"]["rules"]["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == format!("brace-{window}"))
+            .unwrap()["abilities"][0];
+        assert_eq!(ability["window"], window);
+        assert_eq!(ability["costs"][0]["account"], "actor.resource.oil");
+
+        let rules = serde_json::from_value(imported["draft"].clone()).unwrap();
+        let play = |commands: Value| {
+            rehearse(
+                &rules,
+                serde_json::from_value(json!({"seed": 1, "commands": commands})).unwrap(),
+            )
+            .unwrap()
+        };
+        let waiting = play(json!([
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.search"}
+        ]));
+        let pending = &waiting["receipts"][0]["pending"];
+        assert_eq!(pending["window"], window, "{waiting}");
+        assert_eq!(
+            pending["prompt"],
+            if window == "after" {
+                "Play after this step or pass."
+            } else {
+                "Play before this step or pass."
+            }
+        );
+        assert_eq!(
+            waiting["receipts"][0]["state"]["balances"]["actor.resource.oil"],
+            2
+        );
+        assert_eq!(
+            waiting["receipts"][0]["state"]["balances"]["actor.track.light"],
+            1
+        );
+        let refused = play(json!([
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.search"},
+            {"kind": "answer", "seat": "bo.seat.player", "ticket": 1, "option": "play"}
+        ]));
+        assert_eq!(refused["receipts"][1]["accepted"], false);
+        assert_eq!(
+            refused["receipts"][1]["state"]["balances"]["actor.resource.oil"],
+            2
+        );
+        assert_eq!(
+            refused["receipts"][1]["state"]["balances"]["actor.track.tide"],
+            waiting["receipts"][0]["state"]["balances"]["actor.track.tide"]
+        );
+
+        let passed = play(json!([
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.search"},
+            {"kind": "answer", "seat": "actor.seat.player", "ticket": 1, "option": "pass"}
+        ]));
+        assert_eq!(passed["receipts"][1]["accepted"], true, "{passed}");
+        assert_eq!(
+            passed["receipts"][1]["state"]["balances"]["actor.resource.oil"],
+            2
+        );
+        assert_eq!(
+            passed["receipts"][1]["state"]["balances"]["actor.track.light"],
+            1
+        );
+        assert_eq!(
+            passed["receipts"][1]["state"]["balances"]["actor.track.tide"],
+            1
+        );
+
+        let played = play(json!([
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.search"},
+            {"kind": "answer", "seat": "actor.seat.player", "ticket": 1, "option": "play"}
+        ]));
+        assert_eq!(played["receipts"][1]["accepted"], true, "{played}");
+        assert_eq!(
+            played["receipts"][1]["state"]["balances"]["actor.resource.oil"],
+            1
+        );
+        assert_eq!(
+            played["receipts"][1]["state"]["balances"]["actor.track.light"],
+            2
+        );
+        assert_eq!(
+            played["receipts"][1]["state"]["balances"]["actor.track.tide"],
+            1
+        );
+    }
+
+    let mut missing = window_body("before");
+    missing["procedures"][1]["steps"][0]["procedure"] = json!("");
+    let err = import_checks(&profile(missing)).unwrap_err();
+    assert!(err.contains("procedure"), "{err}");
+
+    let mut rolled = window_body("before");
+    rolled["procedures"][0]["steps"] = json!([
+        {"op":"roll","as":"roll","count":{"lit":1},"sides":6,"against":{"lit":4},"source":"Character"},
+        {"op":"set","name":"success","type":"boolean","value":{"calc":"gte","of":[{"read":"roll","reading":"margin"},{"lit":0}]}}
+    ]);
+    rolled["procedures"][0]["outputs"] = json!([{"name":"success","type":"boolean"}]);
+    let imported = import_checks(&profile(rolled)).expect("rolled helper");
+    let ability = &imported["draft"]["rules"]["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "brace-before")
+        .unwrap()["abilities"][0];
+    assert_eq!(ability["effects"][0]["procedure"], "actor.procedure.brace");
+    let rules = serde_json::from_value(imported["draft"].clone()).unwrap();
+    let played = rehearse(
+        &rules,
+        serde_json::from_value(json!({
+            "seed": 1,
+            "commands": [
+                {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.search", "positions": [6]},
+                {"kind": "answer", "seat": "actor.seat.player", "ticket": 1, "option": "play"}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(played["receipts"][1]["accepted"], true, "{played}");
+    assert_eq!(
+        played["receipts"][1]["state"]["balances"]["actor.track.tide"],
+        1
+    );
+    assert_eq!(played["receipts"][1]["captures"]["roll"]["faces"][0], 6);
+}
+
+#[test]
+fn procedure_import_plays_a_window_helper_that_chooses() {
+    let mut body = window_body("before");
+    body["procedures"][0]["steps"] = json!([{
+        "op": "choice",
+        "as": "pick",
+        "prompt": "Raise the light?",
+        "options": [
+            {"id": "yes", "label": "Yes", "effects": [{"op": "advance", "track": "light", "amount": {"lit": 1}}]},
+            {"id": "no", "label": "No"}
+        ]
+    }]);
+    let imported = import_checks(&profile(body)).expect("choice helper");
+    let rules = serde_json::from_value(imported["draft"].clone()).unwrap();
+    let play = |commands: Value| {
+        rehearse(
+            &rules,
+            serde_json::from_value(json!({"seed": 1, "commands": commands})).unwrap(),
+        )
+        .unwrap()
+    };
+    let waiting = play(json!([
+        {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.search"}
+    ]));
+    assert_eq!(waiting["receipts"][0]["pending"]["window"], "before");
+    let choosing = play(json!([
+        {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.search"},
+        {"kind": "answer", "seat": "actor.seat.player", "ticket": 1, "option": "play"}
+    ]));
+    assert_eq!(
+        choosing["receipts"][1]["pending"]["prompt"], "Raise the light?",
+        "{choosing}"
+    );
+    assert_eq!(
+        choosing["receipts"][1]["state"]["balances"]["actor.track.tide"],
+        0
+    );
+    let refused = play(json!([
+        {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.search"},
+        {"kind": "answer", "seat": "actor.seat.player", "ticket": 1, "option": "play"},
+        {"kind": "answer", "seat": "bo.seat.player", "ticket": 2, "option": "yes"}
+    ]));
+    assert_eq!(refused["receipts"][2]["accepted"], false);
+    assert_eq!(
+        refused["receipts"][2]["state"]["balances"]["actor.track.light"],
+        1
+    );
+    let done = play(json!([
+        {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.search"},
+        {"kind": "answer", "seat": "actor.seat.player", "ticket": 1, "option": "play"},
+        {"kind": "answer", "seat": "actor.seat.player", "ticket": 2, "option": "yes"}
+    ]));
+    assert_eq!(done["receipts"][2]["accepted"], true, "{done}");
+    assert_eq!(
+        done["receipts"][2]["state"]["balances"]["actor.track.light"],
+        2
+    );
+    assert_eq!(
+        done["receipts"][2]["state"]["balances"]["actor.track.tide"],
+        1
+    );
+}
+
+#[test]
+fn procedure_import_keeps_a_reaction_wait() {
+    let mut body = window_body("before");
+    body["procedures"][1]["steps"][0] = json!({
+        "op": "wait",
+        "kind": "reaction",
+        "procedure": "brace",
+        "optional": true,
+        "prompt": "Play a reaction or pass."
+    });
+    let imported = import_checks(&profile(body.clone())).expect("reaction");
+    let search = imported["draft"]["rules"]["procedures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "search")
+        .unwrap();
+    let invoke = search["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["op"] == "invoke")
+        .unwrap();
+    assert_eq!(invoke["window"], "reaction");
+    assert_eq!(invoke["optional"], true);
+    let rules = serde_json::from_value(imported["draft"].clone()).unwrap();
+    let waiting = rehearse(
+        &rules,
+        serde_json::from_value(json!({
+            "seed": 1,
+            "commands": [{"kind": "play", "seat": "actor.seat.player", "action": "actor.action.search"}]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(waiting["receipts"][0]["pending"]["window"], "reaction");
+    assert_eq!(
+        waiting["receipts"][0]["pending"]["prompt"],
+        "Play a reaction or pass."
+    );
+    let passed = rehearse(
+        &rules,
+        serde_json::from_value(json!({
+            "seed": 1,
+            "commands": [
+                {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.search"},
+                {"kind": "answer", "seat": "actor.seat.player", "ticket": 1, "option": "pass"}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(passed["receipts"][1]["accepted"], true, "{passed}");
+    assert_eq!(
+        passed["receipts"][1]["state"]["balances"]["actor.track.tide"],
+        1
+    );
+    assert_eq!(
+        passed["receipts"][1]["state"]["balances"]["actor.resource.oil"],
+        2
+    );
+
+    body["procedures"][1]["steps"][0]["optional"] = json!(false);
+    let required = import_checks(&profile(body)).expect("required reaction");
+    let rules = serde_json::from_value(required["draft"].clone()).unwrap();
+    let blocked = rehearse(
+        &rules,
+        serde_json::from_value(json!({
+            "seed": 1,
+            "commands": [
+                {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.search"},
+                {"kind": "answer", "seat": "actor.seat.player", "ticket": 1, "option": "pass"}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(blocked["receipts"][1]["accepted"], false, "{blocked}");
+    assert_eq!(
+        blocked["receipts"][1]["pending"]["prompt"],
+        "Play a reaction."
+    );
+    assert_eq!(
+        blocked["receipts"][1]["state"]["balances"]["actor.track.tide"],
+        0
+    );
+    let played = rehearse(
+        &rules,
+        serde_json::from_value(json!({
+            "seed": 1,
+            "commands": [
+                {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.search"},
+                {"kind": "answer", "seat": "actor.seat.player", "ticket": 1, "option": "play"}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(played["receipts"][1]["accepted"], true, "{played}");
+    assert_eq!(
+        played["receipts"][1]["state"]["balances"]["actor.resource.oil"],
+        1
+    );
+    assert_eq!(
+        played["receipts"][1]["state"]["balances"]["actor.track.light"],
+        2
+    );
+}
+
+#[test]
+fn the_host_lowers_a_rehearsal_window() {
+    for window in ["before", "after"] {
+        let imported = import_checks(&profile(window_body(window))).expect("import");
+        let host = enedi_core::document::host_plan(&imported["draft"]);
+        assert_eq!(host["ok"], true, "{host}");
+        let search = host["plan"]["procedures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "search")
+            .unwrap();
+        let wait = search["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["op"] == "wait")
+            .unwrap();
+        assert_eq!(wait["kind"], window);
+        assert_eq!(wait["procedure"], "brace");
+        assert_eq!(wait["optional"], true);
+
+        let session = json!({
+            "document": host["plan"],
+            "values": {
+                "[\"actor\", \"actor.oil\"]": 2,
+                "[\"track\", \"actor.light\"]": 1,
+                "[\"track\", \"actor.tide\"]": 0
+            }
+        })
+        .to_string();
+        let opened: Value = serde_json::from_str(
+            &enedi_core::executor::start(&session, "search", "{}", "ada", "[]", false).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(opened["status"], "waiting_reaction", "{opened}");
+        assert_eq!(opened["waiting"]["window"], window);
+        assert_eq!(opened["waiting"]["procedure"], "brace");
+        let passed: Value = serde_json::from_str(
+            &enedi_core::executor::resume(
+                &opened["session"].to_string(),
+                &json!({"option": "pass", "actor": "ada"}).to_string(),
+                false,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(passed["status"], "completed", "{passed}");
+        assert_eq!(passed["values"]["[\"track\", \"actor.tide\"]"], 1);
+        assert_eq!(passed["values"]["[\"track\", \"actor.light\"]"], 1);
+
+        let opened: Value = serde_json::from_str(
+            &enedi_core::executor::start(&session, "search", "{}", "ada", "[]", false).unwrap(),
+        )
+        .unwrap();
+        let played: Value = serde_json::from_str(
+            &enedi_core::executor::resume(
+                &opened["session"].to_string(),
+                &json!({"option": "play", "actor": "ada"}).to_string(),
+                false,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(played["status"], "completed", "{played}");
+        assert_eq!(played["values"]["[\"track\", \"actor.tide\"]"], 1);
+        assert_eq!(played["values"]["[\"track\", \"actor.light\"]"], 2);
+    }
+
+    let native = json!({
+        "format": "authoring_v2",
+        "presentation": {"title": "Window", "labels": {}, "advice": [], "panels": []},
+        "rules": {
+            "owners": [{"id": "actor", "scope": "character"}],
+            "fields": [],
+            "facts": [],
+            "tracks": [
+                {"id": "light", "owner": "actor", "min": 0, "max": 6, "initial": 1},
+                {"id": "tide", "owner": "actor", "min": 0, "max": 4, "initial": 0}
+            ],
+            "resources": [{"id": "oil", "owner": "actor", "min": 0, "max": 9, "initial": 2}],
+            "dice": [],
+            "zones": [],
+            "decks": [],
+            "object_types": [{"id": "window", "owner": "actor", "fields": []}],
+            "templates": [{
+                "id": "brace-before",
+                "owner": "actor",
+                "object_type": "actor.type.window",
+                "abilities": [{
+                    "id": "brace",
+                    "window": "before",
+                    "costs": [{"account": "actor.resource.oil", "amount": {"literal": 1}}],
+                    "effects": [{"op": "adjust", "account": "actor.track.light", "delta": {"literal": 1}}]
+                }]
+            }],
+            "places": [],
+            "connections": [],
+            "climates": [],
+            "conditions": [],
+            "clocks": [],
+            "tables": [],
+            "values": [],
+            "procedures": [{
+                "owner": "actor",
+                "id": "search",
+                "access": "player",
+                "automation_level": "automated",
+                "steps": [
+                    {"op": "invoke", "ability": "actor.template.brace-before.ability.brace", "window": "before"},
+                    {"op": "effect", "effect": {"op": "adjust", "account": "actor.track.tide", "delta": {"literal": 1}}}
+                ]
+            }],
+            "actions": [{
+                "id": "search",
+                "owner": "actor",
+                "procedure": "actor.procedure.search",
+                "seat": "actor.seat.player"
+            }],
+            "seats": [{"id": "player", "owner": "actor", "role": "player"}],
+            "book_entries": [],
+            "book_links": []
+        }
+    });
+    let host = enedi_core::document::host_plan(&native);
+    assert_eq!(host["ok"], true, "{host}");
+    let brace = host["plan"]["procedures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "brace")
+        .expect("synthesized helper");
+    assert_eq!(brace["player_action"], false);
+    assert_eq!(brace["cost"][0]["resource"], "actor.oil");
+    let session = json!({
+        "document": host["plan"],
+        "values": {
+            "[\"actor\", \"actor.oil\"]": 2,
+            "[\"track\", \"actor.light\"]": 1,
+            "[\"track\", \"actor.tide\"]": 0
+        }
+    })
+    .to_string();
+    let opened: Value = serde_json::from_str(
+        &enedi_core::executor::start(&session, "search", "{}", "ada", "[]", false).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(opened["status"], "waiting_reaction", "{opened}");
+    let played: Value = serde_json::from_str(
+        &enedi_core::executor::resume(
+            &opened["session"].to_string(),
+            &json!({"option": "play", "actor": "ada"}).to_string(),
+            false,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(played["status"], "completed", "{played}");
+    assert_eq!(played["values"]["[\"track\", \"actor.light\"]"], 2);
+    assert_eq!(played["values"]["[\"track\", \"actor.tide\"]"], 1);
+}
+
+#[test]
+fn the_host_lowers_a_reaction_wait() {
+    let mut body = window_body("before");
+    body["procedures"][1]["steps"][0] = json!({
+        "op": "wait",
+        "kind": "reaction",
+        "procedure": "brace",
+        "optional": true,
+        "prompt": "Play a reaction or pass."
+    });
+    let imported = import_checks(&profile(body)).expect("import");
+    let host = enedi_core::document::host_plan(&imported["draft"]);
+    assert_eq!(host["ok"], true, "{host}");
+    let search = host["plan"]["procedures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "search")
+        .unwrap();
+    let wait = search["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["op"] == "wait")
+        .unwrap();
+    assert_eq!(wait["kind"], "reaction");
+    assert_eq!(wait["procedure"], "brace");
+    assert_eq!(wait["optional"], true);
+
+    let session = json!({
+        "document": host["plan"],
+        "values": {
+            "[\"actor\", \"actor.oil\"]": 2,
+            "[\"track\", \"actor.light\"]": 1,
+            "[\"track\", \"actor.tide\"]": 0
+        }
+    })
+    .to_string();
+    let opened: Value = serde_json::from_str(
+        &enedi_core::executor::start(&session, "search", "{}", "ada", "[]", false).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(opened["status"], "waiting_reaction", "{opened}");
+    assert_eq!(opened["waiting"]["procedure"], "brace");
+    let passed: Value = serde_json::from_str(
+        &enedi_core::executor::resume(
+            &opened["session"].to_string(),
+            &json!({"option": "pass", "actor": "ada"}).to_string(),
+            false,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(passed["status"], "completed", "{passed}");
+    assert_eq!(passed["values"]["[\"track\", \"actor.tide\"]"], 1);
+    assert_eq!(passed["values"]["[\"track\", \"actor.light\"]"], 1);
+
+    let opened: Value = serde_json::from_str(
+        &enedi_core::executor::start(&session, "search", "{}", "ada", "[]", false).unwrap(),
+    )
+    .unwrap();
+    let played: Value = serde_json::from_str(
+        &enedi_core::executor::resume(
+            &opened["session"].to_string(),
+            &json!({"reaction": "brace", "actor": "ada"}).to_string(),
+            false,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(played["status"], "completed", "{played}");
+    assert_eq!(played["values"]["[\"track\", \"actor.tide\"]"], 1);
+    assert_eq!(played["values"]["[\"track\", \"actor.light\"]"], 2);
+}
+
+#[test]
+fn the_host_lowers_a_window_helper_that_rolls() {
+    let mut body = window_body("before");
+    body["procedures"][0]["steps"] = json!([
+        {"op":"roll","as":"roll","count":{"lit":1},"sides":6,"against":{"lit":4},"source":"Character"},
+        {"op":"set","name":"success","type":"boolean","value":{"calc":"gte","of":[{"read":"roll","reading":"margin"},{"lit":0}]}}
+    ]);
+    body["procedures"][0]["outputs"] = json!([{"name":"success","type":"boolean"}]);
+    let imported = import_checks(&profile(body)).expect("import");
+    let host = enedi_core::document::host_plan(&imported["draft"]);
+    assert_eq!(host["ok"], true, "{host}");
+    let brace = host["plan"]["procedures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "brace")
+        .unwrap();
+    assert!(
+        brace["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|step| step["op"] == "roll"),
+        "{brace}"
+    );
+}
+
+#[test]
+fn a_combined_face_adds_every_attribute_to_the_pool() {
+    let body = json!({
+        "version": 1,
+        "revision": "m2-combined-face",
+        "dice": [{
+            "id": "iron",
+            "cap": 3,
+            "faces": [{"Brawn": 2, "Insight": 1}, {"Brawn": 2, "Insight": 1}]
+        }],
+        "procedures": [{
+            "id": "open_pool",
+            "label": "Open the pool",
+            "player_action": true,
+            "actor": "self",
+            "inputs": [],
+            "outputs": [],
+            "steps": [{"op": "pool"}]
+        }]
+    });
+    let imported = draft(body.clone());
+    let rules = serde_json::from_value(imported).unwrap();
+    let opened = rehearse(
+        &rules,
+        serde_json::from_value(json!({"seed": 1, "commands": [
+            {"kind": "play", "seat": "actor.seat.player", "action": "actor.action.open_pool", "positions": [1]}
+        ]}))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(opened["receipts"][0]["accepted"], true);
+    assert_eq!(
+        opened["receipts"][0]["state"]["pools"]["actor"],
+        json!({"Brawn": 2, "Insight": 1})
+    );
+
+    let mut over = body;
+    over["dice"][0]["faces"][0] = json!({"Brawn": 2, "Insight": 2});
+    let err = import_checks(&profile(over)).unwrap_err();
+    assert!(err.contains("at most 3"), "{err}");
+}
+
+#[test]
+fn import_and_compile_refuse_a_procedure_diagnose_fault() {
+    let body = json!({
+        "version": 1,
+        "revision": "1",
+        "procedures": [{
+            "id": "search",
+            "player_action": true,
+            "steps": [
+                {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "pool"},
+                {"op": "commit"}
+            ]
+        }]
+    });
+    let err = import_checks(&profile(body.clone())).unwrap_err();
+    assert!(err.contains("a procedure needs a label"), "{err}");
+    let compiled = compile_bundle(&profile(body));
+    assert_eq!(compiled["ok"], json!(false), "{compiled}");
+    let rows = compiled["diagnostics"].as_array().unwrap();
+    let messages: Vec<&str> = rows
+        .iter()
+        .map(|row| row["message"].as_str().unwrap_or(""))
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("a procedure needs a label")),
+        "{messages:?}"
+    );
+    let paths: Vec<&str> = rows
+        .iter()
+        .map(|row| row["path"].as_str().unwrap_or(""))
+        .collect();
+    assert!(
+        paths
+            .iter()
+            .any(|path| *path != "/procedures" && path.contains("label")),
+        "{paths:?}"
+    );
+}
+
+#[test]
+fn diagnose_accepts_every_wave3_overlay() {
+    for family in [
+        "d20", "fifth", "fourth", "osr", "tiny", "icrpg", "gurps", "ore",
+    ] {
+        let document = enedi_core::wave3::document(family).expect(family);
+        let faults = enedi_core::procedure_diagnose::diagnose(&document);
+        assert!(faults.is_empty(), "{family}: {faults:?}");
+    }
 }
 
 #[test]
@@ -1855,6 +2814,24 @@ fn imported_sum_reaches_the_host_plan() {
             ]
         }]
     }));
+    let rules = serde_json::from_value(imported.clone()).unwrap();
+    for (face, alarm) in [(2, 2), (3, 0)] {
+        let played = rehearse(
+            &rules,
+            serde_json::from_value(json!({"seed": 1, "commands": [{
+                "kind": "play", "seat": "actor.seat.player",
+                "action": "actor.action.survey", "positions": [face]
+            }]}))
+            .unwrap(),
+        )
+        .unwrap();
+        let receipt = &played["receipts"][0];
+        assert_eq!(receipt["accepted"], true, "{receipt}");
+        assert_eq!(
+            receipt["state"]["balances"]["actor.track.alarm"], alarm,
+            "{receipt}"
+        );
+    }
     let host = enedi_core::document::host_plan(&imported);
     assert_eq!(host["ok"], true, "{host}");
     let steps = host["plan"]["procedures"][0]["steps"].as_array().unwrap();

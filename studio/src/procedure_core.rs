@@ -2,7 +2,7 @@
 //! The Book remains the only editable copy. Compile on request, never while drawing a frame.
 //! The live runner is not called and is not given these results.
 use super::*;
-use enedi_core::{migration, model::Ruleset, rehearsal};
+use enedi_core::{executor, migration, model::Ruleset, rehearsal};
 
 fn eligible(s: &Studio) -> bool {
     s.open_book_doc().is_some_and(|b| {
@@ -38,6 +38,25 @@ fn choice_step(proc: &Value) -> Option<&Value> {
     })
 }
 
+fn helper_choice<'a>(doc: &'a Value, proc: &Value) -> Option<&'a Value> {
+    let helper = window_step(proc)?["procedure"].as_str()?;
+    let row = doc["procedures"]
+        .as_array()?
+        .iter()
+        .find(|row| pid(row) == helper)?;
+    choice_step(row)
+}
+
+fn window_step(proc: &Value) -> Option<&Value> {
+    proc["steps"].as_array()?.iter().find(|step| {
+        step["op"] == "wait"
+            && matches!(
+                step["kind"].as_str(),
+                Some("before") | Some("after") | Some("reaction")
+            )
+    })
+}
+
 fn inputs(s: &Studio, id: &str) -> Result<Value, String> {
     if !eligible(s) {
         return Err("This ruleset uses its own executor.".into());
@@ -56,7 +75,14 @@ fn inputs(s: &Studio, id: &str) -> Result<Value, String> {
     let proc = doc["procedures"]
         .as_array()
         .and_then(|a| a.iter().find(|p| pid(p) == id))
-        .ok_or("Choose a saved or draft check.")?;
+        .ok_or("Choose a saved or draft check.")?
+        .clone();
+    let helper_pick = helper_choice(&doc, &proc).and_then(|_| {
+        s.drafts
+            .get(&preview_key(s, id, "helper-choice"))
+            .map(|edit| edit.text.clone())
+            .filter(|text| !text.is_empty())
+    });
     let capture = proc["steps"]
         .as_array()
         .and_then(|steps| steps.iter().find(|step| step["op"] == "roll"))
@@ -68,12 +94,72 @@ fn inputs(s: &Studio, id: &str) -> Result<Value, String> {
         .get(&preview_key(s, id, "choice"))
         .map(|edit| edit.text.clone())
         .filter(|text| !text.is_empty());
+    let window = s
+        .drafts
+        .get(&preview_key(s, id, "window"))
+        .map(|edit| edit.text.clone())
+        .filter(|text| !text.is_empty());
+    let mut answers = serde_json::Map::new();
+    if let Some(step) = choice_step(&proc) {
+        for seat in named_choice_seats(step) {
+            if let Some(option) = s
+                .drafts
+                .get(&preview_key(s, id, &format!("choice-{seat}")))
+                .map(|edit| edit.text.clone())
+                .filter(|text| !text.is_empty())
+            {
+                answers.insert(seat, json!(option));
+            }
+        }
+    }
     let target = s
         .drafts
         .get("@try.target")
         .map(|edit| edit.text.clone())
         .filter(|text| !text.is_empty());
-    Ok(json!({"document":doc,"procedure":id,"face":face,"option":option,"target":target}))
+    Ok(
+        json!({"document":doc,"procedure":id,"face":face,"option":option,"answers":answers,"window":window,"helper_choice":helper_pick,"target":target}),
+    )
+}
+
+fn named_choice_seats(step: &Value) -> Vec<String> {
+    step.get("participants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn rehearsal_seat(name: &str) -> String {
+    if name.contains(".seat.") {
+        name.to_string()
+    } else {
+        format!("{name}.seat.player")
+    }
+}
+
+fn seat_label(s: &Studio, seat: &str) -> String {
+    s.open_book_doc()
+        .and_then(|book| {
+            book.characters.iter().find_map(|person| {
+                let id = person.get("id").and_then(Value::as_str)?;
+                if id != seat {
+                    return None;
+                }
+                Some(
+                    person
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or(id)
+                        .to_string(),
+                )
+            })
+        })
+        .unwrap_or_else(|| seat.to_string())
 }
 
 fn face_text(value: &Value) -> String {
@@ -149,6 +235,9 @@ fn describe(receipt: &Value) -> Result<String, String> {
 fn resolve(input: &Value) -> Result<String, String> {
     let source = json!({"family":"blank","sheet":"written","procedures":input["document"]});
     let imported = migration::import_checks(&source)?;
+    if imported.get("scope").and_then(Value::as_str) == Some("procedure_document") {
+        return preview_procedure(input, &imported["document"]);
+    }
     let doc: Ruleset =
         serde_json::from_value(imported["draft"].clone()).map_err(|e| e.to_string())?;
     let id = input["procedure"].as_str().ok_or("Missing procedure")?;
@@ -177,7 +266,86 @@ fn resolve(input: &Value) -> Result<String, String> {
         });
     }
     let mut commands = vec![play];
-    if let Some(option) = input["option"].as_str().filter(|text| !text.is_empty()) {
+    let proc = input["document"]["procedures"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| pid(row) == id));
+    let together = proc
+        .and_then(choice_step)
+        .map(named_choice_seats)
+        .unwrap_or_default();
+    let mut ticket = 1;
+    if let Some(steps) = proc.and_then(|row| row["steps"].as_array()) {
+        for step in steps {
+            if step["op"] == "choice" && step.get("external").is_none() {
+                if together.len() >= 2 {
+                    if let Some(answers) = input["answers"].as_object() {
+                        for seat in &together {
+                            if let Some(option) = answers.get(seat).and_then(Value::as_str) {
+                                commands.push(json!({
+                                    "kind":"answer",
+                                    "seat": rehearsal_seat(seat),
+                                    "ticket": ticket,
+                                    "option": option
+                                }));
+                            }
+                        }
+                    }
+                } else if let Some(option) =
+                    input["option"].as_str().filter(|text| !text.is_empty())
+                {
+                    commands.push(json!({
+                        "kind":"answer",
+                        "seat":"actor.seat.player",
+                        "ticket": ticket,
+                        "option": option
+                    }));
+                }
+                ticket += 1;
+            } else if step["op"] == "wait"
+                && matches!(
+                    step["kind"].as_str(),
+                    Some("before") | Some("after") | Some("reaction")
+                )
+            {
+                if let Some(option) = input["window"].as_str().filter(|text| !text.is_empty()) {
+                    commands.push(json!({
+                        "kind":"answer",
+                        "seat":"actor.seat.player",
+                        "ticket": ticket,
+                        "option": option
+                    }));
+                    if option == "play" {
+                        if let Some(choice) = input["helper_choice"]
+                            .as_str()
+                            .filter(|text| !text.is_empty())
+                        {
+                            ticket += 1;
+                            commands.push(json!({
+                                "kind":"answer",
+                                "seat":"actor.seat.player",
+                                "ticket": ticket,
+                                "option": choice
+                            }));
+                        }
+                    }
+                }
+                ticket += 1;
+            }
+        }
+    } else if together.len() >= 2 {
+        if let Some(answers) = input["answers"].as_object() {
+            for seat in &together {
+                if let Some(option) = answers.get(seat).and_then(Value::as_str) {
+                    commands.push(json!({
+                        "kind":"answer",
+                        "seat": rehearsal_seat(seat),
+                        "ticket":1,
+                        "option": option
+                    }));
+                }
+            }
+        }
+    } else if let Some(option) = input["option"].as_str().filter(|text| !text.is_empty()) {
         commands
             .push(json!({"kind":"answer","seat":"actor.seat.player","ticket":1,"option":option}));
     }
@@ -191,6 +359,59 @@ fn resolve(input: &Value) -> Result<String, String> {
         .and_then(|rows| rows.last())
         .ok_or("No rehearsal result")?;
     describe(receipt)
+}
+
+/// Run the same procedure document the pin stores. A fixed face is forced on
+/// the named roll so the preview and a later seated roll can be compared.
+fn preview_procedure(input: &Value, document: &Value) -> Result<String, String> {
+    let id = input["procedure"].as_str().ok_or("Missing procedure")?;
+    let mut force = serde_json::Map::new();
+    if let Some(face) = input["face"].as_i64() {
+        let capture = document["procedures"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["id"] == id))
+            .and_then(|row| row["steps"].as_array())
+            .and_then(|steps| steps.iter().find(|step| step["op"] == "roll"))
+            .and_then(|step| step["as"].as_str())
+            .unwrap_or("roll");
+        force.insert(capture.to_string(), json!([face]));
+    }
+    let session = json!({
+        "document": document,
+        "seed_state": {"state": 1},
+        "force": force,
+    });
+    let inputs = match input
+        .get("option")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+    {
+        Some(option) => json!({"choice": option}),
+        None => json!({}),
+    };
+    let raw = executor::start(
+        &session.to_string(),
+        id,
+        &inputs.to_string(),
+        "table",
+        "[]",
+        false,
+    )?;
+    let result: Value = serde_json::from_str(&raw).map_err(|error| error.to_string())?;
+    let status = result.get("status").and_then(Value::as_str).unwrap_or("");
+    if status == "refused" {
+        let reason = result
+            .get("reason")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("The procedure refused this draft.");
+        return Err(reason.to_string());
+    }
+    let outputs = result.get("outputs").cloned().unwrap_or(json!({}));
+    if status.starts_with("waiting_") {
+        return Ok(format!("Waiting · {status}"));
+    }
+    Ok(format!("Ran · {status} · {outputs}"))
 }
 
 fn run(s: &mut Studio, id: &str) {
@@ -214,14 +435,21 @@ pub(super) fn controls(s: &Studio, k: &Kit, proc: &Value) -> Option<El> {
     if !eligible(s) {
         return None;
     }
-    let roll = proc["steps"].as_array().and_then(|steps| {
-        steps
-            .iter()
-            .find(|step| step["op"] == "roll" && step["count"]["lit"] == 1)
-    });
+    let roll = proc["steps"]
+        .as_array()
+        .and_then(|steps| steps.iter().find(|step| step["op"] == "roll"));
     let choice = choice_step(proc);
-    let faces = roll.and_then(|step| face_count(s, step));
-    if faces.is_none() && choice.is_none() {
+    let window = window_step(proc);
+    let document = Value::Object(document_map(s));
+    let helper = helper_choice(&document, proc);
+    let faces = roll.and_then(|step| {
+        if step["count"]["lit"] == 1 {
+            face_count(s, step)
+        } else {
+            None
+        }
+    });
+    if roll.is_none() && choice.is_none() && window.is_none() {
         return None;
     }
     let id = pid(proc);
@@ -285,8 +513,74 @@ pub(super) fn controls(s: &Studio, k: &Kit, proc: &Value) -> Option<El> {
         }
     }
     if let Some(step) = choice {
-        let key = preview_key(s, &id, "choice");
-        panel = panel.child(shell::kicker(k, "Answer"));
+        let together = named_choice_seats(step);
+        if together.len() >= 2 {
+            for seat in together {
+                let key = preview_key(s, &id, &format!("choice-{seat}"));
+                panel = panel.child(shell::kicker(k, &seat_label(s, &seat)));
+                for option in step["options"].as_array().into_iter().flatten() {
+                    let Some(value) = option["id"].as_str().map(str::to_owned) else {
+                        continue;
+                    };
+                    let label = option["label"].as_str().unwrap_or(&value).to_string();
+                    let draft = key.clone();
+                    let selected = s.drafts.get(&key).is_some_and(|edit| edit.text == value);
+                    let seat_key = seat.clone();
+                    panel = panel.child(crate::paper::side_button(
+                        k,
+                        &label,
+                        format!("native-option-{seat_key}-{value}"),
+                        selected,
+                        move |s| remember(s, &draft, if selected { "" } else { &value }),
+                    ));
+                }
+            }
+        } else {
+            let key = preview_key(s, &id, "choice");
+            panel = panel.child(shell::kicker(k, "Answer"));
+            for option in step["options"].as_array().into_iter().flatten() {
+                let Some(value) = option["id"].as_str().map(str::to_owned) else {
+                    continue;
+                };
+                let label = option["label"].as_str().unwrap_or(&value).to_string();
+                let draft = key.clone();
+                let selected = s.drafts.get(&key).is_some_and(|edit| edit.text == value);
+                panel = panel.child(crate::paper::side_button(
+                    k,
+                    &label,
+                    format!("native-option-{value}"),
+                    selected,
+                    move |s| remember(s, &draft, if selected { "" } else { &value }),
+                ));
+            }
+        }
+    }
+    if let Some(step) = window {
+        let key = preview_key(s, &id, "window");
+        panel = panel.child(shell::kicker(k, "Window"));
+        let can_pass = step.get("kind").and_then(Value::as_str) != Some("reaction")
+            || step.get("optional") != Some(&json!(false));
+        let answers: &[(&str, &str)] = if can_pass {
+            &[("play", "Play"), ("pass", "Pass")]
+        } else {
+            &[("play", "Play")]
+        };
+        for (value, label) in answers {
+            let draft = key.clone();
+            let selected = s.drafts.get(&key).is_some_and(|edit| edit.text == *value);
+            let value = *value;
+            panel = panel.child(crate::paper::side_button(
+                k,
+                label,
+                format!("native-window-{value}"),
+                selected,
+                move |s| remember(s, &draft, if selected { "" } else { value }),
+            ));
+        }
+    }
+    if let Some(step) = helper {
+        let key = preview_key(s, &id, "helper-choice");
+        panel = panel.child(shell::kicker(k, "Helper choice"));
         for option in step["options"].as_array().into_iter().flatten() {
             let Some(value) = option["id"].as_str().map(str::to_owned) else {
                 continue;
@@ -297,7 +591,7 @@ pub(super) fn controls(s: &Studio, k: &Kit, proc: &Value) -> Option<El> {
             panel = panel.child(crate::paper::side_button(
                 k,
                 &label,
-                format!("native-option-{value}"),
+                format!("native-helper-option-{value}"),
                 selected,
                 move |s| remember(s, &draft, if selected { "" } else { &value }),
             ));

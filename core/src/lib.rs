@@ -2,6 +2,7 @@
 //! executor walks a campaign procedure. A check's margin is [`resolution`].
 #[cfg(not(target_arch = "wasm32"))]
 pub mod archive;
+pub mod assist;
 mod catalogues;
 pub mod checks;
 mod compiler;
@@ -16,6 +17,7 @@ pub mod host_http;
 pub mod host_store;
 pub mod journeys;
 pub mod kernel;
+pub mod media;
 pub mod migration;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mirror;
@@ -29,7 +31,9 @@ pub mod pack_harvest;
 pub mod pack_launch;
 pub mod piles;
 pub mod platform;
+pub mod procedure_diagnose;
 pub mod protocol;
+pub mod provider;
 #[cfg(feature = "python")]
 mod python_persist;
 pub mod rehearsal;
@@ -41,8 +45,11 @@ pub mod sheet;
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
+mod symbol_dice;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
+pub mod voice;
+pub mod wave3;
 pub use compiler::{compile, Report};
 use model::Ruleset;
 pub use model::AUTHORING_FORMAT;
@@ -200,6 +207,11 @@ mod python {
     fn compile_bundle(source: &str) -> PyResult<String> {
         let value: Value = decode(source)?;
         Ok(document::compile_bundle(&value).to_string())
+    }
+    #[pyfunction]
+    fn host_plan(source: &str) -> PyResult<String> {
+        let value: Value = decode(source)?;
+        Ok(document::host_plan(&value).to_string())
     }
     #[pyfunction]
     fn margin(total: i64, against: i64) -> PyResult<i64> {
@@ -552,6 +564,12 @@ mod python {
             .map(|v| v.to_string())
             .map_err(PyValueError::new_err)
     }
+    #[pyfunction]
+    fn wave3_document(name: &str) -> PyResult<String> {
+        wave3::document(name)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
     #[pyfunction(name = "session_host")]
     fn host_session(request: &str) -> PyResult<String> {
         crate::session_host::session_host(request).map_err(PyValueError::new_err)
@@ -559,6 +577,71 @@ mod python {
     #[pyfunction(name = "platform_service")]
     fn host_platform(request: &str) -> PyResult<String> {
         crate::platform::platform_service(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn parse_provider_actions(text: &str) -> String {
+        crate::provider::parse_report(text)
+    }
+    #[pyfunction]
+    fn clean_gm_text(text: &str) -> String {
+        crate::provider::clean_gm_text(text)
+    }
+    #[pyfunction]
+    fn gate_provider_actions(actions: &str) -> String {
+        crate::provider::gate_report(actions)
+    }
+    #[pyfunction]
+    fn assemble_gm_messages(request: &str) -> String {
+        crate::provider::assemble_report(request)
+    }
+    #[pyfunction]
+    fn ground_speech(request: &str) -> String {
+        crate::provider::ground_report(request)
+    }
+    #[pyfunction]
+    fn player_intents(request: &str) -> String {
+        crate::provider::intent_report(request)
+    }
+    #[pyfunction]
+    fn provider_cancel() {
+        crate::provider::request_cancel();
+    }
+    #[pyfunction]
+    fn provider_clear_cancel() {
+        crate::provider::clear_cancel();
+    }
+    #[pyfunction]
+    fn provider_cancelled() -> bool {
+        crate::provider::is_cancelled()
+    }
+    #[pyfunction]
+    fn provider_http_chat(py: Python<'_>, request: &str) -> String {
+        let request = request.to_owned();
+        py.detach(move || {
+            let value: Value = serde_json::from_str(&request).unwrap_or(json!({}));
+            crate::provider::http_chat(&value).to_string()
+        })
+    }
+    #[pyfunction]
+    fn provider_build(py: Python<'_>, request: &str) -> String {
+        let request = request.to_owned();
+        py.detach(move || {
+            let value: Value = serde_json::from_str(&request).unwrap_or(json!({}));
+            crate::provider::build_provider(&value).to_string()
+        })
+    }
+    #[pyfunction]
+    fn media_call(request: &str) -> String {
+        crate::media::media_report(request)
+    }
+    #[pyfunction]
+    fn voice_call(py: Python<'_>, request: &str) -> String {
+        let request = request.to_owned();
+        py.detach(move || crate::voice::voice_report(&request))
+    }
+    #[pyfunction]
+    fn assist_call(request: &str) -> String {
+        crate::assist::assist_report(request)
     }
     #[pyfunction(name = "table_host")]
     fn host_table(request: &str) -> PyResult<String> {
@@ -602,8 +685,10 @@ mod python {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
         m.add_function(wrap_pyfunction!(sheet_seeds, m)?)?;
         m.add_function(wrap_pyfunction!(weighted_faces, m)?)?;
+        m.add_function(wrap_pyfunction!(wave3_document, m)?)?;
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(compile_bundle, m)?)?;
+        m.add_function(wrap_pyfunction!(host_plan, m)?)?;
         m.add_function(wrap_pyfunction!(margin, m)?)?;
         m.add_function(wrap_pyfunction!(succeeds, m)?)?;
         m.add_function(wrap_pyfunction!(can_afford, m)?)?;
@@ -662,6 +747,20 @@ mod python {
         m.add_class::<crate::python_persist::NativeGraphMirror>()?;
         m.add_function(wrap_pyfunction!(host_session, m)?)?;
         m.add_function(wrap_pyfunction!(host_platform, m)?)?;
+        m.add_function(wrap_pyfunction!(parse_provider_actions, m)?)?;
+        m.add_function(wrap_pyfunction!(clean_gm_text, m)?)?;
+        m.add_function(wrap_pyfunction!(gate_provider_actions, m)?)?;
+        m.add_function(wrap_pyfunction!(assemble_gm_messages, m)?)?;
+        m.add_function(wrap_pyfunction!(ground_speech, m)?)?;
+        m.add_function(wrap_pyfunction!(player_intents, m)?)?;
+        m.add_function(wrap_pyfunction!(provider_cancel, m)?)?;
+        m.add_function(wrap_pyfunction!(provider_clear_cancel, m)?)?;
+        m.add_function(wrap_pyfunction!(provider_cancelled, m)?)?;
+        m.add_function(wrap_pyfunction!(provider_http_chat, m)?)?;
+        m.add_function(wrap_pyfunction!(provider_build, m)?)?;
+        m.add_function(wrap_pyfunction!(media_call, m)?)?;
+        m.add_function(wrap_pyfunction!(voice_call, m)?)?;
+        m.add_function(wrap_pyfunction!(assist_call, m)?)?;
         m.add_function(wrap_pyfunction!(host_table, m)?)?;
         m.add_function(wrap_pyfunction!(host_verify_object, m)?)?;
         m.add_function(wrap_pyfunction!(host_verify_session, m)?)?;

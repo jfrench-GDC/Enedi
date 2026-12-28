@@ -79,7 +79,7 @@ _STEP_KEYS = {
     "set": _STEP_COMMON | {"name", "value", "type"},
     "adjust": _STEP_COMMON | {"resource", "track", "amount", "set", "target"},
     "condition": _STEP_COMMON | {"id", "target", "duration", "remove"},
-    "choice": _STEP_COMMON | {"options", "type", "participant", "prompt", "external"},
+    "choice": _STEP_COMMON | {"options", "type", "participant", "participants", "prompt", "external"},
     "wait": _STEP_COMMON | {"kind", "procedure", "optional", "prompt"},
     "call": _STEP_COMMON | {"procedure", "inputs", "max_depth"},
     "repeat": _STEP_COMMON | {"max", "steps", "stop_when", "over"},
@@ -450,7 +450,7 @@ def diagnose(document: dict) -> list:
         if not isinstance(row, dict):
             diags.append(_diag(path, "a zone needs an id"))
             continue
-        _unknown(row, path, {"id", "initial", "owner", "visibility", "opposed_icons", "starts"}, diags)
+        _unknown(row, path, {"id", "label", "initial", "owner", "visibility", "opposed_icons", "starts"}, diags)
         _id(row.get("id"), path + ".id", diags)
         if "owner" in row and not str(row.get("owner") or "").strip():
             diags.append(_diag(path + ".owner", "unknown ownership"))
@@ -496,6 +496,41 @@ def diagnose(document: dict) -> list:
             continue
         _unknown(row, path, {"id", "label", "icons", "cites", "gap", "text", "plays"}, diags)
         _id(row.get("id"), path + ".id", diags)
+
+    dice_ids = set()
+    for index, row in enumerate(document.get("dice") or []):
+        path = f"dice.{index}"
+        if not isinstance(row, dict):
+            diags.append(_diag(path, "a die needs an id, a cap, and faces"))
+            continue
+        _unknown(row, path, {"id", "cap", "faces"}, diags)
+        did = _id(row.get("id"), path + ".id", diags)
+        if did in dice_ids:
+            diags.append(_diag(path, "duplicate die"))
+        dice_ids.add(did)
+        cap = row.get("cap")
+        if not _is_int(cap) or int(cap) < 1:
+            diags.append(_diag(path + ".cap", "a die needs a positive cap"))
+            cap = 0
+        faces = row.get("faces")
+        if not isinstance(faces, list) or not faces:
+            diags.append(_diag(path + ".faces", "a die needs at least one face"))
+            continue
+        for face_index, face in enumerate(faces):
+            face_path = f"{path}.faces.{face_index}"
+            if not isinstance(face, dict):
+                diags.append(_diag(face_path, "a face is blank or a map of attributes"))
+                continue
+            total = 0
+            for name, count in face.items():
+                if not str(name).strip() or any(ch.isspace() for ch in str(name)):
+                    diags.append(_diag(face_path, "a face attribute needs a short name"))
+                if not _is_int(count) or int(count) < 1:
+                    diags.append(_diag(f"{face_path}.{name}", "a face shows a positive pip count"))
+                else:
+                    total += int(count)
+            if cap and total > int(cap):
+                diags.append(_diag(face_path, f"a face may hold at most {int(cap)} points"))
 
     procedures = document.get("procedures")
     if document.get("journeys") is not None:
@@ -742,6 +777,12 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
             if step.get("as"):
                 env[str(step["as"])] = kind
                 assigned.add(str(step["as"]))
+            seats = step.get("participants")
+            if seats is not None and (
+                not isinstance(seats, list) or len(seats) < 2
+                or any(not isinstance(seat, str) or not seat.strip() for seat in seats)
+            ):
+                diags.append(_diag(at + ".participants", "a simultaneous choice names at least two seats"))
         elif op == "call":
             callee = str(step.get("procedure") or "")
             calls.append((callee, bool(step.get("max_depth"))))
@@ -2377,8 +2418,19 @@ class Runner:
                 self._op_adjust(frame, copy_step)
             return "next"
         if step.get("target") == "other":
-            raise ProcedureError("Other-seat adjustments require the Rust executor")
-        actor = self._target_actor(frame, step.get("target"))
+            resource = step.get("resource")
+            meta = self.resources.get(resource) or {}
+            if (
+                not self.aim
+                or self.aim == frame["actor"]
+                or step.get("track")
+                or meta.get("owner", "personal") != "personal"
+                or meta.get("other_write") is not True
+            ):
+                raise ProcedureError("This resource cannot be changed by another seat")
+            actor = self.aim
+        else:
+            actor = self._target_actor(frame, step.get("target"))
         if step.get("track"):
             tid = step["track"]
             slot = self._track_slot(tid, actor)
@@ -2501,6 +2553,14 @@ class Runner:
             else:
                 self._pause_choice(frame, step, key)
                 return "wait"
+        seats = [str(seat) for seat in (step.get("participants") or []) if str(seat).strip()]
+        if len(seats) >= 2:
+            raw = state["value"]
+            answers = raw.get("answers") if isinstance(raw, dict) and "answers" in raw else raw
+            if step.get("as"):
+                self._bind(frame, step["as"], answers, "text", visibility="public")
+            state["phase"] = "done"
+            return "next"
         if step.get("external"):
             value = _external_value(step, state["value"])
             if value is None:
@@ -2520,17 +2580,46 @@ class Runner:
         return "next"
 
     def _pause_choice(self, frame, step, key) -> None:
-        kind = "waiting_participant" if step.get("participant") else "waiting_choice"
+        seats = [str(seat) for seat in (step.get("participants") or []) if str(seat).strip()]
+        kind = "waiting_participant" if step.get("participant") and len(seats) < 2 else "waiting_choice"
         pause = {
             "kind": kind, "options": step.get("options") or [],
             "prompt": step.get("prompt") or "", "procedure": frame["id"],
             "participant": step.get("participant"), "key": key,
         }
+        if len(seats) >= 2:
+            pause["participants"] = seats
+            pause["answers"] = {}
+            pause["prompt"] = step.get("prompt") or "Choose at the same time."
         if isinstance(step.get("external"), dict):
             pause["external"] = copy.deepcopy(step["external"])
             pause["type"] = step.get("type")
         self.pause = self._offer(frame, step, pause)
         frame["waiting_key"] = key
+
+    def _resume_simultaneous(self, choice: dict) -> dict:
+        pause = dict(self.pause or {})
+        seats = [str(seat) for seat in (pause.get("participants") or []) if str(seat).strip()]
+        seat = str(choice.get("actor") or choice.get("seat") or "").strip()
+        if not seat or seat not in seats:
+            raise ProcedureError("Wrong seat")
+        answers = dict(pause.get("answers") or {})
+        if seat in answers:
+            raise ProcedureError("That seat already answered")
+        picked = _choice_value({"options": pause.get("options") or []}, choice)
+        if picked in (None, ""):
+            raise ProcedureError("Unknown option")
+        answers[seat] = picked
+        frame = self.stack[-1]
+        key = frame.get("waiting_key")
+        if len(answers) < len(seats):
+            pause["answers"] = answers
+            self.pause = pause
+            return self._result(frame)
+        if key:
+            frame["mem"].setdefault(key, {"phase": "ready"})["value"] = {"answers": answers}
+        self.pause = None
+        return self._drive()
 
     def _offer(self, frame, step, pause: dict) -> dict:
         """Name this prompt. The answer has to match the seat, the epoch, and a handle."""
@@ -3924,11 +4013,21 @@ def resume(session: dict, choice: dict | None = None, *, break_after_pay: bool =
         data = session["session"]
     pause = data.get("pause") or {}
     token = f"{data.get('revision')}:{pause.get('key')}:{len(data.get('mutations') or [])}"
+    seats = [str(seat) for seat in (pause.get("participants") or []) if str(seat).strip()]
+    if len(seats) >= 2 and isinstance(choice, dict):
+        answered = pause.get("answers") if isinstance(pause.get("answers"), dict) else {}
+        token = f"{token}:{len(answered)}:{choice.get('actor') or choice.get('seat') or ''}"
     applied = data.setdefault("applied", {})
     if token in applied:
         return applied[token]
     runner = Runner.from_dict(copy.deepcopy(data))
     runner.break_after_pay = break_after_pay
+    if runner.stack and choice is not None and len(seats) >= 2:
+        result = runner._resume_simultaneous(choice)
+        stored = {key: value for key, value in result.items() if key != "session"}
+        stored["session"] = runner.to_dict()
+        applied[token] = stored
+        return result
     if runner.stack and choice is not None:
         frame = runner.stack[-1]
         key = frame.get("waiting_key")
@@ -4167,12 +4266,19 @@ def run_chain(doc: dict, calls: list, *, seed: int = 1, force: dict | None = Non
 
 def storyteller_attack_numbers(spec: dict, attack_faces: list, soak_faces: list, *, difficulty: int) -> dict:
     """Attack pool, soak pool, and the damage that remains. Faces are already rolled."""
+    from . import core_bridge
+
     doc = storyteller_document(spec)
-    result = run(
-        doc, "attack",
-        {"attack_pool": len(attack_faces), "soak_pool": len(soak_faces), "difficulty": int(difficulty)},
-        force={"attack": list(attack_faces), "soak": list(soak_faces)},
-    )
+    inputs = {
+        "attack_pool": len(attack_faces),
+        "soak_pool": len(soak_faces),
+        "difficulty": int(difficulty),
+    }
+    force = {"attack": list(attack_faces), "soak": list(soak_faces)}
+    if core_bridge.rust_available():
+        result = core_bridge.run(core_bridge.RUST, doc, "attack", inputs, force=force)
+    else:
+        result = run(doc, "attack", inputs, force=force)
     attack = (result.get("captures") or {}).get("attack") or {}
     soak = (result.get("captures") or {}).get("soak") or {}
     return {

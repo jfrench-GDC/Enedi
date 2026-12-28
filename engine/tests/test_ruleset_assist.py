@@ -235,6 +235,26 @@ class TestRulesetAssist(RulesetAssistCase):
         self.assertFalse(bad_op["ok"])
         self.assertTrue(any("unknown op" in i for i in bad_op["issues"]))
 
+    def test_refused_assist_returns_the_current_profile(self) -> None:
+        made = systems.save_profile({"name": "Assist Gate", "family": "blank"})
+        before = systems.profile_for(made["id"], book=True)
+        result = systems.apply_ruleset_ops(
+            [{"op": "set", "path": "voice", "write_state": True, "value": "nope"}],
+            ruleset_id=made["id"],
+            commit=True,
+        )
+        try:
+            import enedi_core  # noqa: F401
+            core = True
+        except ImportError:
+            core = False
+        if core:
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["profile"].get("id"), before.get("id"))
+            self.assertEqual(result["profile"].get("name"), before.get("name"))
+            reread = systems.profile_for(made["id"], book=True)
+            self.assertEqual(reread.get("voice"), before.get("voice"))
+
 
 class TestPublishedEffectAligns(unittest.TestCase):
     def test_none_is_published(self) -> None:
