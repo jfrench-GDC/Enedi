@@ -1740,6 +1740,41 @@ runpy.run_path(sys.argv.pop(1), run_name="__main__")
             .unwrap();
         assert_eq!(book.revision, saved.revision);
         assert_eq!(book.kernels.as_ref(), Some(&edited_wire));
+
+        let mut renamed_wire = saved.kernels.clone().unwrap();
+        assert!(
+            renamed_wire["protocol"]["moves"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["op"].is_string())
+        );
+        for row in renamed_wire["protocol"]["moves"].as_array_mut().unwrap() {
+            if row["id"] == "propose" {
+                row["id"] = "lodge".into();
+            }
+        }
+        let renamed = serde_json::from_value(renamed_wire.clone()).unwrap();
+        let saved = save_kernel_with(&saved, &renamed, command).unwrap();
+        let reloaded: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>).unwrap();
+        let book = reloaded
+            .books
+            .iter()
+            .find(|book| book.id == saved.id)
+            .unwrap();
+        let moves = book.kernels.as_ref().unwrap()["protocol"]["moves"]
+            .as_array()
+            .unwrap();
+        let lodge = moves.iter().find(|row| row["id"] == "lodge").unwrap();
+        assert_eq!(lodge["op"], "insert_warrant");
+        assert!(moves.iter().all(|row| row["id"] != "propose"));
+        let preview = preview_quorum(
+            &serde_json::from_value(book.kernels.clone().unwrap()).unwrap(),
+            "lodge",
+            "critic",
+        )
+        .unwrap();
+        assert!(preview.blocked.is_none());
     }
 
     #[test]

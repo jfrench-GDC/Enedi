@@ -14,6 +14,7 @@ pub mod panels;
 pub mod story;
 pub mod theater;
 pub mod ui;
+pub mod voice;
 pub mod waitlist;
 
 #[cfg(target_arch = "wasm32")]
