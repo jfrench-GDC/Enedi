@@ -46,6 +46,8 @@ const RUNS_PLAY: &[&str] = &[
     "table",
 ];
 
+const OTHER_SHAPE: &str = "A die and a target say a roll over, a roll under or a kept highest die. Build this one in Engine.";
+
 #[derive(Default)]
 struct Record {
     id: String,
@@ -211,6 +213,300 @@ pub fn compile(book: &Value, owners: &BTreeSet<String>, revision: &str) -> Value
     })
 }
 
+/// Move a book's executable entries into a procedure document that has none.
+///
+/// Returns the document, and the book with those entries left as prose. A rule
+/// is then written in one place. `None` when nothing in the book runs.
+pub fn adopt(book: &Value) -> Option<(Value, Value)> {
+    let plan = compile(book, &BTreeSet::new(), "book-plan");
+    let mut document = plan["document"].clone();
+    rows(&document, "procedures").next()?;
+    let mut book = book.clone();
+    let mut links = Map::new();
+    for made in rows(&plan, "entries").filter(|row| row["published"] == true) {
+        let (chapter, id) = (text(&made["chapter"]), text(&made["id"]));
+        let Some(entry) = book[chapter.as_str()]
+            .as_array_mut()
+            .and_then(|rows| rows.iter_mut().find(|row| text(&row["id"]) == id))
+        else {
+            continue;
+        };
+        for procedure in procedure_ids(&plan, made) {
+            links.insert(procedure, json!({"chapter": chapter, "entry": id}));
+        }
+        leave_prose(entry);
+    }
+    document["presents"]["studio_book"] = Value::Object(links);
+    Some((document, book))
+}
+
+/// Move one entry into a procedure document that may already hold others.
+///
+/// Returns the document and the entry left as prose, or why the entry cannot
+/// move. Nothing changes on a refusal.
+pub fn lift(entry: &Value, chapter: &str, document: &Value) -> Result<(Value, Value), String> {
+    let mut document = match document {
+        Value::Null => json!({"version": 1, "revision": "1", "procedures": []}),
+        held => held.clone(),
+    };
+    let before: BTreeSet<String> = diagnose(&document)
+        .into_iter()
+        .map(|row| row.message)
+        .collect();
+    let raw = typed(entry);
+    let mut record = if raw["kind"] == "resolution" && rows(&raw, "bands").next().is_none() {
+        let mut record = Record {
+            id: text(&raw["id"]),
+            title: text(&raw["title"]),
+            ..Record::default()
+        };
+        plain_attempt(&mut record, &raw, &document);
+        record
+    } else {
+        let mut record = prepare(chapter, &raw);
+        if record.role == "resolution" && !record.faulty() {
+            banded_attempt(&mut record, &document);
+        }
+        record
+    };
+    if let Some(fault) = record
+        .diagnostics
+        .iter()
+        .find(|row| row["severity"] == "error")
+    {
+        return Err(fault["message"].as_str().unwrap_or_default().into());
+    }
+    if record.procedures.is_empty() {
+        return Err("Nothing in this entry runs yet.".into());
+    }
+    if !document["presents"].is_object() {
+        document["presents"] = json!({});
+    }
+    let called: Vec<String> = {
+        let mut sites = Vec::new();
+        for made in rows(&document, "procedures") {
+            call_sites(
+                made["steps"].as_array().map_or(&[], Vec::as_slice),
+                "",
+                &mut sites,
+            );
+        }
+        sites.into_iter().map(|(id, _)| id).collect()
+    };
+    for made in &mut record.procedures {
+        let id = text(&made["id"]);
+        if record.grants_action && !called.contains(&id) {
+            made["player_action"] = json!(true);
+        }
+        document["presents"]["studio_book"][id.as_str()] =
+            json!({"chapter": chapter, "entry": raw["id"]});
+        if !document["procedures"].is_array() {
+            document["procedures"] = json!([]);
+        }
+        let held = document["procedures"].as_array_mut().expect("a list");
+        if !add(held, made) {
+            return Err(format!("Engine already has a procedure named {id}."));
+        }
+    }
+    if let Some(fault) = diagnose(&document)
+        .into_iter()
+        .find(|row| !before.contains(&row.message))
+    {
+        return Err(fault.message);
+    }
+    let mut entry = entry.clone();
+    leave_prose(&mut entry);
+    Ok((document, entry))
+}
+
+/// The procedures one reported entry made.
+fn procedure_ids(plan: &Value, entry: &Value) -> Vec<String> {
+    let of_plays = rows(entry, "abilities").map(|play| text(&play["id"]));
+    let named = std::iter::once(text(&entry["procedure"]));
+    named
+        .chain(of_plays)
+        .filter(|id| rows(&plan["document"], "procedures").any(|made| made["id"] == id.as_str()))
+        .collect()
+}
+
+/// Keep what a reader reads. The rule itself is in the procedure document.
+fn leave_prose(entry: &mut Value) {
+    let Some(entry) = entry.as_object_mut() else {
+        return;
+    };
+    for key in [
+        "adjudication",
+        "bands",
+        "dice",
+        "die_count",
+        "die_sides",
+        "procedure",
+        "rating",
+        "shape",
+        "target",
+        "zones",
+    ] {
+        entry.remove(key);
+    }
+    if entry.get("kind") == Some(&json!("resolution")) {
+        entry.insert("kind".into(), json!("rule"));
+    }
+    for play in entry
+        .get_mut("plays")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+    {
+        for key in ["cost", "effect"] {
+            if play.get(key).is_some_and(Value::is_object) {
+                play.insert(key.into(), json!(""));
+            }
+        }
+    }
+}
+
+/// An entry with its numbers as numbers. Studio's fields hold what was typed.
+fn typed(entry: &Value) -> Value {
+    fn number(value: &Value) -> Value {
+        match value
+            .as_str()
+            .and_then(|text| text.trim().parse::<i64>().ok())
+        {
+            Some(number) => json!(number),
+            None => value.clone(),
+        }
+    }
+    let mut raw = entry.clone();
+    if raw["kind"] != "resolution" {
+        return raw;
+    }
+    if whole(&number(&raw["die_sides"])).is_some() {
+        let count = match text(&raw["die_count"]).as_str() {
+            "" => json!(1),
+            _ => number(&raw["die_count"]),
+        };
+        let rating = match text(&raw["rating"]).as_str() {
+            "" => json!(0),
+            _ => number(&raw["rating"]),
+        };
+        raw["dice"] = json!({"die": number(&raw["die_sides"]), "count": count, "rating": rating});
+    }
+    raw["target"] = number(&raw["target"]);
+    for band in raw["bands"].as_array_mut().into_iter().flatten() {
+        for key in ["min", "max"] {
+            band[key] = number(&band[key]);
+        }
+    }
+    raw
+}
+
+/// A roll against a target, with no outcome bands.
+fn plain_attempt(record: &mut Record, raw: &Value, document: &Value) {
+    let id = record.id.clone();
+    let shape = &raw["shape"];
+    if !says_attempt(shape) {
+        return record.error(id, OTHER_SHAPE);
+    }
+    let dice = &raw["dice"];
+    let (Some(die), Some(count)) = (whole(&dice["die"]), whole(&dice["count"])) else {
+        return record.error(id, "Give this check a die and a count.");
+    };
+    if !(2..=1000).contains(&die) || !(1..=40).contains(&count) {
+        return record.error(id, "the die and the count are out of range");
+    }
+    if text(&raw["target"]).is_empty() && !raw["target"].is_object() {
+        return record.error(id, "Give this check a target.");
+    }
+    let (Some(against), Some(rating)) = (
+        amount(document, &raw["target"]),
+        amount(document, &dice["rating"]),
+    ) else {
+        return record.error(
+            id,
+            "The rating or the target names a value that Engine does not have. Add it there first.",
+        );
+    };
+    let modifier = (rating != json!({"lit": 0}))
+        .then(|| json!({"label": "rating", "value": rating, "source": id}));
+    let steps = attempt(&id, (count, die), modifier, against, shape, &[]);
+    let outputs = json!([{"name": "success", "type": "boolean"}]);
+    record.procedures = vec![procedure(&id, &record.name(), steps, outputs)];
+    record.grants_action = true;
+}
+
+/// A roll whose bands call procedures the document already holds.
+fn banded_attempt(record: &mut Record, document: &Value) {
+    let id = record.id.clone();
+    let extra = record.extra.clone();
+    let number = |key: &str| extra[key].as_i64().unwrap_or(0);
+    let (die, count) = (number("die"), number("count"));
+    let (Some(against), Some(rating)) = (
+        amount(document, &extra["target"]),
+        amount(document, &extra["rating"]),
+    ) else {
+        return record.error(
+            id,
+            "The rating or the target names a value that Engine does not have. Add it there first.",
+        );
+    };
+    let (low, high) = match rating["lit"].as_i64() {
+        Some(rating) => (rating, rating),
+        None => reach(document, &rating),
+    };
+    let bands = extra["bands"].as_array().cloned().unwrap_or_default();
+    let (least, most) = faces((count, die), &extra["shape"]);
+    cover(record, &bands, least + low, most + high);
+    let modifier = (rating != json!({"lit": 0}))
+        .then(|| json!({"label": "rating", "value": rating, "source": id}));
+    let steps = attempt(
+        &id,
+        (count, die),
+        modifier,
+        against,
+        &extra["shape"],
+        &bands,
+    );
+    let outputs = json!([{"name": "success", "type": "boolean"}]);
+    record.procedures = vec![procedure(&id, &record.name(), steps, outputs)];
+}
+
+/// A number, or the document's own value of that name.
+fn amount(document: &Value, named: &Value) -> Option<Value> {
+    if let Some(number) = whole(named) {
+        return Some(json!({"lit": number}));
+    }
+    let name = or(&text(named), &text(&named["ref"]));
+    if name.is_empty() {
+        return Some(json!({"lit": 0}));
+    }
+    for (list, kind) in [
+        ("resources", "resource"),
+        ("tracks", "track"),
+        ("values", "value"),
+    ] {
+        let short = name.strip_prefix(&format!("{kind}.")).unwrap_or(&name);
+        let ident = slug(short);
+        let held = rows(document, list).find(|row| {
+            row["id"] == short || row["id"] == ident.as_str() || slug(&text(&row["label"])) == ident
+        });
+        if let Some(held) = held {
+            return Some(json!({"ref": format!("{kind}.{}", text(&held["id"]))}));
+        }
+    }
+    None
+}
+
+/// The lowest and highest number a resource or a track can hold.
+fn reach(document: &Value, named: &Value) -> (i64, i64) {
+    let name = text(&named["ref"]);
+    let (kind, id) = name.split_once('.').unwrap_or(("", ""));
+    let held = rows(document, &format!("{kind}s")).find(|row| row["id"] == id);
+    let bound = |key: &str| held.and_then(|row| whole(&row[key]));
+    let start = bound("initial").unwrap_or(0);
+    (bound("min").unwrap_or(start), bound("max").unwrap_or(start))
+}
+
 /// One procedure, in the shape a procedure document stores.
 fn procedure(id: &str, label: &str, steps: Vec<Value>, outputs: Value) -> Value {
     json!({
@@ -335,6 +631,9 @@ fn prepare_resolution(record: &mut Record, raw: &Value) {
     record
         .extra
         .insert("shape".into(), json!(raw["shape"].as_str().unwrap_or("")));
+    if !says_attempt(&raw["shape"]) {
+        return record.error(format!("{id}.shape"), OTHER_SHAPE);
+    }
     let unread = "dice is a die, a count, and a rating";
     if let Some(phrase) = dice.as_str() {
         let phrase = phrase.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -874,6 +1173,7 @@ fn finish_resolution(records: &mut [Record], at: usize, writers: &BTreeMap<Strin
         extra["die"].as_i64().unwrap_or(0),
         extra["count"].as_i64().unwrap_or(0),
     );
+    let (least, most) = faces((count, die), &extra["shape"]);
     let (low, high, modifier) = if let Some(stat) = extra["rating"].as_str().map(str::trim) {
         let field = writers.get(stat).and_then(|owner| {
             let owner = records.iter().find(|record| record.id == *owner)?;
@@ -885,8 +1185,8 @@ fn finish_resolution(records: &mut [Record], at: usize, writers: &BTreeMap<Strin
             return records[at].drop_procedures();
         };
         (
-            count + field["min"].as_i64().unwrap_or(0),
-            die * count + field["max"].as_i64().unwrap_or(0),
+            least + field["min"].as_i64().unwrap_or(0),
+            most + field["max"].as_i64().unwrap_or(0),
             Some(json!({
                 "label": field["name"], "value": {"ref": format!("resource.{stat}")},
                 "source": stat,
@@ -896,7 +1196,7 @@ fn finish_resolution(records: &mut [Record], at: usize, writers: &BTreeMap<Strin
         let rating = extra["rating"].as_i64().unwrap_or(0);
         let modifier = (rating != 0)
             .then(|| json!({"label": "rating", "value": {"lit": rating}, "source": id}));
-        (count + rating, die * count + rating, modifier)
+        (least + rating, most + rating, modifier)
     };
     let bands = extra["bands"].as_array().cloned().unwrap_or_default();
     let record = &mut records[at];
@@ -912,19 +1212,46 @@ fn finish_resolution(records: &mut [Record], at: usize, writers: &BTreeMap<Strin
     } else {
         json!({"ref": format!("resource.{}", slug(&text(target)))})
     };
-    let roll = or(&slug(&id), "roll");
+    let steps = attempt(
+        &id,
+        (count, die),
+        modifier,
+        against,
+        &extra["shape"],
+        &bands,
+    );
+    let outputs = json!([{"name": "success", "type": "boolean"}]);
+    record.procedures = vec![procedure(&id, &record.name(), steps, outputs)];
+}
+
+/// Whether a die, a count and a target are all this shape needs.
+fn says_attempt(shape: &Value) -> bool {
+    matches!(
+        shape.as_str(),
+        None | Some("" | "over" | "under" | "highest")
+    )
+}
+
+/// Roll the dice against a number, say whether it worked, and call the outcome
+/// its band names.
+fn attempt(
+    id: &str,
+    (count, die): (i64, i64),
+    modifier: Option<Value>,
+    against: Value,
+    shape: &Value,
+    bands: &[Value],
+) -> Vec<Value> {
+    let roll = or(&slug(id), "roll");
     let mut first = json!({
         "op": "roll", "as": roll, "count": {"lit": count}, "sides": die,
-        "mode": "sum", "against": against, "source": id,
+        "mode": if shape == "highest" { "highest" } else { "sum" },
+        "against": against, "source": id,
     });
     if let Some(modifier) = modifier {
         first["modifiers"] = json!([modifier]);
     }
-    let compare = if extra["shape"] == "under" {
-        "lte"
-    } else {
-        "gte"
-    };
+    let compare = if shape == "under" { "lte" } else { "gte" };
     let mut steps = vec![
         first,
         json!({"op": "set", "name": "success", "type": "boolean", "value": {
@@ -937,8 +1264,7 @@ fn finish_resolution(records: &mut [Record], at: usize, writers: &BTreeMap<Strin
             "then": [{"op": "call", "procedure": band["consumer"], "max_depth": 4, "source": id}],
         })
     }));
-    let outputs = json!([{"name": "success", "type": "boolean"}]);
-    record.procedures = vec![procedure(&id, &record.name(), steps, outputs)];
+    steps
 }
 
 fn between(roll: &str, reading: &str, row: &Value) -> Value {
@@ -947,6 +1273,15 @@ fn between(roll: &str, reading: &str, row: &Value) -> Value {
         {"calc": "gte", "of": [read, {"lit": row["min"]}]},
         {"calc": "lte", "of": [read, {"lit": row["max"]}]},
     ]})
+}
+
+/// The lowest and highest the dice alone can show.
+fn faces((count, die): (i64, i64), shape: &Value) -> (i64, i64) {
+    if shape == "highest" {
+        (1, die)
+    } else {
+        (count, die * count)
+    }
 }
 
 /// Every number from `low` to `high` belongs to exactly one row.
@@ -1451,5 +1786,109 @@ mod tests {
         }]}));
         assert!(messages(&made).contains(&"steps are a list"));
         assert_eq!(made["document"]["procedures"], json!([]));
+    }
+
+    fn engine() -> Value {
+        json!({
+            "version": 1, "revision": "1",
+            "resources": [{
+                "id": "might", "label": "Might", "min": 0, "max": 5, "initial": 2,
+                "owner": "personal",
+            }],
+            "procedures": [{
+                "id": "fall", "label": "Fall", "actor": "self", "inputs": [], "outputs": [],
+                "steps": [{"op": "emit", "event": "fell", "for": "narrative"}],
+            }],
+        })
+    }
+
+    fn climb() -> Value {
+        json!({
+            "id": "climb", "kind": "resolution", "title": "Climb", "text": "Go up.",
+            "shape": "over", "dice": "", "die_sides": "20", "die_count": "1",
+            "rating": "Might", "target": "12", "bands": [],
+        })
+    }
+
+    #[test]
+    fn requirement_23_an_entry_moves_into_the_engine_and_is_written_once() {
+        let (document, entry) = lift(&climb(), "resolution", &engine()).unwrap();
+        let made = &document["procedures"][1];
+        assert_eq!(made["id"], "climb");
+        assert_eq!(made["player_action"], true);
+        assert_eq!(made["steps"][0]["against"], json!({"lit": 12}));
+        assert_eq!(
+            made["steps"][0]["modifiers"][0]["value"],
+            json!({"ref": "resource.might"})
+        );
+        assert_eq!(
+            document["presents"]["studio_book"]["climb"],
+            json!({"chapter": "resolution", "entry": "climb"})
+        );
+        assert_eq!(entry["text"], "Go up.");
+        assert_eq!(entry["kind"], "rule");
+        assert!(entry.get("target").is_none());
+        assert!(entry.get("die_sides").is_none());
+        let again = lift(&entry, "resolution", &document).unwrap_err();
+        assert_eq!(again, "Nothing in this entry runs yet.");
+    }
+
+    #[test]
+    fn a_kept_highest_die_passes_on_the_highest_face() {
+        let mut entry = climb();
+        entry["shape"] = json!("highest");
+        entry["die_count"] = json!("3");
+        entry["rating"] = json!("1");
+        let (document, _) = lift(&entry, "resolution", &engine()).unwrap();
+        for (faces, passes) in [([2, 11, 5], true), ([10, 9, 10], false)] {
+            let played = crate::try_it::dispatch(&json!({
+                "command": "sample", "document": document, "procedure": "climb",
+                "seed": 1, "force": {"climb": faces},
+            }));
+            assert_eq!(
+                played["result"]["outputs"]["success"], passes,
+                "{faces:?} {played}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_move_that_would_not_run_changes_nothing() {
+        let mut entry = climb();
+        entry["rating"] = json!("Luck");
+        let refused = lift(&entry, "resolution", &engine()).unwrap_err();
+        assert!(refused.contains("Add it there first"), "{refused}");
+        entry["rating"] = json!("");
+        entry["shape"] = json!("rank");
+        assert!(lift(&entry, "resolution", &engine()).is_err());
+        entry["shape"] = json!("over");
+        entry["bands"] = json!([
+            {"name": "Low", "min": "1", "max": "10", "consumer": "fall"},
+            {"name": "High", "min": "11", "max": "20", "consumer": "gone"},
+        ]);
+        let refused = lift(&entry, "resolution", &engine()).unwrap_err();
+        assert!(refused.contains("gone"), "{refused}");
+        entry["bands"][1]["consumer"] = json!("fall");
+        let (document, _) = lift(&entry, "resolution", &engine()).unwrap();
+        assert_eq!(
+            document["procedures"][1]["steps"].as_array().unwrap().len(),
+            4
+        );
+    }
+
+    #[test]
+    fn requirement_23_a_book_with_no_document_becomes_one() {
+        let book = json!({"play": [
+            {"id": "mark", "kind": "rule", "title": "Mark", "text": "Make a mark.",
+             "procedure": {"steps": [{"op": "emit", "event": "marked", "for": "narrative"}]}},
+            {"id": "advice", "kind": "rule", "title": "Advice", "text": "Go slowly."},
+        ]});
+        let (document, prose) = adopt(&book).unwrap();
+        assert_eq!(document["procedures"][0]["id"], "mark");
+        assert_eq!(document["presents"]["studio_book"]["mark"]["entry"], "mark");
+        assert!(prose["play"][0].get("procedure").is_none());
+        assert_eq!(prose["play"][0]["text"], "Make a mark.");
+        assert_eq!(prose["play"][1], book["play"][1]);
+        assert!(adopt(&prose).is_none());
     }
 }

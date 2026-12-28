@@ -1,89 +1,65 @@
 //! Readable Book sections generated from the open rules.
 //!
-//! Each sentence is read from the executable definition. Advice stays beside it.
+//! `enedi_core::rule_words` writes each sentence from the executable definition.
+//! Advice and test results stay beside it. Each remembers the rule it was made
+//! against, so only a change to that rule marks it as out of date.
 
 use std::collections::HashSet;
 
+use enedi_core::rule_words;
 use rune::TextEdit;
+use serde_json::{Value, json};
 
-use super::{BookNote, ReadingSection, Studio};
+use super::{Book, BookNote, ReadingSection, Studio};
 
-/// A readable sentence from the procedure's own steps. Advice is not part of it.
-fn procedure_sentence(title: &str, row: &serde_json::Value) -> String {
-    let steps = row
-        .get("steps")
-        .and_then(|value| value.as_array())
-        .map(|rows| {
-            rows.iter()
-                .map(step_sentence)
-                .filter(|text| !text.is_empty())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    if steps.is_empty() {
-        format!("{title}.")
+/// The definitions of a ruleset, as `rule_words::basis` reads them.
+fn definitions(book: &Book) -> Value {
+    let mut kit = json!(book.kit.tables);
+    for kind in ["items", "npcs", "enemies", "puzzles", "tokens"] {
+        kit[kind] = json!(book.kit.table(kind));
+    }
+    json!({
+        "mechanics": book.mechanics,
+        "characters": book.characters,
+        "character": book.character,
+        "kit": kit,
+        "world": book.world,
+    })
+}
+
+fn basis(book: &Book, owner: &str) -> String {
+    match rule_words::basis(&definitions(book), owner) {
+        Value::Null => String::new(),
+        basis => rule_words::digest(&basis),
+    }
+}
+
+/// What earlier versions stored beside a sentence: the rule itself, as text.
+fn older_snapshot(book: &Book, owner: &str) -> String {
+    let id = owner.split_once('.').map_or("", |(_, id)| id);
+    let row = if owner.starts_with("procedures.") {
+        book.mechanics
+            .get("procedures")
+            .and_then(|doc| doc["procedures"].as_array())
+            .and_then(|rows| rows.iter().find(|row| row["id"] == id))
+    } else if owner.starts_with("rules.") {
+        book.mechanics.get(id)
     } else {
-        format!("{title}: {}.", steps.join("; "))
-    }
-}
-
-fn step_sentence(step: &serde_json::Value) -> String {
-    let op = step
-        .get("op")
-        .and_then(|value| value.as_str())
-        .unwrap_or("");
-    match op {
-        "set" => {
-            let name = step
-                .get("name")
-                .and_then(|value| value.as_str())
-                .unwrap_or("a value");
-            format!("sets {name} to {}", literal(step.get("value")))
-        }
-        "roll" => {
-            let count = step
-                .get("count")
-                .and_then(|value| value.get("lit"))
-                .and_then(|value| value.as_i64())
-                .unwrap_or(1);
-            let sides = step
-                .get("sides")
-                .and_then(|value| value.as_i64())
-                .unwrap_or(0);
-            if sides > 0 {
-                format!("rolls {count}d{sides}")
-            } else {
-                "rolls".into()
-            }
-        }
-        "compare" => format!(
-            "compares {} with {}",
-            literal(step.get("left")),
-            literal(step.get("right"))
-        ),
-        "adjust" => {
-            let resource = step
-                .get("resource")
-                .and_then(|value| value.as_str())
-                .unwrap_or("a resource");
-            format!("adjusts {resource}")
-        }
-        "" => String::new(),
-        other => other.to_string(),
-    }
-}
-
-fn literal(value: Option<&serde_json::Value>) -> String {
-    let Some(value) = value else {
-        return "a value".into();
+        return owner.to_string();
     };
-    if let Some(lit) = value.get("lit") {
-        return lit.to_string();
-    }
-    if let Some(name) = value.get("ref").and_then(|item| item.as_str()) {
-        return name.to_string();
-    }
-    value.to_string()
+    row.map(Value::to_string).unwrap_or_default()
+}
+
+/// The note that remembers which rule an entry's own wording describes.
+fn passage(chapter: &str, entry: &str) -> String {
+    format!("passage.{chapter}.{entry}")
+}
+
+fn titled<'a>(row: &'a Value, keys: &[&str], id: &'a str) -> &'a str {
+    keys.iter()
+        .filter_map(|key| row[*key].as_str())
+        .find(|text| !text.is_empty())
+        .unwrap_or(id)
 }
 
 pub(crate) fn typed_setting(value: &serde_json::Value) -> bool {
@@ -117,111 +93,66 @@ impl Studio {
         let Some(book) = self.open_book_doc() else {
             return Vec::new();
         };
+        let mechanics = json!(book.mechanics);
         let mut sections = Vec::new();
         let mut seen = HashSet::new();
-        if let Some(rows) = book
-            .mechanics
-            .get("procedures")
-            .and_then(|doc| doc.get("procedures"))
-            .and_then(|value| value.as_array())
-        {
-            for row in rows {
-                let id = row.get("id").and_then(|value| value.as_str()).unwrap_or("");
-                if id.is_empty() || !seen.insert(id.to_string()) {
-                    continue;
-                }
-                let title = row
-                    .get("label")
-                    .and_then(|value| value.as_str())
-                    .filter(|text| !text.is_empty())
-                    .unwrap_or(id);
-                sections.push(ReadingSection {
-                    id: id.to_string(),
-                    title: title.to_string(),
-                    generated: procedure_sentence(title, row),
-                    owner: format!("procedures.{id}"),
-                    kind: "procedure".into(),
-                });
+        let mut add = |id: &str, title: &str, generated: String, owner: String, kind: &str| {
+            if id.is_empty() {
+                return;
             }
+            // Two kinds of row can share an id. The second goes by its owner.
+            let id = if seen.insert(id.to_string()) {
+                id.to_string()
+            } else {
+                owner.clone()
+            };
+            sections.push(ReadingSection {
+                id,
+                title: title.to_string(),
+                generated,
+                owner,
+                kind: kind.into(),
+            });
+        };
+        for row in mechanics["procedures"]["procedures"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let id = row["id"].as_str().unwrap_or("");
+            let title = titled(row, &["label"], id);
+            let words = rule_words::procedure(title, row, &mechanics);
+            add(id, title, words, format!("procedures.{id}"), "procedure");
         }
         for (key, value) in &book.mechanics {
-            if key == "procedures" || !typed_setting(value) || !seen.insert(key.clone()) {
-                continue;
+            if key != "procedures" && typed_setting(value) {
+                let words = rule_words::setting(key, value);
+                add(key, key, words, format!("rules.{key}"), "value");
             }
-            sections.push(ReadingSection {
-                id: key.clone(),
-                title: key.clone(),
-                generated: format!("{key} starts at {value}."),
-                owner: format!("rules.{key}"),
-                kind: "value".into(),
-            });
         }
-        for character in &book.characters {
-            let id = character
-                .get("id")
-                .and_then(|value| value.as_str())
-                .unwrap_or("");
-            if id.is_empty() || !seen.insert(id.to_string()) {
-                continue;
-            }
-            let title = character
-                .get("name")
-                .and_then(|value| value.as_str())
-                .filter(|text| !text.is_empty())
-                .unwrap_or(id);
-            sections.push(ReadingSection {
-                id: id.to_string(),
-                title: title.to_string(),
-                generated: format!("{title} is read from characters.{id}."),
-                owner: format!("characters.{id}"),
-                kind: "character".into(),
-            });
+        for row in &book.characters {
+            let id = row["id"].as_str().unwrap_or("");
+            let title = titled(row, &["name"], id);
+            let words = rule_words::row(title, row);
+            add(id, title, words, format!("characters.{id}"), "character");
         }
-        for kind in [
+        let fixed = [
             "items", "cards", "tokens", "dice", "enemies", "npcs", "puzzles",
-        ] {
+        ];
+        let written = book.kit.tables.keys().map(String::as_str);
+        let written = written.filter(|kind| !fixed.contains(kind));
+        for kind in fixed.into_iter().chain(written) {
             for (id, row) in book.kit.table(kind) {
-                if id.is_empty() || !seen.insert(id.clone()) {
-                    continue;
-                }
-                let title = row
-                    .get("name")
-                    .or_else(|| row.get("label"))
-                    .and_then(|value| value.as_str())
-                    .filter(|text| !text.is_empty())
-                    .unwrap_or(id);
-                sections.push(ReadingSection {
-                    id: id.clone(),
-                    title: title.to_string(),
-                    generated: format!("{title} is read from kit.{kind}.{id}."),
-                    owner: format!("kit.{kind}.{id}"),
-                    kind: "object".into(),
-                });
+                let title = titled(row, &["name", "label"], id);
+                let words = rule_words::row(title, row);
+                add(id, title, words, format!("kit.{kind}.{id}"), "object");
             }
         }
-        if let Some(world) = book.world.as_object() {
-            for bucket in ["climates", "places", "conditions"] {
-                let Some(rows) = world.get(bucket).and_then(|value| value.as_object()) else {
-                    continue;
-                };
-                for (id, row) in rows {
-                    if id.is_empty() || !seen.insert(id.clone()) {
-                        continue;
-                    }
-                    let title = row
-                        .get("label")
-                        .or_else(|| row.get("name"))
-                        .and_then(|value| value.as_str())
-                        .filter(|text| !text.is_empty())
-                        .unwrap_or(id);
-                    sections.push(ReadingSection {
-                        id: id.clone(),
-                        title: title.to_string(),
-                        generated: format!("{title} is read from world.{bucket}.{id}."),
-                        owner: format!("world.{bucket}.{id}"),
-                        kind: "place".into(),
-                    });
-                }
+        for bucket in ["climates", "places", "conditions"] {
+            for (id, row) in book.world[bucket].as_object().into_iter().flatten() {
+                let title = titled(row, &["label", "name"], id);
+                let words = rule_words::row(title, row);
+                add(id, title, words, format!("world.{bucket}.{id}"), "place");
             }
         }
         sections
@@ -229,52 +160,79 @@ impl Studio {
 
     /// The rule a sentence was written against, so a later edit can be seen.
     pub fn section_snapshot(&self, id: &str) -> String {
-        let Some(book) = self.open_book_doc() else {
-            return String::new();
-        };
-        if let Some(row) = book
-            .mechanics
-            .get("procedures")
-            .and_then(|doc| doc.get("procedures"))
-            .and_then(|value| value.as_array())
-            .and_then(|rows| {
-                rows.iter()
-                    .find(|row| row.get("id").and_then(|value| value.as_str()) == Some(id))
-            })
-        {
-            return serde_json::to_string(row).unwrap_or_default();
-        }
-        if let Some(value) = book.mechanics.get(id).filter(|value| typed_setting(value)) {
-            return serde_json::to_string(value).unwrap_or_default();
-        }
-        self.generated_reading()
-            .into_iter()
-            .find(|section| section.id == id)
-            .map(|section| section.owner)
+        self.open_book_doc()
+            .zip(self.section_owner(id))
+            .map(|(book, owner)| basis(book, &owner))
             .unwrap_or_default()
     }
 
-    /// A changed rule drops the Try It result that belonged to the previous rule.
+    fn section_owner(&self, id: &str) -> Option<String> {
+        let mut sections = self.generated_reading().into_iter();
+        Some(sections.find(|section| section.id == id)?.owner)
+    }
+
+    /// The rule one procedure plays, with everything it reads.
+    pub fn procedure_basis(&self, id: &str) -> String {
+        self.open_book_doc()
+            .map(|book| basis(book, &format!("procedures.{id}")))
+            .unwrap_or_default()
+    }
+
+    /// The last Try It result of a procedure, and whether the rule is still the
+    /// one it tested.
+    pub fn try_evidence(&self, id: &str) -> Option<(String, bool)> {
+        let key = format!("@try.{}.{id}", self.book.as_deref().unwrap_or(""));
+        let result = self.drafts.get(&format!("{key}.result"))?.text.clone();
+        let tested = &self.drafts.get(&format!("{key}.basis"))?.text;
+        (!result.is_empty()).then(|| (result, *tested == self.procedure_basis(id)))
+    }
+
+    /// Remember a Try It result with the rule it tested.
+    pub fn keep_try_evidence(&mut self, id: &str, result: &str) {
+        let key = format!("@try.{}.{id}", self.book.as_deref().unwrap_or(""));
+        let tested = self.procedure_basis(id);
+        self.draft_mut(&format!("{key}.result")).text = result.into();
+        self.draft_mut(&format!("{key}.basis")).text = tested;
+    }
+
+    /// Drop a Try It result that does not say which rule it tested. The others
+    /// stay, and `try_evidence` says whether each is current.
     pub fn invalidate_try_evidence(&mut self) {
         let prefix = format!("@try.{}.", self.book.as_deref().unwrap_or(""));
-        self.drafts
-            .retain(|key, _| !(key.starts_with(&prefix) && key.ends_with(".result")));
+        let unknown: Vec<String> = self
+            .drafts
+            .keys()
+            .filter(|key| key.starts_with(&prefix))
+            .filter(|key| {
+                key.strip_suffix(".result")
+                    .is_some_and(|case| !self.drafts.contains_key(&format!("{case}.basis")))
+            })
+            .cloned()
+            .collect();
+        for key in unknown {
+            self.drafts.remove(&key);
+        }
     }
 
     pub fn advice_text(&self, id: &str) -> String {
-        self.open_book_doc()
-            .and_then(|book| book.advice.iter().find(|note| note.id == id))
+        self.book_note(id)
             .map(|note| note.text.clone())
             .unwrap_or_default()
     }
 
+    fn book_note(&self, id: &str) -> Option<&BookNote> {
+        let book = self.open_book_doc()?;
+        book.advice.iter().find(|note| note.id == id)
+    }
+
     pub fn advice_is_stale(&self, id: &str) -> bool {
-        let rule = self
-            .open_book_doc()
-            .and_then(|book| book.advice.iter().find(|note| note.id == id))
-            .map(|note| note.rule.clone())
-            .unwrap_or_default();
-        !rule.is_empty() && rule != self.section_snapshot(id)
+        let Some(note) = self.book_note(id).filter(|note| !note.rule.is_empty()) else {
+            return false;
+        };
+        let Some((book, owner)) = self.open_book_doc().zip(self.section_owner(id)) else {
+            return true;
+        };
+        note.rule != basis(book, &owner) && note.rule != older_snapshot(book, &owner)
     }
 
     pub fn seed_book_notes(&mut self) {
@@ -293,31 +251,87 @@ impl Studio {
 
     /// Store the author's sentence. The procedure document is left alone.
     pub fn write_book_note(&mut self, id: &str) {
-        if !self.book_editable() || id.is_empty() {
-            return;
-        }
         let text = self
             .drafts
             .get(&format!("@book.note.{id}"))
             .map(|edit| edit.text.clone())
             .unwrap_or_default();
-        let snapshot = self.section_snapshot(id);
-        let Some(book_id) = self.book.clone() else {
+        // New advice is about the rule as it is now. Editing a sentence does
+        // not say that the author checked it against a changed rule.
+        let fresh = self.advice_text(id).trim().is_empty();
+        let rule = self.section_snapshot(id);
+        self.keep_note(id, Some(text), fresh.then_some(rule));
+    }
+
+    /// The author has read the advice again and it fits the rule as it is now.
+    pub fn confirm_advice(&mut self, id: &str) {
+        let rule = self.section_snapshot(id);
+        self.keep_note(id, None, Some(rule));
+    }
+
+    fn keep_note(&mut self, id: &str, text: Option<String>, rule: Option<String>) {
+        if !self.book_editable() || id.is_empty() {
+            return;
+        }
+        let Some(open) = self.book.clone() else {
             return;
         };
-        let Some(book) = self.books.iter_mut().find(|book| book.id == book_id) else {
+        let Some(book) = self.books.iter_mut().find(|book| book.id == open) else {
             return;
         };
-        if let Some(note) = book.advice.iter_mut().find(|note| note.id == id) {
-            note.text = text;
-        } else {
+        let at = book.advice.iter().position(|note| note.id == id);
+        let at = at.unwrap_or_else(|| {
             book.advice.push(BookNote {
                 id: id.to_string(),
-                text,
-                rule: snapshot,
+                text: String::new(),
+                rule: String::new(),
             });
-        }
+            book.advice.len() - 1
+        });
+        let note = &mut book.advice[at];
+        note.text = text.unwrap_or_else(|| note.text.clone());
+        note.rule = rule.unwrap_or_else(|| note.rule.clone());
         self.dirty = true;
+    }
+
+    /// The rules that an entry's wording describes, as they are now.
+    fn passage_basis(&self, chapter: &str, entry: &str) -> String {
+        let Some(book) = self.open_book_doc() else {
+            return String::new();
+        };
+        let links = book
+            .mechanics
+            .get("procedures")
+            .map(|doc| &doc["presents"]["studio_book"]);
+        let rules: Vec<String> = links
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(|(_, link)| link["chapter"] == chapter && link["entry"] == entry)
+            .map(|(procedure, _)| self.procedure_basis(procedure))
+            .collect();
+        rules.join(" ")
+    }
+
+    /// The wording of this entry was written for the linked rules as they are now.
+    pub fn confirm_passage(&mut self, chapter: &str, entry: &str) {
+        let rule = self.passage_basis(chapter, entry);
+        if !rule.is_empty() {
+            self.keep_note(&passage(chapter, entry), None, Some(rule));
+        }
+    }
+
+    /// Wording that has never been checked against its rule starts out current.
+    pub(super) fn first_passage(&mut self, chapter: &str, entry: &str) {
+        if self.book_note(&passage(chapter, entry)).is_none() {
+            self.confirm_passage(chapter, entry);
+        }
+    }
+
+    /// Whether a rule this entry describes changed after its wording was checked.
+    pub fn passage_is_stale(&self, chapter: &str, entry: &str) -> bool {
+        self.book_note(&passage(chapter, entry))
+            .is_some_and(|note| note.rule != self.passage_basis(chapter, entry))
     }
 
     pub fn open_reading(&mut self, kind: &str, id: &str) {

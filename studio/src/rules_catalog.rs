@@ -500,6 +500,12 @@ fn save_draft(draft: &Value, as_owner: bool) -> Result<Book, String> {
         }
         profile["rules"] = Value::Object(rules);
     }
+    if let Some(rows) = draft.get("chapters").and(Some(&draft["advice"])) {
+        profile["advice"] = match rows {
+            Value::Null => json!([]),
+            rows => rows.clone(),
+        };
+    }
     if let Some(wait) = draft.get("wait_lines") {
         profile["wait"] = wait.clone();
     }
@@ -602,11 +608,29 @@ fn profile_for(id: &str) -> Result<Value, String> {
     } else {
         return Err(format!("{id} is not a ruleset."));
     };
-    if let Some(overlay) = overlay.as_ref() {
+    let mut overlay = overlay;
+    if let Some(overlay) = overlay.as_mut() {
+        adopt_rules(overlay);
         merge_overlay(&mut profile, overlay);
     }
     finish_profile(&mut profile, overlay.as_ref());
     Ok(profile)
+}
+
+/// A book whose entries hold runnable rules, and that has no procedures yet,
+/// becomes a procedure document linked to that wording.
+fn adopt_rules(overlay: &mut Value) {
+    let written = overlay["procedures"]["procedures"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty());
+    let own_engine = overlay.get("kernels").is_some_and(|value| !value.is_null());
+    if written || own_engine {
+        return;
+    }
+    if let Some((document, book)) = enedi_core::book_plan::adopt(&overlay["book"]) {
+        overlay["procedures"] = document;
+        overlay["book"] = book;
+    }
 }
 
 fn merge_overlay(profile: &mut Value, overlay: &Value) {
@@ -627,6 +651,7 @@ fn merge_overlay(profile: &mut Value, overlay: &Value) {
         "book",
         "chapter_order",
         "chapter_words",
+        "advice",
         "layout",
         "rail",
         "rail_icons",
@@ -669,6 +694,16 @@ fn finish_profile(profile: &mut Value, overlay: Option<&Value>) {
         .pointer("/procedures/procedures")
         .and_then(Value::as_array)
         .is_some_and(|rows| !rows.is_empty());
+    let stored = overlay.is_some_and(|row| row["procedures"].is_object());
+    if procedures && stored {
+        let revision = profile["procedures"]["revision"].as_str().unwrap_or("");
+        let origin = if revision.starts_with("book-plan") {
+            "book"
+        } else {
+            "authored"
+        };
+        profile["procedures_origin"] = json!(origin);
+    }
     // A written check is enough to open a table.
     let pinned = profile.pointer("/pinned_check/version") == Some(&json!(1));
     // A pool-spend book with its own procedures plays those. The old spec
@@ -843,6 +878,7 @@ fn project(profile: &Value) -> Result<Book, String> {
         "procedures_revision": profile.get("procedures_revision").cloned().unwrap_or(json!("")),
         "kit": profile.get("kit").cloned().unwrap_or(json!({})),
         "world": profile.get("world").cloned().unwrap_or(json!({})),
+        "advice": profile.get("advice").cloned().unwrap_or(json!([])),
         "forked_from": profile.get("forked_from").cloned().unwrap_or(json!("")),
         "characters": profile.get("characters").cloned().unwrap_or(json!([])),
         "character_library": character_library(profile),
@@ -2296,6 +2332,35 @@ mod tests {
             draft["mechanics"]["pinned_check"] = Value::Null;
             let cleared = save_draft(&draft, false).unwrap();
             assert_eq!(cleared.runtime_status, "book_only");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A ruleset file whose book holds the rule itself, as earlier versions wrote it.
+    #[test]
+    fn requirement_23_a_rule_written_in_the_book_opens_in_the_engine() {
+        let dir = std::env::temp_dir().join(format!("studio-adopt-{}", std::process::id()));
+        in_overlay(&dir, || {
+            let profile = json!({
+                "id": "old-book", "name": "Old Book", "family": "blank",
+                "book": {"play": [{
+                    "id": "mark", "kind": "rule", "title": "Mark", "text": "Make a mark.",
+                    "procedure": {"steps": [{"op": "emit", "event": "marked", "for": "narrative"}]},
+                }]},
+            });
+            write_overlay("old-book", &profile).unwrap();
+            let (_, books, _) = load().unwrap();
+            let book = books.iter().find(|book| book.id == "old-book").unwrap();
+            assert_eq!(book.runtime_status, "procedures");
+            assert_eq!(book.procedures_origin, "book");
+            let document = &book.mechanics["procedures"];
+            assert_eq!(document["procedures"][0]["id"], "mark");
+            assert_eq!(document["presents"]["studio_book"]["mark"]["entry"], "mark");
+            save(book, false).unwrap();
+            let stored = read_overlay("old-book").unwrap();
+            assert_eq!(stored["procedures"]["procedures"][0]["id"], "mark");
+            assert_eq!(stored["book"]["play"][0]["text"], "Make a mark.");
+            assert!(stored["book"]["play"][0].get("procedure").is_none());
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

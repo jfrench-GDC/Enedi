@@ -3226,6 +3226,37 @@ pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El 
             }
         }
     }
+    if found && s.passage_is_stale(&chapter, &id) {
+        body = body.child(
+            shell::prose(
+                k,
+                "The rule changed after this wording was written. Read it again.",
+            )
+            .key("entry-passage-stale"),
+        );
+        if s.book_editable() && !entry.locked {
+            let (chapter, id) = (chapter.clone(), id.clone());
+            body = body.child(follow(
+                k,
+                "entry-passage-fits".into(),
+                "The wording still fits",
+                move |s| s.confirm_passage(&chapter, &id),
+            ));
+        }
+    }
+    if s.book_editable() && !entry.locked && holds_rule(entry) {
+        body = body
+            .child(shell::prose(
+                k,
+                "This entry holds a rule that Engine does not run yet.",
+            ))
+            .child(follow(
+                k,
+                "entry-move-to-engine".into(),
+                "Move this rule to Engine",
+                move_to_engine,
+            ));
+    }
     if !found
         && s.book_editable()
         && !entry.locked
@@ -3259,6 +3290,7 @@ pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El 
                     save_document(s, doc);
                     rename_open(s, title.clone());
                     remember(s, "@engine.label", &title);
+                    s.confirm_passage(&chapter, &id);
                 },
             ))
             .child(shell::prose(
@@ -3267,6 +3299,51 @@ pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El 
             ));
     }
     body
+}
+
+/// Whether an entry's own fields say how something plays.
+fn holds_rule(entry: &crate::model::Entry) -> bool {
+    let fields = &entry.details;
+    match entry.kind.as_str() {
+        "resolution" => !fields.die_sides.trim().is_empty(),
+        "card" => fields
+            .plays
+            .iter()
+            .any(|play| play.spend().is_some() && play.effect.is_versioned()),
+        _ => false,
+    }
+}
+
+/// Move the open entry's rule into the procedure document. Its wording stays,
+/// linked to the procedure, so the rule is written in one place.
+pub(crate) fn move_to_engine(s: &mut Studio) {
+    if !s.book_editable() {
+        return;
+    }
+    let Some(entry) = s.selected_rule_entry().filter(|entry| !entry.locked) else {
+        return;
+    };
+    let (id, chapter) = (entry.id.clone(), s.chapter.clone());
+    let document = Value::Object(document_map(s));
+    let moved = enedi_core::book_plan::lift(&json!(entry), &chapter, &document).and_then(
+        |(document, entry)| {
+            let entry = serde_json::from_value(entry).map_err(|error| error.to_string())?;
+            Ok((document, entry))
+        },
+    );
+    match moved {
+        Ok((document, entry)) => {
+            s.remember_move();
+            s.put_rule_entry(entry);
+            if let Value::Object(document) = document {
+                save_document(s, document);
+            }
+            s.settle_move();
+            s.confirm_passage(&chapter, &id);
+            s.status = "The rule is in Engine. The wording stays here.".into();
+        }
+        Err(reason) => s.status = reason,
+    }
 }
 
 pub(crate) fn back_to_entry(s: &Studio, k: &Kit, id: &str) -> Option<El> {
