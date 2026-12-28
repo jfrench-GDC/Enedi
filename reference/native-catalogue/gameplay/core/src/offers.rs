@@ -1,0 +1,1199 @@
+//! Seat offers for a procedure table. The host supplies the campaign snapshot.
+use serde_json::{json, Value};
+
+const END_TURN: &str = "end-turn";
+const TURN_BLOCKED: &str = "Resolve the open choice before the turn ends";
+
+pub fn offers(view: &str) -> Result<String, String> {
+    let view: Value = serde_json::from_str(view).map_err(|err| err.to_string())?;
+    let body = json!({
+        "waiting": seat_waiting(&view),
+        "zones": zone_rows(&view),
+        "actions": action_list(&view)?,
+        "resources": resource_rows(&view),
+        "tracks": track_rows(&view),
+    });
+    serde_json::to_string(&body).map_err(|err| err.to_string())
+}
+
+/// The player screen is not showing Actions or Authored actions.
+pub const SHELVED_ACTIONS: &str = "Put Actions on the player screen in Studio";
+pub const NO_INCOMING_ATTACK: &str = "You have no incoming attack";
+
+pub fn unaffordable_pool(attribute: &str, need: i64, have: i64) -> String {
+    let short = need - have;
+    format!(
+        "Your dice this round don't cover the {attribute} x{short} that needs. Roll the next round to try again."
+    )
+}
+
+/// The player-facing reason a play command must be refused. An empty string means it may run.
+pub fn action_blocked(view: &Value, action_id: &str) -> Result<String, String> {
+    if action_id.is_empty() {
+        return Ok("Unknown action".into());
+    }
+    let Some(row) = procedures(view)
+        .into_iter()
+        .find(|row| text(row.get("id")) == action_id)
+    else {
+        return Ok("Unknown action".into());
+    };
+    if row.get("player_action") != Some(&Value::Bool(true)) {
+        return Ok("Unknown action".into());
+    }
+    // The editor report publishes player procedures on player faces only.
+    if view.get("kind").and_then(Value::as_str) == Some("gm") {
+        return Ok("Unknown action".into());
+    }
+    if layout_hides_actions(view) {
+        return Ok(SHELVED_ACTIONS.into());
+    }
+    blocked(view, text(view.get("actor")).as_str(), &row)
+}
+
+/// `None` when this view has no layout. `true` when both action controls are off the screen.
+fn layout_hides_actions(view: &Value) -> bool {
+    let Some(layout) = view.get("layout") else {
+        return false;
+    };
+    let Some(zones) = layout.as_object() else {
+        return true;
+    };
+    !zones.iter().any(|(zone, items)| {
+        zone != "off"
+            && items.as_array().is_some_and(|rows| {
+                rows.iter()
+                    .any(|item| matches!(item.as_str(), Some("actions" | "authored_actions")))
+            })
+    })
+}
+
+fn resource_rows(view: &Value) -> Vec<Value> {
+    let actor = text(view.get("actor"));
+    view.get("resources")
+        .and_then(Value::as_object)
+        .map(|rows| {
+            rows.iter()
+                .map(|(rid, meta)| {
+                    json!({
+                        "id": rid,
+                        "label": meta.get("label").and_then(Value::as_str).unwrap_or(rid),
+                        "maximum": meta.get("max").and_then(i64_of).unwrap_or(0),
+                        "current": amount(view, rid, &actor),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn track_rows(view: &Value) -> Vec<Value> {
+    let Some(rows) = view.get("tracks").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    rows.iter()
+        .map(|(tid, meta)| {
+            let current = track_value(view, tid);
+            let maximum = meta.get("max").and_then(i64_of).unwrap_or(0);
+            json!({
+                "id": tid,
+                "label": meta.get("label").and_then(Value::as_str).unwrap_or(tid),
+                "kind": "clock",
+                "current": current,
+                "maximum": maximum,
+                "filled": current == maximum,
+            })
+        })
+        .collect()
+}
+
+fn action_list(view: &Value) -> Result<Vec<Value>, String> {
+    let actor = text(view.get("actor"));
+    let pending = view.get("pending").filter(|row| row.is_object());
+    let mut actions = Vec::new();
+    if let Some(cancel) = cancel_row(pending, &actor) {
+        actions.push(cancel);
+    }
+    if let Some(pending) = pending {
+        if pending.get("actor").and_then(Value::as_str) == Some(actor.as_str()) {
+            let pause = pending.get("pause").cloned().unwrap_or(json!({}));
+            if pause.get("kind").and_then(Value::as_str) == Some("waiting_reaction") {
+                let window = pause.get("window").and_then(Value::as_str);
+                if matches!(window, Some("before" | "after")) {
+                    actions.push(chip("play", "Play", json!({}), ""));
+                    actions.push(chip("pass", "Pass", json!({}), ""));
+                } else if let Some(procedure) = pause
+                    .get("procedure")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                {
+                    actions.push(chip(procedure, procedure, json!({}), ""));
+                    if pause.get("optional") == Some(&json!(true)) {
+                        actions.push(chip("pass", "Pass", json!({}), ""));
+                    }
+                } else if pause.get("optional") == Some(&json!(true)) {
+                    actions.push(chip("pass", "Pass", json!({}), ""));
+                }
+            } else if pause
+                .get("participant")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty()
+            {
+                let decision = text(pending.get("decision"));
+                for (index, item) in pause
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+                    let label = item
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(id);
+                    actions.push(chip(
+                        &format!("answer-{decision}-{index}"),
+                        label,
+                        json!({}),
+                        "",
+                    ));
+                }
+            }
+        }
+    }
+    let procedures = view
+        .get("procedures")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let gm = view.get("kind").and_then(Value::as_str) == Some("gm");
+    if !gm && !layout_hides_actions(view) {
+        for row in procedures
+            .iter()
+            .filter(|row| row.get("player_action") == Some(&json!(true)))
+        {
+            let id = text(row.get("id"));
+            let mut action = chip(
+                &id,
+                text(row.get("label")).as_str(),
+                cost_of(row),
+                &blocked(view, &actor, row)?,
+            );
+            let target = target_use(view, row);
+            if target.another {
+                if view.get("include_sheet_request") == Some(&Value::Bool(true)) && target.sheet {
+                    action["target_sheet"] = json!(true);
+                }
+                action["target"] = json!("other");
+                action["targets"] = json!(other_seats(view));
+            }
+            actions.push(action);
+        }
+    }
+    if !actions
+        .iter()
+        .any(|row| row.get("id").and_then(Value::as_str) == Some(END_TURN))
+    {
+        let blocked = if pending.is_some() { TURN_BLOCKED } else { "" };
+        actions.push(chip(END_TURN, "End turn", json!({}), blocked));
+    }
+    Ok(actions)
+}
+
+#[derive(Default)]
+pub(crate) struct TargetUse {
+    pub another: bool,
+    sheet: bool,
+}
+
+/// Walk the same call graph for the offer, sheet request and submission.
+/// A literal object is data even if it contains a step-shaped value.
+pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
+    let mut usage = TargetUse::default();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pending = vec![&row["steps"]];
+    while let Some(node) = pending.pop() {
+        match node {
+            Value::Object(map) if !map.contains_key("lit") => {
+                let op = map.get("op").and_then(Value::as_str);
+                if op == Some("strike") {
+                    usage.another = true;
+                }
+                if (op == Some("adjust") && node["target"] == "other")
+                    || node["ref"]
+                        .as_str()
+                        .is_some_and(|r| r.starts_with("aim.resource."))
+                {
+                    usage.another = true;
+                    usage.sheet = true;
+                    break;
+                }
+                if op == Some("call") {
+                    if let Some(id) = node["procedure"].as_str().filter(|id| seen.insert(*id)) {
+                        if let Some(helper) = doc["procedures"]
+                            .as_array()
+                            .and_then(|rows| rows.iter().find(|r| r["id"] == id))
+                        {
+                            pending.push(&helper["steps"]);
+                        }
+                    }
+                }
+                pending.extend(map.values());
+            }
+            Value::Array(rows) => pending.extend(rows),
+            _ => {}
+        }
+    }
+    usage
+}
+
+// Only the host supplies this scene snapshot. Never trust a client target list.
+pub(crate) fn other_seats(view: &Value) -> Vec<Value> {
+    let Some(here) = view
+        .get("location")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    else {
+        return Vec::new();
+    };
+    view.get("seats")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|seat| {
+            seat.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| !id.is_empty() && id != text(view.get("actor")))
+                && seat.get("kind").and_then(Value::as_str) == Some("pc")
+                && seat.get("location").and_then(Value::as_str) == Some(here)
+                && seat.get("alive").and_then(Value::as_bool) == Some(true)
+                && seat.get("hidden").and_then(Value::as_bool) == Some(false)
+        })
+        .map(|seat| json!({"id": seat["id"], "name": seat["name"], "kind": "pc"}))
+        .collect()
+}
+
+pub(crate) fn permits_other_write(resource: &Value) -> bool {
+    resource.get("owner").and_then(Value::as_str) == Some("personal")
+        && resource.get("other_write").and_then(Value::as_bool) == Some(true)
+}
+
+pub(crate) fn require_target(view: &Value, actor: &str, aim: &str) -> Result<(), String> {
+    if view.get("actor").and_then(Value::as_str) != Some(actor)
+        || view.get("kind").and_then(Value::as_str) != Some("pc")
+        || view.get("alive").and_then(Value::as_bool) != Some(true)
+        || view.get("present").and_then(Value::as_bool) != Some(true)
+        || view.get("ended").and_then(Value::as_bool) != Some(false)
+        || !other_seats(view).iter().any(|seat| seat["id"] == aim)
+    {
+        return Err("No available target".into());
+    }
+    Ok(())
+}
+
+fn chip(id: &str, label: &str, cost: Value, blocked: &str) -> Value {
+    json!({
+        "id": id,
+        "label": label,
+        "target": "self",
+        "cost": cost,
+        "targets": [],
+        "blocked": blocked,
+    })
+}
+
+fn cancel_row(pending: Option<&Value>, actor: &str) -> Option<Value> {
+    let pending = pending?;
+    if pending.get("actor").and_then(Value::as_str) != Some(actor) {
+        return None;
+    }
+    let pause = pending.get("pause")?;
+    if pause.get("participant").and_then(Value::as_str) == Some("gm")
+        || !truthy(pause.get("automation"))
+    {
+        return None;
+    }
+    Some(chip("cancel", "Cancel", json!({}), ""))
+}
+
+fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
+    if let Some(pending) = view.get("pending").filter(|row| row.is_object()) {
+        return Ok(waiting(pending, actor));
+    }
+    let present = view.get("present") == Some(&json!(true));
+    let alive = view.get("alive") == Some(&json!(true));
+    let kind = view.get("kind").and_then(Value::as_str).unwrap_or("");
+    if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
+        return Ok("Actor unavailable".into());
+    }
+    if target_use(view, row).another && other_seats(view).is_empty() {
+        return Ok("No available target".into());
+    }
+    if let Some(available) = row.get("available").filter(|node| !node.is_null()) {
+        match truth(view, actor, row, available) {
+            Ok(false) => return Ok("Requirement not met".into()),
+            Ok(true) => {}
+            Err(_) => return Ok("Check the action bindings in Studio".into()),
+        }
+    }
+    if let Err(reason) = check_path(view, row, &[], &json!({})) {
+        if reason.starts_with("Bind the input ")
+            || reason.starts_with("a face may hold")
+            || reason.starts_with(NO_INCOMING_ATTACK)
+            || reason.starts_with("Your dice this round don't cover")
+        {
+            return Ok(reason);
+        }
+        return Ok("Check the action bindings in Studio".into());
+    }
+    let steps = row
+        .get("steps")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let has_work = steps
+        .iter()
+        .any(|step| step.get("op").and_then(Value::as_str) != Some("commit"));
+    if !has_work && cost_of(row).as_object().is_none_or(|map| map.is_empty()) {
+        return Ok("Add a step in Studio".into());
+    }
+    for (rid, need) in cost_pairs(row) {
+        let have = amount(view, &rid, actor);
+        let min = view
+            .get("resources")
+            .and_then(|rows| rows.get(&rid))
+            .and_then(|meta| meta.get("min"))
+            .and_then(i64_of)
+            .unwrap_or(0);
+        if have - need < min {
+            let label = view
+                .get("resources")
+                .and_then(|rows| rows.get(&rid))
+                .and_then(|meta| meta.get("label"))
+                .and_then(Value::as_str)
+                .unwrap_or(rid.as_str());
+            return Ok(format!("Insufficient {label}"));
+        }
+    }
+    Ok(String::new())
+}
+
+fn seat_waiting(view: &Value) -> String {
+    let Some(pending) = view.get("pending").filter(|row| row.is_object()) else {
+        return String::new();
+    };
+    waiting(pending, text(view.get("actor")).as_str())
+}
+
+fn zone_rows(view: &Value) -> Vec<Value> {
+    view.get("zones")
+        .and_then(Value::as_object)
+        .map(|zones| {
+            zones
+                .iter()
+                .map(|(id, cards)| {
+                    json!({
+                        "id": id,
+                        "count": cards.as_array().map(|rows| rows.len()).unwrap_or(0),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn waiting(pending: &Value, actor: &str) -> String {
+    let pause = pending.get("pause").cloned().unwrap_or(json!({}));
+    if pause.get("participant").and_then(Value::as_str) == Some("gm") {
+        return "Waiting for the GM".into();
+    }
+    if pending.get("actor").and_then(Value::as_str) == Some(actor) {
+        return pause
+            .get("prompt")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("Choose how to continue")
+            .to_string();
+    }
+    "Waiting for the acting player".into()
+}
+
+fn react_room(view: &Value, step: &Value) -> Result<(), String> {
+    let actor = text(view.get("actor"));
+    let owned = |key: &str| view.get(key).and_then(|rows| rows.get(&actor));
+    crate::resolution::reaction_width(step, owned("blows"), owned("pool"), owned("dice"))?;
+    Ok(())
+}
+
+fn check_path(view: &Value, row: &Value, path: &[String], bindings: &Value) -> Result<(), String> {
+    let id = text(row.get("id"));
+    if path.iter().any(|seen| seen == &id) || path.len() >= 8 {
+        return Err("Recursive action".into());
+    }
+    if row.get("actor").and_then(Value::as_str).unwrap_or("self") != "self"
+        || row
+            .get("visibility")
+            .and_then(Value::as_str)
+            .unwrap_or("public")
+            != "public"
+    {
+        return Err("Action needs a different provider".into());
+    }
+    for slot in row
+        .get("inputs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let name = text(slot.get("name"));
+        if name == "actor" {
+            continue;
+        }
+        if !path.is_empty() && bindings.get(&name).is_some() {
+            continue;
+        }
+        let number = slot.get("type").and_then(Value::as_str) == Some("number");
+        let known_resource = view
+            .get("resources")
+            .and_then(|rows| rows.get(&name))
+            .is_some();
+        let profile_int = view
+            .get("profile")
+            .and_then(|profile| profile.get(&name))
+            .is_some_and(|value| i64_of(value).is_some() && !value.is_boolean());
+        if !path.is_empty() || !number || (!known_resource && !profile_int) {
+            return Err(format!("Bind the input {name} in Studio"));
+        }
+    }
+    check_steps(view, row, path, bindings)?;
+    Ok(())
+}
+
+fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> Result<(), String> {
+    let steps = row
+        .get("steps")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for step in &steps {
+        let op = step.get("op").and_then(Value::as_str).unwrap_or("");
+        if step
+            .get("visibility")
+            .and_then(Value::as_str)
+            .unwrap_or("public")
+            != "public"
+        {
+            return Err("Private action".into());
+        }
+        if op == "roll" {
+            let instrument = step.get("instrument").and_then(Value::as_str);
+            if matches!(instrument, Some("family" | "storyteller")) {
+                return Err("Unsupported roll instrument".into());
+            }
+            if let Some(id) = step.get("instrument") {
+                crate::executor::live_instrument(
+                    view,
+                    id.as_str().ok_or("Invalid roll instrument")?,
+                    step,
+                )?;
+            } else if truthy(step.get("again")) || truthy(step.get("explode")) {
+                let sides = step.get("sides").and_then(Value::as_i64).unwrap_or(10);
+                let threshold = if truthy(step.get("again")) {
+                    step.get("again").and_then(Value::as_i64).unwrap_or(0)
+                } else {
+                    sides
+                };
+                if !(2..=sides).contains(&threshold) {
+                    return Err("Check the explosion threshold".into());
+                }
+            }
+        }
+        if op == "branch" {
+            check_nested(view, row, path, bindings, step.get("then"))?;
+            check_nested(view, row, path, bindings, step.get("else"))?;
+        } else if op == "repeat" {
+            let max = step.get("max").and_then(i64_of).unwrap_or(1);
+            if !(1..=32).contains(&max) {
+                return Err("Check the loop limit".into());
+            }
+            check_nested(view, row, path, bindings, step.get("steps"))?;
+        } else if op == "call" {
+            let inputs = step.get("inputs").cloned().unwrap_or(json!({}));
+            let procedure = text(step.get("procedure"));
+            let known = procedures(view)
+                .iter()
+                .any(|item| text(item.get("id")) == procedure);
+            if inputs.get("actor").is_some() || !known {
+                return Err("Call needs safe input bindings".into());
+            }
+            let mut next = path.to_vec();
+            next.push(text(row.get("id")));
+            let called = procedures(view)
+                .into_iter()
+                .find(|item| text(item.get("id")) == procedure)
+                .ok_or_else(|| "Call needs safe input bindings".to_string())?;
+            check_path(view, &called, &next, &inputs)?;
+        } else if op == "adjust" || op == "advance" {
+            match step.get("target") {
+                None | Some(Value::Null) => {}
+                Some(target) if target == "self" => {}
+                Some(target)
+                    if target == "other" && op == "adjust" && step.get("track").is_none() =>
+                {
+                    let resource = step
+                        .get("resource")
+                        .and_then(Value::as_str)
+                        .and_then(|id| view.get("resources")?.get(id));
+                    if !resource.is_some_and(permits_other_write) {
+                        return Err("This resource cannot be changed by another seat".into());
+                    }
+                }
+                _ => return Err("Choose a self action".into()),
+            }
+            if let Some(track) = step
+                .get("track")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                let known = match view.get("tracks") {
+                    Some(Value::Object(map)) => map.contains_key(track),
+                    Some(Value::Array(rows)) => {
+                        rows.iter().any(|item| item.as_str() == Some(track))
+                    }
+                    _ => false,
+                };
+                if !known {
+                    return Err("Missing track".into());
+                }
+            } else if view
+                .get("resources")
+                .and_then(|rows| rows.get(text(step.get("resource")).as_str()))
+                .is_none()
+            {
+                return Err("Missing resource".into());
+            }
+        } else if op == "choice" {
+            let external = step.get("external").cloned().unwrap_or(json!({}));
+            let options = step.get("options").and_then(Value::as_array);
+            let local = !truthy(step.get("external"))
+                && step
+                    .get("participant")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .is_empty()
+                && options.is_some_and(|rows| {
+                    !rows.is_empty()
+                        && rows.iter().all(|option| {
+                            option
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .is_some_and(|id| !id.is_empty())
+                        })
+                });
+            if local {
+                continue;
+            }
+            let hold = step.get("participant").and_then(Value::as_str) == Some("gm")
+                && step.get("type").and_then(Value::as_str) == Some("number")
+                && external.get("timeout").and_then(Value::as_str) == Some("hold")
+                && external.get("continuation").and_then(Value::as_str) == Some("resume");
+            if !hold {
+                return Err("Missing decision provider".into());
+            }
+        } else if op == "draw" || op == "move" {
+            for key in ["from", "to"] {
+                let zone = text(step.get(key));
+                if view
+                    .get("zones")
+                    .and_then(|zones| zones.get(&zone))
+                    .is_none()
+                {
+                    return Err("Missing card zone".into());
+                }
+            }
+            if op == "move" {
+                let zone = text(step.get("from"));
+                // Accept the same static card identifier as op_move. Dynamic
+                // expressions need a resolved projection before they can be offered.
+                let card = match &step["card"] {
+                    Value::String(id) => Some(id.as_str()),
+                    Value::Object(obj)
+                        if obj.keys().all(|k| matches!(k.as_str(), "lit" | "type"))
+                            && obj.get("type").is_none_or(|v| v == "card") =>
+                    {
+                        obj.get("lit").and_then(Value::as_str)
+                    }
+                    _ => None,
+                }
+                .filter(|id| !id.is_empty())
+                .ok_or("Unavailable card")?;
+                let present = view
+                    .get("zones")
+                    .and_then(|zones| zones.get(&zone))
+                    .and_then(Value::as_array)
+                    .is_some_and(|cards| cards.iter().any(|item| text(Some(item)) == card));
+                if !present {
+                    return Err("Unavailable card".into());
+                }
+            }
+        } else if op == "face" {
+            let resource = step
+                .get("resource")
+                .and_then(Value::as_str)
+                .and_then(|key| view.get("resources")?.get(key));
+            if resource
+                .is_none_or(|row| row.get("owner").and_then(Value::as_str) != Some("personal"))
+            {
+                return Err("Bind a personal resource in Studio".into());
+            }
+            let actor = text(view.get("actor"));
+            let id = text(step.get("die"));
+            let index = step.get("index").and_then(i64_of).unwrap_or(-1);
+            let dice = view
+                .get("dice")
+                .and_then(|dice| dice.get(&actor))
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("no such die {id}"))?;
+            let die = dice
+                .iter()
+                .find(|die| text(die.get("id")) == id)
+                .ok_or_else(|| format!("no such die {id}"))?;
+            let faces = die
+                .get("faces")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "no such face".to_string())?;
+            if index < 0 || index as usize >= faces.len() {
+                return Err("no such face".into());
+            }
+            let sum = faces[index as usize]
+                .as_object()
+                .map(|pips| pips.values().filter_map(i64_of).sum::<i64>())
+                .unwrap_or(0);
+            let cap = die.get("cap").and_then(i64_of).unwrap_or(1);
+            if sum + 1 > cap {
+                return Err(format!("a face may hold at most {cap} points"));
+            }
+        } else if op == "pool" {
+            let actor = text(view.get("actor"));
+            let dice = view
+                .get("dice")
+                .and_then(|dice| dice.get(&actor))
+                .and_then(Value::as_array)
+                .ok_or_else(|| "no such die".to_string())?;
+            if dice.is_empty() {
+                return Err("no such die".into());
+            }
+            let width = dice
+                .first()
+                .and_then(|die| die.get("faces"))
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0);
+            let same = dice
+                .iter()
+                .all(|die| die.get("faces").and_then(Value::as_array).map(Vec::len) == Some(width));
+            if width < 2 || !same {
+                return Err("dice must share a face count".into());
+            }
+        } else if op == "react" {
+            react_room(view, step)?;
+        } else if op == "strike" {
+            let (attribute, rule, _, _) = crate::resolution::strike_terms(step)?;
+            let actor = text(view.get("actor"));
+            let have = view
+                .get("pool")
+                .and_then(|pool| pool.get(&actor))
+                .and_then(|pool| pool.get(attribute))
+                .and_then(i64_of)
+                .unwrap_or(0);
+            rule.balance_after(attribute, have)?;
+        } else if op == "wait" {
+            if !matches!(
+                step.get("kind").and_then(Value::as_str),
+                Some("reaction" | "before" | "after")
+            ) {
+                return Err("This step needs another table adapter".into());
+            }
+            let procedure = text(step.get("procedure"));
+            let mut next = path.to_vec();
+            next.push(text(row.get("id")));
+            let called = procedures(view)
+                .into_iter()
+                .find(|item| text(item.get("id")) == procedure)
+                .ok_or_else(|| "Call needs safe input bindings".to_string())?;
+            check_path(view, &called, &next, &json!({}))?;
+        } else if op == "condition" {
+        } else if op == "emit" {
+            let fact = step
+                .get("payload")
+                .and_then(|payload| payload.get("fact"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if step.get("for").and_then(Value::as_str) != Some("scenario")
+                || step.get("event").and_then(Value::as_str) != Some("learn")
+                || fact.trim().is_empty()
+            {
+                return Err("Missing event consumer".into());
+            }
+            let known = view
+                .get("scenario_facts")
+                .and_then(Value::as_array)
+                .is_some_and(|rows| rows.iter().any(|item| item.as_str() == Some(fact)));
+            if !known {
+                return Err("Missing scenario fact".into());
+            }
+        } else if !matches!(op, "roll" | "read" | "compare" | "set" | "commit") {
+            return Err("This step needs another table adapter".into());
+        }
+    }
+    Ok(())
+}
+
+fn check_nested(
+    view: &Value,
+    row: &Value,
+    path: &[String],
+    bindings: &Value,
+    steps: Option<&Value>,
+) -> Result<(), String> {
+    let mut nested = row.clone();
+    nested["steps"] = steps.cloned().unwrap_or(json!([]));
+    check_steps(view, &nested, path, bindings)
+}
+
+fn truth(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<bool, String> {
+    if let Some(map) = node.as_object() {
+        if let Some(below) = map.get("below") {
+            let track = text(below.get("track"));
+            let than = eval(
+                view,
+                actor,
+                row,
+                below.get("than").unwrap_or(&json!({"lit": 0})),
+            )?;
+            return Ok(track_value(view, &track) < i64_of(&than).unwrap_or(0));
+        }
+        if map.contains_key("fact") && !map.contains_key("lit") && !map.contains_key("ref") {
+            return Ok(known_fact(view, text(map.get("fact")).as_str()));
+        }
+        if map.contains_key("not") && !map.contains_key("lit") {
+            return Ok(!truth(view, actor, row, &map["not"])?);
+        }
+        if let Some(rows) = map.get("all").and_then(Value::as_array) {
+            for part in rows {
+                if !truth(view, actor, row, part)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        if let Some(rows) = map.get("any").and_then(Value::as_array) {
+            for part in rows {
+                if truth(view, actor, row, part)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        if let Some(after) = map.get("after").and_then(Value::as_str) {
+            return Ok(view
+                .get("done_procs")
+                .and_then(Value::as_array)
+                .is_some_and(|rows| rows.iter().any(|item| item.as_str() == Some(after))));
+        }
+    }
+    let value = eval(view, actor, row, node)?;
+    Ok(match value {
+        Value::Bool(flag) => flag,
+        Value::Number(number) => {
+            number.as_i64().unwrap_or(0) != 0 || number.as_f64().unwrap_or(0.0) != 0.0
+        }
+        Value::String(text) => !text.is_empty(),
+        Value::Null => false,
+        Value::Array(rows) => !rows.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+    })
+}
+
+fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, String> {
+    let Some(map) = node.as_object() else {
+        return Ok(node.clone());
+    };
+    if map.contains_key("lit")
+        && !map.contains_key("calc")
+        && !map.contains_key("ref")
+        && !map.contains_key("read")
+    {
+        return Ok(map["lit"].clone());
+    }
+    if let Some(reference) = map.get("ref").and_then(Value::as_str) {
+        return resolve(view, actor, row, reference);
+    }
+    if map.contains_key("calc") {
+        let mut args = Vec::new();
+        for arg in map
+            .get("of")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            args.push(eval(view, actor, row, arg)?);
+        }
+        return calc(text(map.get("calc")).as_str(), &args);
+    }
+    if map.contains_key("fact") {
+        return Ok(json!(known_fact(view, text(map.get("fact")).as_str())));
+    }
+    Err("unsupported offer expression".into())
+}
+
+fn resolve(view: &Value, actor: &str, row: &Value, reference: &str) -> Result<Value, String> {
+    if let Some(name) = reference.strip_prefix("input.") {
+        return Ok(inputs(view, actor, row)
+            .get(name)
+            .cloned()
+            .unwrap_or(Value::Null));
+    }
+    if let Some(name) = reference.strip_prefix("resource.") {
+        return Ok(json!(amount(view, name, actor)));
+    }
+    if let Some(name) = reference.strip_prefix("value.") {
+        return view
+            .get("profile")
+            .and_then(|profile| profile.get(name))
+            .cloned()
+            .ok_or_else(|| format!("missing reference {reference}"));
+    }
+    if let Some(name) = reference.strip_prefix("track.") {
+        return Ok(json!(track_value(view, name)));
+    }
+    Err(format!("missing reference {reference}"))
+}
+
+fn calc(op: &str, args: &[Value]) -> Result<Value, String> {
+    let left = args.first().cloned().unwrap_or(Value::Null);
+    let right = args.get(1).cloned().unwrap_or(Value::Null);
+    let compared = match op {
+        "eq" => Some(left == right),
+        "gt" => cmp(&left, &right).map(|order| order.is_gt()),
+        "lt" => cmp(&left, &right).map(|order| order.is_lt()),
+        "gte" => cmp(&left, &right).map(|order| order.is_ge()),
+        "lte" => cmp(&left, &right).map(|order| order.is_le()),
+        _ => None,
+    };
+    if let Some(flag) = compared {
+        return Ok(json!(flag));
+    }
+    let numbers: Result<Vec<i64>, String> = args.iter().map(number_arg).collect();
+    let numbers = numbers?;
+    let value = match op {
+        "add" => numbers.iter().sum(),
+        "sub" => numbers.first().copied().unwrap_or(0) - numbers.iter().skip(1).sum::<i64>(),
+        _ => return Err("unsupported offer expression".into()),
+    };
+    Ok(json!(value))
+}
+
+fn cmp(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
+    Some(i64_of(left)?.cmp(&i64_of(right)?))
+}
+
+fn number_arg(value: &Value) -> Result<i64, String> {
+    if value.is_boolean() {
+        return Err("a boolean is not a number".into());
+    }
+    i64_of(value).ok_or_else(|| "a boolean is not a number".into())
+}
+
+fn inputs(view: &Value, actor: &str, row: &Value) -> serde_json::Map<String, Value> {
+    let mut values = serde_json::Map::new();
+    values.insert("actor".into(), json!(actor));
+    for slot in row
+        .get("inputs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let name = text(slot.get("name"));
+        if name == "actor" {
+            continue;
+        }
+        if view
+            .get("resources")
+            .and_then(|rows| rows.get(&name))
+            .is_some()
+        {
+            values.insert(name.clone(), json!(amount(view, &name, actor)));
+        } else if let Some(value) = view.get("profile").and_then(|profile| profile.get(&name)) {
+            values.insert(name, value.clone());
+        }
+    }
+    values
+}
+
+fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
+    let owner = view
+        .get("resources")
+        .and_then(|rows| rows.get(resource))
+        .and_then(|meta| meta.get("owner"))
+        .and_then(Value::as_str)
+        .unwrap_or("personal");
+    let key = if owner == "personal" {
+        py_key(&[json!(actor), json!(resource)])
+    } else {
+        py_key(&[json!(owner), json!(resource)])
+    };
+    view.get("values")
+        .and_then(|values| values.get(&key))
+        .and_then(i64_of)
+        .unwrap_or(0)
+}
+
+fn track_value(view: &Value, track: &str) -> i64 {
+    let key = py_key(&[json!("track"), json!(track)]);
+    view.get("values")
+        .and_then(|values| values.get(&key))
+        .and_then(i64_of)
+        .unwrap_or(0)
+}
+
+fn known_fact(view: &Value, fact: &str) -> bool {
+    view.get("known_facts")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| rows.iter().any(|item| item.as_str() == Some(fact)))
+}
+
+fn procedures(view: &Value) -> Vec<Value> {
+    view.get("procedures")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn cost_of(row: &Value) -> Value {
+    let mut cost = serde_json::Map::new();
+    for (rid, need) in cost_pairs(row) {
+        cost.insert(rid, json!(need));
+    }
+    Value::Object(cost)
+}
+
+fn cost_pairs(row: &Value) -> Vec<(String, i64)> {
+    let mut totals: Vec<(String, i64)> = Vec::new();
+    for entry in row
+        .get("cost")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let rid = text(entry.get("resource"));
+        let amount = entry.get("amount").and_then(i64_of).unwrap_or(1);
+        if let Some(found) = totals.iter_mut().find(|(id, _)| id == &rid) {
+            found.1 += amount;
+        } else {
+            totals.push((rid, amount));
+        }
+    }
+    totals
+}
+
+fn py_key(parts: &[Value]) -> String {
+    let mut out = String::from("[");
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        if let Some(text) = part.as_str() {
+            out.push_str(&serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into()));
+        }
+    }
+    out.push(']');
+    out
+}
+
+fn text(value: Option<&Value>) -> String {
+    value.and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_i64().unwrap_or(0) != 0,
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(rows)) => !rows.is_empty(),
+        Some(Value::Object(map)) => !map.is_empty(),
+    }
+}
+
+fn i64_of(value: &Value) -> Option<i64> {
+    if value.is_boolean() {
+        return None;
+    }
+    value
+        .as_i64()
+        .or_else(|| value.as_f64().map(|number| number as i64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seat(layout: Option<Value>, pending: Option<Value>) -> Value {
+        let mut body = json!({
+            "actor": "pc",
+            "kind": "pc",
+            "present": true,
+            "alive": true,
+            "ended": false,
+            "procedures": [
+                {
+                    "id": "mark",
+                    "label": "Mark",
+                    "player_action": true,
+                    "steps": [{"op": "set", "name": "note"}]
+                },
+                {
+                    "id": "helper",
+                    "label": "Helper",
+                    "player_action": false,
+                    "steps": [{"op": "set", "name": "note"}]
+                }
+            ]
+        });
+        if let Some(layout) = layout {
+            body["layout"] = layout;
+        }
+        if let Some(pending) = pending {
+            body["pending"] = pending;
+        }
+        body
+    }
+
+    fn ids(view: &Value) -> Vec<String> {
+        let parsed: Value = serde_json::from_str(&offers(&view.to_string()).unwrap()).unwrap();
+        parsed["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_layout_without_actions_hides_the_procedure_and_keeps_the_answer() {
+        let open = seat(None, None);
+        let open_ids = ids(&open);
+        assert!(open_ids.contains(&"mark".to_string()));
+        assert!(!open_ids.contains(&"helper".to_string()));
+        assert!(open_ids.contains(&"end-turn".to_string()));
+        assert_ne!(action_blocked(&open, "mark").unwrap(), SHELVED_ACTIONS);
+
+        let shown = seat(Some(json!({"play": ["actions"], "off": []})), None);
+        assert!(ids(&shown).contains(&"mark".to_string()));
+
+        let shelved = seat(
+            Some(json!({"play": ["scene"], "off": ["actions", "authored_actions"]})),
+            None,
+        );
+        let shelved_ids = ids(&shelved);
+        assert!(
+            shelved["procedures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["id"] == "mark"),
+            "the authored procedure stays on the seat snapshot"
+        );
+        assert!(!shelved_ids.contains(&"mark".to_string()));
+        assert!(shelved_ids.contains(&"end-turn".to_string()));
+        assert_eq!(action_blocked(&shelved, "mark").unwrap(), SHELVED_ACTIONS);
+
+        let waiting = seat(
+            Some(json!({"off": ["actions", "authored_actions"]})),
+            Some(json!({
+                "decision": "kept",
+                "actor": "pc",
+                "pause": {"options": [{"id": "yes", "label": "Yes"}]}
+            })),
+        );
+        let waiting_ids = ids(&waiting);
+        assert!(waiting_ids.contains(&"answer-kept-0".to_string()));
+        assert!(!waiting_ids.contains(&"mark".to_string()));
+        assert!(waiting_ids.contains(&"end-turn".to_string()));
+
+        let reaction = seat(
+            Some(json!({"off": ["actions", "authored_actions"]})),
+            Some(json!({
+                "actor": "pc",
+                "pause": {
+                    "kind": "waiting_reaction",
+                    "procedure": "riposte",
+                    "optional": true
+                }
+            })),
+        );
+        let reaction_ids = ids(&reaction);
+        assert!(reaction_ids.contains(&"riposte".to_string()));
+        assert!(reaction_ids.contains(&"pass".to_string()));
+        assert!(!reaction_ids.contains(&"mark".to_string()));
+
+        let timing = seat(
+            Some(json!({"off": ["actions", "authored_actions"]})),
+            Some(json!({
+                "actor": "pc",
+                "pause": {
+                    "kind": "waiting_reaction",
+                    "window": "before",
+                    "procedure": "brace",
+                    "optional": true
+                }
+            })),
+        );
+        let timing_ids = ids(&timing);
+        assert!(timing_ids.contains(&"play".to_string()));
+        assert!(timing_ids.contains(&"pass".to_string()));
+        assert!(!timing_ids.contains(&"brace".to_string()));
+        assert!(!timing_ids.contains(&"mark".to_string()));
+
+        let mut other = timing.clone();
+        other["actor"] = json!("bo");
+        let other_ids = ids(&other);
+        assert!(!other_ids.contains(&"play".to_string()));
+        assert!(!other_ids.contains(&"pass".to_string()));
+    }
+
+    #[test]
+    fn a_before_or_after_window_does_not_block_the_parent_action() {
+        for window in ["before", "after"] {
+            let view = json!({
+                "actor": "ada",
+                "kind": "pc",
+                "present": true,
+                "alive": true,
+                "ended": false,
+                "procedures": [
+                    {
+                        "id": "search",
+                        "player_action": true,
+                        "steps": [{
+                            "op": "wait",
+                            "kind": window,
+                            "procedure": "brace",
+                            "optional": true
+                        }]
+                    },
+                    {
+                        "id": "brace",
+                        "player_action": false,
+                        "steps": [{"op": "set", "name": "note"}]
+                    }
+                ]
+            });
+            assert_eq!(action_blocked(&view, "search").unwrap(), "");
+        }
+    }
+}

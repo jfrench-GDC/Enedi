@@ -1,0 +1,37 @@
+[package]
+name = "enedi-core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "enedi_core"
+crate-type = ["rlib", "cdylib"]
+
+[features]
+python = ["dep:pyo3", "dep:pyo3-build-config"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml = "0.9.34"
+sha2 = "0.10"
+schemars = "1"
+pyo3 = { version = "0.29", features = ["extension-module", "abi3-py310"], optional = true }
+
+# Campaign SQLite is a host concern. Browser Studio compiles rules and does not
+# open a campaign file, and sqlite-wasm-rs cannot link without JS host hooks.
+# PDF text extraction is a host concern for the same reason: the tree has no
+# PDF reader, and browser Studio does not open an adventure PDF.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rusqlite = { version = "0.44.0", features = ["backup"] }
+pdf-extract = "0.12.1"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+sherpa-onnx = "2.0.4"
+tar = "0.4"
+bzip2 = "0.5"
+
+[target.'cfg(windows)'.dependencies]
+rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
+
+[build-dependencies]
+pyo3-build-config = { version = "0.29", optional = true }

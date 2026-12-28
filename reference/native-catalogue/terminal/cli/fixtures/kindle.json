@@ -1,0 +1,57 @@
+{
+  "format": "authoring_v2",
+  "rules": {
+    "owners": [{"id": "ada", "scope": "character"}],
+    "fields": [],
+    "facts": [],
+    "tracks": [{"id": "light", "owner": "ada", "min": 0, "max": 6, "initial": 1}],
+    "resources": [{"id": "oil", "owner": "ada", "min": 0, "max": 9, "initial": 2}],
+    "dice": [],
+    "zones": [],
+    "decks": [],
+    "object_types": [],
+    "templates": [],
+    "places": [],
+    "connections": [],
+    "climates": [],
+    "conditions": [],
+    "clocks": [],
+    "tables": [],
+    "values": [],
+    "procedures": [
+      {
+        "owner": "ada",
+        "id": "kindle",
+        "access": "player",
+        "automation_level": "automated",
+        "steps": [
+          {
+            "op": "effect",
+            "effect": {
+              "op": "adjust",
+              "account": "ada.track.light",
+              "delta": {"literal": 1}
+            }
+          }
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "id": "kindle",
+        "owner": "ada",
+        "procedure": "ada.procedure.kindle",
+        "seat": "ada.seat.player"
+      }
+    ],
+    "seats": [{"id": "player", "owner": "ada", "role": "player"}],
+    "book_entries": [],
+    "book_links": []
+  },
+  "presentation": {
+    "title": "Kindle",
+    "labels": {},
+    "advice": [],
+    "panels": []
+  }
+}

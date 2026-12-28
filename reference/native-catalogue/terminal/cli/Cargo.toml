@@ -1,0 +1,22 @@
+[package]
+name = "enedi-cli"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Native command-line host for rust-pinned procedure campaigns."
+license-file = "../LICENSE"
+
+[[bin]]
+name = "enedi"
+path = "src/bin/enedi.rs"
+
+[[bin]]
+name = "enedi-cli"
+path = "src/bin/enedi_cli.rs"
+
+[dependencies]
+enedi-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+# Same YAML reader core already uses. Content import is not a public Rust API.
+serde_yaml = "0.9.34"
