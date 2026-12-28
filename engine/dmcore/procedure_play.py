@@ -126,6 +126,30 @@ def _keep_journey(engine, state, receipt) -> None:
         engine.campaign.current_location = here.pop()
 
 
+def travel_action(engine, actor, location) -> str:
+    """The authored action that walks this character there. Empty without a travel map.
+
+    Walking any other way would skip what the author asked for the journey.
+    """
+    from .engine import EngineError
+
+    book = (engine.procedure_doc or {}).get("journeys") if isinstance(engine.procedure_doc, dict) else None
+    member = engine.campaign.entity(actor)
+    if not book or not book.get("travel") or member is None or member.kind != "pc":
+        return ""
+    shown = panel(engine, member)
+    here = ((shown.get("journey") or {}).get("place") or {}).get("id")
+    place = engine._location_entity(location)
+    if place is not None and place.id == here:
+        return ""
+    ways = {f"travel-{way['id']}" for row in book.get("places") or [] if row.get("id") == here
+            for way in row.get("ways") or [] if place is not None and way.get("to") == place.id}
+    offers = [row for row in shown.get("actions") or [] if row["id"] in ways]
+    if not offers:
+        raise EngineError("There is no way there from here")
+    return next((row for row in offers if not row["blocked"]), offers[0])["id"]
+
+
 def _said(events) -> list:
     """The author's own lines, in the order the rule said them."""
     return [str(row["payload"]["text"]) for row in events or []

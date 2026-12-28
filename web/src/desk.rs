@@ -1039,7 +1039,9 @@ fn render_player() {
         actions = ui::card_plays(state.get("hand").unwrap_or(&serde_json::Value::Null));
     }
     actions = panels::play(&state, &actions);
-    if let Some(exits) = state.pointer("/location/exits") {
+    // An authored travel map offers its own ways, with what each one asks.
+    let mapped = state.pointer("/authored/journey/place").is_some();
+    if let Some(exits) = state.pointer("/location/exits").filter(|_| !mapped) {
         actions.push_str(&ui::ways(exits));
     }
     if by_id("story").is_some() {

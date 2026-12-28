@@ -4776,7 +4776,7 @@ pub fn try_it(s: &mut Studio, ruleset: &str, procedure: &str) {
 /// Try the open procedure. Engine values and the character sheet are read now,
 /// so a changed target changes this play.
 pub fn sample_procedure(s: &Studio, ruleset: &str, procedure: &str) -> Result<Value, String> {
-    let owned = prepared_document(s);
+    let owned = journeys_page::dealt(s, prepared_document(s));
     let mut payload = if owned
         .get("procedures")
         .and_then(Value::as_array)

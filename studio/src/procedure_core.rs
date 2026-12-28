@@ -72,6 +72,7 @@ fn inputs(s: &Studio, id: &str) -> Result<Value, String> {
             }
         }
     }
+    let doc = crate::procedure_ui::journeys_page::dealt(s, doc);
     let proc = doc["procedures"]
         .as_array()
         .and_then(|a| a.iter().find(|p| pid(p) == id))
