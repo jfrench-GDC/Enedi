@@ -13,7 +13,7 @@
 
 - Let creators assemble **playable** custom rulesets from published **kernel families** (roll, pool, spend, protocol, card/icon struggle) without writing Lua or Python.
 - Keep the engine the source of truth: kernels declare *what* may happen; interpreters and/or `engines/*` modules enforce legality, dice, and state mutation.
-- Make the Rules editor (`rules.html`) the place to **compose and tune** kernels — cards, costs, effects, protocol moves, struggle icons — with validation that refuses unknown verbs.
+- Make the Rules editor (Studio's Book) the place to **compose and tune** kernels — cards, costs, effects, protocol moves, struggle icons — with validation that refuses unknown verbs.
 - Migrate Quorum’s hard-coded protocol into the first **protocol kernel config** so Signal Accord (and future protocol games) are data + thin dispatch, not a one-off module forever.
 - Stay compatible with [engine-completeness.md](./engine-completeness.md): existing native families remain complete engines; kernels are the path for *new* and *overlay* playability.
 
@@ -31,7 +31,7 @@ Invariant: **declare → validate → interpret.** Unknown verbs and effects nev
 
 ## 2. Problem
 
-Today a custom overlay saved from `rules.html` is a **book**: chapters, entries, voice, labels, rails. `profile["engine"]` is true only for ids in `PROFILES` ([D-021](decision-log.md), [D-022](decision-log.md)). Authors can describe CoC LCG–style icon struggle, FitD-like pools, or protocol moves in prose and card entries, but the desk will not execute them unless someone lands a native module under `engines/`.
+Today a custom overlay saved from Studio is a **book**: chapters, entries, voice, labels, rails. `profile["engine"]` is true only for ids in `PROFILES` ([D-021](decision-log.md), [D-022](decision-log.md)). Authors can describe CoC LCG–style icon struggle, FitD-like pools, or protocol moves in prose and card entries, but the desk will not execute them unless someone lands a native module under `engines/`.
 
 Quorum proved a different shape: typed moves, Ledger, Frame, seals, Attention — a **protocol** rather than a dice family ([D-024](decision-log.md)). That shape should become the template for author-configurable protocol games, not a permanent special case.
 
@@ -142,7 +142,7 @@ Dispatch stays on `Engine` / `system_check` / move handlers. Book entries with `
 
 ---
 
-## 6. Rules editor UX (`rules.html`)
+## 6. Rules editor UX
 
 Today: shelf → chapters → entry kinds (rule, resolution, stats, track, clock, card, table, bound). Saving writes a JSON overlay via `systems.save_profile` / `books.to_store`.
 
@@ -217,7 +217,7 @@ Stopship: any path that executes unknown verbs, marks a book-only overlay as `en
 | Book compose / entry kinds | [`engine/dmcore/book.py`](../engine/dmcore/book.py) |
 | Native engines | [`engine/dmcore/engines/`](../engine/dmcore/engines/) |
 | Quorum module | [`engine/dmcore/engines/quorum.py`](../engine/dmcore/engines/quorum.py) |
-| Rules editor | [`engine/dmcore/web/rules.html`](../engine/dmcore/web/rules.html) |
+| Rules editor | [`studio/src/rules.rs`](../studio/src/rules.rs) |
 | AI authoring (patches into kernels) | [design-ai-authoring.md](./design-ai-authoring.md) |
 | Graph memory (procedures / events) | [design-graph-memory.md](./design-graph-memory.md) |
 | Platform roadmap + usability | [roadmap-platform.md](./roadmap-platform.md) |

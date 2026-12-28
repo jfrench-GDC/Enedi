@@ -30,6 +30,7 @@ const EDITABLE: &[&str] = &[
     "objectives",
     "encounters",
     "journal",
+    "reactions",
 ];
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -280,6 +281,7 @@ fn board_changes(current: &Value, before: &Value, after: &Value) -> Result<Value
         "facts",
         "threats",
         "sheets",
+        "reactions",
         "aims",
         "file",
         "id",
@@ -404,6 +406,18 @@ fn board_changes(current: &Value, before: &Value, after: &Value) -> Result<Value
                 after.get("threats"),
                 "id",
                 threat,
+            )?,
+        );
+    }
+    if before.get("reactions") != after.get("reactions") {
+        posted.insert(
+            "reactions".into(),
+            rows(
+                current.get("reactions"),
+                before.get("reactions"),
+                after.get("reactions"),
+                "id",
+                reaction,
             )?,
         );
     }
@@ -1211,6 +1225,23 @@ fn fact(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
     Ok(Value::Object(row))
 }
 
+fn reaction(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
+    let mut row = row.as_object().cloned().unwrap_or_default();
+    fields(
+        &mut row,
+        before,
+        after,
+        &[
+            ("id", "id", Convert::Text),
+            ("name", "name", Convert::Text),
+            ("cost", "cost", Convert::Json),
+            ("defence", "defence", Convert::Integer),
+            ("text", "text", Convert::Text),
+        ],
+    )?;
+    Ok(Value::Object(row))
+}
+
 fn threat(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
     let mut row = row.as_object().cloned().unwrap_or_default();
     fields(
@@ -1489,13 +1520,6 @@ fn sheet(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
         &json!({"id": after.get("id"), "name": after.get("name")}),
         &[("id", "id", Convert::Text), ("name", "name", Convert::Text)],
     )?;
-    if before.get("note") != after.get("note")
-        && before.as_object().is_some_and(|map| !map.is_empty())
-    {
-        return Err(
-            "Change the underlying character fields to update its generated summary.".into(),
-        );
-    }
     let old = field_map(before.get("fields"));
     for field in after
         .get("fields")
@@ -1509,7 +1533,9 @@ fn sheet(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
             continue;
         }
         let existing = row.get(key);
+        let typed = field.get("json").and_then(Value::as_bool) == Some(true);
         let convert = match existing {
+            None if typed => Convert::Json,
             Some(Value::Array(_)) | Some(Value::Object(_)) | Some(Value::Bool(_)) => Convert::Json,
             Some(Value::Number(number)) if number.is_i64() => Convert::Integer,
             Some(Value::Number(_)) => Convert::Number,
@@ -1749,5 +1775,103 @@ mod tests {
         .unwrap();
         assert_eq!(from_text["ok"], true, "{from_text}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Every ruleset's new character is a complete one, and what the board writes
+    /// is what the board reads back.
+    #[test]
+    fn a_new_character_has_its_rulesets_own_fields_and_is_saved_as_typed() {
+        let root = std::env::temp_dir().join(format!("studio-sheets-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        let path = root.join("quay.yaml");
+        let mut s = crate::model::Studio::sample();
+        s.books = crate::catalog::rules().1;
+        let shipped: Vec<(String, Value)> = s
+            .books
+            .iter()
+            .filter(|book| book.character_library["shipped"][0].is_object())
+            .map(|book| {
+                (
+                    book.id.clone(),
+                    book.character_library["shipped"][0]["sheet"].clone(),
+                )
+            })
+            .collect();
+        assert!(shipped.len() >= 19, "{}", shipped.len());
+        for (ruleset, sheet) in shipped {
+            fs::write(
+                &path,
+                format!(
+                    "id: quay\ntitle: Quay\nruleset: {ruleset}\nstarting_location: quay\n\
+                     locations:\n- {{id: quay, name: Quay, exits: []}}\n\
+                     party:\n- {{id: pc, name: Ada}}\n"
+                ),
+            )
+            .unwrap();
+            let before = crate::catalog::read_scenario(&path).unwrap();
+            s.scenarios = vec![before.clone()];
+            s.open_scenario_board("quay");
+            s.add_sheet();
+            s.set_draft("name", "Bram");
+            let after = s.scenarios[0].clone();
+            let saved = apply_board(
+                &path,
+                &json!({"source": before.source_yaml, "before": before, "after": after}),
+            )
+            .unwrap();
+            assert_eq!(saved["ok"], true, "{ruleset}: {saved}");
+            let mut written = saved["document"]["party"][1].clone();
+            assert_eq!(written["name"], "Bram");
+            let mut wanted = sheet;
+            for row in [&mut written, &mut wanted] {
+                row.as_object_mut().unwrap().remove("id");
+                row.as_object_mut().unwrap().remove("name");
+            }
+            // The importer writes a whole number such as 6.0 as 6.
+            let wanted: Value =
+                serde_json::from_str(&wanted.to_string().replace(".0,", ",")).unwrap();
+            assert_eq!(written, wanted, "{ruleset}");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_reaction_is_added_changed_and_saved_on_the_board() {
+        let root = std::env::temp_dir().join(format!("studio-reactions-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        let path = root.join("quay.yaml");
+        fs::write(
+            &path,
+            "id: quay\ntitle: Quay\nruleset: dicebound\nstarting_location: quay\n\
+             locations:\n- {id: quay, name: Quay, exits: []}\n\
+             reactions:\n- {id: block, name: Block, cost: {Brawn: 1}, defence: 2, tier: kept}\n",
+        )
+        .unwrap();
+        let before = crate::catalog::read_scenario(&path).unwrap();
+        let mut s = crate::model::Studio::sample();
+        s.scenarios = vec![before.clone()];
+        s.open_scenario_board("quay");
+        assert!(s.scenario_has_reactions());
+        s.select_reaction("block");
+        s.set_draft("cost", "Brawn 1 + Vision 2");
+        s.set_draft("cost", "Brawn 1 + Vis");
+        s.set_draft("defence", "3");
+        s.add_reaction();
+        let saved = apply_board(
+            &path,
+            &json!({"source": before.source_yaml, "before": before, "after": s.scenarios[0]}),
+        )
+        .unwrap();
+        assert_eq!(saved["ok"], true, "{saved}");
+        assert_eq!(
+            saved["document"]["reactions"],
+            json!([
+                {"id": "block", "name": "Block", "cost": {"Brawn": 1, "Vision": 2}, "defence": 3, "tier": "kept"},
+                {"id": "reaction-2", "name": "New reaction", "cost": {"Brawn": 1}, "defence": 2},
+            ])
+        );
+        fs::remove_dir_all(&root).unwrap();
     }
 }

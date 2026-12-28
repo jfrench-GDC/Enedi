@@ -93,8 +93,10 @@ fn report(text: &str) -> Result<Value, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) use disk::replace_all;
+#[cfg(not(target_arch = "wasm32"))]
 pub use disk::{
-    asset_folder, copy, export, free_name, import, open, read, save, shelf, write, SHELVES,
+    asset_folder, copy, export, free_name, import, open, read, remove, save, shelf, write, SHELVES,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -223,6 +225,20 @@ mod disk {
         )?;
         let id = path.file_stem().and_then(|stem| stem.to_str());
         Ok(json!({"ok": true, "file": name, "id": id, "revision": revision}))
+    }
+
+    /// Take a scenario out of the library. Its journal and folders stay, and
+    /// [`free_name`] keeps their name from being reused. `body` names the `file`
+    /// and the `revision` the page last read.
+    pub fn remove(root: &Path, body: &Value) -> Result<Value, String> {
+        let _turn = SAVING.lock().unwrap_or_else(|err| err.into_inner());
+        let path = library_path(root, body["file"].as_str().unwrap_or(""))?;
+        let held = read(&path).map_err(|_| "that scenario is not in the library")?;
+        if body["revision"].as_str() != Some(held.revision().as_str()) {
+            return Err(CHANGED.into());
+        }
+        fs::remove_file(&path).map_err(|err| err.to_string())?;
+        Ok(json!({"ok": true}))
     }
 
     /// `quay.yaml` keeps its pictures in `quay.art`.
@@ -488,7 +504,7 @@ mod disk {
     }
 
     /// Replace every file, or put back the ones already replaced.
-    fn replace_all(writes: &[(PathBuf, String)]) -> Result<(), String> {
+    pub(crate) fn replace_all<T: AsRef<[u8]>>(writes: &[(PathBuf, T)]) -> Result<(), String> {
         let part = |path: &Path| PathBuf::from(format!("{}.part", path.display()));
         let clear = || {
             for (path, _) in writes {
@@ -498,7 +514,7 @@ mod disk {
         for (path, text) in writes {
             if let Err(err) = fs::write(part(path), text) {
                 clear();
-                return Err(format!("The scenario could not be saved: {err}"));
+                return Err(format!("{} could not be saved: {err}", path.display()));
             }
         }
         let mut before: Vec<(&Path, Option<Vec<u8>>)> = Vec::new();
@@ -512,7 +528,7 @@ mod disk {
                         None => fs::remove_file(path),
                     };
                 }
-                return Err(format!("The scenario could not be saved: {err}"));
+                return Err(format!("{} could not be saved: {err}", path.display()));
             }
             before.push((path, old));
         }

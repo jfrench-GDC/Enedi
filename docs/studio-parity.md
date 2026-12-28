@@ -1,15 +1,15 @@
 # Studio parity checklist
 
-The browser is the reference for controls, visibility, outcome order and recovery. `/app` is the Enedi Studio shell — Play, player and GM desks, scenarios, rule sets, assets, activity, shop, custom scenarios, the board, pack import, and account — so the same work can be done in the browser or the native app. The desks, rules editor, and board are the existing table pages inside that shell. Paint follows `design/DESIGN.md`: the marketing light press and Studio’s ink, bone, and oxblood. Python owns persistence and legacy execution. Rust owns migrated gameplay. A native control earns parity when it works through the shared contract; a headless snapshot alone verifies presentation.
+The browser is the reference for controls, visibility, outcome order and recovery at the table. `/app`, `/rules` and `/edit` open Studio itself, built for the browser, so authoring is one program in both places. Only the host may open them, and saves go to the host's own files. A host without the browser build says so instead of showing a page. Paint follows `design/DESIGN.md`: the marketing light press and Studio’s ink, bone, and oxblood. Python owns persistence and legacy execution. Rust owns migrated gameplay. A native control earns parity when it works through the shared contract; a headless snapshot alone verifies presentation.
 
 | Browser reference | Shared contract | Studio acceptance workflows |
 |---|---|---|
-| `app.html` | Library, launch, reset; campaign identity | Discover valid and invalid starters; continue after process exit; start new on confirmation; switch and preserve the old table on failure. |
+| Studio at `/app` | Library, launch, reset; campaign identity | Discover valid and invalid starters; continue after process exit; start new on confirmation; switch and preserve the old table on failure. |
 | `join.html`, `gm.html` | Invite, role, seats and scoped state | Desktop guest joins, claims, disconnects, reclaims; host copies a reachable invite, shows QR and releases a seat. Repeat with browser phone guests. |
 | `index.html`, `design_mode.js` | Board layout, turns, panel actions and scenario revision | Narrative and log, glance, look, movement, discoveries, journal privacy, waits and errors, result Theater → Continue → incoming reaction, terminal/reset, creation gate, live editor save/discard. |
 | `gm.html` | Host state and table controls | Manual/AI mode, composer, campaign/provider readout, dice and gate detail, pending attacks, roster, combatants and reset. |
-| `editor.html` | Scenario dry-run/save and media references | Add/remove/reorder/rename entities, edit references/exits/doors/pools, rules/voice/reactions, typed default sheets, portrait assignment; preserve unrelated fields and external journals. |
-| `rules.html` | Profile normalization, CRUD, layout and locked entries | Typed entries, ordering, add/remove, locked controls, save/discard/reset/delete; both desks render the saved labels, gates, wait lines and zones. |
+| Studio's board at `/edit` | Scenario dry-run/save and media references | Add/remove/reorder/rename entities, edit references/exits/doors/pools, rules/voice/reactions, typed default sheets, portrait assignment; preserve unrelated fields and external journals. |
+| Studio's rules at `/rules` | Profile normalization, CRUD, layout and locked entries | Typed entries, ordering, add/remove, locked controls, save/discard/reset/delete; both desks render the saved labels, gates, wait lines and zones. |
 | `index.html` audio and mic | Scene beds, action cues and transcription | Mute, crossfade, repeated cue events, gate-band cues, library attachment, in-scene audition, permission/file fallback and editable transcript. Preserve Studio FLAC and channel layout. |
 
 ## Family fixtures

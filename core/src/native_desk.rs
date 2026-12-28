@@ -11,10 +11,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use crate::asset_file;
 use crate::desk_voice;
 use crate::native_host::{HttpMessage, NativeHost};
 use crate::offers::offers;
 use crate::protocol::ProtocolHello;
+use crate::rules_file;
 use crate::scenario_file;
 use crate::scenario_play;
 use crate::table_host::{cookie_token, stream_event};
@@ -59,10 +61,17 @@ fn is_desk_page(http: &HttpMessage) -> bool {
     if !http.method.eq_ignore_ascii_case("GET") {
         return false;
     }
+    let known =
+        matches!(http.path.as_str(), "/join" | "/" | "/play" | "/console") || is_host_page(http);
+    known && web_root().is_some()
+}
+
+/// The GM's desk, the library, the board and the rules.
+fn is_host_page(http: &HttpMessage) -> bool {
     matches!(
         http.path.as_str(),
-        "/join" | "/" | "/play" | "/gm" | "/console"
-    ) && web_root().is_some()
+        "/gm" | "/app" | "/studio" | "/edit" | "/rules"
+    )
 }
 
 fn desk_page(host: &NativeHost, http: &HttpMessage) -> DeskReply {
@@ -73,7 +82,7 @@ fn desk_page(host: &NativeHost, http: &HttpMessage) -> DeskReply {
     } else {
         cookie
     };
-    let gm_page = http.path == "/gm";
+    let gm_page = is_host_page(http);
     let role = token_role(host, token);
     if role.is_none() {
         return html(403, DENIED_PAGE, Vec::new());
@@ -239,13 +248,13 @@ fn not_joined() -> DeskReply {
 
 /// The largest body this request may send. A recording is larger than the rest.
 pub(crate) fn upload_limit(host: &NativeHost, http: &HttpMessage) -> usize {
-    if http.method == "POST"
-        && http.path == "/api/transcribe"
-        && token_role(host, token_of(http)).is_some()
-    {
-        crate::voice::MAX_AUDIO_BYTES
-    } else {
-        0
+    if http.method != "POST" {
+        return 0;
+    }
+    match (http.path.as_str(), token_role(host, token_of(http))) {
+        ("/api/transcribe", Some(_)) => crate::voice::MAX_AUDIO_BYTES,
+        ("/api/studio/asset", Some("host")) => asset_file::MAX_BYTES,
+        _ => 0,
     }
 }
 
@@ -1337,6 +1346,9 @@ fn studio_read(session: &DeskSession, http: &HttpMessage) -> DeskReply {
             session.cookies.clone(),
         );
     }
+    if http.path == "/api/studio/asset" {
+        return asset_reply(session, http);
+    }
     match studio_read_body(&http.path, &http.query) {
         Ok(body) => json_reply(200, body, session.cookies.clone()),
         Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
@@ -1351,9 +1363,21 @@ fn studio_write(session: &DeskSession, http: &HttpMessage) -> DeskReply {
             session.cookies.clone(),
         );
     }
+    if http.path == "/api/studio/asset" {
+        let path = query_decoded(&http.query, "path").unwrap_or_default();
+        return match asset_file::save(&scenarios_dir(), &path, &http.raw) {
+            Ok(body) => json_reply(200, body, session.cookies.clone()),
+            Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
+        };
+    }
     let body = parse_body(http);
     let written = match http.path.as_str() {
+        "/api/studio/asset-copy" => asset_file::copy(&scenarios_dir(), &body),
+        "/api/studio/asset-remove" => asset_file::remove(&scenarios_dir(), &body),
+        "/api/studio/scenario-remove" => scenario_file::remove(&scenarios_dir(), &body),
         "/api/studio/scenario" => scenario_file::save(&scenarios_dir(), &body),
+        "/api/studio/rules" => rules_file::save(&rulesets_dir(), &body),
+        "/api/studio/rules-reset" => rules_file::remove(&rulesets_dir(), &body),
         "/api/studio/scenario-copy" => scenario_file::copy(&scenarios_dir(), &body),
         "/api/studio/scenario-import" => scenario_file::import(&scenarios_dir(), &body),
         _ => {
@@ -1370,7 +1394,24 @@ fn studio_write(session: &DeskSession, http: &HttpMessage) -> DeskReply {
     }
 }
 
+fn asset_reply(session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    let path = query_decoded(&http.query, "path").unwrap_or_default();
+    match asset_file::part(&scenarios_dir(), &path, header(http, "range")) {
+        Ok(part) => DeskReply {
+            status: part.status,
+            content_type: part.content_type.into(),
+            body: part.body,
+            cookies: session.cookies.clone(),
+            extra: part.headers,
+        },
+        Err(message) => json_reply(404, json!({"error": message}), session.cookies.clone()),
+    }
+}
+
 fn studio_read_body(path: &str, query: &str) -> Result<Value, String> {
+    if path == "/api/studio/assets" {
+        return Ok(asset_file::index(&scenarios_dir()));
+    }
     if path.starts_with("/api/studio/scenarios") {
         return Ok(scenario_file::shelf(&scenarios_dir()));
     }
@@ -1389,7 +1430,7 @@ fn studio_read_body(path: &str, query: &str) -> Result<Value, String> {
         return pack_file(&root, &file);
     }
     if path.starts_with("/api/studio/rules") {
-        return Ok(json!({"families": [], "books": []}));
+        return Ok(rules_file::shelf(&rulesets_dir()));
     }
     Ok(json!({}))
 }
@@ -1415,6 +1456,10 @@ fn content_root() -> PathBuf {
         }
     }
     PathBuf::from("engine")
+}
+
+fn rulesets_dir() -> PathBuf {
+    content_root().join("rulesets")
 }
 
 fn scenarios_dir() -> PathBuf {

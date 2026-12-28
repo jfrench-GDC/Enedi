@@ -3,9 +3,9 @@
 //! Built-in profiles are dumped at compile time. A saved overlay is read from
 //! the rulesets folder and projected into the same book the editor already opens.
 
-use std::collections::{BTreeMap, BTreeSet};
 #[cfg(not(target_arch = "wasm32"))]
-use std::fs;
+use enedi_core::rules_file;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 #[cfg(target_arch = "wasm32")]
@@ -68,8 +68,15 @@ pub fn load() -> Result<(Vec<Family>, Vec<Book>, KernelCatalog), String> {
     let kernel_catalog: KernelCatalog =
         serde_json::from_value(dump["kernel_catalog"].clone()).map_err(|err| err.to_string())?;
     if overlays_match_dump() {
-        let books: Vec<Book> =
+        let mut books: Vec<Book> =
             serde_json::from_value(dump["books"].clone()).map_err(|err| err.to_string())?;
+        // The build wrote its own hashes. A save checks the ones made here.
+        for book in &mut books {
+            book.revision = profile_for(&book.id)?["revision"]
+                .as_str()
+                .unwrap_or("")
+                .to_string();
+        }
         return Ok((families, books, kernel_catalog));
     }
     let mut books = Vec::new();
@@ -112,73 +119,6 @@ pub fn reset(book: &Book) -> Result<Book, String> {
     }
     remove_overlay(&id)?;
     project(&profile_for(&id)?)
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn proof_requested() -> bool {
-    web_sys::window()
-        .and_then(|window| window.location().search().ok())
-        .is_some_and(|search| search.contains("enedi_proof=catalog"))
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn write_browser_catalog_proof() {
-    let report = browser_catalog_proof();
-    if let Some(document) = web_sys::window().and_then(|window| window.document()) {
-        let node = document
-            .get_element_by_id("catalog-proof")
-            .unwrap_or_else(|| {
-                let created = document.create_element("pre").unwrap();
-                created.set_id("catalog-proof");
-                let _ = document.body().map(|body| body.append_child(&created));
-                created
-            });
-        node.set_text_content(Some(&report.to_string()));
-    }
-}
-
-/// Load the compile-time catalog, save one overlay into the page store, and
-/// read that overlay back the way a reload does.
-#[cfg(target_arch = "wasm32")]
-pub fn browser_catalog_proof() -> Value {
-    let loaded = match load() {
-        Ok((_, books, _)) => books,
-        Err(err) => return json!({"ok": false, "error": err}),
-    };
-    let Some(book) = loaded.iter().find(|book| book.id == "ember-lite").cloned() else {
-        return json!({"ok": false, "error": "ember-lite missing from the catalog"});
-    };
-    let already = crate::net::stored(WASM_OVERLAY_KEY).unwrap_or_default();
-    let reloaded = already.contains("Ember proof");
-    if !reloaded {
-        let mut draft = book.clone();
-        draft.name = "Ember proof".into();
-        if let Ok(profile) = profile_for("ember-lite") {
-            draft.revision = profile
-                .get("revision")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-        }
-        if let Err(err) = save(&draft, true) {
-            return json!({"ok": false, "error": err, "loaded": loaded.len()});
-        }
-    }
-    let stored = crate::net::stored(WASM_OVERLAY_KEY).unwrap_or_default();
-    let rolled = check_character(&json!({
-        "id": "osr",
-        "sheet": {"name": "Ada", "class": "Fighter", "race": "Human"},
-        "roll": "rolled",
-        "rev": 1,
-    }));
-    json!({
-        "ok": stored.contains("Ember proof"),
-        "loaded": loaded.len(),
-        "saved": stored.contains("Ember proof"),
-        "reloaded": reloaded && stored.contains("Ember proof"),
-        "roll": rolled.as_ref().ok().and_then(|row| row.get("rolled")).cloned().unwrap_or(json!(false)),
-        "rolled_sheet": rolled.ok().and_then(|row| row.get("sheet").cloned()),
-    })
 }
 
 pub fn check_character(request: &Value) -> Result<Value, String> {
@@ -2047,113 +1987,94 @@ fn stored_overlay(profile: &Value) -> Result<String, String> {
     Ok(text + "\n")
 }
 
-#[cfg(target_arch = "wasm32")]
-const WASM_OVERLAY_KEY: &str = "enedi.studio.catalog.overlays";
-
-#[cfg(target_arch = "wasm32")]
-fn wasm_overlays() -> &'static Mutex<BTreeMap<String, String>> {
-    static OVERLAYS: OnceLock<Mutex<BTreeMap<String, String>>> = OnceLock::new();
-    OVERLAYS.get_or_init(|| Mutex::new(seed_wasm_overlays()))
+/// The host's rules files, as this process or page last saw them.
+#[cfg(not(target_arch = "wasm32"))]
+fn overlays() -> BTreeMap<String, String> {
+    texts(&rules_file::shelf(&overlay_dir()))
 }
 
 #[cfg(target_arch = "wasm32")]
-fn seed_wasm_overlays() -> BTreeMap<String, String> {
-    let mut overlays = BTreeMap::new();
-    if let Some(rows) = runtime()["overlay_text"].as_object() {
-        for (id, text) in rows {
-            if let Some(text) = text.as_str() {
-                overlays.insert(id.clone(), text.to_string());
-            }
-        }
-    }
-    if let Some(stored) = crate::net::stored(WASM_OVERLAY_KEY) {
-        if let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&stored) {
-            overlays.clear();
-            for (id, text) in saved {
-                if let Some(text) = text.as_str() {
-                    overlays.insert(id, text.to_string());
-                }
-            }
-        }
-    }
-    overlays
+fn overlays() -> BTreeMap<String, String> {
+    held()
+        .lock()
+        .map(|held| held.clone())
+        .unwrap_or_else(|held| held.into_inner().clone())
 }
 
 #[cfg(target_arch = "wasm32")]
-fn persist_wasm_overlays(overlays: &BTreeMap<String, String>) -> Result<(), String> {
-    let body = serde_json::to_string(overlays).map_err(|err| err.to_string())?;
-    crate::net::store(WASM_OVERLAY_KEY, Some(&body))
+fn held() -> &'static Mutex<BTreeMap<String, String>> {
+    static HELD: OnceLock<Mutex<BTreeMap<String, String>>> = OnceLock::new();
+    HELD.get_or_init(|| Mutex::new(host_overlays()))
+}
+
+/// A guest's page may not read the host's library. It gets the shipped rules.
+#[cfg(target_arch = "wasm32")]
+fn host_overlays() -> BTreeMap<String, String> {
+    crate::net::table_json::<Value>("GET", "/api/studio/rules", None)
+        .map(|shelf| texts(&shelf))
+        .unwrap_or_else(|_| texts(&json!({"overlays": runtime()["overlay_text"]})))
+}
+
+fn texts(shelf: &Value) -> BTreeMap<String, String> {
+    shelf["overlays"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, text)| Some((id.clone(), text.as_str()?.to_string())))
+        .collect()
 }
 
 fn overlay_hashes() -> Map<String, Value> {
-    let mut current = Map::new();
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Ok(entries) = fs::read_dir(overlay_dir()) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
-                continue;
-            }
-            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-                continue;
-            };
-            let Ok(bytes) = fs::read(&path) else {
-                continue;
-            };
-            current.insert(
-                stem.to_string(),
-                json!(format!("{:x}", Sha256::digest(&bytes))),
-            );
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    if let Ok(overlays) = wasm_overlays().lock() {
-        for (stem, text) in overlays.iter() {
-            current.insert(
-                stem.clone(),
-                json!(format!("{:x}", Sha256::digest(text.as_bytes()))),
-            );
-        }
-    }
-    current
+    overlays()
+        .into_iter()
+        .map(|(id, text)| (id, json!(digest(&text))))
+        .collect()
+}
+
+fn digest(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
 fn overlay_ids() -> Vec<String> {
-    overlay_hashes().keys().cloned().collect()
+    overlays().into_keys().collect()
 }
 
 fn write_overlay(id: &str, profile: &Value) -> Result<(), String> {
     let text = stored_overlay(profile)?;
+    let body = json!({"id": id, "text": text, "revision": overlay_hashes().get(id)});
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        let dir = overlay_dir();
-        fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-        fs::write(dir.join(format!("{id}.json")), text).map_err(|err| err.to_string())?;
-    }
+    rules_file::save(&overlay_dir(), &body)?;
     #[cfg(target_arch = "wasm32")]
-    {
-        let mut overlays = wasm_overlays().lock().map_err(|err| err.to_string())?;
-        overlays.insert(id.to_string(), text);
-        persist_wasm_overlays(&overlays)?;
+    send_overlay("/api/studio/rules", &body)?;
+    Ok(())
+}
+
+/// Take a ruleset's file away, when it has one.
+pub fn forget(id: &str) -> Result<(), String> {
+    if overlays().contains_key(id) {
+        remove_overlay(id)?;
     }
     Ok(())
 }
 
 fn remove_overlay(id: &str) -> Result<(), String> {
+    let body = json!({"id": id, "revision": overlay_hashes().get(id)});
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        let path = overlay_dir().join(format!("{id}.json"));
-        if path.is_file() {
-            fs::remove_file(&path).map_err(|err| err.to_string())?;
-        }
-    }
+    rules_file::remove(&overlay_dir(), &body)?;
     #[cfg(target_arch = "wasm32")]
-    {
-        let mut overlays = wasm_overlays().lock().map_err(|err| err.to_string())?;
-        overlays.remove(id);
-        persist_wasm_overlays(&overlays)?;
-    }
+    send_overlay("/api/studio/rules-reset", &body)?;
     Ok(())
+}
+
+/// Whether the host accepts the change or refuses it, this page then holds what
+/// the host holds.
+#[cfg(target_arch = "wasm32")]
+fn send_overlay(route: &str, body: &Value) -> Result<(), String> {
+    let sent = crate::net::table_json::<Value>("POST", route, Some(body));
+    if let Ok(mut held) = held().lock() {
+        *held = host_overlays();
+    }
+    sent.map(|_| ())
 }
 
 fn read_overlay(id: &str) -> Option<Value> {
@@ -2161,15 +2082,10 @@ fn read_overlay(id: &str) -> Option<Value> {
         return None;
     }
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        let text = fs::read_to_string(overlay_dir().join(format!("{id}.json"))).ok()?;
-        serde_json::from_str(&text).ok()
-    }
+    let text = std::fs::read_to_string(overlay_dir().join(format!("{id}.json"))).ok()?;
     #[cfg(target_arch = "wasm32")]
-    {
-        let text = wasm_overlays().lock().ok()?.get(id)?.clone();
-        serde_json::from_str(&text).ok()
-    }
+    let text = overlays().remove(id)?;
+    serde_json::from_str(&text).ok()
 }
 
 fn revision_of(profile: &Value) -> String {
@@ -2214,4 +2130,20 @@ fn valid_id(id: &str) -> bool {
     matches!(chars.next(), Some(ch) if ch.is_ascii_lowercase())
         && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
         && id.len() <= 32
+}
+
+#[cfg(test)]
+mod shelf_tests {
+    use super::*;
+
+    #[test]
+    fn every_ruleset_on_the_shelf_carries_the_revision_a_save_checks() {
+        let (_, books, _) = load().expect("shelf");
+        let stale: Vec<_> = books
+            .iter()
+            .filter(|book| profile_for(&book.id).unwrap()["revision"] != json!(book.revision))
+            .map(|book| book.id.as_str())
+            .collect();
+        assert!(stale.is_empty(), "{stale:?}");
+    }
 }

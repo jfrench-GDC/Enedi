@@ -18,16 +18,11 @@ class TestBrowserTheme(unittest.TestCase):
         self.assertNotIn("#0e0d0c", css)
 
     def test_play_faces_use_the_shared_sheet(self) -> None:
-        for name in ("index.html", "app.html", "gm.html", "join.html", "rules.html", "editor.html"):
+        for name in ("index.html", "gm.html", "join.html"):
             html = (WEB / name).read_text(encoding="utf-8")
             self.assertIn('href="/tokens.css"', html, name)
             self.assertNotIn("#0e0d0c", html, name)
             self.assertNotIn("#ff5c00", html, name)
-
-    def test_app_shell_has_studio_surfaces(self) -> None:
-        html = (WEB / "app.html").read_text(encoding="utf-8")
-        for label in ("Play", "Scenarios", "Rule Sets", "Pack Import", "Account", "Host", "Join table", "Player desk"):
-            self.assertIn(label, html)
 
     def test_pack_scan_needs_a_real_folder(self) -> None:
         with self.assertRaises(ValueError):

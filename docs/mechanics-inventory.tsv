@@ -214,12 +214,10 @@ host	engine/dmcore/systems.py	120	70	49	34	36,44,59,104,219,222
 host	engine/dmcore/theater.py	75	2	13	87	3,6,23,24,26,28
 host	engine/dmcore/verbs.py	0	0	0	0	-
 host	engine/dmcore/voice.py	0	0	0	0	-
-browser	engine/dmcore/web/app.html	1	3	2	0	170,324,360,361,367,489
 browser	engine/dmcore/web/chargen.js	0	10	0	1	20,21,332,430,522,536
 browser	engine/dmcore/web/commands.js	0	0	0	0	-
 browser	engine/dmcore/web/design_mode.js	0	2	21	0	434,461,477,498,508,536
 browser	engine/dmcore/web/dice.js	8	2	1	0	125,127,147,432,433,434
-browser	engine/dmcore/web/editor.html	58	15	9	52	235,270,271,272,273,397
 browser	engine/dmcore/web/gm.html	19	3	2	11	10,226,386,398,421,472
 browser	engine/dmcore/web/index.html	109	9	3	53	12,214,615,742,798,1027
 browser	engine/dmcore/web/join.html	0	0	0	0	-
@@ -244,7 +242,6 @@ browser	engine/dmcore/web/panels/storyteller.js	2	0	0	0	1,55
 browser	engine/dmcore/web/panels/tiny.js	1	0	0	3	6,11,32,33
 browser	engine/dmcore/web/qr.js	0	0	0	0	-
 browser	engine/dmcore/web/qrcode-lib.min.js	0	0	0	0	-
-browser	engine/dmcore/web/rules.html	3	15	4	2	432,499,533,561,599,602
 browser	engine/dmcore/web/shell.css	0	0	0	0	-
 browser	engine/dmcore/web/shell.js	0	0	0	0	-
 browser	engine/dmcore/web/tokens.css	0	0	0	0	-
