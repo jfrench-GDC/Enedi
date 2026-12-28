@@ -26,9 +26,13 @@ fn number(value: &Value) -> Option<i64> {
         .or_else(|| value.as_str()?.trim().parse().ok())
 }
 
-/// A missing field leaves the authored initial value intact. Zero is present.
-pub fn seed(resources: &Value, sheet: &Value) -> Result<Value, String> {
+/// Every number the sheet gives, and why each of the others cannot be read.
+///
+/// One bad number stops only the actions that read it, so it is not an error here.
+/// A binding the author has to repair still is.
+pub fn read(resources: &Value, sheet: &Value) -> Result<Value, String> {
     let mut out = Map::new();
+    let mut unread = Map::new();
     for (id, resource) in resources
         .as_object()
         .ok_or("Expected resource definitions")?
@@ -47,55 +51,84 @@ pub fn seed(resources: &Value, sheet: &Value) -> Result<Value, String> {
         }
         let selector = crate::migration::sheet_binding(binding, &path)?;
         let field = &selector.field;
-        let field_at = |name: &str| lookup(sheet.get(name), field);
-        let value = match selector.source.as_str() {
-            // Stable custom keys are exact. Named adapters for older character
-            // formats retain case-insensitive lookup within the selected table.
-            "field" => sheet.get("fields").and_then(|fields| fields.get(field)),
-            "track" => sheet.get("tracks").and_then(|tracks| tracks.get(field)),
-            "skill" => field_at("skills")?,
-            "action" => field_at("actions")?,
-            "investigative" => field_at("investigative")?,
-            "stat" => field_at("stats")?,
-            "attribute" => field_at("ranks")?,
-            "modifier" => match field_at("modifiers")? {
-                Some(v) if !v.is_null() => Some(v),
-                _ => field_at("proficiency")?,
-            },
-            "scalar" => None,
-            _ => return Err(format!("{path}: unsupported source")),
-        };
-        let projected = if selector.source == "scalar" {
-            crate::catalogues::legacy_sheet_scalar(sheet, field)?
-        } else {
-            match value {
-                None | Some(Value::Null) => None,
-                Some(v) if v == "" => None,
-                Some(v) => {
-                    Some(number(v).ok_or_else(|| format!("{path}: expected a whole number"))?)
+        let read = || -> Result<Option<i64>, String> {
+            let field_at = |name: &str| lookup(sheet.get(name), field);
+            let value = match selector.source.as_str() {
+                // Stable custom keys are exact. Named adapters for older character
+                // formats retain case-insensitive lookup within the selected table.
+                "field" => sheet.get("fields").and_then(|fields| fields.get(field)),
+                "track" => sheet.get("tracks").and_then(|tracks| tracks.get(field)),
+                "skill" => field_at("skills")?,
+                "action" => field_at("actions")?,
+                "investigative" => field_at("investigative")?,
+                "stat" => field_at("stats")?,
+                "attribute" => field_at("ranks")?,
+                "modifier" => match field_at("modifiers")? {
+                    Some(v) if !v.is_null() => Some(v),
+                    _ => field_at("proficiency")?,
+                },
+                "scalar" => None,
+                _ => return Ok(None),
+            };
+            let projected = if selector.source == "scalar" {
+                crate::catalogues::legacy_sheet_scalar(sheet, field)?
+            } else {
+                match value {
+                    None | Some(Value::Null) => None,
+                    Some(v) if v == "" => None,
+                    Some(v) => Some(
+                        number(v)
+                            .ok_or_else(|| format!("The sheet needs a whole number for {field}"))?,
+                    ),
+                }
+            };
+            if projected.is_none()
+                && resource.get("missing").and_then(Value::as_str) == Some("required")
+            {
+                return Err(format!(
+                    "The sheet has no number for {field}. Fill the sheet to use this."
+                ));
+            }
+            if let Some(n) = projected {
+                let low = resource.get("min").and_then(Value::as_i64).unwrap_or(0);
+                let high = resource
+                    .get("max")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(i64::MAX);
+                if !(low..=high).contains(&n) {
+                    return Err(format!(
+                        "The sheet's {field} is {n}, outside bounds. This game needs {low} to {high}."
+                    ));
                 }
             }
+            Ok(projected)
         };
-        if projected.is_none()
-            && resource.get("missing").and_then(Value::as_str) == Some("required")
-        {
-            return Err(format!(
-                "{path}: the sheet has no number for {field}. Fill the sheet or keep the starting value."
-            ));
-        }
-        if let Some(n) = projected {
-            let low = resource.get("min").and_then(Value::as_i64).unwrap_or(0);
-            let high = resource
-                .get("max")
-                .and_then(Value::as_i64)
-                .unwrap_or(i64::MAX);
-            if !(low..=high).contains(&n) {
-                return Err(format!("{path}: sheet value outside bounds"));
+        match read() {
+            Ok(Some(n)) => {
+                out.insert(id.clone(), Value::from(n));
             }
-            out.insert(id.clone(), Value::from(n));
+            Ok(None) => {}
+            Err(reason) => {
+                unread.insert(id.clone(), Value::from(reason));
+            }
         }
     }
-    Ok(Value::Object(out))
+    Ok(serde_json::json!({"values": out, "unread": unread}))
+}
+
+/// The same numbers for a caller that needs all of them. The first bad one is an error.
+pub fn seed(resources: &Value, sheet: &Value) -> Result<Value, String> {
+    let mut found = read(resources, sheet)?;
+    match found["unread"]
+        .as_object()
+        .and_then(|rows| rows.iter().next())
+    {
+        Some((id, reason)) => Err(format!(
+            "resources/{id}/sheet: {}",
+            reason.as_str().unwrap_or_default()
+        )),
+        None => Ok(found["values"].take()),
+    }
 }
 
 #[cfg(test)]
@@ -124,5 +157,12 @@ mod tests {
             .contains("no number"));
         rules["a"]["missing"] = json!("optional");
         assert_eq!(seed(&rules, &json!({"fields":{}})).unwrap(), json!({}));
+        rules["a"]["missing"] = json!("required");
+        let found = read(&rules, &json!({"skills":{"Tide":3}})).unwrap();
+        assert_eq!(found["values"], json!({"c":3}));
+        assert!(found["unread"]["a"]
+            .as_str()
+            .unwrap()
+            .contains("no number for Tide"));
     }
 }

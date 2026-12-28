@@ -126,6 +126,11 @@ def input_faults(document: dict) -> list:
     return _call(_input_sources("input_faults"), json.dumps(document, allow_nan=False))
 
 
+def unplayable(document: dict) -> list:
+    """Each step that keeps a player action from ever being offered."""
+    return _call(_input_sources("unplayable"), json.dumps(document, allow_nan=False))
+
+
 def lower_inputs(document: dict) -> dict:
     """Read each player number from its chosen source. An older document is unchanged."""
     if "binding_version" not in document:
@@ -136,7 +141,7 @@ def lower_inputs(document: dict) -> dict:
 def _input_sources(name: str):
     function = getattr(_core(), name, None)
     if not callable(function):
-        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core for number sources")
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core to check authored actions")
     return function
 
 
@@ -254,9 +259,9 @@ def resolve_check(spec, actor, inputs, roller, opposition=None, *, hold=False, f
     raise ProcedureError("Check exceeded its draw budget")
 
 
-def sheet_seeds(resources: dict, data: dict) -> dict:
-    """Resolve the acting seat's declared field bindings in the installed core."""
-    project = getattr(_core(), "sheet_seeds", None)
+def sheet_read(resources: dict, data: dict) -> dict:
+    """The numbers one sheet gives, and why each of the others cannot be read."""
+    project = getattr(_core(), "sheet_read", None)
     if not callable(project):
         raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core for sheet bindings")
     try:

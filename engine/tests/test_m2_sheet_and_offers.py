@@ -182,6 +182,61 @@ def test_a_refusal_never_tells_one_seat_what_the_other_hides():
         assert "secret" not in words.lower()
 
 
+def test_a_reason_never_names_a_number_only_the_gm_sees():
+    """Too little of it, or a sheet that lacks it, greys the action out without saying which."""
+    pay = action("pay", [adjust("height", 1)], cost=[{"resource": "omen", "amount": 5}])
+    read = action("read", [adjust("height", ref("resource.omen"))])
+    hidden = resource("omen", 4, visibility="gm", label="Buried crown",
+                      sheet={"field": "crown"}, missing="required")
+    with published(book("hush", [pay, read], resources=[resource("height", 0), hidden]),
+                   party=party({"crown": 4}, {})) as table:
+        assert table.blocked("pay") == "Requirement not met"
+        assert "read" in table.offers()
+        assert table.blocked("read", "bo") == "The GM needs to finish your character sheet"
+        for seat in ("ada", "bo"):
+            words = (json.dumps(table.view(seat)) + table.refuse("pay", seat)).lower()
+            assert not any(name in words for name in ("omen", "crown")), words
+
+
+def test_an_effect_on_everyone_changes_a_shared_number_once():
+    steps = [{**adjust(name, 2), "target": "party"} for name in ("shared-pot", "own-pot")]
+    steps += [{"op": "advance", "track": name, "amount": {"lit": 1}, "target": "party"}
+              for name in ("shared-clock", "own-clock")]
+    tracks = [{"id": f"{owner}-clock", "label": owner, "min": 0, "max": 9, "initial": 0,
+               "owner": kind} for owner, kind in (("shared", "shared"), ("own", "personal"))]
+    with published(book("tide", [action("rise", steps)], tracks=tracks, resources=[
+        resource("shared-pot", 0, 9, owner="shared"), resource("own-pot", 0, 9),
+    ])) as table:
+        table.play("rise")
+        for seat in ("ada", "bo"):
+            shown = {row["id"]: row["current"]
+                     for part in ("resources", "tracks") for row in table.view(seat)[part]}
+            assert shown == {"shared-pot": 2, "own-pot": 2, "shared-clock": 1, "own-clock": 1}
+        table.proof()
+
+
+@pytest.mark.parametrize("bad,words", [
+    ({**roll("die"), "visibility": "owner"}, "private step"),
+    ({**roll("die"), "instrument": "flat"}, "weight of at least 1"),
+    ({"op": "reroll", "roll": "fair", "count": 1}, "Name the die"),
+])
+def test_an_action_no_player_could_use_is_refused_before_publication(bad, words):
+    """Also when a helper does it. The GM's own procedures may still roll in private."""
+    flat = [{"id": "flat", "faces": [{"value": {"number": 1}, "weight": 0}]}]
+    steps = [roll("fair"), adjust("height", total("fair")), bad]
+    if bad["op"] == "roll":
+        steps.append(adjust("height", total("die")))
+    helper = {**action("helper", steps), "player_action": False}
+    call = action("call", [{"op": "call", "procedure": "helper", "inputs": {}}])
+    kept = [resource("height", 0, 99)]
+    for rows in ([action("open", steps)], [call, helper]):
+        reasons = refused_publication(book("dud", rows, resources=kept, instruments=flat))
+        assert any(words in reason for reason in reasons), reasons
+    wait = action("wait", [adjust("height", 1)])
+    with published(book("fine", [wait, helper], resources=kept, instruments=flat)) as table:
+        assert "wait" in table.offers()
+
+
 def test_a_requirement_cannot_read_a_seat_that_is_not_chosen_yet():
     """The offer is drawn before the target is picked, so this could never be played."""
     reasons = refused_publication(crew_book(

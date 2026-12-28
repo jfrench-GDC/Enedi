@@ -36,9 +36,13 @@ class TableRunner(procedures.Runner):
         self.scenario_facts = {f.id for f in engine.campaign.facts}
         self.roller = engine.roller
         self.draws = []
+        # Numbers a sheet should give and does not, by character. Rust refuses to read them.
+        self.unread = {}
 
     def to_dict(self) -> dict:
         body = super().to_dict()
+        if any(self.unread.values()):
+            body["unread"] = {actor: dict(rows) for actor, rows in self.unread.items() if rows}
         if self.journey is not None:
             body["journey"] = self.journey
         return body
@@ -56,8 +60,9 @@ class TableRunner(procedures.Runner):
         if pending:
             entity = self.engine.campaign.entities.get(actor)
             if _campaign_executor(self.engine) == core_bridge.RUST:
-                seeds = core_bridge.sheet_seeds(pending, getattr(entity, "data", None) or {})
-                self.values.update({(actor, rid): value for rid, value in seeds.items()})
+                sheet = core_bridge.sheet_read(pending, getattr(entity, "data", None) or {})
+                self.values.update({(actor, rid): value for rid, value in sheet["values"].items()})
+                self.unread[actor] = sheet["unread"]
             else:
                 for rid, meta in pending.items():
                     value = _resolve_sheet(entity, meta["sheet"])
@@ -68,6 +73,8 @@ class TableRunner(procedures.Runner):
                             "The sheet has no required number for " + meta.get("label", rid)
                         )
         super().ensure_actor(actor)
+        for rid in self.unread.get(actor, ()):
+            self.values.pop((actor, rid), None)
 
     def _faces_for(self, name, count, sides, die=None):
         if die is not None:
@@ -364,10 +371,12 @@ def _bound_inputs(runner, row, actor):
     values = {"actor": actor}
     for slot in (row or {}).get("inputs", []):
         key = slot["name"]
-        if key == "actor":
+        if key == "actor" or "source" in slot:
+            # Rust reads a chosen source itself.
             continue
         if key in runner.resources:
-            values[key] = runner.amount(key, actor)
+            if key not in runner.unread.get(actor, ()):
+                values[key] = runner.amount(key, actor)
         elif key in runner.profile:
             values[key] = runner.profile[key]
     return values
@@ -743,6 +752,8 @@ def _offer_view(engine, runner, actor, pending) -> dict:
         "done_procs": list(runner.done_procs),
         "profile": runner.profile,
     }
+    if any(runner.unread.values()):
+        view["unread"] = runner.unread
     zones = _seat_zones(engine, actor)
     if zones is not None:
         view["layout"] = zones

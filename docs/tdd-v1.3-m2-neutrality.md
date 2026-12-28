@@ -34,7 +34,7 @@ These live examples remain subject to the publication gate. Unsupported typed im
 
 A document with `"binding_version": 2` names the source of every number a player action takes: `{"name": "force", "type": "number", "source": {"ref": "resource.focus"}}`. The source is a declared resource or a numeric Engine value. A resource, value or sheet field that shares the input's name is unrelated.
 
-Rust checks the sources and resolves them before publication, rehearsal or play. A missing, unknown or repeated source is refused at that input. Each step reads the source as it stands at that step, after any cost is paid. An internal procedure takes its numbers from its caller, and a caller cannot override a number that a player action reads for itself.
+Rust checks the sources and resolves them before publication, rehearsal or play. A missing, unknown or repeated source is refused at that input. An action takes its numbers when it starts, before any cost is paid, and every step uses them, as an older document does. An internal procedure takes its numbers from its caller, and a caller cannot override a number that a player action reads for itself.
 
 A document with no binding version keeps its earlier contract, so an existing book or table plays as before. Studio can turn its shared names into chosen sources. New Studio documents start at version 2.
 

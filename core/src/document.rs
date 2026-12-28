@@ -1166,7 +1166,8 @@ pub fn compile_bundle(source: &Value) -> Value {
         });
     }
     if let Some(document) = procedure_document {
-        let diagnosed = crate::procedure_diagnose::diagnose(&document);
+        let mut diagnosed = crate::procedure_diagnose::diagnose(&document);
+        diagnosed.extend(crate::procedure_diagnose::unplayable(&document));
         if !diagnosed.is_empty() {
             return json!({
                 "ok": false,

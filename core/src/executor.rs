@@ -87,6 +87,8 @@ struct Runner {
     blows: Obj,
     wounds: Obj,
     aim: String,
+    /// Numbers a sheet should give and does not, by character. Reading one is refused.
+    unread: Obj,
     #[allow(dead_code)]
     tokens: Vec<Value>,
     effects: Vec<Value>,
@@ -546,6 +548,9 @@ fn unbound_numeric_input(session: &str, command: &Value) -> Result<(), String> {
             continue;
         }
         if slot.get("type").and_then(Value::as_str) != Some("number") {
+            continue;
+        }
+        if slot.get("source").is_some() {
             continue;
         }
         // With binding version 2 a shared name binds nothing.
@@ -1333,6 +1338,11 @@ impl Runner {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        runner.unread = data
+            .get("unread")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
         runner.seats = data
             .get("seats")
             .and_then(Value::as_array)
@@ -1515,6 +1525,7 @@ impl Runner {
             blows: Obj::new(),
             wounds: Obj::new(),
             aim: String::new(),
+            unread: Obj::new(),
             tokens: vec![],
             effects: vec![],
             conditions: vec![],
@@ -1617,7 +1628,18 @@ impl Runner {
         let mut map = Obj::new();
         map.insert("procedure".into(), proc.clone());
         map.insert("id".into(), json!(procedure_id));
-        map.insert("inputs".into(), inputs.clone());
+        let mut inputs = inputs.clone();
+        for (name, source) in crate::input_sources::at_start(&proc) {
+            inputs[name] = match source.strip_prefix("resource.") {
+                Some(resource) => json!(self.amount(resource, &who)?),
+                None => self
+                    .profile
+                    .get(source.trim_start_matches("value."))
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            };
+        }
+        map.insert("inputs".into(), inputs);
         map.insert("actor".into(), json!(who));
         map.insert("locals".into(), json!({}));
         map.insert("locals_meta".into(), json!({}));
@@ -1691,7 +1713,7 @@ impl Runner {
         }
         for (rid, need) in &totals {
             let need = as_i64(Some(need)).unwrap_or(0);
-            let have = self.amount(rid, frame.map["actor"].as_str().unwrap_or("table"));
+            let have = self.amount(rid, frame.map["actor"].as_str().unwrap_or("table"))?;
             let min = as_i64(self.resources.get(rid).and_then(|m| m.get("min"))).unwrap_or(0);
             if !crate::resolution::can_afford(have, need, min) {
                 frame.map.insert("status".into(), json!("refused"));
@@ -2474,7 +2496,9 @@ impl Runner {
         let actors = self.party_actors();
         actors
             .into_iter()
-            .filter(|actor| self.held(resource, actor) == want)
+            .filter(|actor| {
+                self.readable(resource, actor).is_ok() && self.held(resource, actor) == want
+            })
             .count() as i64
     }
 
@@ -2541,10 +2565,23 @@ impl Runner {
         Ok("next")
     }
 
+    /// One seat for each balance a step on the whole party changes. Seats that
+    /// share a balance change it once between them.
+    fn keepers(&self, step: &Value) -> Vec<String> {
+        let mut changed = std::collections::BTreeSet::new();
+        let mut actors = self.party_actors();
+        actors.retain(|actor| {
+            changed.insert(match step.get("track").and_then(Value::as_str) {
+                Some(track) => py_key(&self.track(track, actor).0),
+                None => self.slot(step["resource"].as_str().unwrap_or(""), actor),
+            })
+        });
+        actors
+    }
+
     fn op_adjust(&mut self, step: &Value) -> Result<&'static str, String> {
         if step.get("target").and_then(Value::as_str) == Some("party") {
-            let actors = self.party_actors();
-            for actor in actors {
+            for actor in self.keepers(step) {
                 let mut copy = step.clone();
                 copy["target"] = json!(actor);
                 self.op_adjust(&copy)?;
@@ -2599,7 +2636,7 @@ impl Runner {
             } else {
                 as_i64(Some(raw)).unwrap_or(0)
             };
-            let current = self.amount(resource, &actor);
+            let current = self.amount(resource, &actor)?;
             let change = value.checked_sub(current).ok_or("Balance overflow")?;
             self.adjust_top(resource, &actor, change, "staged", false, None)?;
         } else {
@@ -3310,7 +3347,7 @@ impl Runner {
             return Ok("wait");
         };
         let natural = drawn.first().copied().unwrap_or(0);
-        let penalty = self.amount("omen", &actor);
+        let penalty = self.amount("omen", &actor)?;
         let hit = rule.hits_after_penalty(natural, ac, penalty)?;
         let pool = self
             .pool
@@ -3649,6 +3686,12 @@ impl Runner {
     fn op_advance(&mut self, step: &Value) -> Result<&'static str, String> {
         let tid = step.get("track").map(json_str).unwrap_or_default();
         let current = self.top().map["actor"].as_str().unwrap_or("table");
+        if step["target"] == "party" {
+            for actor in self.keepers(step) {
+                self.advance_for(step, &tid, &actor)?;
+            }
+            return Ok("next");
+        }
         let actor = if step["target"] == "other" {
             if self.aim.is_empty()
                 || self.aim == current
@@ -3659,18 +3702,23 @@ impl Runner {
             {
                 return Err("This track cannot be changed by another seat".into());
             }
-            self.aim.as_str()
+            self.aim.clone()
         } else {
-            current
+            current.to_string()
         };
-        let (slot, before) = self.track(&tid, actor);
+        self.advance_for(step, &tid, &actor)?;
+        Ok("next")
+    }
+
+    fn advance_for(&mut self, step: &Value, tid: &str, actor: &str) -> Result<(), String> {
+        let (slot, before) = self.track(tid, actor);
         let key = py_key(&slot);
         let amount = if step.get("amount").map(|v| v.is_object()).unwrap_or(false) {
             int_or_zero(&self.eval(&step["amount"])?)
         } else {
             as_i64(step.get("amount")).unwrap_or(1)
         };
-        let meta = self.tracks.get(&tid).cloned().unwrap_or(Value::Null);
+        let meta = self.tracks.get(tid).cloned().unwrap_or(Value::Null);
         let after = clamp(
             before.checked_add(amount).ok_or("Track overflow")?,
             as_i64(meta.get("min")).unwrap_or(0),
@@ -3680,7 +3728,7 @@ impl Runner {
         let source = format!("{}:advance", self.top().map["id"].as_str().unwrap_or(""));
         self.record(&source, "staged", true, json!(slot), before, after);
         self.check_events();
-        Ok("next")
+        Ok(())
     }
 
     fn op_unlock(&mut self, step: &Value) -> Result<&'static str, String> {
@@ -4764,7 +4812,7 @@ impl Runner {
                 return Err(format!("missing reference {refer}"));
             }
             let name = name.to_string();
-            return Ok(json!(self.amount(&name, &aim)));
+            return Ok(json!(self.amount(&name, &aim)?));
         }
         if let Some(name) = refer.strip_prefix("resource.") {
             let actor = frame
@@ -4774,7 +4822,7 @@ impl Runner {
                 .unwrap_or("table")
                 .to_string();
             let name = name.to_string();
-            return Ok(json!(self.amount(&name, &actor)));
+            return Ok(json!(self.amount(&name, &actor)?));
         }
         if let Some(name) = refer.strip_prefix("value.") {
             return self
@@ -4846,9 +4894,35 @@ impl Runner {
         Err(format!("missing reference {name}"))
     }
 
-    fn amount(&mut self, resource: &str, actor: &str) -> i64 {
+    fn amount(&mut self, resource: &str, actor: &str) -> Result<i64, String> {
         self.ensure_actor(actor);
-        as_i64(self.values.get(&self.slot(resource, actor))).unwrap_or(0)
+        self.readable(resource, actor)?;
+        Ok(as_i64(self.values.get(&self.slot(resource, actor))).unwrap_or(0))
+    }
+
+    /// Refuse a number the sheet should give and does not. Only its own player learns which.
+    fn readable(&self, resource: &str, actor: &str) -> Result<(), String> {
+        let Some(reason) = self
+            .unread
+            .get(actor)
+            .and_then(|rows| rows.get(resource))
+            .and_then(Value::as_str)
+        else {
+            return Ok(());
+        };
+        if actor == self.aim {
+            return Err("No available target".into());
+        }
+        let own = self.stack.first().and_then(|frame| frame.map.get("actor"));
+        let shown = self
+            .resources
+            .get(resource)
+            .and_then(|meta| meta.get("visibility"));
+        if own.and_then(Value::as_str) == Some(actor) && shown.and_then(Value::as_str) != Some("gm")
+        {
+            return Err(reason.into());
+        }
+        Err("A character sheet is missing a number this needs".into())
     }
 
     fn seed_scene_actors(&mut self) {
@@ -4885,6 +4959,13 @@ impl Runner {
                 .unwrap_or("personal")
                 == "personal"
             {
+                if self
+                    .unread
+                    .get(actor)
+                    .is_some_and(|rows| rows.get(&rid).is_some())
+                {
+                    continue;
+                }
                 let key = py_key(&[json!(actor), json!(rid)]);
                 self.values
                     .entry(key)
@@ -5022,6 +5103,7 @@ impl Runner {
             return Err(format!("missing reference {resource}"));
         }
         self.ensure_actor(actor);
+        self.readable(resource, actor)?;
         if !self.in_listen {
             let effects = self.effects.clone();
             for effect in effects {
@@ -5837,6 +5919,9 @@ impl Runner {
         }
         if !self.aim.is_empty() {
             session["aim"] = json!(self.aim);
+        }
+        if !self.unread.is_empty() {
+            session["unread"] = json!(self.unread);
         }
         if !self.seats.is_empty() {
             session["seats"] = json!(self.seats);

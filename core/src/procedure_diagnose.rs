@@ -1940,6 +1940,77 @@ fn refuse_sum_without_difficulty(proc: &Value, path: &str, diags: &mut Vec<Diagn
     }
 }
 
+/// Steps that keep a player action from ever being offered, each reported once.
+///
+/// The table refuses these whatever the seat holds, so the author hears of them
+/// before publishing. A procedure only the GM runs may still roll in private.
+pub fn unplayable(document: &Value) -> Vec<Diagnostic> {
+    let all = rows(document, "procedures");
+    let mut wanted: Vec<&str> = all
+        .iter()
+        .filter(|row| row["player_action"] == true)
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut diags = Vec::new();
+    while let Some(id) = wanted.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        for row in all.iter().filter(|row| row["id"] == id) {
+            let steps = row["steps"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            let at = format!("procedures.{id}.steps");
+            unplayable_steps(document, steps, &at, &mut wanted, &mut diags);
+        }
+    }
+    diags
+}
+
+fn unplayable_steps<'a>(
+    document: &Value,
+    steps: &'a [Value],
+    path: &str,
+    wanted: &mut Vec<&'a str>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    for (index, step) in steps.iter().enumerate() {
+        let at = format!("{path}.{index}");
+        if step["visibility"]
+            .as_str()
+            .is_some_and(|who| who != "public")
+        {
+            diags.push(diag(
+                &format!("{at}.visibility"),
+                "a player cannot use an action with a private step. Show this step to everyone",
+            ));
+        }
+        let refused = match step["op"].as_str() {
+            // A built-in family's own calls run on its table, not from this document.
+            Some("roll") if step["instrument"] != "family" => {
+                crate::offers::check_roll(document, step).err()
+            }
+            Some("reroll") => crate::offers::check_reroll(steps, step).err(),
+            _ => None,
+        };
+        match refused.as_deref() {
+            Some("Invalid action dice") => diags.push(diag(
+                &format!("{at}.instrument"),
+                "this die cannot be rolled. Give each face a value and a weight of at least 1",
+            )),
+            Some(message) => diags.push(diag(&at, message)),
+            None => {}
+        }
+        if matches!(step["op"].as_str(), Some("call" | "wait")) {
+            wanted.extend(step["procedure"].as_str());
+        }
+        for key in NESTED_STEPS {
+            if let Some(nested) = step[key].as_array() {
+                unplayable_steps(document, nested, &format!("{at}.{key}"), wanted, diags);
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct RollFlow {
     rolls: Vec<(String, String)>,

@@ -1766,9 +1766,6 @@ fn store_source(s: &mut Studio, reference: &str) {
     }
 }
 
-/// Shown before an older book is switched, since the switch can change a result.
-const SOURCES_CHANGE_TIMING: &str = "This book fixes each number when an action starts. With chosen sources, every step in the book reads its number as it stands then. An action that spends a resource and then uses it can give a different result.";
-
 fn source_choices(s: &Studio, k: &Kit, p: &Value) -> El {
     let mut body = col().w_full().gap(8.0);
     let sources = number_sources(s);
@@ -1807,7 +1804,7 @@ fn source_choices(s: &Studio, k: &Kit, p: &Value) -> El {
             ));
         }
         let note = if sources.iter().any(|(reference, _)| reference == stored) {
-            "Each step reads this number as it stands then, after any cost is paid."
+            "This number is read when the action starts, before any cost is paid."
         } else {
             "Choose a source before you publish."
         };
@@ -1869,15 +1866,13 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
     let chosen = document_map(s).get("binding_version") == Some(&json!(2));
     let numbers = number_inputs(p);
     if !chosen && p["player_action"] == true && !numbers.is_empty() {
-        body = body
-            .child(press(
-                k,
-                "Choose where numbers come from",
-                "choose-input-sources",
-                false,
-                choose_sources,
-            ))
-            .child(paper::support(k, SOURCES_CHANGE_TIMING));
+        body = body.child(press(
+            k,
+            "Choose where numbers come from",
+            "choose-input-sources",
+            false,
+            choose_sources,
+        ));
     }
     for (_, key) in numbers.iter().filter(|_| !chosen) {
         let key = key.as_str();
