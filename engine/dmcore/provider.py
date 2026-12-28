@@ -83,6 +83,12 @@ KNOWN_ACTION_TYPES = frozenset({
     # Quorum protocol moves
     "propose", "challenge", "cite", "revise", "retrieve", "seal", "pass",
 })
+_MOVE_KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+def accepted_action_type(name) -> bool:
+    """Shipped verbs, plus a key-shaped Frame id the session will keep or drop."""
+    return isinstance(name, str) and (name in KNOWN_ACTION_TYPES or bool(_MOVE_KEY.fullmatch(name)))
 
 
 @dataclass
@@ -322,7 +328,7 @@ def _extract_actions(text: str) -> tuple[list, int | None]:
                 a for a in raw
                 if isinstance(a, dict)
                 and isinstance(a.get("type"), str)
-                and a.get("type") in KNOWN_ACTION_TYPES
+                and accepted_action_type(a.get("type"))
             )
             spans.append((start, end))
 
@@ -376,7 +382,7 @@ def _extract_actions(text: str) -> tuple[list, int | None]:
             except json.JSONDecodeError:
                 i = brace + 1
                 continue
-            if isinstance(obj, dict) and obj.get("type") in KNOWN_ACTION_TYPES:
+            if isinstance(obj, dict) and accepted_action_type(obj.get("type")):
                 actions.append(obj)
                 spans.append((brace, end))
                 i = end
@@ -429,6 +435,9 @@ def _remove_action_blobs(text: str) -> str:
     return "".join(out)
 
 
+SCRIPTED_HOLDING = "The moment hangs. The group waits, and the world holds its breath."
+
+
 class ScriptedProvider(Provider):
     """Returns queued canned responses (narration + optional actions).
 
@@ -439,7 +448,7 @@ class ScriptedProvider(Provider):
     name = "scripted"
 
     def __init__(self, responses: list | None = None, fallback_narration: str =
-                 "The moment hangs. The group waits, and the world holds its breath.") -> None:
+                 SCRIPTED_HOLDING) -> None:
         self._queue = list(responses or [])
         self.fallback_narration = fallback_narration
 

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#121A24">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>DungeonMaster — controller</title>
@@ -297,6 +298,19 @@
     width: min(100%, 40rem);
   }
   #hand > button.skill { min-height: 44px; }
+  /* Story chips shrink-wrap unless the block takes the reading column. */
+  #hand .seen,
+  #hand .uiblock,
+  #hand .stage {
+    width: min(100%, 40rem);
+  }
+  #hand .plays {
+    display: flex; flex-direction: row; flex-wrap: wrap;
+    gap: var(--space-04);
+  }
+  #hand .plays .skill {
+    width: auto; min-width: 7.5rem; flex: 0 0 auto;
+  }
   .uiblock { display: flex; flex-direction: column; gap: var(--space-05); width: min(100%, 40rem); }
   .stage { display: flex; flex-direction: column; gap: var(--space-05); }
 
@@ -1015,7 +1029,10 @@
     border: var(--border-width) solid var(--border-interactive);
   }
   .composer .voice.recording { background: var(--support-error); color: #fffaf2; border-color: transparent; }
-  .composer .note { grid-column: 1 / -1; color: var(--text-secondary); margin: 0; }
+  .composer .note {
+    grid-column: 1 / -1; color: var(--text-secondary); margin: 0;
+    white-space: normal; overflow-wrap: anywhere;
+  }
   .sheet .ct { font: 650 1.2rem var(--font-serif); }
   .sheet textarea {
     width: 100%; resize: none; min-height: 88px;
@@ -1864,7 +1881,7 @@
       position: relative; inset: auto; display: flex;
       grid-column: 1; grid-row: 1; align-self: stretch; min-height: 0;
       overflow: hidden; background: transparent; border: 0;
-      padding-bottom: 18px;
+      padding-bottom: 28px;
     }
     html:not(.phone) #rail {
       display: flex; flex-direction: row; align-items: stretch;
@@ -1917,7 +1934,7 @@
     position: relative; inset: auto; display: flex;
     grid-column: 1; grid-row: 1; align-self: stretch; min-height: 0;
     overflow: hidden; background: transparent; border: 0;
-    padding-bottom: 18px;
+    padding-bottom: 28px;
   }
   html.desk #rail {
     display: flex; flex-direction: row; align-items: stretch;
@@ -2235,7 +2252,7 @@
       <span class="thinkdot" aria-hidden="true"></span>
       <span id="thinklabel">The moment holds</span>
     </div>
-    <div id="theater" class="theater hidden" aria-live="polite">
+    <div id="theater" class="theater hidden" role="dialog" aria-modal="true" aria-label="Theater" aria-live="polite">
       <div id="theater-read"></div>
       <div id="theater-die-label" class="theater-die-label"></div>
       <div class="theater-dice">
@@ -2249,7 +2266,7 @@
       <button id="story-roll-btn" class="primary" type="button">Roll</button>
     </div>
     <form id="composer" class="composer" action="#">
-      <textarea id="input" rows="2" placeholder="Talk, look, act…" enterkeyhint="send"></textarea>
+      <textarea id="input" rows="2" placeholder="Talk, look, act…" aria-label="Turn" enterkeyhint="send"></textarea>
       <div class="composer-actions">
         <button id="mic" class="voice" type="button" disabled>Voice</button>
         <button id="commit" class="primary" type="button">Send</button>

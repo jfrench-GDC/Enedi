@@ -434,34 +434,62 @@ def describe_result(r: dict) -> str:
     return json.dumps(r, ensure_ascii=False)
 
 
+_QUORUM_OPS = {
+    "propose": "insert_warrant",
+    "challenge": "open_challenge",
+    "cite": "add_cites",
+    "revise": "amend_warrant",
+    "retrieve": "reveal_fact",
+    "seal": "seal_frame",
+    "pass": "wait",
+}
+
+
+def _quorum_role_label(r: dict) -> str:
+    """Authored role label for a Frame result. Never the raw stored id."""
+    from .creation.quorum import role_label
+
+    labelled = str(r.get("role_label") or "").strip()
+    if labelled:
+        return labelled
+    return role_label(str(r.get("role") or ""))
+
+
 def _describe_quorum_move(r: dict) -> str:
     """Human line for a Quorum protocol result — never raw JSON in the log."""
     move = str(r.get("move") or "").strip().lower()
-    actor = str(r.get("actor") or "a seat").strip() or "a seat"
-    role = str(r.get("role") or "").strip()
-    who = f"{actor}" + (f" ({role})" if role and role != actor else "")
+    op = str(r.get("op") or _QUORUM_OPS.get(move) or "").strip()
+    if not op and r.get("warrant"):
+        op = "insert_warrant"
+    actor = str(r.get("actor") or "").strip()
+    name = str(r.get("actor_name") or "").strip()
+    who = name or (actor if actor and actor != "pc" else "A player")
+    role = _quorum_role_label(r)
+    if role and role != who:
+        who = f"{who} ({role})"
     bits: list[str] = []
-    if move == "propose":
+    if op == "insert_warrant":
         warrant = r.get("warrant") or {}
         text = str(warrant.get("text") or "").strip() or "a warrant"
         cites = warrant.get("cites") or []
         cite = ", ".join(str(c) for c in cites if str(c).strip()) if cites else (
             "honest Gap" if warrant.get("gap") else "no cites")
-        bits.append(f"{who} proposes: {text} [{cite}].")
-    elif move == "challenge":
+        verb = "proposes" if move == "propose" else "writes a warrant"
+        bits.append(f"{who} {verb}: {text} [{cite}].")
+    elif op == "open_challenge":
         ch = r.get("challenge") or {}
         bits.append(f"{who} challenges warrant {ch.get('warrant') or '?'}.")
-    elif move == "cite":
+    elif op == "add_cites":
         cites = r.get("cites") or []
         bits.append(
             f"{who} cites {', '.join(str(c) for c in cites) or 'Ledger facts'} "
             f"onto {r.get('warrant_id') or 'a warrant'}.")
-    elif move == "revise":
+    elif op == "amend_warrant":
         if r.get("struck"):
             bits.append(f"{who} strikes warrant {r.get('warrant_id') or '?'} from the Frame.")
         else:
             bits.append(f"{who} revises warrant {r.get('warrant_id') or '?'}.")
-    elif move == "retrieve":
+    elif op == "reveal_fact":
         check = r.get("check") or {}
         if check.get("success") and r.get("fact"):
             fact = r.get("fact") or {}
@@ -470,15 +498,15 @@ def _describe_quorum_move(r: dict) -> str:
                 f"{fact.get('id') or '?'} — {fact.get('text') or 'a fact'}.")
         else:
             bits.append(f"{who} retrieves — cache undisturbed.")
-    elif move == "seal":
+    elif op == "seal_frame":
         dig = r.get("digest") or "?"
         seals = r.get("seals") or {}
         n = len(seals) if isinstance(seals, dict) else 0
         bits.append(f"{who} Seals digest {dig} ({n} Seal{'s' if n != 1 else ''} on the Frame).")
-    elif move == "pass":
+    elif op == "wait":
         bits.append(f"{who} passes this Pulse.")
     else:
-        bits.append(f"{who} plays {move or 'a move'}.")
+        bits.append(f"{who} takes a Frame move.")
     if r.get("attention_spent"):
         bits.append(f"Attention −{r.get('attention_spent')} (now {r.get('attention')}).")
     if r.get("struck"):
@@ -1124,7 +1152,7 @@ class App:
         roll_continue = bool(
             isinstance(pending, dict)
             and pending.get("kind") == "waiting_roll"
-            and pending.get("actor") == pc.id
+            and self._may_continue(pending)
         )
         if isinstance(authored, dict):
             authored = dict(authored)
@@ -1539,6 +1567,7 @@ class App:
                 "fate_points": pc.data.get("fate_points"),
                 "refresh": pc.data.get("refresh"),
                 "role": pc.data.get("role") or "",
+                "role_label": _quorum_role_label({"role": pc.data.get("role") or ""}),
                 "attention": pc.data.get("attention"),
                 "refresh_attention": pc.data.get("refresh_attention"),
                 "stance": list(pc.data.get("stance") or [])
@@ -1620,7 +1649,7 @@ class App:
             "last_attack": self.last_attack,
             "callout": self.last_callout,
             "last_turn_ms": self.last_turn_ms,
-            "quorum": self.engine.quorum_snapshot() if self.engine.supports_quorum else None,
+            "quorum": self.engine.quorum_snapshot(pc.id) if self.engine.supports_quorum else None,
             "shown": gm_desk.public_show(self),
         }
         sound = self.gm_desk().data.get("sound") or {}
@@ -2625,12 +2654,20 @@ class App:
         self.transcript.append({"role": "system", "text": describe_result(result), "meta": result})
         return True
 
+    def _may_continue(self, pending: dict, *, player_only: bool = False) -> bool:
+        """The acting seat continues its own roll. A host with no seat, who may
+        direct any party member, may also continue the roll that move asked for."""
+        if pending.get("actor") == self._actor():
+            return True
+        return (not player_only and not getattr(_request_ctx, "seat", None)
+                and pending.get("actor") in {member.id for member in self._party_pcs()})
+
     def _continue_parked_roll(self, *, player_only: bool = False) -> tuple[bool, str | None, dict]:
         pending = ((self.engine.campaign.procedure_state or {}).get("pending")
                    if isinstance(self.engine.campaign.procedure_state, dict) else None)
         if not isinstance(pending, dict) or pending.get("kind") != "waiting_roll":
             return False, "No roll is waiting", self.state_payload()
-        if pending.get("actor") != self._actor():
+        if not self._may_continue(pending, player_only=player_only):
             return False, "Waiting for the acting player", self.state_payload()
         saved = pending.get("spec")
         if not isinstance(saved, dict) or not saved.get("type"):
@@ -3516,15 +3553,24 @@ class App:
         self._remember_utterance(entry)
         return self.state_payload()
 
+    def _logs_player_line(self) -> bool:
+        """A human GM's own narration is not a player's line."""
+        return not (self.session.manual and getattr(_request_ctx, "gm", False))
+
+    def _may_command(self) -> bool:
+        """``@`` lines are the human GM's. A player's request never carries that."""
+        return getattr(_request_ctx, "gm", None) is not False
+
     def turn(self, text: str) -> dict:
         start = time.perf_counter()
         pc = self._pc()
-        tr = self.session.turn(text, actor=pc.id)
+        spoken = {} if self._may_command() else {"commands": False}
+        tr = self.session.turn(text, actor=pc.id, **spoken)
         self.last_turn_ms = int((time.perf_counter() - start) * 1000)
         if tr.parked or any(
             isinstance(row, dict) and row.get("status") == "waiting_roll" for row in tr.results
         ):
-            if not self.session.manual:
+            if self._logs_player_line():
                 player_entry = {
                     "role": "player", "text": text,
                     "who": pc.name, "seat": pc.id,
@@ -3547,7 +3593,7 @@ class App:
             "role": "player", "text": text,
             "who": pc.name, "seat": pc.id,
         }
-        if not self.session.manual and not player_already:
+        if self._logs_player_line() and not player_already:
             self.transcript.append(player_entry)
             self._remember_utterance(player_entry)
         spoken = tr.narration if self.session.manual else self._address_by_name(tr.narration)
@@ -4205,6 +4251,13 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
         # -- routes --
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
+            if parsed.path in ("/favicon.ico", "/favicon.svg"):
+                icon = WEB_DIR / "favicon.svg"
+                if not icon.is_file():
+                    self._send(404, b"missing icon", "text/plain; charset=utf-8")
+                    return
+                self._send(200, icon.read_bytes(), "image/svg+xml")
+                return
             font_name = parsed.path.removeprefix("/fonts/")
             if parsed.path.startswith("/fonts/") and font_name in FONT_FILES:
                 font = FONT_DIR / font_name
@@ -4819,7 +4872,13 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         if len(text) > 4000:
                             self._json(400, {"error": "that message is too long"})
                             return
-                        action = App.player_message if app.session.manual and not manual_gm_turn else App.turn
+                        action = (
+                            App.turn
+                            if player_turn_uses_session(
+                                app, text, gm_screen=manual_gm_turn
+                            )
+                            else App.player_message
+                        )
                         self._json(200, app.commit_action(action, text))
                         return
                     if path == "/api/gm/act":
@@ -5208,6 +5267,16 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
     httpd = ThreadingHTTPServer((host, port), Handler)
     app.listen_port = int(httpd.server_address[1])
     return httpd
+
+
+def player_turn_uses_session(app: App, text: str, *, gm_screen: bool) -> bool:
+    """A human-GM player line stays chat unless it names a Frame move."""
+    if not app.session.manual or gm_screen:
+        return True
+    if app.engine.supports_quorum:
+        from .quorum_intent import quorum_line_names_move
+        return quorum_line_names_move(text, app.engine)
+    return False
 
 
 # --------------------------------------------------------------------------- #
