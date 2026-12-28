@@ -6,34 +6,51 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
+use crate::content;
+use crate::scenario_play;
+use crate::store::Store;
+
+/// Keys a table file may carry beside the scenario it plays.
+const TABLE_KEYS: &[&str] = &["procedures", "document", "secret"];
+
+/// Open a scenario for play. The document is the one [`content`] imported, so a
+/// file the reader refuses never reaches a table, and the campaign pins the
+/// revision it started from.
 pub fn campaign_from_scenario(path: &Path, campaign_id: &str) -> Result<Value, String> {
-    let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
-    let yaml: serde_yaml::Value = serde_yaml::from_str(&text)
+    let (scenario, beside) = content::import_table_file(&path.to_string_lossy(), TABLE_KEYS)
         .map_err(|err| format!("The scenario could not be read: {err}"))?;
-    let title = yaml
+    let bare = Value::Object(beside.clone());
+    let source = scenario.as_ref().unwrap_or(&bare);
+    let title = source
         .get("title")
-        .and_then(serde_yaml::Value::as_str)
+        .and_then(Value::as_str)
         .unwrap_or(campaign_id);
-    let facts = yaml_facts(yaml.get("facts"));
-    let seats = yaml_seats(yaml.get("party"));
-    let mut document = procedure_document(path, &yaml);
+    let seats = party_seats(source);
+    let mut document = procedure_document(path, source, &beside);
     stamp_player_actions(&mut document);
-    Ok(json!({
+    let mut campaign = json!({
         "id": campaign_id,
         "scenario_id": campaign_id,
         "title": title,
         "status": "active",
-        "ruleset": yaml.get("ruleset").and_then(serde_yaml::Value::as_str),
-        "current_location": yaml.get("starting_location").and_then(serde_yaml::Value::as_str),
-        "locations": yaml.get("locations").map(yaml_to_json).unwrap_or(json!([])),
-        "facts": facts,
+        "ruleset": source.get("ruleset").and_then(Value::as_str),
+        "current_location": source.get("starting_location").and_then(Value::as_str),
+        "locations": source.get("locations").cloned().unwrap_or(json!([])),
+        "facts": live_facts(source),
         "seats": seats,
         "turn_order": seats,
         "document": document,
-        "secret": yaml.get("secret").map(yaml_to_json),
-    }))
+        "secret": beside.get("secret").cloned(),
+    });
+    if let Some(scenario) = scenario {
+        campaign["scenario_revision"] = json!(Store::content_revision(&scenario)?);
+        campaign["progress"] = scenario_play::start(&scenario, &seats);
+        campaign["scenario"] = scenario;
+        scenario_play::begin(&mut campaign);
+    }
+    Ok(campaign)
 }
 
 pub fn scenario_is_catalog(path: &Path) -> Result<bool, String> {
@@ -44,64 +61,49 @@ pub fn scenario_is_catalog(path: &Path) -> Result<bool, String> {
         .is_some_and(|rows| !rows.is_empty()))
 }
 
-fn yaml_facts(value: Option<&serde_yaml::Value>) -> Value {
-    let Some(serde_yaml::Value::Sequence(rows)) = value else {
-        return json!([]);
-    };
-    let facts: Vec<Value> = rows
-        .iter()
+/// The scenario's facts as the live table keeps them.
+fn live_facts(source: &Value) -> Value {
+    let rows = source.get("facts").and_then(Value::as_array);
+    rows.into_iter()
+        .flatten()
         .filter_map(|row| {
-            let id = row.get("id").and_then(serde_yaml::Value::as_str)?;
-            let text = row
-                .get("text")
-                .and_then(serde_yaml::Value::as_str)
-                .unwrap_or("");
-            let gm_only = row
-                .get("gm_only")
-                .and_then(serde_yaml::Value::as_bool)
-                .unwrap_or(false)
-                || row.get("kind").and_then(serde_yaml::Value::as_str) == Some("gm_secret");
-            let known = row.get("known_by").map(yaml_to_json).unwrap_or(json!([]));
+            let id = row.get("id").and_then(Value::as_str)?;
+            let kind = row.get("kind").and_then(Value::as_str);
+            let gm_only = row.get("gm_only").and_then(Value::as_bool) == Some(true);
             Some(json!({
                 "id": id,
-                "text": text,
-                "kind": if gm_only { "gm_secret" } else { "world" },
-                "known_by": known,
+                "text": row.get("text").and_then(Value::as_str).unwrap_or(""),
+                "kind": if gm_only { "gm_secret" } else { kind.unwrap_or("world") },
+                "known_by": row.get("known_by").cloned().unwrap_or(json!([])),
             }))
         })
-        .collect();
-    json!(facts)
+        .collect()
 }
 
-fn yaml_seats(value: Option<&serde_yaml::Value>) -> Vec<String> {
-    let Some(serde_yaml::Value::Sequence(rows)) = value else {
-        return Vec::new();
-    };
-    rows.iter()
+fn party_seats(source: &Value) -> Vec<String> {
+    let rows = source.get("party").and_then(Value::as_array);
+    rows.into_iter()
+        .flatten()
         .filter_map(|row| {
             row.get("id")
-                .and_then(serde_yaml::Value::as_str)
-                .or_else(|| row.get("name").and_then(serde_yaml::Value::as_str))
+                .or_else(|| row.get("name"))
+                .and_then(Value::as_str)
                 .map(str::to_string)
         })
         .collect()
 }
 
-fn yaml_to_json(value: &serde_yaml::Value) -> Value {
-    serde_json::to_value(value).unwrap_or(Value::Null)
-}
-
-fn procedure_document(scenario: &Path, yaml: &serde_yaml::Value) -> Value {
-    if let Some(document) = yaml_procedures(yaml.get("procedures")) {
+fn procedure_document(scenario: &Path, source: &Value, beside: &Map<String, Value>) -> Value {
+    if let Some(document) = named_procedures(beside.get("procedures")) {
         return document;
     }
-    if let Some(document) = yaml
+    if let Some(document) = beside
         .get("document")
-        .and_then(|document| yaml_procedures(document.get("procedures")))
+        .and_then(|document| named_procedures(document.get("procedures")))
     {
         return document;
     }
-    if let Some(ruleset) = yaml.get("ruleset").and_then(serde_yaml::Value::as_str) {
+    if let Some(ruleset) = source.get("ruleset").and_then(Value::as_str) {
         if let Some(document) = ruleset_procedures(scenario, ruleset) {
             return document;
         }
@@ -109,13 +111,13 @@ fn procedure_document(scenario: &Path, yaml: &serde_yaml::Value) -> Value {
     json!({"procedures": []})
 }
 
-fn yaml_procedures(value: Option<&serde_yaml::Value>) -> Option<Value> {
+fn named_procedures(value: Option<&Value>) -> Option<Value> {
     let value = value?;
-    let json = yaml_to_json(value);
-    if json.get("procedures").and_then(Value::as_array).is_some() {
-        return Some(json);
+    if value.get("procedures").and_then(Value::as_array).is_some() {
+        return Some(value.clone());
     }
-    json.as_array()
+    value
+        .as_array()
         .filter(|rows| !rows.is_empty())
         .map(|rows| json!({"procedures": rows}))
 }
