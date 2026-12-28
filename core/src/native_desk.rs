@@ -489,7 +489,7 @@ fn rotate_invite(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -
                 "ok": true,
                 "guest_token": token,
                 "join_url": join_url(host, http),
-                "state_revision": revision_of(&host.snapshot()),
+                "state_revision": revision_of(&host.table()),
             }),
             session.cookies.clone(),
         ),
@@ -750,7 +750,7 @@ fn overlay_catalog_session(
     http: &HttpMessage,
     body: &mut Value,
 ) {
-    let snapshot = host.snapshot();
+    let snapshot = host.table();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
     let party = roster(&snapshot, campaign);
     // The worker holds no claims, so its rows say every seat is open.
@@ -788,7 +788,7 @@ fn overlay_catalog_session(
 }
 
 fn seats_payload(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
-    let snapshot = host.snapshot();
+    let snapshot = host.table();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
     let seats = roster(&snapshot, campaign);
     json_reply(
@@ -850,7 +850,7 @@ fn claim_seat(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> D
             400,
             json!({
                 "error": reply.get("message").and_then(Value::as_str).unwrap_or("seat taken"),
-                "seats": roster(&host.snapshot(), campaign_of(&host.snapshot(), &host.campaign_id)),
+                "seats": roster(&host.table(), campaign_of(&host.table(), &host.campaign_id)),
             }),
             session.cookies.clone(),
         ),
@@ -876,7 +876,7 @@ fn release_seat(host: &NativeHost, session: &DeskSession, http: &HttpMessage) ->
                 cookies.push(clear_cookie(SEAT_COOKIE));
                 cookies.push(clear_cookie(CLAIM_COOKIE));
             }
-            let snapshot = host.snapshot();
+            let snapshot = host.table();
             let campaign = campaign_of(&snapshot, &host.campaign_id);
             json_reply(
                 200,
@@ -1064,7 +1064,7 @@ fn desk_act(
 
 /// Write the session beside the table's save file.
 fn export_log(host: &NativeHost, session: &DeskSession) -> DeskReply {
-    let snapshot = host.snapshot();
+    let snapshot = host.table();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
     let title = campaign["title"].as_str().unwrap_or(&host.campaign_id);
     let mut lines = desk_transcript(&snapshot);
@@ -1234,7 +1234,7 @@ fn stop_turn(host: &NativeHost, session: &DeskSession) -> DeskReply {
 }
 
 fn stream_payload(host: &NativeHost, session: &DeskSession) -> DeskReply {
-    let revision = revision_of(&host.snapshot());
+    let revision = revision_of(&host.table());
     DeskReply {
         status: 200,
         content_type: "text/event-stream".into(),
@@ -1262,7 +1262,7 @@ fn desk_state(
             .to_string());
     }
     let view = projected.get("view").cloned().unwrap_or(json!({}));
-    let snapshot = host.snapshot();
+    let snapshot = host.table();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
     let party = roster(&snapshot, campaign);
     let seated = !session.seat.is_empty();
@@ -1661,7 +1661,7 @@ fn session_seat(host: &NativeHost, role: &str, connection_id: &str, held_seat: &
 }
 
 fn claimed_seat(host: &NativeHost, connection_id: &str) -> Option<String> {
-    let snapshot = host.snapshot();
+    let snapshot = host.table();
     snapshot
         .get("seats")
         .and_then(Value::as_object)
@@ -1709,7 +1709,7 @@ fn session_cookies(
 }
 
 fn connection_token_of(host: &NativeHost, connection_id: &str) -> Option<String> {
-    host.snapshot()
+    host.table()
         .pointer(&format!("/connection_tokens/{connection_id}"))
         .and_then(Value::as_str)
         .map(str::to_string)
@@ -1763,7 +1763,7 @@ fn library_payload(host: &NativeHost, session: &DeskSession, http: &HttpMessage)
             session.cookies.clone(),
         );
     }
-    let snapshot = host.snapshot();
+    let snapshot = host.table();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
     let title = campaign
         .get("title")
@@ -1874,7 +1874,7 @@ fn gm_world(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Des
 
 /// What only the GM's own screen shows: the desk, its tables, and every board.
 fn add_gm_desk(host: &NativeHost, state: &mut Value) {
-    let snapshot = host.snapshot();
+    let snapshot = host.table();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
     let world = gm_desk::world(&campaign["gm_desk"], &gm_desk::table_scene(campaign));
     for (key, value) in world.as_object().into_iter().flatten() {
