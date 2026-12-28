@@ -21,7 +21,8 @@ runs:
     - name: Build and install the checkout's Python extension
       shell: bash
       run: |
-        python -m pip install pytest PyYAML jsonschema "maturin>=1.7,<2"
+        # Requirement 28 backs up and restores the Mnestic sidecar.
+        python -m pip install pytest PyYAML jsonschema "maturin>=1.7,<2" "mnestic>=0.19.4"
         wheels=$(mktemp -d)
         # Keep the host wheel on the same SQLite as CPython. A repaired Linux
         # wheel vendors a second copy, and the two libraries do not share locks.

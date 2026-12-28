@@ -74,12 +74,13 @@ jobs:
           rustup target add wasm32-unknown-unknown
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
           bash web/build.sh
-      - name: Verify desk command retries before the engine suite
-        working-directory: e2e
-        run: npx playwright test --project=desks --reporter=line
-
       - name: Engine tests
         run: python tools/agent_ci.py --engine
+
+      # The live desk test starts a table, which needs the wheel built above.
+      - name: Verify desk command retries
+        working-directory: e2e
+        run: npx playwright test --project=desks --reporter=line
 
       - name: Studio format
         working-directory: studio
