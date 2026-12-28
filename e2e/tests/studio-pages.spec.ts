@@ -80,11 +80,12 @@ const test = base.extend<{ table: Table }>({
 
 // Studio draws on a canvas and mirrors its controls into the page for assistive
 // technology. The canvas is on top, so a click is sent to the control's place.
+// The control with the focus has a second mirror, which has no place of its own.
 const button = (page: Page, name: string | RegExp) =>
-  page.getByRole("button", { name, exact: true }).first();
+  page.locator("[role=button]:not([id^=rune-focus]), button").and(page.getByRole("button", { name, exact: true })).first();
 const press = (page: Page, name: string | RegExp) => button(page, name).click({ force: true });
-const go = (page: Page, name: string) =>
-  page.getByRole("listitem", { name, exact: true }).first().click({ force: true });
+const go = (page: Page, name: string, timeout?: number) =>
+  page.getByRole("listitem", { name, exact: true }).first().click({ force: true, timeout });
 
 async function open(page: Page, table: Table, path: string) {
   await page.goto(`${table.url}${path}?k=host-token`);
@@ -179,6 +180,30 @@ function tone(): Buffer {
   return Buffer.concat([head, data]);
 }
 
+test("a chapter added to a shipped ruleset is still there when the page is opened again", async ({ page, table }) => {
+  const rules = join(table.library, "../rulesets/ember-lite.json");
+  await open(page, table, "/rules");
+  await press(page, /^Ember-Lite\./);
+  await press(page, "New chapter");
+  await press(page, "GM");
+  await press(page, "Save");
+  await expect.poll(() => existsSync(rules)).toBe(true);
+  const saved = JSON.parse(readFileSync(rules, "utf8"));
+  expect(saved.chapter_order.at(-1)).toBe("chapter-8");
+  expect(saved.chapter_words["chapter-8"]).toEqual({ title: "New chapter", audience: "gm" });
+
+  await open(page, table, "/rules");
+  await press(page, /^Ember-Lite\./);
+  // One is the chapter. The other adds another.
+  await expect(page.getByRole("button", { name: "New chapter", exact: true })).toHaveCount(2);
+});
+
+test("a scenario is exported from the browser", async ({ page, table }) => {
+  await open(page, table, "/edit");
+  const [file] = await Promise.all([page.waitForEvent("download"), press(page, "Export JSON")]);
+  expect(JSON.parse(readFileSync(await file.path(), "utf8")).locations).toHaveLength(2);
+});
+
 test("every page of Studio opens in a browser", async ({ page, table }) => {
   const broken: string[] = [];
   page.on("console", (line) => {
@@ -193,9 +218,11 @@ test("every page of Studio opens in a browser", async ({ page, table }) => {
   expect(names).toContain("Try It");
   for (const name of names.filter((name) => name && !name.startsWith("Play"))) {
     // The GM desk folds the sidebar away.
-    const folded = button(page, "Show sidebar");
-    if (await folded.isVisible()) await folded.click({ force: true });
-    await go(page, name);
+    await expect(async () => {
+      const folded = button(page, "Show sidebar");
+      if (await folded.isVisible()) await folded.click({ force: true });
+      await go(page, name, 1_000);
+    }).toPass();
     // Two frames: one to change the page and one to draw it.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     expect(broken, name).toEqual([]);
