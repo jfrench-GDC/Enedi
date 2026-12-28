@@ -902,3 +902,78 @@ fn a_tried_table_plays_by_the_same_rules() {
     let told = trial.press("ada", "attack-gaff", Some("beast")).unwrap();
     assert!(!told.waiting.is_empty() || !told.rolls.is_empty());
 }
+
+#[test]
+fn a_place_keeps_its_own_number() {
+    let mut document = travelling();
+    let oil =
+        json!({"id": "oil", "label": "Oil", "min": 0, "max": 9, "initial": 1, "owner": "location"});
+    document["resources"].as_array_mut().unwrap().push(oil);
+    document["journeys"]["places"] = json!([
+        {"id": "quay", "name": "The quay", "ways": [{"id": "out", "label": "Climb", "to": "tower"}]},
+        {"id": "tower", "name": "The tower", "holds": {"oil": 4}}
+    ]);
+    document["journeys"]["rewards"] = json!([{"id": "fill", "label": "Fill",
+        "cost": [{"resource": "oil", "amount": 1}],
+        "gives": [{"do": "change", "resource": "coin", "by": 1}]}]);
+    let mut desk = Desk::new(document.clone());
+    let oil = |desk: &Desk, actor: &str| {
+        let shown = desk.panel(actor);
+        let rows = shown["resources"].as_array().unwrap().clone();
+        rows.iter().find(|row| row["id"] == "oil").unwrap()["current"].clone()
+    };
+    desk.play("ada", "travel-out", None, &[]).unwrap();
+    assert_eq!((oil(&desk, "ada"), oil(&desk, "bo")), (json!(4), json!(1)));
+    desk.play("ada", "reward-fill", None, &[]).unwrap();
+    desk.play("bo", "travel-out", None, &[]).unwrap();
+    assert_eq!(oil(&desk, "bo"), json!(3), "bo finds what ada left");
+
+    document["journeys"]["places"][1]["holds"] = json!({"coin": 4});
+    let found = diagnose(&document);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(!found[0].repair.is_empty());
+}
+
+#[test]
+fn a_tag_is_asked_for_and_an_ability_is_taken_back() {
+    let document = |tag: &str| {
+        let mut document = base(json!({
+            "version": 1,
+            "slots": [{"id": "hands", "label": "Hands"}],
+            "items": [{"id": "lamp", "label": "Lamp", "slot": "hands", "tags": [tag], "starts": [{}]}],
+            "rewards": [
+                {"id": "flash", "label": "Flash", "gives": [{"do": "grant", "ability": "signal"}],
+                 "needs": [{"is": "tag", "tag": "Bright", "worn": true}]},
+                {"id": "hush", "label": "Hush", "gives": [{"do": "grant", "ability": "signal", "remove": true}]}
+            ]
+        }));
+        document["procedures"] = json!([{"id": "signal", "label": "Signal", "actor": "self",
+            "player_action": true, "inputs": [], "outputs": [],
+            "steps": [{"op": "adjust", "resource": "store", "amount": {"lit": 1}}]}]);
+        document
+    };
+    let mut desk = Desk::new(document("Bright"));
+    desk.refuses("ada", "reward-flash", None);
+    desk.play("ada", "equip-lamp", None, &[]).unwrap();
+    desk.play("ada", "reward-flash", None, &[]).unwrap();
+    assert!(desk.offer("ada", "signal").is_some());
+    desk.play("ada", "reward-hush", None, &[]).unwrap();
+    desk.refuses("ada", "signal", None);
+
+    let found = diagnose(&document("Heavy"));
+    assert_eq!(found.len(), 1, "nothing carries that tag: {found:?}");
+}
+
+#[test]
+fn an_empty_pile_is_refused_before_it_is_paid_for() {
+    let mut document = dealing();
+    document["journeys"]["cards"]["reshuffle"] = json!({});
+    document["journeys"]["cards"]["capacity"] = json!({});
+    document["journeys"]["cards"]["draws"][0]["cost"] = json!([{"resource": "coin", "amount": 1}]);
+    let mut desk = Desk::new(document);
+    desk.play("ada", "draw-one", None, &[]).unwrap();
+    let coin = desk.value("ada", "coin");
+    assert_eq!(desk.blocked("ada", "draw-one"), "Deck is empty");
+    desk.refuses("ada", "draw-one", None);
+    assert_eq!(desk.value("ada", "coin"), coin);
+}

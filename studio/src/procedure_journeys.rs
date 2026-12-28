@@ -2118,6 +2118,38 @@ fn try_place(s: &Studio, doc: &Value, id: &str) -> String {
     }
 }
 
+/// Piles as the table opens them, for a page that tries one written action.
+/// Whoever acts there holds the hand of the character chosen to act.
+pub(crate) fn dealt(s: &Studio, mut doc: Value) -> Value {
+    let table = document(s);
+    let people = cast(s, &table);
+    let picked = focus(s, "@try.actor");
+    let actor = people
+        .iter()
+        .find(|row| row.kind == "pc" && (picked.is_empty() || row.id == picked))
+        .map(|row| row.id.clone());
+    if !table["journeys"]["cards"].is_null() {
+        let opened = Desk::new(&table, people, "1").and_then(|desk| desk.dealt());
+        if let Ok(opened) = opened {
+            doc["zones"] = opened["zones"].clone();
+        }
+    }
+    let Some(actor) = actor else {
+        return doc;
+    };
+    for zone in doc["zones"].as_array_mut().into_iter().flatten() {
+        let Some(starts) = zone.get_mut("starts").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        if let Some(hand) = starts.get(&actor).cloned() {
+            for stand_in in ["actor", "table"] {
+                starts.insert(stand_in.into(), hand.clone());
+            }
+        }
+    }
+    doc
+}
+
 fn start_table(s: &mut Studio) {
     let doc = document(s);
     let seed = focus(s, TRY_SEED);

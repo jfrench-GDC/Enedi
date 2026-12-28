@@ -1647,6 +1647,12 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
     if t == "move":
         before = engine.campaign.current_location
         actor = spec.get("actor", "pc")
+        from .procedure_play import travel_action
+        way = travel_action(engine, actor, spec["location"])
+        if way:
+            # The book authored this way, with its own cost and conditions.
+            return {"ok": True, **engine.kernel_action(
+                actor, way, command_id=spec.get("command_id"))}
         who = engine.campaign.entity(actor)
         known_before = {
             str(p) for p in ((who.data.get("known_places") if who is not None else None) or [])

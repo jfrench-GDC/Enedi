@@ -171,10 +171,21 @@ pub(crate) fn may_aim(view: &Value, row: &Value, target: &str) -> bool {
     if aims == "seat" || (aims == "anyone" && seated) {
         return seated;
     }
-    // A duel between seats is a target too, when the row reads a rival's pile.
-    let duel = row["journey"]["kind"] == "commit";
-    (state::foe_of(&book, kept, target).is_some() && !state::is_down(kept, target))
-        || (duel && !state::is_down(kept, target))
+    if state::is_down(kept, target) {
+        return false;
+    }
+    // Another player is an opponent when a commitment reads their pile, and so
+    // is anyone in the story who holds cards there.
+    let duel = row["journey"]["kind"] == "commit"
+        && (seated || {
+            let from = row["journey"]["from"].as_str().unwrap_or("");
+            let table = Seen { view, state: kept };
+            let commits = book.cards.iter().flat_map(|cards| &cards.commits);
+            commits
+                .filter(|commit| commit.deed.id == from)
+                .any(|commit| !table.pile(&commit.opposes, target).is_empty())
+        });
+    duel || state::foe_of(&book, kept, target).is_some()
 }
 
 pub(crate) fn foe_waits(view: &Value) -> bool {

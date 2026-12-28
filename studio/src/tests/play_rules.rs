@@ -484,4 +484,19 @@ fn a_blank_book_authors_a_deckbuilder_that_two_seats_try() {
         offers(&mut a)
     );
     a.shot(1280, 1400, "/tmp/play-card-table.png");
+
+    // A page that tries one written action opens on the same hands.
+    for (seat, card) in [("ada", "spark"), ("bo", "unspoken")] {
+        a.0.state.set_draft("@try.actor", seat);
+        let opened = crate::procedure_ui::journeys_page::dealt(&a.0.state, a.doc());
+        let pile = |id: &str| {
+            let zones = opened["zones"].as_array().unwrap();
+            zones.iter().find(|zone| zone["id"] == id).unwrap().clone()
+        };
+        for acting in [seat, "actor", "table"] {
+            assert_eq!(pile("hand")["starts"][acting], json!([card, card]));
+        }
+        assert_eq!(pile("stall")["initial"], json!(["wave"]));
+        assert_eq!(pile("supply")["initial"].as_array().unwrap().len(), 3);
+    }
 }
