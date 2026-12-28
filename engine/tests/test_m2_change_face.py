@@ -17,7 +17,6 @@ from dmcore.dice import normalise_face
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.procedure_play import TableRunner, panel
-from dmcore.procedures import ProcedureError
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
 from dmcore.state import StateStore
@@ -140,7 +139,7 @@ class RustChangeFace(unittest.TestCase):
             self.assertEqual(_current(engine, "ada", "brawn"), 1)
             self.assertEqual(_current(engine, "bo", "tide"), 1)
 
-    def test_the_compiler_writes_the_blank_face_and_a_branch_cannot(self):
+    def test_the_compiler_writes_the_blank_face_and_the_pin_keeps_a_branch(self):
         doc = change_face_document()
         self.assertEqual(procedures.diagnose(doc), [])
         profile = {
@@ -168,13 +167,26 @@ class RustChangeFace(unittest.TestCase):
         branched = change_face_document()
         branched["procedures"][0]["steps"] = [{
             "op": "branch",
-            "when": {"lit": True, "type": "boolean"},
-            "then": [{"op": "face", "resource": "brawn", "die": "iron", "index": 0, "attribute": "Brawn"}],
+            "when": {"calc": "eq", "of": [{"lit": 0}, {"lit": 1}]},
+            "then": [{"op": "commit"}],
+            "else": [{"op": "face", "resource": "brawn", "die": "iron", "index": 0, "attribute": "Brawn"}],
         }]
         profile["procedures"] = branched
-        with self.assertRaises(ProcedureError) as refused:
-            core_bridge.import_checks(profile)
-        self.assertIn("unsupported effect", str(refused.exception).lower())
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["else"][0]["op"], "face")
+        engine = self._open("face-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                changed = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "change_face",
+                     "command_id": "face-branched"},
+                    engine,
+                )
+                self.assertEqual(changed["outcome"]["id"], "resolved")
+                self.assertEqual(_faces(engine, "ada")[0], {"Brawn": 1})
+                self.assertEqual(_faces(engine, "bo")[0], {})
 
     def test_a_new_campaign_changes_one_face_and_leaves_the_other_seat(self):
         engine = self._open("face-rust")

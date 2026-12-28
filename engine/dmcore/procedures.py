@@ -453,6 +453,41 @@ def diagnose(document: dict) -> list:
         _unknown(row, path, {"id", "label", "icons", "cites", "gap", "text", "plays"}, diags)
         _id(row.get("id"), path + ".id", diags)
 
+    dice_ids = set()
+    for index, row in enumerate(document.get("dice") or []):
+        path = f"dice.{index}"
+        if not isinstance(row, dict):
+            diags.append(_diag(path, "a die needs an id, a cap, and faces"))
+            continue
+        _unknown(row, path, {"id", "cap", "faces"}, diags)
+        did = _id(row.get("id"), path + ".id", diags)
+        if did in dice_ids:
+            diags.append(_diag(path, "duplicate die"))
+        dice_ids.add(did)
+        cap = row.get("cap")
+        if not _is_int(cap) or int(cap) < 1:
+            diags.append(_diag(path + ".cap", "a die needs a positive cap"))
+            cap = 0
+        faces = row.get("faces")
+        if not isinstance(faces, list) or not faces:
+            diags.append(_diag(path + ".faces", "a die needs at least one face"))
+            continue
+        for face_index, face in enumerate(faces):
+            face_path = f"{path}.faces.{face_index}"
+            if not isinstance(face, dict):
+                diags.append(_diag(face_path, "a face is blank or a map of attributes"))
+                continue
+            total = 0
+            for name, count in face.items():
+                if not str(name).strip() or any(ch.isspace() for ch in str(name)):
+                    diags.append(_diag(face_path, "a face attribute needs a short name"))
+                if not _is_int(count) or int(count) < 1:
+                    diags.append(_diag(f"{face_path}.{name}", "a face shows a positive pip count"))
+                else:
+                    total += int(count)
+            if cap and total > int(cap):
+                diags.append(_diag(face_path, f"a face may hold at most {int(cap)} points"))
+
     procedures = document.get("procedures")
     if not isinstance(procedures, list) or not procedures:
         diags.append(_diag("procedures", "a ruleset needs a procedure"))

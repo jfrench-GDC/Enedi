@@ -303,6 +303,8 @@ pub fn entry(
             line.role("button")
                 .label(title.to_owned())
                 .key(key)
+                .focusable(true)
+                .press_on_return()
                 .hover_fill(shell::color("#FFF6E4"))
                 .on_press(move |studio: &mut Studio| open(studio)),
         )
@@ -343,6 +345,8 @@ pub fn underline_tabs(
                 .label(*name)
                 .checked(on)
                 .key(format!("{key}-{id}"))
+                .focusable(true)
+                .press_on_return()
                 .on_press(move |studio: &mut Studio| action(studio, &chosen))
                 .child(
                     text((*name).to_owned())
@@ -442,6 +446,8 @@ pub fn side_button(
         .role("button")
         .label(label.to_owned())
         .key(key.into())
+        .focusable(true)
+        .press_on_return()
         .hover_fill(if on {
             shell::color("#6E1916")
         } else {

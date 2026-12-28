@@ -16,7 +16,6 @@ from dmcore.contract import compile_profile
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.procedure_play import panel
-from dmcore.procedures import ProcedureError
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
 from dmcore.state import StateStore
@@ -101,8 +100,8 @@ class RustEquip(unittest.TestCase):
         self.addCleanup(overlay.stop)
         self.store = StateStore(enable_mirror=False)
 
-    def _open(self, campaign):
-        doc = equip_document()
+    def _open(self, campaign, doc=None):
+        doc = equip_document() if doc is None else doc
         systems.save_profile({
             "id": "ready-lantern", "name": "Equip", "family": "blank",
             "procedures": doc, "procedures_intent": "replace",
@@ -126,7 +125,7 @@ class RustEquip(unittest.TestCase):
         self.store.create_campaign(built)
         return Engine(built, store=self.store, roller=FakeRoller())
 
-    def test_the_compiler_moves_the_placed_lantern_and_a_branch_cannot(self):
+    def test_the_compiler_moves_the_placed_lantern_and_the_pin_keeps_a_branch(self):
         doc = equip_document()
         self.assertEqual(procedures.diagnose(doc), [])
         profile = {
@@ -154,13 +153,26 @@ class RustEquip(unittest.TestCase):
         branched = equip_document()
         branched["procedures"][0]["steps"] = [{
             "op": "branch",
-            "when": {"lit": True, "type": "boolean"},
-            "then": [{"op": "move", "card": "lantern", "from": "pack", "to": "hand"}],
+            "when": {"calc": "eq", "of": [{"lit": 0}, {"lit": 1}]},
+            "then": [{"op": "commit"}],
+            "else": [{"op": "move", "card": "lantern", "from": "pack", "to": "hand"}],
         }]
         profile["procedures"] = branched
-        with self.assertRaises(ProcedureError) as refused:
-            core_bridge.import_checks(profile)
-        self.assertIn("unsupported effect", str(refused.exception).lower())
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["else"][0]["op"], "move")
+        engine = self._open("equip-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                held = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "equip",
+                     "command_id": "equip-branched"},
+                    engine,
+                )
+                self.assertEqual(held["outcome"]["id"], "resolved")
+                self.assertEqual(_zones(engine).get("hand"), ["lantern"])
+                self.assertEqual(_zones(engine).get("pack"), [])
 
     def test_a_new_campaign_readies_the_lantern_and_a_second_equip_moves_nothing(self):
         engine = self._open("equip-rust")
