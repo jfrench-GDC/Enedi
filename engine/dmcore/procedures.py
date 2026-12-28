@@ -928,6 +928,9 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                 diags.append(_diag(at + ".resource", "missing reference " + str(step.get("resource"))))
             if "amount" in step and not (op == "advance" and _is_int(step["amount"])):
                 _value_type(step["amount"], env, at + ".amount", diags)
+        elif op == "face":
+            if step.get("resource") and step["resource"] not in resources:
+                diags.append(_diag(at + ".resource", "missing reference " + str(step["resource"])))
         elif op == "reroll":
             _value_type({"read": step.get("roll"), "reading": "sum"}, env, at, diags)
         elif op == "target":

@@ -1538,6 +1538,10 @@ class Engine:
 
     def _pinned_action(self, name: str) -> dict:
         action = ((self._check_spec or {}).get("actions") or {}).get(name)
+        if name == "attack" and not self._pin_runs_action(name):
+            from .systems import SHEET_ATTACK, action_program
+
+            return action_program(name, SHEET_ATTACK, self._rules())
         if not isinstance(action, dict) or not isinstance(action.get("program"), dict):
             raise EngineError("this pin does not run that action")
         return action
@@ -2564,11 +2568,19 @@ class Engine:
             raise TargetDownError(f"{tgt.name!r} is already down")
         if self._storyteller_family():
             return self._storyteller_attack(atk, tgt, purpose)
-        if self.procedure_doc is not None and "attack" in self._procedure_action_ids():
+        # A seat's own procedure reaches another seat. An enemy keeps its card, so
+        # the blow reads the attacker's bonus and damage and the enemy's armour.
+        if (tgt.kind == "pc" and self.procedure_doc is not None
+                and "attack" in self._procedure_action_ids()):
             played = self.kernel_action(atk.id, "attack", target=tgt.id)
             return self._procedure_attack_outcome(played, tgt)
-        if (self._check_spec or {}).get("actions", {}).get("attack"):
+        # A table with its own rules and no blow of its own still swings on Rust.
+        # Only a save from before pins keeps the Python blow.
+        if (self._pin_runs_action("attack") or self.procedure_doc is not None
+                or self._kernel_executor is not None):
             return self._seated_attack(atk, tgt, damage_formula, purpose)
+        from .core_bridge import require_python_gameplay
+        require_python_gameplay("attack")
         if self.hold_roll_pause:
             self._park_roll({
                 "kind": "waiting_roll", "route": "attack", "actor": atk.id,

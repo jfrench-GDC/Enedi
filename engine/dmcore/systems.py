@@ -480,7 +480,6 @@ PROFILES = {
     "ember-lite": {
         **_BASE,
         "check_program": "addition",
-        "action_programs": {"attack": "ember_attack"},
         "id": "ember-lite",
         "name": "Ember-Lite",
         "family": "ember",
@@ -1372,6 +1371,24 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     return merged
 
 
+SHEET_ATTACK = "sheet_attack"
+
+
+def action_program(name: str, binding: str, settings: dict) -> dict:
+    """Read one declared action program and freeze the numbers it runs with."""
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+        raise ValueError("Invalid action program name")
+    if not isinstance(binding, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", binding):
+        raise ValueError("Invalid action program reference")
+    source = Path(__file__).with_name("checks") / f"{binding}.json"
+    action = json.loads(source.read_text(encoding="utf-8"))
+    return {
+        "program": action["program"],
+        "rules": {k: settings.get(k, v) for k, v in (action.get("defaults") or {}).items()},
+        "effects": list(action.get("effects") or []),
+    }
+
+
 def check_snapshot(ruleset: str) -> dict | None:
     """Freeze the declared check and numeric settings when a new table opens."""
     from .state import _spec_digest
@@ -1414,22 +1431,10 @@ def check_snapshot(ruleset: str) -> dict | None:
         spec["costs"] = definition["costs"]
     if definition.get("opposed"):
         spec["opposed"] = True
-    actions = {}
-    for name, binding in (base.get("action_programs") or {}).items():
-        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name):
-            raise ValueError("Invalid action program name")
-        if not isinstance(binding, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", binding):
-            raise ValueError("Invalid action program reference")
-        action_source = Path(__file__).with_name("checks") / f"{binding}.json"
-        action = json.loads(action_source.read_text(encoding="utf-8"))
-        pinned = {
-            "program": action["program"],
-            "rules": {k: settings.get(k, v) for k, v in (action.get("defaults") or {}).items()},
-            "effects": list(action.get("effects") or []),
-        }
-        actions[name] = pinned
-    if actions:
-        spec["actions"] = actions
+    # Every sheet can swing. A profile names its own blow to replace the shared one.
+    programs = {"attack": SHEET_ATTACK, **(base.get("action_programs") or {})}
+    actions = {name: action_program(name, binding, settings) for name, binding in programs.items()}
+    spec["actions"] = actions
     if frame_binding is not None:
         from .frame_play import catalogue_program
 
