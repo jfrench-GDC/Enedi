@@ -124,6 +124,14 @@ impl Studio {
             let words = rule_words::procedure(title, row, &mechanics);
             add(id, title, words, format!("procedures.{id}"), "procedure");
         }
+        for rule in rule_words::derived(&definitions(book)) {
+            let kind = if rule.automatic {
+                "automatic"
+            } else {
+                "derived"
+            };
+            add(&rule.id, &rule.title, rule.words, rule.owner, kind);
+        }
         for (key, value) in &book.mechanics {
             if key != "procedures" && typed_setting(value) {
                 let words = rule_words::setting(key, value);
@@ -341,6 +349,10 @@ impl Studio {
             "value" => self.show_engine_values(),
             "character" => self.show_characters(),
             "object" => self.show_kit(),
+            "derived" | "automatic" => {
+                self.show_engine_values();
+                self.draft_mut("@engine.value_section").text = "play".into();
+            }
             _ => self.show_world(),
         }
     }

@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::journeys;
+
 /// Fields that hold no rule: names, credits and pictures.
 const DRESS: &[&str] = &[
     "art", "credit", "group", "image", "label", "portrait", "source", "sources", "version",
@@ -33,6 +35,8 @@ const NAMED: &[&str] = &[
 /// Two equal results mean that nothing which could change how the rule plays
 /// has changed. Names and credits are left out.
 pub fn basis(rules: &Value, owner: &str) -> Value {
+    let whole = executable(rules);
+    let rules = whole.as_ref().unwrap_or(rules);
     let (section, rest) = owner.split_once('.').unwrap_or((owner, ""));
     match section {
         "procedures" => procedure_basis(rules, rest),
@@ -45,8 +49,109 @@ pub fn basis(rules: &Value, owner: &str) -> Value {
             let (table, id) = rest.split_once('.').unwrap_or((rest, ""));
             plain(&rules[section][table][id])
         }
+        "journeys" => {
+            let (list, id) = rest.split_once('.').unwrap_or((rest, ""));
+            journey_rows(&rules["mechanics"]["procedures"])
+                .into_iter()
+                .find(|(kind, row)| *kind == list && row["id"] == id)
+                .map(|(_, row)| plain(row))
+                .unwrap_or(Value::Null)
+        }
         _ => Value::Null,
     }
+}
+
+/// The rules with each travel, talk, kit, fight and card definition turned into
+/// the procedure the table plays. `None` where there is none, or where the
+/// section does not read yet.
+fn executable(rules: &Value) -> Option<Value> {
+    let document = &rules["mechanics"]["procedures"];
+    if document["journeys"].is_null() {
+        return None;
+    }
+    let kit = json!({
+        "items": rules["kit"]["items"],
+        "enemies": rules["kit"]["enemies"],
+    });
+    let whole = journeys::gather(document, &rules["world"], &kit).ok()?;
+    let mut out = rules.clone();
+    out["mechanics"]["procedures"] = journeys::expand(&whole).ok()?;
+    Some(out)
+}
+
+/// Rules that nobody starts: what a clock, a turn, a status or the weather does.
+const AUTOMATIC: &[&str] = &[
+    "climates", "statuses", "tokens", "alarms", "beats", "tables",
+];
+
+fn journey_rows(document: &Value) -> Vec<(&'static str, &Value)> {
+    let play = &document["journeys"];
+    let lists = AUTOMATIC.iter().chain(&["slots", "items"]);
+    lists
+        .flat_map(|list| rows(play, list).map(move |row| (*list, row)))
+        .collect()
+}
+
+/// A rule that comes from the travel, talk, kit, fight or card pages.
+pub struct Derived {
+    pub id: String,
+    pub title: String,
+    pub words: String,
+    pub owner: String,
+    /// Nobody starts it: a clock, a turn, a status or the weather does.
+    pub automatic: bool,
+}
+
+/// Those rules, with a sentence for each.
+pub fn derived(rules: &Value) -> Vec<Derived> {
+    let Some(whole) = executable(rules) else {
+        return Vec::new();
+    };
+    let mechanics = &whole["mechanics"];
+    let document = &mechanics["procedures"];
+    let words = Words { mechanics };
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_string();
+    let titled = |row: &Value, list: &str| {
+        let id = text(row, "id");
+        Some(text(row, "label"))
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| journeys::label(document, list, &id))
+    };
+    let started = rows(document, "procedures")
+        .filter(|row| !row["journey"].is_null())
+        .map(|row| {
+            let (id, title) = (text(row, "id"), titled(row, "procedures"));
+            Derived {
+                words: procedure(&title, row, mechanics),
+                owner: format!("procedures.{id}"),
+                automatic: false,
+                id,
+                title,
+            }
+        });
+    let automatic = journey_rows(document)
+        .into_iter()
+        .filter(|(list, _)| AUTOMATIC.contains(list))
+        .map(|(list, row)| {
+            let id = text(row, "id");
+            // A status takes its name from the list of conditions.
+            let title = titled(
+                row,
+                if list == "statuses" {
+                    "conditions"
+                } else {
+                    list
+                },
+            );
+            Derived {
+                words: words.automatic(&title, row),
+                owner: format!("journeys.{list}.{id}"),
+                automatic: true,
+                id,
+                title,
+            }
+        });
+    started.chain(automatic).collect()
 }
 
 fn procedure_basis(rules: &Value, id: &str) -> Value {
@@ -99,6 +204,33 @@ fn procedure_basis(rules: &Value, id: &str) -> Value {
                 if watched {
                     add(format!("{list}.{at}"), plain(row));
                 }
+            }
+        }
+        for (list, row) in journey_rows(document) {
+            let name = row["id"].as_str().unwrap_or("");
+            // A clock this rule moves sets off its alarm, and a bonus that names
+            // no rule raises every roll.
+            let named = |value: &Value| value.as_str().is_some_and(|name| words.contains(name));
+            let raises =
+                rows(row, "bonuses").any(|bonus| empty(&bonus["to"]) || named(&bonus["to"]));
+            if words.contains(name) || (list == "alarms" && named(&row["track"])) || raises {
+                add(format!("journeys.{list}.{name}"), plain(row));
+            }
+        }
+        // A blow reads the foe it lands on and the defences that answer it. A
+        // card rule reads how the piles are filled and what a card sets off.
+        for (kinds, section) in [
+            (&["attack", "foe"][..], "fight"),
+            (&["draw", "play", "buy", "commit", "pass"][..], "cards"),
+        ] {
+            if first["journey"]["kind"]
+                .as_str()
+                .is_some_and(|kind| kinds.contains(&kind))
+            {
+                add(
+                    format!("journeys.{section}"),
+                    plain(&document["journeys"][section]),
+                );
             }
         }
         for (name, value) in mechanics.as_object().into_iter().flatten() {
@@ -215,7 +347,10 @@ pub fn procedure(title: &str, row: &Value, mechanics: &Value) -> String {
         parts.push(format!("used when: {}", when.trim_end_matches('.')));
     }
     if !empty(&row["available"]) {
-        parts.push(format!("only when {}", words.value(&row["available"])));
+        let when = words.value(&row["available"]);
+        if when != "always" {
+            parts.push(format!("only when {when}"));
+        }
     }
     let costs: Vec<String> = rows(row, "cost")
         .map(|cost| {
@@ -245,7 +380,7 @@ pub fn procedure(title: &str, row: &Value, mechanics: &Value) -> String {
     if !outputs.is_empty() {
         parts.push(format!("reports {}", outputs.join(", ")));
     }
-    let said = [
+    let mut said = vec![
         "id",
         "player_action",
         "actor",
@@ -256,6 +391,10 @@ pub fn procedure(title: &str, row: &Value, mechanics: &Value) -> String {
         "steps",
         "outputs",
     ];
+    if !row["journey"].is_null() {
+        // Every one of these is read above, or follows from the page it came from.
+        said.extend(["automation_level", "journey"]);
+    }
     let more = rest(&words, row, &said);
     if parts.is_empty() {
         format!("{title}{more}.")
@@ -593,6 +732,10 @@ impl Words<'_> {
                 said.push("who");
                 format!("chooses {} as the target", text("who"))
             }
+            "journey" => {
+                said.extend(["do", "roll", "prompt"]);
+                self.journey(step, &mut said)
+            }
             other => spaced(other),
         };
         said.push("op");
@@ -602,6 +745,191 @@ impl Words<'_> {
             line.push_str(&format!(" as {name}"));
         }
         line + &rest(self, step, &said)
+    }
+
+    /// A step that a travel, talk, kit, fight or card definition became.
+    fn journey(&self, step: &Value, said: &mut Vec<&str>) -> String {
+        let named = |list: &str, key: &str| {
+            let id = step[key].as_str().unwrap_or("");
+            journeys::label(&self.mechanics["procedures"], list, id)
+        };
+        let rolled = || match step["roll"].as_str() {
+            Some(roll) => format!(" with {roll}"),
+            None => String::new(),
+        };
+        match step["do"].as_str().unwrap_or("") {
+            "apply" => {
+                said.push("effects");
+                self.effects(&step["effects"]) + &rolled()
+            }
+            "row" => {
+                said.push("table");
+                format!(
+                    "applies the row of {} for {}",
+                    named("tables", "table"),
+                    listed(&step["roll"])
+                )
+            }
+            "harm" => {
+                said.extend(["resource", "amount", "to"]);
+                let amount = self.value(&step["amount"]);
+                let dice = step["roll"]
+                    .as_str()
+                    .map_or(String::new(), |roll| format!(" and {roll}"));
+                let to = if step["to"] == "self" {
+                    "the actor"
+                } else {
+                    "the target"
+                };
+                format!(
+                    "harms {to}'s {} by {amount}{dice}",
+                    named("resources", "resource")
+                )
+            }
+            "boost" => {
+                said.extend(["resource", "max", "adds"]);
+                format!(
+                    "lets the player spend up to {} {} for {} each",
+                    listed(&step["max"]),
+                    named("resources", "resource"),
+                    listed(&step["adds"])
+                )
+            }
+            "say" => {
+                said.push("text");
+                format!("tells the table \u{201c}{}\u{201d}", listed(&step["text"]))
+            }
+            "refund" => {
+                said.push("resources");
+                format!("gives back {}", listed(&step["resources"]))
+            }
+            "count" => {
+                said.push("deed");
+                "counts this use".into()
+            }
+            "defend" => {
+                said.push("answers");
+                format!("lets the defender answer with {}", listed(&step["answers"]))
+            }
+            "shield" => "lets a defence answer".into(),
+            "part" => "lets the player choose a part of the target".into(),
+            "foe" => "takes the foe's next move".into(),
+            "equip" | "stow" | "give" | "charge" => {
+                said.push("item");
+                let verb = match step["do"].as_str() {
+                    Some("equip") => "equips",
+                    Some("stow") => "stows",
+                    Some("give") => "gives away",
+                    _ => "uses a charge of",
+                };
+                format!("{verb} {}", named("items", "item"))
+            }
+            "buy" => {
+                said.push("market");
+                "buys a card".into()
+            }
+            "commit" => {
+                said.push("commit");
+                "commits cards to the test".into()
+            }
+            "pass" => {
+                said.push("pass");
+                "gives a card to another player".into()
+            }
+            other => spaced(other),
+        }
+    }
+
+    /// A rule that a clock, a turn, a status or the weather starts.
+    fn automatic(&self, title: &str, row: &Value) -> String {
+        let mut parts = Vec::new();
+        if let Some(track) = row["track"].as_str() {
+            let clock = self.name("track", &json!(track));
+            parts.push(format!("when {clock} reaches {}", listed(&row["at"])));
+        }
+        if !row["turns"].is_null() {
+            let turns = listed(&row["turns"]);
+            parts.push(if row["once"] == true {
+                format!("once, after {turns} turns")
+            } else {
+                format!("every {turns} turns")
+            });
+        }
+        if !empty(&row["needs"]) {
+            let needs = json!({"journey": {"needs": row["needs"]}});
+            parts.push(format!("only when {}", self.value(&needs)));
+        }
+        if !empty(&row["dice"]) {
+            let dice = &row["dice"];
+            parts.push(format!("rolls {}d{}", dice["count"], dice["sides"]));
+        }
+        for part in rows(row, "rows") {
+            let named = part["label"].as_str().filter(|label| !label.is_empty());
+            let named = named.map_or(String::new(), |label| format!(" ({label})"));
+            let does = self.effects(&part["gives"]);
+            parts.push(format!("{} to {}{named}: {does}", part["from"], part["to"]));
+        }
+        for bonus in rows(row, "bonuses") {
+            let to = match bonus["to"].as_str().filter(|to| !to.is_empty()) {
+                Some(rule) => self.name("procedure", &json!(rule)),
+                None => "every roll".into(),
+            };
+            parts.push(format!("adds {} to {to}", listed(&bonus["by"])));
+        }
+        if !empty(&row["gives"]) {
+            parts.push(self.effects(&row["gives"]));
+        }
+        if !empty(&row["each_turn"]) {
+            parts.push(format!(
+                "as each turn ends, {}",
+                self.effects(&row["each_turn"])
+            ));
+        }
+        if !empty(&row["says"]) {
+            parts.push(format!(
+                "tells the table \u{201c}{}\u{201d}",
+                listed(&row["says"])
+            ));
+        }
+        if row["resets"] == true {
+            parts.push("then the clock starts again".into());
+        }
+        let said = [
+            "id",
+            "track",
+            "at",
+            "turns",
+            "once",
+            "needs",
+            "dice",
+            "rows",
+            "bonuses",
+            "gives",
+            "each_turn",
+            "says",
+            "resets",
+        ];
+        let more = rest(self, row, &said);
+        if parts.is_empty() {
+            format!("{title}{more}.")
+        } else {
+            format!("{title}: {}{more}.", parts.join("; "))
+        }
+    }
+
+    fn effects(&self, list: &Value) -> String {
+        let document = &self.mechanics["procedures"];
+        let lines: Vec<String> = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|row| journeys::effect(document, row).unwrap_or_else(|| listed(row)))
+            .collect();
+        if lines.is_empty() {
+            "nothing more".into()
+        } else {
+            lines.join(" and ")
+        }
     }
 
     fn steps(&self, steps: &Value) -> String {
@@ -647,6 +975,10 @@ impl Words<'_> {
         }
         if let Some(fact) = map.get("fact").and_then(Value::as_str) {
             return format!("the fact {} is known", spaced(fact));
+        }
+        if let Some(guard) = map.get("journey") {
+            let line = journeys::guard(&self.mechanics["procedures"], guard);
+            return line.unwrap_or_else(|| "always".into());
         }
         if let Some(op) = map.get("calc").and_then(Value::as_str) {
             let parts = map.get("of").and_then(Value::as_array);
@@ -936,6 +1268,63 @@ mod tests {
             },
             "kit": {"items": {"lamp": {"id": "lamp", "name": "Lamp", "light": 2, "art": "lamp.png"}}},
         })
+    }
+
+    fn journeys() -> Value {
+        let mut rules = rules();
+        rules["mechanics"]["procedures"]["tracks"] = json!([{"id": "doom", "label": "Doom", "min": 0, "max": 6, "owner": "shared"},
+                   {"id": "calm", "label": "Calm", "min": 0, "max": 6, "owner": "shared"}]);
+        rules["mechanics"]["procedures"]["journeys"] = json!({
+            "version": 1,
+            "topics": [{"id": "tide", "label": "Ask about the tide", "person": "mara",
+                "needs": [{"is": "clock", "track": "doom", "at_least": 2}],
+                "gives": [{"do": "clock", "track": "doom", "by": 1}]}],
+            "alarms": [
+                {"id": "bell", "label": "The bell", "track": "doom", "at": 4,
+                 "gives": [{"do": "change", "resource": "light", "by": -1}], "resets": true},
+                {"id": "hush", "label": "The hush", "track": "calm", "at": 4,
+                 "gives": [{"do": "change", "resource": "gold", "by": -1}]}],
+        });
+        rules
+    }
+
+    #[test]
+    fn requirement_23_a_travel_talk_or_clock_rule_is_read_and_goes_stale() {
+        let lines = derived(&journeys());
+        let line = |owner: &str| {
+            let found = lines.iter().find(|line| line.owner == owner);
+            found.expect(owner).words.clone()
+        };
+        assert_eq!(
+            line("procedures.talk-tide"),
+            "Ask about the tide: a player can start this; \
+             only when mara is here and doom must reach 2; raises Doom by 1."
+        );
+        assert_eq!(
+            line("journeys.alarms.bell"),
+            "The bell: when Doom reaches 4; lowers Light by 1; then the clock starts again."
+        );
+
+        let own = "/mechanics/procedures/journeys/topics/0/gives/0/by";
+        let bell = "/mechanics/procedures/journeys/alarms/0/gives/0/by";
+        let hush = "/mechanics/procedures/journeys/alarms/1/gives/0/by";
+        let changes = |owner: &str, pointer: &str| {
+            let mut edited = journeys();
+            *edited.pointer_mut(pointer).unwrap() = json!(-9);
+            basis(&edited, owner) != basis(&journeys(), owner)
+        };
+        for pointer in [own, bell] {
+            assert!(changes("procedures.talk-tide", pointer), "{pointer}");
+        }
+        assert!(changes("journeys.alarms.bell", bell));
+        assert!(
+            !changes("procedures.talk-tide", hush),
+            "another clock's alarm"
+        );
+        assert!(
+            !changes("procedures.shop", bell),
+            "a rule that moves no clock"
+        );
     }
 
     #[test]

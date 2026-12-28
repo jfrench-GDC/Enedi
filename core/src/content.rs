@@ -169,7 +169,7 @@ pub fn export_saved(document: &str, encoding: &str) -> String {
         // importer does not read back.
         "yaml" => serde_json::to_value(&saved)
             .map_err(|err| err.to_string())
-            .and_then(|value| serde_yaml::to_string(&value).map_err(|err| err.to_string())),
+            .and_then(|value| crate::yaml_out::to_string(&value)),
         _ => unreachable!("encoding is checked above"),
     };
     match body {
@@ -1347,7 +1347,7 @@ pub fn export_scenario(document: &str, encoding: &str) -> String {
     };
     let body = match encoding {
         "json" => serde_json::to_string(&saved).map_err(|err| err.to_string()),
-        "yaml" => serde_yaml::to_string(&saved).map_err(|err| err.to_string()),
+        "yaml" => crate::yaml_out::to_string(&saved),
         _ => unreachable!("encoding is checked above"),
     };
     match body {

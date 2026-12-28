@@ -632,6 +632,15 @@ impl Studio {
                 } else {
                     self.status = "Scenario created.".into();
                 }
+                let warnings: Vec<&str> = result["warnings"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|row| row.as_str())
+                    .collect();
+                if !warnings.is_empty() {
+                    self.status = warnings.join(" ");
+                }
             }
             Err(err) => self.status = err,
         }

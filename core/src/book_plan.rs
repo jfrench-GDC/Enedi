@@ -234,10 +234,32 @@ pub fn adopt(book: &Value) -> Option<(Value, Value)> {
         for procedure in procedure_ids(&plan, made) {
             links.insert(procedure, json!({"chapter": chapter, "entry": id}));
         }
+        watch_threshold(&mut document, entry);
         leave_prose(entry);
     }
     document["presents"]["studio_book"] = Value::Object(links);
     Some((document, book))
+}
+
+/// A track's threshold becomes the document's event. An event fires once by its
+/// id, so two tracks that name the same outcome keep separate ids.
+fn watch_threshold(document: &mut Value, entry: &Value) {
+    let (track, threshold) = (text(&entry["id"]), &entry["threshold"]);
+    let Some(at) = whole(&threshold["at"]).filter(|_| entry["kind"] == "track") else {
+        return;
+    };
+    let named = text(&threshold["subscribe"]);
+    let taken = rows(document, "events").any(|row| row["id"] == named.as_str());
+    let id = if taken {
+        format!("{track}-{named}")
+    } else {
+        named
+    };
+    let event = json!({"id": id, "for": "narrative", "when": {"track": track, "at": at}});
+    match document["events"].as_array_mut() {
+        Some(events) => events.push(event),
+        None => document["events"] = json!([event]),
+    }
 }
 
 /// Move one entry into a procedure document that may already hold others.
@@ -348,9 +370,22 @@ fn leave_prose(entry: &mut Value) {
     ] {
         entry.remove(key);
     }
-    if entry.get("kind") == Some(&json!("resolution")) {
-        entry.insert("kind".into(), json!("rule"));
+    let numbers: &[&str] = match entry.get("kind").and_then(Value::as_str) {
+        Some("resolution") => &[],
+        Some("table") => &["die", "input", "lookup", "rows"],
+        Some("clock") => &["completion", "scope", "segments", "size", "tick"],
+        Some("track") => &["changes", "initial", "max", "min", "size", "threshold"],
+        Some("stats") => &["fields"],
+        _ => return leave_plays(entry),
+    };
+    for key in numbers {
+        entry.remove(*key);
     }
+    entry.insert("kind".into(), json!("rule"));
+    leave_plays(entry);
+}
+
+fn leave_plays(entry: &mut Map<String, Value>) {
     for play in entry
         .get_mut("plays")
         .and_then(Value::as_array_mut)
@@ -1890,5 +1925,54 @@ mod tests {
         assert_eq!(prose["play"][0]["text"], "Make a mark.");
         assert_eq!(prose["play"][1], book["play"][1]);
         assert!(adopt(&prose).is_none());
+    }
+
+    #[test]
+    fn requirement_23_a_moved_table_clock_or_track_is_written_once() {
+        let mark = json!({"id": "mark", "kind": "rule", "title": "Mark", "text": "Make a mark.",
+            "procedure": {"steps": [
+                {"op": "advance", "track": "water", "amount": 1, "scope": "session"},
+                {"op": "emit", "event": "marked", "for": "narrative"}]}});
+        let book = json!({
+            "play": [mark],
+            "price": [
+                {"id": "water", "kind": "track", "title": "Water", "text": "It rises.",
+                 "min": 0, "max": 6, "initial": 0, "changes": ["mark"],
+                 "threshold": {"at": 3, "subscribe": "mark"}},
+                {"id": "doom", "kind": "clock", "title": "Doom", "text": "It ticks.",
+                 "segments": 4, "tick": "mark", "scope": "session", "completion": "doom-falls"},
+            ],
+            "tables": [
+                {"id": "omen", "kind": "table", "title": "Omen", "text": "Roll for a sign.",
+                 "input": {"type": "number", "min": 1, "max": 6}, "rows": [
+                    {"result": "bad", "min": 1, "max": 3, "output": "mark"},
+                    {"result": "good", "min": 4, "max": 6, "output": "mark"}]},
+            ],
+        });
+        let (document, prose) = adopt(&book).unwrap();
+        let faults = diagnose(&document);
+        assert!(
+            faults.is_empty(),
+            "{:?}",
+            faults.first().map(|row| &row.message)
+        );
+        assert_eq!(
+            document["events"],
+            json!([{"id": "mark", "for": "narrative", "when": {"track": "water", "at": 3}}]),
+        );
+        for (at, words) in [
+            (&prose["price"][0], "It rises."),
+            (&prose["price"][1], "It ticks."),
+            (&prose["tables"][0], "Roll for a sign."),
+        ] {
+            let mut keys: Vec<&String> = at.as_object().unwrap().keys().collect();
+            keys.sort();
+            assert_eq!(keys, ["id", "kind", "text", "title"], "{at}");
+            assert_eq!(at["kind"], "rule");
+            assert_eq!(at["text"], words);
+        }
+        for id in ["doom", "omen"] {
+            assert!(rows(&document, "procedures").any(|made| made["id"] == id));
+        }
     }
 }

@@ -86,6 +86,7 @@ pub mod try_it;
 pub mod voice;
 pub mod wav;
 pub mod wave3;
+pub mod yaml_out;
 pub use compiler::{compile, Report};
 use model::Ruleset;
 pub use model::AUTHORING_FORMAT;

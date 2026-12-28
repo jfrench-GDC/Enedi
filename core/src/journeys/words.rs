@@ -1,5 +1,6 @@
 //! Plain sentences for requirements, used by offers and by the Studio.
-use super::{Need, Who};
+use super::state::Guard;
+use super::{Effect, Need, Who};
 use serde_json::Value;
 
 /// The author's name for an id in one of the document's lists.
@@ -122,4 +123,116 @@ pub fn describe(doc: &Value, need: &Need) -> String {
             }
         }
     }
+}
+
+/// What one effect does. `None` for one that does not read.
+pub(crate) fn effect(doc: &Value, effect: &Value) -> Option<String> {
+    let on = |who: &Who| match who {
+        Who::Actor => "",
+        Who::Target => " for the target",
+        Who::Party => " for everyone",
+    };
+    let moved = |by: i64| if by < 0 { "lowers" } else { "raises" };
+    Some(match serde_json::from_value(effect.clone()).ok()? {
+        Effect::Change {
+            resource,
+            by,
+            dice,
+            who,
+        } => {
+            let name = label(doc, "resources", &resource);
+            let size = by.unsigned_abs();
+            let size = match dice {
+                Some(dice) => format!("{size} and {}d{}", dice.count, dice.sides),
+                None => size.to_string(),
+            };
+            format!("{} {name} by {size}{}", moved(by), on(&who))
+        }
+        Effect::Clock { track, by } => {
+            let name = label(doc, "tracks", &track);
+            format!("{} {name} by {}", moved(by), by.unsigned_abs())
+        }
+        Effect::Learn { fact } => format!("teaches the fact {fact}"),
+        Effect::Status {
+            status,
+            turns,
+            remove,
+            who,
+        } => {
+            let name = label(doc, "conditions", &status);
+            let verb = if remove { "ends" } else { "starts" };
+            let length = turns.map_or(String::new(), |turns| format!(" for {turns} turns"));
+            format!("{verb} {name}{length}{}", on(&who))
+        }
+        Effect::Go { place } => format!("goes to {}", label(doc, "places", &place)),
+        Effect::Climate { climate } => {
+            format!(
+                "changes the climate to {}",
+                label(doc, "climates", &climate)
+            )
+        }
+        Effect::Gain { item, who } => format!("gains {}{}", label(doc, "items", &item), on(&who)),
+        Effect::Lose { item, who } => format!("loses {}{}", label(doc, "items", &item), on(&who)),
+        Effect::Grant { ability, remove } => {
+            let verb = if remove { "takes away" } else { "grants" };
+            format!("{verb} {}", label(doc, "procedures", &ability))
+        }
+        Effect::Token { token, by, who } => {
+            let name = label(doc, "tokens", &token);
+            let verb = if by < 0 { "removes" } else { "adds" };
+            format!("{verb} {} {name}{}", by.unsigned_abs(), on(&who))
+        }
+        Effect::Draw { from, to, count } => format!(
+            "draws {count} from {} to {}",
+            label(doc, "zones", &from),
+            label(doc, "zones", &to)
+        ),
+        Effect::Table { table } => format!("rolls on {}", label(doc, "tables", &table)),
+    })
+}
+
+/// What has to hold before a derived action is offered.
+pub(crate) fn guard(doc: &Value, guard: &Value) -> Option<String> {
+    let guard: Guard = serde_json::from_value(guard.clone()).ok()?;
+    let named = |list: &str, id: &Option<String>| id.as_ref().map(|id| label(doc, list, id));
+    let scope = &guard.scope;
+    let mut parts = Vec::new();
+    let mut add = |part: Option<String>| parts.extend(part);
+    add(named("places", &scope.at).map(|name| format!("at {name}")));
+    add(scope.person.as_ref().map(|id| format!("{id} is here")));
+    add(named("items", &scope.worn).map(|name| format!("{name} is equipped")));
+    add(named("items", &scope.stowed).map(|name| format!("{name} is carried")));
+    add(named("items", &scope.charged).map(|name| format!("{name} has uses left")));
+    add(named("procedures", &scope.granted).map(|name| format!("{name} was granted")));
+    add(scope.pile.as_ref().map(|(pile, card)| {
+        let pile = label(doc, "zones", pile);
+        if card.is_empty() {
+            format!("{pile} holds a card")
+        } else {
+            format!("{pile} holds {}", label(doc, "cards", card))
+        }
+    }));
+    add(scope.foe.then(|| "a foe is here".into()));
+    add(scope
+        .limit
+        .as_ref()
+        .map(|(_, most)| format!("done fewer than {most} times")));
+    add(named("items", &guard.fits).map(|name| format!("{name} fits its slot")));
+    add(guard
+        .market
+        .as_ref()
+        .map(|_| "the market has something they can pay for".into()));
+    add(named("zones", &guard.space).map(|name| format!("{name} has space")));
+    add(named("zones", &guard.stock).map(|name| format!("{name} has cards")));
+    for need in &guard.needs {
+        let line = describe(doc, need);
+        // The refusal does not name a fact. The Book is the author's, so it does.
+        parts.push(match need {
+            Need::Fact { fact, not } => {
+                format!("the fact {fact} is {}known", if *not { "not " } else { "" })
+            }
+            _ => line[..1].to_lowercase() + &line[1..],
+        });
+    }
+    Some(parts.join(" and ")).filter(|line| !line.is_empty())
 }

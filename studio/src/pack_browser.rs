@@ -89,7 +89,7 @@ pub fn commit(payload: &Value) -> Result<Value, String> {
     document["id"] = json!(scenario_id);
     let text = format!(
         "# Written by the pack importer.\n{}",
-        serde_yaml::to_string(&document).map_err(|err| err.to_string())?
+        enedi_core::yaml_out::to_string(&document)?
     );
     let written: Value = crate::net::table_json(
         "POST",
@@ -99,7 +99,8 @@ pub fn commit(payload: &Value) -> Result<Value, String> {
     Ok(json!({
         "ok": true,
         "file": written.get("file").cloned().unwrap_or(json!(file)),
-        "id": scenario_id,
+        "scenario_id": scenario_id,
+        "warnings": enedi_core::pack_harvest::import_warnings(&queue, &document),
         "document": document,
     }))
 }
@@ -162,11 +163,14 @@ fn build_queue(files: &[Value], session: &str, ruleset: &str) -> Value {
     })
 }
 
+/// How much of one PDF a scan reads.
+const PDF_CHARS: usize = 120_000;
+
 fn enrich_queue(queue: &mut Value, root: &str) -> Result<(), String> {
     let mut pdf_texts = Vec::new();
     let mut title_hint = queue["title"].as_str().unwrap_or("").to_string();
     if let Some(rows) = queue["rows"].as_array_mut() {
-        for row in rows.iter_mut() {
+        for (at, row) in rows.iter_mut().enumerate() {
             if row["action"] != "pdf" {
                 continue;
             }
@@ -182,16 +186,16 @@ fn enrich_queue(queue: &mut Value, root: &str) -> Result<(), String> {
             )?;
             let bytes = decode_file(&file)?;
             let extracted: Value =
-                serde_json::from_str(&enedi_core::pack::extract_pdf_text_bytes(&bytes, 120_000))
+                serde_json::from_str(&enedi_core::pack::extract_pdf_text_bytes(&bytes, PDF_CHARS))
                     .unwrap_or(json!({}));
             let text = extracted["text"].as_str().unwrap_or("").to_string();
             if text.trim().is_empty() {
                 row["status"] = json!("needs_fix");
-                row["issues"] = json!(["No extractable text (scanned PDF?)."]);
+                row["issues"] = json!([enedi_core::pack_harvest::pdf_fault(&extracted)]);
                 row["selected"] = json!(false);
                 continue;
             }
-            pdf_texts.push(text.clone());
+            pdf_texts.push((at, text.clone()));
             let from_file = enedi_core::pack_harvest::title_from_stem(
                 std::path::Path::new(&rel)
                     .file_stem()
@@ -226,7 +230,11 @@ fn enrich_queue(queue: &mut Value, root: &str) -> Result<(), String> {
             .unwrap_or("Imported Pack")
             .to_string();
     }
-    let joined = pdf_texts.join("\n\n");
+    let joined = pdf_texts
+        .iter()
+        .map(|(_, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
     let setup = if pdf_texts.is_empty() {
         String::new()
     } else {
@@ -263,6 +271,11 @@ fn enrich_queue(queue: &mut Value, root: &str) -> Result<(), String> {
     queue["ops"] = json!(ops);
     queue["kit"] = kit;
     queue["ai_issues"] = json!(["heuristic scaffold"]);
+    let title = queue["title"].as_str().unwrap_or("").to_string();
+    let ruleset = queue["ruleset"].as_str().unwrap_or("").to_string();
+    let ops = queue["ops"].as_array().cloned().unwrap_or_default();
+    let document = apply_ops(&minimal_document(&ruleset, "imported-pack", &title), &ops)?;
+    enedi_core::pack_harvest::note_unplaced(queue, &pdf_texts, PDF_CHARS, &document);
     Ok(())
 }
 

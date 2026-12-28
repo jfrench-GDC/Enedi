@@ -78,7 +78,11 @@ fn requirement_28_a_scenario_goes_in_and_out_and_plays_the_same() {
 
     let seat = campaign_from_scenario(&outside.join("quay.yaml"), "desk").unwrap();
     let store = dir.join("desk.sqlite");
-    let host = Arc::new(NativeHost::open(store.to_str().unwrap(), "desk", seat).unwrap());
+    let host = Arc::new(
+        NativeHost::open(store.to_str().unwrap(), "desk", seat)
+            .unwrap()
+            .with_scenario(library.join("quay.yaml").to_str().unwrap(), false),
+    );
     host.request(json!({"op": "tokens", "host_token": "host-token", "guest_token": "guest-token"}))
         .unwrap();
     let listener = serve(Arc::clone(&host), "127.0.0.1:0").unwrap();
@@ -147,6 +151,25 @@ fn requirement_28_a_scenario_goes_in_and_out_and_plays_the_same() {
     );
     assert_eq!(open["revision"], saved["revision"]);
     assert!(open["journal_text"].as_str().unwrap().contains("by night"));
+
+    // The table plays this file, so it stays. Another one may go.
+    let remove = "/api/studio/scenario-remove";
+    let named = json!({"file": "quay.yaml", "revision": saved["revision"]});
+    let (status, kept) = ask(addr, "host-token", "POST", remove, &named);
+    assert_eq!(status, 400, "{kept}");
+    assert!(kept["error"].as_str().unwrap().contains("is playing"));
+    assert!(library.join("quay.yaml").is_file());
+    let (_, spare) = ask(
+        addr,
+        "host-token",
+        "POST",
+        save,
+        &json!({"file": "spare.yaml", "text": text.replace("id: quay\ntitle", "id: spare\ntitle")}),
+    );
+    let named = json!({"file": "spare.yaml", "revision": spare["revision"]});
+    let (status, gone) = ask(addr, "host-token", "POST", remove, &named);
+    assert_eq!(status, 200, "{gone}");
+    assert!(!library.join("spare.yaml").exists());
 
     // Out as JSON, into another library, and onto a table.
     let away = scenario_file::export(&library, "quay.yaml", "json", &dir.join("out")).unwrap();

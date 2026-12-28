@@ -413,7 +413,7 @@ mod disk {
         let next = Source {
             text: format!(
                 "# Copied by the scenario editor.\n{}",
-                serde_yaml::to_string(&document).map_err(|err| err.to_string())?
+                crate::yaml_out::to_string(&document)?
             ),
             journal,
         };

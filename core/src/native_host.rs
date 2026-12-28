@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -35,6 +36,7 @@ pub struct NativeHost {
     public_url: String,
     lan: bool,
     turn: AtomicBool,
+    asked: Mutex<Option<Asked>>,
     running: Mutex<Running>,
 }
 
@@ -59,11 +61,19 @@ pub enum Launch {
 }
 
 /// One turn with the model. The table takes the next when this is dropped.
-pub struct PendingTurn<'a>(&'a AtomicBool);
+pub struct PendingTurn<'a>(&'a NativeHost);
+
+/// The turn whose reply has not come yet: who said the line, and how to stop
+/// waiting for it.
+struct Asked {
+    seat: String,
+    stop: Sender<Option<Value>>,
+}
 
 impl Drop for PendingTurn<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        self.0.forget_reply();
+        self.0.turn.store(false, Ordering::Release);
     }
 }
 
@@ -130,6 +140,7 @@ impl NativeHost {
             public_url: String::new(),
             lan: false,
             turn: AtomicBool::new(false),
+            asked: Mutex::new(None),
             running: Mutex::new(Running {
                 seed,
                 ..Running::default()
@@ -199,11 +210,65 @@ impl NativeHost {
         self.turn
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
-            .then_some(PendingTurn(&self.turn))
+            .then(|| PendingTurn(self))
     }
 
     pub fn turn_pending(&self) -> bool {
         self.turn.load(Ordering::Acquire)
+    }
+
+    /// Wait for `ask`, which `seat` started. `None` when someone stopped it: the
+    /// reply may still come, and nobody reads it.
+    pub fn wait_for_reply(
+        &self,
+        seat: &str,
+        ask: impl FnOnce() -> Value + Send + 'static,
+    ) -> Option<Value> {
+        let (stop, heard) = channel();
+        let answer = stop.clone();
+        *self.asked.lock().unwrap_or_else(|err| err.into_inner()) = Some(Asked {
+            seat: seat.to_string(),
+            stop,
+        });
+        std::thread::spawn(move || {
+            // A fault in the request reads as a model that did not answer.
+            let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(ask));
+            let _ = answer.send(Some(reply.unwrap_or(Value::Null)));
+        });
+        let reply = heard.recv().ok().flatten();
+        // From here the reply is being applied, so it is too late to stop it.
+        if self.forget_reply() {
+            reply
+        } else {
+            None
+        }
+    }
+
+    fn forget_reply(&self) -> bool {
+        let mut asked = self.asked.lock().unwrap_or_else(|err| err.into_inner());
+        asked.take().is_some()
+    }
+
+    /// Stop waiting for the model. The seat that spoke may, and so may the GM.
+    /// False when no reply is awaited, or it is not theirs to stop.
+    pub fn stop_reply(&self, seat: &str, gm: bool) -> bool {
+        let mut asked = self.asked.lock().unwrap_or_else(|err| err.into_inner());
+        if !asked.as_ref().is_some_and(|turn| gm || turn.seat == seat) {
+            return false;
+        }
+        asked
+            .take()
+            .is_some_and(|turn| turn.stop.send(None).is_ok())
+    }
+
+    /// Whether this seat may stop the reply the table waits for, or could stop
+    /// one to its own line.
+    pub fn may_stop_reply(&self, seat: &str, gm: bool) -> bool {
+        let asked = self.asked.lock().unwrap_or_else(|err| err.into_inner());
+        match asked.as_ref() {
+            Some(turn) => gm || turn.seat == seat,
+            None => self.ai.is_some() && !gm && !self.turn_pending(),
+        }
     }
 
     pub fn remember_catalog_view(&self, key: String, view: &Value) {
@@ -314,7 +379,7 @@ impl NativeHost {
     /// The scenario file on the table, for the GM's design sheet.
     pub fn read_scenario(&self) -> Result<Value, String> {
         let path = self.scenario().ok_or(NO_SCENARIO)?;
-        let held = scenario_file::read(&path)?;
+        let held = running_source(&path)?;
         let (document, _) = scenario_parts(&held)?;
         let mut reply = scenario_edit::check(&document);
         reply["revision"] = json!(held.revision());
@@ -326,7 +391,7 @@ impl NativeHost {
     /// refusal leaves the file and the game as they were.
     pub fn save_scenario(&self, body: &Value) -> Result<Value, String> {
         let path = self.scenario().ok_or(NO_SCENARIO)?;
-        let held = scenario_file::read(&path)?;
+        let held = running_source(&path)?;
         let revision = held.revision();
         if body["revision"].as_str() != Some(revision.as_str()) {
             return Err(scenario_file::CHANGED.into());
@@ -618,6 +683,17 @@ fn scenario_id(campaign: &Value) -> Option<&str> {
 const NO_SCENARIO: &str = "This table was not started from a scenario file.";
 
 /// A table file's scenario, and what it carries beside it.
+/// The running scenario's file. The game goes on from its save without it.
+fn running_source(path: &Path) -> Result<scenario_file::Source, String> {
+    if !path.is_file() {
+        return Err(
+            "This table's scenario file is no longer in the library, so it cannot be edited. The game goes on from its save."
+                .into(),
+        );
+    }
+    scenario_file::read(path)
+}
+
 fn scenario_parts(held: &scenario_file::Source) -> Result<(Value, Map<String, Value>), String> {
     let journal = held.journal.as_ref().map(|(_, text)| text.as_str());
     let (scenario, beside) = content::table_text(&held.text, journal)?;

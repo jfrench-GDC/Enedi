@@ -921,7 +921,7 @@ fn story(s: &Studio, k: &Kit) -> El {
         };
     }
     if let Some(line) = wait_pill_text(s) {
-        page = page.child(think_pill(k, &line));
+        page = page.child(think_pill(k, &line, stops_turn(s)));
     }
     if s.desk_face == DeskFace::Player
         && authored_panel(state).is_some()
@@ -984,16 +984,16 @@ fn foe_cards(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
 pub(crate) fn campaign_ending(state: &Value) -> Option<&'static str> {
     let pc = state.get("pc").unwrap_or(&Value::Null);
     if truth(pc, "dead")
-        || string(state, "status") == "lost"
         || array(pc, "conditions").iter().any(|v| {
             v.as_str() == Some("dead") || string(v, "id") == "dead" || string(v, "name") == "dead"
         })
     {
-        Some("You died")
-    } else if string(state, "status") == "won" {
-        Some("Case closed")
-    } else {
-        None
+        return Some("You died");
+    }
+    match string(state, "status").as_str() {
+        "won" => Some("Case closed"),
+        "lost" | "ended" => Some("The game is over"),
+        _ => None,
     }
 }
 
@@ -1863,8 +1863,8 @@ fn story_mode(k: &Kit, label: &str, on: bool, mode: &'static str) -> El {
         })
 }
 
-fn think_pill(k: &Kit, line: &str) -> El {
-    row()
+fn think_pill(k: &Kit, line: &str, stop: bool) -> El {
+    let pill = row()
         .items_center()
         .gap(8.0)
         .px(16.0)
@@ -1887,8 +1887,28 @@ fn think_pill(k: &Kit, line: &str) -> El {
                     ..k.ty.small
                 })
                 .color(shell::color("#e7dcc8")),
+        );
+    let pill = if stop {
+        pill.child(
+            Button::new("Stop the GM")
+                .on_press(|s: &mut Studio| s.stop_turn())
+                .build(k)
+                .key("stop-turn"),
         )
-        .key("think-pill")
+    } else {
+        pill
+    };
+    pill.key("think-pill")
+}
+
+/// Whether the desk waits for a reply from the model that this seat may stop.
+fn stops_turn(s: &Studio) -> bool {
+    let Some(state) = s.table_state.as_ref() else {
+        return false;
+    };
+    let said = crate::table::pending_action().is_some_and(|(path, _)| path == "/api/turn");
+    truth(state, "can_stop_turn")
+        && (truth(state, "turn_pending") || (said && s.desk_face == DeskFace::Player))
 }
 
 fn composer(s: &Studio, k: &Kit) -> El {
@@ -8570,7 +8590,11 @@ fn wait_pill_text(s: &Studio) -> Option<String> {
     };
     let system = state.get("system").cloned().unwrap_or(Value::Null);
     let line = wait_line(&system, state, &path, &body);
-    if line.is_empty() { None } else { Some(line) }
+    if !line.is_empty() {
+        return Some(line);
+    }
+    // A table with a model and no words of its own still says why it waits.
+    stops_turn(s).then(|| "The GM is answering…".to_string())
 }
 
 pub fn wait_line(system: &Value, state: &Value, path: &str, body: &str) -> String {
@@ -8764,6 +8788,28 @@ fn a_waiting_roll_offers_continue_to_the_rolling_seat_only() {
     let watching = desk(false);
     assert!(watching.find("roll-wait").is_some());
     assert!(watching.find("roll-continue").is_none());
+}
+
+#[test]
+fn only_a_seat_that_may_stop_the_gm_is_offered_the_button() {
+    let desk = |may: bool, pending: bool| {
+        let mut studio = Studio::sample();
+        studio.surface = crate::model::Surface::Desk;
+        studio.desk_face = DeskFace::Player;
+        studio.table_state = Some(serde_json::json!({
+            "seated": true,
+            "pc": {"id": "pc", "name": "Elspeth"},
+            "present": [],
+            "turn_pending": pending,
+            "can_stop_turn": may,
+        }));
+        let mut rt = rune::Runtime::new(studio, crate::view, (1200.0, 760.0), rune::Env::default());
+        rt.frame(0.0);
+        rt.find("stop-turn").is_some()
+    };
+    assert!(desk(true, true));
+    assert!(!desk(false, true), "another player's line");
+    assert!(!desk(true, false), "nothing to stop");
 }
 
 #[test]

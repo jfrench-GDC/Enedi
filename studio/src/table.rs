@@ -428,6 +428,27 @@ pub fn clear_seat() {
     }
 }
 
+/// Ask the table to stop waiting for the model. This does not queue behind the
+/// line it stops, whose own request then ends and brings the desk up to date.
+pub fn stop_turn(port: u16, token: &str, gm: bool) {
+    let token = token.to_string();
+    #[cfg(not(target_arch = "wasm32"))]
+    thread::spawn(move || {
+        crate::native_table::desk_http(
+            port,
+            &token,
+            gm,
+            "POST",
+            "/api/turn/stop",
+            Some(&Value::Null),
+        )
+    });
+    #[cfg(target_arch = "wasm32")]
+    crate::net::spawn(async move {
+        let _ = call(port, &token, gm, "POST", "/api/turn/stop", Some("{}")).await;
+    });
+}
+
 pub fn busy() -> bool {
     inbox().busy.load(Ordering::SeqCst)
 }

@@ -411,6 +411,7 @@ fn gm_error(message: &str) {
 }
 
 fn wire_gm() {
+    wire_stop(gm_error);
     if let Some(commit) = by_id("commit") {
         let handler = Closure::wrap(Box::new(move |_event: Event| {
             spawn_local(send_gm_turn());
@@ -518,6 +519,7 @@ fn render_gm() {
     let Some(state) = GM.with(|desk| desk.borrow().state.clone()) else {
         return;
     };
+    show_stop(&state, false);
     set_text(
         "scenario",
         state
@@ -769,6 +771,29 @@ fn render_gm_enemies(state: &serde_json::Value) {
     set_html("enemies", &html);
 }
 
+/// Show the button that stops the model while this seat may use it. `sent` says
+/// the line is this page's own, which no reply has told the page about yet.
+fn show_stop(state: &serde_json::Value, sent: bool) {
+    let waiting = sent || state["turn_pending"] == true;
+    set_hidden("stop-turn", !(waiting && state["can_stop_turn"] == true));
+}
+
+fn wire_stop(fail: fn(&str)) {
+    let Some(stop) = by_id("stop-turn") else {
+        return;
+    };
+    let handler = Closure::wrap(Box::new(move |_event: Event| {
+        spawn_local(async move {
+            // The line's own request brings the page up to date.
+            if let Err(err) = api("/api/turn/stop", Some(serde_json::json!({}))).await {
+                fail(&err.message);
+            }
+        });
+    }) as Box<dyn FnMut(Event)>);
+    let _ = stop.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
+    handler.forget();
+}
+
 async fn send_gm_turn() {
     if GM.with(|desk| desk.borrow().busy || desk.borrow().blocked.is_some()) {
         return;
@@ -836,6 +861,7 @@ fn player_error(message: &str) {
 }
 
 fn wire_player() {
+    wire_stop(player_error);
     if let Some(commit) = by_id("commit") {
         let handler = Closure::wrap(Box::new(move |_event: Event| {
             spawn_local(send_player_turn());
@@ -978,6 +1004,7 @@ fn render_player() {
     let Some(state) = PLAYER.with(|desk| desk.borrow().state.clone()) else {
         return;
     };
+    show_stop(&state, false);
     crate::chargen::sync(&state);
     set_text(
         "where",
@@ -1479,6 +1506,11 @@ async fn send_player_turn() {
     }
     bind::set_input("input", "");
     player_begin_mutation();
+    PLAYER.with(|desk| {
+        if let Some(state) = &desk.borrow().state {
+            show_stop(state, true);
+        }
+    });
     match api("/api/turn", Some(serde_json::json!({ "text": text }))).await {
         Ok(state) => {
             PLAYER.with(|desk| desk.borrow_mut().state = Some(state));
@@ -1497,5 +1529,6 @@ async fn send_player_turn() {
             });
         }
     }
+    set_hidden("stop-turn", true);
     player_end_mutation();
 }

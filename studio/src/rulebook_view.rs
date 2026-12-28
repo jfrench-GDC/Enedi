@@ -688,7 +688,8 @@ fn reading_section(s: &Studio, k: &Kit, section: &crate::model::ReadingSection) 
             );
         }
     }
-    let tested = (section.kind == "procedure").then(|| s.try_evidence(&section.id));
+    let tested = matches!(section.kind.as_str(), "procedure" | "derived")
+        .then(|| s.try_evidence(&section.id));
     if let Some((result, current)) = tested.flatten() {
         let case = section.id.clone();
         let line = if current {
