@@ -328,6 +328,11 @@ def describe_result(r: dict) -> str:
         return text + (" It breaks." if r.get("broken") else "") + "."
     if kind == "check":
         res = r.get("result") or {}
+        if res.get("level") and res.get("roll") is None:
+            # Only a percentile check has one roll and a rating. The rest say what fell.
+            faces = ", ".join(str(face) for face in res.get("dice") or [res.get("natural")])
+            level = str(res["level"]).replace("-", " ").capitalize()
+            return f"{res.get('ability', 'check')}: rolled {faces} for {res.get('total')}. {level}."
         if res.get("level"):
             return (f"{res.get('ability', 'check')}: {res.get('roll')} is a {res.get('level')} "
                     f"(rating {res.get('value')}, {res.get('difficulty')} needed).")

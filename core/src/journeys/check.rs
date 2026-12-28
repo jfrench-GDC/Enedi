@@ -1,5 +1,6 @@
 //! Every static problem in a journeys section, with the control that owns it
 //! and what to do about it.
+use super::chains::{endless_alarm, endless_arrival};
 use super::expand::{aims_at_target, expand};
 use super::{Boost, Check, Deed, Dice, Effect, Harm, Journeys, Need, Who, VERSION};
 use serde::Serialize;
@@ -706,6 +707,20 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
                 );
             }
         }
+    }
+    if let Some(index) = endless_alarm(&book, doc) {
+        report.say(
+            &format!("alarms.{index}"),
+            "This clock fills itself again as soon as it empties, so the turn never ends.",
+            "Turn off the reset, or move the clocks by less than it takes to fill them.",
+        );
+    }
+    if let Some(index) = endless_arrival(&book) {
+        report.say(
+            &format!("cards.triggers.{index}"),
+            "These draws send the same cards round forever.",
+            "Leave out the draw that puts the cards back.",
+        );
     }
     for (index, row) in book.beats.iter().enumerate() {
         let at = format!("beats.{index}");
