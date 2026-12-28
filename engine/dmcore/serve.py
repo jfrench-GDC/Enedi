@@ -5278,7 +5278,8 @@ def catalog_worker_main(args) -> int:
             args.scenario, db=args.db, campaign_id=args.campaign,
             provider=provider, seed=args.seed, reset=args.reset,
             token="catalog-worker", manual=isinstance(provider, ScriptedProvider),
-            validate=True, force=args.force,
+            validate=True, force=args.force, play_source=args.play_source,
+            deterministic=not args.non_deterministic,
         )
     except (OSError, ValueError) as exc:
         print(exc, file=sys.stderr)
@@ -5348,102 +5349,56 @@ def table_ai_env(provider: str, *, model: str | None = None,
     return env
 
 
+def native_host_command(*flags: str, scenario: str, seed: int | None = None,
+                        ai: dict[str, str] | None = None) -> tuple[list[str], dict[str, str]]:
+    """The native host's arguments and environment for one scenario."""
+    binary = native_host_bin()
+    if not binary:
+        raise FileNotFoundError("enedi_host")
+    engine = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    env = os.environ.copy()
+    env.update(ai or {})
+    env.setdefault("DM_PYTHON", sys.executable)
+    env.setdefault("DM_ENGINE_DIR", engine)
+    env.setdefault("DM_CONTENT", engine)
+    if seed is not None:
+        env["ENEDI_CATALOG_SEED"] = str(seed)
+    return [binary, *flags, "--scenario", os.path.abspath(scenario)], env
+
+
 def start_native_live(
-    *,
+    *flags: str,
     scenario: str,
     db: str,
     campaign: str,
     host: str,
     port: int,
-    reset: bool,
     seed: int | None,
     token: str | None,
-    guest_token: str | None,
     ai: dict[str, str] | None = None,
 ) -> int | None:
     """Serve the live table from enedi_host. Python stays the catalogue worker."""
-    binary = native_host_bin()
-    if not binary:
-        return None
-    import secrets
     import subprocess
 
-    host_token = token or secrets.token_urlsafe(24)
-    guest = guest_token or secrets.token_urlsafe(24)
-    bind_host = "127.0.0.1" if host in ("127.0.0.1", "localhost") else host
-    if bind_host == "0.0.0.0":
-        bind_host = "0.0.0.0"
-    bind = f"{bind_host}:{port}"
-    env = os.environ.copy()
-    env["ENEDI_HOST_TOKEN"] = host_token
-    env["ENEDI_GUEST_TOKEN"] = guest
-    env.update(ai or {})
-    env.setdefault("DM_PYTHON", sys.executable)
-    engine = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    env.setdefault("DM_ENGINE_DIR", engine)
-    env.setdefault("DM_CONTENT", engine)
-    if seed is not None:
-        env["ENEDI_CATALOG_SEED"] = str(seed)
-    web = env.get("DM_STUDIO_WEB") or ""
-    if not web:
-        candidate = os.path.abspath(os.path.join(engine, "..", "studio", "target", "web"))
-        if os.path.isfile(os.path.join(candidate, "app_bg.wasm")):
-            env["DM_STUDIO_WEB"] = candidate
-    args = [
-        binary,
-        "--db",
-        db,
-        "--campaign",
-        campaign,
-        "--bind",
-        bind,
-        "--scenario",
-        os.path.abspath(scenario),
-    ]
-    if reset:
-        args.append("--reset")
-    child = subprocess.Popen(
-        args,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    assert child.stdout is not None
-    addr = ""
-    deadline = __import__("time").time() + 20
-    while __import__("time").time() < deadline:
-        line = child.stdout.readline()
-        if not line and child.poll() is not None:
-            print(child.stdout.read(), file=sys.stderr)
-            return 1
-        if line.startswith("enedi-host "):
-            addr = line.split(" ", 1)[1].strip()
-            break
-    if not addr:
-        child.kill()
-        print("the native host did not start", file=sys.stderr)
-        return 1
-    bound_port = int(addr.rsplit(":", 1)[-1])
-    print(f"enedi-host {addr}", flush=True)
-    print(f"  http://127.0.0.1:{bound_port}/gm?k={host_token}", flush=True)
-    print(f"  http://127.0.0.1:{bound_port}/join?k={guest}", flush=True)
-
-    def _drain() -> None:
-        if child.stdout is None:
-            return
-        for _line in child.stdout:
-            pass
-
-    __import__("threading").Thread(target=_drain, daemon=True).start()
+    try:
+        args, env = native_host_command(*flags, "--print-links", scenario=scenario,
+                                        seed=seed, ai=ai)
+    except FileNotFoundError:
+        return None
+    if host == "localhost":
+        host = "127.0.0.1"
+    os.makedirs(os.path.dirname(os.path.abspath(db)), exist_ok=True)
+    args += ["--db", db, "--campaign", campaign, "--bind", f"{host}:{port}"]
+    env["ENEDI_HOST_TOKEN"] = token or secrets.token_urlsafe(24)
+    env["ENEDI_GUEST_TOKEN"] = secrets.token_urlsafe(24)
+    if not env.get("DM_STUDIO_WEB"):
+        web = os.path.join(env["DM_ENGINE_DIR"], "..", "studio", "target", "web")
+        if os.path.isfile(os.path.join(web, "app_bg.wasm")):
+            env["DM_STUDIO_WEB"] = os.path.abspath(web)
+    child = subprocess.Popen(args, env=env)
     try:
         return child.wait()
     except KeyboardInterrupt:
-        child.terminate()
-        try:
-            child.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            child.kill()
         return 0
     finally:
         if child.poll() is None:
@@ -5490,19 +5445,31 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="apply catalogue builtins for the native host; do not serve HTTP",
     )
+    p.add_argument(
+        "--catalog-check",
+        action="store_true",
+        help="print what the catalogue builtins find wrong with the scenario",
+    )
     args = p.parse_args(argv)
+    if args.catalog_check:
+        print(json.dumps(load_scenario(args.scenario).builtin_issues()))
+        return 0
     if args.catalog_worker:
         return catalog_worker_main(args)
+    flags = ["--play-source", args.play_source]
+    flags += [name for name, on in (("--reset", args.reset), ("--force", args.force),
+                                    ("--non-deterministic", args.non_deterministic)) if on]
+    if args.public_url:
+        flags += ["--public-url", args.public_url]
     native = start_native_live(
+        *flags,
         scenario=args.scenario,
         db=args.db,
         campaign=args.campaign,
         host=args.host,
         port=args.port,
-        reset=args.reset,
         seed=args.seed,
         token=args.token,
-        guest_token=None,
         ai=table_ai_env(args.provider, model=args.model, decider=args.decider,
                         manual=args.manual),
     )

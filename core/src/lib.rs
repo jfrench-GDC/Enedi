@@ -45,6 +45,7 @@ mod python_persist;
 pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
+pub mod scenario_check;
 pub mod scenario_play;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario_seed;
@@ -57,6 +58,8 @@ pub mod stats;
 pub mod store;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_ai;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod table_cli;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
 pub mod try_it;

@@ -26,6 +26,8 @@ pub struct NativeHost {
     /// What each seat last read from the worker, shown while it is narrating.
     catalog_views: Mutex<BTreeMap<String, Value>>,
     ai: Option<TableAi>,
+    public_url: String,
+    lan: bool,
     turn: AtomicBool,
 }
 
@@ -97,6 +99,8 @@ impl NativeHost {
             catalog: Mutex::new(None),
             catalog_views: Mutex::new(BTreeMap::new()),
             ai: None,
+            public_url: String::new(),
+            lan: false,
             turn: AtomicBool::new(false),
         })
     }
@@ -105,6 +109,30 @@ impl NativeHost {
     pub fn with_ai(mut self, ai: Option<TableAi>) -> Self {
         self.ai = ai;
         self
+    }
+
+    /// Where a guest can reach this table: a public address, or the local network.
+    pub fn with_invites(mut self, public_url: &str, lan: bool) -> Self {
+        self.public_url = public_url.to_string();
+        self.lan = lan;
+        self
+    }
+
+    /// The link to send a guest. `host_header` is how the host reached the desk.
+    pub fn invite(&self, host_header: &str, port: u16) -> String {
+        let lan = if self.lan {
+            crate::table_host::lan_ips()
+        } else {
+            Vec::new()
+        };
+        crate::table_host::join_url(
+            &self.public_url,
+            host_header,
+            port,
+            "",
+            &self.guest_token(),
+            &lan,
+        )
     }
 
     pub fn table_ai(&self) -> Option<&TableAi> {
@@ -138,6 +166,7 @@ impl NativeHost {
         scenario: &str,
         reset: bool,
         seed: Option<&str>,
+        extra: &[String],
     ) -> Result<(), String> {
         let worker = CatalogWorker::start(
             std::path::Path::new(scenario),
@@ -146,6 +175,7 @@ impl NativeHost {
             reset,
             seed,
             self.ai.is_none(),
+            extra,
         )?;
         *self.catalog.lock().map_err(|err| err.to_string())? = Some(worker);
         Ok(())
@@ -250,6 +280,36 @@ impl NativeHost {
             Ok(response)
         }
     }
+}
+
+/// Whether this file holds a table under this name.
+pub fn is_saved(path: &str, campaign_id: &str) -> bool {
+    if !std::path::Path::new(path).is_file() {
+        return false;
+    }
+    let hosted = call(json!({"op": "restore", "path": path, "campaign_id": campaign_id}))
+        .is_ok_and(|reply| {
+            reply
+                .pointer("/state/campaigns")
+                .and_then(|campaigns| campaigns.get(campaign_id))
+                .is_some()
+        });
+    hosted || saved_campaign(path, campaign_id).is_some() || has_head(path, campaign_id)
+}
+
+/// The Python server saved each fresh start under its own name and kept the
+/// table's name as a pointer to the latest.
+fn has_head(path: &str, slot: &str) -> bool {
+    Store::open(path).is_ok_and(|store| {
+        store
+            .connection()
+            .query_row(
+                "SELECT 1 FROM campaign_heads WHERE slot = ?1",
+                [slot],
+                |_| Ok(()),
+            )
+            .is_ok()
+    })
 }
 
 fn saved_campaign(path: &str, campaign_id: &str) -> Option<Value> {

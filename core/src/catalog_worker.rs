@@ -8,6 +8,8 @@ use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
+use crate::store::Store;
+
 pub struct CatalogWorker {
     child: Child,
     stdin: Mutex<ChildStdin>,
@@ -22,37 +24,23 @@ impl CatalogWorker {
         reset: bool,
         seed: Option<&str>,
         manual: bool,
+        extra: &[String],
     ) -> Result<Self, String> {
-        let python = python_program();
-        let engine = engine_dir();
         let catalog_db = catalog_database(database);
         if let Some(parent) = Path::new(&catalog_db).parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let mut command = Command::new(&python);
+        adopt_saved_tables(database, &catalog_db)?;
+        let mut command = worker_command("--catalog-worker", scenario);
         command
-            .arg("-m")
-            .arg("dmcore.serve")
-            .arg("--catalog-worker")
-            .arg("--scenario")
-            .arg(scenario)
             .arg("--db")
             .arg(&catalog_db)
             .arg("--campaign")
             .arg(campaign_id)
-            .current_dir(&engine)
-            .env("PYTHONPATH", python_path(&engine))
-            .env("PYTHONUTF8", "1")
-            .env("PYTHONIOENCODING", "utf-8")
-            .env("PYTHONUNBUFFERED", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        // A campaign on an earlier package version plays that version's files.
-        // The desk goes on serving the library in DM_CONTENT.
-        if let Ok(content) = std::env::var("ENEDI_TABLE_CONTENT") {
-            command.env("DM_CONTENT", content);
-        }
+        command.args(extra);
         if manual {
             command.arg("--manual");
         }
@@ -133,8 +121,77 @@ impl Drop for CatalogWorker {
     }
 }
 
+fn worker_command(mode: &str, scenario: &Path) -> Command {
+    let engine = engine_dir();
+    let scenario = scenario
+        .canonicalize()
+        .unwrap_or_else(|_| scenario.to_path_buf());
+    let mut command = Command::new(python_program());
+    command
+        .arg("-m")
+        .arg("dmcore.serve")
+        .arg(mode)
+        .arg("--scenario")
+        .arg(scenario)
+        .current_dir(&engine)
+        .env("PYTHONPATH", python_path(&engine))
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONUNBUFFERED", "1");
+    // A campaign on an earlier package version plays that version's files.
+    // The desk goes on serving the library in DM_CONTENT.
+    if let Ok(content) = std::env::var("ENEDI_TABLE_CONTENT") {
+        command.env("DM_CONTENT", content);
+    }
+    command
+}
+
+/// What the catalogue builtins find wrong with a scenario.
+pub fn check(scenario: &Path) -> Result<Vec<String>, String> {
+    let done = worker_command("--catalog-check", scenario)
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|err| format!("the catalogue check did not start: {err}"))?;
+    let text = String::from_utf8_lossy(&done.stdout);
+    text.lines()
+        .last()
+        .and_then(|line| serde_json::from_str(line).ok())
+        .ok_or_else(|| "the catalogue check did not finish".into())
+}
+
 pub(crate) fn catalog_database(database: &str) -> String {
     format!("{database}.catalog.sqlite")
+}
+
+/// Tables saved before the native host kept catalogue play in the main file.
+/// The worker starts from a copy of them, and the main file keeps its own.
+fn adopt_saved_tables(database: &str, catalog_db: &str) -> Result<(), String> {
+    if Path::new(catalog_db).exists() || !Path::new(database).is_file() {
+        return Ok(());
+    }
+    let failed = |err: String| format!("the saved tables could not be copied: {err}");
+    let store = Store::open(database).map_err(failed)?;
+    let saved: i64 = store
+        .connection()
+        .query_row("SELECT COUNT(*) FROM campaigns", [], |row| row.get(0))
+        .map_err(|err| failed(err.to_string()))?;
+    if saved == 0 {
+        return Ok(());
+    }
+    // The copy gets its name only when it is whole.
+    let part = format!("{catalog_db}.part");
+    let _ = std::fs::remove_file(&part);
+    store
+        .connection()
+        .execute("VACUUM INTO ?1", [&part])
+        .map_err(|err| failed(err.to_string()))?;
+    let copy = Store::open(&part).map_err(failed)?;
+    // Seats and invites belong to the host.
+    copy.connection()
+        .execute("DELETE FROM session_host", [])
+        .map_err(|err| failed(err.to_string()))?;
+    copy.close().map_err(|err| failed(err.1))?;
+    std::fs::rename(&part, catalog_db).map_err(|err| failed(err.to_string()))
 }
 
 fn python_program() -> String {

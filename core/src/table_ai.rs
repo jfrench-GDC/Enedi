@@ -196,23 +196,38 @@ pub fn narrate(host: &NativeHost, connection_id: &str, words: &str) -> Result<()
     })))
 }
 
+/// Run `then` on a connection the host opens for itself and closes after.
+pub fn hosted<T>(
+    host: &NativeHost,
+    then: impl FnOnce(&str, &str) -> Result<T, String>,
+) -> Result<T, String> {
+    let own = Narrator::join(host)?;
+    then(&own.connection_id, &own.connection_token)
+}
+
 /// The host's own connection for one reply. It leaves the table when dropped.
 struct Narrator<'a> {
     host: &'a NativeHost,
     connection_id: String,
+    connection_token: String,
 }
 
 impl<'a> Narrator<'a> {
     fn join(host: &'a NativeHost) -> Result<Self, String> {
-        let narrator = Self {
+        let mut narrator = Self {
             host,
             connection_id: crate::native_desk::fresh_id("table-ai"),
+            connection_token: String::new(),
         };
-        accepted(host.request(json!({
+        let joined = host.request(json!({
             "op": "authenticate",
             "connection_id": narrator.connection_id,
             "token": host.host_token(),
-        })))?;
+        }))?;
+        if let Some(token) = joined.get("connection_token").and_then(Value::as_str) {
+            narrator.connection_token = token.into();
+        }
+        accepted(Ok(joined))?;
         accepted(host.request(json!({
             "op": "attach",
             "connection_id": narrator.connection_id,

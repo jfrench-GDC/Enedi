@@ -1,11 +1,14 @@
 //! Native table host process. Studio starts this for procedure and catalogue
 //! tables. A catalogue table also starts the Python builtins worker.
+//!
+//! `--validate`, `--import`, `--print-state` and `--demo` answer and exit.
 
 use std::env;
 use std::sync::Arc;
 
 use enedi_core::native_host::{serve, serve_forever, NativeHost};
 use enedi_core::table_ai::TableAi;
+use enedi_core::table_cli;
 use serde_json::json;
 
 fn main() {
@@ -15,6 +18,11 @@ fn main() {
     let mut seed = String::new();
     let mut scenario = String::new();
     let mut reset = false;
+    let mut resume = false;
+    let mut links = false;
+    let mut public_url = String::new();
+    let mut worker = Vec::new();
+    let mut mode = String::new();
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -24,11 +32,35 @@ fn main() {
             "--seed" => seed = args.next().unwrap_or(seed),
             "--scenario" => scenario = args.next().unwrap_or(scenario),
             "--reset" => reset = true,
+            "--resume" => resume = true,
+            "--print-links" => links = true,
+            "--public-url" => public_url = args.next().unwrap_or(public_url),
+            // Only the catalogue worker reads these.
+            "--force" | "--non-deterministic" => worker.push(arg),
+            "--play-source" => {
+                worker.push(arg);
+                worker.extend(args.next());
+            }
+            "--validate" | "--import" | "--print-state" | "--demo" => mode = arg,
             other => {
                 eprintln!("unknown argument {other}");
                 std::process::exit(2);
             }
         }
+    }
+    let dice = env::var("ENEDI_CATALOG_SEED").ok();
+    match mode.as_str() {
+        "--validate" => return finish(table_cli::validate(&scenario)),
+        "--import" => return finish(table_cli::import(&scenario)),
+        "--demo" => {
+            let played = table_cli::demo(&scenario, dice.as_deref(), &mut std::io::stdout());
+            return finish(played.map(|()| String::new()));
+        }
+        _ => {}
+    }
+    if resume && !enedi_core::native_host::is_saved(&path, &campaign_id) {
+        eprintln!("no saved table is called {campaign_id}");
+        std::process::exit(1);
     }
     if reset {
         if let Ok(mut store) = enedi_core::store::Store::open(&path) {
@@ -41,17 +73,20 @@ fn main() {
             eprintln!("{err}");
             std::process::exit(1);
         })
-        .with_ai(TableAi::from_env());
+        .with_ai(TableAi::from_env())
+        .with_invites(&public_url, !on_this_computer(&bind));
     if !scenario.is_empty()
         && enedi_core::scenario_seed::scenario_is_catalog(std::path::Path::new(&scenario))
             .unwrap_or(true)
     {
-        let catalog_seed = env::var("ENEDI_CATALOG_SEED").ok();
-        host.start_catalog(&scenario, reset, catalog_seed.as_deref())
+        host.start_catalog(&scenario, reset, dice.as_deref(), &worker)
             .unwrap_or_else(|err| {
                 eprintln!("{err}");
                 std::process::exit(1);
             });
+    }
+    if mode == "--print-state" {
+        return finish(table_cli::print_state(&host));
     }
     if !host.has_table_tokens() {
         let host_token = required_token("ENEDI_HOST_TOKEN");
@@ -73,8 +108,30 @@ fn main() {
     });
     let addr = listener.local_addr().expect("bound address");
     println!("enedi-host {addr}");
+    if links {
+        // A saved table keeps the tokens it had, so only the host knows them.
+        let port = addr.port();
+        println!("  http://127.0.0.1:{port}/gm?k={}", host.host_token());
+        println!("  {}", host.invite("", port));
+    }
     let _ = std::io::Write::flush(&mut std::io::stdout());
     serve_forever(host, listener);
+}
+
+fn on_this_computer(bind: &str) -> bool {
+    let host = bind.rsplit_once(':').map_or(bind, |(host, _)| host);
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+fn finish(answer: Result<String, String>) {
+    match answer {
+        Ok(text) if text.is_empty() => {}
+        Ok(text) => println!("{text}"),
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+    }
 }
 
 fn seed_campaign(seed: &str, scenario: &str, campaign_id: &str) -> serde_json::Value {

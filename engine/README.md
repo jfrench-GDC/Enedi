@@ -45,7 +45,7 @@ damage, or an item hand-over is decided by code, not "remembered" by the model.
 | `dmcore/gate.py` | The **situational D20 gate**: derived DC from environment + target + action, with a partial tier. |
 | `dmcore/serve.py` | **Solo phone + PC host**: a token-gated LAN server; the phone is a thin browser client. |
 | `dmcore/web/index.html` | The phone page: pool, hand, target, gate breakdown, commit button. |
-| `dmcore/cli.py` | Entry point: start / resume / validate / demo. |
+| `dmcore/cli.py` | Entry point: start / resume / validate / demo. The native host, `enedi_host`, does the work. |
 | `scenarios/nightmare_dicebound.yaml` | The dicebound scenario: the Dock, fog, the Marauder, gated/partial checks. |
 | `scenarios/ember_hollow.yaml` | The original demo scenario: a mystery, a combat, and a "give the guard the ring" transfer. |
 | `tests/` | ~600 pytest cases, fully deterministic (no model). |

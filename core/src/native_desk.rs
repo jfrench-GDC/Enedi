@@ -1267,16 +1267,12 @@ fn revision_of(snapshot: &Value) -> i64 {
 }
 
 fn join_url(host: &NativeHost, http: &HttpMessage) -> String {
-    let guest = host.guest_token();
     let host_header = header(http, "host");
     let port = host_header
         .rsplit_once(':')
         .and_then(|(_, port)| port.parse().ok())
         .unwrap_or(80);
-    crate::table_host::join_links("", port, "", &guest, false, &[])
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| format!("/join?k={guest}"))
+    host.invite(host_header, port)
 }
 
 fn token_role(host: &NativeHost, token: &str) -> Option<&'static str> {

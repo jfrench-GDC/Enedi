@@ -1,0 +1,18 @@
+{
+  "gm": [
+    "@move the-bridge",
+    "@check pc WIS 15",
+    "@transfer pc halven ring",
+    "@attack pc ashward"
+  ],
+  "model": [
+    {
+      "say": "We show Halven the signet and ask for passage to the Hollow.",
+      "reply": "Halven's hand drifts to his sword hilt, but he studies you a moment longer, as if remembering someone. 'You carry the Hollow's signet,' he says slowly. 'That changes things.'\n\n```json\n{\"actions\": [{\"type\": \"check\", \"actor\": \"pc\", \"ability\": \"CHA\", \"dc\": 13, \"purpose\": \"persuade Halven to grant passage\"}]}\n```"
+    },
+    {
+      "say": "We try to give Halven the ring again, but we already gave it to him.",
+      "reply": "The party, misreading the moment, offers Halven the ring once more, but they already gave it away.\n\n```json\n{\"actions\": [{\"type\": \"transfer\", \"from\": \"pc\", \"to\": \"halven\", \"item\": \"ring\"}]}\n```"
+    }
+  ]
+}
