@@ -1894,6 +1894,7 @@ class TestLibraryAndRules(unittest.TestCase):
                 urllib.request.urlopen(host._url("/api/library"))
             self.assertEqual(blocked.exception.code, 403)
             host._login()
+            host._get("/gm?k=test-token")
             library = host._get_json("/api/library")
             files = [row["file"] for row in library["scenarios"]]
             self.assertIn("nightmare_dicebound.yaml", files)

@@ -1,6 +1,7 @@
 """Scenario party fields each engine expects round-trip into the campaign entity."""
 from __future__ import annotations
 
+import os
 import unittest
 
 from dmcore.scenario import Scenario
