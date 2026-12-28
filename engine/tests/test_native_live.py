@@ -50,7 +50,10 @@ def _wait_join(proc: subprocess.Popen, timeout: float = 20) -> str:
 
 
 def _child_commands(pid: int) -> str:
-    return subprocess.check_output(["ps", "-o", "args=", "--ppid", str(pid)], text=True)
+    # macOS has no --ppid, so read every process and keep this one's children.
+    rows = subprocess.check_output(["ps", "-A", "-o", "ppid=,args="], text=True).splitlines()
+    split = [row.strip().partition(" ") for row in rows]
+    return "\n".join(args for parent, _, args in split if parent == str(pid))
 
 
 def _assert_child_is_enedi_host(proc: subprocess.Popen) -> None:
