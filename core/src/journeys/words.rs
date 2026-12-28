@@ -14,6 +14,12 @@ pub(crate) fn label(doc: &Value, list: &str, id: &str) -> String {
             .filter(|text| !text.is_empty())
             .map(str::to_string)
     };
+    // A pile is named on its own page, next to the pile.
+    if list == "zones" {
+        if let Some(name) = doc["presents"]["studio_piles"][id].as_str() {
+            return name.into();
+        }
+    }
     at(doc.pointer(&format!("/journeys/{list}")))
         .or_else(|| at(doc.get(list)))
         .unwrap_or_else(|| id.to_string())

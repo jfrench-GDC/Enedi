@@ -946,6 +946,7 @@ pub(crate) fn value_tabs(s: &Studio, k: &Kit) -> El {
         "cards" => "cards",
         "dice" => "dice",
         "check" => "check",
+        "play" => "play",
         _ => "rules",
     };
     paper::underline_tabs(
@@ -959,6 +960,7 @@ pub(crate) fn value_tabs(s: &Studio, k: &Kit) -> El {
             ("rules", "Rules"),
             ("dice", "Dice"),
             ("check", "Check"),
+            ("play", "Play"),
         ],
         section,
         |studio, kind| {
@@ -976,6 +978,9 @@ pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
     let section = focus(s, SECTION);
     if section == "piles" || section == "zones" {
         return Some(piles::page(s, k));
+    }
+    if section == "play" {
+        return Some(journeys_page::page(s, k));
     }
     if section == "dice" {
         return Some(dice::page(s, k));
@@ -1544,6 +1549,9 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
     let section = focus(s, SECTION);
     if section == "piles" || section == "zones" {
         return Some(piles::inspector(s, k));
+    }
+    if section == "play" {
+        return Some(journeys_page::inspector(s, k));
     }
     if section == "cards" {
         return Some(piles::card_inspector(s, k, &selected_card(s)));

@@ -300,18 +300,18 @@ class Journeys(unittest.TestCase):
             "commits": [{"id": "face", "label": "Face them", "from": "hand", "to": "spent", "icon": "sun",
                          "most": 1, "opposes": "hand",
                          "success": [{"do": "change", "resource": "store", "by": 1}]}],
-        }}, cards=[
+        }}, presents={"studio_piles": {"hand": "Hand", "row": "The stalls"}}, cards=[
             {"id": "spark", "label": "Spark", "icons": {"sun": 2}},
             {"id": "wave", "label": "Wave", "icons": {}},
             {"id": "secret", "label": "Unspoken", "icons": {"sun": 1}},
         ], zones=[
-            {"id": "deck", "label": "Deck", "owner": "personal", "visibility": "owner",
+            {"id": "deck", "owner": "personal", "visibility": "owner",
              "initial": ["spark", "spark"], "starts": {"bo": ["secret"]}},
-            {"id": "hand", "label": "Hand", "owner": "personal", "visibility": "owner",
+            {"id": "hand", "owner": "personal", "visibility": "owner",
              "initial": [], "opposed_icons": ["sun"]},
-            {"id": "spent", "label": "Spent", "owner": "personal", "visibility": "public", "initial": []},
-            {"id": "row", "label": "Row", "initial": []},
-            {"id": "supply", "label": "Supply", "initial": ["wave", "wave"]},
+            {"id": "spent", "owner": "personal", "visibility": "public", "initial": []},
+            {"id": "row", "initial": []},
+            {"id": "supply", "initial": ["wave", "wave"]},
         ])
 
     def test_two_seats_play_cards_and_neither_sees_the_other_hand(self):
@@ -321,7 +321,16 @@ class Journeys(unittest.TestCase):
             self.assertNotIn("Unspoken", json.dumps(table.panel("ada")))
             self.assertNotIn("secret", json.dumps(table.panel("ada")))
             table.reload()
-        self.assertEqual(len(table.panel("ada")["zones"]), 5)
+        self.assertEqual([row.get("label") for row in table.panel("ada")["zones"] if row["id"] in ("hand", "row")],
+                         ["Hand", "The stalls"])
+        # Trying the book out opens on the hand the live seat holds.
+        document = table.engine.campaign.runtime["document"]
+        people = [{"id": row.id, "name": row.name, "kind": row.kind, "location": "quay"}
+                  for row in table.engine.campaign.entities.values() if row.kind != "location"]
+        tried = core_bridge.journeys("try", document, {"people": people, "seed": "7"})
+        for actor in ("ada", "bo"):
+            for key in ("zones", "actions", "resources", "tracks", "journey"):
+                self.assertEqual(tried[actor][key], table.panel(actor)[key], key)
         table.play("ada", "buy-stall", "Wave for 2 Coin")
         self.assertEqual(table.value("ada", "coin"), 1)
         out = table.play("ada", "commit-face", "Spark, 2 sun", target="bo", command_id="commit")

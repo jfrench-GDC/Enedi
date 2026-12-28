@@ -530,7 +530,7 @@ pub(crate) fn add_copy(state: &mut State, item: &Item, owner: &str, wear: bool) 
 }
 
 /// A repeatable draw that depends on the table's seed and what it is for.
-fn draw(seed: &str, purpose: &str, step: usize, below: usize) -> usize {
+pub(super) fn draw(seed: &str, purpose: &str, step: usize, below: usize) -> usize {
     let hash = Sha256::digest(format!("{seed}\u{1f}{purpose}\u{1f}{step}"));
     let mut word = [0u8; 8];
     word.copy_from_slice(&hash[..8]);

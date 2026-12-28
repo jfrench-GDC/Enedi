@@ -5,6 +5,7 @@
 //! rule from a label, a name or a family.
 
 mod check;
+pub mod desk;
 mod expand;
 mod gather;
 pub(crate) mod offer;
