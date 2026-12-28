@@ -229,7 +229,31 @@ pub fn apply(campaign: &Value, command: &Value, by: Authority) -> Result<Value, 
         }
         _ => unreachable!("checked by is_scenario_command"),
     }
+    if matches!(kind, "move" | "travel" | "teleport" | "objective") {
+        settle_ending(&mut next);
+    }
     Ok(next)
+}
+
+/// The author marks the place where the story ends. The game is won when the
+/// party stands there and no objective that a seat can see is still open. If
+/// the GM opens an objective again, the game goes on.
+fn settle_ending(next: &mut Value) {
+    let ending = text(document(next), "ending_location");
+    if ending.is_empty() {
+        return;
+    }
+    let here = text(next, "current_location");
+    let arrived = ending == here || ending == place_name(next, here);
+    let open = seats(next)
+        .iter()
+        .flat_map(|seat| seat_objectives(next, seat))
+        .any(|aim| matches!(text(&aim, "status"), "open" | "in_progress"));
+    if arrived && !open {
+        next["status"] = json!("won");
+    } else if open && text(next, "status") == "won" {
+        next["status"] = json!("active");
+    }
 }
 
 /// Turn one proposal from a model into a scenario command. Anything the

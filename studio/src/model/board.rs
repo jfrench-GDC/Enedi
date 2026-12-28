@@ -594,7 +594,9 @@ impl Studio {
         scene.ending = id.to_string();
         self.dirty = true;
         self.load_fields();
-        self.status = format!("Ending place is {id}.");
+        self.status = format!(
+            "Ending place is {id}. With your own rules, the story closes there once no aim is open."
+        );
     }
 
     pub fn board_remove_place(&mut self, id: &str) {
