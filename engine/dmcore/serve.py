@@ -1603,6 +1603,8 @@ class App:
                 # Family sheet fields for RHSP You / Pack / Hands / Play panels.
                 "actions": dict(pc.data.get("actions") or {}),
                 "attributes": dict(pc.data.get("attributes") or {}),
+                # Numbers a ruleset declares for its own characters.
+                "fields": dict(pc.data.get("fields") or {}),
                 "abilities": dict(pc.data.get("modifiers") or pc.data.get("abilities") or {}),
                 "effort": dict(pc.data.get("effort") or {}),
                 "ranks": dict(pc.data.get("ranks") or {}),

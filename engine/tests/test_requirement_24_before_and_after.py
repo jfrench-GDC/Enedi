@@ -7,17 +7,23 @@ why Python never decided it. The check programs, Dicebound, Lantern and Frame
 have their own before-and-after tests beside their routes.
 """
 
+import importlib
+import inspect
 import json
+import pkgutil
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, systems
+from dmcore import core_bridge, engines, rules, systems
+from dmcore import engine as engine_module
 from dmcore.engine import Engine, EngineError
 from dmcore.engines import d20sys, fifth, fourth, gurps, icrpg, ore, osr, tiny
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.procedure_play import TableRunner, ensure_executor
+from dmcore.procedures import ProcedureError
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
 from dmcore.state import Entity, StateStore
@@ -25,6 +31,7 @@ from dmcore.wave3_play import FAMILIES
 
 from tests._util import FakeRoller
 
+SHIPPED = systems.OVERLAY_DIR
 ROOT = Path(__file__).resolve().parents[2]
 D20 = (1, 2, 9, 10, 11, 12, 15, 19, 20)
 THREE = ((1, 1, 1), (1, 1, 2), (1, 2, 2), (2, 2, 2), (3, 3, 3), (3, 4, 4), (4, 4, 4),
@@ -354,28 +361,126 @@ class Requirement24(unittest.TestCase):
         self.assertEqual(engine.roller.queue, [] if "ultimate" not in state or state["ultimate"]
                          else list(faces[1:]))
 
-    def test_requirement_24_a_blow_on_an_enemy_matches_the_old_sheet_attack(self):
-        rat = {"hp": 40, "max_hp": 40, "ac": 13, "location": "hall"}
+    def fight(self, ruleset, name, faces, sheet, commands, card=None, runtime=None):
+        """Play commands against one enemy and return each result with both seats' health."""
+        engine = self.table(ruleset, name, sheet, runtime)
+        engine.campaign.entities["rat"] = Entity(id="rat", name="Rat", kind="enemy", data={
+            "hp": 40, "max_hp": 40, "ac": 13, "to_hit": 3, "damage": "1d4", "location": "hall",
+            "pool": 4, "soak": 2})
+        engine.campaign.entities["mara"].data.update(card or {})
+        engine.roller = FakeRoller(faces)
+        seen = []
+        for number, kind in enumerate(commands):
+            command = {"type": kind, "actor": "mara", "command_id": f"{kind}-{number}"}
+            if kind == "attack":
+                command["target"] = "rat"
+            guard = core_bridge.python_gameplay_disabled() if runtime is None else nullcontext()
+            with guard:
+                try:
+                    played = execute_action(command, engine)
+                    told = {key: played.get(key) for key in ("result", "hit", "damage")}
+                except EngineError as exc:
+                    told = str(exc)
+            people = engine.campaign.entities
+            seen.append((told, people["rat"].hp, people["mara"].hp, len(engine.roller.queue)))
+        return seen
+
+    def before_and_after(self, ruleset, name, faces, sheet, commands, card=None):
+        new = self.fight(ruleset, f"{name}-new", faces, sheet, commands, card)
+        old = self.fight(ruleset, f"{name}-old", faces, sheet, commands, card, {"kind": "legacy"})
+        self.assertEqual(new, old)
+        return new
+
+    def test_requirement_24_a_blow_and_its_answer_match_the_old_fight(self):
         for ruleset in sorted(systems.PROFILES):
             if systems.PROFILES[ruleset]["family"] == "storyteller":
-                continue  # Its dice pool blow has its own before-and-after test.
-            for face in (1, 10, 11, 20):
-                with self.subTest(ruleset=ruleset, face=face):
-                    seen = []
-                    for era, runtime in (("new", None), ("old", {"kind": "legacy"})):
-                        engine = self.table(ruleset, f"{ruleset}-{face}-{era}", MARA, runtime)
+                continue
+            for face, answer in ((1, 9), (10, 9), (11, 1), (11, 8), (11, 9), (20, 20)):
+                with self.subTest(ruleset=ruleset, face=face, answer=answer):
+                    self.before_and_after(ruleset, f"{ruleset}-{face}-{answer}",
+                                          [face, 4, answer, 3, 3], MARA, ("attack", "resolve"))
+
+    def test_requirement_24_a_storyteller_blow_matches_the_old_pools(self):
+        faces = [10, 7, 8, 1, 6, 9, 10, 2, 7, 6, 10, 3, 8, 9, 1, 4, 7, 6, 5, 2, 9, 9, 3, 8, 7]
+        for ruleset in ("storyteller", "vampire-masquerade", "world-of-darkness"):
+            for wounds in (None, 0, 1, 3, 5, 6, 7):
+                with self.subTest(ruleset=ruleset, wounds=wounds):
+                    card = {"pool": 5, "soak": 1, "health_marked": wounds}
+                    with patch.object(systems, "OVERLAY_DIR", SHIPPED):
+                        seen = self.before_and_after(
+                            ruleset, f"{ruleset}-{wounds}", faces, MARA, ("attack",), card)
+                    if wounds == 7:
+                        self.assertIn("incapacitated", seen[0][0])
+
+    def test_requirement_24_a_new_table_never_asks_the_python_rules(self):
+        """Every runnable profile, every shared command, with the old deciders watched."""
+        asked = []
+
+        def watch(module, name):
+            old = getattr(module, name)
+
+            def called(*args, **kwargs):
+                asked.append(f"{module.__name__}.{name}")
+                return old(*args, **kwargs)
+            patcher = patch.object(module, name, called)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        deciders = [importlib.import_module(f"dmcore.engines.{row.name}")
+                    for row in pkgutil.iter_modules(engines.__path__)
+                    # A Frame reads its role bonus for the desk. Its moves run on the pin.
+                    if row.name not in ("common", "quorum")]
+        for module in deciders:
+            for name, value in inspect.getmembers(module, inspect.isfunction):
+                if value.__module__ == module.__name__ and not name.startswith("_"):
+                    watch(module, name)
+        for name in ("resolve_attack", "resolve_check"):
+            watch(rules, name)
+        watch(engine_module, "attack_hits")
+
+        commands = ("check", "opposed", "attack", "resolve", "roll_round", "strike", "look",
+                    "glance", "study", "damage", "heal")
+        book_only = set()
+        with patch.object(systems, "OVERLAY_DIR", SHIPPED):
+            profiles = [row["id"] for row in systems.list_profiles()]
+            self.assertGreaterEqual(len(profiles), 27)
+            for ruleset in profiles:
+                try:
+                    self.table(ruleset, ruleset, MARA)
+                except ValueError:
+                    book_only.add(ruleset)
+                    continue
+                for kind in commands:
+                    with self.subTest(ruleset=ruleset, command=kind):
+                        engine = self.table(ruleset, f"{ruleset}-{kind}", MARA)
                         engine.campaign.entities["rat"] = Entity(
-                            id="rat", name="Rat", kind="enemy", data=dict(rat))
-                        engine.roller = FakeRoller([face, 4, 12])
-                        command = {"type": "attack", "actor": "mara", "target": "rat",
-                                   "command_id": "blow"}
-                        if era == "new":
+                            id="rat", name="Rat", kind="enemy",
+                            data={"hp": 40, "max_hp": 40, "ac": 5, "to_hit": 2,
+                                  "damage": "1d4", "location": "hall"})
+                        engine.roller = FakeRoller([15] * 30)
+                        asked.clear()
+                        refused = None
+                        steps = ["attack", kind] if kind == "resolve" else [kind]
+                        for step in steps:
+                            command = {
+                                "type": step, "actor": "mara", "command_id": step, "amount": 2,
+                                "target": "bo" if step == "opposed" else "rat",
+                                "ability": "Guns", "dc": 12,
+                            }
                             with core_bridge.python_gameplay_disabled():
-                                played = execute_action(command, engine)
-                        else:
-                            played = execute_action(command, engine)
-                        seen.append((played["result"], engine.campaign.entities["rat"].hp))
-                    self.assertEqual(*seen)
+                                try:
+                                    execute_action(command, engine)
+                                except EngineError:
+                                    pass
+                                except ProcedureError:
+                                    refused = command
+                        self.assertEqual(asked, [])
+                        if refused:
+                            # Only a book without that rule gets this far, and it says no.
+                            with self.assertRaises(EngineError):
+                                execute_action(refused, engine)
+                            self.assertEqual(asked, [])
+        self.assertEqual(book_only, {"deathtodice", "ui-smoke-rites"})
 
     def test_requirement_24_a_refused_decision_changes_nothing_and_a_run_replays(self):
         engine = self.table("fourth", "fourth-refusal", MARA)

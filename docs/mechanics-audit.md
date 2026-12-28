@@ -112,3 +112,23 @@ Running `python -m pytest -q tests/test_m2*.py -k test_cp0` from engine with the
 - test_requirement_24_before_and_after.py plays every Wave 3 decision that Python once decided on two different sheets and compares it with the catalogue function on the same faces. A decision added to an overlay without a row fails the test. Eight decisions are listed as new because Python left them to the table.
 - The comparison changed three rules. A Fifth death save reports two failures on a 1 and a revival on a 20. ICRPG keeps effort up to 24. A new d20, Fifth, Fourth or OSR campaign can attack an enemy, which it refused before.
 - Still separate: the Wave 3 hit points, surges and hit dice are balances of their own. They start from the overlay and do not read or write the sheet's hit points. An attack procedure on another seat wounds by one, and the d20 and Fifth damage procedures add to that wound.
+
+### Blows, answers, sheets and offers on 28 December
+
+- `checks/standing_blow.json` decides an enemy's answer and its armour bands on every family. `checks/storyteller_pool.json` decides Storyteller to-hit, damage and soak pools with the wound penalty and exploding tens. `test_requirement_24_a_new_table_never_asks_the_python_rules` plays eleven commands on all 25 playable profiles and fails if any function in `engine/dmcore/engines` is asked.
+- `test_m2_sheet_and_offers.py` covers sheet bindings on published books: zero, missing optional and required, out of bounds, malformed, a renamed field, a same-named field, a paid balance that is never filled again, and a live read that follows the sheet. A sheet the book cannot read no longer stops the page. Each action is greyed out with the reason.
+- The same file covers two seats: who pays and who is moved, a refused, missing, own or fallen target, a hidden balance that no refusal names, and who may answer during a pause. A requirement that reads another seat's number is refused at publication, because the offer is drawn before the target is chosen.
+- `test_m2_theater_queue.py` drives a real browser. Continue steps from the roll to the enemy's answer to the omen. Text on the table keeps a contrast of 4.5 to 1 at 1280 and 390 pixels wide.
+
+## What stays in Python after M2
+
+A new campaign asks none of these to decide a check, a blow, an answer or an offer. Each row names what has to be true before it can be deleted.
+
+| Kept | Why | Remove when |
+|---|---|---|
+| `engine/dmcore/engines/` and the Python branch of `system_check`, `attack`, `opposed_check`, `defence` and the action programs | Saves from before check pins resolve through them, and requirement 24 keeps them as the comparison baseline. `require_python_gameplay` guards each branch | No unpinned save is supported, and requirement 24 no longer names them |
+| `engine/dmcore/procedures.py` runner and `kernels.py` | Campaigns pinned to the Python executor, and the 461 tapes on both executors | No Python pin is supported |
+| Host inputs for Dicebound: the omen penalty summed from authored ailments, light tiers from places and carried lamps, glance flags and mark numbers | They are facts about the scene. The pinned procedures decide what the facts do | The scene and its people live in the native host (M4) |
+| `Engine.attack` damage dice, writing sheet hit points and staging the enemy's answer | The host owns entities and storage. Rust decides hit, critical, fumble, soak and defence | Entities move to the native host (M4) |
+| Quorum role bonus on the desk (`Engine._quorum_state`) | Display only. The Frame program decides the roll | The desk reads the bonus from the offer |
+| Rests, spell slots, level choices, pool refresh, the Amber auction and ORE between-session buying | No command plays them on any host. The module notes leave them to the table | Someone authors them. A blank Book can already author levelling, clocks and supplies |
