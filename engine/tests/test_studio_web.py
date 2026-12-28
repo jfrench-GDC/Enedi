@@ -125,13 +125,20 @@ class TestStudioWeb(unittest.TestCase):
         self.assertEqual((code, json.loads(body)["file"]), (200, "the_haunting.yaml"))
         self.assertEqual(self.get("/api/studio/scenario?file=../dmcore/serve.py")[0], 400)
 
-        code, mime, body = self.get("/api/studio/picture?owner=library.yaml&name=join-table.png")
+        files = json.loads(self.get("/api/studio/assets")[2])["files"]
+        self.assertIn("library.art/join-table.png", files)
+        code, mime, body = self.get("/api/studio/asset?path=library.art/join-table.png")
         self.assertEqual((code, mime, body[:4]), (200, "image/png", b"\x89PNG"))
         art = [*Path(SCENARIOS, "library.art").glob("*.jpg")][0].name
-        self.assertEqual(self.get(f"/api/studio/picture?path=library.art/{art}")[1], "image/jpeg")
-        for bad in ("owner=library.yaml&name=../the_haunting.yaml", "path=the_haunting.yaml",
-                    "path=../dmcore/serve.py", "path=library.art/../the_haunting.yaml"):
-            self.assertEqual(self.get(f"/api/studio/picture?{bad}")[0], 404, bad)
+        self.assertEqual(self.get(f"/api/studio/asset?path=library.art/{art}")[1], "image/jpeg")
+        for bad in ("library.art/../the_haunting.yaml", "the_haunting.yaml",
+                    "../dmcore/serve.py", ""):
+            self.assertEqual(self.get(f"/api/studio/asset?path={bad}")[0], 404, bad)
+        part = urllib.request.Request(
+            self.base + "/api/studio/asset?path=library.art/join-table.png",
+            headers={"Range": "bytes=1-3"})
+        with self.opener.open(part) as reply:
+            self.assertEqual((reply.status, reply.read()), (206, b"PNG"))
 
     def test_the_library_is_saved_by_the_same_rust_writer_as_the_native_host(self) -> None:
         text = ("id: quay\ntitle: Quay\nruleset: ember-lite\nstarting_location: quay\n"
@@ -168,35 +175,57 @@ class TestStudioWeb(unittest.TestCase):
         self.assertEqual(code, 200, body)
         self.assertEqual(body.get("running_file"), "the_haunting.yaml")
 
-    def test_studio_tools_run_on_the_host_and_writes_need_the_gm_page(self) -> None:
-        ran = []
+    def test_a_page_changes_the_hosts_files_only_from_the_gm_page(self) -> None:
+        text = ("id: quay\ntitle: Quay\nruleset: ember-lite\nstarting_location: quay\n"
+                "locations:\n- {id: quay, name: Quay, exits: []}\n")
+        overlay = json.dumps({"id": "tide", "name": "Tide"})
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with (patch.object(studio_web.paths, "scenarios_dir", lambda: root),
+                  patch.object(studio_web.paths, "rulesets_dir", lambda: root / "rules")):
+                quay = studio_web.write_scenario({"file": "quay.yaml", "text": text})
+                self.assertEqual(self.post("/api/studio/rules", {"id": "tide", "text": overlay})[0], 403)
+                # The Haunting seats four; the shared link changes no host files.
+                self.get(f"/play?k={TOKEN}")
+                for route in studio_web.WRITES:
+                    self.assertEqual(self.post(f"/api/studio/{route}", {
+                        "id": "tide", "text": overlay, "file": "quay.yaml",
+                        "revision": quay["revision"]})[0], 403, route)
+                self.assertEqual(self.upload("quay.art/pier.png", b"png")[0], 403)
+                self.assertEqual([path.name for path in root.iterdir()], ["quay.yaml"])
 
-        def run(args, payload=None):
-            ran.append((args, payload))
-            return {"ok": True}
+                self.get(f"/gm?k={TOKEN}")
+                code, saved = self.post("/api/studio/rules", {"id": "tide", "text": overlay})
+                self.assertEqual(code, 200, saved)
+                shelf = json.loads(self.get("/api/studio/rules")[2])
+                self.assertEqual(shelf, {"overlays": {"tide": overlay}})
+                # A page that never read the file cannot replace it.
+                self.assertEqual(self.post("/api/studio/rules", {"id": "tide", "text": "{}"})[0], 400)
+                self.assertEqual(self.post("/api/studio/rules-reset", {
+                    "id": "tide", "revision": saved["revision"]})[0], 200)
 
-        with patch.object(studio_web, "_run", run):
-            self.assertEqual(self.post("/api/studio/catalog", {"action": "--check-kernels"})[0], 403)
-            self.get(f"/play?k={TOKEN}")
-            self.assertEqual(self.post("/api/studio/catalog", {
-                "action": "--check-kernels", "payload": {"kernels": {}}}), (200, {"ok": True}))
-            self.assertTrue(ran[-1][0][0].endswith("build_catalog.py"))
-            self.assertEqual(ran[-1][0][1:], ["--check-kernels"])
-            self.assertEqual(ran[-1][1], {"kernels": {}})
-            self.assertEqual(self.post("/api/studio/catalog", {"action": "--evil"})[0], 400)
-            # The Haunting seats four; the shared link changes no host files.
-            self.assertEqual(self.post("/api/studio/catalog", {"action": "--save", "payload": {}})[0], 403)
-            self.assertEqual(self.post("/api/studio/author", {"dry": False})[0], 403)
-            self.assertEqual(self.post("/api/studio/author", {"dry": True})[0], 200)
-            self.assertEqual(ran[-1][0][:3], ["-m", "dmcore.studio_author", "--root"])
-            self.assertEqual(self.post("/api/studio/pack", {"action": "--scan"})[0], 403)
+                self.assertEqual(self.upload("quay.art/pier.png", b"png")[0], 200)
+                self.assertEqual(self.upload("../pier.png", b"png")[0], 400)
+                self.assertEqual(self.post("/api/studio/asset-copy", {
+                    "from": "quay.art/pier.png", "to": "quay.icons/pier.png"})[0], 200)
+                self.assertEqual(self.post("/api/studio/asset-remove", {
+                    "path": "quay.art/pier.png"})[0], 200)
+                self.assertEqual(sorted(json.loads(self.get("/api/studio/assets")[2])["files"]),
+                                 ["quay.icons/pier.png"])
+                self.assertEqual(self.post("/api/studio/scenario-remove", {
+                    "file": "quay.yaml", "revision": quay["revision"]})[0], 200)
+                self.assertFalse((root / "quay.yaml").exists())
+                self.assertEqual(self.post("/api/studio/catalog", {"action": "--save"})[0], 404)
 
-            self.get(f"/gm?k={TOKEN}")
-            self.assertEqual(self.post("/api/studio/catalog", {"action": "--save", "payload": {"id": "x"}})[0], 200)
-            self.assertEqual(ran[-1][0][1:], ["--save"])
-            self.assertEqual(self.post("/api/studio/pack", {"action": "--rm"})[0], 400)
-            code, _, body = self.get("/api/studio/rules")
-            self.assertEqual((code, json.loads(body)), (200, {"ok": True}))
+    def upload(self, path: str, data: bytes) -> tuple[int, dict]:
+        request = urllib.request.Request(
+            f"{self.base}/api/studio/asset?path={path}", data=data, method="POST",
+            headers={"Content-Type": "image/png"})
+        try:
+            with self.opener.open(request) as reply:
+                return reply.status, json.loads(reply.read())
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read())
 
     def test_platform_relay_reaches_only_the_platform(self) -> None:
         auth = studio_web.platform_bases()[0]

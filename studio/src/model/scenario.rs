@@ -288,6 +288,19 @@ pub struct SheetField {
     pub key: String,
     pub value: String,
     pub long: bool,
+    /// `value` is JSON for a number, list or table, not the words themselves.
+    pub json: bool,
+}
+
+/// A defence the scenario offers while an attack is pending.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Reaction {
+    pub id: String,
+    pub name: String,
+    /// JSON object of dice points, such as `{"Brawn": 1}`.
+    pub cost: String,
+    pub defence: String,
+    pub text: String,
 }
 
 fn is_zero_light(value: &i64) -> bool {
@@ -442,4 +455,5 @@ pub struct Scenario {
     pub aims: Vec<Aim>,
     pub threats: Vec<Threat>,
     pub sheets: Vec<Sheet>,
+    pub reactions: Vec<Reaction>,
 }

@@ -1976,11 +1976,7 @@ class TestLibraryAndRules(unittest.TestCase):
                 urllib.request.urlopen(host._url("/api/library"))
             self.assertEqual(blocked.exception.code, 403)
             host._login()
-            status, body, _ = host._get("/app?k=test-token")
-            self.assertEqual(status, 200)
-            self.assertIn(b"Host", body)
-            self.assertIn(b"Custom Scenarios", body)
-            self.assertIn(b"Play", body)
+            host._get("/gm?k=test-token")
             library = host._get_json("/api/library")
             files = [row["file"] for row in library["scenarios"]]
             self.assertIn("nightmare_dicebound.yaml", files)
@@ -2008,9 +2004,7 @@ class TestLibraryAndRules(unittest.TestCase):
             self.assertTrue(state.get("party_sheets"))
             status, player, _ = host._get("/play?view=desk")
             self.assertIn(b"Library", player)
-            status, rules, _ = host._get("/rules")
-            self.assertIn(b"New ruleset", rules)
-            self.assertIn(b"Contents", rules)
+            host._get("/gm")
             code, resumed = host._post("/api/launch", {
                 "file": "nightmare_dicebound.yaml", "fresh": False,
             })

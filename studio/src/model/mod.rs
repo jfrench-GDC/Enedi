@@ -17,6 +17,7 @@ mod check;
 mod kernel;
 mod reading;
 mod scenario;
+use crate::shelf_files::Incoming;
 pub use book::*;
 use book::{
     KIT_EFFECT_EXTRA_KEYS, KIT_EFFECT_SCALAR_KEYS, format_id_list, format_tag_map,
@@ -349,6 +350,7 @@ pub enum Selection {
     Aim(usize),
     Threat(String),
     Sheet(String),
+    Reaction(String),
     Entry {
         book: String,
         chapter: String,
@@ -611,6 +613,7 @@ pub struct Studio {
     pub table_state: Option<serde_json::Value>,
     pub desk_line: TextEdit,
     pub desk_invite: TextEdit,
+    pub uploads: Vec<(crate::shelf_files::Reading, Upload)>,
     pub desk_transcription: Option<(
         u16,
         serde_json::Value,
@@ -971,6 +974,7 @@ impl Studio {
             table_state: None,
             desk_line: TextEdit::new(""),
             desk_invite: TextEdit::new(""),
+            uploads: Vec::new(),
             desk_transcription: None,
             desk_recording: None,
             desk_voice_note: String::new(),
@@ -2495,17 +2499,22 @@ impl Studio {
 
     fn open_bed(&self, source: &str, gain: f32, looping: bool) -> Option<Player> {
         let player = if let Some(path) = self.local_audio(source) {
-            Player::audio(path)
+            crate::shelf_files::player(&path)
         } else {
-            let url = self.remote_audio(source)?;
-            let token = self
-                .desk
-                .as_ref()
-                .map(|desk| desk.token().to_string())
-                .unwrap_or_default();
-            Player::request(url)
-                .header("Cookie", format!("dm_token={token}"))
-                .audio()
+            let request = Player::request(self.remote_audio(source)?);
+            // A page's own cookies name the person, and it cannot send a header here.
+            if crate::net::IN_BROWSER {
+                request.audio()
+            } else {
+                let token = self
+                    .desk
+                    .as_ref()
+                    .map(|desk| desk.token().to_string())
+                    .unwrap_or_default();
+                request
+                    .header("Cookie", format!("dm_token={token}"))
+                    .audio()
+            }
         };
         player.set_looping(looping);
         player.set_volume(gain.clamp(0.0, 1.0));
@@ -2523,7 +2532,7 @@ impl Studio {
             .file
             .as_str();
         let path = crate::audio::folder(file)?.join(name);
-        path.is_file().then_some(path)
+        crate::shelf_files::is_file(&path).then_some(path)
     }
 
     fn remote_audio(&self, source: &str) -> Option<String> {
@@ -2533,6 +2542,9 @@ impl Studio {
         }
         let port = self.desk.as_ref()?.port;
         let name = audio_name(source)?;
+        if crate::net::IN_BROWSER {
+            return Some(format!("/audio/{name}"));
+        }
         Some(format!("http://127.0.0.1:{port}/audio/{name}"))
     }
 
@@ -4473,6 +4485,42 @@ impl Studio {
         self.selection = Selection::Sheet(id.to_string());
         self.section = Section::Sheets;
         self.load_fields();
+    }
+
+    pub fn select_reaction(&mut self, id: &str) {
+        self.selection = Selection::Reaction(id.to_string());
+        self.section = Section::Sheets;
+        self.load_fields();
+    }
+
+    /// Defences belong to rules that answer an attack with dice.
+    pub fn scenario_has_reactions(&self) -> bool {
+        self.open_scenario().is_some_and(|scene| {
+            !scene.reactions.is_empty()
+                || self
+                    .books
+                    .iter()
+                    .any(|book| book.id == scene.ruleset && book.family == "dicebound")
+        })
+    }
+
+    pub fn add_reaction(&mut self) {
+        if self.refuse_locked_scenario() {
+            return;
+        }
+        let Some(scene) = self.open_scenario_mut() else {
+            return;
+        };
+        let taken: Vec<String> = scene.reactions.iter().map(|row| row.id.clone()).collect();
+        let id = fresh_id(&taken, "reaction");
+        scene.reactions.push(Reaction {
+            id: id.clone(),
+            name: "New reaction".into(),
+            cost: r#"{"Brawn":1}"#.into(),
+            defence: "2".into(),
+            text: String::new(),
+        });
+        self.select_reaction(&id);
     }
 
     pub fn show_rules(&mut self) {
@@ -7551,25 +7599,21 @@ impl Studio {
         if self.refuse_locked_scenario() {
             return;
         }
-        let id = {
-            let Some(scene) = self.open_scenario_mut() else {
-                return;
-            };
-            let id = fresh_id(
-                &scene
-                    .sheets
-                    .iter()
-                    .map(|sheet| sheet.id.clone())
-                    .collect::<Vec<_>>(),
-                "sheet",
-            );
-            scene.sheets.push(Sheet {
-                id: id.clone(),
-                name: "New character".into(),
-                ..Default::default()
-            });
-            id
+        let ruleset = self
+            .open_scenario()
+            .map(|scene| scene.ruleset.clone())
+            .unwrap_or_default();
+        let sheet = self.ruleset_sheet(&ruleset);
+        let Some(scene) = self.open_scenario_mut() else {
+            return;
         };
+        let taken: Vec<String> = scene.sheets.iter().map(|sheet| sheet.id.clone()).collect();
+        let id = fresh_id(&taken, "sheet");
+        scene.sheets.push(Sheet {
+            id: id.clone(),
+            name: "New character".into(),
+            ..sheet
+        });
         self.select_sheet(&id);
     }
 
@@ -7661,6 +7705,7 @@ impl Studio {
             Selection::Item(id) => edit_id!(scene.items, id),
             Selection::Threat(id) => edit_id!(scene.threats, id),
             Selection::Sheet(id) => edit_id!(scene.sheets, id),
+            Selection::Reaction(id) => edit_id!(scene.reactions, id),
             Selection::Fact(id) => edit_id!(scene.facts, id),
             Selection::Aim(index) => edit(&mut scene.aims, Some(*index), step),
             _ => None,
@@ -8136,7 +8181,7 @@ impl Studio {
             .is_some_and(|scene| !scene.built_in || self.catalog_owner())
     }
 
-    fn refuse_locked_scenario(&mut self) -> bool {
+    pub(crate) fn refuse_locked_scenario(&mut self) -> bool {
         if self.scenario_editable() {
             return false;
         }
@@ -8358,7 +8403,7 @@ impl Studio {
             .find(|c| c.id == self.chapter)
     }
 
-    fn open_scenario_mut(&mut self) -> Option<&mut Scenario> {
+    pub(crate) fn open_scenario_mut(&mut self) -> Option<&mut Scenario> {
         let id = self.scenario.clone()?;
         self.scenarios.iter_mut().find(|s| s.id == id)
     }
@@ -8842,7 +8887,7 @@ impl Studio {
             self.status = "This scenario has no audio folder.".into();
             return;
         };
-        if !path.is_file() {
+        if !crate::shelf_files::is_file(&path) {
             self.status = format!("{name} is not in this scenario's audio folder.");
             return;
         }
@@ -8858,7 +8903,7 @@ impl Studio {
             self.status = format!("Playing {name}.");
             return;
         }
-        let player = Player::audio(path);
+        let player = crate::shelf_files::player(&path);
         player.set_looping(span.native_loop());
         self.arm(span, &player);
         player.play();
@@ -8903,7 +8948,7 @@ impl Studio {
     /// Keep a filtered preview on the staged tone. Returns when that voice owns playback.
     fn sync_filter(&mut self) -> bool {
         let path = self.preview_path.clone();
-        if !path.is_file() || self.preview_file.is_empty() {
+        if !crate::shelf_files::is_file(&path) || self.preview_file.is_empty() {
             return false;
         }
         let span = crate::audio::shown_asset(&path);
@@ -8947,7 +8992,7 @@ impl Studio {
 
     fn reopen_unfiltered(&mut self, path: &std::path::Path, at: f64) {
         let span = crate::audio::shown_asset(path);
-        let player = Player::audio(path);
+        let player = crate::shelf_files::player(&path);
         player.set_looping(span.native_loop());
         player.set_rate(self.preview_rate);
         player.set_volume((span.gain * self.preview_level).clamp(0.0, 1.0));
@@ -8976,7 +9021,7 @@ impl Studio {
         if !player.is_playing() && !ended && self.preview_seam.is_none() {
             return;
         }
-        let path = if self.preview_path.is_file() {
+        let path = if crate::shelf_files::is_file(&self.preview_path) {
             self.preview_path.clone()
         } else if let Some(path) =
             crate::audio::folder(&self.preview_owner).map(|dir| dir.join(&self.preview_file))
@@ -9027,7 +9072,7 @@ impl Studio {
             return;
         }
         if self.preview_seam.is_none() && time >= end - lead && time < end {
-            let next = Player::audio(path.clone());
+            let next = crate::shelf_files::player(&path);
             next.set_looping(false);
             next.set_rate(self.preview_rate);
             next.set_volume(0.0);
@@ -9135,7 +9180,7 @@ impl Studio {
                 String::new(),
             )
         };
-        if !path.is_file() {
+        if !crate::shelf_files::is_file(&path) {
             self.status = format!(
                 "{} is not in this scenario's audio folder.",
                 path.file_name()
@@ -9163,7 +9208,7 @@ impl Studio {
             }
             return;
         }
-        let player = Player::audio(path);
+        let player = crate::shelf_files::player(&path);
         player.set_looping(span.native_loop());
         self.arm(span, &player);
         if play {
@@ -9273,40 +9318,93 @@ impl Studio {
             ..Default::default()
         }
         .filter(label, exts);
-        if kind == AssetKind::Sfx {
-            tx.open_files(options, move |s: &mut Studio, result, _| {
-                if let Ok(Some(paths)) = result {
-                    s.store_sfx(paths);
-                }
-            });
-            return;
-        }
-        tx.open_file(options, move |s: &mut Studio, result, _| {
-            if let Ok(Some(path)) = result {
-                s.store_asset(kind, path);
-            }
-        });
+        self.choose_files(options, kind == AssetKind::Sfx, Upload::Library(kind), tx);
     }
 
     pub fn pick_takes(&mut self, scenario_file: &str, card: &str, tx: &mut rune::Tx) {
-        let scenario_file = scenario_file.to_string();
-        let card = card.to_string();
+        let to = Upload::Takes(scenario_file.to_string(), card.to_string());
         let options = rune::FileDialogOptions {
             title: "Add takes".into(),
             ..Default::default()
         }
         .filter("Audio", AUDIO_EXT);
-        tx.open_files(options, move |s: &mut Studio, result, _| {
-            if let Ok(Some(paths)) = result {
-                s.attach_takes(&scenario_file, &card, paths);
-            }
-        });
+        self.choose_files(options, true, to, tx);
     }
 
-    pub fn store_sfx(&mut self, sources: Vec<std::path::PathBuf>) {
+    pub fn pick_loop(&mut self, draft_key: &str, tx: &mut rune::Tx) {
+        let options = rune::FileDialogOptions {
+            title: "Upload a loop".into(),
+            ..Default::default()
+        }
+        .filter("Audio", AUDIO_EXT);
+        self.choose_files(options, false, Upload::Loop(draft_key.to_string()), tx);
+    }
+
+    fn choose_files(
+        &mut self,
+        options: rune::FileDialogOptions,
+        many: bool,
+        to: Upload,
+        tx: &mut rune::Tx,
+    ) {
+        if many {
+            tx.pick_files(options, move |s: &mut Studio, result, tx| match result {
+                Ok(Some(files)) => s.bring_in(files, to, tx),
+                Ok(None) => {}
+                Err(err) => s.status = err.to_string(),
+            });
+        } else {
+            tx.pick_file(options, move |s: &mut Studio, result, tx| match result {
+                Ok(Some(file)) => s.bring_in(vec![file], to, tx),
+                Ok(None) => {}
+                Err(err) => s.status = err.to_string(),
+            });
+        }
+    }
+
+    fn bring_in(&mut self, files: Vec<rune::FileHandle>, to: Upload, tx: &mut rune::Tx) {
+        self.uploads
+            .push((crate::shelf_files::read_chosen(files), to));
+        self.take_uploads();
+        tx.wake_after(std::time::Duration::from_millis(60));
+    }
+
+    /// Shelve the chosen files that have been read. True when one was.
+    pub fn take_uploads(&mut self) -> bool {
+        let mut took = false;
+        for (reading, to) in std::mem::take(&mut self.uploads) {
+            let files = match reading.try_recv() {
+                Ok(files) => files,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.uploads.push((reading, to));
+                    continue;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Err("That file could not be read.".into())
+                }
+            };
+            took = true;
+            let files = match files {
+                Ok(files) => files,
+                Err(err) => {
+                    self.status = err;
+                    continue;
+                }
+            };
+            match to {
+                Upload::Library(AssetKind::Sfx) => self.store_sfx(files),
+                Upload::Library(kind) => files.iter().for_each(|file| self.store_asset(kind, file)),
+                Upload::Takes(scenario, card) => self.attach_takes(&scenario, &card, files),
+                Upload::Loop(draft) => files.iter().for_each(|file| self.store_loop(&draft, file)),
+            }
+        }
+        took
+    }
+
+    fn store_sfx(&mut self, sources: Vec<Incoming>) {
         if sources.len() <= 1 {
-            if let Some(path) = sources.into_iter().next() {
-                self.store_asset(AssetKind::Sfx, path);
+            if let Some(file) = sources.first() {
+                self.store_asset(AssetKind::Sfx, file);
             }
             return;
         }
@@ -9347,12 +9445,7 @@ impl Studio {
         }
     }
 
-    pub fn attach_takes(
-        &mut self,
-        scenario_file: &str,
-        card: &str,
-        sources: Vec<std::path::PathBuf>,
-    ) {
+    fn attach_takes(&mut self, scenario_file: &str, card: &str, sources: Vec<Incoming>) {
         let Some(dir) = crate::audio::folder(scenario_file) else {
             self.status = "This scenario has no audio folder.".into();
             return;
@@ -9401,9 +9494,9 @@ impl Studio {
         }
     }
 
-    pub fn store_asset(&mut self, kind: AssetKind, source: std::path::PathBuf) {
+    fn store_asset(&mut self, kind: AssetKind, source: &Incoming) {
         let kind = if kind == AssetKind::Shelf {
-            shelf_of(&source)
+            shelf_of(&source.name)
         } else {
             kind
         };
@@ -9424,9 +9517,9 @@ impl Studio {
             return;
         };
         let stored = if role.is_some() {
-            crate::audio::store(&dir, &source)
+            crate::audio::store(&dir, source)
         } else {
-            crate::audio::store_file(&dir, &source, exts)
+            crate::audio::store_file(&dir, source, exts)
         };
         match stored {
             Ok(name) => {
@@ -9448,12 +9541,12 @@ impl Studio {
         }
     }
 
-    pub fn store_loop(&mut self, draft_key: &str, source: std::path::PathBuf) {
+    fn store_loop(&mut self, draft_key: &str, source: &Incoming) {
         let Some(dir) = self.audio_folder() else {
             self.status = "No scenario audio folder.".into();
             return;
         };
-        match crate::audio::store(&dir, &source) {
+        match crate::audio::store(&dir, source) {
             Ok(name) => {
                 self.audio_menu.clear();
                 self.set_draft(draft_key, &name);
@@ -9476,7 +9569,7 @@ impl Studio {
             "art" | "portraits" | "locations" => crate::audio::picture_path(owner, name),
             _ => crate::audio::beside_kind(owner, kind).map(|dir| dir.join(name)),
         }
-        .filter(|path| path.is_file());
+        .filter(|path| crate::shelf_files::is_file(path));
         let Some(src) = src else {
             self.status = format!("Missing {name}.");
             return None;
@@ -9491,7 +9584,7 @@ impl Studio {
                 return None;
             }
         };
-        match crate::audio::store_file(&dest, &src, exts) {
+        match crate::audio::copy_file(&dest, &src, exts) {
             Ok(stored) => {
                 self.status = format!("Copied {stored}.");
                 Some(stored)
@@ -9529,13 +9622,14 @@ impl Studio {
                 return Some(format!("{LIBRARY}|{name}"));
             }
         }
-        let src = crate::audio::picture_path(owner, name).filter(|path| path.is_file());
+        let src = crate::audio::picture_path(owner, name)
+            .filter(|path| crate::shelf_files::is_file(path));
         let Some(src) = src else {
             self.status = format!("Missing {name}.");
             return None;
         };
         let dest = crate::audio::beside_kind(LIBRARY, "art")?;
-        match crate::audio::store_file(&dest, &src, IMAGE_EXT) {
+        match crate::audio::copy_file(&dest, &src, IMAGE_EXT) {
             Ok(stored) => {
                 self.status = format!("Copied {stored}.");
                 Some(format!("{LIBRARY}|{stored}"))
@@ -9773,6 +9867,11 @@ impl Studio {
                 .and_then(|s| s.threats.iter().find(|threat| threat.id == *id))
                 .map(|threat| (threat.name.clone(), threat.note.clone()))
                 .unwrap_or_default(),
+            Selection::Reaction(id) => self
+                .open_scenario()
+                .and_then(|s| s.reactions.iter().find(|row| row.id == *id))
+                .map(|row| (row.name.clone(), row.text.clone()))
+                .unwrap_or_default(),
             Selection::Sheet(id) => self
                 .open_scenario()
                 .and_then(|s| s.sheets.iter().find(|sheet| sheet.id == *id))
@@ -9907,6 +10006,18 @@ impl Studio {
                         threat.name = text;
                     } else {
                         threat.note = text;
+                    }
+                }
+            }
+            Selection::Reaction(id) => {
+                if let Some(row) = self
+                    .open_scenario_mut()
+                    .and_then(|s| s.reactions.iter_mut().find(|row| row.id == id))
+                {
+                    if name {
+                        row.name = text;
+                    } else {
+                        row.text = text;
                     }
                 }
             }
@@ -10046,9 +10157,19 @@ impl Studio {
                     .and_then(|scene| scene.sheets.iter().find(|sheet| sheet.id == *id))
                 {
                     pairs.push(("name".into(), sheet.name.clone()));
-                    for field in &sheet.fields {
-                        pairs.push((format!("sheet.{}", field.key), field.value.clone()));
-                    }
+                    pairs.extend(sheet.fields.iter().flat_map(crate::sheet_parts::drafts));
+                }
+            }
+            Selection::Reaction(id) => {
+                if let Some(row) = self
+                    .open_scenario()
+                    .and_then(|scene| scene.reactions.iter().find(|row| row.id == *id))
+                {
+                    let cost = serde_json::from_str(&row.cost).unwrap_or_default();
+                    pairs.push(("name".into(), row.name.clone()));
+                    pairs.push(("cost".into(), crate::sheet_parts::cost_text(&cost)));
+                    pairs.push(("defence".into(), row.defence.clone()));
+                    pairs.push(("text".into(), row.text.clone()));
                 }
             }
             Selection::None => {
@@ -10234,6 +10355,7 @@ impl Studio {
                     | Selection::Aim(_)
                     | Selection::Threat(_)
                     | Selection::Sheet(_)
+                    | Selection::Reaction(_)
             )
         {
             self.status = "Catalog scenario — make a copy to edit.".into();
@@ -10631,7 +10753,8 @@ impl Studio {
                 {
                     sheet.name = get("name");
                     for field in &mut sheet.fields {
-                        field.value = get(&format!("sheet.{}", field.key));
+                        field.value =
+                            crate::sheet_parts::written(field, |key| drafts.get(key).cloned());
                     }
                     sheet.note = sheet
                         .fields
@@ -10642,6 +10765,25 @@ impl Studio {
                         .map(|field| format!("{} {}", field.key, field.value))
                         .collect::<Vec<_>>()
                         .join("\n");
+                }
+            }
+            Selection::Reaction(id) => {
+                let cost = crate::sheet_parts::read_cost(&get("cost"));
+                if cost.is_none() {
+                    self.status = "Write the cost as points, such as Brawn 1.".into();
+                }
+                if let Some(row) = self
+                    .open_scenario_mut()
+                    .and_then(|scene| scene.reactions.iter_mut().find(|row| row.id == id))
+                {
+                    row.name = get("name");
+                    row.text = get("text");
+                    if let Some(cost) = cost {
+                        row.cost = cost.to_string();
+                    }
+                    if get("defence").trim().parse::<i64>().is_ok() {
+                        row.defence = get("defence").trim().to_string();
+                    }
                 }
             }
             Selection::None if drafts.contains_key("name") => {
@@ -11683,6 +11825,7 @@ fn vestry_lamp() -> Scenario {
         }],
         threats: Vec::new(),
         sheets: Vec::new(),
+        reactions: Vec::new(),
     }
 }
 
@@ -11734,6 +11877,15 @@ fn card_struggle() -> Book {
     }
 }
 
+/// Where chosen files go once they are read.
+pub enum Upload {
+    Library(AssetKind),
+    /// A scenario file and the sound card the takes join.
+    Takes(String, String),
+    /// The draft that names the loop.
+    Loop(String),
+}
+
 const AUDIO_EXT: &[&str] = &["ogg", "mp3", "wav", "m4a", "aac", "flac", "webm"];
 const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
 const DOC_EXT: &[&str] = &["pdf", "txt", "md", "html", "png", "jpg", "jpeg", "webp"];
@@ -11753,12 +11905,11 @@ fn asset_dialog(kind: AssetKind) -> (&'static str, &'static str, &'static [&'sta
     }
 }
 
-fn shelf_of(path: &std::path::Path) -> AssetKind {
-    let ext = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+fn shelf_of(name: &str) -> AssetKind {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
     if AUDIO_EXT.contains(&ext.as_str()) {
         AssetKind::Amb
     } else if IMAGE_EXT.contains(&ext.as_str()) {

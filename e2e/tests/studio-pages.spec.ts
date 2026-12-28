@@ -1,0 +1,203 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { type Page, expect, test as base } from "@playwright/test";
+
+const ROOT = resolve(__dirname, "../..");
+const HOST = process.env.ENEDI_HOST_BIN ?? join(ROOT, "core/target/debug/enedi_host");
+const WEB = process.env.DM_STUDIO_WEB ?? join(ROOT, "studio/target/web");
+
+const QUAY = `id: quay
+title: Quay
+ruleset: ember-lite
+starting_location: quay
+locations:
+- {id: quay, name: The quay, description: Wet stone., exits: [pier]}
+- {id: pier, name: The pier, description: Old boards., exits: [quay]}
+`;
+
+// The table that serves the pages. Its rules travel with it, so it needs no other program.
+const HARBOUR = `id: harbour
+title: The Harbour
+ruleset: harbour-rules
+starting_location: quay
+locations: [{id: quay, name: The Quay}]
+objectives: [{name: Wait for the tide}]
+party: [{id: ada, name: Ada}]
+procedures:
+- id: wait
+  steps: [{op: emit, event: waited, for: scenario, payload: {}}]
+`;
+
+type Table = { url: string; library: string; process: ChildProcess };
+
+// One pixel, so a decoder has something real to read.
+const PIXEL = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+const test = base.extend<{ table: Table }>({
+  table: async ({}, use) => {
+    const folder = mkdtempSync(join(tmpdir(), "enedi-studio-"));
+    const library = join(folder, "content/scenarios");
+    mkdirSync(library, { recursive: true });
+    mkdirSync(join(folder, "content/rulesets"));
+    writeFileSync(join(library, "quay.yaml"), QUAY);
+    const running = join(folder, "harbour.yaml");
+    writeFileSync(running, HARBOUR);
+    const host = spawn(
+      HOST,
+      ["--db", join(folder, "table.sqlite"), "--campaign", "harbour", "--scenario", running, "--reset"],
+      {
+        cwd: ROOT,
+        env: {
+          ...process.env,
+          ENEDI_HOST_TOKEN: "host-token",
+          ENEDI_GUEST_TOKEN: "guest-token",
+          DM_CONTENT: join(folder, "content"),
+          DM_STUDIO_WEB: WEB,
+        },
+      },
+    );
+    let said = "";
+    const url = await new Promise<string>((found, failed) => {
+      const hear = (data: Buffer) => {
+        said += data;
+        const at = said.match(/enedi-host (\S+)/);
+        if (at) found(`http://${at[1].replace("0.0.0.0", "127.0.0.1")}`);
+      };
+      host.stdout?.on("data", hear);
+      host.stderr?.on("data", hear);
+      host.on("exit", () => failed(new Error(`the host stopped: ${said}`)));
+    });
+    await use({ url, library, process: host });
+    host.kill();
+    rmSync(folder, { recursive: true, force: true });
+  },
+});
+
+// Studio draws on a canvas and mirrors its controls into the page for assistive
+// technology. The canvas is on top, so a click is sent to the control's place.
+const button = (page: Page, name: string | RegExp) =>
+  page.getByRole("button", { name, exact: true }).first();
+const press = (page: Page, name: string | RegExp) => button(page, name).click({ force: true });
+const go = (page: Page, name: string) =>
+  page.getByRole("listitem", { name, exact: true }).first().click({ force: true });
+
+async function open(page: Page, table: Table, path: string) {
+  await page.goto(`${table.url}${path}?k=host-token`);
+  await expect(button(page, /^Enedi Engine/)).toBeAttached({ timeout: 45_000 });
+}
+
+test("the library, the board and the rules open in Studio for the host alone", async ({ page, table, playwright }) => {
+  await open(page, table, "/app");
+  await expect(button(page, /^Vestry Lamp\./)).toBeAttached();
+  await open(page, table, "/edit");
+  await expect(page.getByRole("textbox", { name: "Description" })).toHaveText("Wet stone.");
+  await open(page, table, "/rules");
+  await expect(button(page, /^Dicebound\./)).toBeAttached();
+
+  const guest = await playwright.request.newContext();
+  for (const path of ["/app", "/studio", "/edit", "/rules", "/api/studio/assets"]) {
+    expect((await guest.get(`${table.url}${path}?k=guest-token`)).status(), path).toBe(403);
+  }
+  await guest.dispose();
+});
+
+test("a scenario saved in the browser is on the host, and a stale page is refused", async ({ page, table }) => {
+  const file = join(table.library, "quay.yaml");
+  await open(page, table, "/edit");
+  const words = page.getByRole("textbox", { name: "Description" });
+  await words.focus();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.type("Dry at last.");
+  await press(page, "Save");
+  await expect.poll(() => readFileSync(file, "utf8")).toContain("Dry at last.");
+  await open(page, table, "/edit");
+  await expect(words).toHaveText("Dry at last.");
+
+  const elsewhere = readFileSync(file, "utf8").replace("Old boards.", "New boards.");
+  writeFileSync(file, elsewhere);
+  await words.focus();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.type("Lost words.");
+  await press(page, "Save");
+  await expect(page.getByText(/changed on disk/).first()).toBeAttached();
+  expect(readFileSync(file, "utf8")).toBe(elsewhere);
+});
+
+test("pictures and sounds are stored on the host, played, and removed", async ({ page, table }) => {
+  const shelf = (kind: string) => {
+    const folder = join(table.library, `library.${kind}`);
+    return existsSync(folder) ? readdirSync(folder).sort() : [];
+  };
+  const add = async (...files: { name: string; mimeType: string; buffer: Buffer }[]) => {
+    const chooser = page.waitForEvent("filechooser");
+    await press(page, "Add");
+    await (await chooser).setFiles(files);
+  };
+  await open(page, table, "/edit");
+  await go(page, "Asset Library");
+  await page.getByRole("radio", { name: "Icons" }).click({ force: true });
+  await add({ name: "My pier (1).png", mimeType: "image/png", buffer: PIXEL });
+  await expect.poll(() => shelf("icons")).toEqual(["My-pier--1.png"]);
+
+  await page.getByRole("radio", { name: "Amb" }).click({ force: true });
+  await add({ name: "tide.wav", mimeType: "audio/wav", buffer: tone() });
+  await expect.poll(() => shelf("audio")).toEqual(["tide.loop.json", "tide.wav"]);
+  const heard = page.waitForResponse((reply) => reply.url().includes("tide.wav"));
+  await press(page, "Play");
+  expect((await heard).status()).toBeLessThan(300);
+  await expect(button(page, "Stop")).toBeAttached();
+
+  await press(page, "Delete tide.wav");
+  expect(shelf("audio")).toContain("tide.wav");
+  await press(page, "Confirm delete tide.wav");
+  await expect.poll(() => shelf("audio")).toEqual([]);
+});
+
+/** Two seconds of a plain note. */
+function tone(): Buffer {
+  const rate = 8000;
+  const data = Buffer.alloc(rate * 4);
+  for (let i = 0; i < rate * 2; i++) data.writeInt16LE(Math.round(8000 * Math.sin(i / 3)), i * 2);
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0);
+  head.writeUInt32LE(36 + data.length, 4);
+  head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write("data", 36);
+  head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+
+test("every page of Studio opens in a browser", async ({ page, table }) => {
+  const broken: string[] = [];
+  page.on("console", (line) => {
+    if (line.type() === "error" && line.text().includes("panicked")) broken.push(line.text().slice(0, 300));
+  });
+  page.on("pageerror", (error) => broken.push(error.message));
+  await open(page, table, "/rules");
+  await press(page, /^Ember-Lite\./);
+  const names = await page
+    .getByRole("listitem")
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label") ?? ""));
+  expect(names).toContain("Try It");
+  for (const name of names.filter((name) => name && !name.startsWith("Play"))) {
+    // The GM desk folds the sidebar away.
+    const folded = button(page, "Show sidebar");
+    if (await folded.isVisible()) await folded.click({ force: true });
+    await go(page, name);
+    // Two frames: one to change the page and one to draw it.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect(broken, name).toEqual([]);
+  }
+});

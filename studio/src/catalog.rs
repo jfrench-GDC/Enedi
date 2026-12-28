@@ -668,6 +668,17 @@ fn author(body: &serde_json::Value, root: &std::path::Path) -> Result<serde_json
     crate::scenario_author::apply_board(&path, body)
 }
 
+/// The scenario and journal as this session last read them.
+pub fn held_source(scene: &Scenario) -> enedi_core::scenario_file::Source {
+    let named = serde_yaml::from_str::<Value>(&scene.source_yaml)
+        .ok()
+        .and_then(|value| Some(value.get("journal_file")?.as_str()?.trim().to_string()));
+    enedi_core::scenario_file::Source {
+        text: scene.source_yaml.clone(),
+        journal: named.zip(scene.source_journal.clone()),
+    }
+}
+
 /// The scenario and journal as the host has them now.
 #[cfg(target_arch = "wasm32")]
 pub fn saved_source(name: &str) -> Result<enedi_core::scenario_file::Source, String> {
@@ -755,6 +766,7 @@ fn parse_scenario(path: &std::path::Path, text: &str, journal: Option<&str>) -> 
         aims: aims_of(map.get(Value::String("objectives".into()))),
         threats: threats_of(map.get(Value::String("encounters".into()))),
         sheets: sheets_of(map.get(Value::String("party".into()))),
+        reactions: reactions_of(map.get(Value::String("reactions".into()))),
     })
 }
 
@@ -1143,6 +1155,29 @@ fn threats_of(value: Option<&Value>) -> Vec<Threat> {
             })
         })
         .collect()
+}
+
+fn reactions_of(value: Option<&Value>) -> Vec<crate::model::Reaction> {
+    rows(value)
+        .map(|map| crate::model::Reaction {
+            id: field(map, "id"),
+            name: field(map, "name"),
+            cost: json_text(map.get(Value::String("cost".into()))),
+            defence: field(map, "defence"),
+            text: field(map, "text"),
+        })
+        .filter(|reaction| !reaction.id.is_empty())
+        .collect()
+}
+
+/// One character document as the board holds it.
+pub(crate) fn sheet_of(document: &serde_json::Value) -> Sheet {
+    let mut document = document.clone();
+    if let Some(map) = document.as_object_mut() {
+        map.entry("id").or_insert_with(|| "pc".into());
+    }
+    let row = serde_yaml::to_value(serde_json::json!([document])).ok();
+    sheets_of(row.as_ref()).pop().unwrap_or_default()
 }
 
 fn sheets_of(value: Option<&Value>) -> Vec<Sheet> {
@@ -1573,6 +1608,7 @@ fn sheet_fields(map: &serde_yaml::Mapping) -> Vec<SheetField> {
                 key,
                 value: text,
                 long,
+                json: !value.is_string(),
             })
         })
         .collect()

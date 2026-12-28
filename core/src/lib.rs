@@ -2,6 +2,8 @@
 //! executor walks a campaign procedure. A check's margin is [`resolution`].
 #[cfg(not(target_arch = "wasm32"))]
 pub mod archive;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod asset_file;
 pub mod assist;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod catalog_worker;
@@ -56,6 +58,8 @@ mod python_persist;
 pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod rules_file;
 pub mod scenario_check;
 pub mod scenario_file;
 pub mod scenario_play;
@@ -146,7 +150,7 @@ pub fn compile_json(source: &str) -> Result<String, serde_json::Error> {
 #[cfg(feature = "python")]
 mod python {
     use super::*;
-    use pyo3::{exceptions::PyValueError, prelude::*};
+    use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
 
     #[pyfunction]
     fn compile_authoring(source: &str) -> PyResult<String> {
@@ -218,6 +222,95 @@ mod python {
     fn save_pack_queue(request: &str) -> String {
         crate::pack_launch::save_queue(request)
     }
+    #[pyfunction]
+    fn rules_shelf(root: &str) -> String {
+        crate::rules_file::shelf(std::path::Path::new(root)).to_string()
+    }
+
+    /// `error` is set when nothing was saved.
+    #[pyfunction]
+    fn rules_save(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::rules_file::save(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was removed.
+    #[pyfunction]
+    fn rules_remove(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::rules_file::remove(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    #[pyfunction]
+    fn asset_index(root: &str) -> String {
+        crate::asset_file::index(std::path::Path::new(root)).to_string()
+    }
+
+    /// The status, type, headers and bytes a host answers with.
+    #[pyfunction]
+    fn asset_part<'py>(
+        py: Python<'py>,
+        root: &str,
+        path: &str,
+        range: &str,
+    ) -> PyResult<(
+        u16,
+        &'static str,
+        Vec<(String, String)>,
+        Bound<'py, PyBytes>,
+    )> {
+        crate::asset_file::part(std::path::Path::new(root), path, range)
+            .map(|part| {
+                let body = PyBytes::new(py, &part.body);
+                (part.status, part.content_type, part.headers, body)
+            })
+            .map_err(PyValueError::new_err)
+    }
+
+    /// `error` is set when nothing was saved.
+    #[pyfunction]
+    fn asset_save(root: &str, path: &str, bytes: &[u8]) -> String {
+        crate::asset_file::save(std::path::Path::new(root), path, bytes)
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was copied.
+    #[pyfunction]
+    fn asset_copy(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::asset_file::copy(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was removed.
+    #[pyfunction]
+    fn asset_remove(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::asset_file::remove(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was removed.
+    #[pyfunction]
+    fn scenario_remove(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::scenario_file::remove(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
     #[pyfunction]
     fn scenario_shelf(root: &str) -> String {
         crate::scenario_file::shelf(std::path::Path::new(root)).to_string()
@@ -820,6 +913,15 @@ mod python {
         m.add_function(wrap_pyfunction!(save_pack_queue, m)?)?;
         m.add_function(wrap_pyfunction!(commit_pack, m)?)?;
         m.add_function(wrap_pyfunction!(scenario_shelf, m)?)?;
+        m.add_function(wrap_pyfunction!(rules_shelf, m)?)?;
+        m.add_function(wrap_pyfunction!(rules_save, m)?)?;
+        m.add_function(wrap_pyfunction!(rules_remove, m)?)?;
+        m.add_function(wrap_pyfunction!(asset_index, m)?)?;
+        m.add_function(wrap_pyfunction!(asset_part, m)?)?;
+        m.add_function(wrap_pyfunction!(asset_save, m)?)?;
+        m.add_function(wrap_pyfunction!(asset_copy, m)?)?;
+        m.add_function(wrap_pyfunction!(asset_remove, m)?)?;
+        m.add_function(wrap_pyfunction!(scenario_remove, m)?)?;
         m.add_function(wrap_pyfunction!(scenario_open, m)?)?;
         m.add_function(wrap_pyfunction!(scenario_save, m)?)?;
         m.add_function(wrap_pyfunction!(scenario_copy, m)?)?;

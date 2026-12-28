@@ -6,8 +6,6 @@
 mod account;
 mod assets;
 mod audio;
-#[cfg(target_arch = "wasm32")]
-mod author_proof;
 mod board;
 mod cards;
 mod catalog;
@@ -67,6 +65,8 @@ mod rules;
 mod rules_catalog;
 mod scenario_author;
 mod scenario_exchange;
+mod sheet_parts;
+mod shelf_files;
 mod shell;
 mod stats;
 mod stats_jobs;
@@ -350,6 +350,10 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
     if s.platform.busy() {
         tx.wake_after(std::time::Duration::from_millis(100));
     }
+    let uploaded = s.take_uploads();
+    if !s.uploads.is_empty() {
+        tx.wake_after(std::time::Duration::from_millis(60));
+    }
     let voice = s.take_transcription();
     let recording = s.poll_recording();
     if s.desk_transcription.is_some() || s.desk_recording.is_some() {
@@ -363,6 +367,7 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
     let world = s.world_test_poll();
     playing
         || world
+        || uploaded
         || desk
         || checking
         || models
@@ -389,18 +394,13 @@ fn skip_join_account_gate(s: &mut Studio) {
 }
 
 /// In the browser, Studio opens at the desk of the table that served the page
-/// (`/gm` opens the GM face). A join link is enough to play: the table token
+/// (`/gm` opens the GM face), and at the library, the board or the rules for
+/// the host's own pages. A join link is enough to play: the table token
 /// already authenticated this page, so the Studio account gate stays off.
 /// The first-run sheet is skipped: it picks the GM for tables this computer
 /// starts, and the page's table already has the GM its host chose.
 #[cfg(target_arch = "wasm32")]
 fn start_state() -> Studio {
-    if crate::rules_catalog::proof_requested() {
-        crate::rules_catalog::write_browser_catalog_proof();
-    }
-    if crate::author_proof::proof_requested() {
-        crate::author_proof::write_browser_author_proof();
-    }
     let mut s = Studio::sample();
     skip_join_account_gate(&mut s);
     let mut desk = crate::table::page();
@@ -440,6 +440,17 @@ fn start_state() -> Studio {
     } else {
         model::DeskFace::Player
     });
+    match crate::net::page_path().as_str() {
+        "/app" | "/studio" => s.show_library(),
+        "/rules" => s.show_rules_book_or_shelf(),
+        "/edit" => {
+            if s.table.scenario.is_some() {
+                s.scenario = s.table.scenario.clone();
+            }
+            s.open_board();
+        }
+        _ => {}
+    }
     s
 }
 

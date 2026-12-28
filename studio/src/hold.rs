@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use enedi_core::scenario_file::Source;
+
 use crate::model::Studio;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -24,10 +26,27 @@ pub struct Hold {
 }
 
 impl Hold {
+    /// A page keeps what its reader archived with its other settings.
+    #[cfg(target_arch = "wasm32")]
+    pub fn load() -> Hold {
+        crate::net::stored(ARCHIVE)
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn save(&self) {
+        if let Ok(text) = serde_json::to_string(self) {
+            let _ = crate::net::store(ARCHIVE, Some(&text));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load() -> Hold {
         Self::load_from(&archive_path())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_from(path: &Path) -> Hold {
         let Ok(text) = fs::read_to_string(path) else {
             return Hold::default();
@@ -35,10 +54,12 @@ impl Hold {
         serde_json::from_str(&text).unwrap_or_default()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save(&self) {
         self.save_to(&archive_path());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save_to(&self, path: &Path) {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
@@ -287,6 +308,10 @@ fn user_data_dir() -> Option<PathBuf> {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+const ARCHIVE: &str = "enedi.archive";
+
+#[cfg(not(target_arch = "wasm32"))]
 fn archive_path() -> PathBuf {
     let path = data_root().join("archive.json");
     let legacy = engine_root().join("archive.json");
@@ -304,41 +329,18 @@ pub fn rulesets_dir() -> PathBuf {
     content_root().join("rulesets")
 }
 
-pub fn remove_scenario(dir: &Path, file: &str) -> bool {
-    let Some(path) = safe_join(dir, file) else {
-        return false;
-    };
-    if !path.is_file() {
-        return false;
-    }
-    fs::remove_file(path).is_ok()
-}
-
-pub fn remove_asset(dir: &Path, name: &str) -> bool {
-    let Some(path) = safe_join(dir, name) else {
-        return false;
-    };
-    if !path.is_file() {
-        return false;
-    }
-    let sidecar = crate::audio::sidecar(&path);
-    let removed = fs::remove_file(&path).is_ok();
-    if sidecar.is_file() {
-        let _ = fs::remove_file(sidecar);
-    }
-    removed
-}
-
-fn safe_join(dir: &Path, name: &str) -> Option<PathBuf> {
-    if name.is_empty()
-        || name.contains('/')
-        || name.contains('\\')
-        || name.contains("..")
-        || name.starts_with('.')
-    {
-        return None;
-    }
-    Some(dir.join(name))
+/// Remove a scenario's file while it is still the one that was read as `held`.
+fn remove_scenario(file: &str, held: &Source) -> Result<(), String> {
+    let body = serde_json::json!({"file": file, "revision": held.revision()});
+    #[cfg(not(target_arch = "wasm32"))]
+    enedi_core::scenario_file::remove(&scenarios_dir(), &body)?;
+    #[cfg(target_arch = "wasm32")]
+    crate::net::table_json::<serde_json::Value>(
+        "POST",
+        "/api/studio/scenario-remove",
+        Some(&body),
+    )?;
+    Ok(())
 }
 
 impl Studio {
@@ -382,36 +384,29 @@ impl Studio {
     }
 
     pub fn delete_scenario(&mut self, file: &str) {
-        let title = self
-            .scenarios
-            .iter()
-            .find(|scene| scene.file == file)
-            .map(|scene| scene.title.clone())
-            .unwrap_or_else(|| file.to_string());
+        let Some(scene) = self.scenarios.iter().find(|scene| scene.file == file) else {
+            self.status = format!("{file} is not in the library.");
+            return;
+        };
+        let (id, title) = (scene.id.clone(), scene.title.clone());
+        let held = crate::catalog::held_source(scene);
         if !self.confirm_delete(&format!("scenario:{file}"), &title) {
             return;
         }
-        if !remove_scenario(&scenarios_dir(), file) && !self.scenario_archived(file) {
-            self.status = format!("{title} restored.");
+        if let Err(err) = remove_scenario(file, &held) {
+            self.status = err;
             return;
         }
-        let id = self
-            .scenarios
-            .iter()
-            .find(|scene| scene.file == file)
-            .map(|scene| scene.id.clone());
         self.scenarios.retain(|scene| scene.file != file);
         self.hold.scenarios.remove(file);
         self.hold.save();
         self.stop_preview_owned(file);
-        if let Some(id) = id {
-            if self.scenario.as_deref() == Some(id.as_str()) {
-                self.scenario = self.scenarios.first().map(|scene| scene.id.clone());
-                self.selection = crate::model::Selection::None;
-            }
-            if self.table.scenario.as_deref() == Some(id.as_str()) {
-                self.table.scenario = self.scenario.clone();
-            }
+        if self.scenario.as_deref() == Some(id.as_str()) {
+            self.scenario = self.scenarios.first().map(|scene| scene.id.clone());
+            self.selection = crate::model::Selection::None;
+        }
+        if self.table.scenario.as_deref() == Some(id.as_str()) {
+            self.table.scenario = self.scenario.clone();
         }
         self.status = format!("{title} is deleted.");
     }
@@ -433,13 +428,14 @@ impl Studio {
         if !self.confirm_delete(&format!("asset:{scenario_file}|{name}"), name) {
             return;
         }
-        let dir = crate::audio::beside_kind(scenario_file, folder);
-        let removed = dir.as_ref().is_some_and(|dir| {
-            remove_asset(dir, name)
-                || (folder == "art" && remove_asset(&dir.join("rulesets"), name))
-        });
-        if !removed {
-            self.status = format!("{name} is still in the library.");
+        let removed = crate::audio::beside_kind(scenario_file, folder)
+            .into_iter()
+            .flat_map(|dir| [dir.join(name), dir.join("rulesets").join(name)])
+            .find(|path| crate::shelf_files::is_file(path))
+            .ok_or_else(|| format!("{name} is not in the library."))
+            .and_then(|path| crate::shelf_files::remove(&path));
+        if let Err(err) = removed {
+            self.status = err;
             return;
         }
         if self.playing_clip(scenario_file, name) {
@@ -484,9 +480,9 @@ impl Studio {
         if !self.confirm_delete(&format!("book:{id}"), &name) {
             return;
         }
-        let overlay = rulesets_dir().join(format!("{id}.json"));
-        if overlay.is_file() {
-            let _ = fs::remove_file(overlay);
+        if let Err(err) = crate::rules_catalog::forget(id) {
+            self.status = err;
+            return;
         }
         self.hold.books.remove(id);
         if runs {
@@ -555,7 +551,7 @@ mod tests {
     }
 
     #[test]
-    fn hold_round_trips_and_delete_stays_inside_the_folder() {
+    fn what_is_archived_is_still_archived_after_a_restart() {
         let dir = std::env::temp_dir().join(format!("dm-hold-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -572,14 +568,6 @@ mod tests {
                 .assets
                 .contains("nightmare_dicebound.yaml|dock-waves.mp3")
         );
-
-        fs::write(dir.join("note.yaml"), "id: note\n").unwrap();
-        fs::write(dir.join("keep.yaml"), "id: keep\n").unwrap();
-        assert!(remove_scenario(&dir, "note.yaml"));
-        assert!(!dir.join("note.yaml").exists());
-        assert!(dir.join("keep.yaml").is_file());
-        assert!(!remove_scenario(&dir, "../keep.yaml"));
-        assert!(dir.join("keep.yaml").is_file());
         let _ = fs::remove_dir_all(&dir);
     }
 }
