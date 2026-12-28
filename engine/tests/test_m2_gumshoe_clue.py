@@ -344,6 +344,40 @@ class RustGumshoeClue(unittest.TestCase):
                 self.assertFalse(_knows(engine, "ada"))
                 self.assertEqual(_pages(engine, "bo"), [CLUE_FACT])
 
+    def test_the_pin_keeps_a_branch_that_takes_its_first_arm(self):
+        doc = gumshoe_clue_document()
+        profile = {
+            "id": "gumshoe-clue", "name": "Find the clue", "family": "blank",
+            "sheet": "written", "runtime_status": "procedures", "built_in": False,
+            "procedures": doc,
+        }
+        branched = gumshoe_clue_document()
+        branched["procedures"][0]["steps"] = [{
+            "op": "branch",
+            "when": {"lit": True, "type": "boolean"},
+            "then": [{
+                "op": "emit", "for": "scenario", "event": "learn",
+                "payload": {"fact": CLUE_FACT},
+            }],
+        }]
+        profile["procedures"] = branched
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "emit")
+        engine = self._open("gumshoe-branched", doc=branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                found = execute_action(
+                    {"type": "kernel_action", "actor": "bo", "action": "clue",
+                     "command_id": "clue-branched"},
+                    engine,
+                )
+                self.assertEqual(found["outcome"]["id"], "resolved")
+                self.assertTrue(_knows(engine, "bo"))
+                self.assertFalse(_knows(engine, "ada"))
+                self.assertEqual(_pages(engine, "bo"), [CLUE_FACT])
+
     def test_a_new_campaign_grants_one_seat_and_refuses_the_untrained(self):
         engine = self._open("gumshoe-rust")
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
