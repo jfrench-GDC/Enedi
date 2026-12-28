@@ -701,6 +701,7 @@ def _offer_view(engine, runner, actor, pending) -> dict:
     if runner.journey is not None:
         view.update(
             journeys=runner.doc["journeys"], journey=runner.journey,
+            presents=runner.doc.get("presents"),
             conditions=runner.conditions, condition_meta=list(runner.doc.get("conditions") or []),
         )
     return view

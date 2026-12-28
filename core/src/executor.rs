@@ -6019,7 +6019,6 @@ fn expansion_threshold(die: &Value, step: &Value) -> Result<i64, String> {
     Ok(threshold)
 }
 
-#[cfg(feature = "python")]
 pub(crate) fn weighted_faces(supply: &Value, tickets: Vec<i64>) -> Result<Value, String> {
     let faces = supply.as_array().ok_or("Invalid action dice")?;
     let total = supply_total(faces)?;

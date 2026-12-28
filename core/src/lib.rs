@@ -297,6 +297,22 @@ mod python {
             "diagnose" => serde_json::to_value(crate::journeys::diagnose(&document))
                 .map_err(|err| err.to_string()),
             "expand" => crate::journeys::expand(&document),
+            // The opening screen of each seat when this document is tried out.
+            "try" => {
+                let table: Value = read(world)?;
+                let people: Vec<crate::journeys::desk::Person> =
+                    serde_json::from_value(table["people"].clone())
+                        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+                let seed = table["seed"].as_str().unwrap_or("");
+                crate::journeys::desk::Desk::new(&document, people, seed).and_then(|desk| {
+                    desk.people()
+                        .iter()
+                        .filter(|person| person.kind == "pc")
+                        .map(|person| Ok((person.id.clone(), desk.panel(&person.id)?)))
+                        .collect::<Result<serde_json::Map<_, _>, String>>()
+                        .map(Value::Object)
+                })
+            }
             other => Err(format!("unknown journeys step {other}")),
         };
         out.map(|value| value.to_string())

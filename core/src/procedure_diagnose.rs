@@ -364,7 +364,6 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             &path,
             &[
                 "id",
-                "label",
                 "initial",
                 "owner",
                 "visibility",

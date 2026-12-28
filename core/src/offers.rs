@@ -538,13 +538,8 @@ fn zone_rows(view: &Value) -> Vec<Value> {
                         "id": id,
                         "count": cards.as_array().map(|cards| cards.len()).unwrap_or(0),
                     });
-                    let meta = &view["zone_meta"];
-                    let named = meta.as_array().into_iter().flatten();
-                    if let Some(label) = named
-                        .filter(|zone| zone["id"] == **id)
-                        .find_map(|zone| zone["label"].as_str())
-                    {
-                        pile["label"] = json!(label);
+                    if let Some(name) = view["presents"]["studio_piles"][id].as_str() {
+                        pile["label"] = json!(name);
                     }
                     if let Some(shown) = crate::journeys::offer::cards_shown(view, id, cards) {
                         pile["cards"] = shown;

@@ -450,7 +450,7 @@ def diagnose(document: dict) -> list:
         if not isinstance(row, dict):
             diags.append(_diag(path, "a zone needs an id"))
             continue
-        _unknown(row, path, {"id", "label", "initial", "owner", "visibility", "opposed_icons", "starts"}, diags)
+        _unknown(row, path, {"id", "initial", "owner", "visibility", "opposed_icons", "starts"}, diags)
         _id(row.get("id"), path + ".id", diags)
         if "owner" in row and not str(row.get("owner") or "").strip():
             diags.append(_diag(path + ".owner", "unknown ownership"))

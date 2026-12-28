@@ -1,0 +1,314 @@
+//! A small table for trying a document out. It holds what a receipt returns
+//! and submits the same commands a live table submits, so the opening hand,
+//! the offers and every result are the ones players will get.
+use super::expand;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+    /// `pc`, `npc` or `enemy`.
+    pub kind: String,
+    /// The authored foe this stands for, if it is one.
+    pub template: String,
+    pub location: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Desk {
+    document: Value,
+    people: Vec<Person>,
+    seed: String,
+    state: Map<String, Value>,
+    facts: BTreeMap<String, BTreeSet<String>>,
+    /// The question a player still has to answer.
+    open: Option<Value>,
+    asked: Value,
+    rolled: usize,
+}
+
+/// What one command did, in words a player would see.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Told {
+    pub waiting: String,
+    pub success: Option<bool>,
+    pub says: Vec<String>,
+    pub rolls: Vec<Value>,
+}
+
+impl Desk {
+    pub fn new(document: &Value, people: Vec<Person>, seed: &str) -> Result<Self, String> {
+        Ok(Self {
+            document: expand(document)?,
+            people,
+            seed: seed.into(),
+            ..Self::default()
+        })
+    }
+
+    pub fn people(&self) -> &[Person] {
+        &self.people
+    }
+
+    /// The seat that has a question open.
+    pub fn asking(&self) -> Option<&str> {
+        self.open.as_ref()?;
+        self.asked["actor"].as_str()
+    }
+
+    fn place(&self, person: &Person) -> String {
+        self.state
+            .get("journey")
+            .and_then(|journey| journey["at"][&person.id].as_str())
+            .unwrap_or(if person.location.is_empty() {
+                "table"
+            } else {
+                &person.location
+            })
+            .into()
+    }
+
+    fn journey(&self) -> Value {
+        let mut journey = self.state.get("journey").cloned().unwrap_or(json!({}));
+        journey["seed"] = json!(self.seed);
+        journey["cast"] = Value::Object(
+            self.people
+                .iter()
+                .map(|person| {
+                    let row = json!({"kind": person.kind, "name": person.name, "alive": true,
+                        "hidden": false, "template": person.template, "location": self.place(person)});
+                    (person.id.clone(), row)
+                })
+                .collect(),
+        );
+        journey
+    }
+
+    fn seats(&self) -> Vec<&str> {
+        self.people
+            .iter()
+            .filter(|person| person.kind == "pc")
+            .map(|person| person.id.as_str())
+            .collect()
+    }
+
+    fn known(&self, actor: &str) -> Value {
+        json!(self.facts.get(actor).cloned().unwrap_or_default())
+    }
+
+    fn list(&self, key: &str) -> Value {
+        self.document.get(key).cloned().unwrap_or(json!([]))
+    }
+
+    fn by_id(&self, key: &str) -> Value {
+        let rows = self.list(key);
+        Value::Object(
+            rows.as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|row| Some((row["id"].as_str()?.to_string(), row.clone())))
+                .collect(),
+        )
+    }
+
+    fn story_facts(&self) -> Vec<String> {
+        self.document["facts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["id"].as_str().map(str::to_string))
+            .collect()
+    }
+
+    fn view(&self, actor: &str) -> Value {
+        let people: Vec<Value> = self
+            .people
+            .iter()
+            .map(|person| {
+                json!({"id": person.id, "name": person.name, "kind": person.kind, "alive": true,
+                    "hidden": false, "template": person.template, "location": self.place(person)})
+            })
+            .collect();
+        let here = self.people.iter().find(|person| person.id == actor);
+        let kept = |key: &str, empty: Value| self.state.get(key).cloned().unwrap_or(empty);
+        let mut view = json!({
+            "actor": actor, "kind": here.map_or("", |person| &person.kind), "present": here.is_some(),
+            "alive": true, "ended": false,
+            "location": here.map(|person| self.place(person)).unwrap_or_default(),
+            "seats": people.iter().filter(|row| row["kind"] == "pc").collect::<Vec<_>>(),
+            "scene_actors": people,
+            "procedures": self.document["procedures"], "instruments": self.list("instruments"),
+            "resources": self.by_id("resources"), "tracks": self.by_id("tracks"),
+            "zones": kept("zones", json!({})), "zone_meta": self.list("zones"),
+            "cards": self.list("cards"), "presents": self.document["presents"],
+            "values": kept("values", json!({})), "conditions": kept("conditions", json!([])),
+            "condition_meta": self.list("conditions"), "profile": {},
+            "known_facts": self.known(actor), "scenario_facts": self.story_facts(),
+            "done_procs": kept("done_procs", json!([])),
+            "journeys": self.document["journeys"], "journey": self.journey(),
+        });
+        if let Some(open) = &self.open {
+            view["pending"] = json!({"decision": "try", "actor": self.asked["actor"],
+                "pause": open["pause"]});
+        }
+        view
+    }
+
+    /// The seat's own screen: its offers, balances, piles and journey.
+    pub fn panel(&self, actor: &str) -> Result<Value, String> {
+        let shown = crate::offers::offers(&self.view(actor).to_string())?;
+        serde_json::from_str(&shown).map_err(|err| err.to_string())
+    }
+
+    fn session(&self, actor: &str) -> Value {
+        let mut session = Value::Object(self.state.clone());
+        session["document"] = self.document.clone();
+        session["journey"] = self.journey();
+        session["seats"] = json!(self.seats());
+        session["facts"] = self.known(actor);
+        session["external_roller"] = json!(true);
+        session
+    }
+
+    fn apply(&mut self, session: Value, command: Value, actor: &str) -> Result<Told, String> {
+        let read = |raw: String| -> Result<Value, String> {
+            serde_json::from_str(&raw).map_err(|err| err.to_string())
+        };
+        let mut body = read(crate::executor::apply_command(
+            &session.to_string(),
+            &command.to_string(),
+        )?)?;
+        let mut told = Told::default();
+        let mut rolled = self.rolled;
+        // The same bound the live host keeps.
+        for _ in 0..100 {
+            if body["status"] != "waiting_roll" {
+                break;
+            }
+            let pause = body["waiting"].clone();
+            let count = pause["count"].as_u64().unwrap_or(0);
+            let mut face = |sides: usize| {
+                rolled += 1;
+                super::state::draw(&self.seed, "try", rolled, sides) as i64 + 1
+            };
+            let supply = &pause["supply"];
+            let faces: Value = match supply.as_array().filter(|rows| !rows.is_empty()) {
+                Some(_) => {
+                    let sides = pause["tickets"].as_u64().unwrap_or(1) as usize;
+                    let tickets: Vec<i64> = (0..count).map(|_| face(sides)).collect();
+                    crate::executor::weighted_faces(supply, tickets)?
+                }
+                None => {
+                    let sides = pause["sides"].as_u64().unwrap_or(0) as usize;
+                    json!((0..count).map(|_| face(sides)).collect::<Vec<i64>>())
+                }
+            };
+            told.rolls.push(faces.clone());
+            body = read(crate::executor::resume(
+                &body["session"].to_string(),
+                &json!({"faces": faces}).to_string(),
+                false,
+            )?)?;
+        }
+        let body = read(crate::executor::complete_command(
+            &body.to_string(),
+            &command.to_string(),
+        )?)?;
+        match body["status"].as_str().unwrap_or("") {
+            "completed" | "ticked" => {
+                if let Some(state) = body["receipt"]["state"].as_object() {
+                    self.state = state.clone();
+                }
+                self.open = None;
+                self.asked = Value::Null;
+                let learners: Vec<String> = if command["type"] == "end_turn" {
+                    self.seats().iter().map(|seat| seat.to_string()).collect()
+                } else {
+                    vec![actor.to_string()]
+                };
+                for fact in body["receipt"]["grants"].as_array().into_iter().flatten() {
+                    for seat in &learners {
+                        self.facts
+                            .entry(seat.clone())
+                            .or_default()
+                            .insert(fact.as_str().unwrap_or("").into());
+                    }
+                }
+                told.success = body["outputs"]["success"].as_bool();
+                told.says = body["events"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| row["id"] == "say")
+                    .filter_map(|row| row["payload"]["text"].as_str().map(str::to_string))
+                    .collect();
+            }
+            "waiting_choice" | "waiting_reaction" | "waiting_participant" => {
+                if let Some(state) = body["receipt"]["state"].as_object() {
+                    self.state = state.clone();
+                }
+                let mut held = body["session"].clone();
+                if let Some(held) = held.as_object_mut() {
+                    held.remove("document");
+                }
+                told.waiting = body["waiting"]["prompt"].as_str().unwrap_or("").into();
+                self.open = Some(held);
+                self.asked = json!({"actor": actor, "target": command["target"].as_str()
+                    .or_else(|| self.asked["target"].as_str())});
+            }
+            other => {
+                let reason = body["reason"].as_str().filter(|text| !text.is_empty());
+                return Err(reason.unwrap_or(other).to_string());
+            }
+        }
+        self.rolled = rolled;
+        Ok(told)
+    }
+
+    /// Press one of the seat's offers. An answer to an open question is one too.
+    pub fn press(
+        &mut self,
+        actor: &str,
+        action: &str,
+        target: Option<&str>,
+    ) -> Result<Told, String> {
+        let facts = self.story_facts();
+        if let Some(open) = self.open.clone() {
+            let options = open["pause"]["options"].as_array().cloned();
+            let index = action
+                .rsplit('-')
+                .next()
+                .and_then(|at| at.parse::<usize>().ok());
+            let picked = index
+                .filter(|_| action.starts_with("answer-"))
+                .and_then(|at| Some(options?.get(at)?["id"].clone()))
+                .ok_or("Resolve the open choice before another action")?;
+            if self.asked["actor"] != actor {
+                return Err("Waiting for the acting player".into());
+            }
+            let mut session = open;
+            session["document"] = self.document.clone();
+            let mut command = json!({"schema": 1, "type": "answer",
+                "choice": {"option": picked}, "facts": facts});
+            if self.asked["target"].is_string() {
+                command["view"] = self.view(actor);
+            }
+            return self.apply(session, command, actor);
+        }
+        if action == "end-turn" {
+            let command = json!({"schema": 1, "type": "end_turn", "facts": facts});
+            return self.apply(self.session(actor), command, actor);
+        }
+        let mut command = json!({"schema": 1, "type": "play", "procedure": action, "actor": actor,
+            "view": self.view(actor), "inputs": {"actor": actor}, "facts": facts});
+        if let Some(target) = target {
+            command["target"] = json!(target);
+        }
+        self.apply(self.session(actor), command, actor)
+    }
+}

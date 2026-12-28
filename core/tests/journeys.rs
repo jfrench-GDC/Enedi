@@ -74,7 +74,7 @@ impl Desk {
             "ended": false, "location": self.cast[actor]["location"],
             "seats": people.iter().filter(|row| row["kind"] == "pc").collect::<Vec<_>>(),
             "scene_actors": people,
-            "procedures": self.doc["procedures"],
+            "procedures": self.doc["procedures"], "presents": self.doc["presents"],
             "resources": self.by_id("resources"), "tracks": self.by_id("tracks"),
             "zones": self.state.get("zones").cloned().unwrap_or(json!({})),
             "zone_meta": self.doc.get("zones").cloned().unwrap_or(json!([])),
@@ -680,12 +680,13 @@ fn dealing() -> Value {
         {"id": "wave", "label": "Wave", "icons": {"sun": 3}},
         {"id": "gull", "label": "Gull", "icons": {}}
     ]);
+    doc["presents"] = json!({"studio_piles": {"hand": "Hand"}});
     doc["zones"] = json!([
-        {"id": "deck", "label": "Deck", "owner": "personal", "visibility": "owner", "initial": ["spark", "spark", "spark"]},
-        {"id": "hand", "label": "Hand", "owner": "personal", "visibility": "owner", "initial": [], "opposed_icons": ["sun"]},
-        {"id": "spent", "label": "Spent", "owner": "personal", "visibility": "public", "initial": []},
-        {"id": "row", "label": "Row", "initial": []},
-        {"id": "supply", "label": "Supply", "initial": ["wave", "wave", "wave", "wave"]}
+        {"id": "deck", "owner": "personal", "visibility": "owner", "initial": ["spark", "spark", "spark"]},
+        {"id": "hand", "owner": "personal", "visibility": "owner", "initial": [], "opposed_icons": ["sun"]},
+        {"id": "spent", "owner": "personal", "visibility": "public", "initial": []},
+        {"id": "row", "initial": []},
+        {"id": "supply", "initial": ["wave", "wave", "wave", "wave"]}
     ]);
     doc
 }
@@ -852,4 +853,52 @@ fn a_document_without_journeys_is_untouched() {
     doc.as_object_mut().unwrap().remove("journeys");
     assert_eq!(expand(&doc).unwrap(), doc);
     assert_eq!(diagnose(&doc), vec![]);
+}
+
+#[test]
+fn a_tried_table_plays_by_the_same_rules() {
+    use enedi_core::journeys::desk::{Desk as Trial, Person};
+    let person = |id: &str, kind: &str, template: &str| Person {
+        id: id.into(),
+        name: id.into(),
+        kind: kind.into(),
+        template: template.into(),
+        location: String::new(),
+    };
+    let people = vec![person("ada", "pc", ""), person("bo", "pc", "")];
+    let mut trial = Trial::new(&dealing(), people, "seven").unwrap();
+    let table = Desk::new(dealing());
+    for seat in ["ada", "bo"] {
+        assert_eq!(
+            trial.panel(seat).unwrap()["zones"],
+            table.panel(seat)["zones"],
+            "both open on one hand"
+        );
+    }
+    let before = trial.clone();
+    assert_eq!(
+        trial.press("ada", "draw-none", None).unwrap_err(),
+        "Unknown action"
+    );
+    assert_eq!(trial, before);
+    assert_eq!(
+        trial.press("ada", "buy-stall", None).unwrap().waiting,
+        "Buy"
+    );
+    assert_eq!(trial.asking(), Some("ada"));
+    // It is held as plain data, and opens again where it stopped.
+    let mut trial: Trial = serde_json::from_str(&serde_json::to_string(&trial).unwrap()).unwrap();
+    let answer = trial.panel("ada").unwrap()["actions"][0]["id"].clone();
+    trial.press("ada", answer.as_str().unwrap(), None).unwrap();
+    assert_eq!(trial.asking(), None);
+    assert_eq!(trial.panel("ada").unwrap()["resources"][0]["current"], 1);
+
+    let people = vec![person("ada", "pc", ""), person("beast", "enemy", "eel")];
+    let mut trial = Trial::new(&fighting(), people, "seven").unwrap();
+    assert_eq!(
+        trial.press("ada", "end-turn", None).unwrap_err(),
+        "A foe has not acted yet"
+    );
+    let told = trial.press("ada", "attack-gaff", Some("beast")).unwrap();
+    assert!(!told.waiting.is_empty() || !told.rolls.is_empty());
 }
