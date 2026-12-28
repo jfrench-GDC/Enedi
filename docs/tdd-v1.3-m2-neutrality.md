@@ -30,6 +30,14 @@ A live `adjust` step with `"target": "other"` requires its resource to declare b
 
 These live examples remain subject to the publication gate. Unsupported typed imports must fail until Studio and rehearsal can preserve the same meaning.
 
+### Explicit numeric inputs
+
+A document with `"binding_version": 2` names the source of every number a player action takes: `{"name": "force", "type": "number", "source": {"ref": "resource.focus"}}`. The source is a declared resource or a numeric Engine value. A resource, value or sheet field that shares the input's name is unrelated.
+
+Rust checks the sources and resolves them before publication, rehearsal or play. A missing, unknown or repeated source is refused at that input. Each step reads the source as it stands at that step, after any cost is paid. An internal procedure takes its numbers from its caller, and a caller cannot override a number that a player action reads for itself.
+
+A document with no binding version keeps its earlier contract, so an existing book or table plays as before. Studio can turn its shared names into chosen sources. New Studio documents start at version 2.
+
 ### Authored numeric checks
 
 A single numeric check references a die and a difficulty. Its optional `again` threshold compares the authored face value, before any modifiers, with the threshold. Each qualifying face adds one draw of that same die. Sum all faces before resolving the margin. A weighted die uses weight only for selection. Neither its ticket number nor the length of the face list is a face value.

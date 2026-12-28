@@ -204,7 +204,7 @@ def _decide(**question) -> dict:
 
     decide = getattr(core_bridge._core(), "decide_clock", None)
     if not callable(decide):
-        raise core_bridge.ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for clocks")
+        raise core_bridge.ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the core for clocks")
     return core_bridge._call(decide, json.dumps(question, default=str))
 
 
