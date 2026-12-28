@@ -38,6 +38,7 @@ pub fn campaign_from_parts(
     let seats = party_seats(source);
     let mut document = procedure_document(path, source, beside);
     stamp_player_actions(&mut document);
+    let document = crate::input_sources::lower(document)?;
     let mut campaign = json!({
         "id": campaign_id,
         "scenario_id": campaign_id,
@@ -220,6 +221,31 @@ mod tests {
         assert!(scenario_is_catalog(&path).unwrap());
         let campaign = campaign_from_scenario(&path, "minster-requiem").unwrap();
         assert_eq!(campaign["seats"], json!(["pc"]));
+    }
+
+    #[test]
+    fn a_new_table_reads_each_number_from_the_source_the_book_names() {
+        let start = |source: &str| {
+            let beside = json!({"title": "Dock", "party": [{"id": "ada"}], "procedures": {
+                "version": 1, "revision": "1", "binding_version": 2,
+                "resources": [{"id": "force"}, {"id": "focus"}],
+                "procedures": [{
+                    "id": "push",
+                    "inputs": [{"name": "force", "type": "number", "source": {"ref": source}}],
+                    "steps": [{"op": "adjust", "resource": "force", "amount": {"ref": "input.force"}}]
+                }]
+            }});
+            campaign_from_parts(
+                Path::new("dock.yaml"),
+                None,
+                beside.as_object().unwrap(),
+                "dock",
+            )
+        };
+        let campaign = start("resource.focus").unwrap();
+        let push = &campaign["document"]["procedures"][0];
+        assert_eq!(push["steps"][0]["amount"]["ref"], "resource.focus");
+        assert!(start("resource.gone").is_err());
     }
 
     #[test]
