@@ -1,8 +1,9 @@
 //! Browser desk contract for the native table host.
 //!
 //! Join cookies, `/api/state`, seats, and procedure `/api/act` stay the
-//! shapes the wasm desk already uses. A catalogue action is refused until
-//! the catalog engine runs in Rust. Secrets stay out of player payloads.
+//! shapes the wasm desk already uses. A catalogue table asks the Python
+//! worker for glance, take, strike, and GM powers. Secrets stay out of
+//! player payloads.
 
 use std::fs;
 use std::io::Read;

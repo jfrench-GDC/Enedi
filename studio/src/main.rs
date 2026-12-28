@@ -6,6 +6,8 @@
 mod account;
 mod assets;
 mod audio;
+#[cfg(target_arch = "wasm32")]
+mod author_proof;
 mod board;
 mod cards;
 mod catalog;
@@ -378,6 +380,9 @@ fn start_state() -> Studio {
 fn start_state() -> Studio {
     if crate::rules_catalog::proof_requested() {
         crate::rules_catalog::write_browser_catalog_proof();
+    }
+    if crate::author_proof::proof_requested() {
+        crate::author_proof::write_browser_author_proof();
     }
     let mut s = Studio::sample();
     s.welcome = None;

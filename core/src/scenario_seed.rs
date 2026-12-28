@@ -1,7 +1,7 @@
 //! Load a scenario file into the campaign seed the native host already stores.
 //!
 //! A procedure list keeps the table on the native host. An empty list is a
-//! catalogue table, which this host refuses until the catalog engine runs in Rust.
+//! catalogue table, which asks the Python builtins worker.
 
 use std::path::{Path, PathBuf};
 

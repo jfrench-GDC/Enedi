@@ -1084,7 +1084,7 @@ mod live_tests {
     }
 
     #[test]
-    fn catalog_tables_refuse_until_the_catalog_engine_runs_in_rust() {
+    fn catalog_tables_start_on_the_native_host() {
         let launch = Launch {
             provider: "scripted".into(),
             model: String::new(),
@@ -1092,19 +1092,29 @@ mod live_tests {
             ollama_url: String::new(),
             api_url: String::new(),
             api_key: String::new(),
-            manual: false,
+            manual: true,
             lan: false,
         };
-        let err = start_in(
+        let root = std::env::temp_dir().join(format!(
+            "studio-catalog-table-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("campaign.sqlite");
+        let desk = start_in(
             "nightmare_dicebound.yaml",
             "minster-requiem",
             &launch,
             true,
-            "campaign.sqlite",
+            db.to_str().unwrap(),
             None,
         )
-        .err()
-        .expect("catalog play stays refused");
-        assert!(err.contains("Catalog campaigns cannot be played"), "{err}");
+        .expect("catalog table starts");
+        assert!(desk.native);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

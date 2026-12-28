@@ -1,5 +1,5 @@
-//! Native table host process. Studio starts this for procedure tables.
-//! A catalogue table is refused until the catalog engine runs in Rust.
+//! Native table host process. Studio starts this for procedure and catalogue
+//! tables. A catalogue table also starts the Python builtins worker.
 
 use std::env;
 use std::sync::Arc;
@@ -43,8 +43,12 @@ fn main() {
         && enedi_core::scenario_seed::scenario_is_catalog(std::path::Path::new(&scenario))
             .unwrap_or(true)
     {
-        eprintln!("Catalog campaigns cannot be played until the catalog engine runs in Rust");
-        std::process::exit(1);
+        let catalog_seed = env::var("ENEDI_CATALOG_SEED").ok();
+        host.start_catalog(&scenario, reset, catalog_seed.as_deref())
+            .unwrap_or_else(|err| {
+                eprintln!("{err}");
+                std::process::exit(1);
+            });
     }
     if !host.has_table_tokens() {
         let host_token = required_token("ENEDI_HOST_TOKEN");

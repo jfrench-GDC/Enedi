@@ -193,11 +193,6 @@ pub fn start(
     } else {
         scenario_id.to_string()
     };
-    if !hosts_scenario(scenario_path.to_str().unwrap_or(file)) {
-        return Err(
-            "Catalog campaigns cannot be played until the catalog engine runs in Rust.".into(),
-        );
-    }
     prepare_campaign(database, &campaign_id, &scenario_path, fresh)?;
     let (host_token, guest_token) = if fresh {
         (
@@ -1124,7 +1119,7 @@ pub mod tests {
     }
 
     #[test]
-    pub fn a_procedure_scenario_uses_the_native_host_and_a_catalog_scenario_does_not() {
+    pub fn a_procedure_scenario_and_a_catalog_scenario_both_use_the_native_host() {
         let root = std::env::temp_dir().join(format!(
             "studio-native-route-{}-{}",
             std::process::id(),
@@ -1158,22 +1153,35 @@ pub mod tests {
     }
 
     #[test]
-    pub fn studio_refuses_a_catalog_table_until_the_catalog_engine_runs_in_rust() {
+    pub fn studio_launches_a_catalog_table_on_the_native_host() {
+        let bin = host_bin();
+        assert!(bin.is_file(), "build enedi_host before this Studio test");
+        unsafe { std::env::set_var("ENEDI_HOST", &bin) };
         let root = temp_root("studio-native-catalog");
         std::fs::create_dir_all(&root).unwrap();
         let db = root.join("table.sqlite");
         let scenario = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
         assert!(scenario.is_file(), "{}", scenario.display());
-        let err = start(
+        let desk = start(
             scenario.to_str().unwrap(),
             "minster-requiem",
             &launch(),
             true,
             db.to_str().unwrap(),
         )
-        .err()
-        .expect("catalog table stays refused");
-        assert!(err.contains("Catalog campaigns cannot be played"), "{err}");
+        .expect("catalog table starts on the native host");
+        assert!(desk.is_native());
+        let page = get_page(desk.port, &format!("/api/state?k={}", desk.token()));
+        assert!(page.contains("HTTP/1.1 200"), "{page}");
+        assert!(
+            page.contains("\"campaign_id\"") || page.contains("\"scenario\""),
+            "{page}"
+        );
+        assert!(
+            !page.contains("Catalog campaigns cannot be played"),
+            "{page}"
+        );
+        drop(desk);
         let _ = std::fs::remove_dir_all(&root);
     }
 
