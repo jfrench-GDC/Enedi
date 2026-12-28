@@ -14,6 +14,7 @@ mod procedures;
 mod rolls;
 mod scene;
 mod speech;
+mod start;
 mod table;
 mod theater;
 mod value;
@@ -36,6 +37,9 @@ pub fn act(request: Value) -> Value {
     if request["request"].is_object() {
         return desk::answer(request);
     }
+    if request["scenario"].is_object() {
+        return begin(&request);
+    }
     let Value::Object(mut request) = request else {
         return json!({"ok": false, "reason": "a request must be an object"});
     };
@@ -56,6 +60,26 @@ pub fn act(request: Value) -> Value {
             "ok": false, "reason": refusal.reason, "told": refusal.told,
             "missing": refusal.missing, "campaign": campaign,
         }),
+    }
+}
+
+/// A new campaign from a scenario `scenario`, with the ruleset's `rules`.
+fn begin(request: &Value) -> Value {
+    let id = raw_text(&request["id"]);
+    match start::campaign(
+        &request["scenario"],
+        &request["rules"],
+        &id,
+        request["seed"].as_i64(),
+    ) {
+        Ok(campaign) => {
+            let mut table = Table::new(campaign.clone(), request["rules"]["profile"].clone());
+            start::open(&mut table);
+            json!({"ok": true, "campaign": campaign, "opened": table.campaign})
+        }
+        Err(refusal) => {
+            json!({"ok": false, "missing": refusal.missing, "reason": refusal.reason})
+        }
     }
 }
 

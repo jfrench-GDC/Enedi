@@ -1368,8 +1368,8 @@ class Scenario:
         npcs = {k: NPC(id=v.get("id", k), name=authored_name(v),
                        personality=v.get("personality", ""),
                        motivations=v.get("motivations", ""),
-                       knowledge=v.get("knowledge", []),
-                       relationships=v.get("relationships", []),
+                       knowledge=_as_list(v.get("knowledge")),
+                       relationships=_as_list(v.get("relationships")),
                        reacts_to=_as_list(v.get("reacts_to", [])),
                        data={kk: vv for kk, vv in v.items() if kk not in _npc_fields})
                 for k, v in idx(data.get("npcs", {})).items()}

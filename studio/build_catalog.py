@@ -780,9 +780,40 @@ def reset_studio_book(draft: dict, says: dict) -> dict:
     return project(profile_for(key, book=True), says)
 
 
+def table_rules() -> dict:
+    """What the table host needs to play each shipped built-in ruleset without Python."""
+    import hashlib
+
+    from dmcore import creation
+    from dmcore.scenario import Scenario
+    from dmcore.systems import OVERLAY_DIR
+
+    held = {}
+    for key in sorted({*PROFILES, *(path.stem for path in OVERLAY_DIR.glob("*.json"))}):
+        blank = Scenario(id=key, title=key, ruleset=key)
+        try:
+            runtime = blank.build_campaign(key, seed=1).runtime or {}
+        except ValueError:  # a book with no table of its own
+            continue
+        if runtime.get("kind") != "checks":
+            continue
+        profile, overlay = profile_for(key), OVERLAY_DIR / f"{key}.json"
+        held[key] = {
+            # The host leaves a ruleset that has been edited since to its own reader.
+            "edited": hashlib.sha256(overlay.read_bytes()).hexdigest() if overlay.is_file() else "",
+            "profile": profile,
+            "runtime": runtime,
+            "sheet_schema": creation.schema(key, profile),
+            "premades": [{name: row[name] for name in ("id", "name", "concept", "draft", "sheet")}
+                         for row in creation.premades(key, profile) if not row["issues"]],
+        }
+    return held
+
+
 def write_shipped() -> None:
-    """Refresh the two files the Studio build unpacks instead of starting Python."""
+    """Refresh the files Studio and the table host unpack instead of starting Python."""
     import gzip
+    import zipfile
     import io
     from contextlib import redirect_stdout
     from pathlib import Path
@@ -794,6 +825,11 @@ def write_shipped() -> None:
     folder = Path(__file__).resolve().parent / "catalog"
     for name, text in (("rules", shelf.getvalue()), ("catalog_runtime", json.dumps(runtime_dump()))):
         (folder / f"{name}.json.gz").write_bytes(gzip.compress(text.encode("utf-8"), mtime=0))
+    with zipfile.ZipFile(folder.parents[1] / "core" / "data" / "table_rules.zip", "w") as shelf:
+        for key, held in table_rules().items():
+            entry = zipfile.ZipInfo(f"{key}.json", (1980, 1, 1, 0, 0, 0))
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            shelf.writestr(entry, json.dumps(held))
 
 
 if __name__ == "__main__":

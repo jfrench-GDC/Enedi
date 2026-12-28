@@ -16,7 +16,9 @@ import enedi_core
 import pytest
 
 from dmcore import gm_desk, serve
-from dmcore.engine import EngineError, player_rejection
+from dmcore.dice import Roller
+from dmcore.engine import Engine, EngineError, player_rejection
+from dmcore.scenario import load_scenario
 from dmcore.serve import build_app
 from dmcore.session import execute_action
 from dmcore.state import _campaign_from_snapshot
@@ -798,3 +800,25 @@ def test_each_familys_buttons_answer_and_save_the_same(ruleset, tmp_path):
     missing, played = _table(app, 3, random.Random(1))
     assert missing <= ELSEWHERE
     assert played > 8
+
+
+@pytest.mark.parametrize("path", sorted(
+    path for path in SCENARIOS.glob("*.yaml") if "ruleset:" in path.read_text(encoding="utf-8")),
+    ids=lambda path: path.stem)
+def test_a_new_game_starts_the_same(path, monkeypatch):
+    scenario = load_scenario(str(path))
+    profile = profile_for(scenario.ruleset)
+    if profile.get("pool") or profile.get("quorum"):
+        pytest.skip("this game still starts on the Python table")
+    for seed in (1, 2, 3):
+        theirs = scenario.build_campaign("table", seed=seed)
+        if (theirs.runtime or {}).get("kind") != "checks":
+            pytest.skip("the native host already starts this one")
+        ours = json.loads(enedi_core.play_catalogue(json.dumps({
+            "scenario": scenario.raw, "id": "table", "seed": seed,
+            "rules": {"profile": profile, "runtime": theirs.runtime}})))
+        assert ours["ok"], ours
+        made = _differences(_save(ours["campaign"]), _save(json.loads(json.dumps(theirs.to_dict()))))
+        assert not made
+        opened = Engine(theirs, roller=Roller(seed=seed)).campaign.to_dict()
+        assert not _differences(_save(ours["opened"]), _save(json.loads(json.dumps(opened))))
