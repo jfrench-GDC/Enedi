@@ -18,6 +18,7 @@ use crate::media;
 use crate::native_host::{HttpMessage, Launch, NativeHost};
 use crate::offers::offers;
 use crate::protocol::ProtocolHello;
+use crate::scenario_file;
 use crate::scenario_play;
 use crate::table_ai::{self, Turn};
 use crate::table_host::{cookie_token, stream_event};
@@ -388,10 +389,9 @@ fn launch(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskR
     let body = parse_body(http);
     let file = body.get("file").and_then(Value::as_str).unwrap_or("");
     let refuse = |error: &str| json_reply(400, json!({"error": error}), session.cookies.clone());
-    let Ok(name) = safe_scenario_name(file) else {
+    let Ok(path) = scenario_file::library_path(&scenarios_dir(), file) else {
         return refuse("pick a scenario from the library");
     };
-    let path = scenarios_dir().join(name);
     if session.role == "gm" && !path.is_file() {
         return refuse("that scenario is not in the library");
     }
@@ -1744,7 +1744,7 @@ fn library_row(path: &Path, running: bool) -> Option<Value> {
     let file = path.file_name()?.to_str()?;
     let (document, _) = match crate::content::import_table_file(
         &path.to_string_lossy(),
-        crate::scenario_seed::TABLE_KEYS,
+        crate::content::TABLE_KEYS,
     ) {
         Ok(read) => read,
         Err(error) => {
@@ -1844,14 +1844,20 @@ fn studio_write(session: &DeskSession, http: &HttpMessage) -> DeskReply {
             session.cookies.clone(),
         );
     }
-    if http.path != "/api/studio/scenario" {
-        return json_reply(
-            403,
-            json!({"error": "the host's library is for the host"}),
-            session.cookies.clone(),
-        );
-    }
-    match write_scenario_file(&parse_body(http)) {
+    let body = parse_body(http);
+    let written = match http.path.as_str() {
+        "/api/studio/scenario" => scenario_file::save(&scenarios_dir(), &body),
+        "/api/studio/scenario-copy" => scenario_file::copy(&scenarios_dir(), &body),
+        "/api/studio/scenario-import" => scenario_file::import(&scenarios_dir(), &body),
+        _ => {
+            return json_reply(
+                403,
+                json!({"error": "the host's library is for the host"}),
+                session.cookies.clone(),
+            )
+        }
+    };
+    match written {
         Ok(body) => json_reply(200, body, session.cookies.clone()),
         Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
     }
@@ -1859,12 +1865,12 @@ fn studio_write(session: &DeskSession, http: &HttpMessage) -> DeskReply {
 
 fn studio_read_body(path: &str, query: &str) -> Result<Value, String> {
     if path.starts_with("/api/studio/scenarios") {
-        return Ok(json!({"files": scenario_files()?}));
+        return Ok(scenario_file::shelf(&scenarios_dir()));
     }
     if path.starts_with("/api/studio/scenario") {
         let name =
             query_decoded(query, "file").ok_or("Choose a scenario from the local library.")?;
-        return scenario_file(&name);
+        return scenario_file::open(&scenarios_dir(), &name);
     }
     if path.starts_with("/api/studio/pack-folder") {
         let root = query_decoded(query, "path").ok_or("Paste a folder or PDF path first.")?;
@@ -1906,70 +1912,6 @@ fn content_root() -> PathBuf {
 
 fn scenarios_dir() -> PathBuf {
     content_root().join("scenarios")
-}
-
-fn safe_scenario_name(name: &str) -> Result<String, String> {
-    if name.is_empty()
-        || name.contains('/')
-        || name.contains('\\')
-        || name.contains("..")
-        || !(name.ends_with(".yaml") || name.ends_with(".yml"))
-    {
-        return Err("Choose a scenario from the local library.".into());
-    }
-    Ok(name.to_string())
-}
-
-fn scenario_files() -> Result<Vec<Value>, String> {
-    let root = scenarios_dir();
-    let mut files = Vec::new();
-    let Ok(entries) = fs::read_dir(&root) else {
-        return Ok(files);
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if !path.is_file() || !(name.ends_with(".yaml") || name.ends_with(".yml")) {
-            continue;
-        }
-        if let Ok(text) = fs::read_to_string(&path) {
-            files.push(json!({"file": name, "text": text}));
-        }
-    }
-    files.sort_by(|a, b| a["file"].as_str().cmp(&b["file"].as_str()));
-    Ok(files)
-}
-
-fn scenario_file(name: &str) -> Result<Value, String> {
-    let name = safe_scenario_name(name)?;
-    let path = scenarios_dir().join(&name);
-    let text = fs::read_to_string(&path).map_err(|_| "that scenario is not in the library")?;
-    Ok(json!({"file": name, "text": text}))
-}
-
-fn write_scenario_file(body: &Value) -> Result<Value, String> {
-    let name = safe_scenario_name(body.get("file").and_then(Value::as_str).unwrap_or(""))?;
-    let text = body
-        .get("text")
-        .and_then(Value::as_str)
-        .ok_or("The scenario writer returned no document.")?;
-    let root = scenarios_dir();
-    fs::create_dir_all(&root).map_err(|err| err.to_string())?;
-    fs::write(root.join(&name), text).map_err(|err| err.to_string())?;
-    if let (Some(journal), Some(journal_text)) = (
-        body.get("journal_file").and_then(Value::as_str),
-        body.get("journal_text").and_then(Value::as_str),
-    ) {
-        if journal.contains("..") || journal.starts_with('/') || journal.contains('\\') {
-            return Err("Choose a scenario from the local library.".into());
-        }
-        fs::write(root.join(journal), journal_text).map_err(|err| err.to_string())?;
-    }
-    Ok(
-        json!({"ok": true, "file": name, "id": name.trim_end_matches(".yaml").trim_end_matches(".yml")}),
-    )
 }
 
 fn pack_folder(root: &str) -> Result<Vec<Value>, String> {

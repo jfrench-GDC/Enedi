@@ -417,6 +417,9 @@ pub struct Scenario {
     pub file: String,
     #[serde(skip)]
     pub source_yaml: String,
+    /// The journal file read beside it.
+    #[serde(skip)]
+    pub source_journal: Option<String>,
     pub description: String,
     pub setup: String,
     pub voice: String,

@@ -116,6 +116,7 @@ pub fn session_host(request: &str) -> Result<String, String> {
             &request.session,
         ),
         "scenario" => scenario_command(&state, &request.connection_id, &request.command),
+        #[cfg(not(target_arch = "wasm32"))]
         "desk" => desk_command(&state, &request.connection_id, &request.command),
         "prompt" => prompt(&state, &request.connection_id, &request.seat, &request.role),
         "project" => project_view(&state, &request.connection_id, &request.seat, &request.role),
@@ -629,6 +630,7 @@ fn scenario_command(state: &HostState, connection_id: &Value, command: &Value) -
 
 /// Use the GM's own desk: notes, calendar, dice, maps, the player screen, sound.
 /// It never touches the rules, so a waiting decision does not hold it up.
+#[cfg(not(target_arch = "wasm32"))]
 fn desk_command(state: &HostState, connection_id: &Value, command: &Value) -> Value {
     if state.shutdown {
         return refusal(

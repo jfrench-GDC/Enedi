@@ -1974,6 +1974,7 @@ mod tests {
             ruleset: String::new(),
             file: String::new(),
             source_yaml: String::new(),
+            source_journal: None,
             description: String::new(),
             setup: String::new(),
             voice: String::new(),

@@ -1157,7 +1157,7 @@ pub fn import_scenario_file(path: &str) -> String {
             )])
         }
     };
-    match parse_text(&text).and_then(|value| scenario_beside(value, path)) {
+    match parse_text(&text).and_then(|value| scenario_with(value, beside_file(path))) {
         Ok(document) => serde_json::to_string(&json!({
             "ok": true,
             "document": document,
@@ -1165,6 +1165,31 @@ pub fn import_scenario_file(path: &str) -> String {
         .expect("scenario file import report"),
         Err(diagnostics) => refused(diagnostics),
     }
+}
+
+/// The keys a table file may carry beside its scenario.
+pub const TABLE_KEYS: &[&str] = &["procedures", "document", "secret"];
+
+/// Read a scenario and its sibling journal from text already in hand, so a page
+/// that cannot open a file reads the same document the desktop does. `journal`
+/// is the text of the file `journal_file` names.
+pub fn import_scenario_parts(text: &str, journal: Option<&str>) -> String {
+    match parse_text(text).and_then(|value| scenario_with(value, |_| missing_journal(journal))) {
+        Ok(document) => serde_json::to_string(&json!({"ok": true, "document": document}))
+            .expect("scenario import report"),
+        Err(diagnostics) => refused(diagnostics),
+    }
+}
+
+/// Check text that is about to become a table file. A refusal says what to repair.
+pub fn check_table_text(text: &str, journal: Option<&str>) -> Result<(), String> {
+    table_parts(text, TABLE_KEYS, |_| missing_journal(journal)).map(|_| ())
+}
+
+fn missing_journal(journal: Option<&str>) -> Result<String, String> {
+    journal
+        .map(str::to_string)
+        .ok_or_else(|| "it was not given with the scenario.".into())
 }
 
 /// Read a scenario file for a table. `lifted` names the keys a table file may
@@ -1175,7 +1200,15 @@ pub fn import_table_file(
     lifted: &[&str],
 ) -> Result<(Option<Value>, Map<String, Value>), String> {
     let text = std::fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?;
-    let mut value = parse_text(&text).map_err(|problems| spoken(&problems))?;
+    table_parts(&text, lifted, beside_file(path))
+}
+
+fn table_parts(
+    text: &str,
+    lifted: &[&str],
+    journal: impl Fn(&str) -> Result<String, String>,
+) -> Result<(Option<Value>, Map<String, Value>), String> {
+    let mut value = parse_text(text).map_err(|problems| spoken(&problems))?;
     let mut beside = Map::new();
     if let Some(object) = value.as_object_mut() {
         for key in lifted {
@@ -1188,13 +1221,26 @@ pub fn import_table_file(
             return Ok((None, beside));
         }
     }
-    let document = scenario_beside(value, path).map_err(|problems| spoken(&problems))?;
+    let document = scenario_with(value, journal).map_err(|problems| spoken(&problems))?;
     Ok((Some(document), beside))
 }
 
-fn scenario_beside(value: Value, path: &str) -> Result<Value, Vec<Diagnostic>> {
+/// Opens a file beside this scenario. The caller has checked that it is one name.
+fn beside_file(path: &str) -> impl Fn(&str) -> Result<String, String> + '_ {
+    move |name| {
+        let folder = std::path::Path::new(path)
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        std::fs::read_to_string(folder.join(name)).map_err(|err| err.to_string())
+    }
+}
+
+fn scenario_with(
+    value: Value,
+    journal: impl Fn(&str) -> Result<String, String>,
+) -> Result<Value, Vec<Diagnostic>> {
     let mut document = load_scenario(value)?;
-    merge_journal_file(&mut document, path)?;
+    merge_journal_file(&mut document, journal)?;
     Ok(document)
 }
 
@@ -1206,7 +1252,10 @@ fn spoken(problems: &[Diagnostic]) -> String {
         .join(" ")
 }
 
-fn merge_journal_file(document: &mut Value, path: &str) -> Result<(), Vec<Diagnostic>> {
+fn merge_journal_file(
+    document: &mut Value,
+    read: impl Fn(&str) -> Result<String, String>,
+) -> Result<(), Vec<Diagnostic>> {
     let Some(name) = document
         .get("journal_file")
         .and_then(Value::as_str)
@@ -1222,11 +1271,7 @@ fn merge_journal_file(document: &mut Value, path: &str) -> Result<(), Vec<Diagno
             "journal_file must be a file name beside this scenario. This file was not imported.",
         )]);
     }
-    let sibling = std::path::Path::new(path)
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("."))
-        .join(name);
-    let text = std::fs::read_to_string(&sibling).map_err(|err| {
+    let text = read(name).map_err(|err| {
         vec![diagnostic(
             "/journal_file",
             "UNREADABLE",
@@ -1763,7 +1808,7 @@ fn feature_sounds(feature: &mut Map<String, Value>, path: &str) -> Option<Diagno
     None
 }
 
-fn sibling_file_name(name: &str) -> bool {
+pub(crate) fn sibling_file_name(name: &str) -> bool {
     let path = std::path::Path::new(name);
     path.file_name().and_then(|file| file.to_str()) == Some(name)
         && !name.contains(':')
