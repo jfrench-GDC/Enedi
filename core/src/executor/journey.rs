@@ -4,6 +4,7 @@ use super::{
     card_id, clamp, fact_ids, fact_known, i64_of, int_or_zero, json_str, take_card, truthy, Frame,
     Obj, Runner,
 };
+use crate::journeys::chains::LONGEST_SETTLE;
 use crate::journeys::state::{self, Guard, State, Table};
 use crate::journeys::{Effect, Journeys, Who};
 use serde_json::{json, Value};
@@ -11,6 +12,8 @@ use std::rc::Rc;
 
 pub(crate) const FOE_WAITS: &str = "A foe has not acted yet";
 const LONGEST_CHAIN: usize = 32;
+/// The source of a balance spent to raise a roll. A refund never returns it.
+const BOOST: &str = "boost";
 
 impl Table for Runner {
     fn amount(&self, resource: &str, actor: &str) -> i64 {
@@ -354,7 +357,7 @@ impl Runner {
                     spent = picked.parse().unwrap_or(0);
                 }
                 if spent > 0 {
-                    self.adjust_top(&resource, &actor, -spent, "cost", false, None)?;
+                    self.adjust_top(&resource, &actor, -spent, "cost", false, Some(BOOST))?;
                     self.spent += spent;
                 }
                 let adds = step["adds"].as_i64().unwrap_or(1);
@@ -595,7 +598,9 @@ impl Runner {
                     }
                 }
                 Effect::Draw { from, to, count } => {
-                    self.op_draw(&json!({"op": "draw", "from": from, "to": to, "count": count}))?;
+                    // A draw reads its frame's actor, who may not be the one this happens to.
+                    let step = json!({"op": "draw", "from": from, "to": to, "count": count});
+                    self.as_actor(actor, |runner| runner.op_draw(&step).map(|_| ()))?;
                 }
                 // Lowered to a roll and a `row` step wherever a player acts.
                 Effect::Table { .. } => return Err("Nobody can roll on that table here".into()),
@@ -651,7 +656,11 @@ impl Runner {
         for index in 0..self.mutations.len() {
             let row = &self.mutations[index];
             let resource = row.pointer("/key/1").and_then(Value::as_str).unwrap_or("");
-            if row["group"] != "cost" || row["refunded"] == true || !wanted.contains(&resource) {
+            if row["group"] != "cost"
+                || row["source"] == BOOST
+                || row["refunded"] == true
+                || !wanted.contains(&resource)
+            {
                 continue;
             }
             let paid = int_or_zero(&row["before"]) - int_or_zero(&row["after"]);
@@ -1167,7 +1176,7 @@ impl Runner {
     }
 
     fn settle_loop(&mut self, book: &Rc<Journeys>) -> Result<(), String> {
-        for _ in 0..LONGEST_CHAIN {
+        for _ in 0..LONGEST_SETTLE {
             let arrived = std::mem::take(&mut self.entered);
             let mut moved = false;
             for (zone, card, actor) in arrived {
@@ -1209,7 +1218,9 @@ impl Runner {
                     }
                     self.tell(&alarm.says);
                     if own {
-                        self.apply_effects(book, &alarm.gives, &actor, None, 1)?;
+                        self.as_actor(&actor, |runner| {
+                            runner.apply_effects(book, &alarm.gives, &actor, None, 1)
+                        })?;
                     } else {
                         self.happens(book, &alarm.gives)?;
                     }
@@ -1274,10 +1285,7 @@ impl Runner {
             return Ok(());
         };
         let party = state::party(&self.journey);
-        if party
-            .iter()
-            .any(|actor| state::ready_foe(&book, &self.journey, actor).is_some())
-        {
+        if state::foe_waits(&book, &self.journey) {
             return Err(FOE_WAITS.into());
         }
         let mut everyone: Vec<String> = self

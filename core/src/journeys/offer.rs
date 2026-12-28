@@ -192,11 +192,9 @@ pub(crate) fn foe_waits(view: &Value) -> bool {
     let Ok(Some(book)) = Journeys::of(view) else {
         return false;
     };
-    view["journey"].as_object().is_some_and(|kept| {
-        state::party(kept)
-            .iter()
-            .any(|actor| state::ready_foe(&book, kept, actor).is_some())
-    })
+    view["journey"]
+        .as_object()
+        .is_some_and(|kept| state::foe_waits(&book, kept))
 }
 
 /// Piles this seat may read, card by card. A pile set face down gives a count.
@@ -272,6 +270,14 @@ pub(crate) fn summary(view: &Value) -> Option<Value> {
         out.insert("tokens".into(), json!(tokens));
     }
     let here = state::place_of(&book, kept, actor);
+    // A foe's number is its own. A player reads it only when the author made it public.
+    let read = |id: &str| {
+        let rows = doc["resources"].as_array().into_iter().flatten();
+        let visibility = rows
+            .filter(|row| row["id"] == id)
+            .find_map(|row| row["visibility"].as_str());
+        view["kind"] == "gm" || visibility.is_none_or(|name| name == "public")
+    };
     let foes: Vec<Value> = view["scene_actors"]
         .as_array()
         .into_iter()
@@ -281,9 +287,13 @@ pub(crate) fn summary(view: &Value) -> Option<Value> {
             let id = row["id"].as_str()?;
             let foe = state::foe_of(&book, kept, id)?;
             (state::place_of(&book, kept, id) == here).then(|| {
-                json!({"id": id, "name": row["name"], "down": state::is_down(kept, id),
-                       "health": {"label": super::label(doc, "resources", &foe.health),
-                                  "current": table.amount(&foe.health, id)}})
+                let mut shown =
+                    json!({"id": id, "name": row["name"], "down": state::is_down(kept, id)});
+                if read(&foe.health) {
+                    shown["health"] = json!({"label": super::label(doc, "resources", &foe.health),
+                                             "current": table.amount(&foe.health, id)});
+                }
+                shown
             })
         })
         .collect();

@@ -253,9 +253,7 @@ fn parse_state(value: &Value) -> Result<HostState, String> {
         };
         state.receipts = receipts.clone();
         for receipt in state.receipts.values_mut() {
-            if let Some(receipt) = receipt.as_object_mut() {
-                receipt.remove("state");
-            }
+            slim_receipt(receipt);
         }
     }
     if let Some(roles) = root.get("roles") {
@@ -852,6 +850,7 @@ fn apply_attached(
         if let Some(stored_object) = stored.as_object_mut() {
             stored_object.insert("applied".into(), applied.clone());
         }
+        slim_receipt(&mut stored);
         next.receipts.insert(id.to_string(), stored);
         if let Some(object) = body.as_object_mut() {
             object.insert("state".into(), state_value(&next));
@@ -2944,6 +2943,58 @@ fn collect_traffic_names(value: &Value, names: &mut Vec<String>) {
     }
 }
 
+/// Keep only what a retry needs. The state holds every earlier receipt, so a
+/// receipt that kept it would double the save on each action. The view, the
+/// prompt, the result and the document are read again from the campaign.
+fn slim_receipt(receipt: &mut Value) {
+    let Some(kept) = receipt.as_object_mut() else {
+        return;
+    };
+    kept.remove("state");
+    if !kept.contains_key("applied") {
+        return;
+    }
+    for rebuilt in ["view", "prompt", "result"] {
+        kept.remove(rebuilt);
+    }
+    if kept.contains_key("payload") {
+        kept.remove("command");
+    }
+    if let Some(session) = receipt
+        .pointer_mut("/applied/session")
+        .and_then(Value::as_object_mut)
+    {
+        session.remove("document");
+    }
+    let log = receipt.pointer_mut("/applied/command_log");
+    for row in log
+        .and_then(Value::as_object_mut)
+        .into_iter()
+        .flat_map(|rows| rows.values_mut())
+    {
+        if let Some(request) = row.get_mut("request").and_then(Value::as_object_mut) {
+            request.remove("view");
+        }
+    }
+}
+
+/// What a command did, with the document its receipt leaves to the campaign.
+fn applied_in_full(applied: &Value, campaign: &Value) -> Value {
+    let mut applied = applied.clone();
+    let document = campaign
+        .pointer("/session/document")
+        .or_else(|| campaign.get("document"));
+    if let (Some(session), Some(document)) = (
+        applied.get_mut("session").and_then(Value::as_object_mut),
+        document,
+    ) {
+        session
+            .entry("document")
+            .or_insert_with(|| document.clone());
+    }
+    applied
+}
+
 fn duplicate_receipt(
     state: &HostState,
     connection_id: &str,
@@ -2965,7 +3016,7 @@ fn duplicate_receipt(
         if let Some(applied) = stored.get("applied") {
             object.insert(
                 "result".into(),
-                visible_result(applied, campaign, &seat, &role),
+                visible_result(&applied_in_full(applied, campaign), campaign, &seat, &role),
             );
         } else if stored.get("connection_id").and_then(Value::as_str) != Some(connection_id) {
             return refusal(
