@@ -15,6 +15,7 @@ import json
 from .procedures import ProcedureError
 
 CLI_CONNECTION = "cli"
+_READ_ONLY_OPS = frozenset({"view", "gate", "prompt", "project"})
 
 
 def _core():
@@ -309,7 +310,10 @@ class SessionHost:
 
     def _op(self, op: str, **fields) -> dict:
         body = _call({"op": op, "state": self.state, **fields})
-        self.state = body["state"]
+        # A question changes nothing. Writing its older copy back would undo a
+        # detach that another request made while the host was answering.
+        if op not in _READ_ONLY_OPS:
+            self.state = body["state"]
         return body
 
 
