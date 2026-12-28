@@ -219,12 +219,11 @@ fn chapters_page(s: &Studio, k: &Kit) -> El {
         }
         add = add.child(shell::kicker(k, "Add chapter")).child(choices);
     }
-    let mut page = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(12.0)
-        .child(super::status(s, k))
-        .child(crate::compiler_status::notice(s, k, "book"));
+    let mut page = col().w_full().min_w(0.0).gap(12.0);
+    if !s.page_status().is_empty() {
+        page = page.child(crate::paper::support(k, s.page_status()).key("status-line"));
+    }
+    page = page.child(crate::compiler_status::notice(s, k, "book"));
     if s.compiles_from_rules() {
         page = page.child(reading_panel(s, k));
     }

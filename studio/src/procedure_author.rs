@@ -3256,6 +3256,9 @@ pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El 
                 "Move this rule to Engine",
                 move_to_engine,
             ));
+        if !s.page_status().is_empty() {
+            body = body.child(shell::prose(k, s.page_status()).key("entry-move-said"));
+        }
     }
     if !found
         && s.book_editable()

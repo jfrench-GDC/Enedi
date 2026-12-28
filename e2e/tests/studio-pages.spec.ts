@@ -129,6 +129,32 @@ test("a scenario saved in the browser is on the host, and a stale page is refuse
   expect(readFileSync(file, "utf8")).toBe(elsewhere);
 });
 
+test("rows added on the board are saved in the browser and are there when it opens again", async ({ page, table }) => {
+  const file = join(table.library, "quay.yaml");
+  const added = page.locator("[role=button]:not([id^=rune-focus]), button").and(page.getByRole("button", { name: "Add", exact: true }));
+  await open(page, table, "/edit");
+  await press(page, "NPCs");
+  await added.nth(0).click({ force: true });
+  await expect(button(page, /^Person New/)).toBeAttached();
+  await press(page, "Flow");
+  await added.nth(0).click({ force: true });
+  const words = page.getByRole("textbox", { name: "Text", exact: true });
+  await words.focus();
+  await page.keyboard.type("The tide turns at nine.");
+  await added.nth(1).click({ force: true });
+  await expect(button(page, /^Aim New aim/)).toBeAttached();
+  await press(page, "Save");
+  await expect.poll(() => readFileSync(file, "utf8")).toContain("The tide turns at nine.");
+  expect(readFileSync(file, "utf8")).toContain("kind: world");
+
+  await open(page, table, "/edit");
+  await press(page, "Flow");
+  await expect(button(page, /The tide turns at nine\./)).toBeAttached();
+  await expect(button(page, /^Aim New aim/)).toBeAttached();
+  await press(page, "NPCs");
+  await expect(button(page, /^Person New/)).toBeAttached();
+});
+
 test("pictures and sounds are stored on the host, played, and removed", async ({ page, table }) => {
   const shelf = (kind: string) => {
     const folder = join(table.library, `library.${kind}`);
@@ -196,6 +222,38 @@ test("a chapter added to a shipped ruleset is still there when the page is opene
   await press(page, /^Ember-Lite\./);
   // One is the chapter. The other adds another.
   await expect(page.getByRole("button", { name: "New chapter", exact: true })).toHaveCount(2);
+});
+
+const SMOKE = JSON.stringify({ id: "wall", name: "Wall Rules", family: "blank", sheet: "written" });
+
+test("a rule written in the book moves to the engine with the keyboard", async ({ page, table }) => {
+  const rules = join(table.library, "../rulesets/wall.json");
+  writeFileSync(rules, SMOKE);
+  const reach = async (name: string | RegExp) => {
+    await button(page, name).focus();
+    await page.keyboard.press("Enter");
+  };
+  const type = async (name: string, words: string) => {
+    await page.getByRole("textbox", { name, exact: true }).last().focus();
+    await page.keyboard.type(words);
+  };
+  await open(page, table, "/rules");
+  await reach(/^Wall Rules\./);
+  await go(page, "Book");
+  if (!(await button(page, "+ Resolution").count())) await reach("New chapter");
+  await reach("+ Resolution");
+  await expect(page.getByRole("textbox", { name: "Die", exact: true }).first()).toBeAttached();
+  await type("Title", "Climb the wall");
+  await type("Die", "20");
+  await type("Count", "1");
+  await reach("Move this rule to Engine");
+  await expect(page.getByText("Give this check a target.").first()).toBeAttached();
+  await type("Target", "12");
+  await reach("Move this rule to Engine");
+  await expect(page.getByText("The rule is in Engine. The wording stays here.").first()).toBeAttached();
+  await expect(button(page, "Open in Engine · Climb the wall")).toBeAttached();
+  await press(page, "Save");
+  await expect.poll(() => readFileSync(rules, "utf8")).toContain('"player_action"');
 });
 
 test("a scenario is exported from the browser", async ({ page, table }) => {

@@ -143,6 +143,11 @@ pub fn authored(s: &Studio) -> Option<Vec<(String, String)>> {
     }
 }
 
+fn counted(count: usize, thing: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {thing}{plural}")
+}
+
 /// The unavailable line or the compiler's field errors. Empty when a plan is ready.
 pub fn notice(s: &Studio, k: &Kit, page: &str) -> El {
     match view(s) {
@@ -158,8 +163,10 @@ pub fn notice(s: &Studio, k: &Kit, page: &str) -> El {
         } => shell::prose(
             k,
             &format!(
-                "{procedures} procedures, {values} definitions, and {} offered actions come from the compiler.",
-                actions.len()
+                "The compiler reads {}, {}, and {}.",
+                counted(procedures, "procedure"),
+                counted(values, "definition"),
+                counted(actions.len(), "offered action"),
             ),
         )
         .key(format!("{page}-compiler-ready")),
