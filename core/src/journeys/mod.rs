@@ -1,0 +1,744 @@
+//! Travel, growth, talk, world, kit, fight and card play an author writes as
+//! definitions instead of steps. [`expand`] turns each one into an ordinary
+//! player procedure, so offers, costs, refusals, receipts, retries, reload and
+//! replay are the ones every procedure already uses. Nothing here reads a
+//! rule from a label, a name or a family.
+
+mod check;
+pub mod desk;
+mod expand;
+mod gather;
+pub(crate) mod offer;
+pub(crate) mod state;
+mod words;
+
+pub use check::{diagnose, Problem};
+pub use expand::{expand, granted_procedures};
+pub use gather::gather;
+pub(crate) use words::{describe, label};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+pub const VERSION: i64 = 1;
+
+fn one() -> i64 {
+    1
+}
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+fn is_zero(value: &i64) -> bool {
+    *value == 0
+}
+
+/// Who an effect lands on. In a clock, a schedule or an arrival nobody chose,
+/// `self` is every seated character.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Who {
+    #[default]
+    #[serde(rename = "self")]
+    Actor,
+    Target,
+    Party,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dice {
+    pub count: i64,
+    pub sides: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Effect {
+    /// Add to a balance. Dice are rolled by the table and carry the sign of `by`.
+    Change {
+        resource: String,
+        by: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dice: Option<Dice>,
+        #[serde(default)]
+        who: Who,
+    },
+    Clock {
+        track: String,
+        by: i64,
+    },
+    Learn {
+        fact: String,
+    },
+    Status {
+        status: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turns: Option<i64>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        remove: bool,
+        #[serde(default)]
+        who: Who,
+    },
+    Go {
+        place: String,
+    },
+    Climate {
+        climate: String,
+    },
+    Gain {
+        item: String,
+        #[serde(default)]
+        who: Who,
+    },
+    Lose {
+        item: String,
+        #[serde(default)]
+        who: Who,
+    },
+    Grant {
+        ability: String,
+        /// Take away what an earlier grant gave.
+        #[serde(default, skip_serializing_if = "is_false")]
+        remove: bool,
+    },
+    Token {
+        token: String,
+        by: i64,
+        #[serde(default)]
+        who: Who,
+    },
+    Draw {
+        from: String,
+        to: String,
+        #[serde(default = "one")]
+        count: i64,
+    },
+    /// Roll on a table and apply the row the roll lands on.
+    Table {
+        table: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Need {
+    Resource {
+        resource: String,
+        at_least: i64,
+        #[serde(default)]
+        who: Who,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    Clock {
+        track: String,
+        at_least: i64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    Fact {
+        fact: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    Status {
+        status: String,
+        #[serde(default)]
+        who: Who,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    Climate {
+        climate: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    Place {
+        place: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    Item {
+        item: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        worn: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    /// Any item the author marked with this word.
+    Tag {
+        tag: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        worn: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    Reward {
+        reward: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    Token {
+        token: String,
+        at_least: i64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cost {
+    pub resource: String,
+    pub amount: i64,
+    /// Paid only while this holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<Need>,
+    /// Given back when the check fails.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub refund: bool,
+}
+
+/// A spend the player sizes: nothing, up to `max`, never more than they hold.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Boost {
+    pub resource: String,
+    pub max: i64,
+    /// Added to the check for each point spent.
+    #[serde(default = "one")]
+    pub adds: i64,
+}
+
+/// `uses` plays a check authored on the Engine page, so its dice, pools, kept
+/// faces and symbols all apply. Without it, the dice here are summed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Check {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uses: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dice: Option<Dice>,
+    /// Balances of the acting character added to the roll.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plus: Vec<String>,
+    pub against: i64,
+    /// A balance of the chosen target added to the number to reach.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opposed: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Pick {
+    pub id: String,
+    pub label: String,
+    pub gives: Vec<Effect>,
+}
+
+/// One thing a player can do: what it needs and costs, and what follows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Deed {
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Need>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cost: Vec<Cost>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boost: Option<Boost>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<Check>,
+    /// Happens whether or not a check succeeds.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gives: Vec<Effect>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub success: Vec<Effect>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub failure: Vec<Effect>,
+    /// The player picks one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choose: Vec<Pick>,
+    /// Words the author wrote for the table to show.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub says: String,
+    /// Times each character may do this. Zero is no limit.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub limit: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Way {
+    #[serde(flatten)]
+    pub deed: Deed,
+    pub to: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Place {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub climate: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ways: Vec<Way>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub enter: Vec<Effect>,
+    /// What a number each place keeps opens at here, when it is not the usual start.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub holds: BTreeMap<String, i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Travel {
+    pub start: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Topic {
+    #[serde(flatten)]
+    pub deed: Deed,
+    /// The story character this is said to. Never matched by name.
+    pub person: String,
+}
+
+/// Raises an authored number on every roll, or on one named rule.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Bonus {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub to: String,
+    pub by: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Climate {
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bonuses: Vec<Bonus>,
+    /// Applied to everyone here as each turn ends.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub each_turn: Vec<Effect>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Status {
+    pub id: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bonuses: Vec<Bonus>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub each_turn: Vec<Effect>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Token {
+    pub id: String,
+    pub label: String,
+    /// Counted once for every token held.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bonuses: Vec<Bonus>,
+    /// Applied once for every token held as each turn ends.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub each_turn: Vec<Effect>,
+    /// Tokens that leave after that.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub fades: i64,
+}
+
+/// What happens when a clock fills.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Alarm {
+    pub id: String,
+    /// What the author calls it. Only Studio shows this.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    pub track: String,
+    pub at: i64,
+    pub gives: Vec<Effect>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub says: String,
+    /// Empty the clock and let it fill again.
+    #[serde(skip_serializing_if = "is_false")]
+    pub resets: bool,
+}
+
+/// Something that happens as turns end, without a player choosing it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Beat {
+    pub id: String,
+    pub label: String,
+    /// Every this many turns, or once when `once` is set.
+    pub turns: i64,
+    #[serde(skip_serializing_if = "is_false")]
+    pub once: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Need>,
+    pub gives: Vec<Effect>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Row {
+    pub from: i64,
+    pub to: i64,
+    pub label: String,
+    pub gives: Vec<Effect>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Table {
+    pub id: String,
+    pub label: String,
+    pub dice: Dice,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Slot {
+    pub id: String,
+    pub label: String,
+    #[serde(default = "one")]
+    pub holds: i64,
+    /// Equipping into a full slot stows what is there.
+    #[serde(skip_serializing_if = "is_false")]
+    pub swaps: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Start {
+    /// A character, or empty for every seated character.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub who: String,
+    #[serde(default = "one")]
+    pub count: i64,
+    #[serde(skip_serializing_if = "is_false")]
+    pub worn: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Item {
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub slot: String,
+    #[serde(default = "one")]
+    pub size: i64,
+    /// Words a requirement can ask for, whatever the item is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Actions its wearer may take, and nobody else.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub grants: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bonuses: Vec<Bonus>,
+    /// Each copy counts its own.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub charges: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub used: Option<Deed>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub starts: Vec<Start>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub gift: bool,
+}
+
+/// Damage or any other harm, before a defence lessens it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Harm {
+    pub resource: String,
+    pub amount: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dice: Option<Dice>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Attack {
+    #[serde(flatten)]
+    pub deed: Deed,
+    /// Offered only while this is equipped. Empty needs nothing in hand.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub weapon: String,
+    pub harm: Harm,
+    /// The attacker may pick one of the target's parts.
+    #[serde(skip_serializing_if = "is_false")]
+    pub aims: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Part {
+    pub id: String,
+    pub label: String,
+    /// Added to the harm of a blow that lands here.
+    pub harm: i64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Need>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gives: Vec<Effect>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Move {
+    pub id: String,
+    pub label: String,
+    #[serde(default = "one")]
+    pub copies: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harm: Option<Harm>,
+    /// Follows when the blow is not avoided.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gives: Vec<Effect>,
+    /// Which defences answer it. Empty lets any defence answer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Foe {
+    pub id: String,
+    pub label: String,
+    pub starts: BTreeMap<String, i64>,
+    /// At this balance's minimum the foe is down.
+    pub health: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<Move>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub falls: Vec<Effect>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Defence {
+    #[serde(flatten)]
+    pub deed: Deed,
+    /// Taken off the harm.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub lessens: i64,
+    /// Stops the harm and everything that would follow it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub avoids: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Fight {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attacks: Vec<Attack>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub defences: Vec<Defence>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub foes: Vec<Foe>,
+    /// Shown on the action that lets a foe take its turn.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub turn_label: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrawCards {
+    #[serde(flatten)]
+    pub deed: Deed,
+    pub from: String,
+    pub to: String,
+    #[serde(default = "one")]
+    pub count: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlayCard {
+    #[serde(flatten)]
+    pub deed: Deed,
+    pub card: String,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Market {
+    #[serde(flatten)]
+    pub deed: Deed,
+    /// The pile on show, and where a bought card goes.
+    pub from: String,
+    pub to: String,
+    pub pays: String,
+    pub prices: BTreeMap<String, i64>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub refill: String,
+}
+
+/// Cards put behind a test. Their icons are the strength.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Commit {
+    #[serde(flatten)]
+    pub deed: Deed,
+    pub from: String,
+    pub to: String,
+    pub icon: String,
+    pub most: i64,
+    /// The strength to beat.
+    pub against: i64,
+    /// The chosen opponent's icons in this pile are added to it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub opposes: String,
+    /// Equal strength succeeds.
+    #[serde(skip_serializing_if = "is_false")]
+    pub tie_wins: bool,
+}
+
+/// Give a card to another seated character.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pass {
+    #[serde(flatten)]
+    pub deed: Deed,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Trigger {
+    pub id: String,
+    /// What the author calls it. Only Studio shows this.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// A card, or empty for any card.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub card: String,
+    /// The pile it has just entered.
+    pub enters: String,
+    pub gives: Vec<Effect>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Deal {
+    pub from: String,
+    pub to: String,
+    #[serde(default = "one")]
+    pub count: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Cards {
+    /// Piles put in a random order before the first deal.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shuffled: Vec<String>,
+    /// Cards each character opens with.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub deals: Vec<Deal>,
+    /// The most cards a pile may hold.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub capacity: BTreeMap<String, i64>,
+    /// When the first pile runs out, the second is shuffled into it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub reshuffle: BTreeMap<String, String>,
+    /// Piles whose owner sees how many cards are there and not which.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub face_down: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub draws: Vec<DrawCards>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plays: Vec<PlayCard>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub markets: Vec<Market>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commits: Vec<Commit>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub passes: Vec<Pass>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<Trigger>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Journeys {
+    pub version: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub travel: Option<Travel>,
+    /// Filled from the World page by [`gather`], so there is one place graph.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<Place>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rewards: Vec<Deed>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<Topic>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub climates: Vec<Climate>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub statuses: Vec<Status>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tokens: Vec<Token>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub alarms: Vec<Alarm>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub beats: Vec<Beat>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<Table>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub slots: Vec<Slot>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Item>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fight: Option<Fight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cards: Option<Cards>,
+}
+
+impl Journeys {
+    /// The section of a procedure document, or `None` for one that has none.
+    pub fn of(doc: &Value) -> Result<Option<Self>, String> {
+        match doc.get("journeys") {
+            None | Some(Value::Null) => Ok(None),
+            Some(section) => serde_json::from_value(section.clone())
+                .map(Some)
+                .map_err(|err| format!("journeys: {err}")),
+        }
+    }
+
+    pub fn place(&self, id: &str) -> Option<&Place> {
+        self.places.iter().find(|row| row.id == id)
+    }
+    pub fn item(&self, id: &str) -> Option<&Item> {
+        self.items.iter().find(|row| row.id == id)
+    }
+    pub fn table(&self, id: &str) -> Option<&Table> {
+        self.tables.iter().find(|row| row.id == id)
+    }
+    pub fn foe(&self, id: &str) -> Option<&Foe> {
+        self.fight
+            .iter()
+            .flat_map(|fight| &fight.foes)
+            .find(|row| row.id == id)
+    }
+}
+
+pub fn blank() -> Value {
+    json!({"version": VERSION})
+}

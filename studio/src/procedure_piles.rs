@@ -17,7 +17,7 @@ fn rows<'a>(doc: &'a Value, kind: &str) -> impl Iterator<Item = &'a Value> {
     doc[kind].as_array().into_iter().flatten()
 }
 
-fn pile_name<'a>(doc: &'a Value, id: &'a str) -> &'a str {
+pub(super) fn pile_name<'a>(doc: &'a Value, id: &'a str) -> &'a str {
     doc["presents"]["studio_piles"][id].as_str().unwrap_or(id)
 }
 
@@ -274,7 +274,7 @@ fn toggle(list: &mut Value, id: &str) {
     }
 }
 
-fn card_options(doc: &Value) -> Vec<(String, String)> {
+pub(super) fn card_options(doc: &Value) -> Vec<(String, String)> {
     rows(doc, "cards")
         .map(|r| {
             (
@@ -308,7 +308,7 @@ fn string_list(value: &Value) -> Vec<String> {
         .collect()
 }
 
-fn icon_options(doc: &Value) -> Vec<(String, String)> {
+pub(super) fn icon_options(doc: &Value) -> Vec<(String, String)> {
     let mut icons = std::collections::BTreeMap::new();
     if let Some(declared) = doc["presents"]["studio_icons"].as_object() {
         for (id, label) in declared {

@@ -58,6 +58,9 @@ _DOC_KEYS = {
     "tokens", "procedures", "time", "ends", "events", "sheet",     "presents", "facts", "values",
     # Named dice. A seated roll draws these faces instead of a plain dN.
     "instruments",
+    # Travel, growth, talk, world, kit, fights and card play. The Rust core
+    # checks this section and turns it into procedures when a table opens.
+    "journeys",
 }
 _PROC_KEYS = {
     "id", "label", "player_action", "automation_level", "inputs", "outputs", "actor", "available", "cost", "reads",
@@ -484,13 +487,10 @@ def diagnose(document: dict) -> list:
                     if not isinstance(cards, list):
                         diags.append(_diag(path + ".starts", "starting cards are a list"))
                         continue
-                    seen_cards = set()
+                    # A starting deck may hold copies of one card, as a shared pile may.
                     for card in cards:
                         name = card.get("id") if isinstance(card, dict) else card
-                        name = _id(name, path + ".starts", diags)
-                        if name in seen_cards:
-                            diags.append(_diag(path + ".starts", "duplicate card"))
-                        seen_cards.add(name)
+                        _id(name, path + ".starts", diags)
     for index, row in enumerate(document.get("cards") or []):
         path = f"cards.{index}"
         if isinstance(row, str):
@@ -538,6 +538,17 @@ def diagnose(document: dict) -> list:
                 diags.append(_diag(face_path, f"a face may hold at most {int(cap)} points"))
 
     procedures = document.get("procedures")
+    if document.get("journeys") is not None:
+        from . import core_bridge
+        try:
+            diags.extend(
+                {**_diag(row["path"], row["message"]), "repair": row["repair"]}
+                for row in core_bridge.journeys("diagnose", document)
+            )
+        except ProcedureError as exc:
+            diags.append(_diag("journeys", str(exc)))
+    if procedures == [] and document.get("journeys"):
+        return diags
     if not isinstance(procedures, list) or not procedures:
         diags.append(_diag("procedures", "a ruleset needs a procedure"))
         return diags

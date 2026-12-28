@@ -1092,9 +1092,16 @@ def _with_catalog_kit(key: str, kit: dict) -> dict:
     return kits.normalize_kit(out)
 
 
-def _studio_document(document: dict) -> dict:
-    """Allow a definition-only draft. It cannot become a campaign plan."""
+def _studio_document(document: dict, profile: dict | None = None) -> dict:
+    """Allow a definition-only draft. It cannot become a campaign plan.
+
+    ``profile`` supplies the World and Kit pages. A journey reads its places,
+    climates and names from there, so they are written once.
+    """
     from . import procedures
+    if document.get("journeys") is not None and profile is not None:
+        from . import core_bridge
+        document = core_bridge.journeys("gather", document, profile.get("world"), profile.get("kit"))
     if document.get("procedures") == [] and (document.get("resources") or document.get("tracks")):
         # Use the same definition checks as a full document without installing a dummy action.
         errors = [d for d in procedures.publication_errors(document)
@@ -1117,8 +1124,8 @@ def _attach_procedures(merged: dict, overlay: dict | None) -> None:
     posted = (overlay or {}).get("procedures")
     if isinstance(posted, dict):
         try:
-            merged["procedures"] = _studio_document(posted)
-            if not merged["procedures"]["procedures"]:
+            merged["procedures"] = _studio_document(posted, merged)
+            if not merged["procedures"]["procedures"] and not merged["procedures"].get("journeys"):
                 return
         except procedures.ProcedureError as exc:
             merged["runtime_status"] = "invalid"
@@ -1776,7 +1783,7 @@ def _save_profile(posted: dict) -> dict:
             out["procedures_history"] = history[-8:]
         stored_rules = None
     elif intent == "replace" and isinstance(posted.get("procedures"), dict):
-        out["procedures"] = _studio_document(posted["procedures"])
+        out["procedures"] = _studio_document(posted["procedures"], out)
         stored_rules = out["procedures"]
     elif isinstance(posted.get("procedures"), dict):
         from . import procedure_sets
@@ -1809,7 +1816,7 @@ def _save_profile(posted: dict) -> dict:
             # save is not permission to replace the stored one.
             out["procedures"] = stored_rules
         else:
-            out["procedures"] = _studio_document(document)
+            out["procedures"] = _studio_document(document, out)
     elif stored_rules is not None:
         out["procedures"] = stored_rules
     if "procedures_history" not in out and isinstance(saved.get("procedures_history"), list):

@@ -515,6 +515,15 @@ def offers(view: dict) -> dict:
     return _call(_core().seat_offers, json.dumps(view, allow_nan=False))
 
 
+def journeys(step: str, document: dict, world: dict | None = None, kit: dict | None = None):
+    """Gather, diagnose, or expand the authored journeys. Rust owns each of them."""
+    run = getattr(_core(), "author_journeys", None)
+    if not callable(run):
+        raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the Rust core for journeys")
+    return _call(run, step, json.dumps(document, allow_nan=False),
+                 json.dumps(world or {}, allow_nan=False), json.dumps(kit or {}, allow_nan=False))
+
+
 def _supply_faces(result: dict, roller, command: dict, draws: list) -> dict:
     """Draw the faces a paused command requested, then stamp the finished receipt."""
     for _ in range(100):

@@ -180,6 +180,8 @@ CREATION_KEYS = (
     "armour", "shield", "weapon_damage", "weapon_ability", "weapon_proficiency", "skill_dice",
     "special_dice", "mastered", "trade", "belief", "parentage", "items", "rolled", "hp_roll",
     "thac0", "hunger", "power",
+    # Numbers a ruleset declares for its own characters.
+    "fields", "tracks",
 )
 
 
@@ -783,6 +785,12 @@ class Scenario:
                         f"from the starting location {self.locations[start_id].name!r}"]
         return []
 
+    def _foe_in_book(self, template) -> bool:
+        from .systems import profile_for
+        document = profile_for(getattr(self, "ruleset", "") or "").get("procedures") or {}
+        fight = (document.get("journeys") or {}).get("fight") or {}
+        return any(row.get("id") == template for row in fight.get("foes") or [])
+
     def _validate_encounter(self, enc: Encounter) -> list[str]:
         issues: list[str] = []
         if enc.location and self.location(enc.location) is None:
@@ -792,6 +800,11 @@ class Scenario:
         from .engines import family_for
         storyteller = family_for(getattr(self, "ruleset", "") or "") == "storyteller"
         for e in enc.enemies:
+            if "ac" not in e and self._foe_in_book(e.get("template_id") or e.get("template")):
+                # The book's own fight rules give this foe its health and moves.
+                if "name" not in e:
+                    issues.append(f"enemy in {enc.name!r} missing 'name'")
+                continue
             required = ("name", "hp") if storyteller else ("name", "hp", "ac")
             for req in required:
                 if req not in e:
