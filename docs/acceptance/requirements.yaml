@@ -345,8 +345,8 @@ requirements:
     test adds places, features, people, items, threats, sheets, facts, aims,
     clocks and sounds to a scenario, saves it, keeps a draft whose save was
     refused, opens it again and plays it on the native host. The browser tests
-    in e2e/tests/studio-pages.spec.ts write and save in Wasm. The independent
-    refactoring review and sign-off are open.
+    in e2e/tests/studio-pages.spec.ts write and save in Wasm. The
+    independent review is done, and M5 was signed off on 28 December 2026.
 
 - id: '28'
   title: Consolidate saving, loading, importing, migration and version handling
@@ -362,8 +362,8 @@ requirements:
     and recovery) and the M5 proofs: import, export in YAML and JSON, copy, pack
     conversion, publication, install, pinned versions, stale and failed writes,
     the terminal, and an edit during play. The replay of a catalogue game still
-    walks the log in the Python host, which R5 asks for. Independent review and
-    sign-off are open.
+    walks the log in the Python host, which R5 asks for. The independent
+    review is done, and M5 was signed off on 28 December 2026.
 
 - id: '29'
   title: Remove duplicated indexing, compilation, availability and status calculations
@@ -537,8 +537,8 @@ requirements:
     journal entries that a rule unlocks, the human GM's reveals, the AI GM's two
     permissions, what a spectator sees, and refused grants. The last one plays a
     whole game to its ending with no model. A catalogue game keeps its own
-    Python rules for these, as requirement 24 says. Independent review and
-    sign-off are open.
+    Python rules for these, as requirement 24 says. The independent
+    review is done, and M5 was signed off on 28 December 2026.
 
 - id: '23'
   title: Book and Engine integration
@@ -561,7 +561,8 @@ requirements:
     puts it back. Every executable field changes the sentence. One edit changes
     the words and the play, and marks only the evidence that rests on it. A
     single entry whose roll shape Engine cannot express is refused with the
-    reason. Independent review and sign-off are open.
+    reason. The independent review is done, and M5
+    was signed off on 28 December 2026.
 
 - id: '32'
   title: Overview
