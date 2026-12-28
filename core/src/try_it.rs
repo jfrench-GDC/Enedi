@@ -59,8 +59,20 @@ fn sample(payload: &Value) -> Value {
                 .map(str::to_string)
         })
         .unwrap_or_default();
-    let action = procedures
-        .iter()
+    let document = match with_sources(document, &procedure) {
+        Ok(document) => document,
+        Err(faults) => {
+            return json!({
+                "diagnostics": faults,
+                "result": Value::Null,
+                "procedure": procedure,
+            });
+        }
+    };
+    let action = document["procedures"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .find(|row| row.get("id").and_then(Value::as_str) == Some(procedure.as_str()))
         .cloned()
         .unwrap_or(json!({}));
@@ -148,6 +160,59 @@ fn sample(payload: &Value) -> Value {
         out["fixture"] = fixture;
     }
     out
+}
+
+/// Resolve the number sources the author chose for this action and the actions
+/// it calls. Another action that is not finished yet does not stop the try.
+fn with_sources(mut document: Value, procedure: &str) -> Result<Value, Value> {
+    if document.get("binding_version").is_none() {
+        return Ok(document);
+    }
+    let mut wanted = vec![procedure.to_string()];
+    let mut at = 0;
+    while let Some(id) = wanted.get(at).cloned() {
+        at += 1;
+        let steps = document["procedures"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["id"] == id.as_str())
+            .map(|row| &row["steps"]);
+        for step in steps {
+            called(step, &mut wanted);
+        }
+    }
+    if let Some(rows) = document["procedures"].as_array_mut() {
+        rows.retain(|row| {
+            row["id"]
+                .as_str()
+                .is_some_and(|id| wanted.iter().any(|name| name == id))
+        });
+    }
+    let faults: Vec<Value> = crate::procedure_diagnose::input_sources(&document)
+        .into_iter()
+        .map(|row| json!({"path": row.path, "message": row.message, "severity": "error"}))
+        .collect();
+    if !faults.is_empty() {
+        return Err(json!(faults));
+    }
+    crate::input_sources::lower(document)
+        .map_err(|error| json!([{"path": procedure, "message": error, "severity": "error"}]))
+}
+
+fn called(node: &Value, wanted: &mut Vec<String>) {
+    match node {
+        Value::Array(items) => items.iter().for_each(|item| called(item, wanted)),
+        Value::Object(map) if !map.contains_key("lit") => {
+            if let Some(id) = map.get("procedure").and_then(Value::as_str) {
+                if !wanted.iter().any(|name| name == id) {
+                    wanted.push(id.into());
+                }
+            }
+            map.values().for_each(|value| called(value, wanted));
+        }
+        _ => {}
+    }
 }
 
 /// The place an isolated try happens in: the actor, the chosen target, and
@@ -479,5 +544,45 @@ mod tests {
         assert_eq!(pool["fixture"]["label"], "Recorded", "{pool}");
         assert_eq!(pool["result"]["pool"]["brawn"], 3, "{pool}");
         assert_eq!(pool["result"]["pool"]["vision"], 2, "{pool}");
+    }
+
+    #[test]
+    fn a_try_reads_each_number_from_the_source_the_author_chose() {
+        let document = |source: Value| {
+            json!({
+                "version": 1, "binding_version": 2, "revision": "1",
+                "resources": [
+                    {"id": "force", "label": "Force", "min": 0, "max": 9, "initial": 4, "owner": "personal"},
+                    {"id": "store", "label": "Store", "min": 0, "max": 99, "initial": 0, "owner": "shared"}
+                ],
+                "values": [{"id": "limit", "label": "Limit", "type": "number", "initial": 7}],
+                "procedures": [
+                    {"id": "push", "label": "Push", "player_action": true, "outputs": [],
+                     "inputs": [source],
+                     "steps": [{"op": "adjust", "resource": "store", "amount": {"ref": "input.force"}}]},
+                    {"id": "unfinished", "label": "Unfinished", "player_action": true, "outputs": [],
+                     "inputs": [{"name": "force", "type": "number"}], "steps": []}
+                ]
+            })
+        };
+        let sample = |document: Value| {
+            dispatch(
+                &json!({"command": "sample", "procedure": "push", "seed": 1, "document": document}),
+            )
+        };
+        let chosen = sample(document(
+            json!({"name": "force", "type": "number", "source": {"ref": "value.limit"}}),
+        ));
+        assert_eq!(
+            chosen["result"]["changes"],
+            json!(["Store · 0 → 7"]),
+            "{chosen}"
+        );
+        let open = sample(document(json!({"name": "force", "type": "number"})));
+        assert!(open["result"].is_null(), "{open}");
+        assert_eq!(
+            open["diagnostics"][0]["path"],
+            "procedures.push.inputs.force.source"
+        );
     }
 }
