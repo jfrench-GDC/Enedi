@@ -1,0 +1,25 @@
+{
+  "defaults": {"crit_natural": 20, "fumble_natural": 1},
+  "program": {
+    "version": 1,
+    "setup": [
+      ["face", ["int", "$input.natural"]],
+      ["total", ["add", "$face", ["int", "$input.to_hit"]]],
+      ["ac", ["int", "$input.ac"]],
+      ["hit", ["if", ["eq", "$face", "$rule.fumble_natural"], false, ["if", ["eq", "$face", "$rule.crit_natural"], true, ["gte", "$total", "$ac"]]]]
+    ],
+    "draws": [],
+    "resolve": [],
+    "report": {
+      "success": "$hit",
+      "natural": "$face",
+      "total": "$total",
+      "modifier": "$input.to_hit",
+      "difficulty": "$ac",
+      "margin": ["sub", "$total", "$ac"],
+      "dice": "$faces",
+      "level": ["if", "$hit", "hit", "miss"],
+      "detail": {}
+    }
+  }
+}
