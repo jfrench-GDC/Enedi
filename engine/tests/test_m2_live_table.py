@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import procedures, systems
+from dmcore import procedures, session_host, systems
 from dmcore.engine import Engine
 from dmcore.provider import build_provider
 from dmcore.scenario import Scenario
@@ -108,6 +108,26 @@ class LiveTable(unittest.TestCase):
         self.assertLess(sizes[11], 200_000, sizes)
         for receipt in self.saved()["receipts"].values():
             self.assertFalse({"state", "view"} & receipt.keys())
+
+    def test_a_long_game_asks_the_core_no_more_than_a_short_one(self):
+        self.open()
+        call, asked = session_host._call, []
+
+        def measured(request):
+            # The campaign keeps its own event log. Everything else must stay the same size.
+            state = {key: row for key, row in request["state"].items() if key not in ("campaigns", "previous")}
+            asked[-1] += len(json.dumps(state))
+            return call(request)
+
+        with patch.object(session_host, "_call", measured):
+            for turn in range(30):
+                asked.append(0)
+                self.signal(f"signal-{turn}")
+        self.assertLess(asked[29], asked[4] * 1.1, asked)
+        self.assertEqual(len(self.saved()["receipts"]), 30)
+        # An early command is still known, although its receipt no longer travels each time.
+        self.signal("signal-2")
+        self.assertEqual(self.store(), 30)
 
 
 class CheckLines(unittest.TestCase):

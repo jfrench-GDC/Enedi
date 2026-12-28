@@ -36,9 +36,20 @@ class TableRunner(procedures.Runner):
         self.scenario_facts = {f.id for f in engine.campaign.facts}
         self.roller = engine.roller
         self.draws = []
+        # Numbers a sheet should give and does not, by character. Rust refuses to read them.
+        self.unread = {}
+        self.linked = {rid: meta for rid, meta in self.resources.items() if meta.get("read") == "linked"}
+        if self.linked:
+            # The sheet is the only home of these, and anyone may have changed it since.
+            held = {key[0] for key in self.values if key[-1] in self.linked}
+            for row in engine.campaign.entities.values():
+                if row.kind == "pc" or row.id in held:
+                    self._read_sheet(row.id, self.linked)
 
     def to_dict(self) -> dict:
         body = super().to_dict()
+        if any(self.unread.values()):
+            body["unread"] = {actor: dict(rows) for actor, rows in self.unread.items() if rows}
         if self.journey is not None:
             body["journey"] = self.journey
         return body
@@ -50,14 +61,22 @@ class TableRunner(procedures.Runner):
             if meta.get("sheet") is not None
             and (
                 (actor, rid) not in self.values
-                or meta.get("read") == "execution"
+                or meta.get("read") in ("execution", "linked")
             )
         }
+        self._read_sheet(actor, pending)
+        super().ensure_actor(actor)
+        for rid in self.unread.get(actor, ()):
+            self.values.pop((actor, rid), None)
+
+    def _read_sheet(self, actor: str, pending: dict) -> None:
         if pending:
             entity = self.engine.campaign.entities.get(actor)
             if _campaign_executor(self.engine) == core_bridge.RUST:
-                seeds = core_bridge.sheet_seeds(pending, getattr(entity, "data", None) or {})
-                self.values.update({(actor, rid): value for rid, value in seeds.items()})
+                sheet = core_bridge.sheet_read(pending, getattr(entity, "data", None) or {})
+                self.values.update({(actor, rid): value for rid, value in sheet["values"].items()})
+                still = {rid: why for rid, why in self.unread.get(actor, {}).items() if rid not in pending}
+                self.unread[actor] = {**still, **sheet["unread"]}
             else:
                 for rid, meta in pending.items():
                     value = _resolve_sheet(entity, meta["sheet"])
@@ -67,7 +86,6 @@ class TableRunner(procedures.Runner):
                         raise procedures.ProcedureError(
                             "The sheet has no required number for " + meta.get("label", rid)
                         )
-        super().ensure_actor(actor)
 
     def _faces_for(self, name, count, sides, die=None):
         if die is not None:
@@ -124,6 +142,38 @@ def _keep_journey(engine, state, receipt) -> None:
     here = {str(row.data.get("location") or "") for row in entities.values() if row.kind == "pc"}
     if len(here) == 1 and "" not in here:
         engine.campaign.current_location = here.pop()
+
+
+def _keep_sheets(engine, state, source) -> None:
+    """Write each balance that lives on a sheet back to it.
+
+    Lost and regained hit points go through the table's own damage and healing, so
+    a character who falls is down and a finished foe counts as beaten.
+    """
+    document = engine.procedure_doc if isinstance(engine.procedure_doc, dict) else {}
+    linked = {row["id"]: row for row in document.get("resources") or [] if row.get("read") == "linked"}
+    if not linked:
+        return
+    held: dict = {}
+    for key, value in (state.get("values") or {}).items():
+        actor, *_middle, name = json.loads(key) if isinstance(key, str) else key
+        if name in linked and actor in engine.campaign.entities:
+            held.setdefault(actor, {})[name] = value
+    for actor, values in held.items():
+        row = engine.campaign.entities[actor]
+        changed = core_bridge.sheet_write(linked, row.data, values)
+        after, before = changed.pop("hp", None), row.hp
+        row.data.update(changed)
+        if after is None:
+            continue
+        if before is not None and after < before:
+            engine.apply_damage(actor, before - after, source=source)
+        elif before is not None:
+            engine.heal(actor, after - before, source=source)
+        # The game sets its own floor and ceiling, such as ten below zero.
+        row.data["hp"] = after
+        if after > 0 and "down" in (row.data.get("conditions") or []):
+            row.data["conditions"] = [name for name in row.data["conditions"] if name != "down"]
 
 
 def travel_action(engine, actor, location) -> str:
@@ -183,6 +233,9 @@ def _resolve_sheet(entity, binding):
         return blank_play.acting_stress(entity) if name is True else None
     if kind == "retrieve_bonus":
         return blank_play.acting_retrieve_bonus(entity) if name is True else None
+    if kind in ("hp", "max_hp", "surges", "hit_dice"):
+        value = (getattr(entity, "data", None) or {}).get(kind)
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
     return None
 
 
@@ -364,10 +417,12 @@ def _bound_inputs(runner, row, actor):
     values = {"actor": actor}
     for slot in (row or {}).get("inputs", []):
         key = slot["name"]
-        if key == "actor":
+        if key == "actor" or "source" in slot:
+            # Rust reads a chosen source itself.
             continue
         if key in runner.resources:
-            values[key] = runner.amount(key, actor)
+            if key not in runner.unread.get(actor, ()):
+                values[key] = runner.amount(key, actor)
         elif key in runner.profile:
             values[key] = runner.profile[key]
     return values
@@ -718,6 +773,8 @@ def _offer_view(engine, runner, actor, pending) -> dict:
         ],
         "present": entity is not None,
         "alive": bool(entity and entity.alive()),
+        "down": bool(entity and entity.hp is not None and entity.hp <= 0
+                     and "dead" not in (entity.conditions or [])),
         "ended": bool(runner.ended),
         "pending": None if not pending else {
             "decision": pending.get("decision"),
@@ -743,6 +800,8 @@ def _offer_view(engine, runner, actor, pending) -> dict:
         "done_procs": list(runner.done_procs),
         "profile": runner.profile,
     }
+    if any(runner.unread.values()):
+        view["unread"] = runner.unread
     zones = _seat_zones(engine, actor)
     if zones is not None:
         view["layout"] = zones
@@ -1030,6 +1089,7 @@ def _apply_turn(engine, command_id=None) -> dict:
         engine.campaign.procedure_state = state
         if runner.journey is not None:
             _keep_journey(engine, state, receipt)
+            _keep_sheets(engine, state, "End turn")
             for seat in [row for row in engine.campaign.entities.values() if row.kind == "pc"]:
                 learned = [fact for fact in receipt.get("grants") or []
                            if engine._impart_fact_id(seat, fact)]
@@ -1570,6 +1630,7 @@ def _settle(engine, runner, row, actor, result, executor, command=None):
         engine.persist = False
         campaign.procedure_state = state
         _keep_journey(engine, state, receipt)
+        _keep_sheets(engine, state, row["label"])
         member = campaign.entities[actor]
         learned = [fid for fid in sorted(grants) if engine._impart_fact_id(member, fid)]
         if learned:

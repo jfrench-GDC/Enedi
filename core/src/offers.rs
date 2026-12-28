@@ -88,6 +88,7 @@ fn resource_rows(view: &Value) -> Vec<Value> {
                 .filter(|(_, meta)| {
                     gm || meta.get("visibility").and_then(Value::as_str) != Some("gm")
                 })
+                .filter(|(rid, _)| unread(&view["unread"], rid, &actor).is_none())
                 .map(|(rid, meta)| {
                     json!({
                         "id": rid,
@@ -445,12 +446,16 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     let present = view.get("present") == Some(&json!(true));
     let alive = view.get("alive") == Some(&json!(true));
     let kind = view.get("kind").and_then(Value::as_str).unwrap_or("");
+    let alive = alive || (view["down"] == true && asks_about_health(view, row));
     if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
         return Ok("Actor unavailable".into());
     }
     let target = target_use(view, row);
     if target.another && aimable(view, row, target.audience).is_empty() {
         return Ok("No available target".into());
+    }
+    if let Some(reason) = unread_reason(view, actor, row) {
+        return Ok(reason);
     }
     if let Some(reason) = crate::journeys::offer::reason(view, actor, row) {
         return Ok(reason);
@@ -490,12 +495,95 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     shortage(view, actor, row)
 }
 
+/// An action whose own requirement reads the sheet's hit points decides for itself
+/// whether a character with none left may take it, as a death save does.
+fn asks_about_health(view: &Value, row: &Value) -> bool {
+    fn reads(view: &Value, node: &Value) -> bool {
+        let named = node["ref"]
+            .as_str()
+            .and_then(|name| name.strip_prefix("resource."))
+            .is_some_and(|id| view["resources"][id]["sheet"]["hp"] == true);
+        named
+            || match node {
+                Value::Array(rows) => rows.iter().any(|row| reads(view, row)),
+                Value::Object(map) => map.values().any(|row| reads(view, row)),
+                _ => false,
+            }
+    }
+    reads(view, &row["available"])
+}
+
+/// A number only the GM sees. Neither its name nor its size is told to a player.
+fn for_the_gm(meta: &Value) -> bool {
+    meta["visibility"] == "gm"
+}
+
+/// Why this seat's sheet gives no number for a resource, when it should.
+pub(crate) fn unread<'a>(rows: &'a Value, resource: &str, actor: &str) -> Option<&'a str> {
+    rows.get(actor)?.get(resource)?.as_str()
+}
+
+/// The first number an action, or a helper it calls, needs from a sheet that lacks it.
+fn unread_reason(view: &Value, actor: &str, row: &Value) -> Option<String> {
+    let missing = view["unread"].get(actor)?.as_object()?;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut rows = vec![row.clone()];
+    while let Some(row) = rows.pop() {
+        // An older book fills an input from the resource that shares its name.
+        let named = row["inputs"].as_array().into_iter().flatten();
+        let mut read: Vec<String> = named
+            .map(|slot| match slot["source"]["ref"].as_str() {
+                Some(source) => source.trim_start_matches("resource.").to_string(),
+                None => text(slot.get("name")),
+            })
+            .collect();
+        let mut nodes: Vec<&Value> = ["cost", "available", "steps", "calculate", "effects"]
+            .iter()
+            .map(|part| &row[*part])
+            .collect();
+        while let Some(node) = nodes.pop() {
+            match node {
+                Value::Object(map) if !map.contains_key("lit") => {
+                    if let Some(name) = node["ref"]
+                        .as_str()
+                        .and_then(|name| name.strip_prefix("resource."))
+                    {
+                        read.push(name.into());
+                    }
+                    if node["target"] != "other" {
+                        read.extend(node["resource"].as_str().map(str::to_string));
+                    }
+                    if node["op"] == "call" {
+                        let id = text(node.get("procedure"));
+                        if seen.insert(id.clone()) {
+                            rows.extend(procedures(view).into_iter().find(|r| r["id"] == id));
+                        }
+                    }
+                    nodes.extend(map.values());
+                }
+                Value::Array(items) => nodes.extend(items),
+                _ => {}
+            }
+        }
+        if let Some(rid) = read.iter().find(|rid| missing.contains_key(*rid)) {
+            if for_the_gm(&view["resources"][rid]) {
+                return Some("The GM needs to finish your character sheet".into());
+            }
+            return missing[rid].as_str().map(str::to_string);
+        }
+    }
+    None
+}
+
 /// The first balance this seat cannot pay from, or nothing.
 fn shortage(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     for (rid, need) in cost_pairs(view, actor, row)? {
         let meta = &view["resources"][&rid];
         let min = meta.get("min").and_then(i64_of).unwrap_or(0);
         if amount(view, &rid, actor) - need < min {
+            if for_the_gm(meta) {
+                return Ok("Requirement not met".into());
+            }
             return Ok(format!(
                 "Insufficient {}",
                 meta["label"].as_str().unwrap_or(rid.as_str())
@@ -929,7 +1017,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
 }
 
 /// A reroll draws plain dice, so it names their size and leaves named dice alone.
-fn check_reroll(steps: &[Value], step: &Value) -> Result<(), String> {
+pub(crate) fn check_reroll(steps: &[Value], step: &Value) -> Result<(), String> {
     if step.get("sides").and_then(i64_of).is_none_or(|n| n < 2) {
         return Err("Name the die to roll again".into());
     }
@@ -960,7 +1048,7 @@ fn check_effect(view: &Value, step: &Value) -> Result<(), String> {
     }
 }
 
-fn check_roll(view: &Value, step: &Value) -> Result<(), String> {
+pub(crate) fn check_roll(view: &Value, step: &Value) -> Result<(), String> {
     match step.get("instrument") {
         Some(Value::String(name)) if name == "family" => check_family_roll(step),
         Some(Value::String(name)) if name == "storyteller" => check_storyteller_roll(step),
@@ -1253,7 +1341,11 @@ fn inputs(view: &Value, actor: &str, row: &Value) -> serde_json::Map<String, Val
         if name == "actor" {
             continue;
         }
-        if view
+        if let Some(source) = slot["source"]["ref"].as_str() {
+            if let Ok(value) = resolve(view, actor, row, source) {
+                values.insert(name, value);
+            }
+        } else if view
             .get("resources")
             .and_then(|rows| rows.get(&name))
             .is_some()
@@ -1284,7 +1376,10 @@ fn matching_count(view: &Value, resource: &str, want: i64) -> i64 {
     }
     actors
         .into_iter()
-        .filter(|actor| amount(view, resource, actor) == want)
+        .filter(|actor| {
+            unread(&view["unread"], resource, actor).is_none()
+                && amount(view, resource, actor) == want
+        })
         .count() as i64
 }
 
@@ -1359,7 +1454,9 @@ fn procedures(view: &Value) -> Vec<Value> {
 fn cost_of(view: &Value, actor: &str, row: &Value) -> Result<Value, String> {
     let mut cost = serde_json::Map::new();
     for (rid, need) in cost_pairs(view, actor, row)? {
-        cost.insert(rid, json!(need));
+        if !for_the_gm(&view["resources"][&rid]) {
+            cost.insert(rid, json!(need));
+        }
     }
     Ok(Value::Object(cost))
 }

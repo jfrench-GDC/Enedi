@@ -16,9 +16,10 @@ import yaml
 from dmcore import core_bridge, dicebound_play, systems
 from dmcore.dice import normalise_face, proficiency_from_dice
 from dmcore.engine import Engine, EngineError, ReactionError, UnaffordableError
-from dmcore.scenario import load_scenario
+from dmcore.scenario import Scenario, load_scenario
 from dmcore.session import execute_action
 from dmcore.state import StateStore
+from dmcore.wave3_play import DOCUMENTS
 from tests._m2_projects import published, refused_publication, seed_for
 from tests._m2_regression_books import PARTS, SCENE, SECRET, project
 from tests._util import FakeRoller, signature
@@ -173,6 +174,101 @@ class Requirement50(unittest.TestCase):
                 self.assertNotIn(n["learn"], table.offers())
                 table.refuse(n["learn"])
                 self.assertEqual(table.balance(n["clue"]), 0)
+
+
+# Each shipped ruleset beside Dicebound: an easy and a hard try on the same dice, and what
+# the ruleset itself calls harder. ``None`` has no checks. Its cards cost points instead.
+D20 = ({"dc": 12}, {"dc": 19}, [5])
+STORYTELLER = ({"dc": 5}, {"dc": 8}, [6] * 30)
+LADDER = ({"dc": 2}, {"dc": 6}, [5] * 30)
+PERCENT = ({"difficulty": "regular"}, {"difficulty": "extreme"}, [1] * 3)
+SHIPPED = {
+    "amber": ({"target_rank": 30}, {"target_rank": 1}, []),
+    "brp": PERCENT, "coc7": PERCENT,
+    "contextbound": ({"dc": 12}, {"dc": 19}, [3] * 4), "fate": ({"dc": 12}, {"dc": 19}, [3] * 4),
+    "d20": D20, "ember-lite": D20, "fifth": D20, "fourth": D20, "icrpg": D20,
+    "fitd": ({"effect": "great"}, {"effect": "limited"}, [5] * 11),
+    "gumshoe": LADDER, "ore": LADDER, "osr": LADDER, "quorum": LADDER, "relay-compact": LADDER,
+    "gurps": ({}, {"penalty": 1}, [4, 4, 3]),
+    "storyteller": STORYTELLER, "vampire-masquerade": STORYTELLER, "world-of-darkness": STORYTELLER,
+    "tiny": ({}, {"penalty": 1}, [1, 6]),
+    "year-zero": ({}, {"penalty": 3}, [1] * 9 + [6] * 20),
+    "ash-ledger": None, "lantern-struggle": None,
+}
+
+
+@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
+class ShippedRulesets(unittest.TestCase):
+    def table(self, ruleset, store):
+        scene = {
+            "id": ruleset + "-hall", "title": "Hall", "ruleset": ruleset, "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}],
+            "party": [{"id": "ada", "name": "Ada", "hp": 10, "skills": {"Guns": 11},
+                       "abilities": {"Guns": 11}}],
+        }
+        built = Scenario.from_dict(scene).build_campaign(scene["id"], seed=7)
+        store.create_campaign(built)
+        return Engine(built, store=store, roller=FakeRoller())
+
+    def test_requirement_50_cp01_every_shipped_ruleset_has_a_harder_try(self):
+        """The same dice succeed, or do more, when the try is easy. A reload keeps the answer."""
+        playable = set()
+        for ruleset in [row["id"] for row in systems.list_profiles()]:
+            store = StateStore(enable_mirror=False)
+            self.addCleanup(store.close)
+            try:
+                self.table(ruleset, store)
+            except ValueError:
+                continue  # A book with no rules of its own cannot start a table.
+            playable.add(ruleset)
+            if SHIPPED.get(ruleset) is None:
+                continue
+            easy, hard, faces = SHIPPED[ruleset]
+            results = []
+            for try_ in (easy, hard):
+                with self.subTest(ruleset=ruleset, **try_), core_bridge.python_gameplay_disabled():
+                    fresh = StateStore(enable_mirror=False)
+                    self.addCleanup(fresh.close)
+                    engine = self.table(ruleset, fresh)
+                    engine.roller = FakeRoller(faces=list(faces))
+                    spec = {"type": "check", "actor": "ada", "ability": "Guns",
+                            "command_id": "try", **try_}
+                    results.append(execute_action(dict(spec), engine)["result"])
+                    again = Engine(fresh.load_campaign(engine.campaign.id), store=fresh)
+                    kept = execute_action(dict(spec), again)
+                    self.assertTrue(kept["duplicate"])
+                    self.assertEqual(kept["result"], results[-1])
+            with self.subTest(ruleset=ruleset):
+                if ruleset == "fitd":
+                    # Position and effect never turn a hit into a miss. They set how much it does.
+                    self.assertEqual([row["clock_ticks"] for row in results], [3, 1])
+                else:
+                    self.assertEqual([row["success"] for row in results], [True, False])
+        self.assertEqual(playable, set(SHIPPED) | {"dicebound"})
+
+    def test_requirement_50_cp01_shipped_difficulty_changes_the_wound_and_the_next_action(self):
+        """The first die is 11 and Ada adds 4. One more point of armour saves Bo's last hit point."""
+        for family, name in (("d20", "ac"), ("fifth", "ac"), ("fourth", "defence"),
+                             ("osr", "attack_target")):
+            for difficulty in (15, 16):
+                authored = {"id": f"{family}-{difficulty}", "name": family, "family": "blank",
+                            "procedures_intent": "replace",
+                            "procedures": DOCUMENTS[family](**{name: difficulty})}
+                party = [{"id": "ada", "name": "Ada", "hp": 10, "abilities": {"STR": 4, "WIS": 4}},
+                         {"id": "bo", "name": "Bo", "hp": 1}]
+                with self.subTest(family=family, difficulty=difficulty), published(
+                    authored, seed=7, party=party,
+                ) as table:
+                    self.assertIn("attack", table.offers())
+                    table.play("attack", target="bo")
+                    hit = difficulty == 15
+                    self.assertEqual((table.balance("mark"), table.balance("hp", "bo")),
+                                     (int(hit), int(not hit)))
+                    # Nobody is left to attack once Bo is down.
+                    self.assertEqual("attack" in table.offers(), not hit)
+                    if hit:
+                        table.refuse("attack", target="bo")
+                    table.proof()
 
 
 DOCK = Path(__file__).resolve().parents[1] / "scenarios" / "nightmare_dicebound.yaml"

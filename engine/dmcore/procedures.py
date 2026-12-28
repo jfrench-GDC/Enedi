@@ -206,7 +206,9 @@ def _unknown(row: dict, path: str, allowed: set, diags: list) -> None:
 _SHEET_NAMED = frozenset({
     "field", "track", "skill", "action", "investigative", "modifier", "stat", "attribute",
 })
-_SHEET_FLAGS = frozenset({"fate_points", "stress", "retrieve_bonus"})
+_SHEET_FLAGS = frozenset({
+    "fate_points", "stress", "retrieve_bonus", "hp", "max_hp", "surges", "hit_dice",
+})
 
 
 def _fact_ids(rows) -> set:
@@ -417,8 +419,13 @@ def diagnose(document: dict) -> list:
             diags.append(_diag(path + ".sheet", "a sheet binding requires a personal resource"))
         if "missing" in row and row.get("missing") not in ("optional", "required"):
             diags.append(_diag(path + ".missing", "keep the starting value or require the sheet"))
-        if "read" in row and row.get("read") not in ("seed", "execution"):
-            diags.append(_diag(path + ".read", "seed once or read the sheet at execution"))
+        if "read" in row and row.get("read") not in ("seed", "execution", "linked"):
+            diags.append(_diag(
+                path + ".read", "seed once, read the sheet at execution, or keep the number on the sheet"))
+        elif row.get("read") == "linked" and isinstance(row.get("sheet"), dict) and (
+                {"modifier", "retrieve_bonus"} & set(row["sheet"])):
+            diags.append(_diag(
+                path + ".read", "this sheet number is worked out from others, so an action cannot change it"))
         if ("missing" in row or "read" in row) and row.get("sheet") is None:
             diags.append(_diag(path, "missing and read need a sheet binding"))
 
@@ -702,7 +709,8 @@ _NESTED_STEPS = ("steps", "then", "else", "body")
 
 
 def publication_errors(document: dict) -> list:
-    """What stops a book being published: :func:`diagnose`, and a summed total nobody uses.
+    """What stops a book being published: :func:`diagnose`, a summed total nobody uses, and
+    a player action no player could ever use.
 
     A single run stays free to roll and look, as a rehearsal of one step does.
     """
@@ -712,6 +720,9 @@ def publication_errors(document: dict) -> list:
         steps = proc.get("steps") if isinstance(proc, dict) else None
         if isinstance(steps, list):
             _refuse_sum_without_difficulty(proc, steps, f"procedures.{proc.get('id')}.steps", diags)
+    if any(isinstance(proc, dict) and proc.get("player_action") is True for proc in rows or []):
+        from . import core_bridge
+        diags.extend(_diag(row["path"], row["message"]) for row in core_bridge.unplayable(document))
     return diags
 
 
@@ -2532,9 +2543,21 @@ class Runner:
             frame["locals_meta"][name]["original"] = self.originals[name]
         return "next"
 
+    def _keepers(self, frame, step) -> list:
+        """One seat for each balance a step on the whole party changes.
+
+        Seats that share a balance change it once between them.
+        """
+        kept: dict = {}
+        for actor in self._party_actors(frame):
+            slot = (self._track_slot(step["track"], actor) if step.get("track")
+                    else self.slot(step.get("resource"), actor))
+            kept.setdefault(slot, actor)
+        return list(kept.values())
+
     def _op_adjust(self, frame, step) -> str:
         if step.get("target") == "party":
-            for actor in self._party_actors(frame):
+            for actor in self._keepers(frame, step):
                 copy_step = dict(step)
                 copy_step["target"] = actor
                 self._op_adjust(frame, copy_step)
@@ -3396,8 +3419,13 @@ class Runner:
     def _op_advance(self, frame, step) -> str:
         if step.get("target") == "other":
             raise ProcedureError("Other-seat track changes require the Rust executor")
+        everyone = step.get("target") == "party"
+        for actor in self._keepers(frame, step) if everyone else [frame.get("actor") or "table"]:
+            self._advance_for(frame, step, actor)
+        return "next"
+
+    def _advance_for(self, frame, step, actor) -> None:
         tid = step.get("track")
-        actor = frame.get("actor") or "table"
         slot = self._track_slot(tid, actor)
         before = int(self._track_value(tid, actor))
         amount = int(self._eval(frame, step.get("amount")) if isinstance(step.get("amount"), dict) else step.get("amount") or 1)
@@ -3406,7 +3434,6 @@ class Runner:
         self.values[slot] = after
         self._record(frame, f"{frame['id']}:advance", "staged", True, slot, before, after)
         self._check_events()
-        return "next"
 
     def _op_unlock(self, frame, step) -> str:
         actor = self._target_actor(frame, step.get("target"))
@@ -4595,8 +4622,9 @@ def _try_authored(payload: dict) -> dict:
     numbers = {v["id"]: v["initial"] for v in doc.get("values") or [] if type(v.get("initial")) is int}
     numbers.update(resources)
     for slot in action.get("inputs") or []:
-        if slot.get("type") == "number" and slot.get("name") in numbers:
-            inputs.setdefault(slot["name"], numbers[slot["name"]])
+        source = str((slot.get("source") or {}).get("ref") or slot.get("name")).split(".")[-1]
+        if slot.get("type") == "number" and source in numbers:
+            inputs.setdefault(slot["name"], numbers[source])
     fixture = None
     if payload.get("fixture") == "shown-faces" and procedure == "open_pool":
         inputs = shown_faces()

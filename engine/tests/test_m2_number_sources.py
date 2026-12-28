@@ -1,6 +1,7 @@
 """An action's number comes from the source its author chose, never from a shared name."""
 
 import copy
+import json
 import unittest
 
 from dmcore import core_bridge, procedures, systems
@@ -61,6 +62,33 @@ class NumberSources(Seated):
                 table.reload().play("ada", "push", command_id="once")
                 self.assertEqual(table.value("ada", "store"), expected)
                 self.replayed(table)
+
+    def test_an_action_that_changes_its_source_uses_the_number_it_started_with(self):
+        spent = {"op": "adjust", "resource": "focus",
+                 "amount": {"calc": "sub", "of": [{"lit": 0}, {"ref": "input.force"}]}}
+        for name, steps, cost in (
+            ("step", [spent, *_add({"ref": "input.force"})], []),
+            ("cost", _add({"ref": "input.force"}), [{"resource": "focus", "amount": 2}]),
+            ("bare", [spent, *_add({"ref": "force"})], []),
+        ):
+            with self.subTest(name=name):
+                chosen = book("resource.focus")
+                chosen["procedures"][0].update(steps=steps, cost=cost)
+                table = Table(self.publish(chosen, name=f"start-{name}"))
+                table.play("ada", "push")
+                self.assertEqual((table.value("ada", "store"), table.value("ada", "focus")), (2, 0))
+                self.replayed(table)
+                # An older book, where the names decide, plays the same.
+                older = copy.deepcopy(chosen)
+                del older["binding_version"], older["procedures"][0]["inputs"][0]["source"]
+                older["resources"] = [row for row in older["resources"] if row["id"] != "force"]
+                older = json.loads(json.dumps(older).replace("input.force", "input.focus")
+                                   .replace('"force"', '"focus"'))
+                if name == "bare":
+                    continue  # Only a chosen source lets a step leave out "input.".
+                before = Table(self.publish(older, name=f"older-{name}"))
+                before.play("ada", "push")
+                self.assertEqual((before.value("ada", "store"), before.value("ada", "focus")), (2, 0))
 
     def test_renaming_the_namesake_changes_nothing(self):
         document = book("resource.focus")
@@ -126,6 +154,10 @@ class NumberSources(Seated):
         self.assertEqual(table.value("ada", "store"), 8)
         blocked = table.offer("bo", "push")["blocked"]
         self.assertIn("The sheet has no number for depth", blocked)
+        # The number stops only the actions that need it.
+        self.assertEqual(table.offer("bo", "rest")["blocked"], "")
+        table.play("bo", "rest")
+        self.assertNotIn("focus", [row["id"] for row in table.panel("bo")["resources"]])
         # Only the player whose sheet it is learns that the number is missing.
         self.assertEqual(table.offer("ada", "push")["blocked"], "")
         self.assertNotIn("depth", str(table.panel("ada")).lower())

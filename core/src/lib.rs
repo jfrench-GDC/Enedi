@@ -416,6 +416,15 @@ mod python {
             .collect();
         Ok(Value::from(rows).to_string())
     }
+    /// Steps that keep a player action from ever being offered, as editor paths.
+    #[pyfunction]
+    fn unplayable(source: &str) -> PyResult<String> {
+        let rows: Vec<Value> = procedure_diagnose::unplayable(&decode(source)?)
+            .into_iter()
+            .map(|row| serde_json::json!({"path": row.path, "message": row.message}))
+            .collect();
+        Ok(Value::from(rows).to_string())
+    }
     #[pyfunction]
     fn lower_inputs(source: &str) -> PyResult<String> {
         input_sources::lower(decode(source)?)
@@ -786,6 +795,18 @@ mod python {
         Ok(graph_mirror::evidence_of_campaign(&campaign, knower))
     }
     #[pyfunction]
+    fn sheet_read(resources: &str, data: &str) -> PyResult<String> {
+        sheet::read(&decode(resources)?, &decode(data)?)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn sheet_write(resources: &str, data: &str, values: &str) -> PyResult<String> {
+        sheet::write(&decode(resources)?, &decode(data)?, &decode(values)?)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
     fn sheet_seeds(resources: &str, data: &str) -> PyResult<String> {
         sheet::seed(&decode(resources)?, &decode(data)?)
             .map(|v| v.to_string())
@@ -916,6 +937,9 @@ mod python {
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
+        m.add_function(wrap_pyfunction!(sheet_read, m)?)?;
+        m.add_function(wrap_pyfunction!(sheet_write, m)?)?;
+        m.add_function(wrap_pyfunction!(unplayable, m)?)?;
         m.add_function(wrap_pyfunction!(sheet_seeds, m)?)?;
         m.add_function(wrap_pyfunction!(weighted_faces, m)?)?;
         m.add_function(wrap_pyfunction!(wave3_document, m)?)?;

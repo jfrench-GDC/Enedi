@@ -1057,7 +1057,18 @@
           "type": "boolean"
         }
       ],
-      "player_action": true
+      "player_action": true,
+      "available": {
+        "calc": "gte",
+        "of": [
+          {
+            "ref": "resource.hp"
+          },
+          {
+            "lit": -10
+          }
+        ]
+      }
     }
   ],
   "resources": [
@@ -1149,10 +1160,14 @@
       "id": "hp",
       "label": "Hit points",
       "min": -10,
-      "max": 99,
+      "max": 999,
       "initial": 10,
       "owner": "personal",
-      "other_write": true
+      "other_write": true,
+      "sheet": {
+        "hp": true
+      },
+      "read": "linked"
     }
   ],
   "values": [

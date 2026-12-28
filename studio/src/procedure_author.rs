@@ -1284,8 +1284,11 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                     ));
                 }
                 form = form.child(paper::label(k, "When the sheet is read"));
-                for (value, caption) in [("seed", "Seed once"), ("execution", "Read at execution")]
-                {
+                for (value, caption) in [
+                    ("seed", "Seed once"),
+                    ("execution", "Read at execution"),
+                    ("linked", "Keep it on the sheet"),
+                ] {
                     let read_id = id.to_string();
                     form = form.child(press(
                         k,
@@ -1299,7 +1302,7 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                 }
                 form = form.child(shell::prose(
                     k,
-                    "Seed once fills the balance the first time. Read at execution uses the current sheet on each action.",
+                    "Seed once fills the balance the first time. Read at execution uses the current sheet on each action. Keep it on the sheet also writes the number back when an action changes it.",
                 ));
             }
         }
@@ -1804,7 +1807,7 @@ fn source_choices(s: &Studio, k: &Kit, p: &Value) -> El {
             ));
         }
         let note = if sources.iter().any(|(reference, _)| reference == stored) {
-            "Each step reads this number as it stands then, after any cost is paid."
+            "This number is read when the action starts, before any cost is paid."
         } else {
             "Choose a source before you publish."
         };

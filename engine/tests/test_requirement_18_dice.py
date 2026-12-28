@@ -58,9 +58,7 @@ class Requirement18(unittest.TestCase):
                 table.proof()
         self.assertEqual(seen, [1, 1, 1, 7])
         broken = game("loaded", [roll(instrument="loaded")], dice=[die("loaded", (1, 0))])
-        with published(broken) as table:
-            self.assertEqual(table.offers(), set())
-            table.refuse("throw")
+        self.assertTrue(any("weight of at least 1" in row for row in refused_publication(broken)))
 
     def test_requirement_18_symbols_and_blanks(self):
         authored = game("omens", [
@@ -96,11 +94,9 @@ class Requirement18(unittest.TestCase):
             table.play("throw")
             self.assertEqual((table.rolls(), table.balance("score")), ([1, 4, 6], 10))
             table.proof()
-        # A reroll that names no die would draw a ten-sided one, so it is not offered.
+        # A reroll that names no die would draw a ten-sided one, so it is refused before publication.
         nameless = game("again", [roll(count=2), {"op": "reroll", "roll": "die"}, adjust("score", total("die"))])
-        with published(nameless) as table:
-            self.assertEqual(table.offers(), set())
-            table.refuse("throw")
+        self.assertTrue(any("Name the die" in row for row in refused_publication(nameless)))
 
     def test_requirement_18_keep_and_discard(self):
         for keep, count, score in (("highest", 2, 9), ("lowest", 1, 1)):
