@@ -4,6 +4,7 @@
 //! replay are the ones every procedure already uses. Nothing here reads a
 //! rule from a label, a name or a family.
 
+pub(crate) mod chains;
 mod check;
 pub mod desk;
 mod expand;
