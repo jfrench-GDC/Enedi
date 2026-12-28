@@ -3264,6 +3264,8 @@ pub struct Studio {
     pub forge_hp: i32,
     pub forge_sanity: i32,
     pub forge_slots: Vec<String>,
+    pub forge_die: usize,
+    pub forge_face: usize,
     pub forge_seeded: bool,
     /// "Who are you" at the start of a run: premade, as written, or built.
     pub chargen: crate::chargen::Chargen,
@@ -3621,6 +3623,8 @@ impl Studio {
             forge_hp: 15,
             forge_sanity: 10,
             forge_slots: Vec::new(),
+            forge_die: 0,
+            forge_face: 0,
             forge_seeded: false,
             chargen: crate::chargen::Chargen::default(),
             dice_mark: String::new(),
@@ -5810,19 +5814,78 @@ impl Studio {
         }
     }
 
-    pub fn cycle_forge_slot(&mut self, index: usize) {
+    pub fn select_forge_face(&mut self, die: usize, face: usize) {
         self.ensure_forge_slots();
-        let mut order = vec![String::new()];
-        order.extend(self.forge_attrs());
-        let current = self
-            .forge_slots
-            .get(index)
-            .map(String::as_str)
-            .unwrap_or("");
-        let at = order.iter().position(|name| name == current).unwrap_or(0);
-        if index < self.forge_slots.len() {
-            self.forge_slots[index] = order[(at + 1) % order.len()].clone();
+        self.forge_die = die;
+        self.forge_face = face;
+    }
+
+    fn forge_face_span(&self) -> (usize, usize, usize) {
+        let (_dies, sides, slots, _) = self.forge_shape();
+        let start = self.forge_die * sides * slots + self.forge_face * slots;
+        (start, slots, slots)
+    }
+
+    pub fn forge_face_count(&self, attribute: &str) -> i64 {
+        let (start, slots, _) = self.forge_face_span();
+        self.forge_slots
+            .iter()
+            .skip(start)
+            .take(slots)
+            .filter(|slot| slot.as_str() == attribute)
+            .count() as i64
+    }
+
+    pub fn forge_face_sum(&self) -> i64 {
+        let (start, slots, _) = self.forge_face_span();
+        self.forge_slots
+            .iter()
+            .skip(start)
+            .take(slots)
+            .filter(|slot| !slot.is_empty())
+            .count() as i64
+    }
+
+    /// Set one attribute on the selected face. The count stays positive, and
+    /// the face sum stays within the authored cap.
+    pub fn set_forge_face_count(&mut self, attribute: &str, count: i64) {
+        self.ensure_forge_slots();
+        let (_dies, sides, cap, _) = self.forge_shape();
+        let cap = cap as i64;
+        if count < 0 {
+            self.status = "A face count is zero or a positive number.".into();
+            return;
         }
+        let current = self.forge_face_count(attribute);
+        if count == current {
+            return;
+        }
+        let next_sum = self.forge_face_sum() - current + count;
+        if next_sum > cap {
+            self.status = format!("A face may hold at most {cap} points.");
+            return;
+        }
+        let start = self.forge_die * sides * cap as usize + self.forge_face * cap as usize;
+        let mut kept: Vec<String> = self
+            .forge_slots
+            .iter()
+            .skip(start)
+            .take(cap as usize)
+            .filter(|slot| !slot.is_empty() && slot.as_str() != attribute)
+            .cloned()
+            .collect();
+        for _ in 0..count {
+            kept.push(attribute.to_string());
+        }
+        while kept.len() < cap as usize {
+            kept.push(String::new());
+        }
+        for (offset, value) in kept.into_iter().take(cap as usize).enumerate() {
+            if start + offset < self.forge_slots.len() {
+                self.forge_slots[start + offset] = value;
+            }
+        }
+        self.status.clear();
     }
 
     pub fn forge_points(&self) -> i32 {

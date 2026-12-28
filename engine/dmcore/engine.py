@@ -708,6 +708,11 @@ class Engine:
         spec = pending.get("spec") if isinstance(pending.get("spec"), dict) else None
         if not isinstance(spec, dict):
             raise EngineError("That roll is no longer waiting")
+        from .dicebound_play import owns
+        if owns(spec, self):
+            # Rust refuses a new play while a pause is open. The caller puts this
+            # pause back if the finish fails.
+            self._clear_parked_roll()
         self._resume_check = resume
         previous = getattr(self, "_in_seated_command", False)
         self._in_seated_command = True
@@ -771,7 +776,11 @@ class Engine:
 
     def _react_from_result(self, result: dict):
         if result.get("resolved"):
-            return result.get("resolution") or result
+            landed = dict(result.get("resolution") or result)
+            landed["resolved"] = True
+            if result.get("auto_resolved"):
+                landed["auto_resolved"] = True
+            return landed
         return result.get("pending_attack") or result
 
     def _pool_from_result(self, result: dict):
@@ -2606,6 +2615,9 @@ class Engine:
         """
         if actor_ent.data.get("pending_attack"):
             return None
+        from .dicebound_play import begin_pending, pinned
+        if pinned(self) is not None:
+            return begin_pending(self, actor_ent, target_ref)
         foe = self.campaign.entity(target_ref)
         if foe is None or foe.kind != "enemy" or not foe.alive():
             return None
@@ -2859,6 +2871,17 @@ class Engine:
             if command_id:
                 spec["command_id"] = command_id
             return self._direct_seated(spec, self._react_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "react", {"actor": actor, "reaction": reaction_id})
+        if routed is not None:
+            pending = routed.get("pending_attack")
+            if routed.get("resolved"):
+                landed = dict(routed.get("resolution") or {})
+                landed["resolved"] = True
+                if routed.get("auto_resolved"):
+                    landed["auto_resolved"] = True
+                return landed
+            return pending if isinstance(pending, dict) else routed
         ent = self._resolve(actor)
         pending = ent.data.get("pending_attack")
         if not pending:
@@ -2986,6 +3009,10 @@ class Engine:
 
     @_phased("resolve_pending")
     def resolve_pending(self, actor: str) -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "resolve", {"actor": actor})
+        if routed is not None:
+            return routed
         """Commit the staged attack: hit/miss against the final AC, then damage.
 
         The damage die is rolled only now, so a successful dodge produces no damage
@@ -3133,6 +3160,12 @@ class Engine:
             if command_id:
                 spec["command_id"] = command_id
             return self._direct_seated(spec, self._pool_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "roll_round", {
+            "actor": actor, "purpose": purpose, "tick_clock": tick_clock,
+        })
+        if routed is not None:
+            return routed["pool"]
         ent = self._resolve(actor)
         self._require_alive(ent)
         if ent.data.get("pending_attack"):
@@ -3389,6 +3422,12 @@ class Engine:
 
     @_phased("equip")
     def equip(self, actor: str, item: str, replace: str | None = None) -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "equip", {
+            "actor": actor, "item": item, "replace": replace,
+        })
+        if routed is not None:
+            return routed
         """Ready an item into one of the two hands. It becomes active next round.
 
         Equipping — or swapping one hand item out for another — costs a round: the
@@ -3524,6 +3563,13 @@ class Engine:
             if command_id:
                 spec["command_id"] = command_id
             return self._direct_seated(spec, self._card_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "use_ability", {
+            "actor": actor, "item": item, "ability": ability, "target": target,
+            "purpose": purpose, "spend": spend,
+        })
+        if routed is not None:
+            return routed
         ent = self._resolve(actor)
         self._require_alive(ent)
         if ent.data.get("pending_attack"):
@@ -3737,6 +3783,12 @@ class Engine:
             if command_id:
                 spec["command_id"] = command_id
             return self._direct_seated(spec, self._strike_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "strike", {
+            "actor": actor, "target": target, "attribute": attribute, "purpose": purpose,
+        })
+        if routed is not None:
+            return routed
         ent = self._resolve(actor)
         self._require_alive(ent)
         if ent.data.get("pending_attack"):
@@ -3839,6 +3891,13 @@ class Engine:
             if command_id:
                 spec["command_id"] = command_id
             return self._direct_seated(spec, self._card_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "improvise", {
+            "actor": actor, "item": item, "ability": ability, "target": target,
+            "purpose": purpose, "spend": spend,
+        })
+        if routed is not None:
+            return routed
         ent = self._resolve(actor)
         self._require_alive(ent)
         if ent.data.get("pending_attack"):
@@ -4310,6 +4369,9 @@ class Engine:
         captain = self.campaign.entity("the-captain")
         if captain is not None:
             captain.data["location"] = "gone"
+            if scene.get("npcs"):
+                # The last glance listed him. A reload glances again and does not.
+                scene["npcs"] = [name for name in scene["npcs"] if name != captain.name]
             if status == "overboard":
                 captain.data["hp"] = 0
                 conds = captain.data.setdefault("conditions", [])
@@ -5745,6 +5807,10 @@ class Engine:
             if command_id:
                 spec["command_id"] = command_id
             return self._direct_seated(spec, self._card_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "study", {"actor": actor, "feature": feature})
+        if routed is not None:
+            return routed
         ent = self._resolve(actor)
         self._require_alive(ent)
         scene = self._scene(ent, create=True)
@@ -5838,6 +5904,10 @@ class Engine:
             if command_id:
                 spec["command_id"] = command_id
             return self._direct_seated(spec, self._card_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "recall", {"actor": actor, "feature": feature})
+        if routed is not None:
+            return routed
         ent = self._resolve(actor)
         self._require_alive(ent)
         scene = self._scene(ent, create=True)
@@ -7311,6 +7381,12 @@ class Engine:
             if command_id:
                 spec["command_id"] = command_id
             return self._direct_seated(spec, self._face_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "spend_face", {
+            "actor": actor, "die": die, "face": face, "attribute": attribute,
+        })
+        if routed is not None:
+            return routed
         ent = self._resolve(actor)
         if self.campaign.ruleset != "dicebound":
             raise EngineError("face-points belong to the dicebound ruleset")
@@ -7425,6 +7501,10 @@ class Engine:
         return out
 
     def complete_quilp_bargain(self, actor: str = "pc") -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "quilp_bargain", {"actor": actor})
+        if routed is not None:
+            return routed
         """Hand Quilp the red-seal scrap; unlock the third die.
 
         Quilp must be present. The scrap leaves the pack. No Coins of Fate.

@@ -872,12 +872,35 @@ class Scenario:
                     check_pin = dict(check_pin, procedures=snapshot)
                     snapshot = None
 
+        runtime_pin = check_pin or snapshot
+        # New Dicebound tables keep the check pin and add the procedure
+        # document for the pool, faces, marks, hands, clock, and blows.
+        # A replay supplies the saved runtime, so an older save without
+        # that document is not rewritten.
+        if (
+            pinned_runtime is None
+            and self.ruleset == "dicebound"
+            and isinstance(runtime_pin, dict)
+            and runtime_pin.get("kind") == "checks"
+            and "dicebound" not in runtime_pin
+        ):
+            from .dicebound_play import catalog_pin
+            from .systems import profile_for
+            runtime_pin = dict(runtime_pin)
+            profile = profile_for(self.ruleset)
+            held = catalog_pin(profile)
+            from .dicebound_play import bargain_from_rules
+            bargain = bargain_from_rules(profile.get("rules") or {})
+            if bargain:
+                held = dict(held)
+                held["bargain"] = bargain
+            runtime_pin["dicebound"] = held
         c = Campaign(
             id=campaign_id,
             scenario_id=self.id,
             ruleset=self.ruleset,
             current_location=self.starting_location or None,
-            runtime=check_pin or snapshot,
+            runtime=runtime_pin,
         )
         if snapshot is not None:
             hard = [issue for issue in self.validate(campaign=c) if not issue.startswith("warning:")]

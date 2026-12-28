@@ -580,7 +580,7 @@
           "additionalProperties": false
         },
         {
-          "description": "Combined or multi-pip face. The authored document stores the same map.",
+          "description": "Named pips on one character-die face. Numbers on an instrument still\nuse `Number`; a face's pip count is not its numerical roll value.",
           "type": "object",
           "properties": {
             "pips": {
