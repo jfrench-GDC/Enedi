@@ -76,6 +76,11 @@ def _storyteller_spec(tuned: dict) -> dict:
     }
 
 
+def _refusal(exc, ent) -> str:
+    """Name the actor in a check program's own refusal, without its step name."""
+    return re.sub(r"^\w+: Actor ", f"{ent.name} ", str(exc))
+
+
 def _storyteller_faces(engine, pool_n: int, again) -> list[int]:
     """Roll a d10 pool, exploding each face at or over ``again``."""
     faces: list[int] = []
@@ -1536,6 +1541,31 @@ class Engine:
         self._save()
         return replace(ours, resolved_success=(winner == "a"))
 
+    def _runs_on_rust(self) -> bool:
+        """Whether this table is pinned. Only a save from before pins decides in Python."""
+        return (self._check_spec is not None or self.procedure_doc is not None
+                or self._kernel_executor is not None)
+
+    def _shared_program(self, binding: str, actor, inputs: dict) -> dict:
+        """Run a decision every table shares, with this table's own numbers."""
+        from . import core_bridge
+        from .procedures import ProcedureError
+        from .systems import action_program
+
+        try:
+            return core_bridge.resolve_check(
+                action_program("attack", binding, self._rules()), actor, inputs, self.roller)
+        except ProcedureError as exc:
+            raise EngineError(_refusal(exc, actor)) from exc
+
+    def _blow_lands(self, foe, natural: int, to_hit: int, ac: int) -> bool:
+        """Whether a die already on the table hits this armour."""
+        if self._runs_on_rust():
+            return bool(self._shared_program(
+                "standing_blow", foe, {"natural": natural, "to_hit": to_hit, "ac": ac})["success"])
+        crit, fumble, _mult = self._hit_bounds()
+        return attack_hits(natural, to_hit, ac, crit=crit, fumble=fumble)
+
     def _pin_runs_action(self, name: str) -> bool:
         action = ((self._check_spec or {}).get("actions") or {}).get(name)
         return isinstance(action, dict) and isinstance(action.get("program"), dict)
@@ -1947,7 +1977,7 @@ class Engine:
                         hold=bool(self.hold_roll_pause),
                     )
             except ProcedureError as exc:
-                raise EngineError(str(exc)) from exc
+                raise EngineError(_refusal(exc, ent)) from exc
             if report.get("status") == "waiting_roll":
                 self._park_roll({
                     "kind": "waiting_roll", "route": "check", "actor": ent.id,
@@ -2481,21 +2511,29 @@ class Engine:
             return max(0, raw)
         return max(0, int(_rating(ent, spec["soak"]) or 0))
 
-    def _storyteller_blow(self, atk, tgt, purpose: str | None, spec: dict):
-        """One Storyteller blow: attack pool, soak pool, remaining successes as damage."""
+    def _storyteller_pool(self, ent, size: int, spec: dict, *, soak: bool = False) -> list[int]:
+        """Draw a wounded pool with its rerolls. Soak ignores the wound penalty."""
+        if self._runs_on_rust():
+            return list(self._shared_program(
+                "storyteller_pool", ent, {"pool": size, "soak": soak})["dice"])
         from . import engines
-        pool_n = self._storyteller_pool_size(atk, spec)
-        marked = atk.data.get("health_marked")
+        from .core_bridge import require_python_gameplay
+        require_python_gameplay("attack")
+        marked = None if soak else ent.data.get("health_marked")
         if marked is not None and str(marked).strip() != "":
             pen = engines.storyteller.health_penalty(int(marked), spec["health"])
             if pen is None:
-                raise EngineError(f"{atk.name} is incapacitated and cannot act")
-            pool_n = max(0, pool_n + int(pen))
-        if pool_n <= 0:
-            raise EngineError(f"{atk.name} has an empty dice pool")
-        faces = _storyteller_faces(self, pool_n, spec["again"])
+                raise EngineError(f"{ent.name} is incapacitated and cannot act")
+            size = max(0, size + int(pen))
+        if size <= 0 and not soak:
+            raise EngineError(f"{ent.name} has an empty dice pool")
+        return _storyteller_faces(self, size, spec["again"])
+
+    def _storyteller_blow(self, atk, tgt, purpose: str | None, spec: dict):
+        """One Storyteller blow: attack pool, soak pool, remaining successes as damage."""
+        faces = self._storyteller_pool(atk, self._storyteller_pool_size(atk, spec), spec)
         soak_n = self._storyteller_soak_size(tgt, spec)
-        soak_faces = _storyteller_faces(self, soak_n, spec["again"]) if soak_n else []
+        soak_faces = self._storyteller_pool(tgt, soak_n, spec, soak=True) if soak_n else []
         from . import procedures
         numbers = procedures.storyteller_attack_numbers(
             spec, faces, soak_faces, difficulty=spec["difficulty"])
@@ -2580,8 +2618,7 @@ class Engine:
             return self._procedure_attack_outcome(played, tgt)
         # A table with its own rules and no blow of its own still swings on Rust.
         # Only a save from before pins keeps the Python blow.
-        if (self._pin_runs_action("attack") or self.procedure_doc is not None
-                or self._kernel_executor is not None):
+        if self._runs_on_rust():
             return self._seated_attack(atk, tgt, damage_formula, purpose)
         from .core_bridge import require_python_gameplay
         require_python_gameplay("attack")
@@ -2725,7 +2762,7 @@ class Engine:
             "ac": ac,
             "defence": 0,
             "effective_ac": ac,
-            "would_hit": attack_hits(natural, to_hit, ac),
+            "would_hit": self._blow_lands(foe, natural, to_hit, ac),
             "used": [],
             "damage": damage,
             "attack_id": attack_id,
@@ -2965,9 +3002,8 @@ class Engine:
             applied = int(reaction.get("defence", 0) or 0)
             pending["defence"] = int(pending.get("defence", 0)) + applied
             pending["effective_ac"] = int(pending.get("ac", 10)) + pending["defence"]
-            pending["would_hit"] = attack_hits(
-                enemy_face, pending["to_hit"], pending["effective_ac"],
-                crit=crit, fumble=fumble)
+            pending["would_hit"] = self._blow_lands(
+                ent, enemy_face, pending["to_hit"], pending["effective_ac"])
         # The staged enemy strike is unchanged: same face, same dice, same chrome.
         pending["d20"] = enemy_face
         pending["dice"] = enemy_dice
@@ -3055,8 +3091,7 @@ class Engine:
         to_hit = int(pending["to_hit"])
         ac = int(pending.get("effective_ac", pending.get("ac", 10)))
         crit, fumble, mult = self._hit_bounds()
-        hit = bool(pending.get("hit_lands")) or attack_hits(
-            natural, to_hit, ac, crit=crit, fumble=fumble)
+        hit = bool(pending.get("hit_lands")) or self._blow_lands(ent, natural, to_hit, ac)
         damage = 0
         damage_dice: list = []
         if hit:
@@ -3862,7 +3897,7 @@ class Engine:
             ac = max(1, ac + int(aim_point.get("ac_mod") or 0))
         natural, rec = self._player_natural(ent, purpose or f"bare fist at {tgt.name}")
         crit_on, fumble_on, mult = self._hit_bounds()
-        hit = attack_hits(natural, to_hit, ac, crit=crit_on, fumble=fumble_on)
+        hit = self._blow_lands(ent, natural, to_hit, ac)
         rec.outcome = "hit" if hit else "miss"
         damage = 0
         critical = False
