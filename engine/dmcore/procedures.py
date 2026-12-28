@@ -636,8 +636,12 @@ def diagnose(document: dict) -> list:
             if isinstance(guard, dict) and any(key in guard for key in ("calc", "all", "any")):
                 if _value_type(guard, env, path + ".available", diags) != "boolean":
                     diags.append(_diag(path + ".available", "a requirement must be boolean"))
-            if _mentions_opposed(guard):
-                diags.append(_diag(path + ".available", "an opposed pile is read when the action resolves"))
+            for kind, message in (
+                ("aim.zone.", "an opposed pile is read when the action resolves"),
+                ("aim.resource.", "another seat's number is read when the action resolves"),
+            ):
+                if _mentions_opposed(guard, kind):
+                    diags.append(_diag(path + ".available", message))
         for cost in proc.get("cost") or []:
             cpath = path + ".cost"
             if not isinstance(cost, dict) or cost.get("resource") not in resources:
@@ -678,16 +682,16 @@ def diagnose(document: dict) -> list:
     return diags
 
 
-def _mentions_opposed(node) -> bool:
+def _mentions_opposed(node, kind) -> bool:
     if isinstance(node, dict):
         if "lit" in node:
             return False
         ref = node.get("ref")
-        if isinstance(ref, str) and ref.startswith("aim.zone."):
+        if isinstance(ref, str) and ref.startswith(kind):
             return True
-        return any(_mentions_opposed(value) for value in node.values())
+        return any(_mentions_opposed(value, kind) for value in node.values())
     if isinstance(node, list):
-        return any(_mentions_opposed(item) for item in node)
+        return any(_mentions_opposed(item, kind) for item in node)
     return False
 
 

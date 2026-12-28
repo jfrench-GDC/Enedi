@@ -461,10 +461,16 @@ fn dicebound_play(state: &Value) -> String {
                 continue;
             };
             let name = place.get("name").and_then(Value::as_str).unwrap_or(id);
+            let short = place.get("affordable") == Some(&Value::Bool(false));
+            let label = if short {
+                format!("{name} · {}", closer_cost(place))
+            } else {
+                name.to_string()
+            };
             chips.push_str(&chip(
-                name,
+                &label,
                 &serde_json::json!({"type": "examine", "feature": id}),
-                held || place.get("affordable") == Some(&Value::Bool(false)),
+                held || short,
             ));
         }
     }
@@ -590,21 +596,40 @@ fn ore_you(pc: &Value) -> String {
     body
 }
 
+/// What a closer look is short of, so a greyed-out place says why.
+fn closer_cost(place: &Value) -> String {
+    let mut needs: Vec<String> = place
+        .get("cost")
+        .and_then(Value::as_object)
+        .map(|cost| {
+            cost.iter()
+                .map(|(name, n)| format!("{name} {}", json_i64(n)))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(tool) = place.get("requires_name").and_then(Value::as_str) {
+        needs.push(tool.to_string());
+    }
+    if needs.is_empty() {
+        "not available now".into()
+    } else {
+        format!("needs {}", needs.join(", "))
+    }
+}
+
 fn ore_play(state: &Value) -> String {
     let pc = pc_of(state);
-    let mut chips = chip("Declare set", &serde_json::json!({}), true)
-        + &chip("Strike", &serde_json::json!({}), true);
+    let mut chips = suggest_chip("Declare set", "I declare a set: …")
+        + &suggest_chip("Strike", "I Strike with …");
     for (name, n) in sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)))
         .into_iter()
         .filter(|(_, v)| v.parse::<f64>().unwrap_or(0.0) > 0.0)
         .take(8)
     {
-        chips.push_str(&chip(
+        chips.push_str(&suggest_chip(
             &format!("Declare · {name}"),
-            &serde_json::json!({}),
-            true,
+            &format!("I declare {name} ({n}d) to …"),
         ));
-        let _ = n;
     }
     plays_block(&chips)
 }
@@ -644,11 +669,11 @@ fn fitd_play(state: &Value) -> String {
     let mut chips = String::new();
     for (name, value) in pairs(&raw) {
         if value.parse::<f64>().unwrap_or(0.0) > 0.0 {
-            chips.push_str(&chip(&name, &serde_json::json!({}), true));
+            chips.push_str(&suggest_chip(&name, &format!("I {name} to …")));
         }
     }
-    chips.push_str(&chip("Resist", &serde_json::json!({}), true));
-    chips.push_str(&chip("Push", &serde_json::json!({}), true));
+    chips.push_str(&suggest_chip("Resist", "I resist with …"));
+    chips.push_str(&suggest_chip("Push", "I push myself to …"));
     plays_block(&chips)
 }
 
@@ -685,11 +710,11 @@ fn gumshoe_hands(state: &Value) -> String {
             .unwrap_or(&Value::Null),
     ) {
         let n = raw.parse::<i64>().unwrap_or(0);
-        chips.push_str(&chip(
-            &if n > 0 { format!("{name} ({n})") } else { name },
-            &serde_json::json!({}),
-            n <= 0,
-        ));
+        chips.push_str(&if n > 0 {
+            suggest_chip(&format!("{name} ({n})"), &format!("Spend 1 {name} to …"))
+        } else {
+            chip(&format!("{name} · none left"), &serde_json::json!({}), true)
+        });
     }
     section(
         system_of(state)
@@ -708,10 +733,9 @@ fn gumshoe_play(state: &Value) -> String {
             .or_else(|| pc.get("skills"))
             .unwrap_or(&Value::Null),
     ) {
-        chips.push_str(&chip(
+        chips.push_str(&suggest_chip(
             &format!("Investigate · {name}"),
-            &serde_json::json!({}),
-            true,
+            &format!("Look with {name}"),
         ));
     }
     plays_block(&chips)
@@ -738,10 +762,10 @@ fn osr_you(pc: &Value) -> String {
 
 fn osr_play(_state: &Value) -> String {
     plays_block(
-        &(chip("Attack", &serde_json::json!({}), true)
-            + &chip("Search", &serde_json::json!({}), true)
-            + &chip("Listen", &serde_json::json!({}), true)
-            + &chip("Force door", &serde_json::json!({}), true)),
+        &(suggest_chip("Attack", "Attack …")
+            + &suggest_chip("Search", "Search the room …")
+            + &suggest_chip("Listen", "Listen at the door …")
+            + &suggest_chip("Force door", "Force the door …")),
     )
 }
 
@@ -761,15 +785,15 @@ fn tiny_you(pc: &Value) -> String {
 
 fn tiny_chips() -> String {
     [
-        "Test",
-        "Attack",
-        "Test + Advantage",
-        "Attack + Advantage",
-        "Focus",
-        "Evade",
+        ("Test", "I make a test"),
+        ("Attack", "I attack"),
+        ("Test + Advantage", "I make a test with advantage"),
+        ("Attack + Advantage", "I attack with advantage"),
+        ("Focus", "I focus"),
+        ("Evade", "I evade"),
     ]
     .into_iter()
-    .map(|label| chip(label, &serde_json::json!({}), true))
+    .map(|(label, line)| suggest_chip(label, line))
     .collect()
 }
 
@@ -821,10 +845,9 @@ fn icrpg_play(state: &Value) -> String {
     let mut chips = String::new();
     if let Some(map) = mods.as_object() {
         for key in map.keys() {
-            chips.push_str(&chip(
+            chips.push_str(&suggest_chip(
                 &format!("Attempt {key}"),
-                &serde_json::json!({}),
-                true,
+                &format!("I attempt with {key}"),
             ));
         }
     }
@@ -861,7 +884,7 @@ fn gurps_play(state: &Value) -> String {
         let chips = skills
             .iter()
             .take(12)
-            .map(|(name, _)| chip(name, &serde_json::json!({}), true))
+            .map(|(name, _)| suggest_chip(name, &format!("I use {name}")))
             .collect::<String>();
         block.push_str(&section("Skills", &plays_block(&chips)));
     }
@@ -882,12 +905,12 @@ fn d20_you(pc: &Value) -> String {
 
 fn d20_play(state: &Value) -> String {
     let pc = pc_of(state);
-    let mut chips = chip("Attack", &serde_json::json!({}), true);
+    let mut chips = suggest_chip("Attack", "Attack …");
     for (name, _) in sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)))
         .into_iter()
         .take(12)
     {
-        chips.push_str(&chip(&name, &serde_json::json!({}), true));
+        chips.push_str(&suggest_chip(&name, &format!("Check {name} …")));
     }
     plays_block(&chips)
 }
@@ -910,7 +933,18 @@ fn fourth_hands(state: &Value) -> String {
         &format!(
             "{}<div class=\"hand\">{}</div>",
             track("Healing surges", &Value::from(cur), &Value::from(max), ""),
-            chip("Spend healing surge", &serde_json::json!({}), cur <= 0)
+            if cur > 0 {
+                suggest_chip(
+                    "Spend healing surge",
+                    "Spend a healing surge to regain hit points.",
+                )
+            } else {
+                chip(
+                    "Spend healing surge · none left",
+                    &serde_json::json!({}),
+                    true,
+                )
+            }
         ),
     )
 }
@@ -931,14 +965,14 @@ fn fifth_you(pc: &Value) -> String {
 
 fn fifth_play(state: &Value) -> String {
     let pc = pc_of(state);
-    let mut chips = chip("Check", &serde_json::json!({}), true)
-        + &chip("Attack", &serde_json::json!({}), true)
-        + &chip("Save", &serde_json::json!({}), true);
+    let mut chips = suggest_chip("Check", "Check …")
+        + &suggest_chip("Attack", "Attack …")
+        + &suggest_chip("Save", "Save …");
     for (name, _) in sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)))
         .into_iter()
         .take(10)
     {
-        chips.push_str(&chip(&name, &serde_json::json!({}), true));
+        chips.push_str(&suggest_chip(&name, &format!("Check {name} …")));
     }
     plays_block(&chips)
 }
@@ -1280,7 +1314,7 @@ fn storyteller_play(state: &Value) -> String {
     .into_iter()
     .take(10)
     {
-        chips.push_str(&chip(&ability, &serde_json::json!({}), true));
+        chips.push_str(&suggest_chip(&ability, &format!("I roll {ability} to …")));
     }
     plays_block(&chips)
 }
@@ -1342,7 +1376,7 @@ fn amber_play(state: &Value) -> String {
         });
     let chips = names
         .iter()
-        .map(|attr| chip(&format!("Contest · {attr}"), &serde_json::json!({}), true))
+        .map(|attr| suggest_chip(&format!("Contest · {attr}"), &format!("I contest {attr} …")))
         .collect::<String>();
     plays_block(&chips)
 }
@@ -1354,7 +1388,7 @@ fn pool_play(state: &Value) -> String {
         .into_iter()
         .take(10)
     {
-        chips.push_str(&chip(&skill, &serde_json::json!({}), true));
+        chips.push_str(&suggest_chip(&skill, &format!("I roll {skill} to …")));
     }
     plays_block(&chips)
 }
@@ -1373,6 +1407,66 @@ mod tests {
             .rfind("<button")
             .unwrap_or_else(|| panic!("{label} has no button in {html}"));
         html[start..=end + needle.len()].to_string()
+    }
+
+    #[test]
+    fn every_greyed_out_action_says_why_and_the_rest_can_be_used() {
+        let families = [
+            "brp",
+            "ember",
+            "ore",
+            "fitd",
+            "gumshoe",
+            "osr",
+            "tiny",
+            "icrpg",
+            "gurps",
+            "d20",
+            "fourth",
+            "fifth",
+            "fate",
+            "storyteller",
+            "amber",
+            "pool",
+            "dicebound",
+        ];
+        let state = serde_json::json!({
+            "pc": {
+                "skills": {"Brawl": 2, "Drive": 1}, "actions": {"Prowl": 1},
+                "stats": {"STR": 1}, "surges": 0, "max_surges": 6, "pool": {"Vision": 0}
+            },
+            "system": {},
+            "places": [
+                {"id": "barrel", "name": "Barrel", "closer": true, "affordable": false,
+                 "cost": {"Brawn": 2}, "requires_name": "Crowbar"}
+            ]
+        });
+        for family in families {
+            let mut html = family_play(family, &state);
+            if family == "fourth" {
+                html.push_str(&fourth_hands(&state));
+            }
+            for button in html.split("<button").skip(1) {
+                let label = button
+                    .split("aria-label=\"")
+                    .nth(1)
+                    .and_then(|rest| rest.split('"').next())
+                    .unwrap_or("");
+                if button.contains(" disabled") {
+                    assert!(
+                        label.contains(" · needs ") || label.contains(" · none left"),
+                        "{family}: {label} is off without a reason"
+                    );
+                } else {
+                    assert!(
+                        !button.contains("data-act=\"{}\""),
+                        "{family}: {label} does nothing"
+                    );
+                }
+            }
+        }
+        assert!(family_play("dicebound", &state).contains("Barrel · needs Brawn 2, Crowbar"));
+        assert!(family_play("storyteller", &state).contains("I roll Brawl to …"));
     }
 
     #[test]

@@ -374,6 +374,58 @@ class ShippedDicebound(unittest.TestCase):
             values = table.engine.campaign.procedure_state["values"]
             self.assertEqual([values[f'["pc", "{name}"]'] for name in ("Brawn", "Finesse", "Vision")], [0, 0, 1])
 
+    def test_requirement_50_one_evening_on_the_dock_from_a_new_face_to_an_answered_blow(self):
+        """One seat plays the whole loop on what its own dice show. ``play`` reloads and retries each step."""
+        def second_seat(scene):
+            scene["party"].append({**deepcopy(scene["party"][0]), "id": "bo", "name": "Bo"})
+
+        def face(die, *wanted):
+            shown = [normalise_face(face) for face in die["faces"]]
+            return next((i + 1 for want in wanted for i, face in enumerate(shown) if want in face), 1)
+
+        with dock(second_seat) as table:
+            other = deepcopy(table.engine._resolve("bo").data["dice"])
+            # The knife and lantern are found, but nothing is in hand yet.
+            for item in ("knife", "lantern"):
+                give(table.engine, item)
+            table.engine.glance("pc")
+            glass = next(die for die in table.pc.data["dice"] if die["id"] == "glass")
+            blank = next(i for i, face in enumerate(glass["faces"]) if not normalise_face(face))
+            table.pc.data["face_points"] = 1
+            table.play("spend_face", die="glass", face=blank, attribute="Insight")
+
+            def throw(*wanted, after=()):
+                dice = table.pc.data["dice"]
+                return table.play("roll_round", *(face(die, *wanted) for die in dice), *after, tick_clock=False)
+
+            # The new face and the old ones pay for a look at the seal, then for the memory of it.
+            throw("Vision", "Insight")
+            self.assertGreaterEqual(table.pc.data["pool"].get("Vision", 0), 1)
+            self.assertTrue(table.play("study", 20, feature="barrel")["revealed"])
+            throw("Insight")
+            self.assertGreaterEqual(table.pc.data["pool"].get("Insight", 0), 1)
+            table.play("recall", feature="barrel")
+            for seat, knows in (("pc", True), ("bo", False)):
+                self.assertEqual("dock-barrel" in {row["id"] for row in table.engine.journal_for(seat)}, knows)
+            # Knowing the mark does not open the barrel.
+            self.assertNotIn("barrel", table.engine.scene("pc").get("examined") or [])
+
+            table.play("equip", item="knife")
+            townsman_here(table.engine)
+            table.engine._ensure_fight(table.pc)
+            throw("Brawn", "Finesse", after=(10, 2))
+            table.play("react", 20, 1, 1, 1, reaction=table.pc.data["pending_attack"]["reactions"][0]["id"])
+            if table.pc.data.get("pending_attack"):
+                table.play("resolve", 1, 1)
+            before = table.engine._resolve("enemy-Red Townsman").hp
+            throw("Finesse", after=(2, 1))
+            if table.pc.data.get("pending_attack"):
+                table.play("resolve", 1, 1)
+            self.assertTrue(table.play(
+                "use_ability", 2, item="knife", ability="quick_slash", target="red townsman")["ok"])
+            self.assertLess(table.engine._resolve("enemy-Red Townsman").hp, before)
+            self.assertEqual(table.engine._resolve("bo").data["dice"], other)
+
     def test_requirement_50_cp09_dock_a_pin_without_its_procedure_refuses(self):
         with dock() as table:
             townsman_here(table.engine)

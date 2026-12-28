@@ -1,5 +1,7 @@
 # Native dependencies
 
+> The table below records the hosts as they were before the M2 pins. Since 28 December 2026 every playable profile pins its checks, attacks, answers and family actions to Rust on a new campaign. What Python still does, and when each part can go, is listed in [What stays in Python after M2](mechanics-audit.md#what-stays-in-python-after-m2).
+
 Audit of what a new campaign still runs in Python. Evidence is this tree. There is no `catalog/content` directory; saved profiles are `engine/rulesets/*.json`, which `paths.rulesets_dir()` loads (`DM_CONTENT`, otherwise the `engine/` folder).
 
 A new campaign is pinned in `systems.resolve_runtime`, called from `scenario.Scenario.build_campaign`. An id in `systems.PROFILES` returns `{kind: builtin}` and the campaign stores no runtime snapshot (`state.Campaign.runtime_spec`). The Rust executor is recorded only for `kind: procedures`, by `procedure_play.ensure_executor` → `core_bridge.for_new_campaign` (`enedi_core`). `systems._attach_procedures` still attaches a generated document for a family that already has an engine, and that attachment leaves `runtime_status` as builtin, authored, or declarative.

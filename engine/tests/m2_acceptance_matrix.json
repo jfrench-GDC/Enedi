@@ -25,10 +25,12 @@
       "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_icrpg_decisions_match_the_old_rule",
       "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_gurps_decisions_match_the_old_rule",
       "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_ore_decisions_match_the_old_rule",
-      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_a_blow_on_an_enemy_matches_the_old_sheet_attack",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_a_blow_and_its_answer_match_the_old_fight",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_a_storyteller_blow_matches_the_old_pools",
+      "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_a_new_table_never_asks_the_python_rules",
       "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_a_refused_decision_changes_nothing_and_a_run_replays"
     ],
-    "remaining": "Every Wave 3 decision with a Python original matches it on the same faces, and a blow on an enemy matches on every profile. The Wave 3 hit points and surges are balances of their own and do not write the sheet. An enemy's answering blow still draws on the Python host outside Dicebound. Studio cannot yet author these overlay documents from a blank Book."
+    "remaining": "Every Wave 3 decision with a Python original matches it on the same faces, and a blow on an enemy and the answer to it match on every profile. No playable profile asks the Python rules on a new table. The Wave 3 hit points and surges are balances of their own and do not write the sheet. The host still rolls damage dice and writes sheet hit points. Studio cannot yet author these overlay documents from a blank Book."
   },
   "CP-01": {
     "tests": [
@@ -91,7 +93,8 @@
       "tests/test_m2_neutrality.py::MechanicalNeutrality::test_cp08_acquire_reshuffle_play_and_reload_an_original_deck",
       "tests/test_m2_strike.py::RustStrike::test_cp08_two_crews_contribute_to_one_shared_procedure",
       "tests/test_requirement_50_regression.py::Requirement50::test_requirement_50_cp08_one_procedure_serves_tools_symbols_and_a_crew",
-      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_cp08_dock_one_pool_pays_for_tools_symbols_and_fists"
+      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_cp08_dock_one_pool_pays_for_tools_symbols_and_fists",
+      "tests/test_requirement_50_regression.py::ShippedDicebound::test_requirement_50_one_evening_on_the_dock_from_a_new_face_to_an_answered_blow"
     ],
     "remaining": "One procedure serves equipment, symbols and a crew on the original books. The dock proves one pool pays for each of them."
   },

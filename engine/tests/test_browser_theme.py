@@ -12,8 +12,12 @@ WEB = Path(__file__).resolve().parents[1] / "dmcore" / "web"
 class TestBrowserTheme(unittest.TestCase):
     def test_tokens_match_studio_enedi(self) -> None:
         css = (WEB / "tokens.css").read_text(encoding="utf-8")
-        for value in ("#121A24", "#1B2838", "#243447", "#E8DCC8", "#C6A15A", "Fraunces", "Outfit"):
+        for value in ("#181511", "#2A2622", "#F5E8D0", "#851F1B", "#C4AA88", "Fraunces", "Outfit"):
             self.assertIn(value, css)
+        # The navy and brass these replaced are retired in design/DESIGN.md.
+        for retired in ("#121A24", "#1B2838", "#243447", "#C6A15A"):
+            for name in ("tokens.css", "ui.css", "index.html", "gm.html", "app.html", "join.html"):
+                self.assertNotIn(retired.lower(), (WEB / name).read_text(encoding="utf-8").lower(), name)
         self.assertNotIn("#ff5c00", css)
         self.assertNotIn("#0e0d0c", css)
 
