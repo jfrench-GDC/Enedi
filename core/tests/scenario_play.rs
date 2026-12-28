@@ -751,6 +751,10 @@ fn requirement_21_a_person_runs_the_whole_game_to_its_ending_without_a_model() {
     for jar in [&gm, &jars[0], &jars[1]] {
         assert_eq!(status(jar), "won");
     }
+    // The GM may still play a rule, and the ending stands.
+    let rule = json!({"op": "play", "type": "play", "procedure": "ask-the-harbourmaster"});
+    does(&gm, "/api/act", rule);
+    assert_eq!(status(&jars[0]), "won");
 
     // A new aim takes the story up again, and the ending is kept in the save.
     rules(json!({"op": "objective", "name": "Open the vault", "status": "open"}));

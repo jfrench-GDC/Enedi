@@ -424,7 +424,8 @@ class SessionHostTests(unittest.TestCase):
         )
         self.assertFalse(refused["ok"])
         self.assertFalse(refused["applied"])
-        self.assertEqual(host.state["campaigns"]["dock-campaign"]["status"], "completed")
+        # The rule is finished. The game is not.
+        self.assertEqual(host.state["campaigns"]["dock-campaign"]["status"], "active")
 
     def test_prompt_delivery_requires_a_session_and_hides_a_gm_pause_from_a_player(self):
         from dmcore.session_host import deliver_prompt
