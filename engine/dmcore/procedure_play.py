@@ -502,7 +502,29 @@ def panel(engine, pc):
     runner = TableRunner(engine)
     pending = engine.campaign.procedure_state.get("pending")
     cancel = _cancel_row(pending, pc.id)
-    return _seat_projection(engine, runner, pc, pending, cancel, executor=pinned)
+    try:
+        return _seat_projection(engine, runner, pc, pending, cancel, executor=pinned)
+    except core_bridge.SheetBindingError as exc:
+        return _sheet_unread(runner, exc)
+
+
+def _sheet_reason(exc) -> str:
+    """The refusal without the path only an author can use."""
+    reason = str(exc).split(": ", 1)[-1]
+    return reason[:1].upper() + reason[1:]
+
+
+def _sheet_unread(runner, exc) -> dict:
+    """A seat whose sheet cannot be read keeps its table. Every action says why it waits."""
+    reason = _sheet_reason(exc)
+    return {
+        "waiting": "", "zones": [], "resources": [], "tracks": [],
+        "actions": [
+            {"id": row["id"], "label": row.get("label") or row["id"], "blocked": reason,
+             "target": "self", "targets": []}
+            for row in runner.procedures.values() if row.get("player_action") is True
+        ],
+    }
 
 
 END_TURN_ACTION = "end-turn"
@@ -1113,7 +1135,10 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None, keep_s
     from .engine import EngineError
 
     pending = engine.campaign.procedure_state.get("pending")
-    runner.ensure_actor(actor)
+    try:
+        runner.ensure_actor(actor)
+    except core_bridge.SheetBindingError as exc:
+        raise EngineError(_sheet_reason(exc)) from exc
     _seed_party_piles(engine, runner)
     view = _offer_view(engine, runner, actor, pending)
     if keep_seat:
