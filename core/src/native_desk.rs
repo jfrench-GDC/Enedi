@@ -22,6 +22,7 @@ use crate::protocol::ProtocolHello;
 use crate::rules_file;
 use crate::scenario_file;
 use crate::scenario_play;
+use crate::seat_view;
 use crate::table_ai::{self, Turn};
 use crate::table_host::{cookie_token, stream_event};
 
@@ -1416,49 +1417,13 @@ fn show_scenario(state: &mut Value, campaign: &Value, view: &Value, session: &De
 }
 
 fn authored_panel(campaign: &Value, projected: &Value, seat: &str, role: &str) -> Value {
-    let document = campaign
-        .get("document")
-        .cloned()
-        .or_else(|| campaign.pointer("/session/document").cloned())
-        .unwrap_or(json!({"procedures": []}));
-    let mut procedures = document
-        .get("procedures")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    for row in &mut procedures {
-        if row.get("player_action").is_none() {
-            row["player_action"] = json!(true);
-        }
-        if row.get("label").is_none() {
-            if let Some(id) = row.get("id").cloned() {
-                row["label"] = id;
-            }
-        }
-    }
-    let seats: Vec<Value> = party_ids(campaign)
-        .into_iter()
-        .map(|id| json!({"id": id, "name": id, "kind": "pc", "alive": true, "present": true}))
-        .collect();
     let pending = projected
         .get("pending")
-        .cloned()
-        .or_else(|| campaign.get("pending").cloned())
-        .unwrap_or(Value::Null);
-    let view = json!({
-        "actor": seat,
-        "kind": if role == "gm" { "gm" } else { "pc" },
-        "present": !seat.is_empty(),
-        "alive": true,
-        "ended": scenario_play::over(campaign),
-        "pending": pending,
-        "procedures": procedures,
-        "resources": document.get("resources").cloned().unwrap_or(json!({})),
-        "tracks": document.get("tracks").cloned().unwrap_or(json!({})),
-        "seats": seats,
-        "scenario_facts": scenario_play::fact_ids(campaign),
-    });
-    offers(&view.to_string())
+        .or_else(|| campaign.get("pending"))
+        .unwrap_or(&Value::Null);
+    let kind = if role == "gm" { "gm" } else { "pc" };
+    seat_view::view(campaign, seat, kind, pending)
+        .and_then(|view| offers(&view.to_string()))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_else(|| json!({"actions": [], "resources": [], "tracks": []}))
@@ -1476,6 +1441,10 @@ fn procedure_command(body: &Value, session: &DeskSession) -> Option<Value> {
     let op = body.get("op").and_then(Value::as_str).unwrap_or("");
     if matches!(kind, "play" | "answer" | "cancel" | "end_turn") {
         let mut command = body.clone();
+        // The table says who is here and what they hold, not the page.
+        if let Some(command) = command.as_object_mut() {
+            command.remove("view");
+        }
         command["schema"] = json!(1);
         command["id"] = json!(command_id);
         if command.get("actor").is_none() && !session.seat.is_empty() {
@@ -1505,7 +1474,7 @@ fn procedure_command(body: &Value, session: &DeskSession) -> Option<Value> {
             "inputs": body.get("inputs").cloned().unwrap_or(json!({})),
         });
         if let Some(target) = body.get("target") {
-            command["inputs"]["target"] = target.clone();
+            command["target"] = target.clone();
         }
         return Some(command);
     }

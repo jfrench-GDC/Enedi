@@ -15,6 +15,7 @@ use serde_json::{json, Map, Value};
 
 use crate::executor::{apply_command, between_actions};
 use crate::scenario_play::{self, Authority};
+use crate::seat_view;
 
 #[derive(Clone, Debug, PartialEq)]
 struct HostState {
@@ -757,7 +758,24 @@ fn apply_attached(
     {
         return refusal(state, "REFUSED", scenario_play::OVER.into(), None);
     }
-    let mut applied = match apply_command(&session.to_string(), &command.to_string()) {
+    // The rules start from the sheets and the scene, which the table knows and
+    // a player's own request is never trusted for.
+    let session = match seat_view::session(campaign, session) {
+        Ok(session) => session,
+        Err(err) => return refusal(state, "REFUSED", err, None),
+    };
+    let mut seen = command.clone();
+    if matches!(seen["type"].as_str(), Some("play" | "answer")) {
+        let actor = seen["actor"].as_str().unwrap_or("").to_string();
+        let target = seen["target"].as_str().unwrap_or("").to_string();
+        if campaign["scenario"].is_object() && scenario_play::seats(campaign).contains(&actor) {
+            match seat_view::command_view(campaign, &actor, &target) {
+                Ok(view) => seen["view"] = view,
+                Err(err) => return refusal(state, "REFUSED", err, None),
+            }
+        }
+    }
+    let mut applied = match apply_command(&session.to_string(), &seen.to_string()) {
         Ok(body) => match serde_json::from_str::<Value>(&body) {
             Ok(value) => value,
             Err(err) => {
@@ -798,9 +816,13 @@ fn apply_attached(
         }
     }
     own_log_only(&mut applied, command.get("id").and_then(Value::as_str));
+    if let Err(err) = seat_view::write_sheets(&mut saved) {
+        return refusal(state, "REFUSED", err, None);
+    }
+    seat_view::keep_journey(&mut saved);
     scenario_play::settle_rule(&mut saved);
     if applied.get("status").and_then(Value::as_str) == Some("completed") {
-        let learner = learner(campaign, session, &command);
+        let learner = learner(campaign, &session, &command);
         for fact in applied
             .pointer("/receipt/grants")
             .and_then(Value::as_array)

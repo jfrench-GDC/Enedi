@@ -1002,6 +1002,8 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             if !known {
                 return Err("Missing scenario fact".into());
             }
+        } else if op == "end" && view["ends"] == true {
+            // This table closes the game when an action says it is over.
         } else if op == "reroll" {
             check_reroll(&steps, step)?;
         } else if op == "effect" {
