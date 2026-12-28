@@ -188,6 +188,38 @@ class RustReact(unittest.TestCase):
                 self.assertFalse(_blow(engine, "ada")["would_hit"])
                 self.assertEqual(_pool(engine, "bo"), {"Brawn": 1})
 
+    def test_the_pin_keeps_a_branch_that_takes_its_first_arm(self):
+        doc = react_document()
+        profile = {
+            "id": "react", "name": "React", "family": "blank",
+            "sheet": "written", "runtime_status": "procedures", "built_in": False,
+            "procedures": doc,
+        }
+        branched = react_document()
+        branched["procedures"][0]["steps"] = [{
+            "op": "branch",
+            "when": {"lit": True, "type": "boolean"},
+            "then": [{"op": "react", "blow": "incoming", "attribute": "Brawn", "cost": 1, "defence": 2}],
+        }]
+        profile["procedures"] = branched
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "react")
+        engine = self._open("react-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                met = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "react",
+                     "command_id": "react-branched"},
+                    engine,
+                )
+                self.assertEqual(met["outcome"]["id"], "resolved")
+                self.assertEqual(_pool(engine, "ada"), {})
+                self.assertEqual(_blow(engine, "ada")["defence"], 2)
+                self.assertFalse(_blow(engine, "ada")["would_hit"])
+                self.assertEqual(_pool(engine, "bo"), {"Brawn": 1})
+
     def test_the_selected_reaction_die_controls_the_draw_regardless_of_order(self):
         with core_bridge.python_gameplay_disabled():
             for index in (0, 1):
