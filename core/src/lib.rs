@@ -77,6 +77,7 @@ pub mod table_cli;
 pub mod table_host;
 pub mod try_it;
 pub mod voice;
+pub mod wav;
 pub mod wave3;
 pub use compiler::{compile, Report};
 use model::Ruleset;
