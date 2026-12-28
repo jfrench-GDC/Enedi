@@ -423,7 +423,7 @@ fn set_top_level(yaml: &str, key: &str, value: &str) -> String {
 }
 
 fn top_level(yaml: &str, key: &str) -> Option<String> {
-    let value: serde_yaml::Value = serde_yaml::from_str(yaml).ok()?;
+    let value: serde_yaml::Value = crate::yaml_out::read(yaml).ok()?;
     Some(value.get(key)?.as_str()?.trim().to_string())
 }
 

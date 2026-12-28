@@ -35,6 +35,17 @@ pub fn to_string<T: Serialize>(value: &T) -> Result<String, String> {
     Ok(text)
 }
 
+/// A file that may be YAML or JSON. YAML refuses JSON's `\ud83d\udc7b`, which is
+/// how many programs write an emoji.
+pub fn read(text: &str) -> Result<Value, String> {
+    if text.trim_start().starts_with('{') {
+        if let Ok(value) = serde_json::from_str(text) {
+            return Ok(value);
+        }
+    }
+    serde_yaml::from_str(text).map_err(|err| err.to_string())
+}
+
 fn write(value: &Value) -> Result<String, String> {
     serde_yaml::to_string(value).map_err(|err| err.to_string())
 }
@@ -102,6 +113,13 @@ mod tests {
         }
         let read: serde_json::Value = serde_yaml::from_str(&text).unwrap();
         assert_eq!(read, held);
+    }
+
+    #[test]
+    fn json_reads_as_json_and_keeps_its_order() {
+        let read = read(r#"{"title": "Ghost \ud83d\udc7b", "id": "w"}"#).unwrap();
+        assert_eq!(read["title"], "Ghost \u{1f47b}");
+        assert_eq!(to_string(&read).unwrap(), "title: Ghost \u{1f47b}\nid: w\n");
     }
 
     #[test]

@@ -137,8 +137,8 @@ pub fn written(
     let mut journal = None;
     if !name.is_empty() {
         // Entries written in the scenario itself move to the journal's file too.
-        let split = serde_yaml::from_str::<Value>(&held.text)
-            .is_ok_and(|file| file.get("journal").is_some());
+        let split =
+            crate::yaml_out::read(&held.text).is_ok_and(|file| file.get("journal").is_some());
         if let Some(rows) = merged.get("journal") {
             if split || current.get("journal") != Some(rows) {
                 journal = Some((

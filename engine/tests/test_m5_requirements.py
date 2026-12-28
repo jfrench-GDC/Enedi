@@ -96,6 +96,7 @@ def test_requirement_28_one_way_to_save_load_import_and_version() -> None:
         "requirement_28_the_design_sheet_saves_on_a_table_with_attached_rules",
         "requirement_28_an_added_chapter_keeps_its_words_place_and_reader",
         "requirement_28_an_import_names_the_pdf_text_it_left_out",
+        "requirement_28_a_json_scenario_with_escaped_letters_is_imported",
     }
     # Saved games, their migration and their recovery.
     run(sys.executable, "-m", "pytest", "-q", "tests/test_m3_persistence.py", cwd=ROOT / "engine")
