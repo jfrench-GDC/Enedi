@@ -341,6 +341,61 @@ fn travel_follows_one_place_graph() {
     assert!(desk.offer("bo", "travel-cave-quay").is_none());
 }
 
+/// The same travel, played through the desk of a table that Rust hosts.
+#[test]
+fn a_hosted_table_travels_the_authored_map() {
+    use enedi_core::native_host::NativeHost;
+    let dir = std::env::temp_dir().join(format!("enedi-journey-host-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let place = |id: &str| json!({"id": id, "name": id, "description": "Wet boards."});
+    let scenario = json!({
+        "id": "map", "title": "Map", "starting_location": "quay",
+        "locations": [place("quay"), place("tower"), place("cave")],
+        "facts": [{"id": "key", "text": "The key.", "known_by": ["ada", "bo"]}],
+        "party": [{"id": "ada", "name": "Ada"}, {"id": "bo", "name": "Bo"}],
+    });
+    let beside = json!({"procedures": travelling()});
+    let campaign = enedi_core::scenario_seed::campaign_from_parts(
+        std::path::Path::new("map.yaml"),
+        Some(scenario),
+        beside.as_object().unwrap(),
+        "map",
+    )
+    .unwrap();
+    let path = dir.join("table.sqlite");
+    let host = NativeHost::open(path.to_str().unwrap(), "map", campaign).unwrap();
+    let mut turn = 0;
+    let mut act = |seat: &str, kind: &str, action: &str| {
+        turn += 1;
+        host.request(json!({"op": "submit", "connection_id": seat, "command": {
+            "type": kind, "schema": 1, "id": format!("turn-{turn}"), "procedure": action,
+            "actor": seat, "inputs": {}}}))
+            .unwrap()
+    };
+    let saved = || host.snapshot()["campaigns"]["map"].clone();
+    let value = |seat: &str, id: &str| {
+        saved()["session"]["values"][format!("[\"{seat}\", \"{id}\"]")].clone()
+    };
+    for seat in ["ada", "bo"] {
+        host.request(json!({"op": "join", "connection_id": seat, "seat": seat,
+            "claim_id": format!("claim-{seat}")}))
+            .unwrap();
+    }
+    let went = act("ada", "play", "travel-quay-tower");
+    assert_eq!(went["code"], "APPLIED", "{went}");
+    assert_eq!(value("ada", "coin"), 1);
+    assert_eq!(saved()["session"]["journey"]["at"]["ada"], "tower");
+    assert_eq!(saved()["current_location"], "quay", "Bo is still there");
+    let twice = act("ada", "play", "travel-quay-tower");
+    assert_eq!(twice["code"], "REFUSED", "{twice}");
+    assert_eq!(act("ada", "end_turn", "")["code"], "APPLIED");
+    assert_eq!(value("ada", "grit"), 5, "the storm is felt where it is");
+    let went = act("bo", "play", "travel-quay-tower");
+    assert_eq!(went["code"], "APPLIED", "{went}");
+    assert_eq!(saved()["current_location"], "tower");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_story_move_and_a_table_move_agree() {
     let mut desk = Desk::new(travelling());

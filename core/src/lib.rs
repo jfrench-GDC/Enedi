@@ -69,6 +69,7 @@ pub mod scenario_file;
 pub mod scenario_play;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario_seed;
+pub mod seat_view;
 pub mod session_host;
 pub mod sheet;
 pub mod source;

@@ -713,9 +713,13 @@ pub fn redact(shown: &mut Value, campaign: &Value, seat: &str) {
 }
 
 pub fn people_here(campaign: &Value) -> Vec<&Value> {
-    let here = text(campaign, "current_location");
+    people_at(campaign, text(campaign, "current_location"))
+}
+
+/// The people the scenario puts in one place.
+pub(crate) fn people_at<'a>(campaign: &'a Value, place: &str) -> Vec<&'a Value> {
     rows(document(campaign), "npcs")
-        .filter(|row| text(row, "location") == here && !here.is_empty())
+        .filter(|row| text(row, "location") == place && !place.is_empty())
         .collect()
 }
 
@@ -795,8 +799,19 @@ fn walk(next: &mut Value, command: &Value, by: Authority) -> Result<(), String> 
     Ok(())
 }
 
+/// Put the party in a place its travel rules reached.
+pub(crate) fn stand(campaign: &mut Value, place: &str) {
+    if campaign["current_location"] != place {
+        arrive(campaign, place);
+    }
+}
+
 fn arrive(next: &mut Value, to: &str) {
     next["current_location"] = json!(to);
+    // The whole party is here now, so nobody is still somewhere else.
+    if let Some(at) = next.pointer_mut("/session/journey/at") {
+        *at = json!({});
+    }
     for seat in seats(next) {
         remember(next, "known_places", &seat, to);
         unlock(next, &seat, "enter", to);

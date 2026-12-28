@@ -1117,3 +1117,122 @@ fn reading_the_table_does_not_write_the_save() {
     assert_ne!(writes(), before, "an action is saved");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A game that reads Focus from the sheet, needs Depth from it, and pays for Push.
+fn sheet_scenario(folder: &std::path::Path) -> std::path::PathBuf {
+    let file = folder.join("dock.yaml");
+    let resource = |id: &str, initial: i64, more: Value| {
+        let mut row = json!({"id": id, "label": id, "min": 0, "max": 20, "initial": initial,
+            "owner": "personal"});
+        for (key, value) in more.as_object().unwrap() {
+            row[key] = value.clone();
+        }
+        row
+    };
+    let action = |id: &str, cost: i64, reads: &str| {
+        json!({"id": id, "label": id, "player_action": true, "inputs": [], "outputs": [],
+            "cost": [{"resource": "focus", "amount": cost}],
+            "steps": [{"op": "adjust", "resource": "store", "amount": {"ref": reads}}]})
+    };
+    let scenario = json!({
+        "id": "dock", "title": "Dock", "starting_location": "quay",
+        "locations": [{"id": "quay", "name": "The Quay", "description": "Wet boards."}],
+        "party": [
+            {"id": "ada", "name": "Ada", "fields": {"focus": 3, "depth": 5}},
+            {"id": "bo", "name": "Bo", "fields": {"focus": 9}},
+        ],
+        "procedures": {
+            "version": 1, "revision": "1",
+            "resources": [
+                resource("focus", 1, json!({"sheet": {"field": "focus"}, "read": "linked", "other_write": true})),
+                resource("depth", 0, json!({"sheet": {"field": "depth"}, "missing": "required"})),
+                resource("store", 0, json!({"owner": "shared"})),
+            ],
+            "procedures": [
+                action("push", 2, "resource.depth"),
+                {"id": "aid", "label": "aid", "player_action": true, "inputs": [], "outputs": [],
+                 "steps": [{"op": "adjust", "resource": "focus", "target": "other", "amount": 2}]},
+            ],
+        },
+    });
+    std::fs::write(&file, scenario.to_string()).unwrap();
+    file
+}
+
+#[test]
+fn a_table_plays_the_numbers_on_each_characters_sheet() {
+    let (dir, path) = temp_db("enedi-host-sheets");
+    let campaign =
+        enedi_core::scenario_seed::campaign_from_scenario(&sheet_scenario(&dir), "dock").unwrap();
+    let host = std::sync::Arc::new(NativeHost::open(&path, "dock", campaign).unwrap());
+    host.request(json!({"op": "tokens", "host_token": "host-token", "guest_token": "guest-token"}))
+        .unwrap();
+    let listener =
+        enedi_core::native_host::serve(std::sync::Arc::clone(&host), "127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let table = std::sync::Arc::clone(&host);
+    std::thread::spawn(move || enedi_core::native_host::serve_forever(host, listener));
+    let sit = |seat: &str| {
+        let (_, _, jar) = desk_call(addr, "dm_token=guest-token", "GET", "/api/state", "");
+        let body = json!({"seat": seat}).to_string();
+        desk_call(addr, &jar, "POST", "/api/seats/claim", &body).2
+    };
+    let (ada, bo) = (sit("ada"), sit("bo"));
+    let act = |jar: &str, action: &str, id: &str, target: Option<&str>| {
+        let mut body = json!({"type": "kernel_action", "action": action, "command_id": id});
+        if let Some(target) = target {
+            body["target"] = json!(target);
+        }
+        desk_call(addr, jar, "POST", "/api/act", &body.to_string())
+    };
+    let panel = |jar: &str| {
+        let state = desk_call(addr, jar, "GET", "/api/state", "").1;
+        let row = |list: &str, id: &str| {
+            let rows = state["authored"][list].as_array().unwrap();
+            rows.iter()
+                .find(|row| row["id"] == id)
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        (
+            row("resources", "focus")["current"].clone(),
+            row("actions", "push")["blocked"].clone(),
+            row("actions", "aid"),
+            row("resources", "store")["current"].clone(),
+        )
+    };
+    let missing = "The sheet has no number for depth. Fill the sheet to use this.";
+    // Focus starts at 3 and 9 on the sheets. The book's own number is 1.
+    let (focus, blocked, aid, store) = panel(&ada);
+    assert_eq!((focus, blocked, store), (json!(3), json!(""), json!(0)));
+    assert_eq!(aid["blocked"], "");
+    assert_eq!(
+        aid["targets"],
+        json!([{"id": "bo", "name": "Bo", "kind": "pc"}])
+    );
+    assert_eq!(panel(&bo).0, 9);
+    assert_eq!(panel(&bo).1, missing);
+
+    let (status, reply, _) = act(&ada, "push", "one", None);
+    assert_eq!(status, 200, "{reply}");
+    let (focus, blocked, _, store) = panel(&ada);
+    assert_eq!(
+        (focus, blocked, store),
+        (json!(1), json!("Insufficient focus"), json!(5))
+    );
+    let (status, reply, _) = act(&bo, "push", "two", None);
+    assert_eq!((status, &reply["error"]), (400, &json!(missing)), "{reply}");
+    // One player can help another, and the page does not say who is there.
+    let (status, reply, _) = act(&ada, "aid", "three", Some("bo"));
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!((panel(&ada).0, panel(&bo).0), (json!(1), json!(11)));
+    // The book keeps focus on the sheet, so the sheet has the same number.
+    let kept = |place: usize| {
+        let saved = table.snapshot()["campaigns"]["dock"]["scenario"].clone();
+        saved["party"][place]["fields"]["focus"].clone()
+    };
+    assert_eq!((kept(0), kept(1)), (json!(1), json!(11)));
+    let (status, _, _) = act(&ada, "aid", "four", Some("nobody"));
+    assert_eq!(status, 400);
+    let _ = std::fs::remove_dir_all(&dir);
+}
