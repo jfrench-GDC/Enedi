@@ -870,3 +870,57 @@ fn replay_sequence_detects_a_missing_refusal_even_when_state_is_unchanged() {
     assert_eq!(result["ok"], false, "{result}");
     assert!(diverged(&result, "three", "sequence diverged"), "{result}");
 }
+fn finish_like_host(session: &str, command: &str) -> serde_json::Value {
+    let applied = submit(session, command).expect("apply");
+    let finished = finish(&applied, command).expect("complete");
+    serde_json::from_str(&finished).unwrap()
+}
+
+#[test]
+fn complete_command_keeps_earlier_ids_and_a_retry_of_the_first_is_a_duplicate() {
+    let started = session(json!({
+        "document": {
+            "procedures": [{
+                "id": "gain",
+                "player_action": true,
+                "steps": [{
+                    "op": "set",
+                    "name": "note",
+                    "type": "boolean",
+                    "value": {"lit": true}
+                }]
+            }]
+        }
+    }));
+    let first_command = r#"{"schema":1,"id":"alpha-gain-1","type":"play","procedure":"gain","actor":"pc","inputs":{}}"#;
+    let first = finish_like_host(&started, first_command);
+    assert_eq!(first["status"], "completed", "{first}");
+    assert!(first["command_log"]["alpha-gain-1"].is_object(), "{first}");
+
+    let mut second_session: serde_json::Value = first["session"].clone();
+    second_session["command_log"] = first["command_log"].clone();
+    let second_command = r#"{"schema":1,"id":"beta-gain-1","type":"play","procedure":"gain","actor":"pc","inputs":{}}"#;
+    let second = finish_like_host(&second_session.to_string(), second_command);
+    assert_eq!(second["status"], "completed", "{second}");
+    assert!(
+        second["command_log"]["alpha-gain-1"].is_object(),
+        "later complete_command dropped the earlier id: {second}"
+    );
+    assert!(second["command_log"]["beta-gain-1"].is_object(), "{second}");
+
+    let mut retry_session: serde_json::Value = second["session"].clone();
+    retry_session["command_log"] = second["command_log"].clone();
+    let retry: serde_json::Value =
+        serde_json::from_str(&submit(&retry_session.to_string(), first_command).expect("retry"))
+            .unwrap();
+    assert_eq!(retry["duplicate"], true, "{retry}");
+    assert_eq!(retry["command_log"]["alpha-gain-1"]["seq"], 1);
+    assert_eq!(retry["command_log"]["beta-gain-1"]["seq"], 2);
+
+    let conflict = submit(
+        &retry_session.to_string(),
+        r#"{"schema":1,"id":"alpha-gain-1","type":"play","procedure":"gain","actor":"pc","inputs":{"note":"other"}}"#,
+    )
+    .expect_err("conflict");
+    assert!(conflict.contains("payload conflict"), "{conflict}");
+}

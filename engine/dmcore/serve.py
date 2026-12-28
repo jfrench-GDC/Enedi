@@ -79,7 +79,7 @@ from .provider import (OllamaProvider, Provider, RoutedProvider, ScriptedProvide
 from .scenario import CREATION_KEYS, load_scenario
 from .seats import CLAIM_COOKIE, SEAT_COOKIE, SeatRegistry, campaign_sidecar
 from .procedures import ProcedureError
-from .session import Session, execute_action, replay_seated
+from .session import Session, execute_action, flush_pending_play_steps, replay_seated
 from .session_host import SessionHost, bind_engine_session
 from . import table_host
 from .state import StateStore
@@ -3556,6 +3556,8 @@ class App:
         draft.engine.roller = deepcopy(self.engine.roller)
         draft.engine._results = deepcopy(self.engine._results)
         draft.engine.store = None
+        draft.engine._command_store = self.store
+        draft.engine._pending_play_steps = []
         draft.session = copy(self.session)
         draft.session.engine = draft.engine
         draft.session.turns = list(self.session.turns)
@@ -3585,7 +3587,11 @@ class App:
                 self.presence.state = held_presence
                 self.presence.persist()
                 return result
-            self.store.create_campaign(draft.engine.campaign, transcript=contents)
+            with self.store.transaction():
+                self.store.create_campaign(draft.engine.campaign, transcript=contents)
+                flush_pending_play_steps(draft.engine, self.store)
+            del draft.engine._command_store
+            del draft.engine._pending_play_steps
             draft.engine.store = self.store
             self.engine = draft.engine
             self.session = draft.session
