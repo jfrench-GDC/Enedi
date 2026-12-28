@@ -8,6 +8,7 @@ mod fight;
 mod gear;
 mod journal;
 mod light;
+mod procedures;
 mod rolls;
 mod scene;
 mod table;
@@ -76,7 +77,17 @@ fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
             table.places_mentioned(actor, &word("said"));
             Ok(Value::Null)
         }
-        "screen" => Ok(table.screen(actor, truthy(&spec["gm"]))),
+        "screen" => {
+            let mut shown = table.screen(actor, truthy(&spec["gm"]));
+            shown["authored"] = match table.book() {
+                Some(_) => table.book_panel(actor)?,
+                None => Value::Null,
+            };
+            Ok(shown)
+        }
+        "kernel_action" => table.book_action(spec),
+        "advance_turn" => table.end_turn(spec),
+        "procedure_answer" | "procedure_cancel" => table.answer_book(),
         "roll" => table.free_roll(spec),
         "attack" => table.attack(spec),
         "resolve" => table.resolve_blow(actor),

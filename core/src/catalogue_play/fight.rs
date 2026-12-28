@@ -246,16 +246,9 @@ impl Table {
         if !self.check_spec().is_object() {
             return missing("a save from before checks were pinned");
         }
-        let own = rows(&self.campaign["runtime"]["procedures"]["document"]["procedures"])
-            .iter()
-            .any(|row| row["id"] == "attack");
-        if own && self.campaign["entities"][foe.as_str()]["kind"] == "pc" {
+        if self.campaign["entities"][foe.as_str()]["kind"] == "pc" && self.book_plays("attack") {
             // The game's own attack is played seat against seat.
-            return if self.campaign["entities"][who.as_str()]["kind"] == "pc" {
-                missing("a blow the game's own procedure settles")
-            } else {
-                refuse("Actor unavailable")
-            };
+            return self.book_action(&json!({"actor": who, "action": "attack", "target": foe}));
         }
         let at = self.results.len();
         let blow = if self.family() == "storyteller" {

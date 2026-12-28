@@ -6775,7 +6775,7 @@ fn key_from(frame: &Frame) -> String {
     bits.join(".")
 }
 
-fn py_key(parts: &[Value]) -> String {
+pub(crate) fn py_key(parts: &[Value]) -> String {
     let mut out = String::from("[");
     for (index, part) in parts.iter().enumerate() {
         if index > 0 {

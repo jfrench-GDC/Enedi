@@ -20,6 +20,7 @@ from dmcore.engine import EngineError, player_rejection
 from dmcore.serve import build_app
 from dmcore.session import execute_action
 from dmcore.systems import PROFILES, profile_for
+from dmcore.wave3_play import catalog_procedure_pin
 
 SCENARIOS = Path(__file__).resolve().parents[1] / "scenarios"
 SCENES = ["ember_hollow", "army-of-the-damned", "the_haunting", "year_zero_smoke",
@@ -485,3 +486,59 @@ def test_each_family_fights_the_same(ruleset, tmp_path):
                 engine, played = trial, played + 1
     assert not missing
     assert played > 40
+
+
+WRITTEN = [ruleset for ruleset in CHECKED if catalog_procedure_pin(ruleset)]
+
+
+def _written(engine, actor: str, others: list[str], pick: random.Random) -> list[dict]:
+    """Every action the game writes for itself, asked for rightly and wrongly."""
+    names = [row["id"] for row in engine.procedure_doc["procedures"]]
+    specs = []
+    for name in [*names, "end-turn", "nothing", ""]:
+        spec = {"type": "kernel_action", "actor": actor, "action": name}
+        target = pick.choice([None, "", actor, *others, "nobody"])
+        specs.append(spec if target is None else {**spec, "target": target})
+        # An action aimed at another seat gets a seat it can reach as well.
+        specs.append({**spec, "target": others[0]})
+    specs += [{"type": "kernel_action", "actor": pick.choice([*others, "nobody"]),
+               "action": pick.choice(names)},
+              {"type": "advance_turn"}, {"type": "attack", "actor": actor, "target": others[0]},
+              {"type": "procedure_answer", "value": 3}, {"type": "procedure_cancel"}]
+    # A request keeps its id, so that the save knows it was played.
+    ask = pick.randrange(10 ** 9)
+    return specs + [{"type": "kernel_action", "actor": actor, "action": pick.choice(names),
+                     "command_id": f"ask-{ask}"}, {"type": "advance_turn", "command_id": f"turn-{ask}"}]
+
+
+@pytest.mark.parametrize("ruleset", WRITTEN)
+def test_each_game_plays_its_own_actions_the_same(ruleset, monkeypatch, tmp_path):
+    from dmcore.state import Entity
+
+    app = build_app(_fight_scene(ruleset, tmp_path), seed=1, manual=True, reset=True)
+    engine, actor = app.engine, app._party_pcs()[0].id
+    entities, here = engine.campaign.entities, engine.campaign.current_location
+    for ident, place in (("mate", here), ("far-mate", "elsewhere")):
+        entities[ident] = Entity(id=ident, kind="pc", name=ident.title(),
+                                 data={"location": place, "hp": 9, "max_hp": 9, "ac": 12})
+    # The host remembers each request it settled, and these trials all start from one save.
+    engine.session_host = None
+    foe = next(ent.id for ent in entities.values() if ent.kind == "enemy")
+    pick, missing, played = random.Random(1), set(), 0
+    for turn in range(4):
+        for who in (actor, "mate"):
+            entities = engine.campaign.entities
+            entities[who].data.update(_sheet(ruleset, pick))
+            entities[who].data.update(
+                modifiers={name: pick.randint(-1, 4) for name in ("STR", "DEX", "CON", "WIS")},
+                fields={"effort_die": pick.choice((4, "8", 12))})
+        if turn == 3:
+            entities[actor].data["fields"] = {"effort_die": "a big one"}
+        for spec in _written(engine, actor, ["mate", "far-mate", foe], pick):
+            trial, ok = _compare(engine, spec, missing)
+            if ok:
+                engine, played = trial, played + 1
+        for who in (actor, "mate"):
+            _compare_screen(app, engine, who, monkeypatch)
+    assert not missing
+    assert played > 20
