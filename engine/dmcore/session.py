@@ -985,6 +985,12 @@ def replay_seated(engine: Engine, spec: dict) -> dict | None:
     command_id, digest = _command_identity(spec)
     if not command_id:
         return None
+    # A draft has no attached writer. The host knows which actor and
+    # decision it supplied when the desk settled an answer or cancellation.
+    if getattr(engine, "_command_store", None) is not None:
+        settled = _replay_host_settled(engine, spec)
+        if settled is not None:
+            return {"ok": True, **settled}
     prior = _stored_command(engine, command_id)
     if prior is None:
         return None
@@ -1033,7 +1039,7 @@ def _command_identity(spec: dict) -> tuple[str | None, str | None]:
 
 
 def _stored_command(engine: Engine, command_id: str):
-    store = getattr(engine, "store", None)
+    store = getattr(engine, "store", None) or getattr(engine, "_command_store", None)
     campaign = getattr(engine, "campaign", None)
     if store is None or campaign is None or not hasattr(store, "seated_command"):
         return None
@@ -1097,6 +1103,55 @@ def _stored_receipt(engine: Engine, result: dict, command_id: str | None = None)
     return receipt
 
 
+def _stash_play_step(
+    engine: Engine, spec: dict, *, ok: bool, error: str | None = None,
+    chooser: str | None = None, receipt: dict | None = None,
+    command_id: str | None = None, digest: str | None = None,
+    result: dict | None = None,
+) -> None:
+    """Hold a draft play step until the live table publishes the campaign.
+
+    ``commit_action`` detaches the store so a mutation stays unpublished. The
+    identity row still has to travel with that campaign write.
+    """
+    pending = getattr(engine, "_pending_play_steps", None)
+    if not isinstance(pending, list):
+        return
+    pending.append({
+        "spec": dict(spec) if isinstance(spec, dict) else spec,
+        "ok": ok,
+        "error": error,
+        "chooser": chooser,
+        "receipt": receipt,
+        "command_id": command_id,
+        "digest": digest,
+        "result": result,
+        "state": _fingerprint(engine.campaign) if engine.campaign is not None else None,
+    })
+
+
+def flush_pending_play_steps(engine: Engine, store) -> None:
+    """Write stashed draft receipts and seated command identity onto ``store``."""
+    pending = getattr(engine, "_pending_play_steps", None)
+    campaign = getattr(engine, "campaign", None)
+    if not pending or store is None or campaign is None:
+        engine._pending_play_steps = []
+        return
+    for step in pending:
+        spec = step.get("spec") if isinstance(step.get("spec"), dict) else {}
+        try:
+            store.commit_play_step(
+                campaign.id, spec, ok=step.get("ok", True), error=step.get("error"),
+                chooser=step.get("chooser"), state=step.get("state"),
+                receipt=step.get("receipt"), command_id=step.get("command_id"),
+                kind=spec.get("type") or "", digest=step.get("digest"),
+                result=step.get("result"),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise EngineError("command payload conflict") from exc
+    engine._pending_play_steps = []
+
+
 def _commit_play_step(
     engine: Engine, spec: dict, *, ok: bool, error: str | None = None,
     chooser: str | None = None, receipt: dict | None = None,
@@ -1106,7 +1161,7 @@ def _commit_play_step(
     """Write the receipt, replay entry, and command identity together."""
     store = getattr(engine, "store", None)
     campaign = getattr(engine, "campaign", None)
-    if store is None or campaign is None:
+    if campaign is None:
         return
     stored = receipt
     if stored is not None:
@@ -1114,6 +1169,12 @@ def _commit_play_step(
         if isinstance(raw_id, str) and raw_id and "id" not in stored:
             stored = dict(stored)
             stored["id"] = raw_id
+    if store is None:
+        _stash_play_step(
+            engine, spec, ok=ok, error=error, chooser=chooser, receipt=stored,
+            command_id=command_id, digest=digest, result=result,
+        )
+        return
     if hasattr(store, "commit_play_step"):
         try:
             store.commit_play_step(
