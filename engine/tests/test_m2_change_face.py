@@ -188,6 +188,36 @@ class RustChangeFace(unittest.TestCase):
                 self.assertEqual(_faces(engine, "ada")[0], {"Brawn": 1})
                 self.assertEqual(_faces(engine, "bo")[0], {})
 
+    def test_the_pin_keeps_a_branch_that_takes_its_first_arm(self):
+        doc = change_face_document()
+        profile = {
+            "id": "change-face", "name": "Change a face", "family": "blank",
+            "sheet": "written", "runtime_status": "procedures", "built_in": False,
+            "procedures": doc,
+        }
+        branched = change_face_document()
+        branched["procedures"][0]["steps"] = [{
+            "op": "branch",
+            "when": {"lit": True, "type": "boolean"},
+            "then": [{"op": "face", "resource": "brawn", "die": "iron", "index": 0, "attribute": "Brawn"}],
+        }]
+        profile["procedures"] = branched
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "face")
+        engine = self._open("face-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                changed = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "change_face",
+                     "command_id": "face-branched"},
+                    engine,
+                )
+                self.assertEqual(changed["outcome"]["id"], "resolved")
+                self.assertEqual(_faces(engine, "ada")[0], {"Brawn": 1})
+                self.assertEqual(_faces(engine, "bo")[0], {})
+
     def test_a_new_campaign_changes_one_face_and_leaves_the_other_seat(self):
         engine = self._open("face-rust")
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
