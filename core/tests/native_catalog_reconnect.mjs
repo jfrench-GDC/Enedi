@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { press, pressFor, pressToSend } from "./desk_press.mjs";
 
 const hostBin = process.env.ENEDI_HOST;
 const web = process.env.DM_STUDIO_WEB;
@@ -120,44 +121,19 @@ async function openDesk(page, path) {
   }
 }
 
-/** The page draws its buttons itself, so a click cannot wait for one the desk still greys out. */
-async function press(button) {
-  await button.first().waitFor({ timeout: 15000 });
-  const late = Date.now() + 15000;
-  while (!(await button.first().isEnabled())) {
-    if (Date.now() > late) throw new Error(`still greyed out: ${button}`);
-    await button.page().waitForTimeout(50);
-  }
-  await button.first().click({ force: true });
+/** The button with this name, or whose name matches this pattern. */
+function button(page, name) {
+  return page.getByRole("button", { name, exact: typeof name === "string" });
 }
 
-async function clickNamed(page, name) {
-  await press(page.getByRole("button", { name, exact: true }));
-}
-
-async function clickMatch(page, pattern) {
-  await press(page.getByRole("button", { name: pattern }));
-}
-
-/**
- * Press Continue for each roll the table stops on, and return the settled state.
- * A press that lands while the page is redrawing is lost, so it is made again,
- * as a person would.
- */
+/** Press Continue for each roll the table stops on, and return the settled state. */
 async function continued(page) {
   const late = Date.now() + 60000;
   let state = await pageState(page);
   while (state.body.roll_continue) {
     if (Date.now() > late) throw new Error("Continue never settled the roll");
-    const settled = page
-      .waitForResponse(
-        (response) => response.url().includes("/api/act") && response.request().method() === "POST",
-        { timeout: 5000 },
-      )
-      .catch(() => null);
-    await clickNamed(page, "Continue");
-    const reply = await settled;
-    if (reply && !reply.ok()) throw new Error(`continue refused ${reply.status()}`);
+    const reply = await pressToSend(button(page, "Continue"), "/api/act");
+    if (!reply.ok()) throw new Error(`continue refused ${reply.status()}`);
     state = await pageState(page);
   }
   return state;
@@ -195,18 +171,15 @@ try {
   const gm = await gmCtx.newPage();
 
   await openDesk(player, "/join?k=guest-token");
-  await clickNamed(player, "Play as Charles Mayhew");
-  await clickNamed(player, "Charles Mayhew As written, with the scenario's sheet");
-  await clickNamed(player, "Play as Charles Mayhew");
-  await clickNamed(player, "Take the example dice");
-  await player.getByRole("button", { name: "Look around", exact: true }).waitFor({ timeout: 15000 });
-  await clickNamed(player, "Look around");
-  const took = player.waitForResponse(
-    (response) => response.request().method() === "POST" && response.url().includes("/api/"),
-    { timeout: 15000 },
-  );
-  await clickNamed(player, "Dock Lantern");
-  await took;
+  const written = button(player, "Charles Mayhew As written, with the scenario's sheet");
+  await pressFor(button(player, "Play as Charles Mayhew"), written);
+  await press(written);
+  await pressFor(button(player, "Play as Charles Mayhew"), button(player, "Take the example dice"));
+  await pressFor(button(player, "Take the example dice"), button(player, "Look around"));
+  const looked = await pressToSend(button(player, "Look around"), "/api/glance");
+  if (!looked.ok()) throw new Error(`look refused ${looked.status()}`);
+  const took = await pressToSend(button(player, "Dock Lantern"), "/api/take");
+  if (!took.ok()) throw new Error(`take refused ${took.status()}`);
   const taken = await pageState(player);
   if (!heldLantern(taken.body)) {
     throw new Error(`lantern was not taken: ${JSON.stringify(taken.body.pc)}`);
@@ -214,12 +187,7 @@ try {
 
   let foe = null;
   for (let round = 0; round < 8; round++) {
-    const rolled = player.waitForResponse(
-      (response) => response.url().includes("/api/round") && response.request().method() === "POST",
-      { timeout: 15000 },
-    );
-    await clickMatch(player, /Roll|Next round/);
-    const reply = await rolled;
+    const reply = await pressToSend(button(player, /Roll|Next round/), "/api/round");
     if (!reply.ok()) throw new Error(`round refused ${reply.status()}`);
     const state = await continued(player);
     foe = townsman(state.body);
@@ -229,12 +197,7 @@ try {
   const before = hp(foe);
   if (before == null) throw new Error(`Red Townsman has no hit points: ${JSON.stringify(foe)}`);
 
-  const struck = player.waitForResponse(
-    (response) => response.url().includes("/api/strike") && response.request().method() === "POST",
-    { timeout: 15000 },
-  );
-  await clickMatch(player, /Strike Red Townsman/);
-  const strikeReply = await struck;
+  const strikeReply = await pressToSend(button(player, /Strike Red Townsman/), "/api/strike");
   if (!strikeReply.ok()) throw new Error(`strike refused ${strikeReply.status()}`);
   const afterStrike = await continued(player);
   const wounded = townsman(afterStrike.body);
@@ -271,16 +234,11 @@ try {
     throw new Error("the GM page still draws the account overlay");
   }
   const fact = gm.getByLabel("Fact");
-  await fact.waitFor({ timeout: 15000 });
-  await fact.click({ force: true });
   // The page swaps in a text field when the box takes focus.
-  await fact.and(gm.locator("input, textarea, [contenteditable]")).first().fill(SECRET, { timeout: 15000 });
-  const noted = gm.waitForResponse(
-    (response) => response.url().includes("/api/gm/act") && response.request().method() === "POST",
-    { timeout: 15000 },
-  );
-  await clickNamed(gm, "Keep secret");
-  const noteReply = await noted;
+  const field = fact.and(gm.locator("input, textarea, [contenteditable]"));
+  await pressFor(fact, field);
+  await field.first().fill(SECRET, { timeout: 15000 });
+  const noteReply = await pressToSend(button(gm, "Keep secret"), "/api/gm/act");
   if (!noteReply.ok()) throw new Error(`GM secret refused ${noteReply.status()}`);
   const gmWorld = await pageWorld(gm);
   const gmFacts = (gmWorld.body.facts || []).map((row) => row && row.text);
