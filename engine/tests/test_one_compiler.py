@@ -117,7 +117,7 @@ class TestOneCompiler(unittest.TestCase):
             for row in dropped["diagnostics"]
         ))
 
-    def test_stored_executable_definitions_stay_and_instruments_are_refused(self):
+    def test_stored_executable_definitions_stay_and_unexecuted_ones_are_refused(self):
         from dmcore.procedures import run
 
         compiled = compile_profile({
@@ -130,6 +130,7 @@ class TestOneCompiler(unittest.TestCase):
                 "facts": ["map"],
                 "values": [{"id": "target", "type": "number", "initial": 4}],
                 "cards": [{"id": "spark"}],
+                "instruments": [{"id": "omen", "faces": [{"value": {"number": 1}, "weight": 1}]}],
                 "procedures": [{
                     "id": "search",
                     "label": "Search",
@@ -148,6 +149,7 @@ class TestOneCompiler(unittest.TestCase):
         self.assertEqual(document["facts"], ["map"])
         self.assertEqual(document["values"], [{"id": "target", "type": "number", "initial": 4}])
         self.assertEqual(document["cards"], [{"id": "spark"}])
+        self.assertEqual([row["id"] for row in document["instruments"]], ["omen"])
         self.assertEqual(run(document, "search")["outputs"]["total"], 2)
 
         refused = compile_profile({
@@ -155,7 +157,7 @@ class TestOneCompiler(unittest.TestCase):
             "procedures": {
                 "version": 1,
                 "revision": "kept",
-                "instruments": [{"id": "omen", "faces": [{"value": {"number": 1}, "weight": 1}]}],
+                "templates": [{"id": "omen"}],
                 "abilities": [{"id": "shine"}],
                 "fields": [{"id": "hope"}],
                 "procedures": [{
@@ -168,7 +170,7 @@ class TestOneCompiler(unittest.TestCase):
         self.assertFalse(refused["ok"])
         self.assertIsNone(refused.get("plan"))
         paths = [row["path"] for row in refused["diagnostics"]]
-        self.assertIn("definitions.instruments.omen", paths)
+        self.assertIn("definitions.templates.omen", paths)
         self.assertIn("behaviour.abilities.shine", paths)
         self.assertIn("definitions.fields.hope", paths)
         self.assertTrue(all(row["code"] == "NOT_EXECUTABLE" for row in refused["diagnostics"]))

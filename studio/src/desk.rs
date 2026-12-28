@@ -6055,6 +6055,19 @@ fn quorum_pulse(k: &Kit, state: &Value, q: &Value) -> El {
         .child(shell::prose(k, &format!("Digest {}", string(q, "digest"))))
 }
 
+/// Why the rules refuse this move now, for a table that sends offers.
+fn quorum_refusal(q: &Value, op: &str) -> Option<String> {
+    let offer = array(q, "offers")
+        .into_iter()
+        .find(|row| string(row, "op") == op && truth(row, "blocked"))?;
+    let reason = string(&offer, "reason");
+    Some(if reason.is_empty() {
+        "Not available now".into()
+    } else {
+        reason
+    })
+}
+
 fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
     let frame = array(q, "frame");
     let frame_label = quorum_desk_label(q, "frame_label", "Frame");
@@ -6124,8 +6137,18 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
             },
         ));
     }
-    let direct = |label: &str, hint: &str, key: &str, body: Value, enabled: bool| {
-        let chip = play_chip(k, label, hint, enabled).key(format!("quorum-{key}"));
+    let write = |op: &str, label: &str, hint: &str, line: &str, key: &str| {
+        let key = format!("quorum-{key}");
+        match quorum_refusal(q, op) {
+            Some(reason) => play_chip(k, label, &reason, false).key(key),
+            None => prompt_chip(k, label, hint, line, &key),
+        }
+    };
+    let direct = |op: &str, label: &str, hint: &str, key: &str, body: Value, enabled: bool| {
+        let refusal = quorum_refusal(q, op);
+        let enabled = enabled && refusal.is_none();
+        let hint = refusal.unwrap_or_else(|| hint.to_string());
+        let chip = play_chip(k, label, &hint, enabled).key(format!("quorum-{key}"));
         if enabled {
             chip.on_press(move |s: &mut Studio| s.desk_act("/api/act", body.clone()))
         } else {
@@ -6140,55 +6163,60 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
     let seal = quorum_move_id(q, "seal_frame", "seal");
     let wait = quorum_move_id(q, "wait", "pass");
     let mut moves = vec![
-        prompt_chip(
-            k,
+        write(
+            "insert_warrant",
             &quorum_move_label(&insert),
             "Warrant",
             &format!("I {insert} a warrant: "),
-            &format!("quorum-{insert}"),
+            &insert,
         ),
-        prompt_chip(
-            k,
+        write(
+            "add_cites",
             &quorum_move_label(&cite),
             "Ledger fact",
             &format!("I {cite} Ledger facts onto a warrant"),
-            &format!("quorum-{cite}"),
+            &cite,
         ),
     ];
     if frame.is_empty() {
-        moves.push(prompt_chip(
-            k,
+        moves.push(write(
+            "open_challenge",
             &quorum_move_label(&challenge),
             "A warrant",
             &format!("I {challenge} a warrant on the Frame"),
-            &format!("quorum-{challenge}"),
+            &challenge,
         ));
-        moves.push(prompt_chip(
-            k,
+        moves.push(write(
+            "amend_warrant",
             &quorum_move_label(&revise),
             "New text",
             &format!("I {revise} a warrant on the Frame"),
-            &format!("quorum-{revise}"),
+            &revise,
         ));
     } else {
+        let open = array(q, "offers")
+            .iter()
+            .find(|row| string(row, "op") == "open_challenge")
+            .map(|row| array_strings(row.get("targets")));
         for warrant in frame
             .iter()
             .map(|w| string(w, "id"))
             .filter(|id| !id.is_empty())
         {
             moves.push(direct(
+                "open_challenge",
                 &format!("{} {warrant}", quorum_move_label(&challenge)),
                 "Warrant",
                 &format!("{challenge}-{warrant}"),
                 serde_json::json!({"type": challenge, "warrant": warrant}),
-                true,
+                open.as_ref().is_none_or(|open| open.contains(&warrant)),
             ));
-            moves.push(prompt_chip(
-                k,
+            moves.push(write(
+                "amend_warrant",
                 &format!("{} {warrant}", quorum_move_label(&revise)),
                 "New text",
                 &format!("I {revise} warrant {warrant}"),
-                &format!("quorum-{revise}-{warrant}"),
+                &format!("{revise}-{warrant}"),
             ));
         }
     }
@@ -6197,6 +6225,7 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
         .and_then(Value::as_i64)
         .is_some_and(|count| count <= 0);
     moves.push(direct(
+        "reveal_fact",
         &quorum_move_label(&retrieve),
         "d6 vs opacity",
         &retrieve,
@@ -6204,6 +6233,7 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
         !cache_empty,
     ));
     moves.push(direct(
+        "seal_frame",
         &quorum_move_label(&seal),
         "Lock the Frame",
         &seal,
@@ -6211,6 +6241,7 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
         !frame.is_empty(),
     ));
     moves.push(direct(
+        "wait",
         &quorum_move_label(&wait),
         "End your turn",
         &wait,
@@ -8674,6 +8705,42 @@ fn authored_desk_uses_kernel_ids_and_optional_target() {
     ] {
         assert!(rt.find(key).is_none(), "unexpected {key}");
     }
+}
+
+#[test]
+fn a_refused_frame_move_is_disabled_with_the_reason_from_the_rules() {
+    let desk = |blocked: bool| {
+        let offer = |id: &str, op: &str| {
+            serde_json::json!({"id": id, "op": op, "blocked": blocked, "targets": ["w1"],
+                               "reason": blocked.then_some("Ada already acted this Pulse")})
+        };
+        let mut studio = Studio::sample();
+        studio.surface = crate::model::Surface::Desk;
+        studio.desk_face = DeskFace::Player;
+        studio.table_state = Some(serde_json::json!({
+            "seated": true,
+            "system": {"id": "quorum", "family": "quorum", "quorum": true},
+            "pc": {"id": "ada", "name": "Ada"},
+            "present": [],
+            "quorum": {
+                "frame": [{"id": "w1", "text": "Carrier holds", "cites": ["L1"]}],
+                "cache_remaining": 2,
+                "offers": [offer("finish", "seal_frame"), offer("dig", "reveal_fact"),
+                           offer("hold", "wait"), offer("doubt", "open_challenge")]
+            }
+        }));
+        studio
+    };
+    let words = |blocked| {
+        let studio = desk(blocked);
+        let k = crate::shell::theme();
+        let state = studio.table_state.clone().unwrap();
+        let shown = quorum_refusal(&state["quorum"], "seal_frame");
+        let _ = quorum_actions(&k, &state, &state["quorum"]);
+        shown
+    };
+    assert_eq!(words(true).as_deref(), Some("Ada already acted this Pulse"));
+    assert_eq!(words(false), None);
 }
 
 #[test]

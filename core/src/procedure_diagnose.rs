@@ -87,6 +87,7 @@ const READINGS: &[&str] = &[
     "hit",
     "width",
     "height",
+    "symbols",
 ];
 const PILE_READINGS: &[&str] = &["count", "digest", "icons", "ungrounded"];
 const DOC_KEYS: &[&str] = &[
@@ -939,6 +940,7 @@ fn walk_steps(
                     &serde_json::json!({
                         "read": step.get("roll"),
                         "reading": step.get("reading").cloned().unwrap_or(Value::from("sum")),
+                        "at": step.get("at"),
                     }),
                     env,
                     &at,
@@ -1421,6 +1423,12 @@ fn value_type(
         if !READINGS.contains(&reading) {
             diags.push(diag(&format!("{path}.reading"), "unknown reading"));
         }
+        if reading == "symbols" && crate::executor::symbol_name(map.get("at")).is_empty() {
+            diags.push(diag(
+                &format!("{path}.at"),
+                "name the symbol to count, or blank",
+            ));
+        }
         return if reading == "faces" {
             "collection".into()
         } else {
@@ -1480,7 +1488,7 @@ fn value_type(
             {
                 diags.push(diag(
                     &format!("{path}.round"),
-                    "rounding is floor, ceil, nearest, or zero",
+                    "rounding is floor, ceil, nearest, even, or zero",
                 ));
             }
         }
@@ -1695,6 +1703,7 @@ fn step_keys(op: &str) -> Vec<&'static str> {
             "when_other",
             "owner",
             "on_expire",
+            "replace",
         ],
         "emit" => &["event", "for", "payload"],
         "end" => &["outcome"],
@@ -1905,10 +1914,24 @@ fn collect_roll_flow(steps: &[Value], path: &str, flow: &mut RollFlow) {
         if op == "roll" {
             let family = step.get("instrument").and_then(Value::as_str) == Some("family");
             let mode = step.get("mode").and_then(Value::as_str);
-            if matches!(mode, None | Some("sum")) && step.get("against").is_none() && !family {
+            // A kept roll is there for a later action to read.
+            let kept = !matches!(
+                step.get("lifetime").and_then(Value::as_str),
+                None | Some("temporary")
+            );
+            if matches!(mode, None | Some("sum"))
+                && step.get("against").is_none()
+                && !family
+                && !kept
+            {
                 let name = step.get("as").and_then(Value::as_str).unwrap_or("");
                 flow.rolls.push((at, name.to_string()));
             }
+        }
+        // These take the roll by name and show what they found as their own result.
+        if matches!(op, "read" | "reroll") {
+            flow.used
+                .extend(step.get("roll").and_then(Value::as_str).map(str::to_string));
         }
         match step.get("name").and_then(Value::as_str) {
             Some(name) if op == "set" => flow.stored.push((name.to_string(), refs)),

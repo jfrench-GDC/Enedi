@@ -3476,7 +3476,7 @@ impl Runner {
             .cloned()
             .unwrap_or_else(|| self.top().map["actor"].clone());
         let source = self.top().map["id"].clone();
-        self.effects.push(json!({
+        let mut effect = json!({
             "id": id, "priority": as_i64(step.get("priority")).unwrap_or(0),
             "while": step.get("while").cloned().unwrap_or(Value::Null),
             "listen": step.get("listen").cloned().unwrap_or(Value::Null),
@@ -3486,7 +3486,11 @@ impl Runner {
             "when_other": truthy(step.get("when_other")),
             "owner": owner, "on_expire": step.get("on_expire").cloned().unwrap_or(Value::Null),
             "expired": false, "source": source
-        }));
+        });
+        if let Some(value) = as_i64(step.get("replace")) {
+            effect["replace"] = json!(value);
+        }
+        self.effects.push(effect);
         self.effects.sort_by(|a, b| {
             as_i64(a.get("priority"))
                 .unwrap_or(0)
@@ -4866,6 +4870,14 @@ impl Runner {
         )
     }
 
+    /// A lasting effect reaches a personal balance only on the seat it belongs to.
+    fn another_seats_balance(&self, effect: &Value, resource: &str, actor: &str) -> bool {
+        let meta = self.resources.get(resource).unwrap_or(&Value::Null);
+        let personal = meta["owner"].as_str().unwrap_or("personal") == "personal";
+        let owner = effect["owner"].as_str().unwrap_or("");
+        personal && meta["other_write"] != json!(true) && !owner.is_empty() && owner != actor
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn adjust_with(
         &mut self,
@@ -4895,6 +4907,13 @@ impl Runner {
                 }
                 if !self.effect_live(&effect) {
                     continue;
+                }
+                if self.another_seats_balance(&effect, resource, actor) {
+                    continue;
+                }
+                // Priority decides the order, so a replacement drops only what came before it.
+                if let Some(value) = as_i64(effect.get("replace")) {
+                    delta = value;
                 }
                 delta = delta
                     .checked_add(as_i64(effect.get("add")).unwrap_or(0))
@@ -6030,7 +6049,26 @@ fn readings_of(
     base
 }
 
+/// The authored symbol a reading counts. Blank faces are counted as `blank`.
+pub(crate) fn symbol_name(at: Option<&Value>) -> &str {
+    at.map(|node| node.get("lit").unwrap_or(node))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
 fn reading(cap: &Value, kind: &str, at: Option<&Value>) -> Value {
+    if kind == "symbols" {
+        let name = symbol_name(at);
+        let faces = cap.get("faces").and_then(Value::as_array);
+        let shown = faces.into_iter().flatten().filter(|face| {
+            if name == "blank" {
+                face.is_null()
+            } else {
+                face.as_str() == Some(name)
+            }
+        });
+        return json!(shown.count());
+    }
     if kind == "count" {
         if let Some(at) = at.and_then(i64_of) {
             let faces = cap
