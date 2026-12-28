@@ -252,6 +252,24 @@ pub fn ways(exits: &Value) -> String {
     }
 }
 
+/// The phone's Place tab: where the seat is, as the story describes it.
+pub fn place(state: &Value) -> String {
+    let text = |key: &str| {
+        let value = state.get("location").and_then(|row| row.get(key));
+        value.and_then(Value::as_str).unwrap_or("").trim()
+    };
+    let name = if text("name").is_empty() {
+        "Here"
+    } else {
+        text("name")
+    };
+    format!(
+        "<div class=\"skill-name\">{}</div><p>{}</p>",
+        esc(name),
+        esc(text("description"))
+    )
+}
+
 pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
     let Some(authored) = state.get("authored").filter(|value| value.is_object()) else {
         return (String::new(), String::new());
@@ -300,10 +318,18 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
             )
         })
         .collect::<String>();
-    let readouts = format!(
-        "<div class=\"seen\"><div class=\"who\">Resources</div>{meters}</div><div class=\"seen\"><div class=\"who\">Tracks & clocks</div>{tracks}</div>{}",
+    let section = |title: &str, body: String| {
+        if body.is_empty() {
+            return String::new();
+        }
+        format!("<div class=\"seen\"><div class=\"who\">{title}</div>{body}</div>")
+    };
+    let readouts = [
+        section("Resources", meters),
+        section("Tracks & clocks", tracks),
         journey(authored),
-    );
+    ]
+    .concat();
     if !show_actions {
         return (format!("{readouts}{}", piles(authored)), String::new());
     }
