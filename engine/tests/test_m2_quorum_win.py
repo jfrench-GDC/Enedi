@@ -105,15 +105,15 @@ class PythonQuorumWin(unittest.TestCase):
         self.assertEqual(systems.resolve_runtime("quorum"), {"kind": "builtin"})
         self.assertIn("catalog quorum resolves as a built-in engine", NATIVE_STILL)
         self.assertIn(
-            "Engine.system_check still retrieves against opacity from the catalog",
+            "new Quorum campaigns pin retrieve checks to Rust",
             NATIVE_STILL,
         )
         self.assertIn(
-            "Engine.quorum_move still seals a catalog Frame digest",
+            "new Quorum and Relay Compact campaigns pin Frame play to Rust",
             NATIVE_STILL,
         )
         self.assertIn(
-            "Engine.quorum_move still locks a catalog Frame through pulse close",
+            "new Quorum and Relay Compact campaigns lock a Frame through pulse close in Rust",
             NATIVE_STILL,
         )
 
