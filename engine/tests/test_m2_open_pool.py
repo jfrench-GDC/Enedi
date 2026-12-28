@@ -159,6 +159,38 @@ class RustOpenPool(unittest.TestCase):
                 self.assertEqual(_pool(engine, "ada"), first)
                 self.assertIsNone(_pool(engine, "bo"))
 
+    def test_the_pin_keeps_a_branch_that_takes_its_first_arm(self):
+        doc = open_pool_document()
+        profile = {
+            "id": "open-pool", "name": "Open the pool", "family": "blank",
+            "sheet": "written", "runtime_status": "procedures", "built_in": False,
+            "procedures": doc,
+        }
+        branched = open_pool_document()
+        branched["procedures"][0]["steps"] = [{
+            "op": "branch",
+            "when": {"lit": True, "type": "boolean"},
+            "then": [{"op": "pool"}],
+        }]
+        profile["procedures"] = branched
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "pool")
+        engine = self._open("pool-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                opened = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "open_pool",
+                     "command_id": "pool-branched"},
+                    engine,
+                )
+                self.assertEqual(opened["outcome"]["id"], "resolved")
+                faces = [{"Brawn": 1}, {}, {"Finesse": 1}, {"Insight": 1}]
+                first = faces[int(engine.roller.history[-1].dice[0]) - 1]
+                self.assertEqual(_pool(engine, "ada"), first)
+                self.assertIsNone(_pool(engine, "bo"))
+
     def test_a_new_campaign_replaces_one_pool_and_leaves_the_other_seat(self):
         engine = self._open("pool-rust")
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):

@@ -569,6 +569,36 @@ class RustStrike(unittest.TestCase):
                 self.assertEqual(_wounds(engine, "bo"), 1)
                 self.assertEqual(_wounds(engine, "ada"), 0)
 
+    def test_the_pin_keeps_a_branch_that_takes_its_first_arm(self):
+        doc = strike_document()
+        profile = {
+            "id": "strike", "name": "Strike", "family": "blank",
+            "sheet": "written", "runtime_status": "procedures", "built_in": False,
+            "procedures": doc,
+        }
+        branched = strike_document()
+        branched["procedures"][0]["steps"] = [{
+            "op": "branch",
+            "when": {"lit": True, "type": "boolean"},
+            "then": [{"op": "strike", "attribute": "Brawn", "damage": 1, "ac": 10}],
+        }]
+        profile["procedures"] = branched
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "strike")
+        engine = self._open("strike-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                struck = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "strike",
+                     "target": "bo", "command_id": "strike-branched"},
+                    engine,
+                )
+                self.assertEqual(struck["outcome"]["id"], "resolved")
+                self.assertEqual(_wounds(engine, "bo"), 1)
+                self.assertEqual(_wounds(engine, "ada"), 0)
+
     def test_a_new_campaign_wounds_the_other_seat_and_leaves_their_pool(self):
         engine = self._open("strike-rust")
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):

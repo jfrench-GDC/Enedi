@@ -174,6 +174,36 @@ class RustEquip(unittest.TestCase):
                 self.assertEqual(_zones(engine).get("hand"), ["lantern"])
                 self.assertEqual(_zones(engine).get("pack"), [])
 
+    def test_the_pin_keeps_a_branch_that_takes_its_first_arm(self):
+        doc = equip_document()
+        profile = {
+            "id": "ready-lantern", "name": "Equip", "family": "blank",
+            "sheet": "written", "runtime_status": "procedures", "built_in": False,
+            "procedures": doc,
+        }
+        branched = equip_document()
+        branched["procedures"][0]["steps"] = [{
+            "op": "branch",
+            "when": {"lit": True, "type": "boolean"},
+            "then": [{"op": "move", "card": "lantern", "from": "pack", "to": "hand"}],
+        }]
+        profile["procedures"] = branched
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "move")
+        engine = self._open("equip-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                held = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "equip",
+                     "command_id": "equip-branched"},
+                    engine,
+                )
+                self.assertEqual(held["outcome"]["id"], "resolved")
+                self.assertEqual(_zones(engine).get("hand"), ["lantern"])
+                self.assertEqual(_zones(engine).get("pack"), [])
+
     def test_a_new_campaign_readies_the_lantern_and_a_second_equip_moves_nothing(self):
         engine = self._open("equip-rust")
         with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
