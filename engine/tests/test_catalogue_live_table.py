@@ -16,9 +16,13 @@ from pathlib import Path
 import pytest
 
 from dmcore import gm_desk, serve
+from dmcore.engine import Engine, EngineError
 from dmcore.graph import sync_perception
+from dmcore.procedure_play import panel
 from dmcore.provider import ScriptedProvider
+from dmcore.scenario import load_scenario
 from dmcore.serve import build_app
+from dmcore.session import execute_action
 from dmcore.state import StateStore
 from dmcore.systems import profile_for
 
@@ -485,3 +489,46 @@ def test_python_goes_on_from_a_table_that_rust_saved(name, ability, tmp_path):
         assert theirs["transcript"][:len(ours["transcript"])] == ours["transcript"]
     finally:
         app.store.close()
+
+
+LANTERN = SCENARIOS / "fixtures" / "lantern_struggle.yaml"
+
+
+@pytest.mark.parametrize("plays", [
+    ("interpret", "refresh", "survey", "interpret"), ("unravel", "survey", "refresh"),
+    ("refresh", "strike")])
+def test_a_card_struggle_plays_the_same_live_without_python(plays, tmp_path):
+    """The rules written as procedures deal, pay, aim and score as Python's table does."""
+    store = StateStore(enable_mirror=False)
+    campaign = load_scenario(str(LANTERN)).build_campaign("lantern", seed=5)
+    store.create_campaign(campaign)
+    engine, pc = Engine(campaign, store=store), campaign.entities["pc"]
+
+    def shown(desk, thrown=False):
+        # Each table throws its own die for a survey, and the alarm rises by it.
+        return {"piles": {row["id"]: row["count"] for row in desk["zones"]},
+                "numbers": {row["id"]: row["current"] for key in ("resources", "tracks")
+                            for row in desk[key]
+                            if not (thrown and row["id"] == "alarm")},
+                "actions": {row["id"]: (row["blocked"], sorted(row["targets"]), row["cost"])
+                            for row in desk["actions"]}}
+
+    seat = Seat("guest-of-this-test")
+    with _host(LANTERN, tmp_path / "table.sqlite", seat):
+        assert seat.ask("/api/seats/claim", {"seat": "pc"})[0] == 200
+        assert shown(seat.ask("/api/state")[1]["authored"]) == shown(panel(engine, pc))
+        for turn, action in enumerate(plays):
+            aimed = action in ("interpret", "unravel", "strike")
+            ask = {"type": "kernel_action", "actor": "pc", "action": action,
+                   "command_id": f"turn-{turn}", **({"target": "mark"} if aimed else {})}
+            status, told = seat.ask("/api/act", ask)
+            try:
+                execute_action(ask, engine)
+                played = True
+            except EngineError as refused:
+                played = False
+                assert told["error"] == str(refused)
+            assert (status == 200) == played, told
+            thrown = "survey" in plays[:turn + 1]
+            assert (shown(seat.ask("/api/state")[1]["authored"], thrown)
+                    == shown(panel(engine, pc), thrown))

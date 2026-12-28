@@ -235,6 +235,9 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
             row["label"] = row["id"].clone();
         }
     }
+    // Before a character's first action their piles hold what the rules deal them.
+    let mut piles = kept["zones"].as_object().cloned().unwrap_or_default();
+    crate::piles::seed_personal(&document, &mut piles, seat);
     let people = people(campaign);
     // A blow may be aimed at an enemy, so those stand beside the party here.
     let seats: Vec<&Value> = people.iter().filter(|row| row["kind"] != "npc").collect();
@@ -253,7 +256,7 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         "seats": seats, "scene_actors": people,
         "procedures": procedures, "instruments": list("instruments"),
         "resources": resources, "tracks": by_id(&document, "tracks"),
-        "zones": held("zones", json!({})), "zone_meta": list("zones"), "cards": list("cards"),
+        "zones": piles, "zone_meta": list("zones"), "cards": list("cards"),
         "presents": document["presents"], "dice": held("dice", json!({})),
         "pool": held("pool", json!({})), "blows": held("blows", json!({})),
         "wounds": held("wounds", json!({})), "values": held("values", json!({})),
