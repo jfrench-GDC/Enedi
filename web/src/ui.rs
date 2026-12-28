@@ -252,6 +252,24 @@ pub fn ways(exits: &Value) -> String {
     }
 }
 
+/// The phone's Place tab: where the seat is, as the story describes it.
+pub fn place(state: &Value) -> String {
+    let text = |key: &str| {
+        let value = state.get("location").and_then(|row| row.get(key));
+        value.and_then(Value::as_str).unwrap_or("").trim()
+    };
+    let name = if text("name").is_empty() {
+        "Here"
+    } else {
+        text("name")
+    };
+    format!(
+        "<div class=\"skill-name\">{}</div><p>{}</p>",
+        esc(name),
+        esc(text("description"))
+    )
+}
+
 pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
     let Some(authored) = state.get("authored").filter(|value| value.is_object()) else {
         return (String::new(), String::new());
@@ -300,11 +318,20 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
             )
         })
         .collect::<String>();
-    let readouts = format!(
-        "<div class=\"seen\"><div class=\"who\">Resources</div>{meters}</div><div class=\"seen\"><div class=\"who\">Tracks & clocks</div>{tracks}</div>"
-    );
+    let section = |title: &str, body: String| {
+        if body.is_empty() {
+            return String::new();
+        }
+        format!("<div class=\"seen\"><div class=\"who\">{title}</div>{body}</div>")
+    };
+    let readouts = [
+        section("Resources", meters),
+        section("Tracks & clocks", tracks),
+        journey(authored),
+    ]
+    .concat();
     if !show_actions {
-        return (readouts, String::new());
+        return (format!("{readouts}{}", piles(authored)), String::new());
     }
     let waiting = authored
         .get("waiting")
@@ -312,32 +339,38 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
         .or_else(|| state.get("waiting").and_then(Value::as_str))
         .unwrap_or("")
         .trim();
-    let actions = authored
-        .get("actions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    let offered = rows(authored, "actions");
+    let reason = |action: &Value| -> String {
+        let reason = action.get("blocked").and_then(Value::as_str).unwrap_or("");
+        reason.trim().to_string()
+    };
+    // The answers to an open question are offered beside actions that each say
+    // why they wait. Only a list with no reasons of its own is held as a whole.
+    let explained = offered.iter().any(|action| !reason(action).is_empty());
+    let actions = offered
+        .iter()
         .filter(|action| action.get("id").and_then(Value::as_str).is_some())
         .map(|action| {
             let id = action.get("id").and_then(Value::as_str).unwrap_or("");
             let label = action.get("label").and_then(Value::as_str).unwrap_or(id);
-            let blocked = action
-                .get("blocked")
-                .and_then(Value::as_str)
-                .filter(|reason| !reason.is_empty())
-                .unwrap_or(waiting);
+            let blocked = match reason(action) {
+                own if own.is_empty() && !explained => waiting.to_string(),
+                own => own,
+            };
             let hint = if blocked.is_empty() || blocked == waiting {
-                String::new()
+                hint(&price(action, &resources))
             } else {
-                format!("<div class=\"hint\">{}</div>", esc(blocked))
+                hint(&blocked)
             };
             let spec = serde_json::json!({"type": "kernel_action", "action": id});
-            let button = if action.get("target").and_then(Value::as_str) == Some("actor") {
-                action
-                    .get("targets")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
+            let targets = rows(action, "targets");
+            let aims = matches!(
+                action.get("target").and_then(Value::as_str),
+                Some("actor" | "other")
+            );
+            let button = if aims && !targets.is_empty() {
+                targets
+                    .iter()
                     .filter_map(|target| {
                         let tid = target.get("id").and_then(Value::as_str)?;
                         let name = target.get("name").and_then(Value::as_str).unwrap_or(tid);
@@ -353,10 +386,7 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
             } else {
                 chip(label, &spec, !blocked.is_empty())
             };
-            format!(
-                "<div class=\"seen\"><div class=\"skill-name\">{}</div>{hint}{button}</div>",
-                esc(label),
-            )
+            format!("<div class=\"seen\">{button}{hint}</div>")
         })
         .collect::<String>();
     let play = if actions.is_empty() {
@@ -364,7 +394,139 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
     } else {
         format!("<div class=\"seen\"><div class=\"who\">Actions</div><div class=\"hand\">{actions}</div></div>")
     };
-    (readouts, format!("{}{play}", roll_wait(state)))
+    (
+        readouts,
+        format!("{}{}{play}", roll_wait(state), piles(authored)),
+    )
+}
+
+fn rows<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn named(row: &Value) -> &str {
+    ["label", "name", "id"]
+        .iter()
+        .find_map(|key| row.get(*key).and_then(Value::as_str))
+        .unwrap_or("")
+}
+
+fn hint(line: &str) -> String {
+    if line.is_empty() {
+        return String::new();
+    }
+    format!("<div class=\"hint\">{}</div>", esc(line))
+}
+
+/// What an action costs, in the names the book gives its numbers.
+fn price(action: &Value, resources: &[Value]) -> String {
+    let paid: Vec<String> = action
+        .get("cost")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(_, amount)| amount.as_i64().is_some_and(|amount| amount > 0))
+        .map(|(id, amount)| {
+            let row = resources
+                .iter()
+                .find(|row| row.get("id").and_then(Value::as_str) == Some(id));
+            format!("{amount} {}", row.map_or(id.as_str(), named))
+        })
+        .collect();
+    if paid.is_empty() {
+        String::new()
+    } else {
+        format!("Costs {}", paid.join(", "))
+    }
+}
+
+fn block(title: &str, lines: &[String]) -> String {
+    if lines.is_empty() {
+        return String::new();
+    }
+    let lines: String = lines
+        .iter()
+        .map(|line| format!("<p class=\"authored-line\">{}</p>", esc(line)))
+        .collect();
+    format!(
+        "<div class=\"seen\"><div class=\"who\">{}</div>{lines}</div>",
+        esc(title)
+    )
+}
+
+/// Where this character stands, what they carry and what is upon them.
+fn journey(authored: &Value) -> String {
+    let Some(journey) = authored.get("journey").filter(|row| row.is_object()) else {
+        return String::new();
+    };
+    let place: Vec<String> = ["place", "climate"]
+        .iter()
+        .filter_map(|key| journey.get(*key))
+        .map(|row| named(row).to_string())
+        .collect();
+    let items: Vec<String> = rows(journey, "items")
+        .iter()
+        .map(|row| {
+            let mut line = named(row).to_string();
+            if row.get("worn") == Some(&Value::Bool(true)) {
+                line.push_str(" (equipped)");
+            }
+            if let Some(left) = row.get("charges").and_then(Value::as_i64) {
+                line.push_str(&format!(" · {left} left"));
+            }
+            line
+        })
+        .collect();
+    let upon: Vec<String> = rows(journey, "statuses")
+        .iter()
+        .filter_map(|row| row.as_str().map(str::to_string))
+        .chain(rows(journey, "tokens").iter().map(|row| {
+            format!(
+                "{} {}",
+                named(row),
+                row.get("count").unwrap_or(&Value::Null)
+            )
+        }))
+        .collect();
+    let foes: Vec<String> = rows(journey, "foes")
+        .iter()
+        .map(|row| {
+            if row.get("down") == Some(&Value::Bool(true)) {
+                return format!("{} · down", named(row));
+            }
+            let health = &row["health"];
+            format!("{} · {} {}", named(row), named(health), health["current"])
+        })
+        .collect();
+    [
+        block("Where you are", &place),
+        block("Carrying", &items),
+        block("On you", &upon),
+        block("Foes here", &foes),
+    ]
+    .concat()
+}
+
+/// Each pile this seat may see: its cards where they are open, else a count.
+fn piles(authored: &Value) -> String {
+    let lines: Vec<String> = rows(authored, "zones")
+        .iter()
+        .map(|row| {
+            let cards: Vec<&str> = rows(row, "cards").iter().map(named).collect();
+            let count = row.get("count").and_then(Value::as_i64).unwrap_or(0);
+            let held = match (cards.is_empty(), count) {
+                (false, _) => cards.join(", "),
+                (true, 0) => "empty".into(),
+                (true, 1) => "1 card".into(),
+                (true, _) => format!("{count} cards"),
+            };
+            format!("{}: {held}", named(row))
+        })
+        .collect();
+    block("Cards", &lines)
 }
 
 /// What the table is waiting for, once, with Continue for the seat that may press it.
@@ -505,6 +667,71 @@ mod tests {
         assert!(actions.contains("disabled"));
         assert_eq!(actions.matches("Waiting for the roll").count(), 1);
         assert!(actions.contains("continue_roll"));
+    }
+
+    #[test]
+    fn a_seat_reads_its_place_kit_and_piles_and_aims_at_what_it_is_offered() {
+        let (seen, play) = authored_play(
+            &json!({"authored": {
+                "resources": [{"id": "resource-1", "label": "Coin", "current": 3, "maximum": 9}],
+                "journey": {
+                    "place": {"id": "p", "name": "The <quay>"},
+                    "climate": {"id": "c", "label": "Fog"},
+                    "items": [{"id": "1", "item": "x", "label": "Boat hook", "worn": true, "charges": 2}],
+                    "statuses": ["Soaked"],
+                    "tokens": [{"id": "t", "label": "Ember", "count": 2}],
+                    "foes": [{"id": "e", "name": "Eel", "down": false,
+                              "health": {"label": "Grit", "current": 4}}]
+                },
+                "zones": [{"id": "hand", "label": "Hand", "count": 1, "cards": [{"id": "s", "label": "Spark"}]},
+                          {"id": "deck", "label": "Deck", "count": 2}],
+                "actions": [
+                    {"id": "gaff", "label": "Gaff", "target": "other", "cost": {"resource-1": 2},
+                     "targets": [{"id": "e", "name": "Eel"}], "blocked": ""},
+                    {"id": "slip", "label": "Slip", "target": "other", "cost": {}, "targets": [],
+                     "blocked": "No available target"}
+                ]
+            }}),
+            true,
+        );
+        for line in [
+            "The &lt;quay&gt;",
+            "Fog",
+            "Boat hook (equipped) · 2 left",
+            "Soaked",
+            "Ember 2",
+            "Eel · Grit 4",
+        ] {
+            assert!(seen.contains(line), "{line}: {seen}");
+        }
+        for line in ["Hand: Spark", "Deck: 2 cards"] {
+            assert!(
+                play.contains(line),
+                "a hand is read beside its actions: {play}"
+            );
+        }
+        assert!(play.contains("Costs 2 Coin"), "{play}");
+        assert!(play.contains("Gaff · Eel"), "{play}");
+        assert!(
+            play.contains("&quot;target&quot;:&quot;e&quot;"),
+            "the offered target goes with the command: {play}"
+        );
+        assert!(play.contains("No available target") && play.contains("disabled"));
+    }
+
+    #[test]
+    fn the_seat_that_is_asked_can_press_its_answers() {
+        let (_, play) = authored_play(
+            &json!({"authored": {"waiting": "Buy", "resources": [], "actions": [
+                {"id": "answer-0", "label": "Wave", "target": "self", "blocked": ""},
+                {"id": "draw", "label": "Draw", "target": "self", "blocked": "Buy"}
+            ]}}),
+            true,
+        );
+        let buttons: Vec<&str> = play.split("<button").skip(1).collect();
+        assert_eq!(buttons.len(), 2, "{play}");
+        assert!(!buttons[0].contains("disabled"), "{play}");
+        assert!(buttons[1].contains("disabled"), "{play}");
     }
 
     #[test]

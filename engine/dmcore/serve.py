@@ -258,6 +258,11 @@ def _effect_label(effect: dict) -> str:
     return "; ".join(bits)
 
 
+def _with_says(line: str, r: dict) -> str:
+    """A result line, then the author's own words for what happened."""
+    return " ".join([line, *(str(text) for text in r.get("says") or [])])
+
+
 def describe_result(r: dict) -> str:
     """One readable system line for an engine result."""
     if r.get("status") == "waiting_roll":
@@ -458,7 +463,7 @@ def describe_result(r: dict) -> str:
     if kind == "quilp_bargain":
         return r.get("text") or "Quilp keeps his bargain."
     if kind == "advance_turn":
-        return "Turn ended."
+        return _with_says("Turn ended.", r)
     if kind == "kernel_action":
         label = r.get("label") or "Action"
         face = r.get("roll")
@@ -467,7 +472,8 @@ def describe_result(r: dict) -> str:
             if struggle := r.get("struggle"):
                 return (f"{label} — {result} ({struggle['strength']} to {struggle['opposition']} "
                         f"{struggle['icon']}).")
-            return f"{label} — {face}, {result}." if face is not None else f"{label} — {result}."
+            line = f"{label} — {face}, {result}." if face is not None else f"{label} — {result}."
+            return _with_says(line, r)
         return f"{label} — {face}, {'hit' if r.get('hit') else 'miss'}." if face is not None else f"{label}."
     if kind == "quorum_move":
         return _describe_quorum_move(r)
