@@ -827,6 +827,158 @@ fn the_native_host_serves_the_desk_contract_without_secrets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn desk_call(
+    addr: std::net::SocketAddr,
+    cookies: &str,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> (u16, Value, String) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nCookie: {cookies}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    let status = reply.split(' ').nth(1).unwrap().parse().unwrap();
+    let (_, json) = reply.split_once("\r\n\r\n").unwrap();
+    let json = serde_json::from_str(json).unwrap_or_else(|err| panic!("{err}: {reply}"));
+    (status, json, cookie_jar(&reply))
+}
+
+fn served_desk(
+    name: &str,
+) -> (
+    std::path::PathBuf,
+    std::sync::Arc<NativeHost>,
+    std::net::SocketAddr,
+) {
+    let (dir, path) = temp_db(name);
+    let host = std::sync::Arc::new(
+        NativeHost::open(&path, "dock-campaign", procedure_campaign()).unwrap(),
+    );
+    host.request(json!({"op": "tokens", "host_token": "host-token", "guest_token": "guest-token"}))
+        .unwrap();
+    let listener =
+        enedi_core::native_host::serve(std::sync::Arc::clone(&host), "127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let served = std::sync::Arc::clone(&host);
+    std::thread::spawn(move || enedi_core::native_host::serve_forever(served, listener));
+    (dir, host, addr)
+}
+
+#[test]
+fn a_guest_cannot_take_a_seat_by_naming_it_in_a_cookie() {
+    let (dir, _host, addr) = served_desk("enedi-host-seat-cookie");
+    let (_, _, ada) = desk_call(addr, "dm_token=guest-token", "GET", "/api/state", "");
+    let (status, seen, ada) =
+        desk_call(addr, &ada, "POST", "/api/seats/claim", r#"{"seat":"ada"}"#);
+    assert_eq!(status, 200, "{seen}");
+    assert_eq!(seen["seat"], "ada");
+
+    let forged_first = "dm_token=guest-token; dm_seat=ada";
+    let (status, first, _) = desk_call(addr, forged_first, "GET", "/api/state", "");
+    assert_eq!(
+        status, 403,
+        "a new guest cannot open on a held seat: {first}"
+    );
+    let (_, _, other) = desk_call(addr, "dm_token=guest-token", "GET", "/api/state", "");
+    let forged = format!("{other}; dm_seat=ada");
+    let (_, again, _) = desk_call(addr, &forged, "GET", "/api/state", "");
+    assert_eq!(again["seated"], false, "{again}");
+    assert!(!again.to_string().contains("the lantern is lit"), "{again}");
+    let act = r#"{"type":"kernel_action","action":"mark","command_id":"cmd-forged"}"#;
+    let (status, refused, _) = desk_call(addr, &forged, "POST", "/api/act", act);
+    assert_eq!(status, 400, "{refused}");
+
+    let (_, kept, _) = desk_call(addr, &ada, "GET", "/api/state", "");
+    assert_eq!(kept["seat"], "ada", "the claimed seat still plays: {kept}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_saved_receipt_does_not_hold_the_receipts_before_it() {
+    let (dir, host, addr) = served_desk("enedi-host-receipts");
+    let (_, _, ada) = desk_call(addr, "dm_token=guest-token", "GET", "/api/state", "");
+    let (_, _, ada) = desk_call(addr, &ada, "POST", "/api/seats/claim", r#"{"seat":"ada"}"#);
+    let mut sizes = Vec::new();
+    for turn in 0..6 {
+        let act =
+            format!(r#"{{"type":"kernel_action","action":"mark","command_id":"cmd-{turn}"}}"#);
+        let (status, played, _) = desk_call(addr, &ada, "POST", "/api/act", &act);
+        assert_eq!(status, 200, "{played}");
+        sizes.push(host.snapshot()["receipts"].to_string().len());
+    }
+    let snapshot = host.snapshot();
+    let receipts = snapshot["receipts"].as_object().unwrap();
+    assert_eq!(receipts.len(), 6);
+    assert!(receipts.values().all(|row| row.get("state").is_none()));
+    assert!(
+        sizes[5] < sizes[2] * 4,
+        "six plays must not double the save each time: {sizes:?}"
+    );
+    let (status, retried, _) = desk_call(
+        addr,
+        &ada,
+        "POST",
+        "/api/act",
+        r#"{"type":"kernel_action","action":"mark","command_id":"cmd-0"}"#,
+    );
+    assert_eq!(status, 200, "{retried}");
+    assert_eq!(host.snapshot()["receipts"].as_object().unwrap().len(), 6);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_gm_secret_told_to_one_seat_reaches_that_seat_once() {
+    let (dir, host, addr) = served_desk("enedi-host-gm-fact");
+    let mut seats = Vec::new();
+    for seat in ["ada", "bram"] {
+        let (_, _, jar) = desk_call(addr, "dm_token=guest-token", "GET", "/api/state", "");
+        let claim = format!(r#"{{"seat":"{seat}"}}"#);
+        let (status, seen, jar) = desk_call(addr, &jar, "POST", "/api/seats/claim", &claim);
+        assert_eq!(status, 200, "{seen}");
+        seats.push(jar);
+    }
+    let (_, _, gm) = desk_call(addr, "dm_token=host-token", "GET", "/api/state", "");
+    let note =
+        r#"{"op":"add_fact","text":"the tide hides a chest","secret":true,"command_id":"note-1"}"#;
+    for _ in 0..2 {
+        let (status, noted, _) = desk_call(addr, &gm, "POST", "/api/gm/act", note);
+        assert_eq!(status, 200, "{noted}");
+    }
+    let facts = |host: &NativeHost| {
+        host.snapshot()["campaigns"]["dock-campaign"]["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["text"] == "the tide hides a chest")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let saved = facts(&host);
+    assert_eq!(saved.len(), 1, "a retry stores one fact: {saved:?}");
+    let reveal =
+        |to: &str| json!({"op": "reveal_fact", "fact": saved[0]["id"], "to": to}).to_string();
+    let (status, refused, _) = desk_call(addr, &gm, "POST", "/api/gm/act", &reveal("nobody"));
+    assert_eq!(status, 400, "{refused}");
+    assert_eq!(facts(&host), saved, "a refused reveal changes nothing");
+    let sees = |jar: &str| {
+        let (_, state, _) = desk_call(addr, jar, "GET", "/api/state", "");
+        state.to_string().contains("the tide hides a chest")
+    };
+    assert!(!sees(&seats[0]) && !sees(&seats[1]));
+    let (status, told, _) = desk_call(addr, &gm, "POST", "/api/gm/act", &reveal("ada"));
+    assert_eq!(status, 200, "{told}");
+    assert!(sees(&seats[0]), "the seat that was told sees the fact");
+    assert!(!sees(&seats[1]), "the other seat does not");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn cookie_jar(reply: &str) -> String {
     reply
         .lines()

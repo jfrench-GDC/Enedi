@@ -222,7 +222,7 @@ fn ensure_session(host: &NativeHost, http: &HttpMessage) -> Result<DeskSession, 
             } else {
                 "player".into()
             },
-            seat: claimed_seat(host, held_id).unwrap_or_else(|| held_seat.to_string()),
+            seat: session_seat(host, role, held_id, held_seat),
             claim_id: if held_claim.is_empty() {
                 format!("claim-{held_id}")
             } else {
@@ -339,7 +339,7 @@ fn session_from_reply(
         .map(str::to_string)
         .or_else(|| connection_token_of(host, connection_id))
         .unwrap_or_default();
-    let seat = claimed_seat(host, connection_id).unwrap_or_else(|| held_seat.to_string());
+    let seat = session_seat(host, role, connection_id, held_seat);
     let claim_id = if held_claim.is_empty() {
         format!("claim-{connection_id}")
     } else {
@@ -681,10 +681,26 @@ fn gm_fact(
         let secret = body.get("secret") == Some(&json!(true));
         let reveal = body.get("reveal") == Some(&json!(true));
         let known = if reveal { seats.clone() } else { json!([]) };
+        let kind = if secret { "gm_secret" } else { "world" };
+        // A retry carries the same command id, so the fact it already saved answers it.
+        let id = match body.get("command_id").and_then(Value::as_str) {
+            Some(command) if !command.is_empty() => format!("fact-{command}"),
+            _ => fresh_id("fact"),
+        };
+        if let Some(saved) = facts.iter().find(|row| row["id"] == json!(id)) {
+            if saved["text"] != json!(text) {
+                return json_reply(
+                    400,
+                    json!({"error": "this command id already stored a different fact"}),
+                    session.cookies.clone(),
+                );
+            }
+            return state_payload(host, session, http);
+        }
         facts.push(json!({
-            "id": fresh_id("fact"),
+            "id": id,
             "text": text,
-            "kind": if secret { "gm_secret" } else { "world" },
+            "kind": kind,
             "known_by": known,
         }));
     } else {
@@ -706,6 +722,20 @@ fn gm_fact(
                 fact["kind"] = json!("world");
             }
         } else {
+            let seated = seats
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row.as_str() == Some(to)));
+            if !seated {
+                return json_reply(
+                    400,
+                    json!({"error": "there is no such seat"}),
+                    session.cookies.clone(),
+                );
+            }
+            // Known to one seat, so it is no longer the GM's alone.
+            if fact.get("kind").and_then(Value::as_str) == Some("gm_secret") {
+                fact["kind"] = json!("character");
+            }
             let mut known = fact
                 .get("known_by")
                 .and_then(Value::as_array)
@@ -1117,6 +1147,18 @@ fn location_text(campaign: &Value, location_id: &str) -> String {
         .and_then(|row| row.get("description").and_then(Value::as_str))
         .unwrap_or("")
         .to_string()
+}
+
+/// The seat this request plays. The seat cookie is the client's own word, so a
+/// guest plays only a seat the host recorded for that connection.
+fn session_seat(host: &NativeHost, role: &str, connection_id: &str, held_seat: &str) -> String {
+    claimed_seat(host, connection_id).unwrap_or_else(|| {
+        if role == "host" {
+            held_seat.to_string()
+        } else {
+            String::new()
+        }
+    })
 }
 
 fn claimed_seat(host: &NativeHost, connection_id: &str) -> Option<String> {

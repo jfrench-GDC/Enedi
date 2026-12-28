@@ -1505,6 +1505,130 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    pub fn studio_catalog_table_plays_a_round_and_keeps_it_across_a_restart() {
+        let bin = host_bin();
+        assert!(bin.is_file(), "build enedi_host before this Studio test");
+        unsafe { std::env::set_var("ENEDI_HOST", &bin) };
+        unsafe { std::env::set_var("ENEDI_CATALOG_SEED", "23") };
+        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
+        let root = temp_root("studio-native-catalog-round");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("table.sqlite");
+        let scenario = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
+        let open = |fresh| {
+            let desk = start(
+                scenario.to_str().unwrap(),
+                "minster-requiem",
+                &launch(),
+                fresh,
+                db.to_str().unwrap(),
+            )
+            .expect("catalog table starts on the native host");
+            let _ = desk_http(
+                desk.port,
+                desk.token(),
+                true,
+                "POST",
+                "/api/seats/claim",
+                Some(&json!({"seat": "pc"})),
+            );
+            desk
+        };
+        let desk = open(true);
+        let post = |path: &str, body: Value| {
+            desk_http(desk.port, desk.token(), true, "POST", path, Some(&body))
+                .unwrap_or_else(|err| panic!("{path}: {err}"))
+        };
+        let holds = |state: &Value| {
+            state["pc"]["hands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == "lantern")
+        };
+        let journal = |state: &Value| {
+            state["journal_codex"]["scenario"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["id"] == "scenario:dock-arrival")
+                .cloned()
+                .unwrap()
+        };
+        post(
+            "/api/character",
+            json!({"skip": true, "hp": 15, "sanity": 10}),
+        );
+        post("/api/glance", json!({}));
+        assert!(holds(&post("/api/take", json!({"item": "lantern"}))));
+        assert!(!holds(&post("/api/unequip", json!({"item": "lantern"}))));
+        let equipped = post("/api/equip", json!({"item": "lantern"}));
+        assert!(holds(&equipped));
+        assert_eq!(journal(&equipped)["status"], "new");
+        let reviewed = post(
+            "/api/journal/review",
+            json!({"id": "scenario:dock-arrival"}),
+        );
+        assert_eq!(journal(&reviewed)["status"], "reviewed");
+        post("/api/talk", json!({"topic": "stay"}));
+        let round = post("/api/round", json!({}));
+        assert_eq!(round["pc"]["round"], 1);
+        let blow = &round["pc"]["pending_attack"];
+        assert_eq!(blow["attacker_name"], "Red Townsman", "{blow}");
+        let pool = &round["pc"]["pool"];
+        let (reaction, spent) = blow["reactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|row| {
+                let (attribute, cost) = row["cost"].as_object()?.iter().next()?;
+                (pool[attribute].as_i64()? >= cost.as_i64()?)
+                    .then(|| (row["id"].clone(), attribute.clone()))
+            })
+            .expect("one reaction is affordable");
+        let guarded = post("/api/react", json!({"reaction": reaction}));
+        assert_eq!(
+            guarded["pc"]["pool"][&spent].as_i64().unwrap(),
+            pool[&spent].as_i64().unwrap() - 1
+        );
+        assert_eq!(guarded["pc"]["pending_attack"]["used"], json!([reaction]));
+        let resolved = post("/api/resolve", json!({}));
+        assert!(resolved["pc"]["pending_attack"].is_null());
+        assert_eq!(resolved["last_attack"]["resolved"], true);
+        let refused = desk_http(
+            desk.port,
+            desk.token(),
+            true,
+            "POST",
+            "/api/upgrade",
+            Some(&json!({"die": "iron", "face": 4, "attribute": "Brawn"})),
+        );
+        assert!(refused.is_err(), "no face point was earned: {refused:?}");
+        let played = desk_http(desk.port, desk.token(), true, "GET", "/api/state", None)
+            .expect("state before the restart");
+        assert_eq!(played["pc"]["dice"], resolved["pc"]["dice"]);
+        drop(desk);
+
+        let resumed = open(false);
+        let state = desk_http(
+            resumed.port,
+            resumed.token(),
+            true,
+            "GET",
+            "/api/state",
+            None,
+        )
+        .expect("state after restart");
+        assert_eq!(state["campaign_id"], played["campaign_id"]);
+        assert_eq!(state["pc"]["round"], played["pc"]["round"]);
+        assert_eq!(state["pc"]["hands"], played["pc"]["hands"]);
+        assert_eq!(state["pc"]["dice"], played["pc"]["dice"]);
+        assert_eq!(journal(&state)["status"], "reviewed");
+        assert_eq!(state["transcript"], played["transcript"]);
+        drop(resumed);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     pub fn studio_join_link_serves_the_desk_without_the_account_overlay() {
         let bin = host_bin();
         assert!(bin.is_file(), "build enedi_host before this Studio test");

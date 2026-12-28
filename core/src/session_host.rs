@@ -233,6 +233,11 @@ fn parse_state(value: &Value) -> Result<HostState, String> {
             return Err("session host receipts must be an object".into());
         };
         state.receipts = receipts.clone();
+        for receipt in state.receipts.values_mut() {
+            if let Some(receipt) = receipt.as_object_mut() {
+                receipt.remove("state");
+            }
+        }
     }
     if let Some(roles) = root.get("roles") {
         let Some(roles) = roles.as_object() else {
@@ -617,6 +622,8 @@ fn apply_attached(
     if let Some(id) = command.get("id").and_then(Value::as_str) {
         let mut stored = body.clone();
         if let Some(stored_object) = stored.as_object_mut() {
+            // The state holds every earlier receipt. Keeping it here doubles the save.
+            stored_object.remove("state");
             stored_object.insert("command".into(), command.clone());
             stored_object.insert("payload".into(), command_payload(&command));
         }

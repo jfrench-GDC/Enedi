@@ -1236,6 +1236,12 @@ mod live_tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn studio_catalog_table_plays_a_round_and_keeps_it_across_a_restart() {
+        crate::native_table::tests::studio_catalog_table_plays_a_round_and_keeps_it_across_a_restart();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn studio_join_link_serves_the_desk_without_the_account_overlay() {
         crate::native_table::tests::studio_join_link_serves_the_desk_without_the_account_overlay();
     }
