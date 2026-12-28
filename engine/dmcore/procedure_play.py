@@ -1174,6 +1174,13 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None, keep_s
                 runner.ensure_actor(str(target))
             except core_bridge.SheetBindingError as exc:
                 raise EngineError("No available target") from exc
+    # A topic's target is whoever it is asked of, so nobody chose them above.
+    person = ((row or {}).get("journey") or {}).get("with")
+    if person in engine.campaign.entities and _names_another(runner.doc, name):
+        try:
+            runner.ensure_actor(person)
+        except core_bridge.SheetBindingError as exc:
+            raise EngineError("No available target") from exc
     if command_id:
         command["id"] = str(command_id)
     runner.external_roller = True
