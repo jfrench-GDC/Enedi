@@ -37,6 +37,7 @@ pub mod host_store;
 pub mod input_sources;
 pub mod journeys;
 pub mod kernel;
+pub mod kernel_document;
 pub mod knowledge;
 pub mod library;
 pub mod media;
@@ -494,6 +495,14 @@ mod python {
     #[pyfunction]
     fn resolve_kernel(request: &str) -> PyResult<String> {
         kernel::resolve(request).map_err(PyValueError::new_err)
+    }
+    /// The document a scenario's table plays when its rules are written as numbers.
+    #[pyfunction]
+    fn compile_kernels(book: &str, scenario: &str) -> PyResult<String> {
+        let (book, scenario): (Value, Value) = (decode(book)?, decode(scenario)?);
+        let mut document = crate::kernel_document::compile(&book).unwrap_or_default();
+        crate::kernel_document::deal(&mut document, &book, &scenario);
+        Ok(document.to_string())
     }
     #[pyfunction]
     fn resolve_check(request: &str) -> PyResult<String> {
@@ -1003,6 +1012,7 @@ mod python {
         m.add_function(wrap_pyfunction!(replay_logged, m)?)?;
         m.add_function(wrap_pyfunction!(complete_command, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_kernel, m)?)?;
+        m.add_function(wrap_pyfunction!(compile_kernels, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_check, m)?)?;
         m.add_function(wrap_pyfunction!(project_frame, m)?)?;
         m.add_function(wrap_pyfunction!(split_outputs, m)?)?;
