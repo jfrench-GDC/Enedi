@@ -6,13 +6,18 @@ const TURN_BLOCKED: &str = "Resolve the open choice before the turn ends";
 
 pub fn offers(view: &str) -> Result<String, String> {
     let view: Value = serde_json::from_str(view).map_err(|err| err.to_string())?;
-    let body = json!({
-        "waiting": seat_waiting(&view),
-        "zones": zone_rows(&view),
-        "actions": action_list(&view)?,
-        "resources": resource_rows(&view),
-        "tracks": track_rows(&view),
+    let view = crate::journeys::offer::seat(&view)?;
+    let view: &Value = &view;
+    let mut body = json!({
+        "waiting": seat_waiting(view),
+        "zones": zone_rows(view),
+        "actions": action_list(view)?,
+        "resources": resource_rows(view),
+        "tracks": track_rows(view),
     });
+    if let Some(journey) = crate::journeys::offer::summary(view) {
+        body["journey"] = journey;
+    }
     serde_json::to_string(&body).map_err(|err| err.to_string())
 }
 
@@ -32,6 +37,8 @@ pub fn action_blocked(view: &Value, action_id: &str) -> Result<String, String> {
     if action_id.is_empty() {
         return Ok("Unknown action".into());
     }
+    let view = crate::journeys::offer::seat(view)?;
+    let view: &Value = &view;
     let Some(row) = procedures(view)
         .into_iter()
         .find(|row| text(row.get("id")) == action_id)
@@ -47,6 +54,9 @@ pub fn action_blocked(view: &Value, action_id: &str) -> Result<String, String> {
     }
     if layout_hides_actions(view) {
         return Ok(SHELVED_ACTIONS.into());
+    }
+    if crate::journeys::offer::hidden(view, text(view.get("actor")).as_str(), &row) {
+        return Ok("That is not possible here".into());
     }
     blocked(view, text(view.get("actor")).as_str(), &row)
 }
@@ -143,14 +153,14 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
             if pause.get("kind").and_then(Value::as_str) == Some("waiting_reaction") {
                 let window = pause.get("window").and_then(Value::as_str);
                 if matches!(window, Some("before" | "after")) {
-                    actions.push(reaction_chip(view, &actor, &pause, "play", "Play"));
+                    actions.push(reaction_chip(view, &actor, &pause, "play", "Play")?);
                     actions.push(chip("pass", "Pass", json!({}), ""));
                 } else if let Some(procedure) = pause
                     .get("procedure")
                     .and_then(Value::as_str)
                     .filter(|name| !name.is_empty())
                 {
-                    actions.push(reaction_chip(view, &actor, &pause, procedure, ""));
+                    actions.push(reaction_chip(view, &actor, &pause, procedure, "")?);
                     if pause.get("optional") == Some(&json!(true)) {
                         actions.push(chip("pass", "Pass", json!({}), ""));
                     }
@@ -198,11 +208,14 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
             .iter()
             .filter(|row| row.get("player_action") == Some(&json!(true)))
         {
+            if crate::journeys::offer::hidden(view, &actor, row) {
+                continue;
+            }
             let id = text(row.get("id"));
             let mut action = chip(
                 &id,
                 text(row.get("label")).as_str(),
-                cost_of(row),
+                cost_of(view, &actor, row)?,
                 &blocked(view, &actor, row)?,
             );
             let target = target_use(view, row);
@@ -211,7 +224,7 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                     action["target_sheet"] = json!(true);
                 }
                 action["target"] = json!("other");
-                action["targets"] = json!(eligible_targets(view, target.audience));
+                action["targets"] = json!(aimable(view, row, target.audience));
             }
             actions.push(action);
         }
@@ -220,7 +233,13 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         .iter()
         .any(|row| row.get("id").and_then(Value::as_str) == Some(END_TURN))
     {
-        let blocked = if pending.is_some() { TURN_BLOCKED } else { "" };
+        let blocked = if pending.is_some() {
+            TURN_BLOCKED
+        } else if crate::journeys::offer::foe_waits(view) {
+            crate::executor::FOE_WAITS
+        } else {
+            ""
+        };
         actions.push(chip(END_TURN, "End turn", json!({}), blocked));
     }
     Ok(actions)
@@ -349,6 +368,15 @@ fn eligible_targets(view: &Value, audience: Audience) -> Vec<Value> {
     targets
 }
 
+fn aimable(view: &Value, row: &Value, audience: Audience) -> Vec<Value> {
+    eligible_targets(view, audience)
+        .into_iter()
+        .filter(|seat| {
+            crate::journeys::offer::may_aim(view, row, seat["id"].as_str().unwrap_or(""))
+        })
+        .collect()
+}
+
 pub(crate) fn permits_other_write(resource: &Value) -> bool {
     resource.get("owner").and_then(Value::as_str) == Some("personal")
         && resource.get("other_write").and_then(Value::as_bool) == Some(true)
@@ -360,6 +388,8 @@ pub(crate) fn require_target(
     aim: &str,
     audience: Audience,
 ) -> Result<(), String> {
+    let view = crate::journeys::offer::seat(view)?;
+    let view: &Value = &view;
     if view.get("actor").and_then(Value::as_str) != Some(actor)
         || view.get("kind").and_then(Value::as_str) != Some("pc")
         || view.get("alive").and_then(Value::as_bool) != Some(true)
@@ -410,8 +440,11 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
         return Ok("Actor unavailable".into());
     }
     let target = target_use(view, row);
-    if target.another && eligible_targets(view, target.audience).is_empty() {
+    if target.another && aimable(view, row, target.audience).is_empty() {
         return Ok("No available target".into());
+    }
+    if let Some(reason) = crate::journeys::offer::reason(view, actor, row) {
+        return Ok(reason);
     }
     if let Some(available) = row.get("available").filter(|node| !node.is_null()) {
         match truth(view, actor, row, available) {
@@ -438,37 +471,47 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     let has_work = steps
         .iter()
         .any(|step| step.get("op").and_then(Value::as_str) != Some("commit"));
-    if !has_work && cost_of(row).as_object().is_none_or(|map| map.is_empty()) {
+    if !has_work
+        && cost_of(view, actor, row)?
+            .as_object()
+            .is_none_or(|map| map.is_empty())
+    {
         return Ok("Add a step in Studio".into());
     }
-    Ok(shortage(view, actor, row))
+    shortage(view, actor, row)
 }
 
 /// The first balance this seat cannot pay from, or nothing.
-fn shortage(view: &Value, actor: &str, row: &Value) -> String {
-    for (rid, need) in cost_pairs(row) {
+fn shortage(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
+    for (rid, need) in cost_pairs(view, actor, row)? {
         let meta = &view["resources"][&rid];
         let min = meta.get("min").and_then(i64_of).unwrap_or(0);
         if amount(view, &rid, actor) - need < min {
-            return format!(
+            return Ok(format!(
                 "Insufficient {}",
                 meta["label"].as_str().unwrap_or(rid.as_str())
-            );
+            ));
         }
     }
-    String::new()
+    Ok(String::new())
 }
 
 /// One reaction this seat may play. An optional one it cannot pay for is shown with the reason.
 /// A required one stays open, because the table could not go on without an answer.
-fn reaction_chip(view: &Value, actor: &str, pause: &Value, id: &str, label: &str) -> Value {
+fn reaction_chip(
+    view: &Value,
+    actor: &str,
+    pause: &Value,
+    id: &str,
+    label: &str,
+) -> Result<Value, String> {
     let name = text(pause.get("procedure"));
     let row = procedures(view)
         .into_iter()
         .find(|row| text(row.get("id")) == name)
         .unwrap_or(Value::Null);
     let blocked = if pause["optional"] == json!(true) {
-        shortage(view, actor, &row)
+        shortage(view, actor, &row)?
     } else {
         String::new()
     };
@@ -476,7 +519,8 @@ fn reaction_chip(view: &Value, actor: &str, pause: &Value, id: &str, label: &str
         .as_str()
         .filter(|text| !text.is_empty() && label.is_empty())
         .unwrap_or(if label.is_empty() { id } else { label });
-    chip(id, label, cost_of(&row), &blocked)
+    let cost = cost_of(view, actor, &row)?;
+    Ok(chip(id, label, cost, &blocked))
 }
 
 fn seat_waiting(view: &Value) -> String {
@@ -518,10 +562,17 @@ fn zone_rows(view: &Value) -> Vec<Value> {
         .map(|rows| {
             rows.iter()
                 .map(|(id, cards)| {
-                    json!({
+                    let mut pile = json!({
                         "id": id,
                         "count": cards.as_array().map(|cards| cards.len()).unwrap_or(0),
-                    })
+                    });
+                    if let Some(name) = view["presents"]["studio_piles"][id].as_str() {
+                        pile["label"] = json!(name);
+                    }
+                    if let Some(shown) = crate::journeys::offer::cards_shown(view, id, cards) {
+                        pile["cards"] = shown;
+                    }
+                    pile
                 })
                 .collect()
         })
@@ -539,7 +590,11 @@ fn waiting(pending: &Value, actor: &str) -> String {
     if voted {
         return "Waiting for the other seats".into();
     }
-    if pending.get("actor").and_then(Value::as_str) == Some(actor) {
+    let mine = pending.get("actor").and_then(Value::as_str) == Some(actor);
+    if mine && pause["kind"] == "waiting_roll" {
+        return "Waiting for the roll".into();
+    }
+    if mine {
         return pause
             .get("prompt")
             .and_then(Value::as_str)
@@ -856,7 +911,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             check_effect(view, step)?;
         } else if !matches!(
             op,
-            "roll" | "read" | "compare" | "set" | "commit" | "cancel"
+            "roll" | "read" | "compare" | "set" | "commit" | "cancel" | "journey"
         ) {
             return Err("This step needs another table adapter".into());
         }
@@ -1002,6 +1057,9 @@ fn check_nested(
 
 fn truth(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<bool, String> {
     if let Some(map) = node.as_object() {
+        if let Some(guard) = map.get("journey") {
+            return Ok(crate::journeys::offer::refusal(view, actor, guard)?.is_none());
+        }
         if let Some(below) = map.get("below") {
             let track = text(below.get("track"));
             let than = eval(
@@ -1221,18 +1279,19 @@ fn matching_count(view: &Value, resource: &str, want: i64) -> i64 {
         .count() as i64
 }
 
-fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
+pub(crate) fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
     let owner = view
         .get("resources")
         .and_then(|rows| rows.get(resource))
         .and_then(|meta| meta.get("owner"))
         .and_then(Value::as_str)
         .unwrap_or("personal");
-    let key = if owner == "personal" {
-        py_key(&[json!(actor), json!(resource)])
-    } else {
-        py_key(&[json!(owner), json!(resource)])
-    };
+    let book = (owner == "location")
+        .then(|| crate::journeys::Journeys::of(view).ok().flatten())
+        .flatten();
+    let state = view.get("journey").and_then(Value::as_object);
+    let keeper = crate::journeys::state::keeper(book.as_ref(), state, owner, actor);
+    let key = py_key(&[json!(keeper), json!(resource)]);
     if let Some(value) = view
         .get("values")
         .and_then(|values| values.get(&key))
@@ -1248,9 +1307,12 @@ fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
 }
 
 fn track_value(view: &Value, track: &str) -> i64 {
+    track_of(view, track, &text(view.get("actor")))
+}
+
+pub(crate) fn track_of(view: &Value, track: &str, actor: &str) -> i64 {
     let meta = &view["tracks"][track];
-    let actor = text(view.get("actor"));
-    let keys = track_slot(meta, track, &actor);
+    let keys = track_slot(meta, track, actor);
     let key = py_key(&keys);
     view.get("values")
         .and_then(|values| values.get(&key))
@@ -1272,7 +1334,7 @@ pub(crate) fn track_slot(meta: &Value, track: &str, actor: &str) -> Vec<Value> {
     }
 }
 
-fn known_fact(view: &Value, fact: &str) -> bool {
+pub(crate) fn known_fact(view: &Value, fact: &str) -> bool {
     view.get("known_facts")
         .and_then(Value::as_array)
         .is_some_and(|rows| rows.iter().any(|item| item.as_str() == Some(fact)))
@@ -1285,15 +1347,15 @@ fn procedures(view: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn cost_of(row: &Value) -> Value {
+fn cost_of(view: &Value, actor: &str, row: &Value) -> Result<Value, String> {
     let mut cost = serde_json::Map::new();
-    for (rid, need) in cost_pairs(row) {
+    for (rid, need) in cost_pairs(view, actor, row)? {
         cost.insert(rid, json!(need));
     }
-    Value::Object(cost)
+    Ok(Value::Object(cost))
 }
 
-fn cost_pairs(row: &Value) -> Vec<(String, i64)> {
+fn cost_pairs(view: &Value, actor: &str, row: &Value) -> Result<Vec<(String, i64)>, String> {
     let mut totals: Vec<(String, i64)> = Vec::new();
     for entry in row
         .get("cost")
@@ -1301,6 +1363,11 @@ fn cost_pairs(row: &Value) -> Vec<(String, i64)> {
         .into_iter()
         .flatten()
     {
+        if let Some(when) = entry.get("when") {
+            if !truth(view, actor, row, when)? {
+                continue;
+            }
+        }
         let rid = text(entry.get("resource"));
         let amount = entry.get("amount").and_then(i64_of).unwrap_or(1);
         if let Some(found) = totals.iter_mut().find(|(id, _)| id == &rid) {
@@ -1309,10 +1376,10 @@ fn cost_pairs(row: &Value) -> Vec<(String, i64)> {
             totals.push((rid, amount));
         }
     }
-    totals
+    Ok(totals)
 }
 
-fn py_key(parts: &[Value]) -> String {
+pub(crate) fn py_key(parts: &[Value]) -> String {
     let mut out = String::from("[");
     for (index, part) in parts.iter().enumerate() {
         if index > 0 {

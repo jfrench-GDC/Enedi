@@ -27,6 +27,7 @@ pub mod graph_mirror;
 pub mod host_http;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_store;
+pub mod journeys;
 pub mod kernel;
 pub mod knowledge;
 pub mod library;
@@ -317,6 +318,38 @@ mod python {
     #[pyfunction]
     fn resolve_check(request: &str) -> PyResult<String> {
         checks::evaluate(request).map_err(PyValueError::new_err)
+    }
+    /// The authored journeys with the World and Kit pages read in, the checks
+    /// on them, or the document a table plays.
+    #[pyfunction]
+    fn author_journeys(step: &str, document: &str, world: &str, kit: &str) -> PyResult<String> {
+        let read = |raw: &str| decode::<Value>(raw);
+        let document = read(document)?;
+        let out = match step {
+            "gather" => crate::journeys::gather(&document, &read(world)?, &read(kit)?),
+            "diagnose" => serde_json::to_value(crate::journeys::diagnose(&document))
+                .map_err(|err| err.to_string()),
+            "expand" => crate::journeys::expand(&document),
+            // The opening screen of each seat when this document is tried out.
+            "try" => {
+                let table: Value = read(world)?;
+                let people: Vec<crate::journeys::desk::Person> =
+                    serde_json::from_value(table["people"].clone())
+                        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+                let seed = table["seed"].as_str().unwrap_or("");
+                crate::journeys::desk::Desk::new(&document, people, seed).and_then(|desk| {
+                    desk.people()
+                        .iter()
+                        .filter(|person| person.kind == "pc")
+                        .map(|person| Ok((person.id.clone(), desk.panel(&person.id)?)))
+                        .collect::<Result<serde_json::Map<_, _>, String>>()
+                        .map(Value::Object)
+                })
+            }
+            other => Err(format!("unknown journeys step {other}")),
+        };
+        out.map(|value| value.to_string())
+            .map_err(PyValueError::new_err)
     }
     #[pyfunction]
     fn project_frame(request: &str) -> PyResult<String> {
@@ -757,6 +790,7 @@ mod python {
         m.add_function(wrap_pyfunction!(run_gm_desk, m)?)?;
         m.add_function(wrap_pyfunction!(decide_clock, m)?)?;
         m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
+        m.add_function(wrap_pyfunction!(author_journeys, m)?)?;
         m.add_function(wrap_pyfunction!(compare_state, m)?)?;
         m.add_function(wrap_pyfunction!(fingerprint, m)?)?;
         m.add_function(wrap_pyfunction!(replay_step, m)?)?;

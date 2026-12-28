@@ -480,7 +480,6 @@ PROFILES = {
     "ember-lite": {
         **_BASE,
         "check_program": "addition",
-        "action_programs": {"attack": "ember_attack"},
         "id": "ember-lite",
         "name": "Ember-Lite",
         "family": "ember",
@@ -1093,9 +1092,16 @@ def _with_catalog_kit(key: str, kit: dict) -> dict:
     return kits.normalize_kit(out)
 
 
-def _studio_document(document: dict) -> dict:
-    """Allow a definition-only draft. It cannot become a campaign plan."""
+def _studio_document(document: dict, profile: dict | None = None) -> dict:
+    """Allow a definition-only draft. It cannot become a campaign plan.
+
+    ``profile`` supplies the World and Kit pages. A journey reads its places,
+    climates and names from there, so they are written once.
+    """
     from . import procedures
+    if document.get("journeys") is not None and profile is not None:
+        from . import core_bridge
+        document = core_bridge.journeys("gather", document, profile.get("world"), profile.get("kit"))
     if document.get("procedures") == [] and (document.get("resources") or document.get("tracks")):
         # Use the same definition checks as a full document without installing a dummy action.
         errors = [d for d in procedures.publication_errors(document)
@@ -1118,8 +1124,8 @@ def _attach_procedures(merged: dict, overlay: dict | None) -> None:
     posted = (overlay or {}).get("procedures")
     if isinstance(posted, dict):
         try:
-            merged["procedures"] = _studio_document(posted)
-            if not merged["procedures"]["procedures"]:
+            merged["procedures"] = _studio_document(posted, merged)
+            if not merged["procedures"]["procedures"] and not merged["procedures"].get("journeys"):
                 return
         except procedures.ProcedureError as exc:
             merged["runtime_status"] = "invalid"
@@ -1372,6 +1378,24 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     return merged
 
 
+SHEET_ATTACK = "sheet_attack"
+
+
+def action_program(name: str, binding: str, settings: dict) -> dict:
+    """Read one declared action program and freeze the numbers it runs with."""
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+        raise ValueError("Invalid action program name")
+    if not isinstance(binding, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", binding):
+        raise ValueError("Invalid action program reference")
+    source = Path(__file__).with_name("checks") / f"{binding}.json"
+    action = json.loads(source.read_text(encoding="utf-8"))
+    return {
+        "program": action["program"],
+        "rules": {k: settings.get(k, v) for k, v in (action.get("defaults") or {}).items()},
+        "effects": list(action.get("effects") or []),
+    }
+
+
 def check_snapshot(ruleset: str) -> dict | None:
     """Freeze the declared check and numeric settings when a new table opens."""
     from .state import _spec_digest
@@ -1414,22 +1438,10 @@ def check_snapshot(ruleset: str) -> dict | None:
         spec["costs"] = definition["costs"]
     if definition.get("opposed"):
         spec["opposed"] = True
-    actions = {}
-    for name, binding in (base.get("action_programs") or {}).items():
-        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name):
-            raise ValueError("Invalid action program name")
-        if not isinstance(binding, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", binding):
-            raise ValueError("Invalid action program reference")
-        action_source = Path(__file__).with_name("checks") / f"{binding}.json"
-        action = json.loads(action_source.read_text(encoding="utf-8"))
-        pinned = {
-            "program": action["program"],
-            "rules": {k: settings.get(k, v) for k, v in (action.get("defaults") or {}).items()},
-            "effects": list(action.get("effects") or []),
-        }
-        actions[name] = pinned
-    if actions:
-        spec["actions"] = actions
+    # Every sheet can swing. A profile names its own blow to replace the shared one.
+    programs = {"attack": SHEET_ATTACK, **(base.get("action_programs") or {})}
+    actions = {name: action_program(name, binding, settings) for name, binding in programs.items()}
+    spec["actions"] = actions
     if frame_binding is not None:
         from .frame_play import catalogue_program
 
@@ -1771,7 +1783,7 @@ def _save_profile(posted: dict) -> dict:
             out["procedures_history"] = history[-8:]
         stored_rules = None
     elif intent == "replace" and isinstance(posted.get("procedures"), dict):
-        out["procedures"] = _studio_document(posted["procedures"])
+        out["procedures"] = _studio_document(posted["procedures"], out)
         stored_rules = out["procedures"]
     elif isinstance(posted.get("procedures"), dict):
         from . import procedure_sets
@@ -1804,7 +1816,7 @@ def _save_profile(posted: dict) -> dict:
             # save is not permission to replace the stored one.
             out["procedures"] = stored_rules
         else:
-            out["procedures"] = _studio_document(document)
+            out["procedures"] = _studio_document(document, out)
     elif stored_rules is not None:
         out["procedures"] = stored_rules
     if "procedures_history" not in out and isinstance(saved.get("procedures_history"), list):

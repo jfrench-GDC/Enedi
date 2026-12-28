@@ -1152,7 +1152,7 @@ def test_requirement_15_catalog_lantern_fixture_parks_leftover_attack(tmp_path):
             assert saved.entities["pc"].hp == before["pc"].hp
             assert saved.entities["mark"].hp == before["mark"].hp
             assert saved.procedure_state["pending"]["kind"] == "waiting_roll"
-            assert saved.procedure_state["pending"]["route"] == "attack"
+            assert saved.procedure_state["pending"]["route"] == "pinned"
             assert saved.procedure_state["pending"]["spec"]["command_id"] == "leftover-blow"
 
         with StateStore(str(path), enable_mirror=False) as store:
@@ -1200,7 +1200,7 @@ def test_requirement_15_wave3_overlay_without_attack_still_parks_engine_attack(r
             saved = store.load_campaign(f"{ruleset}-left-attack")
             assert saved.entities["ada"].hp == before["ada"].hp
             assert saved.entities["bo"].hp == before["bo"].hp
-            assert saved.procedure_state["pending"]["route"] == "attack"
+            assert saved.procedure_state["pending"]["route"] == "pinned"
 
         with StateStore(str(path), enable_mirror=False) as store:
             engine = Engine(

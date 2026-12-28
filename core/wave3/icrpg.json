@@ -1302,7 +1302,7 @@
       "id": "effort",
       "label": "Effort",
       "min": 0,
-      "max": 20,
+      "max": 24,
       "initial": 0,
       "owner": "personal"
     },
