@@ -5,6 +5,7 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pressToSend } from "../../core/tests/desk_press.mjs";
 
 const root = resolve(__dirname, "../..");
 
@@ -60,20 +61,20 @@ test("a player stops the GM's reply and asks again", async ({ page }) => {
     });
     await page.goto(`http://${address}/join?k=guest-token`);
     const button = (name: string | RegExp) => page.getByRole("button", { name }).first();
-    await button(/Ada/).press("Enter");
+    await pressToSend(button(/Ada/), "/api/seats/claim");
     // Studio draws its own fields, so a line is typed and not filled in.
     const line = page.getByRole("textbox", { name: "Talk, look, act…" });
     await line.focus();
     await page.keyboard.type("I listen at the door.", { delay: 20 });
     await button("Send").press("Enter");
     await expect.poll(() => held.length, { timeout: 20_000 }).toBe(1);
-    await button("Stop the GM").press("Enter");
+    await pressToSend(button("Stop the GM"), "/api/turn/stop");
     await expect(page.getByText(/The GM was stopped/).first()).toBeVisible({ timeout: 20_000 });
     await expect(button("Stop the GM")).toHaveCount(0);
 
     // The late reply is for nobody. The line is back in its box, to ask again.
     say("You fall into the sea.");
-    await expect(line).toHaveText("I listen at the door.");
+    await expect(line).toHaveValue("I listen at the door.");
     await button("Send").press("Enter");
     await expect.poll(() => held.length, { timeout: 20_000 }).toBe(1);
     say("Someone hums behind it.");

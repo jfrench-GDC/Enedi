@@ -18,7 +18,7 @@ Baseline [main at a7ed53e](https://github.com/jfrench-GDC/Enedi/tree/a7ed53e5200
 
 ## Delivery order
 
-The M milestones below sequence the original P phases and numbered requirements. M labels are planning references. They do not replace the locked IDs or change their acceptance text. Track work by both milestone and requirement. M0 is signed off at eb0747607157c80852b5fdb6aeef80ebc04960de. M1 is signed off at 25f84b7e71181c6072c38861f51ef8e59469d6a1. M3 was signed off again at 8838b00de9fe274133be57e5400684bd3db15d78. Requirement 25 was reopened and then accepted against 1b5b811. M2 and M4–M8 remain unsigned.
+The M milestones below sequence the original P phases and numbered requirements. M labels are planning references. They do not replace the locked IDs or change their acceptance text. Track work by both milestone and requirement. M0 is signed off at eb0747607157c80852b5fdb6aeef80ebc04960de. M1 is signed off at 25f84b7e71181c6072c38861f51ef8e59469d6a1. M3 was signed off again at 8838b00de9fe274133be57e5400684bd3db15d78. Requirement 25 was reopened and then accepted against 1b5b811. M5 is signed off at 2aca6116edcf1ba6d18c33111f8458b36af2b8b9. M2, M4 and M6–M8 remain unsigned.
 
 | Order | Deliverable | Existing work it advances |
 |---|---|---|
@@ -161,7 +161,7 @@ M4 is not signed off. Presence now persists with the campaign file. The native h
 
 ## M5 — Integrations, content and clients
 
-M5 is not signed off. The work is in place. An independent review of `b679ccd` and a second look at the fixes found thirteen problems, which are fixed with a test for each behaviour. The commit to sign off is a later one, so the reviewer checks that one again. Requirements 21, 23, 27 and 28 each bind one test in `engine/tests/test_m5_requirements.py`, which runs the Rust proofs that name the requirement.
+M5 is signed off in the record below. An independent review of `b679ccd` and a second look at the fixes found thirteen problems, which are fixed with a test for each behaviour. The reviewer then confirmed the signed commit. Requirements 21, 23, 27 and 28 each bind one test in `engine/tests/test_m5_requirements.py`, which runs the Rust proofs that name the requirement.
 
 - **AI, voice and media.** Rust builds the GM prompt, applies what a model proposes through the same checks as a person, and transcribes speech. A table with no model plays to its ending. A scenario's ending place now closes the story once no aim that a seat can see is open. The story is lost when none of those aims was met, and an ending that is reached stays. The player who spoke, or the GM, can stop a model's reply: the line stays, and a late reply is dropped. The browser microphone asks for permission, and it can be cancelled, refused and tried again.
 - **Content.** One reader and one writer serve the desktop, the browser and `enedi_content` in a terminal. A stale or failed save changes nothing. A PDF import names the text that it could not place.
@@ -170,9 +170,13 @@ M5 is not signed off. The work is in place. An independent review of `b679ccd` a
 
 What stays open by design: catalogue families keep their Python builtins (requirement 24), so Studio starts an interpreter for those games only. The table does not play a scene's sound triggers, so Studio refuses to save them and says so. A catalogue game's reply cannot be stopped, because its worker answers one request at a time. A Book entry whose roll shape Engine cannot express stays in the Book.
 
-- [ ] Port AI provider adapters, GM assistance, context assembly, voice transcription, speech, audio and media orchestration. Exercise missing models, offline use, cancelling, retries and provider failure. A complete human-led game must work without AI. Provider output cannot author authoritative state or bypass validation.
-- [ ] Move scenario and rules authoring, YAML and JSON import/export, PDF extraction, pack conversion, asset handling, publication and validation to Rust. Prove semantic round trips, credits, stable references and actionable diagnostics for unsupported inputs.
+- [x] Port AI provider adapters, GM assistance, context assembly, voice transcription, speech, audio and media orchestration. Exercise missing models, offline use, cancelling, retries and provider failure. A complete human-led game must work without AI. Provider output cannot author authoritative state or bypass validation.
+- [x] Move scenario and rules authoring, YAML and JSON import/export, PDF extraction, pack conversion, asset handling, publication and validation to Rust. Prove semantic round trips, credits, stable references and actionable diagnostics for unsupported inputs.
 - [ ] Remove interpreter discovery and Python subprocesses from Studio. Replace browser desk, demo and site application logic with Rust/Wasm where it runs in the browser. Keep semantic markup and styling. Use shared Rust types for client protocols and isolate platform-specific bindings. Test supported browsers, assistive input, offline failure and version mismatch.
+
+The third item stays unchecked because Studio still starts an interpreter for catalogue games. That part closes when those games' rules run in Rust. The rest of the item is in place.
+
+**M5 sign-off.** Signed off by the product owner on 28 Dec 2026, on `2aca6116edcf1ba6d18c33111f8458b36af2b8b9`. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. Python 3.13.18. On Linux, `python tools/agent_ci.py` from the repository root exited 0. Engine pytest: 2605 passed, 0 failed, 2 skipped (`tests/test_core_bridge.py`, skipped because the Rust core is installed, and `tests/test_m2_studio_journeys.py`, where Studio sends the book). Rules pytest: 1017 passed, 0 failed, 2 skipped. Core: 515 passed, 0 failed, with rustfmt and clippy clean. Studio: 429 passed, 0 failed, 19 ignored. Procedure tapes: 461/461 for Python and 461/461 for `--executor rust`. Browser tests in Chromium, Firefox and WebKit: 27 Studio pages, 51 desks and 9 live tables passed. GitHub passed every check on that commit, and its macOS Studio run passed its tests and built the package. This record is the commit after that SHA.
 
 ## M6 — Retire the interpreter safely
 
@@ -651,12 +655,12 @@ Apply these throughout the migration and subsequent product work.
 11. Preserve existing campaigns throughout migration.
 12. Complete the dedicated visual overhaul after the underlying architecture stabilises.
 
-**Next change.** Close M2.0 alongside the seated work before certifying any family. M0, M1, and M3 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
+**Next change.** Close M2.0 alongside the seated work before certifying any family. M0, M1, M3, and M5 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
 
 ## Development quality enforcement
 
 `enedi-check` and `.githooks` are the development-level checks: the staged snapshot for Rust formatting and acceptance, secrets, conflict markers, JSON/YAML/TOML parse, protected fixtures, and the migration heuristics in `quality.toml`. `just check` is that fast check. `just verify` remains the broader acceptance, contrast, Rust, and browser bundle. Neither is milestone acceptance, and neither is a release. The Linux `enedi-check` job runs the same checker on the pull-request range.
 
-Milestone acceptance stays `python tools/agent_ci.py` (`just verify-milestone`) until a Rust replacement of that script exists. A green hook does not sign a milestone off. M0, M1, and M3 are signed off. Requirement 25 was accepted against `1b5b811`. M2 is not.
+Milestone acceptance stays `python tools/agent_ci.py` (`just verify-milestone`) until a Rust replacement of that script exists. A green hook does not sign a milestone off. M0, M1, M3, and M5 are signed off. Requirement 25 was accepted against `1b5b811`. M2 is not.
 
 Release acceptance stays an independent macOS and Windows install, including packaging and cross-platform regression tests. `just verify-release` runs `python -m tools.quality.commands verify-release`, which fails while a stage is unbuilt. That command is not the packaging run. A skipped check is not a pass. Hooks can be bypassed; CI keeps the milestone script and the Quality workflow.
