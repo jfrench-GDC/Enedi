@@ -253,18 +253,20 @@ mod python {
     }
 
     /// The status, type, headers and bytes a host answers with.
+    type AssetPart<'py> = (
+        u16,
+        &'static str,
+        Vec<(String, String)>,
+        Bound<'py, PyBytes>,
+    );
+
     #[pyfunction]
     fn asset_part<'py>(
         py: Python<'py>,
         root: &str,
         path: &str,
         range: &str,
-    ) -> PyResult<(
-        u16,
-        &'static str,
-        Vec<(String, String)>,
-        Bound<'py, PyBytes>,
-    )> {
+    ) -> PyResult<AssetPart<'py>> {
         crate::asset_file::part(std::path::Path::new(root), path, range)
             .map(|part| {
                 let body = PyBytes::new(py, &part.body);
