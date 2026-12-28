@@ -73,22 +73,35 @@ fn location_cut(entries: &[Value]) -> usize {
     cut
 }
 
-fn case_over(state: &Value) -> bool {
-    state.get("won").and_then(|v| v.as_bool()).unwrap_or(false)
-        || state.get("dead").and_then(|v| v.as_bool()).unwrap_or(false)
-        || state
-            .pointer("/quorum/locked")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-        || state
-            .pointer("/quorum/failed")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
+/// The words for a game that has ended, or nothing while it goes on.
+pub fn ending(state: &Value) -> &'static str {
+    let quorum = |key: &str| state.pointer(&format!("/quorum/{key}")) == Some(&Value::Bool(true));
+    let dead = state.pointer("/pc/dead") == Some(&Value::Bool(true));
+    match state.get("status").and_then(Value::as_str) {
+        Some("won") => "won",
+        Some("lost") => "lost",
+        _ if quorum("locked") => "won",
+        _ if quorum("failed") || dead => "lost",
+        _ => "",
+    }
+}
+
+/// The line that closes the story for everyone at the table.
+pub fn ending_html(state: &Value) -> String {
+    let words = match ending(state) {
+        "won" => "Case closed",
+        "lost" => "The game is over",
+        _ => return String::new(),
+    };
+    let kind = ending(state);
+    format!(
+        r#"<div class="callout {kind}" role="status"><div class="verb">The end</div><div class="item">{words}</div></div>"#
+    )
 }
 
 fn narrative_beat(state: &Value, entries: &[Value]) -> Vec<Value> {
     let here = entries[location_cut(entries)..].to_vec();
-    if case_over(state) {
+    if !ending(state).is_empty() {
         return here
             .into_iter()
             .filter(|entry| {
@@ -340,6 +353,15 @@ mod tests {
         assert!(visible_entry(
             &json!({"role": "gm", "text": "The dock is wet."})
         ));
+    }
+
+    #[test]
+    fn a_game_that_has_ended_says_so() {
+        assert_eq!(ending_html(&json!({"status": "active"})), "");
+        let won = json!({"status": "won"});
+        assert!(ending_html(&won).contains("Case closed"));
+        let lost = json!({"status": "active", "quorum": {"failed": true}});
+        assert!(ending_html(&lost).contains("The game is over"));
     }
 
     #[test]

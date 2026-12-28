@@ -488,10 +488,20 @@ fn harbour_desk(
     std::sync::Arc<enedi_core::native_host::NativeHost>,
     std::net::SocketAddr,
 ) {
+    scenario_desk(dir, HARBOUR)
+}
+
+fn scenario_desk(
+    dir: &std::path::Path,
+    scenario: &str,
+) -> (
+    std::sync::Arc<enedi_core::native_host::NativeHost>,
+    std::net::SocketAddr,
+) {
     use enedi_core::native_host::{serve, serve_forever, NativeHost};
     std::fs::create_dir_all(dir).unwrap();
     let path = dir.join("harbour.yaml");
-    std::fs::write(&path, HARBOUR).unwrap();
+    std::fs::write(&path, scenario).unwrap();
     let campaign = campaign_from_scenario(&path, "harbour").unwrap();
     let store = dir.join("table.sqlite");
     let host = std::sync::Arc::new(
@@ -654,6 +664,59 @@ fn call_saved(path: &str) -> Value {
     let request = json!({"op": "restore", "path": path, "campaign_id": "harbour"});
     let reply: Value = serde_json::from_str(&session_host(&request.to_string()).unwrap()).unwrap();
     reply["state"]["campaigns"]["harbour"].clone()
+}
+
+/// No provider is set up here, so a person makes every decision to the end.
+#[test]
+fn requirement_21_a_person_runs_the_whole_game_to_its_ending_without_a_model() {
+    let dir = std::env::temp_dir().join(format!("enedi-whole-game-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let harbour = HARBOUR.replace(
+        "starting_location: quay",
+        "starting_location: quay\nending_location: lane",
+    );
+    let (host, addr) = scenario_desk(&dir, &harbour);
+    let (_, _, gm) = call(addr, "dm_token=host-token", "GET", "/api/state", json!({}));
+    let mut jars = Vec::new();
+    for seat in ["ada", "bram"] {
+        let (_, _, jar) = call(addr, "dm_token=guest-token", "GET", "/api/state", json!({}));
+        let claim = json!({"seat": seat});
+        jars.push(call(addr, &jar, "POST", "/api/seats/claim", claim).2);
+    }
+    let does = |jar: &str, path: &str, body: Value| {
+        let (status, reply, _) = call(addr, jar, "POST", path, body.clone());
+        assert_eq!(status, 200, "{path} {body}: {reply}");
+        reply
+    };
+    let rules = |body: Value| does(&gm, "/api/gm/act", body);
+    let status = |jar: &str| call(addr, jar, "GET", "/api/state", json!({})).1["status"].clone();
+
+    // The party passes the ending place early. The aim is open, so play goes on.
+    does(&jars[0], "/api/move", json!({"location": "lane"}));
+    assert_eq!(status(&jars[0]), "active");
+    does(&jars[1], "/api/move", json!({"location": "quay"}));
+    does(&jars[0], "/api/examine", json!({"feature": "crate"}));
+    does(&jars[0], "/api/take", json!({"item": "ledger"}));
+    does(&jars[1], "/api/talk", json!({"npc": "mara"}));
+    rules(json!({"op": "reveal_fact", "fact": "tide-table", "to": "ada"}));
+    does(&jars[0], "/api/move", json!({"location": "vault"}));
+    rules(json!({"op": "objective", "name": "Open the vault", "status": "complete"}));
+    does(&jars[0], "/api/move", json!({"location": "quay"}));
+    assert_eq!(status(&jars[1]), "active");
+    does(&jars[1], "/api/move", json!({"location": "lane"}));
+    for jar in [&gm, &jars[0], &jars[1]] {
+        assert_eq!(status(jar), "won");
+    }
+
+    // A new aim takes the story up again, and the ending is kept in the save.
+    rules(json!({"op": "objective", "name": "Open the vault", "status": "open"}));
+    assert_eq!(status(&jars[0]), "active");
+    rules(json!({"op": "objective", "name": "Open the vault", "status": "failed"}));
+    drop(host);
+    let store = dir.join("table.sqlite");
+    let saved = enedi_core::library::saved_campaign(store.to_str().unwrap(), "harbour").unwrap();
+    assert_eq!(saved["status"], "won");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
