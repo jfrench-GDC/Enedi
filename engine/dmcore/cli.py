@@ -202,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--force", action="store_true", help="run despite validation warnings")
     args = p.parse_args(argv)
     if not (args.validate or args.rust_import or args.print_state or args.demo):
-        from .serve import start_native_live
+        from .serve import start_native_live, table_ai_env
 
         campaign = args.resume or args.campaign or f"campaign-{os.getpid()}"
         native = start_native_live(
@@ -215,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
             seed=args.seed,
             token=None,
             guest_token=None,
+            ai=table_ai_env(args.provider, model=args.model, manual=args.manual),
         )
         if native is not None:
             return native

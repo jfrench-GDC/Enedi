@@ -21,6 +21,7 @@ impl CatalogWorker {
         campaign_id: &str,
         reset: bool,
         seed: Option<&str>,
+        manual: bool,
     ) -> Result<Self, String> {
         let python = python_program();
         let engine = engine_dir();
@@ -39,7 +40,6 @@ impl CatalogWorker {
             .arg(&catalog_db)
             .arg("--campaign")
             .arg(campaign_id)
-            .arg("--manual")
             .current_dir(&engine)
             .env("PYTHONPATH", python_path(&engine))
             .env("PYTHONUTF8", "1")
@@ -52,6 +52,9 @@ impl CatalogWorker {
         // The desk goes on serving the library in DM_CONTENT.
         if let Ok(content) = std::env::var("ENEDI_TABLE_CONTENT") {
             command.env("DM_CONTENT", content);
+        }
+        if manual {
+            command.arg("--manual");
         }
         if reset {
             command.arg("--reset");

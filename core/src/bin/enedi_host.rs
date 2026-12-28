@@ -5,6 +5,7 @@ use std::env;
 use std::sync::Arc;
 
 use enedi_core::native_host::{serve, serve_forever, NativeHost};
+use enedi_core::table_ai::TableAi;
 use serde_json::json;
 
 fn main() {
@@ -35,10 +36,12 @@ fn main() {
         }
     }
     let campaign = seed_campaign(&seed, &scenario, &campaign_id);
-    let host = NativeHost::open(&path, &campaign_id, campaign).unwrap_or_else(|err| {
-        eprintln!("{err}");
-        std::process::exit(1);
-    });
+    let host = NativeHost::open(&path, &campaign_id, campaign)
+        .unwrap_or_else(|err| {
+            eprintln!("{err}");
+            std::process::exit(1);
+        })
+        .with_ai(TableAi::from_env());
     if !scenario.is_empty()
         && enedi_core::scenario_seed::scenario_is_catalog(std::path::Path::new(&scenario))
             .unwrap_or(true)

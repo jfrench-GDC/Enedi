@@ -15,6 +15,7 @@ use crate::native_host::{HttpMessage, NativeHost};
 use crate::offers::offers;
 use crate::protocol::ProtocolHello;
 use crate::scenario_play;
+use crate::table_ai::{self, Turn};
 use crate::table_host::{cookie_token, stream_event};
 
 const CONN_COOKIE: &str = "enedi_conn";
@@ -22,6 +23,7 @@ const TOKEN_COOKIE: &str = "enedi_token";
 const SEAT_COOKIE: &str = "dm_seat";
 const CLAIM_COOKIE: &str = "dm_claim";
 const GM_COOKIE: &str = "dm_gm";
+const STILL_ANSWERING: &str = "The GM is still answering. Wait for the reply, then try again.";
 
 pub struct DeskReply {
     pub status: u16,
@@ -64,13 +66,7 @@ fn is_desk_page(http: &HttpMessage) -> bool {
 }
 
 fn desk_page(host: &NativeHost, http: &HttpMessage) -> DeskReply {
-    let supplied = query_value(&http.query, "k").unwrap_or("");
-    let cookie = cookie_token(header(http, "cookie"));
-    let token = if !supplied.is_empty() {
-        supplied
-    } else {
-        cookie
-    };
+    let token = request_token(http);
     let gm_page = http.path == "/gm";
     let role = token_role(host, token);
     if role.is_none() {
@@ -86,7 +82,7 @@ fn desk_page(host: &NativeHost, http: &HttpMessage) -> DeskReply {
         return html(404, "The player desk is not built.", Vec::new());
     };
     let mut cookies = Vec::new();
-    if !supplied.is_empty() {
+    if let Some(supplied) = query_value(&http.query, "k") {
         cookies.push(cookie_pair("dm_token", supplied));
         if gm_page {
             cookies.push(cookie_pair(GM_COOKIE, "1"));
@@ -181,7 +177,12 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
             })
         }
         ("GET", "/api/stream") => with_session(host, http, |session| stream_payload(host, session)),
-        ("GET", "/api/turn-status") => json_reply(200, json!({"pending": false}), Vec::new()),
+        ("GET", "/api/turn-status") => {
+            if token_role(host, request_token(http)).is_none() {
+                return json_reply(403, json!({"error": "join the table first"}), Vec::new());
+            }
+            json_reply(200, json!({"pending": host.turn_pending()}), Vec::new())
+        }
         _ => with_session(host, http, |session| {
             if host.has_catalog() && http.path.starts_with("/api/") {
                 return catalog_reply(host, session, http);
@@ -210,14 +211,12 @@ fn with_session(
     }
 }
 
+fn request_token(http: &HttpMessage) -> &str {
+    query_value(&http.query, "k").unwrap_or_else(|| cookie_token(header(http, "cookie")))
+}
+
 fn ensure_session(host: &NativeHost, http: &HttpMessage) -> Result<DeskSession, DeskReply> {
-    let supplied = query_value(&http.query, "k").unwrap_or("");
-    let cookie = cookie_token(header(http, "cookie"));
-    let token = if !supplied.is_empty() {
-        supplied
-    } else {
-        cookie
-    };
+    let token = request_token(http);
     let Some(role) = token_role(host, token) else {
         return Err(json_reply(
             403,
@@ -422,13 +421,40 @@ fn catalog_call(
     } else {
         serde_json::from_str(&http.body).unwrap_or(json!({}))
     };
-    host.catalog_request(json!({
+    let request = json!({
         "method": http.method,
         "path": http.path,
         "seat": session.seat,
         "gm": session.role == "gm",
         "body": body,
-    }))
+    });
+    // The worker narrates and answers one request at a time. While it narrates,
+    // a desk is shown what it last read, and a change waits for the reply.
+    if http.method.eq_ignore_ascii_case("GET") {
+        let key = format!("{} {} {}", session.role, session.seat, http.path);
+        if host.turn_pending() {
+            if let Some(mut view) = host.catalog_view(&key) {
+                view["turn_pending"] = json!(true);
+                return Ok((200, view));
+            }
+        }
+        let (status, view) = host.catalog_request(request)?;
+        if status == 200 {
+            host.remember_catalog_view(key, &view);
+        }
+        return Ok((status, view));
+    }
+    let _pending = if http.path == "/api/turn" && host.table_ai().is_some() {
+        match host.begin_turn() {
+            Some(turn) => Some(turn),
+            None => return Ok((409, json!({"error": STILL_ANSWERING}))),
+        }
+    } else if host.turn_pending() {
+        return Ok((409, json!({"error": STILL_ANSWERING})));
+    } else {
+        None
+    };
+    host.catalog_request(request)
 }
 
 fn overlay_catalog_session(
@@ -723,25 +749,35 @@ fn run_turn(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Des
             session.cookies.clone(),
         );
     }
-    let noted = host.client_request(json!({
-        "op": "transcript",
-        "connection_id": session.connection_id,
-        "connection_token": session.connection_token,
-        "text": text,
-    }));
-    match noted {
-        Ok(reply) if reply.get("ok") == Some(&json!(true)) => {
-            match desk_state(host, session, http) {
-                Ok(state) => json_reply(200, state, session.cookies.clone()),
-                Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
-            }
+    // The GM desk narrates. Everything else typed at the table is a player.
+    let said = if session.role == "gm" && body.get("as") == Some(&json!("gm")) {
+        match table_ai::narrate(host, &session.connection_id, text) {
+            Ok(()) => Turn::Done,
+            Err(message) => Turn::Refused(message),
         }
-        Ok(reply) => json_reply(
-            400,
-            json!({"error": reply.get("message").and_then(Value::as_str).unwrap_or("the table refused that line")}),
-            session.cookies.clone(),
-        ),
-        Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
+    } else {
+        table_ai::turn(
+            host,
+            &session.connection_id,
+            &session.connection_token,
+            &session.seat,
+            text,
+        )
+    };
+    let (status, error) = match said {
+        Turn::Done => (200, None),
+        Turn::Busy => (409, Some(STILL_ANSWERING.to_string())),
+        Turn::Refused(message) => (400, Some(message)),
+        Turn::Unanswered(message) => (502, Some(message)),
+    };
+    let cookies = session.cookies.clone();
+    match (desk_state(host, session, http), error) {
+        (Ok(state), None) => json_reply(200, state, cookies),
+        (Ok(state), Some(error)) => {
+            json_reply(status, json!({"error": error, "state": state}), cookies)
+        }
+        (Err(message), None) => json_reply(400, json!({"error": message}), cookies),
+        (Err(_), Some(error)) => json_reply(status, json!({"error": error}), cookies),
     }
 }
 
@@ -823,6 +859,7 @@ fn desk_state(
         "turn_order": snapshot.get("turn_order").cloned().unwrap_or(json!([])),
         "state_revision": revision_of(&snapshot),
         "join": "/join",
+        "turn_pending": host.turn_pending(),
     });
     if campaign.get("scenario").is_some_and(Value::is_object) {
         show_scenario(&mut state, campaign, &view, session);
@@ -1908,7 +1945,7 @@ fn session_clone(session: &DeskSession) -> DeskSession {
     }
 }
 
-fn fresh_id(prefix: &str) -> String {
+pub(crate) fn fresh_id(prefix: &str) -> String {
     let mut bytes = [0u8; 8];
     let _ = getrandom::getrandom(&mut bytes);
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();

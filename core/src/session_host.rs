@@ -148,7 +148,12 @@ pub fn session_host(request: &str) -> Result<String, String> {
             &request.role,
         ),
         "tokens" => set_tokens(&state, &request.host_token, &request.guest_token),
-        "transcript" => append_transcript(&state, &request.connection_id, &request.text),
+        "transcript" => append_transcript(
+            &state,
+            &request.connection_id,
+            &request.text,
+            request.role.as_str() == Some("gm"),
+        ),
         "fail_save" => fail_save(&state),
         "cancel" => cancel_pending(&state, &request.connection_id, &request.command),
         "shutdown" => shutdown(&state),
@@ -1220,7 +1225,12 @@ fn set_tokens(state: &HostState, host_token: &Value, guest_token: &Value) -> Val
     )
 }
 
-fn append_transcript(state: &HostState, connection_id: &Value, text: &Value) -> Value {
+fn append_transcript(
+    state: &HostState,
+    connection_id: &Value,
+    text: &Value,
+    narrated: bool,
+) -> Value {
     match session_campaign(state, connection_id) {
         Ok((connection_id, campaign_id, _)) => {
             let text = text.as_str().unwrap_or("").trim();
@@ -1233,10 +1243,13 @@ fn append_transcript(state: &HostState, connection_id: &Value, text: &Value) -> 
                 );
             }
             let mut next = state.clone();
-            next.transcript.push(json!({
-                "connection_id": connection_id,
-                "text": text,
-            }));
+            let mut line = json!({"connection_id": connection_id, "text": text});
+            if narrated {
+                line["role"] = json!("gm");
+            } else if let Some(seat) = claimed_seat(state, &connection_id) {
+                line["seat"] = json!(seat);
+            }
+            next.transcript.push(line);
             let mut body = ok(
                 "TRANSCRIPT",
                 "recorded the transcript line".into(),

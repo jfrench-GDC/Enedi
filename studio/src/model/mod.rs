@@ -3299,7 +3299,11 @@ impl Studio {
             return;
         }
         self.desk_line = TextEdit::new("");
-        self.desk_act("/api/turn", serde_json::json!({ "text": text }));
+        let mut body = serde_json::json!({ "text": text });
+        if self.desk_face == DeskFace::Gm {
+            body["as"] = "gm".into();
+        }
+        self.desk_act("/api/turn", body);
     }
 
     pub fn reset_desk_campaign(&mut self) {

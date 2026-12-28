@@ -203,6 +203,32 @@ fn find_python() -> String {
         })
 }
 
+/// The chosen GM, in the settings the host and its worker read. A blank field
+/// leaves the usual choice. The key goes this way because arguments are visible
+/// to every program on the computer.
+fn ai_env(launch: &Launch) -> Vec<(&'static str, String)> {
+    if launch.manual {
+        return vec![("DM_TABLE_MANUAL", "1".into())];
+    }
+    let openai = launch.provider == "openai";
+    let mut env = vec![
+        ("DM_TABLE_MANUAL", String::new()),
+        ("DM_PROVIDER", launch.provider.clone()),
+        ("DM_DECIDER_MODEL", launch.decider.clone()),
+        ("DM_OLLAMA_URL", launch.ollama_url.clone()),
+    ];
+    if openai {
+        env.push(("DM_OPENAI_MODEL", launch.model.clone()));
+        env.push(("DM_OPENAI_URL", launch.api_url.clone()));
+        env.push(("DM_OPENAI_KEY", launch.api_key.clone()));
+    } else {
+        env.push(("DM_MODEL", launch.model.clone()));
+        env.push(("DM_NARRATOR_MODEL", launch.model.clone()));
+    }
+    env.retain(|(name, value)| *name == "DM_TABLE_MANUAL" || !value.is_empty());
+    env
+}
+
 pub fn native_host_args(
     database: &str,
     campaign_id: &str,
@@ -337,6 +363,9 @@ fn start_from(
         .env("DM_CONTENT", crate::hold::content_root())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    for (name, value) in ai_env(launch) {
+        command.env(name, value);
+    }
     if catalog {
         command.env("DM_PYTHON", worker_python());
     }
@@ -772,7 +801,12 @@ pub fn desk_http(
     let mut stream = TcpStream::connect(("127.0.0.1", port))
         .map_err(|err| format!("The native host did not answer: {err}"))?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(20)))
+        // A turn lasts as long as the model takes. The host gives up at 120 s.
+        .set_read_timeout(Some(Duration::from_secs(if path == "/api/turn" {
+            150
+        } else {
+            20
+        })))
         .map_err(|err| err.to_string())?;
     let cookie = stored_cookie(port, token, gm);
     let request = if payload.is_empty() {
@@ -2246,5 +2280,133 @@ pub mod tests {
         drop(bram);
         drop(resumed);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A model that answers every request with the same words, and hands over
+    /// what it was asked.
+    fn model_server(words: &'static str) -> (String, std::sync::mpsc::Receiver<String>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (heard, asked) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut bytes = Vec::new();
+                let mut chunk = [0; 4096];
+                loop {
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let length = head
+                            .to_ascii_lowercase()
+                            .lines()
+                            .find_map(|line| {
+                                line.strip_prefix("content-length:")?.trim().parse().ok()
+                            })
+                            .unwrap_or(0usize);
+                        if body.len() >= length {
+                            let _ = heard.send(text);
+                            break;
+                        }
+                    }
+                    match stream.read(&mut chunk) {
+                        Ok(read) if read > 0 => bytes.extend_from_slice(&chunk[..read]),
+                        _ => break,
+                    }
+                }
+                let body = json!({"choices": [{"message": {"content": words}}]}).to_string();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (url, asked)
+    }
+
+    /// The model picked in Studio's settings narrates both kinds of table, and
+    /// its key is on no command line and in no reply.
+    #[test]
+    fn the_model_studio_chose_runs_the_table() {
+        // Made here, so no shell or editor on this computer already shows it.
+        let key = format!("studio-model-{}", std::process::id());
+        let key = key.as_str();
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
+        let root = temp_root("studio-native-ai");
+        std::fs::create_dir_all(&root).unwrap();
+        let dock = root.join("dock.yaml");
+        std::fs::write(
+            &dock,
+            "id: dock\ntitle: Dock\nstarting_location: dock\nparty:\n- id: pc\n\
+             locations:\n- id: dock\n  name: Dock\n  description: Wet boards.\n\
+             procedures:\n- id: mark\n  player_action: true\n  steps:\n\
+             \x20 - op: set\n    name: note\n    type: boolean\n    value: {lit: true}\n",
+        )
+        .unwrap();
+        let minster = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
+        for (file, id) in [(dock, "dock"), (minster, "minster-requiem")] {
+            let (url, asked) = model_server("Rain drums on the boards.");
+            let chosen = Launch {
+                provider: "openai".into(),
+                model: "house-model".into(),
+                api_url: url,
+                api_key: key.into(),
+                manual: false,
+                ..launch()
+            };
+            let db = root.join(format!("{id}.sqlite"));
+            let desk = start(
+                file.to_str().unwrap(),
+                id,
+                &chosen,
+                true,
+                db.to_str().unwrap(),
+            )
+            .expect("the table starts");
+            let token = desk.token().to_string();
+            desk_http(
+                desk.port,
+                &token,
+                true,
+                "POST",
+                "/api/seats/claim",
+                Some(&json!({"seat": "pc"})),
+            )
+            .expect("claim pc");
+            #[cfg(target_os = "linux")]
+            assert!(
+                !command_lines().contains(key),
+                "the key is on a command line"
+            );
+            let state = desk_http(
+                desk.port,
+                &token,
+                true,
+                "POST",
+                "/api/turn",
+                Some(&json!({"text": "I listen to the weather."})),
+            )
+            .expect("the model answers");
+            let said = state["transcript"].to_string();
+            assert!(said.contains("I listen to the weather."), "{id}: {said}");
+            assert!(said.contains("Rain drums on the boards."), "{id}: {said}");
+            assert!(!state.to_string().contains(key));
+            let request = asked.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(request.contains("house-model"), "{id}");
+            assert!(request.contains(key), "{id}");
+            drop(desk);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn command_lines() -> String {
+        std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| std::fs::read(entry.path().join("cmdline")).ok())
+            .map(|line| String::from_utf8_lossy(&line).into_owned())
+            .collect()
     }
 }

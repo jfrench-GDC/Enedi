@@ -56,6 +56,8 @@ pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod table_ai;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
 pub mod try_it;
 pub mod voice;

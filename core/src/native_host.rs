@@ -4,8 +4,10 @@
 //! procedure commands, and projects each seat. A catalogue table asks a Python
 //! worker to apply glance, take, strike, and the other builtins.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -14,12 +16,26 @@ use serde_json::{json, Value};
 use crate::catalog_worker::CatalogWorker;
 use crate::session_host::session_host;
 use crate::store::Store;
+use crate::table_ai::TableAi;
 
 pub struct NativeHost {
     pub path: String,
     pub campaign_id: String,
     state: Mutex<Value>,
     catalog: Mutex<Option<CatalogWorker>>,
+    /// What each seat last read from the worker, shown while it is narrating.
+    catalog_views: Mutex<BTreeMap<String, Value>>,
+    ai: Option<TableAi>,
+    turn: AtomicBool,
+}
+
+/// One turn with the model. The table takes the next when this is dropped.
+pub struct PendingTurn<'a>(&'a AtomicBool);
+
+impl Drop for PendingTurn<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 impl NativeHost {
@@ -79,7 +95,42 @@ impl NativeHost {
             campaign_id: campaign_id.to_string(),
             state: Mutex::new(state),
             catalog: Mutex::new(None),
+            catalog_views: Mutex::new(BTreeMap::new()),
+            ai: None,
+            turn: AtomicBool::new(false),
         })
+    }
+
+    /// Let a model run this table. Without one, a person does.
+    pub fn with_ai(mut self, ai: Option<TableAi>) -> Self {
+        self.ai = ai;
+        self
+    }
+
+    pub fn table_ai(&self) -> Option<&TableAi> {
+        self.ai.as_ref()
+    }
+
+    /// Start a turn, unless one is already waiting for the model.
+    pub fn begin_turn(&self) -> Option<PendingTurn<'_>> {
+        self.turn
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+            .then_some(PendingTurn(&self.turn))
+    }
+
+    pub fn turn_pending(&self) -> bool {
+        self.turn.load(Ordering::Acquire)
+    }
+
+    pub fn remember_catalog_view(&self, key: String, view: &Value) {
+        if let Ok(mut views) = self.catalog_views.lock() {
+            views.insert(key, view.clone());
+        }
+    }
+
+    pub fn catalog_view(&self, key: &str) -> Option<Value> {
+        self.catalog_views.lock().ok()?.get(key).cloned()
     }
 
     pub fn start_catalog(
@@ -94,6 +145,7 @@ impl NativeHost {
             &self.campaign_id,
             reset,
             seed,
+            self.ai.is_none(),
         )?;
         *self.catalog.lock().map_err(|err| err.to_string())? = Some(worker);
         Ok(())
@@ -583,6 +635,8 @@ fn write_desk(stream: &mut TcpStream, reply: crate::native_desk::DeskReply) -> R
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
+        409 => "Conflict",
+        502 => "Bad Gateway",
         _ => "Error",
     };
     let mut headers = format!(

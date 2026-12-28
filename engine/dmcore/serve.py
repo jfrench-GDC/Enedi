@@ -74,7 +74,8 @@ from .author import (
 from .dice import Roller, attribute_points, validate_character_dice
 from .engine import (Engine, EngineError, affordability_gaps, player_rejection,
                      validate_vitals, VITALS_PER_LEVEL, vitals_budget)
-from .provider import Provider, build_provider
+from .provider import (OllamaProvider, Provider, RoutedProvider, ScriptedProvider,
+                       build_provider)
 from .scenario import CREATION_KEYS, load_scenario
 from .seats import CLAIM_COOKIE, SEAT_COOKIE, SeatRegistry, campaign_sidecar
 from .procedures import ProcedureError
@@ -5067,6 +5068,21 @@ def _catalog_state(app: App, seat: str, gm: bool) -> dict:
     return payload
 
 
+class ModelSilent(Exception):
+    """The model did not answer, so the turn is not saved."""
+
+
+def _answered_turn(app: App, text: str) -> dict:
+    state = app.turn(text)
+    rejections = app.session.turns[-1].rejections if app.session.turns else []
+    if any((row.get("action") or {}).get("type") == "provider" for row in rejections):
+        # The provider's own words can quote the request, so they stay here.
+        raise ModelSilent(
+            f"{getattr(app.provider, 'model', '') or 'The model'} did not answer, so nothing "
+            "happened. Check the model in Studio's settings, then try again.")
+    return state
+
+
 def catalog_dispatch(app: App, request: dict) -> tuple[int, dict]:
     """One catalogue desk request. Python builtins decide the outcome."""
     method = str(request.get("method") or "GET").upper()
@@ -5221,12 +5237,33 @@ def catalog_dispatch(app: App, request: dict) -> tuple[int, dict]:
         text = str(body.get("text") or "").strip()
         if not text:
             return 400, {"error": "say what you do"}
-        action = App.player_message if app.session.manual else App.turn
-        return 200, app.commit_action(action, text)
+        narrating = gm and body.get("as") == "gm"
+        action = App.player_message if app.session.manual and not narrating else _answered_turn
+        try:
+            return 200, app.commit_action(action, text)
+        except ModelSilent as exc:
+            return 502, {"error": str(exc), "state": app.state_payload()}
     return 400, {
         "error": "This table is on the native host. That catalog action is not on this host yet.",
         "state": app.state_payload() if seat or gm else {},
     }
+
+
+def worker_provider(manual: bool) -> Provider:
+    """The model the environment names. A chosen one is kept while its server is
+    down, so the table says so. Only ``auto`` falls back to a person."""
+    if manual:
+        return ScriptedProvider()
+    name = (os.environ.get("DM_PROVIDER") or "scripted").lower()
+    if name in ("ollama", "local"):
+        return OllamaProvider()
+    if name in ("routed", "split"):
+        return RoutedProvider(
+            OllamaProvider(model=os.environ.get("DM_DECIDER_MODEL")
+                           or "hf.co/LiquidAI/LFM2.5-230M-GGUF:Q4_K_M"),
+            OllamaProvider(model=os.environ.get("DM_NARRATOR_MODEL") or None),
+        )
+    return build_provider(name)
 
 
 def catalog_worker_main(args) -> int:
@@ -5234,10 +5271,14 @@ def catalog_worker_main(args) -> int:
     if args.db != ":memory:":
         os.makedirs(os.path.dirname(os.path.abspath(args.db)) or ".", exist_ok=True)
     try:
+        # The host leaves out --manual when a model runs the table. The model's
+        # settings are in the environment. With none running, a person does.
+        provider = worker_provider(args.manual)
         app = build_app(
             args.scenario, db=args.db, campaign_id=args.campaign,
-            provider=build_provider("scripted"), seed=args.seed, reset=args.reset,
-            token="catalog-worker", manual=True, validate=True, force=args.force,
+            provider=provider, seed=args.seed, reset=args.reset,
+            token="catalog-worker", manual=isinstance(provider, ScriptedProvider),
+            validate=True, force=args.force,
         )
     except (OSError, ValueError) as exc:
         print(exc, file=sys.stderr)
@@ -5292,6 +5333,21 @@ def native_host_bin() -> str | None:
     return None
 
 
+def table_ai_env(provider: str, *, model: str | None = None,
+                 decider: str | None = None, manual: bool = False) -> dict[str, str]:
+    """The chosen GM, in the settings the native host and its worker read."""
+    if manual:
+        return {"DM_TABLE_MANUAL": "1"}
+    env = {"DM_PROVIDER": provider, "DM_TABLE_MANUAL": ""}
+    if model:
+        env["DM_OPENAI_MODEL" if provider == "openai" else "DM_MODEL"] = model
+        if provider == "routed":
+            env["DM_NARRATOR_MODEL"] = model
+    if decider:
+        env["DM_DECIDER_MODEL"] = decider
+    return env
+
+
 def start_native_live(
     *,
     scenario: str,
@@ -5303,6 +5359,7 @@ def start_native_live(
     seed: int | None,
     token: str | None,
     guest_token: str | None,
+    ai: dict[str, str] | None = None,
 ) -> int | None:
     """Serve the live table from enedi_host. Python stays the catalogue worker."""
     binary = native_host_bin()
@@ -5320,6 +5377,7 @@ def start_native_live(
     env = os.environ.copy()
     env["ENEDI_HOST_TOKEN"] = host_token
     env["ENEDI_GUEST_TOKEN"] = guest
+    env.update(ai or {})
     env.setdefault("DM_PYTHON", sys.executable)
     engine = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     env.setdefault("DM_ENGINE_DIR", engine)
@@ -5407,7 +5465,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--host", default="0.0.0.0", help="bind address (127.0.0.1 = this PC only)")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--provider", choices=["auto", "ollama", "openai", "scripted", "routed"],
-                   default="auto")
+                   default=os.environ.get("DM_PROVIDER") or "auto")
     p.add_argument("--model", help="override the model name (the narrator, in routed mode)")
     p.add_argument("--decider",
                    help="model for the structured decision, in --provider routed "
@@ -5445,6 +5503,8 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         token=args.token,
         guest_token=None,
+        ai=table_ai_env(args.provider, model=args.model, decider=args.decider,
+                        manual=args.manual),
     )
     if native is not None:
         return native
