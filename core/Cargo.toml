@@ -10,6 +10,11 @@ crate-type = ["rlib", "cdylib"]
 [features]
 python = ["dep:pyo3", "dep:pyo3-build-config"]
 
+# Dictation decodes speech in this process with the official sherpa-onnx crate.
+# Its build script fetches the matching prebuilt library, so a plain build and
+# the browser build leave it out.
+dictation = ["dep:sherpa-onnx"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -40,6 +45,7 @@ uuid = { version = "1", features = ["serde"] }
 getrandom = "0.2"
 ed25519-dalek = { version = "3", default-features = false }
 libc = "0.2"
+sherpa-onnx = { version = "=2.0.4", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }

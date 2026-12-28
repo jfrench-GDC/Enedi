@@ -1886,8 +1886,7 @@ fn composer(s: &Studio, k: &Kit) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         )
-        // Dictation records on this computer; the browser build has no microphone path yet.
-        .children((!crate::net::IN_BROWSER).then(|| {
+        .child(
             col()
                 .size(36.0, 36.0)
                 .radius(18.0)
@@ -1911,8 +1910,8 @@ fn composer(s: &Studio, k: &Kit) -> El {
                 } else {
                     "Dictate"
                 })
-                .help(mic_help)
-        }))
+                .help(mic_help),
+        )
         .child(
             Button::new("Send")
                 .variant(ButtonVariant::Submit)
@@ -2204,7 +2203,7 @@ fn zone_blocks(s: &Studio, face: DeskFace, zone: &str) -> Vec<ScreenBlock> {
         return Vec::new();
     }
     if face == DeskFace::Player && zone == "play" && state.and_then(authored_panel).is_some() {
-        return ["authored_resources", "authored_actions"]
+        return ["scene", "authored_resources", "authored_actions"]
             .into_iter()
             .map(screen_block)
             .collect();

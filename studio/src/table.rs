@@ -1029,6 +1029,65 @@ pub fn transcribe_audio(port: u16, token: &str, mime: &str, data: &[u8]) -> Resu
         .ok_or_else(|| "No speech was transcribed.".into())
 }
 
+/// Send a WAV clip off the frame. A dropped receiver is a cancel: the words are
+/// thrown away when they come.
+pub fn transcribe_later(
+    port: u16,
+    token: String,
+    wav: Vec<u8>,
+) -> std::sync::mpsc::Receiver<Result<String, String>> {
+    let (send, receive) = std::sync::mpsc::channel();
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::net::background(move || {
+        let _ = send.send(transcribe_audio(port, &token, "audio/wav", &wav));
+    });
+    #[cfg(target_arch = "wasm32")]
+    {
+        // The page's own cookies name the person, so the port and token are not used.
+        let _ = (port, token);
+        crate::net::spawn(async move {
+            let said =
+                crate::net::fetch("POST", "/api/transcribe", Some(("audio/wav", &wav))).await;
+            let _ = send.send(said.and_then(|(_, body)| transcript_of(&body)));
+        });
+    }
+    receive
+}
+
+/// The words in a dictation reply, or the table's reason for having none.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn transcript_of(body: &str) -> Result<String, String> {
+    let reply: Value = serde_json::from_str(body)
+        .map_err(|_| "The table sent a reply the desk could not read.".to_string())?;
+    let field = |name: &str| {
+        reply
+            .get(name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    match field("error") {
+        Some(error) => Err(error),
+        None => field("text").ok_or_else(|| "No speech was transcribed.".into()),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_dictation_reply_gives_words_or_the_tables_reason() {
+    assert_eq!(
+        transcript_of(r#"{"ok":true,"text":" I look. "}"#),
+        Ok("I look.".into())
+    );
+    assert_eq!(
+        transcript_of(r#"{"ok":false,"error":"the recording was empty"}"#),
+        Err("the recording was empty".into())
+    );
+    assert!(transcript_of(r#"{"ok":true,"text":" "}"#).is_err());
+    assert!(transcript_of("<html>").is_err());
+}
+
 fn parse_http(raw: &[u8]) -> Result<Value, TableRefusal> {
     let text = String::from_utf8_lossy(raw);
     let Some((head, body)) = text.split_once("\r\n\r\n") else {

@@ -79,6 +79,7 @@ mod voice;
 #[cfg(not(feature = "native"))]
 #[path = "web/voice.rs"]
 mod voice;
+mod wav;
 mod wave;
 mod welcome;
 mod world_edit;
@@ -196,7 +197,7 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if matches!(&ev.key, rune::Key::Escape)
         && s.surface == model::Surface::Desk
-        && s.desk_recording.is_some()
+        && (s.desk_recording.is_some() || s.desk_transcription.is_some())
     {
         s.cancel_recording();
         return true;
@@ -6302,6 +6303,33 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.table_state.as_mut().unwrap()["character_choice"] = serde_json::Value::Null;
         chargen::sync(&mut rt.state);
         assert!(rt.state.chargen.key.is_empty());
+    }
+
+    #[test]
+    fn a_procedure_table_says_where_the_party_is_and_offers_the_scenario() {
+        let mut rt = studio();
+        rt.state.surface = model::Surface::Desk;
+        rt.state.desk_face = model::DeskFace::Player;
+        rt.state.table_state = Some(serde_json::json!({
+            "scenario": "The Harbour",
+            "ruleset": "harbour-rules",
+            "seat": "ada",
+            "location": {
+                "name": "The Quay",
+                "description": "Wet boards.",
+                "exits": [{"id": "lane", "name": "Unknown", "known": false}]
+            },
+            "pc": {"name": "Ada"},
+            "places": [{"id": "crate", "name": "A crate"}],
+            "ground": [{"id": "lamp", "name": "Lamp"}],
+            "authored": {"actions": [], "resources": [], "tracks": []},
+            "transcript": []
+        }));
+        rt.invalidate();
+        rt.frame(0.0);
+        for key in ["block-scene", "exit-lane", "examine-crate", "take-lamp"] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
     }
 
     #[test]
