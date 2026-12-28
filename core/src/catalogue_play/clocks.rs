@@ -77,7 +77,7 @@ fn from_beats(raw: &Value) -> Vec<Value> {
     })]
 }
 
-fn clocks_of(data: &Value) -> Vec<Value> {
+pub(crate) fn clocks_of(data: &Value) -> Vec<Value> {
     if rows(&data["clocks"]).is_empty() {
         return from_beats(&data["clock"]);
     }
@@ -256,11 +256,11 @@ impl Table {
     }
 
     /// How far this clock has got. It is kept on whatever carries the clock.
-    fn clock_state(&mut self, owner: &str, clock: &str) -> &mut Value {
+    pub fn clock_state(&mut self, owner: &str, clock: &str) -> &mut Value {
         object_at(object_at(self.data_mut(owner), "clock_runtime"), clock)
     }
 
-    fn move_clock(&mut self, who: &str, owner: &str, clock: &Value, now: &Value) -> Play<()> {
+    pub fn move_clock(&mut self, who: &str, owner: &str, clock: &Value, now: &Value) -> Play<()> {
         self.scene_mut(who);
         let id = either(raw_text(&clock["id"]), "clock");
         let held = self.clock_state(owner, &id).clone();

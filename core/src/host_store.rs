@@ -264,6 +264,21 @@ fn json_text(value: &Value) -> Result<String, String> {
     serde_json::to_string(value).map_err(|err| err.to_string())
 }
 
+fn in_key_order(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            keys.into_iter()
+                .map(|key| (key.clone(), in_key_order(&map[key])))
+                .collect::<Map<_, _>>()
+                .into()
+        }
+        Value::Array(rows) => rows.iter().map(in_key_order).collect(),
+        other => other.clone(),
+    }
+}
+
 fn parse_json(raw: Option<String>, fallback: &str) -> Result<Value, String> {
     match raw {
         Some(text) if !text.is_empty() => {
@@ -856,7 +871,8 @@ fn write_snapshot(conn: &Connection, campaign: &Value, updated_at: &str) -> Resu
         .ok_or_else(|| "campaign id missing".to_string())?;
     let runtime = match campaign.get("runtime") {
         Some(Value::Null) | None => None,
-        Some(value) => Some(json_text(value)?),
+        // The pin is compared as text, so both hosts write its keys in one order.
+        Some(value) => Some(json_text(&in_key_order(value))?),
     };
     let play_source = campaign
         .get("play_source")

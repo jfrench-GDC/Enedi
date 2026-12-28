@@ -7,12 +7,12 @@ use super::journal::Moment;
 use super::table::{missing, now, refuse, Play, Table};
 use super::value::*;
 
-const VERBS: &[(&str, &str)] = &[
+pub(super) const VERBS: &[(&str, &str)] = &[
     ("study", "study_mark"),
     ("recall", "recall_mark"),
     ("resolve", "resolve_pending"),
 ];
-const PHASES: &[&str] = &["combat", "noncombat", "either"];
+pub(super) const PHASES: &[&str] = &["combat", "noncombat", "either"];
 
 /// Detail from character creation that sheets show beside the numbers.
 const CREATED: &[&str] = &[
@@ -315,7 +315,8 @@ fn gain(value: &Value) -> Value {
     level.map_or(Value::Null, |level: f64| json!(level.clamp(0.0, 1.0)))
 }
 
-fn location(row: &Value) -> Value {
+/// What a place keeps from its scenario.
+pub(super) fn location(row: &Value) -> Value {
     let sounds = &row["ambience"];
     let (bed, mut layers) = match rows(sounds).split_first() {
         Some((bed, rest)) => {

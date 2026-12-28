@@ -1224,7 +1224,9 @@ class App:
             for ab in card_abilities or []:
                 if not isinstance(ab, dict):
                     continue
-                cost = {str(k): int(v) for k, v in (ab.get("cost") or {}).items()}
+                # A kit may word its cost ("1 use"), which no pool pays.
+                paid = ab.get("cost") if isinstance(ab.get("cost"), dict) else {}
+                cost = {str(k): int(v) for k, v in paid.items()}
                 gaps = affordability_gaps(pool, cost)
                 rows.append({
                     "name": ab.get("name") or ab.get("id"),

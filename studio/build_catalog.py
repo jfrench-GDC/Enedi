@@ -785,6 +785,7 @@ def table_rules() -> dict:
     import hashlib
 
     from dmcore import creation
+    from dmcore.gm_desk import genre_for
     from dmcore.scenario import Scenario
     from dmcore.systems import OVERLAY_DIR
 
@@ -803,6 +804,7 @@ def table_rules() -> dict:
             "edited": hashlib.sha256(overlay.read_bytes()).hexdigest() if overlay.is_file() else "",
             "profile": profile,
             "runtime": runtime,
+            "genre": genre_for(key),
             "sheet_schema": creation.schema(key, profile),
             "premades": [{name: row[name] for name in ("id", "name", "concept", "draft", "sheet")}
                          for row in creation.premades(key, profile) if not row["issues"]],

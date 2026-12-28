@@ -220,7 +220,6 @@ impl Table {
 
     /// Bring the graph up to date with what everyone has perceived so far.
     pub fn settle(&mut self) {
-        self.project_speech();
         let people: Vec<String> = self
             .entities()
             .filter(|entity| entity["kind"] == "pc" || entity["kind"] == "npc")
@@ -232,7 +231,7 @@ impl Table {
     }
 
     /// Speech nodes are rebuilt from the saved lines every time.
-    fn project_speech(&mut self) {
+    pub fn clear_speech(&mut self) {
         let stale: Vec<String> = self
             .entities()
             .filter(|entity| {

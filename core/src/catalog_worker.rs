@@ -232,7 +232,7 @@ pub fn catalog_database(database: &str) -> String {
 
 /// Tables saved before the native host kept catalogue play in the main file.
 /// The worker starts from a copy of them, and the main file keeps its own.
-fn adopt_saved_tables(database: &str, catalog_db: &str) -> Result<(), String> {
+pub(crate) fn adopt_saved_tables(database: &str, catalog_db: &str) -> Result<(), String> {
     if Path::new(catalog_db).exists() || !Path::new(database).is_file() {
         return Ok(());
     }
@@ -261,6 +261,18 @@ fn adopt_saved_tables(database: &str, catalog_db: &str) -> Result<(), String> {
     std::fs::rename(&part, catalog_db).map_err(|err| failed(err.to_string()))
 }
 
+/// The folder whose scenarios and rulesets this table plays.
+pub(crate) fn content_dir() -> PathBuf {
+    let named = ["ENEDI_TABLE_CONTENT", "DM_CONTENT"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|path| !path.is_empty()));
+    match (named, HOME.get()) {
+        (Some(path), _) => PathBuf::from(path),
+        (None, Some(home)) => home.content.clone(),
+        (None, None) => engine_dir(),
+    }
+}
+
 fn python_program() -> String {
     if let Ok(path) = std::env::var("DM_PYTHON") {
         if !path.is_empty() {
@@ -273,7 +285,7 @@ fn python_program() -> String {
     "python3".into()
 }
 
-fn engine_dir() -> PathBuf {
+pub(crate) fn engine_dir() -> PathBuf {
     if let Ok(path) = std::env::var("DM_ENGINE_DIR") {
         let path = PathBuf::from(path);
         if path.is_dir() {

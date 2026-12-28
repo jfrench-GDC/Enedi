@@ -18,7 +18,7 @@ import pytest
 from dmcore import gm_desk, serve
 from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError, player_rejection
-from dmcore.scenario import load_scenario
+from dmcore.scenario import Scenario, load_scenario
 from dmcore.serve import build_app
 from dmcore.session import execute_action
 from dmcore.state import _campaign_from_snapshot
@@ -120,6 +120,17 @@ def _save(campaign: dict) -> dict:
     save = _plain(campaign)
     save.pop("updated_at", None)
     save["edges"] = sorted(json.dumps(edge, sort_keys=True) for edge in save["edges"])
+    return save
+
+
+def _off_the_table(save: dict) -> dict:
+    """A save whose turns ended as at a live table, where the host tells each command the facts.
+
+    These tests call Python's engine without that host. The live-table tests compare the facts."""
+    state = save.get("procedure_state") or {}
+    for row in (state.get("command_log") or {}).values():
+        if row["request"]["type"] == "end_turn":
+            row["request"].pop("facts", None)
     return save
 
 
@@ -225,7 +236,8 @@ def _compare(engine, spec: dict, missing: set[str]):
             assert not unlike, (where, unlike)
     else:
         assert {key: native[key] for key in ("reason", "told")} == answer, where
-    unlike = _differences(_save(native["campaign"]), _save(trial.campaign.to_dict()))
+    unlike = _differences(_off_the_table(_save(native["campaign"])),
+                          _off_the_table(_save(trial.campaign.to_dict())))
     assert not unlike, (where, unlike)
     return trial, ok
 
@@ -683,8 +695,8 @@ def _asked(app, request: dict, missing: set[str]) -> bool:
     unlike = _differences(_event_less(_plain(native["body"])),
                           _event_less(_plain(json.loads(json.dumps(body)))))
     assert not unlike and native["status"] == status, (request, unlike)
-    unlike = _differences(_held(_save(native["campaign"])),
-                          _held(_save(app.engine.campaign.to_dict())))
+    unlike = _differences(_held(_off_the_table(_save(native["campaign"]))),
+                          _held(_off_the_table(_save(app.engine.campaign.to_dict()))))
     assert not unlike, (request, unlike)
     theirs = json.loads(json.dumps(_memory(app)))
     unlike = _differences(_event_less(_plain(native["memory"])), _event_less(_plain(theirs)))
@@ -822,3 +834,46 @@ def test_a_new_game_starts_the_same(path, monkeypatch):
         assert not made
         opened = Engine(theirs, roller=Roller(seed=seed)).campaign.to_dict()
         assert not _differences(_save(ours["opened"]), _save(json.loads(json.dumps(opened))))
+
+
+def _broken() -> dict:
+    """A scenario with one of every mistake the built-in games look for."""
+    die = {"die": "d6", "table": [{"range": [1, 3], "attack": "claw"}, {"range": "3-4", "attack": "bite"}]}
+    claw = {"id": "claw", "damage": "1d4"}
+    foes = [
+        {"name": "Plain", "hp": 3, "ac": 9}, {"hp": 1}, {"name": "Soft", "hp": 2, "ac": 9, "damage": ""},
+        {"name": "Many", "hp": 3, "ac": 9, "attacks": [claw, {"id": "claw", "damage": "x"}, {"id": "Big One"}, 4,
+                                                       {"damage": "1d6", "sanity": "two"}]},
+        {"name": "Chooser", "hp": 3, "ac": 9, "attacks": [claw], "attack_choice": die, "attack_table": [1]},
+        {"name": "Odd die", "hp": 3, "ac": 9, "attacks": [claw],
+         "attack_choice": {"die": "d7", "table": [{"range": [2, 1], "attack": "claw"}, "row", {"range": "x"}]}},
+        {"name": "Wide", "hp": 3, "ac": 9, "attacks": [claw],
+         "attack_choice": {"die": 4, "table": [{"range": [0, 5], "attack": "claw"}]}},
+        {"name": "Empty", "hp": 3, "ac": 9, "attack_choice": {"die": "d4", "table": []}},
+        {"name": "Loose", "hp": 3, "ac": 9, "attacks": [claw], "attack_choice": "d6"},
+    ]
+    beats = ["beat", {}, {"do": "sing", "after_round": 1}, {"do": "climate", "after_round": "soon"},
+             {"do": "note", "after_round": 0}, {"do": "draw", "after_round": 2},
+             {"do": "draw", "after_round": "2", "encounter": "nobody"}, {"do": "cast_off", "after_round": 1}]
+    return {
+        "id": "broken", "title": "Broken", "starting_location": "yard",
+        "locations": [{"id": "yard", "name": "The Yard", "environment": "Foggy", "clock": beats},
+                      {"id": "gate", "name": "Warden's Gate", "draws": "nobody", "environment": "Fog"}],
+        "encounters": [{"id": "brawl", "name": "Brawl", "enemies": foes}],
+        "reactions": ["duck", {}, {"id": "duck", "cost": {"Finesse": 1}, "defence": 2}, {"id": "duck"}],
+        "verb_phase": {"study": "Combat", "dance": "either", "take": "sometimes"},
+        "npcs": [{"id": f"npc-{topic}-{at}", "name": f"Npc {at}", "knife": {"revealed_by": topic, "cost": 1},
+                  "lines": {"ask": line}} for at, (topic, line) in enumerate([
+                      ("", ""), ("jump", ""), ("ask", ""), ("ask", "A quiet knifepoint."), ("ask", "My Knife."),
+                      ("Ask", "the blade")])],
+    }
+
+
+@pytest.mark.parametrize("ruleset", ["ember-lite", "vampire-masquerade", "d20"])
+def test_a_scenario_is_refused_for_the_same_reasons(ruleset):
+    document = {**_broken(), "ruleset": ruleset}
+    ours = json.loads(enedi_core.play_catalogue(json.dumps(
+        {"check": document, "profile": profile_for(ruleset)})))
+    theirs = Scenario.from_dict(json.loads(json.dumps(document))).builtin_issues()
+    assert len(theirs) > 30
+    assert ours == theirs

@@ -226,6 +226,11 @@ fn digits(text: &str) -> (&str, &str) {
 }
 
 /// `d20`, `2d6+3`, `4d6kh3`: how many, how many sides, and what is added or kept.
+/// Whether dice are written in a way this table can throw.
+pub(crate) fn reads(formula: &str) -> Result<(), String> {
+    read(formula).map(|_| ())
+}
+
 fn read(formula: &str) -> Result<Formula, String> {
     // A table never needs more, and a typing slip must not hold the game up.
     const MOST: usize = 10_000;

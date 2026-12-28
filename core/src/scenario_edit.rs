@@ -37,6 +37,8 @@ const EDITABLE: &[&str] = &[
     "reactions",
 ];
 
+pub const RULES_STAY: &str =
+    "A game in play keeps its rule set. Change it in Studio, then start a new game.";
 pub const READ_ONLY: &str = "Catalog scenario — make a copy to edit.";
 
 /// `current` with the fields an editor posted. An empty party is an editor that
@@ -168,9 +170,7 @@ pub fn written(
 /// changed stays, and the rest follows the edit. The rules are left alone.
 pub fn follow(live: &Value, old: &Value, new: &Value) -> Result<Value, String> {
     if old["ruleset"] != new["ruleset"] {
-        return Err(
-            "A game in play keeps its rule set. Change it in Studio, then start a new game.".into(),
-        );
+        return Err(RULES_STAY.into());
     }
     let places = ids(&new["locations"]);
     if let Some(here) = live["current_location"]

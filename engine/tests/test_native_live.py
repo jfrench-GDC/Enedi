@@ -165,7 +165,7 @@ def test_a_catalogue_table_goes_on_after_its_worker_stops(tmp_path):
     env.pop("DM_PROVIDER", None)
     proc = subprocess.Popen(
         [str(HOST), "--db", str(tmp_path / "t.sqlite"), "--campaign", "t",
-         "--scenario", str(ROOT / "scenarios" / "ember_hollow.yaml")],
+         "--scenario", str(ROOT / "scenarios" / "nightmare_dicebound.yaml")],
         env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
         start_new_session=True,
     )

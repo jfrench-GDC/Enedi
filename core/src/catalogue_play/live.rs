@@ -1,0 +1,617 @@
+//! A live table of a built-in game: the campaign, its transcript and its log,
+//! kept in the same database the Python table uses. Every play is saved whole or
+//! not at all. A request this host cannot answer leaves the save as it was, and
+//! the caller hands the table to the Python worker.
+
+use std::collections::BTreeSet;
+use std::io::{Cursor, Read};
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use super::table::{now, Refusal, Table};
+use super::value::*;
+use crate::catalog_worker;
+use crate::host_store::{HostAction, SeatedIdentity};
+use crate::store::Store;
+use crate::{content, gm_desk, media, scenario_check};
+
+/// Every shipped ruleset these tables play, made by `studio/build_catalog.py`.
+const RULES: &[u8] = include_bytes!("../../data/table_rules.zip");
+
+/// The parts of a screen that the transcript row keeps across a restart.
+const KEPT: &[&str] = &[
+    "last_shown",
+    "last_gate",
+    "last_theater",
+    "last_omen",
+    "last_incoming",
+    "last_check",
+    "last_attack",
+    "last_held_turn",
+    "last_roll_prior_token",
+];
+
+/// How a table opens.
+pub struct Opening<'a> {
+    pub scenario: &'a Path,
+    pub database: &'a str,
+    /// The table's own name. Each game it plays has an id of its own.
+    pub table: &'a str,
+    /// Start a new game, whatever is saved.
+    pub fresh: bool,
+    pub seed: Option<&'a str>,
+    /// What `enedi_host` was started with: `--force`, `--non-deterministic` and
+    /// `--play-source`.
+    pub options: &'a [String],
+}
+
+pub struct LiveTable {
+    store: Store,
+    campaign: Value,
+    profile: Value,
+    memory: Value,
+    around: Value,
+    /// The scenario file, whose folder holds the table's sounds.
+    path: String,
+    /// The GM's notes and player screen, saved beside the database.
+    notes: Value,
+    desk_file: PathBuf,
+    /// Whether this opened a new game.
+    began: bool,
+}
+
+/// An error, or a game that the Python worker has to run.
+pub enum Stop {
+    Elsewhere(String),
+    Failed(String),
+}
+
+impl From<String> for Stop {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
+impl From<Refusal> for Stop {
+    fn from(refusal: Refusal) -> Self {
+        if refusal.missing {
+            Self::Elsewhere(refusal.reason)
+        } else {
+            Self::Failed(refusal.reason)
+        }
+    }
+}
+
+/// The rules of a shipped game, unless its book has been edited since.
+fn rules(ruleset: &str) -> Result<Value, Stop> {
+    let elsewhere = |why: &str| Stop::Elsewhere(format!("{ruleset}: {why}"));
+    let mut shelf =
+        zip::ZipArchive::new(Cursor::new(RULES)).map_err(|err| Stop::Failed(err.to_string()))?;
+    let mut held = shelf
+        .by_name(&format!("{ruleset}.json"))
+        .map_err(|_| elsewhere("rules this host does not have"))?;
+    let mut text = String::new();
+    held.read_to_string(&mut text)
+        .map_err(|err| Stop::Failed(err.to_string()))?;
+    let rules: Value = serde_json::from_str(&text).map_err(|err| Stop::Failed(err.to_string()))?;
+    let book = catalog_worker::content_dir()
+        .join("rulesets")
+        .join(format!("{ruleset}.json"));
+    let found = std::fs::read(book)
+        .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+        .unwrap_or_default();
+    if rules["edited"] != found.as_str() {
+        return Err(elsewhere("edited rules"));
+    }
+    for kind in ["pool", "quorum"] {
+        if truthy(&rules["profile"][kind]) {
+            return Err(elsewhere("this game's table"));
+        }
+    }
+    Ok(rules)
+}
+
+/// What a built-in game asks of this scenario, or nothing when the Python
+/// builtins have to say.
+pub fn check(document: &Value) -> Option<Vec<String>> {
+    let rules = rules(&ruleset_of(document)).ok()?;
+    Some(super::check::issues(document, &rules["profile"]))
+}
+
+/// [`check`], with what a scene of these games would want for its things.
+pub fn advice(document: &Value) -> Vec<String> {
+    let mut out = check(document).unwrap_or_default();
+    out.extend(super::check::advice(document));
+    out
+}
+
+fn ruleset_of(document: &Value) -> String {
+    text(&document["ruleset"]).to_lowercase()
+}
+
+impl LiveTable {
+    pub fn open(opening: &Opening<'_>) -> Result<Self, Stop> {
+        let path = &opening.scenario.to_string_lossy();
+        let (document, _) = content::import_table_file(path, content::TABLE_KEYS)
+            .map_err(|err| format!("The scenario could not be read: {err}"))?;
+        let document = document.ok_or_else(|| Stop::Elsewhere("rules on their own".into()))?;
+        let rules = rules(&ruleset_of(&document))?;
+        let scenario = raw_text(&document["id"]);
+
+        let database = catalog_worker::catalog_database(opening.database);
+        if let Some(folder) = Path::new(&database).parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        catalog_worker::adopt_saved_tables(opening.database, &database)?;
+        let mut store = Store::open(&database)?;
+        let mut id = opening.table.to_string();
+        let mut saved = None;
+        if opening.fresh {
+            id = new_game_id(opening.table);
+        } else {
+            id = store.campaign_head(&id, &scenario)?.unwrap_or(id);
+            if known(&store, &id)? {
+                let campaign = store.load_snapshot(&id)?;
+                if campaign["scenario_id"] == scenario.as_str() {
+                    saved = Some(campaign);
+                } else {
+                    // The table's own name already belongs to another scenario's game.
+                    id = new_game_id(opening.table);
+                }
+            }
+        }
+        if let Some(campaign) = &saved {
+            playable(campaign, &rules)?;
+        }
+        let mut issues = scenario_check::issues(&document);
+        issues.extend(super::check::issues(&document, &rules["profile"]));
+        if !issues.is_empty() {
+            let count = issues.len();
+            if !opening.options.iter().any(|option| option == "--force") {
+                return Err(Stop::Failed(format!(
+                    "Scenario {} has unresolved issues:\n  - {}",
+                    quoted(&scenario),
+                    issues.join("\n  - ")
+                )));
+            }
+            eprintln!("[warning] running with {count} unresolved issue(s)");
+        }
+
+        let began = saved.is_none();
+        let revision = Store::content_revision(&document)?;
+        let campaign = match saved {
+            Some(campaign) => campaign,
+            None => begin(opening, &document, &rules, &id, &revision)?,
+        };
+        let mut table = Table::new(campaign, rules["profile"].clone());
+        super::start::open(&mut table);
+        if table.campaign["roller_state"].is_null() {
+            table.campaign["roller_state"] = table.dice.saved();
+        }
+        let campaign = table.campaign;
+        store.begin_immediate()?;
+        let kept = (|| {
+            if began {
+                store.upsert_scenario_version(&scenario, &document, "play", Some(&revision))?;
+                store.save_snapshot(&campaign)?;
+            }
+            store.set_campaign_head(opening.table, &scenario, &id)
+        })();
+        match kept {
+            Ok(()) => store.commit_hold()?,
+            Err(why) => {
+                let _ = store.rollback_hold();
+                return Err(why.into());
+            }
+        }
+        let scope = format!("{:x}", Sha256::digest(id.as_bytes()));
+        let desk_file = PathBuf::from(format!("{database}.campaigns"))
+            .join(scope)
+            .join("gm-desk.json");
+        let mut around = around(path, &document, &rules, &campaign, &revision);
+        around["log_file"] = json!(desk_file.with_file_name("session-log.md"));
+        let notes = std::fs::read_to_string(&desk_file).unwrap_or_default();
+        let notes = serde_json::from_str(&notes).unwrap_or(json!({}));
+        let mut live = Self {
+            notes: gm_desk::open(&notes, &raw_text(&rules["genre"])),
+            path: (*path).to_string(),
+            around,
+            memory: remembered(&store, &campaign)?,
+            profile: rules["profile"].clone(),
+            store,
+            campaign,
+            desk_file,
+            began,
+        };
+        live.look_around();
+        Ok(live)
+    }
+
+    /// Say which game was put on the table. A game that goes on keeps its words.
+    pub fn announce(&mut self, new_game: bool) -> Result<(), String> {
+        if !self.began {
+            return Ok(());
+        }
+        let line = if new_game {
+            format!("A new game begins at {}.", place_name(&self.campaign))
+        } else {
+            let title = raw_text(&self.around["title"]);
+            format!("Launched {title}. Campaign {}.", self.campaign_id())
+        };
+        self.memory["transcript"] = json!([{"role": "system", "text": line}]);
+        let transcript = self.transcript(&self.memory);
+        self.store.save_transcript(&self.campaign_id(), &transcript)
+    }
+
+    /// Go on with the scenario file as it has just been saved.
+    pub fn follow_file(&mut self) -> Result<(), String> {
+        let (document, _) = content::import_table_file(&self.path, content::TABLE_KEYS)
+            .map_err(|err| format!("The scenario could not be read: {err}"))?;
+        let document = document.ok_or("The file has no places, so it is not a scenario.")?;
+        let revision = Store::content_revision(&document)?;
+        let log_file = self.around["log_file"].take();
+        let kept = ["sheet_schema", "premades", "genre"].map(|key| (key, self.around[key].clone()));
+        let rules: Map<String, Value> = kept
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect();
+        let (path, rules) = (&self.path, json!(rules));
+        self.around = around(path, &document, &rules, &self.campaign, &revision);
+        self.around["log_file"] = log_file;
+        let scenario = raw_text(&document["id"]);
+        self.store
+            .upsert_scenario_version(&scenario, &document, "save", Some(&revision))?;
+        Ok(())
+    }
+
+    fn campaign_id(&self) -> String {
+        raw_text(&self.campaign["id"])
+    }
+
+    /// Answer one desk request. `Elsewhere` means nothing was changed and the
+    /// Python worker may go on from the save.
+    pub fn request(&mut self, asked: &Value) -> Result<(u16, Value), Stop> {
+        self.look_around();
+        if asked["path"] == "/api/gm/world" {
+            let found = media::list_loops(&self.path);
+            let named: BTreeSet<String> = found.iter().map(|row| raw_text(&row["name"])).collect();
+            self.around["audio"] = json!(named);
+        }
+        let command = &asked["body"]["command_id"];
+        let prior = match command.as_str().filter(|id| !id.is_empty()) {
+            Some(command) => self.store.seated_command(&self.campaign_id(), command)?,
+            None => None,
+        };
+        let mut answer = super::act(json!({
+            "profile": self.profile, "around": self.around, "campaign": self.campaign,
+            "memory": self.memory, "notes": self.notes, "request": asked, "prior": prior,
+        }));
+        if truthy(&answer["missing"]) {
+            if self.holds_own_roll() {
+                let waiting = "Waiting for the roll";
+                return Ok((409, json!({"error": waiting})));
+            }
+            return Err(Stop::Elsewhere(raw_text(&answer["reason"])));
+        }
+        let notes = answer["notes"].take();
+        if asked["method"] != "GET" && notes != self.notes {
+            // It is written beside the old file, and takes its place once the play is saved.
+            self.write(&self.desk_draft(), &pretty(&notes))?;
+        }
+        if let Some(log) = answer["session_log"].as_str() {
+            self.write(&self.desk_file.with_file_name("session-log.md"), log)?;
+        }
+        self.keep(answer["campaign"].take(), answer["memory"].take(), &answer)?;
+        if asked["method"] != "GET" && notes != self.notes {
+            std::fs::rename(self.desk_draft(), &self.desk_file)
+                .map_err(|err| format!("The GM's notes were not saved: {err}"))?;
+        }
+        self.notes = notes;
+        let status = answer["status"].as_u64().unwrap_or(500) as u16;
+        Ok((status, answer["body"].take()))
+    }
+
+    fn desk_draft(&self) -> PathBuf {
+        self.desk_file.with_extension("tmp")
+    }
+
+    fn write(&self, file: &Path, text: &str) -> Result<(), String> {
+        file.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(file, text))
+            .map_err(|err| format!("The GM's notes were not saved: {err}"))
+    }
+
+    /// A game's own action stopped here holds dice that only this host can throw.
+    fn holds_own_roll(&self) -> bool {
+        self.campaign["procedure_state"]["pending"]["route"] == "procedure"
+    }
+
+    fn keep(&mut self, campaign: Value, memory: Value, answer: &Value) -> Result<(), String> {
+        let id = self.campaign_id();
+        let transcript = self.transcript(&memory);
+        let played = campaign != self.campaign;
+        // Walking to where you stand is an answer, and nothing to write down.
+        if !played && transcript == self.transcript(&self.memory) {
+            self.memory = memory;
+            return Ok(());
+        }
+        self.store.begin_immediate()?;
+        let store = &mut self.store;
+        let kept = (|| {
+            if played {
+                store.save_snapshot(&campaign)?;
+            }
+            store.save_transcript(&id, &transcript)?;
+            for step in rows(&answer["steps"]) {
+                let spec = &step["spec"];
+                let (command, kind) = (raw_text(&spec["command_id"]), raw_text(&spec["type"]));
+                let digest = raw_text(&step["digest"]);
+                let identity = (!digest.is_empty()).then_some(SeatedIdentity {
+                    campaign_id: &id,
+                    command_id: &command,
+                    kind: &kind,
+                    digest: &digest,
+                    result: &step["result"],
+                });
+                // A thrown roll takes the place of the row that waited for it, so
+                // that a replay plays it once.
+                let waited = truthy(&step["thrown"]).then(|| waiting_row(store, &id));
+                if let Some(seq) = waited.transpose()?.flatten() {
+                    let (state, receipt) = (Some(&step["state"]), Some(&step["receipt"]));
+                    store.finish_waiting_step(&id, seq, spec, state, receipt, identity)?;
+                    continue;
+                }
+                let action = HostAction {
+                    campaign_id: &id,
+                    spec,
+                    ok: true,
+                    error: None,
+                    chooser: step["chooser"].as_str(),
+                    state: Some(&step["state"]),
+                    receipt: Some(&step["receipt"]),
+                };
+                store.commit_receipt_and_identity(action, identity, None)?;
+            }
+            Ok(())
+        })();
+        let kept = kept.and_then(|()| self.store.commit_hold());
+        if let Err(why) = kept {
+            let _ = self.store.rollback_hold();
+            return Err(why);
+        }
+        self.campaign = campaign;
+        self.memory = memory;
+        Ok(())
+    }
+
+    /// The transcript row, as both hosts read it back.
+    fn transcript(&self, memory: &Value) -> String {
+        let said = rows(&memory["transcript"]);
+        let mut out = json!({
+            "campaign_id": self.campaign["id"], "transcript": said[said.len().saturating_sub(80)..],
+        });
+        for key in KEPT {
+            out[*key] = memory[*key].clone();
+        }
+        out.to_string()
+    }
+
+    /// What the GM shows the players.
+    fn look_around(&mut self) {
+        self.around["sound"] = self.notes["sound"].clone();
+        let table = Table::new(self.campaign.clone(), Value::Null);
+        let (genre, start) = (&self.around["genre"], &self.around["starts_at"]);
+        let (genre, start) = (raw_text(genre), raw_text(start));
+        let scene = super::gm::scene(&table, &genre, &start, &self.notes["show"], false);
+        self.around["shown"] = gm_desk::shown(&mut self.notes, &scene);
+        self.around["people"] = json!(self
+            .campaign
+            .get("entities")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(|(_, row)| row["kind"] == "npc")
+            .map(|(_, row)| row["name"].clone())
+            .collect::<Vec<_>>());
+    }
+}
+
+fn pretty(value: &Value) -> String {
+    serde_json::to_string_pretty(value).unwrap_or_default()
+}
+
+fn known(store: &Store, id: &str) -> Result<bool, String> {
+    store
+        .connection()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM campaigns WHERE id=?1)",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(|err| err.to_string())
+}
+
+/// The last row of the log, when it is a roll that waits to be thrown.
+fn waiting_row(store: &Store, id: &str) -> Result<Option<i64>, String> {
+    let last = store.connection().query_row(
+        "SELECT seq, receipt FROM action_log WHERE campaign_id=?1 ORDER BY seq DESC LIMIT 1",
+        [id],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
+    );
+    match last {
+        Ok((seq, receipt)) => {
+            let receipt: Value =
+                serde_json::from_str(&receipt.unwrap_or_default()).unwrap_or_default();
+            Ok((receipt["status"] == "waiting_roll").then_some(seq))
+        }
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+/// A save this host can go on with.
+fn playable(campaign: &Value, rules: &Value) -> Result<(), Stop> {
+    let stop = |why: &str| Err(Stop::Elsewhere(why.to_string()));
+    let pin = &campaign["runtime"];
+    let ours = pin["kind"] == "checks" && pin["executor"] == "rust" && pin["spec"].is_object();
+    if !ours || pin.get("procedures").is_some() != rules["runtime"].get("procedures").is_some() {
+        return stop("a save from before its rules were pinned");
+    }
+    let executor = &campaign["procedure_state"]["executor"];
+    if !executor.is_null() && executor != "rust" {
+        return stop("a save pinned to the Python rules");
+    }
+    let pending = &campaign["procedure_state"]["pending"];
+    if truthy(pending) && (pending["kind"] != "waiting_roll" || truthy(&pending["resume"])) {
+        return stop("a decision the Python table left open");
+    }
+    Ok(())
+}
+
+fn new_game_id(table: &str) -> String {
+    let stamp: String = now().chars().filter(char::is_ascii_digit).collect();
+    let (day, time) = (stamp.get(..8), stamp.get(8..14));
+    let mark = super::table::new_id("");
+    format!(
+        "{table}-{}-{}-{}",
+        day.unwrap_or("new"),
+        time.unwrap_or("game"),
+        &mark[1..5]
+    )
+}
+
+fn begin(
+    opening: &Opening<'_>,
+    document: &Value,
+    rules: &Value,
+    id: &str,
+    revision: &str,
+) -> Result<Value, Stop> {
+    let has = |name: &str| opening.options.iter().any(|option| option == name);
+    let repeatable = !has("--non-deterministic");
+    let seed = match opening.seed.filter(|seed| !seed.trim().is_empty()) {
+        _ if !repeatable => None,
+        Some(seed) => Some(
+            seed.trim()
+                .parse::<i64>()
+                .map_err(|_| format!("the seed {} is not a whole number", quoted(seed)))?,
+        ),
+        None => Some(any_seed()?),
+    };
+    let mut campaign = super::start::campaign(document, rules, id, seed)?;
+    let mut named = opening.options.iter();
+    let source = named
+        .find(|option| *option == "--play-source")
+        .and_then(|_| named.next());
+    for (key, value) in [
+        ("scenario_revision", json!(revision)),
+        ("play_source", json!(source.map_or("human", String::as_str))),
+        ("seed", json!(seed)),
+        ("deterministic", json!(repeatable)),
+    ] {
+        campaign[key] = value;
+    }
+    Ok(campaign)
+}
+
+fn any_seed() -> Result<i64, String> {
+    let mut bytes = [0u8; 4];
+    getrandom::getrandom(&mut bytes).map_err(|err| err.to_string())?;
+    Ok(i64::from(u32::from_le_bytes(bytes) % (i32::MAX as u32)) + 1)
+}
+
+fn place_name(campaign: &Value) -> String {
+    let here = raw_text(&campaign["current_location"]);
+    let place = &campaign["entities"][here.as_str()];
+    if place.is_object() {
+        raw_text(&place["name"])
+    } else {
+        either(here, "?")
+    }
+}
+
+/// What the table last showed, or the line a table opens with.
+fn remembered(store: &Store, campaign: &Value) -> Result<Value, String> {
+    let id = raw_text(&campaign["id"]);
+    let saved = store.read_transcript(&id)?.unwrap_or_default();
+    let mut memory: Value = serde_json::from_str(&saved).unwrap_or_default();
+    if memory["campaign_id"] != id.as_str() || rows(&memory["transcript"]).is_empty() {
+        let line = format!("Campaign {id} at {}. GM: human.", place_name(campaign));
+        memory = json!({"transcript": [{"role": "system", "text": line}]});
+    }
+    let mut out = json!({
+        "transcript": memory["transcript"], "drafts": {}, "unshown": [],
+        "last_turn_ms": null, "last_callout": null,
+    });
+    for key in KEPT {
+        out[*key] = memory[*key].clone();
+    }
+    if !out["last_theater"].is_object() {
+        out["last_theater"] = out["last_gate"].clone();
+    }
+    Ok(out)
+}
+
+/// The scenario's own words and sounds, and what the host adds to a screen.
+fn around(path: &str, document: &Value, rules: &Value, campaign: &Value, revision: &str) -> Value {
+    let mut places = Map::new();
+    let mut sounds = Map::new();
+    for row in rows(&document["locations"]) {
+        let id = either(raw_text(&row["id"]), raw_text(&row["name"]));
+        // A game under way keeps the sounds its places were written with today.
+        let held = super::start::location(row);
+        let step: String = raw_text(&held["surface"])
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        let mut files = vec![raw_text(&held["ambience"]), raw_text(&held["music"])];
+        files.extend(rows(&held["ambience_layers"]).iter().map(|layer| {
+            if layer.is_object() {
+                let file = either(raw_text(&layer["file"]), raw_text(&layer["name"]));
+                file.trim().to_string()
+            } else {
+                text(layer)
+            }
+        }));
+        if !step.is_empty() {
+            files.push(format!("footsteps-{step}.mp3"));
+        }
+        for file in files.into_iter().filter(|file| !file.is_empty()) {
+            let found = media::resolve_loop(path, &file);
+            let name = found.as_ref().and_then(|found| found.file_name());
+            if let Some(name) = name.and_then(|name| name.to_str()) {
+                sounds.insert(file, json!(format!("/audio/{name}")));
+            }
+        }
+        let kept = [
+            "ambience",
+            "ambience_gain",
+            "ambience_layers",
+            "music",
+            "music_gain",
+            "surface",
+        ];
+        let kept: Map<String, Value> = kept
+            .iter()
+            .map(|key| ((*key).to_string(), held[*key].clone()))
+            .collect();
+        places.insert(id, json!(kept));
+    }
+    json!({
+        "title": document["title"], "scenario_id": document["id"],
+        "description": raw_text(&document["description"]), "scenario_revision": revision,
+        "ruleset": campaign["ruleset"], "intro": raw_text(&document["setup"]),
+        "sheet_schema": rules["sheet_schema"], "premades": rules["premades"],
+        "places": places, "sounds": sounds, "genre": rules["genre"],
+        "starts_at": raw_text(&document["starting_location"]),
+        "encounters": rows(&document["encounters"]).iter().map(|row| json!({
+            "id": either(raw_text(&row["id"]), raw_text(&row["name"])),
+            "name": raw_text(&row["name"]), "location": raw_text(&row["location"]),
+            "trigger": raw_text(&row["trigger"]), "note": raw_text(&row["note"]),
+            "tier": raw_text(&row["tier"]),
+        })).collect::<Vec<_>>(),
+    })
+}

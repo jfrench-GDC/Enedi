@@ -1145,6 +1145,8 @@ def flush_pending_play_steps(engine: Engine, store) -> None:
     for step in pending:
         spec = step.get("spec") if isinstance(step.get("spec"), dict) else {}
         try:
+            if _finishes_waiting_row(store, campaign.id, step):
+                continue
             store.commit_play_step(
                 campaign.id, spec, ok=step.get("ok", True), error=step.get("error"),
                 chooser=step.get("chooser"), state=step.get("state"),
@@ -1155,6 +1157,27 @@ def flush_pending_play_steps(engine: Engine, store) -> None:
         except sqlite3.IntegrityError as exc:
             raise EngineError("command payload conflict") from exc
     engine._pending_play_steps = []
+
+
+def _finishes_waiting_row(store, campaign_id: str, step: dict) -> bool:
+    """A thrown roll takes the place of the row that was waiting for it.
+
+    Two rows would make a replay play the command twice, and a command id may
+    stand on one receipt only.
+    """
+    receipt = step.get("receipt") if isinstance(step.get("receipt"), dict) else {}
+    if not step.get("ok", True) or receipt.get("status") == "waiting_roll":
+        return False
+    seq = store.waiting_roll_seq(campaign_id)
+    if seq is None or seq != store.last_action_seq(campaign_id):
+        return False
+    spec = step["spec"]
+    store.finish_waiting_step(
+        campaign_id, seq, spec, state=step.get("state"), receipt=receipt,
+        command_id=step.get("command_id"), kind=spec.get("type") or "",
+        digest=step.get("digest"), result=step.get("result"),
+    )
+    return True
 
 
 def _commit_play_step(

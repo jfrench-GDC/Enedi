@@ -2,28 +2,62 @@
 //! Python table keeps. A rule this host does not have yet comes back marked
 //! `missing`, with nothing changed, so the caller can leave the game where it is.
 
+mod check;
 mod clocks;
 mod desk;
 mod dice;
 mod fight;
 mod gear;
+mod gm;
 mod journal;
 mod light;
 mod lines;
+pub mod live;
+mod log;
 mod procedures;
 mod rolls;
 mod scene;
 mod speech;
 mod start;
 mod table;
+mod talk;
 mod theater;
 mod value;
 mod view;
 
 use serde_json::{json, Value};
 
-use table::{missing, Play, Table};
-use value::{either, ids, raw_text, truthy, whole};
+use crate::provider;
+use table::{missing, refuse, Play, Table};
+use value::{either, ids, quoted, raw_text, truthy, whole};
+
+/// Actions of the shared scene that this host does not have yet.
+const LATER: &[&str] = &[
+    "set_dice",
+    "choose_character",
+    "accept_dice",
+    "set_vitals",
+    "level_up",
+    "spend_face",
+    "quilp_bargain",
+    "force_exit",
+    "roll_round",
+    "use_ability",
+    "strike",
+    "improvise",
+    "depart",
+    "remain",
+    "look",
+    "study",
+    "recall",
+    "challenge",
+    "retrieve",
+    "propose",
+    "cite",
+    "revise",
+    "seal",
+    "pass",
+];
 
 pub use table::Refusal;
 
@@ -36,6 +70,9 @@ pub use table::Refusal;
 pub fn act(request: Value) -> Value {
     if request["request"].is_object() {
         return desk::answer(request);
+    }
+    if request["check"].is_object() {
+        return json!(check::issues(&request["check"], &request["profile"]));
     }
     if request["scenario"].is_object() {
         return begin(&request);
@@ -157,6 +194,11 @@ fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
         "defence" => table.defence(spec),
         "damage_bonus" | "insanity" | "skill_tick" | "chase" | "stress" | "absorb"
         | "consequence" | "concede" | "taken_out" | "aspects" => table.protocol(&kind, spec),
-        _ => missing(&format!("the action {kind}")),
+        _ if provider::KNOWN_ACTION_TYPES.contains(&kind.as_str())
+            || LATER.contains(&kind.as_str()) =>
+        {
+            missing(&format!("the action {kind}"))
+        }
+        _ => refuse(format!("Unknown action type: {}", quoted(&kind))),
     }
 }

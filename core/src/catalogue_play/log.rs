@@ -1,0 +1,163 @@
+//! What a table writes down about each play, so that Stats can replay it and a
+//! repeated command is not played twice.
+
+use serde_json::{json, Map, Value};
+
+use super::table::Table;
+use super::value::*;
+
+pub(crate) const CONFLICT: &str = "command payload conflict";
+
+/// What the host rebuilds around a command. It is not part of what was asked.
+const CONTEXT: &[&str] = &[
+    "view",
+    "listeners",
+    "break_after_pay",
+    "facts",
+    "rolls",
+    "digest",
+    "ts",
+    "timestamp",
+    "updated_at",
+    "created_at",
+    "captured_at",
+];
+
+/// The player's own part of a command.
+pub(crate) fn asked(spec: &Value) -> Map<String, Value> {
+    fields(spec)
+        .into_iter()
+        .filter(|(key, _)| !CONTEXT.contains(&key.as_str()))
+        .collect()
+}
+
+pub(crate) fn digest(spec: &Value) -> String {
+    let mut spec = asked(spec);
+    spec.remove("command_id");
+    crate::rule_words::digest(&Value::Object(spec))
+}
+
+/// Whether the player sent the command that is already waiting for its dice.
+pub(crate) fn same_command(spec: &Value, held: &Value) -> bool {
+    held.is_object() && asked(spec) == asked(held)
+}
+
+/// One row for the action log. A play that still waits for its dice leaves its
+/// command id free, because the throw is what settles it.
+pub(crate) fn step(table: &Table, spec: &Value, result: &Value, settled: bool) -> Value {
+    let id = &spec["command_id"];
+    let pending = &table.campaign["procedure_state"]["pending"];
+    let mut receipt = result.clone();
+    drop_key(&mut receipt, "own");
+    if truthy(&pending["decision"]) && receipt.get("decision").is_none() {
+        receipt["decision"] = pending["decision"].clone();
+    }
+    if pending["kind"] == "waiting_roll" {
+        receipt["status"] = json!("waiting_roll");
+    }
+    if truthy(id) && receipt.get("id").is_none() {
+        receipt["id"] = id.clone();
+    }
+    let mut step = json!({"spec": spec, "receipt": receipt, "state": seated(table)});
+    if settled && id.is_string() && truthy(id) {
+        step["digest"] = json!(digest(spec));
+        step["result"] = result.clone();
+    }
+    step
+}
+
+/// The table as a replay has to find it, without tickets and times.
+fn seated(table: &Table) -> Value {
+    let campaign = &table.campaign;
+    let people: Vec<&Value> = table.entities().collect();
+    let state = &campaign["procedure_state"];
+    let session = fields(&state["pending"]["session"]);
+    let top = rows(session.get("frames").unwrap_or(&Value::Null)).last();
+    let list = |row: &Value, key: &str| json!(rows(&row[key]));
+    let snapshot = json!({
+        "state": fields(state),
+        "rolls": rows(&campaign["roll_log"]).iter().map(|row| {
+            let kept = ["actor", "formula", "total", "dice", "purpose", "outcome"];
+            kept.iter().map(|key| ((*key).to_string(), row[*key].clone())).collect()
+        }).collect::<Vec<Map<String, Value>>>(),
+        "facts": rows(&campaign["facts"]).iter()
+            .map(|fact| json!({"id": fact_id(fact), "known_by": list(fact, "known_by")}))
+            .collect::<Vec<_>>(),
+        "inventories": people.iter()
+            .map(|row| json!({"id": row["id"], "items": list(&row["data"], "inventory")}))
+            .collect::<Vec<_>>(),
+        "entities": people.iter().map(|row| json!({
+            "id": row["id"], "kind": row["kind"], "name": row["name"],
+            "data": without_tickets(&row["data"]),
+        })).collect::<Vec<_>>(),
+        "offers": offers(table),
+        "seat_source": {
+            "session": session, "events": list(&json!(session), "events"),
+            "outputs": top.map_or(json!({}), |top| json!(fields(&top["outputs"]))),
+            "people": table.ids_of("pc"),
+        },
+    });
+    let seated = crate::replay::fingerprint(&snapshot.to_string());
+    seated
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn offers(table: &Table) -> Value {
+    let mut out = json!({});
+    if table.book().is_none() || !truthy(&table.campaign["procedure_state"]) {
+        return out;
+    }
+    for who in table.ids_of("pc") {
+        out[who.as_str()] = match table.book_panel(&who) {
+            Ok(panel) => json!({
+                "waiting": raw_text(&panel["waiting"]),
+                "actions": rows(&panel["actions"]).iter()
+                    .map(|row| json!({"id": row["id"], "blocked": raw_text(&row["blocked"])}))
+                    .collect::<Vec<_>>(),
+                "resources": rows(&panel["resources"]), "tracks": rows(&panel["tracks"]),
+            }),
+            Err(_) => json!({"waiting": "INVALID_SHEET_BINDING", "actions": [], "resources": [],
+                             "tracks": []}),
+        };
+    }
+    out
+}
+
+/// `f_0123456789ab`: a ticket this table made up, and the word before it.
+fn ticket(text: &str) -> Option<&str> {
+    let (kind, number) = text.split_once('_')?;
+    let made = !kind.is_empty()
+        && kind.bytes().all(|byte| byte.is_ascii_lowercase())
+        && number.len() == 12
+        && number
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    made.then_some(kind)
+}
+
+/// A written fact goes by its id, and one the table recorded by what it says.
+fn fact_id(fact: &Value) -> Value {
+    let id = raw_text(&fact["id"]);
+    if ticket(&id) == Some("f") {
+        return json!(format!(
+            "{}:{}",
+            raw_text(&fact["kind"]),
+            raw_text(&fact["text"])
+        ));
+    }
+    fact["id"].clone()
+}
+
+fn without_tickets(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => map
+            .iter()
+            .map(|(key, value)| (key.clone(), without_tickets(value)))
+            .collect(),
+        Value::Array(list) => list.iter().map(without_tickets).collect(),
+        Value::String(text) => json!(ticket(text).unwrap_or(text)),
+        value => value.clone(),
+    }
+}

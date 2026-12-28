@@ -7,8 +7,9 @@
 use serde_json::{json, Map, Value};
 
 use super::lines::{first, line};
+use super::log;
 use super::speech;
-use super::table::{missing, new_id, Play, Refusal, Table};
+use super::table::{missing, new_id, refuse, Play, Refusal, Table};
 use super::theater;
 use super::value::*;
 
@@ -69,13 +70,21 @@ pub(crate) struct Desk {
     pub table: Table,
     pub memory: Value,
     /// The scenario's own words and sounds, and what the host adds to a screen.
-    around: Value,
-    seat: String,
-    gm: bool,
+    pub around: Value,
+    /// The GM's notes, maps and player screen.
+    pub notes: Value,
+    /// The session written out, when the GM asked for it.
+    pub session_log: Option<String>,
+    pub seat: String,
+    pub gm: bool,
+    /// What came of the command this request repeats, if it was settled before.
+    pub prior: Value,
+    /// Every play this request settled, for the action log.
+    pub steps: Vec<Value>,
 }
 
 /// Why a request was turned down, and with which status.
-enum No {
+pub(crate) enum No {
     Because(String),
     Status(u16, String),
     Missing(Refusal),
@@ -91,7 +100,7 @@ impl From<Refusal> for No {
     }
 }
 
-type Done = Result<(), No>;
+pub(crate) type Done = Result<(), No>;
 
 /// Answer one request. Play this host does not have comes back `missing`.
 pub(crate) fn answer(mut request: Value) -> Value {
@@ -102,14 +111,22 @@ pub(crate) fn answer(mut request: Value) -> Value {
         table: Table::new(campaign.clone(), take("profile")),
         memory: memory.clone(),
         around: take("around"),
+        notes: take("notes"),
+        session_log: None,
         seat: raw_text(&asked["seat"]),
         gm: truthy(&asked["gm"]),
+        prior: take("prior"),
+        steps: Vec::new(),
     };
     match desk.respond(&asked) {
         Ok((status, body)) => {
             desk.table.keep_dice();
+            if desk.table.campaign != campaign {
+                desk.table.relate_speech();
+            }
             json!({"status": status, "body": body, "campaign": desk.table.campaign,
-                   "memory": desk.memory})
+                   "memory": desk.memory, "steps": desk.steps, "notes": desk.notes,
+                   "session_log": desk.session_log})
         }
         Err(refusal) => json!({"missing": true, "reason": refusal.reason,
                                "campaign": campaign, "memory": memory}),
@@ -130,6 +147,13 @@ impl Desk {
             return missing("a scene with rules of its own");
         }
         if asked["method"] == "GET" {
+            if path == "/api/gm/world" {
+                if !self.gm {
+                    let error = "the GM screen is for the host";
+                    return Ok((403, json!({"error": error})));
+                }
+                return Ok((200, super::gm::world(self)));
+            }
             if path != "/api/state" {
                 return missing("that page");
             }
@@ -149,6 +173,9 @@ impl Desk {
         }
         self.sit();
         let body = &asked["body"];
+        if path == "/api/gm/act" {
+            return self.power_request(body);
+        }
         match self.play(&path, body) {
             Ok(()) => Ok((200, self.screen()?)),
             Err(No::Because(reason)) => {
@@ -157,6 +184,39 @@ impl Desk {
             }
             Err(No::Status(status, error)) => Ok((status, json!({"error": error}))),
             Err(No::Missing(refusal)) => Err(refusal),
+        }
+    }
+
+    /// One GM power, whole or not at all.
+    fn power_request(&mut self, body: &Value) -> Play<(u16, Value)> {
+        if !self.gm {
+            let error = "Open the GM desk (/gm) to change this party table.";
+            return Ok((403, json!({"error": error})));
+        }
+        let before = (
+            self.table.campaign.clone(),
+            self.table.dice.clone(),
+            self.memory.clone(),
+            self.notes.clone(),
+        );
+        match self.gm_act(body) {
+            Ok(done) => {
+                let message = raw_text(&done["message"]);
+                Ok((200, json!({"ok": true, "result": done, "message": message})))
+            }
+            Err(refusal) => {
+                (
+                    self.table.campaign,
+                    self.table.dice,
+                    self.memory,
+                    self.notes,
+                ) = before;
+                self.steps.clear();
+                if refusal.missing {
+                    return Err(refusal);
+                }
+                Ok((400, json!({"error": refusal.reason})))
+            }
         }
     }
 
@@ -287,7 +347,7 @@ impl Desk {
             ("captain", Value::Null),
             ("ask_knife", json!(false)),
             ("force_knife", json!(false)),
-            ("knife", self.around["knife"].clone()),
+            ("knife", no_blade()),
             ("ask_wait", json!(false)),
             ("study_mark", json!(false)),
             ("recall_mark", json!(false)),
@@ -398,6 +458,7 @@ impl Desk {
                 Ok(())
             }
             "/api/act" => self.act_request(body),
+            "/api/turn" => self.turn(body),
             _ => Err(No::from(Refusal {
                 reason: format!("{path} is not on this host yet"),
                 told: String::new(),
@@ -406,7 +467,11 @@ impl Desk {
         }
     }
 
-    fn say(&mut self, row: Value) {
+    pub fn no(&self, status: u16, error: &str) -> Done {
+        Err(No::Status(status, error.to_string()))
+    }
+
+    pub fn say(&mut self, row: Value) {
         let transcript = &mut self.memory["transcript"];
         if !transcript.is_array() {
             *transcript = json!([]);
@@ -416,7 +481,7 @@ impl Desk {
         }
     }
 
-    fn tell(&mut self, result: &Value) {
+    pub fn tell(&mut self, result: &Value) {
         self.say(json!({"role": "system", "text": line(result), "meta": result}));
     }
 
@@ -434,12 +499,18 @@ impl Desk {
     }
 
     /// Play one action, and stop before the dice if the player throws them.
-    fn run(&mut self, spec: &Value) -> Play<Value> {
+    pub fn run(&mut self, spec: &Value) -> Play<Value> {
         if self.pending()["kind"] == "waiting_roll" {
-            if same_command(spec, &self.pending()["spec"]) {
+            let held = &self.pending()["spec"];
+            if log::same_command(spec, held) {
                 return Ok(waiting(self.pending()));
             }
-            return super::table::refuse("Waiting for the roll");
+            let reused = truthy(&spec["command_id"]) && spec["command_id"] == held["command_id"];
+            return refuse(if reused {
+                log::CONFLICT
+            } else {
+                "Waiting for the roll"
+            });
         }
         let kind = raw_text(&spec["type"]);
         let campaign = self.table.campaign.clone();
@@ -472,15 +543,32 @@ impl Desk {
                     "label": done["label"], "outcome": shown["outcome"],
                 });
             }
+            self.steps.push(log::step(&self.table, spec, &shown, false));
             return Ok(shown);
         }
         if done.is_err() {
             self.table.campaign = campaign;
-            self.table.dice = dice;
+            self.table.dice = dice.clone();
             self.table.results.clear();
         }
+        // An earlier action of this request may have thrown.
+        self.table.dice.moved |= dice.moved;
         self.set_aside();
-        done.map(settled)
+        let done = settled(done?);
+        self.table.relate_speech();
+        self.steps.push(log::step(&self.table, spec, &done, true));
+        Ok(done)
+    }
+
+    /// A command that was settled before is not played again.
+    pub fn answered(&self, spec: &Value) -> Play<bool> {
+        if !self.prior.is_object() || !truthy(&spec["command_id"]) {
+            return Ok(false);
+        }
+        if self.prior["digest"] != log::digest(spec) {
+            return refuse(log::CONFLICT);
+        }
+        Ok(true)
     }
 
     /// Keep what came of an action beside its answer, until the table is told.
@@ -501,8 +589,7 @@ impl Desk {
     }
 
     fn park(&mut self, route: &str, spec: &Value) -> Value {
-        let mut spec = fields(spec);
-        spec.remove("command_id");
+        let spec = log::asked(spec);
         let actor = either(raw_text(&spec["actor"]), "pc");
         let pending = json!({
             "kind": "waiting_roll", "route": route, "actor": actor, "name": spec["type"],
@@ -527,20 +614,21 @@ impl Desk {
         if !truthy(&spec["type"]) {
             return Err(No::Because("The waiting roll has no command".into()));
         }
-        if truthy(&self.memory["last_held_turn"]) {
-            return Err(No::from(Refusal {
-                reason: "a held turn is not on this host yet".into(),
-                told: String::new(),
-                missing: true,
-            }));
-        }
         let held = self.table.campaign.clone();
         drop_key(&mut self.table.campaign["procedure_state"], "pending");
         self.table.results.clear();
         match super::perform(&mut self.table, &spec) {
             Ok(done) => {
                 self.set_aside();
-                self.present(&spec, &settled(done));
+                self.table.relate_speech();
+                let done = settled(done);
+                let mut step = log::step(&self.table, &spec, &done, true);
+                step["thrown"] = json!(true);
+                self.steps.push(step);
+                if truthy(&self.memory["last_held_turn"]) {
+                    return self.resume(done);
+                }
+                self.present(&spec, &done);
                 Ok(())
             }
             Err(refusal) => {
@@ -656,6 +744,9 @@ impl Desk {
                 }
             }
             // These are refused beside the buttons, not in the transcript.
+            if self.answered(&spec)? {
+                return Ok(());
+            }
             let done = self.run(&spec)?;
             self.tell(&for_the_table(&done));
             return Ok(());
@@ -725,6 +816,9 @@ impl Desk {
         {
             spec["difficulty"] = json!("medium");
             spec["dc"] = json!(self.medium());
+        }
+        if self.answered(&spec)? {
+            return Ok(());
         }
         let done = self.act(&spec)?;
         if done["status"] == "waiting_roll" {
@@ -830,7 +924,7 @@ impl Desk {
         self.memory["last_theater"] = shown;
     }
 
-    fn show_gate(&mut self, result: &Value) {
+    pub fn show_gate(&mut self, result: &Value) {
         if truthy(&result["gate"]) || matches!(result["kind"].as_str(), Some("check" | "attack")) {
             self.show_dice(result);
         }
@@ -866,7 +960,7 @@ impl Desk {
     }
 
     /// The scene's own words for what just happened, as the narrator's line.
-    fn speak(&mut self, result: &Value) -> Play<()> {
+    pub fn speak(&mut self, result: &Value) -> Play<()> {
         let page = if result["kind"] == "read" {
             either(text(&result["text"]), text(&result["note"]))
         } else {
@@ -911,7 +1005,7 @@ impl Desk {
     }
 
     /// What a person here answered.
-    fn spoken(&mut self, result: &Value) {
+    pub fn spoken(&mut self, result: &Value) {
         let told = line(result);
         if truthy(&result["perform"]) || text(&result["text"]).is_empty() {
             // The answer is the GM's to give. The last line keeps what it was about.
@@ -964,8 +1058,12 @@ impl Desk {
 
     /// Remember what a reply put in front of the player, so it can be named.
     fn notice(&mut self, results: &[Value]) {
+        self.notice_said(results, "");
+    }
+
+    pub fn notice_said(&mut self, results: &[Value], told: &str) {
         let mut seen: Vec<String> = Vec::new();
-        let mut said = vec![String::new()];
+        let mut said = vec![told.to_string()];
         for result in results {
             said.extend([
                 raw_text(&result["note"]),
@@ -986,13 +1084,27 @@ impl Desk {
         self.table.note_mentions(&who, &said.join(" "));
     }
 
-    fn item_name(&self, item: &Value) -> String {
+    pub fn item_name(&self, item: &Value) -> String {
         let id = raw_text(item);
         match self.table.object(&id) {
             Some(object) => raw_text(&object["name"]),
             None => either(id, "an item"),
         }
     }
+}
+
+/// The screen's place for a weapon someone wears and may be asked for. Games
+/// without a dice pool have no such scene.
+fn no_blade() -> Value {
+    let route = |ability: &str| json!({"ability": ability, "dc": 12, "cost": {}});
+    let mut force = route("Finesse");
+    force["needs_refusal"] = json!(false);
+    json!({
+        "present": false, "on_belt": false, "force_reason": null, "mentioned": true,
+        "needs_mention": false, "mention_topic": "", "closed": false, "reason": null,
+        "ask": false, "force": false, "refused": false, "ask_route": route("Insight"),
+        "force_route": force,
+    })
 }
 
 fn ends_in_a_roll(kind: &str, done: &Play<Value>) -> bool {
@@ -1011,21 +1123,20 @@ fn event_id() -> String {
 }
 
 fn waiting(pending: &Value) -> Value {
-    json!({
+    let mut shown = json!({
         "ok": true, "kind": pending["route"], "status": "waiting_roll",
         "outcome": {"id": "waiting", "label": "Waiting for the roll"},
         "decision": pending["decision"],
-    })
-}
-
-fn same_command(spec: &Value, held: &Value) -> bool {
-    let mut asked = fields(spec);
-    asked.remove("command_id");
-    held.is_object() && Value::Object(asked) == *held
+    });
+    let command = &pending["spec"]["command_id"];
+    if truthy(command) {
+        shown["id"] = command.clone();
+    }
+    shown
 }
 
 /// A result without what only the acting seat may read.
-fn for_the_table(result: &Value) -> Value {
+pub(crate) fn for_the_table(result: &Value) -> Value {
     let mut out = result.clone();
     for private in ["balances", "tracks", "hands", "own"] {
         drop_key(&mut out, private);

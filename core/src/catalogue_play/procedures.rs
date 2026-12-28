@@ -462,7 +462,11 @@ impl Table {
     pub fn end_turn(&mut self, spec: &Value) -> Play<Value> {
         let book = self.playable_book()?;
         self.no_roll_waiting()?;
-        let mut command = json!({"schema": executor::COMMAND_SCHEMA, "type": "end_turn"});
+        let mut command = json!({
+            "schema": executor::COMMAND_SCHEMA, "type": "end_turn",
+            "facts": rows(&self.campaign["facts"]).iter().map(|fact| fact["id"].clone())
+                .collect::<Vec<_>>(),
+        });
         if truthy(&spec["command_id"]) {
             command["id"] = spec["command_id"].clone();
         }

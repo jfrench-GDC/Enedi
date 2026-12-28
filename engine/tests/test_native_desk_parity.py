@@ -371,10 +371,10 @@ def test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without
         table.stop()
         assert not called.exists(), called.read_text(encoding="utf-8")
 
-        # The same trap catches a catalogue table, whose builtins still need Python.
+        # The same trap catches the one kind of table that still needs Python.
         host = subprocess.run(
             [*table.args[:2], str(tmp_path / "ember.sqlite"), *table.args[3:],
-             "--scenario", str(shelf / "ember_hollow.yaml"), "--reset"],
+             "--scenario", str(shelf / "nightmare_dicebound.yaml"), "--reset"],
             cwd=ROOT, env=table.env, capture_output=True, text=True, timeout=60)
         assert host.returncode != 0
         assert "--catalog-worker" in called.read_text(encoding="utf-8")

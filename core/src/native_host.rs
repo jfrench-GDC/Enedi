@@ -18,6 +18,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::catalog_worker::CatalogWorker;
+use crate::catalogue_play::live::{LiveTable, Opening, Stop};
 use crate::connections::{body_time, read_before, Place, HEAD_TIME, WRITE_TIMEOUT};
 use crate::content;
 use crate::scenario_edit;
@@ -38,7 +39,7 @@ pub struct NativeHost {
     pub path: String,
     pub campaign_id: String,
     state: Mutex<Value>,
-    catalog: Mutex<Option<CatalogWorker>>,
+    catalog: Mutex<Option<Catalogue>>,
     /// What each seat last read from the worker, shown while it is narrating.
     catalog_views: Mutex<BTreeMap<String, Value>>,
     ai: Option<TableAi>,
@@ -57,6 +58,13 @@ struct Running {
     seed: Option<Value>,
     dice: Option<String>,
     worker: Vec<String>,
+}
+
+/// Who plays a built-in game's table: this host, or the Python worker for a
+/// game or an action this host does not have yet.
+enum Catalogue {
+    Here(Box<LiveTable>),
+    Worker(CatalogWorker),
 }
 
 /// Which campaign a launch puts on the table.
@@ -299,16 +307,12 @@ impl NativeHost {
         seed: Option<&str>,
         extra: &[String],
     ) -> Result<(), String> {
-        let worker = CatalogWorker::start(
-            std::path::Path::new(scenario),
-            &self.path,
-            &self.campaign_id,
-            reset,
-            seed,
-            self.ai.is_none(),
-            extra,
-        )?;
-        *locked(&self.catalog) = Some(worker);
+        let path = Path::new(scenario);
+        let table = match self.open_here(path, reset, seed, extra)? {
+            Some(table) => Catalogue::Here(table),
+            None => Catalogue::Worker(self.start_worker(path, reset, seed, extra)?),
+        };
+        *locked(&self.catalog) = Some(table);
         {
             let mut running = locked(&self.running);
             running
@@ -318,6 +322,50 @@ impl NativeHost {
             running.worker = extra.to_vec();
         }
         Ok(())
+    }
+
+    /// Open a built-in game on this host, or say that the worker has to.
+    fn open_here(
+        &self,
+        scenario: &Path,
+        fresh: bool,
+        seed: Option<&str>,
+        options: &[String],
+    ) -> Result<Option<Box<LiveTable>>, String> {
+        if self.ai.is_some() {
+            return Ok(None);
+        }
+        let opened = LiveTable::open(&Opening {
+            scenario,
+            database: &self.path,
+            table: &self.campaign_id,
+            fresh,
+            seed,
+            options,
+        });
+        match opened {
+            Ok(table) => Ok(Some(Box::new(table))),
+            Err(Stop::Elsewhere(_)) => Ok(None),
+            Err(Stop::Failed(why)) => Err(why),
+        }
+    }
+
+    fn start_worker(
+        &self,
+        scenario: &Path,
+        fresh: bool,
+        seed: Option<&str>,
+        options: &[String],
+    ) -> Result<CatalogWorker, String> {
+        CatalogWorker::start(
+            scenario,
+            &self.path,
+            &self.campaign_id,
+            fresh,
+            seed,
+            self.ai.is_none(),
+            options,
+        )
     }
 
     /// The scenario file on the table, when the table has one.
@@ -398,7 +446,7 @@ impl NativeHost {
         let path = self.scenario().ok_or(NO_SCENARIO)?;
         let held = running_source(&path)?;
         let (document, _) = scenario_parts(&held)?;
-        let mut reply = scenario_edit::check(&document);
+        let mut reply = self.checked(&document);
         reply["revision"] = json!(held.revision());
         Ok(reply)
     }
@@ -419,11 +467,13 @@ impl NativeHost {
         }
         let (current, beside) = scenario_parts(&held)?;
         let merged = scenario_edit::merge(&current, posted);
-        let mut reply = scenario_edit::check(&merged);
+        let mut reply = self.checked(&merged);
         if body["dry"] == json!(true) || reply["ok"] != json!(true) {
             return Ok(reply);
         }
-        if current["built_in"] == json!(true) {
+        // A game with its own rules set has always been open to its GM, shipped or not.
+        let own_rules = matches!(*locked(&self.catalog), Some(Catalogue::Here(_)));
+        if current["built_in"] == json!(true) && !own_rules {
             return Err(scenario_edit::READ_ONLY.into());
         }
         let source = scenario_edit::written(&held, &current, &merged, &beside)?;
@@ -432,6 +482,18 @@ impl NativeHost {
         let live = &state["campaigns"][&self.campaign_id];
         if crate::packages::campaign_pin(live).is_some() {
             return Err("This scenario came from the Shop. Make a copy to edit it.".into());
+        }
+        if let Some(Catalogue::Here(table)) = locked(&self.catalog).as_mut() {
+            if current["ruleset"] != merged["ruleset"] {
+                return Err(scenario_edit::RULES_STAY.into());
+            }
+            let revision = scenario_file::write(&path, &source, Expect::Revision(&revision))?;
+            if let Err(err) = table.follow_file() {
+                scenario_file::write(&path, &held, Expect::Revision(&revision))?;
+                return Err(err);
+            }
+            reply["revision"] = json!(revision);
+            return Ok(reply);
         }
         let started = Some(&live["scenario"])
             .filter(|scenario| scenario.is_object())
@@ -471,6 +533,26 @@ impl NativeHost {
         Ok(reply)
     }
 
+    /// What must be repaired in a scenario, with what a built-in game asks of it.
+    fn checked(&self, document: &Value) -> Value {
+        let mut reply = scenario_edit::check(document);
+        if !matches!(*locked(&self.catalog), Some(Catalogue::Here(_))) {
+            return reply;
+        }
+        for issue in crate::catalogue_play::live::advice(document) {
+            let list = if issue.starts_with("warning:") {
+                "warnings"
+            } else {
+                reply["ok"] = json!(false);
+                "issues"
+            };
+            if let Some(list) = reply[list].as_array_mut() {
+                list.push(json!(issue));
+            }
+        }
+        reply
+    }
+
     fn next_state(&self, state: &Value, campaign: Value, launch: Launch) -> Result<Value, String> {
         let current = &state["campaigns"][&self.campaign_id];
         let shelf = |id: &str| format!("{}--{id}", self.campaign_id);
@@ -506,7 +588,7 @@ impl NativeHost {
         }
     }
 
-    /// The worker keeps catalogue play, so it changes table too.
+    /// Put a built-in game on the table, or take one off it.
     fn launch_catalog(
         &self,
         path: Option<&Path>,
@@ -522,63 +604,71 @@ impl NativeHost {
             *slot = None;
             return Ok(());
         }
-        if let Some(worker) = slot.as_ref() {
-            let request = if launch == Launch::NewGame {
-                json!({"method": "POST", "path": "/api/reset", "gm": true, "body": {}})
-            } else {
-                let file = path
-                    .and_then(Path::file_name)
-                    .and_then(|name| name.to_str());
-                json!({"method": "POST", "path": "/api/launch", "gm": true, "body": {
-                    "file": file, "fresh": launch == Launch::Fresh,
-                }})
-            };
-            let (status, body) = worker.request(request)?;
-            return if status == 200 {
-                Ok(())
-            } else {
-                Err(body["error"]
-                    .as_str()
-                    .unwrap_or("that scenario did not start")
-                    .to_string())
-            };
+        let Some(scenario) = path.or(running.scenario.as_deref()) else {
+            return Err(NO_SCENARIO.into());
+        };
+        let fresh = launch != Launch::Resume;
+        let dice = running.dice.as_deref();
+        if let Some(mut table) = self.open_here(scenario, fresh, dice, &running.worker)? {
+            table.announce(launch == Launch::NewGame)?;
+            *slot = Some(Catalogue::Here(table));
+            return Ok(());
         }
-        let Some(path) = path else {
+        let Some(Catalogue::Worker(worker)) = slot.as_ref() else {
+            let worker = self.start_worker(scenario, fresh, dice, &running.worker)?;
+            *slot = Some(Catalogue::Worker(worker));
             return Ok(());
         };
-        *slot = Some(CatalogWorker::start(
-            path,
-            &self.path,
-            &self.campaign_id,
-            launch != Launch::Resume,
-            running.dice.as_deref(),
-            self.ai.is_none(),
-            &running.worker,
-        )?);
-        Ok(())
+        let request = if launch == Launch::NewGame {
+            json!({"method": "POST", "path": "/api/reset", "gm": true, "body": {}})
+        } else {
+            let file = path
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str());
+            json!({"method": "POST", "path": "/api/launch", "gm": true, "body": {
+                "file": file, "fresh": launch == Launch::Fresh,
+            }})
+        };
+        let (status, body) = worker.request(request)?;
+        if status == 200 {
+            Ok(())
+        } else {
+            Err(body["error"]
+                .as_str()
+                .unwrap_or("that scenario did not start")
+                .to_string())
+        }
     }
 
-    /// Start the worker again after it stopped. It goes on from its save.
+    /// Start the worker on what this table has saved.
     fn restart_catalog(&self) -> Result<CatalogWorker, String> {
         let running = locked(&self.running).clone();
-        CatalogWorker::start(
-            running.scenario.as_deref().ok_or(NO_SCENARIO)?,
-            &self.path,
-            &self.campaign_id,
-            false,
-            running.dice.as_deref(),
-            self.ai.is_none(),
-            &running.worker,
-        )
+        let scenario = running.scenario.as_deref().ok_or(NO_SCENARIO)?;
+        self.start_worker(scenario, false, running.dice.as_deref(), &running.worker)
     }
 
     pub fn has_catalog(&self) -> bool {
         locked(&self.catalog).is_some()
     }
 
+    /// Whether the table needs the Python worker.
+    pub fn uses_worker(&self) -> bool {
+        matches!(*locked(&self.catalog), Some(Catalogue::Worker(_)))
+    }
+
     pub fn catalog_request(&self, body: Value) -> Result<(u16, Value), String> {
         let mut slot = locked(&self.catalog);
-        let Some(worker) = slot.as_mut() else {
+        if let Some(Catalogue::Here(table)) = slot.as_mut() {
+            match table.request(&body) {
+                Ok(answer) => return Ok(answer),
+                Err(Stop::Failed(why)) => return Err(why),
+                // Nothing was changed, so the worker goes on from the save.
+                Err(Stop::Elsewhere(_)) => {
+                    *slot = Some(Catalogue::Worker(self.restart_catalog()?));
+                }
+            }
+        }
+        let Some(Catalogue::Worker(worker)) = slot.as_mut() else {
             return Err("this table is not a catalogue campaign".into());
         };
         if worker.stopped(Duration::ZERO) {

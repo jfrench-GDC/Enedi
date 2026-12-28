@@ -151,7 +151,7 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
             with_session(host, http, |session| studio_write(host, session, http))
         }
         ("GET" | "POST", "/api/scenario") => with_session(host, http, |session| {
-            if host.has_catalog() {
+            if host.uses_worker() {
                 catalog_reply(host, session, http)
             } else {
                 design_sheet(host, session, http)

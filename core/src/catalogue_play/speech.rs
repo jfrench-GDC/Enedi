@@ -27,7 +27,7 @@ pub(crate) fn labelled(text: &str, people: &[String]) -> bool {
 }
 
 /// Sentences, split where one ends and white space follows.
-fn sentences(text: &str) -> Vec<&str> {
+pub(crate) fn sentences(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut ended = false;
