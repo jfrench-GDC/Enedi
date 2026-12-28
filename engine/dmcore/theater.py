@@ -92,6 +92,7 @@ def from_quorum_move(result: dict) -> dict | None:
     if result.get("kind") != "quorum_move":
         return None
     move = str(result.get("move") or "")
+    op = str(result.get("op") or "")
     note_bits = []
     if result.get("attention_spent"):
         note_bits.append(f"Attention -{result['attention_spent']}")
@@ -103,7 +104,7 @@ def from_quorum_move(result: dict) -> dict | None:
         note_bits.append("Pulse closed")
     note = "; ".join(note_bits)
 
-    if move == "retrieve":
+    if op == "reveal_fact" or (not op and move == "retrieve"):
         check = (result.get("check") or {}) if isinstance(result.get("check"), dict) else {}
         opacity = result.get("opacity")
         if check:
@@ -125,7 +126,7 @@ def from_quorum_move(result: dict) -> dict | None:
         "fail": "The move did not land.",
     }
     outcome = "success"
-    if move == "retrieve" and isinstance(result.get("check"), dict):
+    if (op == "reveal_fact" or move == "retrieve") and isinstance(result.get("check"), dict):
         outcome = "success" if result["check"].get("success") else "fail"
     return {
         "family": "quorum",
@@ -761,18 +762,21 @@ def _d6(res: dict, *, ability: str, note: str, family: str) -> dict:
 
 
 def _quorum_success_prose(move: str, result: dict) -> str:
-    if move == "propose" and result.get("warrant"):
+    op = str(result.get("op") or "")
+    if (op == "insert_warrant" or (not op and move == "propose")) and result.get("warrant"):
         w = result["warrant"]
         return f"Warrant posted: {w.get('text') or w.get('id')}"
-    if move == "challenge" and result.get("challenge"):
+    if (op == "open_challenge" or (not op and move == "challenge")) and result.get("challenge"):
         return f"Challenge on {result['challenge'].get('warrant')}"
-    if move == "cite":
+    if op == "add_cites" or (not op and move == "cite"):
         return f"Cited {', '.join(result.get('cites') or [])}"
-    if move == "seal":
+    if op == "seal_frame" or (not op and move == "seal"):
         return f"Sealed digest {result.get('digest') or ''}".strip()
-    if move == "pass":
-        return "Pass - holding the Pulse."
-    if move == "retrieve" and result.get("fact"):
+    if op == "wait" or (not op and move == "pass"):
+        return "Holding the Pulse."
+    if (op == "reveal_fact" or (not op and move == "retrieve")) and result.get("fact"):
         f = result["fact"]
         return f"Retrieved: {f.get('text') or f.get('id')}"
-    return f"{move or 'Move'} resolves."
+    if op == "amend_warrant" or (not op and move == "revise"):
+        return "Warrant revised."
+    return "The Frame move resolves."
