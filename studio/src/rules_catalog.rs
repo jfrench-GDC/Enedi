@@ -458,7 +458,14 @@ fn save_draft(draft: &Value, as_owner: bool) -> Result<Book, String> {
         } else {
             profile["book"] = written_book(chapters, profile.get("book").unwrap_or(&json!({})))?;
         }
-        profile["chapter_order"] = json!(chapter_ids(profile.get("book").unwrap_or(&json!({}))));
+        let (order, words) = if current_missing && empty {
+            let book = profile.get("book").unwrap_or(&Value::Null);
+            (chapter_ids(book), Map::new())
+        } else {
+            chapter_words(chapters)?
+        };
+        profile["chapter_order"] = json!(order);
+        profile["chapter_words"] = Value::Object(words);
     }
     if let Some(screens) = draft.get("screens") {
         profile["layout"] = layout_from_screens(screens);
@@ -619,6 +626,7 @@ fn merge_overlay(profile: &mut Value, overlay: &Value) {
         "world",
         "book",
         "chapter_order",
+        "chapter_words",
         "layout",
         "rail",
         "rail_icons",
@@ -732,9 +740,13 @@ fn finish_profile(profile: &mut Value, overlay: Option<&Value>) {
 
 fn compose_from(template: &Value, stored: &Value) -> Value {
     let mut book = Map::new();
-    for (id, _, _) in CHAPTERS {
+    let written = stored.as_object().into_iter().flatten();
+    let added = written
+        .map(|(id, _)| id.as_str())
+        .filter(|id| standard_chapter(id).is_none());
+    for id in CHAPTERS.iter().map(|(id, _, _)| *id).chain(added) {
         let mut rows = Vec::new();
-        if let Some(given) = stored.get(*id).and_then(Value::as_array) {
+        if let Some(given) = stored.get(id).and_then(Value::as_array) {
             for raw in given {
                 let refer = raw
                     .get("ref")
@@ -750,7 +762,7 @@ fn compose_from(template: &Value, stored: &Value) -> Value {
                 rows.push(raw.clone());
             }
         }
-        book.insert((*id).into(), Value::Array(rows));
+        book.insert(id.into(), Value::Array(rows));
     }
     Value::Object(book)
 }
@@ -864,7 +876,11 @@ fn project_chapters(profile: &Value) -> Vec<Value> {
         .into_iter()
         .filter_map(|id| {
             let id = id.as_str()?;
-            let (_, title, about) = CHAPTERS.iter().find(|(chapter, _, _)| *chapter == id)?;
+            let words = &profile["chapter_words"][id];
+            if words.is_null() && standard_chapter(id).is_none() {
+                return None;
+            }
+            let (title, about) = standard_chapter(id).unwrap_or((id, ""));
             let entries = book
                 .get(id)
                 .and_then(Value::as_array)
@@ -875,8 +891,9 @@ fn project_chapters(profile: &Value) -> Vec<Value> {
                 .collect::<Vec<_>>();
             Some(json!({
                 "id": id,
-                "title": title,
-                "about": about,
+                "title": words["title"].as_str().unwrap_or(title),
+                "about": words["about"].as_str().unwrap_or(about),
+                "audience": words["audience"].as_str().unwrap_or(""),
                 "required": false,
                 "entries": entries,
             }))
@@ -1957,8 +1974,7 @@ fn written_book(chapters: &Value, current: &Value) -> Result<Value, String> {
     let mut seen = BTreeSet::new();
     for chapter in rows {
         let chapter_id = chapter.get("id").and_then(Value::as_str).unwrap_or("");
-        if !CHAPTERS.iter().any(|(id, _, _)| *id == chapter_id) || written.contains_key(chapter_id)
-        {
+        if !valid_id(chapter_id) || written.contains_key(chapter_id) {
             return Err(format!("Unknown or repeated chapter: {chapter_id}"));
         }
         let entries = chapter
@@ -1986,6 +2002,49 @@ fn written_book(chapters: &Value, current: &Value) -> Result<Value, String> {
     }
     let _ = current;
     Ok(Value::Object(written))
+}
+
+fn standard_chapter(id: &str) -> Option<(&'static str, &'static str)> {
+    CHAPTERS
+        .iter()
+        .find(|(chapter, _, _)| *chapter == id)
+        .map(|(_, title, about)| (*title, *about))
+}
+
+/// The order the author gave the chapters, and what they changed about each:
+/// its title, its opening line, and who may read it.
+fn chapter_words(chapters: &Value) -> Result<(Vec<String>, Map<String, Value>), String> {
+    let mut order = Vec::new();
+    let mut words = Map::new();
+    for chapter in chapters.as_array().into_iter().flatten() {
+        let text = |key: &str| chapter[key].as_str().unwrap_or("").trim();
+        let id = text("id");
+        let (title, about) = standard_chapter(id).unwrap_or_default();
+        let audience = text("audience");
+        if !matches!(audience, "" | "player" | "gm") {
+            return Err(format!(
+                "{id}: a chapter is for players, the GM, or everyone."
+            ));
+        }
+        let mut row = Map::new();
+        for (key, value, usual) in [
+            ("title", text("title"), title),
+            ("about", text("about"), about),
+            ("audience", audience, ""),
+        ] {
+            if value != usual {
+                row.insert(key.into(), json!(value));
+            }
+        }
+        if text("title").is_empty() {
+            return Err(format!("{id}: a chapter needs a title."));
+        }
+        if !row.is_empty() {
+            words.insert(id.into(), Value::Object(row));
+        }
+        order.push(id.to_string());
+    }
+    Ok((order, words))
 }
 
 fn layout_from_screens(screens: &Value) -> Value {
@@ -2254,6 +2313,45 @@ mod tests {
         spec["protocol"]["moves"][0]["op"] = op;
         spec["protocol"]["moves"][0]["id"] = json!("2nd");
         assert!(validate_kernel(&spec).is_err());
+    }
+
+    #[test]
+    fn requirement_28_an_added_chapter_keeps_its_words_place_and_reader() {
+        let dir = std::env::temp_dir().join(format!("studio-chapters-{}", std::process::id()));
+        in_overlay(&dir, || {
+            let (_, books, _) = load().unwrap();
+            let mut book = books
+                .into_iter()
+                .find(|book| book.id == "ember-lite")
+                .unwrap();
+            let mut added = book.chapters[0].clone();
+            added.id = "chapter-8".into();
+            added.title = "What the tide hides".into();
+            added.audience = "gm".into();
+            added.entries.clear();
+            book.chapters.insert(1, added);
+            book.chapters.swap(0, 2);
+            book.chapters[3].title = "Omens".into();
+            let expected: Vec<_> = book
+                .chapters
+                .iter()
+                .map(|row| (row.id.clone(), row.title.clone(), row.audience.clone()))
+                .collect();
+            save(&book, true).unwrap();
+            let (_, books, _) = load().unwrap();
+            let opened = books.iter().find(|book| book.id == "ember-lite").unwrap();
+            let kept: Vec<_> = opened
+                .chapters
+                .iter()
+                .map(|row| (row.id.clone(), row.title.clone(), row.audience.clone()))
+                .collect();
+            assert_eq!(kept, expected);
+
+            let mut blank = opened.clone();
+            blank.chapters[1].title = " ".into();
+            assert!(save(&blank, true).unwrap_err().contains("needs a title"));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
