@@ -88,6 +88,15 @@ pub(crate) fn party(state: &State) -> Vec<String> {
     ids
 }
 
+/// True when a foe beside someone still able to act has yet to take its turn.
+/// The dead cannot answer a foe, so nobody waits on one that only they face.
+pub(crate) fn foe_waits(book: &Journeys, state: &State) -> bool {
+    party(state)
+        .iter()
+        .filter(|actor| cast(state, actor).get("alive") != Some(&Value::Bool(false)))
+        .any(|actor| ready_foe(book, state, actor).is_some())
+}
+
 /// The story's own location wins when it is a place on the map, so moving the
 /// party in the story and travelling at the table cannot disagree.
 pub(crate) fn place_of(book: &Journeys, state: &State, actor: &str) -> String {

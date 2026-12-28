@@ -364,5 +364,158 @@ class Journeys(Seated):
         self.assertTrue(found["repair"])
 
 
+def _piles(**opening):
+    """A deck, a hand and a discard for each character."""
+    return {
+        "cards": [{"id": one, "label": one.title(), "icons": {}} for one in ("one", "two", "three", "gift")],
+        "zones": [
+            {"id": "deck", "owner": "personal", "visibility": "owner", "initial": ["one", "two", "three"]},
+            {"id": "hand", "owner": "personal", "visibility": "owner", "initial": [], **opening},
+            {"id": "spent", "owner": "personal", "visibility": "public", "initial": []},
+        ],
+    }
+
+
+class WhoItHappensTo(Seated):
+    """An effect reaches the character it names, and a turn can always end."""
+
+    fighting = Journeys.fighting
+
+    def held(self, table, actor):
+        return next(row["count"] for row in table.panel(actor)["zones"] if row["id"] == "hand")
+
+    def test_nobody_waits_on_a_foe_that_only_the_dead_face(self):
+        document, kit, scene = self.fighting()
+        table = Table(self.publish(document, kit=kit), scene=scene)
+        people = table.engine.campaign.entities
+        people["bo"].data["location"] = "tower"
+        with self.refused(table, "A foe has not acted yet"):
+            table.play("bo", "end-turn")
+        people["ada"].data["hp"] = 0
+        self.assertFalse(people["ada"].alive())
+        self.assertEqual(table.offer("bo", "end-turn")["blocked"], "")
+        table.play("bo", "end-turn")
+
+    def test_a_card_that_draws_on_arrival_draws_for_whoever_receives_it(self):
+        document = _document({"cards": {
+            "passes": [{"id": "hand-over", "label": "Hand over", "from": "hand", "to": "hand"}],
+            "triggers": [{"id": "welcome", "card": "gift", "enters": "hand",
+                          "gives": [{"do": "draw", "from": "deck", "to": "hand", "count": 1}]}],
+        }}, **_piles(starts={"ada": ["gift"]}))
+        table = Table(self.publish(document))
+        table.play("ada", "pass-hand-over", "Gift", target="bo")
+        self.assertEqual((self.held(table, "ada"), self.held(table, "bo")), (0, 2))
+        self.replayed(table)
+
+    def test_a_personal_clock_draws_for_its_own_character(self):
+        document = _document({
+            "cards": {},
+            "beats": [{"id": "dawn", "turns": 1, "gives": [{"do": "clock", "track": "hunger", "by": 1}]}],
+            "alarms": [{"id": "fed", "track": "hunger", "at": 1,
+                        "gives": [{"do": "draw", "from": "deck", "to": "hand", "count": 1}]}],
+        }, **_piles())
+        document["tracks"].append(
+            {"id": "hunger", "label": "Hunger", "min": 0, "max": 4, "initial": 0, "owner": "personal"})
+        table = Table(self.publish(document))
+        table.end_turn()
+        self.assertEqual((self.held(table, "ada"), self.held(table, "bo")), (1, 1))
+        self.assertFalse([key for key in table.engine.campaign.procedure_state["zones"]
+                          if key.startswith("table/")])
+        self.replayed(table)
+
+    def test_a_foe_shows_its_health_only_when_the_author_made_it_public(self):
+        for visibility, shown in (("public", True), ("owner", False), ("gm", False)):
+            with self.subTest(visibility=visibility):
+                document, kit, scene = self.fighting()
+                document["resources"].append({
+                    "id": "vigor", "label": "Vigor", "min": 0, "max": 50, "initial": 9,
+                    "owner": "personal", "visibility": visibility})
+                document["journeys"]["fight"]["foes"][0].update(health="vigor", starts={"vigor": 37})
+                document["journeys"]["fight"]["attacks"][0]["harm"]["resource"] = "vigor"
+                table = Table(self.publish(document, kit=kit, name=visibility), scene=scene)
+                for actor in ("ada", "bo"):
+                    panel = table.panel(actor)
+                    foe = panel["journey"]["foes"][0]
+                    self.assertEqual((foe["name"], foe["down"]), ("Thing", False))
+                    self.assertEqual("health" in foe, shown)
+                    self.assertEqual("37" in json.dumps(panel), shown)
+
+    def test_an_opposed_topic_is_rolled_against_the_person_asked(self):
+        document = _document({"topics": [
+            {"id": "press", "label": "Press", "person": "keeper",
+             "boost": {"resource": "coin", "max": 1},
+             "check": {"dice": {"count": 1, "sides": 6}, "against": -2, "opposed": "grit"},
+             "success": [{"do": "change", "resource": "store", "by": 1}]},
+            {"id": "tire", "label": "Tire", "person": "keeper",
+             "gives": [{"do": "change", "resource": "grit", "by": -2, "who": "target"}]},
+        ]})
+        table = Table(self.publish(document), rolls=[3, 3])
+        offer = table.offer("ada", "talk-press")
+        self.assertEqual((offer["target"], offer["targets"], offer["blocked"]), ("self", [], ""))
+        with self.refused(table, "This action targets yourself"):
+            table.play("ada", "talk-press", target="bo")
+        # The keeper starts at 6, so 4 is needed until the keeper tires.
+        self.assertFalse(table.play("ada", "talk-press", "Spend nothing")["outputs"]["success"])
+        table.play("ada", "talk-tire")
+        self.assertTrue(table.play("ada", "talk-press", "Spend nothing")["outputs"]["success"])
+        self.assertEqual((table.value("ada", "grit"), table.value("bo", "grit")), (6, 6))
+
+    def test_a_refund_returns_the_cost_and_not_the_points_spent_on_the_roll(self):
+        document = _document({"rewards": [{
+            "id": "pray", "label": "Pray", "boost": {"resource": "grit", "max": 3},
+            "check": {"dice": {"count": 1, "sides": 6}, "against": 30},
+            "cost": [{"resource": "grit", "amount": 1, "refund": True}],
+            "success": [{"do": "change", "resource": "coin", "by": 1}],
+        }]})
+        table = Table(self.publish(document), rolls=[1, 1])
+        table.play("ada", "reward-pray", "Spend nothing")
+        self.assertEqual(table.value("ada", "grit"), 6)
+        table.play("ada", "reward-pray", "Spend 2")
+        self.assertEqual(table.value("ada", "grit"), 4)
+
+    def found(self, document):
+        try:
+            self.publish(document)
+        except procedures.ProcedureError as error:
+            return [row["path"] for row in error.diagnostics]
+        return []
+
+    def test_clocks_that_fill_each_other_forever_are_refused_before_play(self):
+        def clocks(*alarms, owner="shared"):
+            document = _document({"alarms": [
+                {"id": f"a{index}", "track": track, "at": at, "resets": True,
+                 "gives": [{"do": "clock", "track": moves, "by": by}]}
+                for index, (track, at, moves, by) in enumerate(alarms)]})
+            document["tracks"].append(
+                {"id": "moon", "label": "Moon", "min": 0, "max": 6, "initial": 0, "owner": owner})
+            return document
+
+        self.assertEqual(self.found(clocks(("tide", 1, "tide", 1))), ["journeys.alarms.0"])
+        self.assertEqual(
+            self.found(clocks(("tide", 2, "moon", 3), ("moon", 3, "tide", 2))), ["journeys.alarms.0"])
+        # Two characters filling the table's clock together also never stop.
+        self.assertEqual(
+            self.found(clocks(("tide", 2, "moon", 1), ("moon", 1, "tide", 1), owner="personal")),
+            ["journeys.alarms.0"])
+        # A clock that starts partly full again is ordinary.
+        self.assertEqual(self.found(clocks(("tide", 3, "tide", 1))), [])
+        self.assertEqual(self.found(clocks(("tide", 2, "moon", 1), ("moon", 3, "tide", 1))), [])
+
+    def test_a_deck_may_be_drawn_to_its_end_but_not_round_and_round(self):
+        def arrivals(*gives, **cards):
+            return _document({"cards": {"triggers": [
+                {"id": "more", "enters": "hand", "gives": [
+                    {"do": "draw", "from": start, "to": end, "count": 1} for start, end in gives]},
+            ], "draws": [{"id": "dig", "label": "Dig", "from": "deck", "to": "hand"}], **cards}}, **_piles())
+
+        looping = arrivals(("deck", "hand"), ("hand", "spent"), reshuffle={"deck": "spent"})
+        self.assertEqual(self.found(looping), ["journeys.cards.triggers.0"])
+        document = arrivals(("deck", "hand"))
+        document["zones"][0]["initial"] = ["one"] * 60
+        table = Table(self.publish(document))
+        table.play("ada", "draw-dig")
+        self.assertEqual(self.held(table, "ada"), 60)
+
+
 if __name__ == "__main__":
     unittest.main()

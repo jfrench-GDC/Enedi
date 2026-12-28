@@ -264,9 +264,18 @@ pub(crate) struct TargetUse {
     sheet: bool,
 }
 
+/// The person a topic is asked of.
+pub(crate) fn spoken_to(row: &Value) -> Option<&str> {
+    row.pointer("/journey/with").and_then(Value::as_str)
+}
+
 /// Walk the same call graph for the offer, sheet request and submission.
 /// A literal object is data even if it contains a step-shaped value.
 pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
+    // Whoever a topic is asked of is the target, so there is nobody to choose.
+    if spoken_to(row).is_some() {
+        return TargetUse::default();
+    }
     let scene = row["target"] == "other_actor";
     let strike = row["steps"]
         .as_array()

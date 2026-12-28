@@ -629,15 +629,19 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
     {
         session_owned["seats"] = seats;
     }
-    let target_use = session_owned
+    let submitted = session_owned
         .pointer("/document/procedures")
         .and_then(Value::as_array)
         .and_then(|rows| {
             rows.iter()
                 .find(|row| row.get("id").and_then(Value::as_str) == Some(procedure))
-        })
+        });
+    let target_use = submitted
         .map(|row| crate::offers::target_use(&session_owned["document"], row))
         .unwrap_or_default();
+    let person = submitted
+        .and_then(crate::offers::spoken_to)
+        .map(str::to_string);
     if target_use.another {
         let aim = command.get("target").and_then(Value::as_str).unwrap_or("");
         if aim.is_empty() {
@@ -659,6 +663,9 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
                 return Err("This action targets yourself".into());
             }
         }
+    }
+    if let Some(person) = person {
+        session_owned["aim"] = json!(person);
     }
     let listeners = command
         .get("listeners")
@@ -717,23 +724,27 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
         {
-            let actor = session_value
-                .pointer("/frames/0/actor")
-                .and_then(Value::as_str)
-                .ok_or("Actor unavailable")?;
-            let view = command.get("view").ok_or("No available target")?;
             let procedure = session_value
                 .pointer("/frames/0/id")
                 .and_then(Value::as_str);
-            let audience = session_value["document"]["procedures"]
+            let row = session_value["document"]["procedures"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find(|row| row.get("id").and_then(Value::as_str) == procedure)
-                .map(|row| crate::offers::target_use(&session_value["document"], row).audience)
-                .unwrap_or_default();
-            crate::offers::require_target(view, actor, aim, audience)?;
-            require_aim(view, &session_value, procedure.unwrap_or(""), aim)?;
+                .find(|row| row.get("id").and_then(Value::as_str) == procedure);
+            // A topic names its own person, so the player's choice is not checked again.
+            if row.and_then(crate::offers::spoken_to).is_none() {
+                let actor = session_value
+                    .pointer("/frames/0/actor")
+                    .and_then(Value::as_str)
+                    .ok_or("Actor unavailable")?;
+                let view = command.get("view").ok_or("No available target")?;
+                let audience = row
+                    .map(|row| crate::offers::target_use(&session_value["document"], row).audience)
+                    .unwrap_or_default();
+                crate::offers::require_target(view, actor, aim, audience)?;
+                require_aim(view, &session_value, procedure.unwrap_or(""), aim)?;
+            }
         }
         choice = accept_answer(&session_value, choice)?;
     }
