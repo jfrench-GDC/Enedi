@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -14,6 +15,7 @@ use std::thread;
 use serde_json::{json, Value};
 
 use crate::catalog_worker::CatalogWorker;
+use crate::scenario_seed::{campaign_from_scenario, scenario_is_catalog};
 use crate::session_host::session_host;
 use crate::store::Store;
 use crate::table_ai::TableAi;
@@ -29,6 +31,27 @@ pub struct NativeHost {
     public_url: String,
     lan: bool,
     turn: AtomicBool,
+    running: Mutex<Running>,
+}
+
+/// What is on the table, and what it takes to put it there again.
+#[derive(Default, Clone)]
+struct Running {
+    scenario: Option<PathBuf>,
+    /// The campaign the table was started with, when no file describes it.
+    seed: Option<Value>,
+    dice: Option<String>,
+    worker: Vec<String>,
+}
+
+/// Which campaign a launch puts on the table.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Launch {
+    /// The one this table last played from that scenario, if there is one.
+    Resume,
+    Fresh,
+    /// Another start of the scenario already on the table.
+    NewGame,
 }
 
 /// One turn with the model. The table takes the next when this is dropped.
@@ -57,6 +80,7 @@ impl NativeHost {
             .get("campaigns")
             .and_then(|campaigns| campaigns.get(campaign_id))
             .is_some();
+        let seed = campaign_carries_session(&campaign).then(|| campaign.clone());
         if !already {
             // A Studio seed carries the authored campaign, including secrets the
             // catalog snapshot does not store. An empty host stub still loads
@@ -102,12 +126,30 @@ impl NativeHost {
             public_url: String::new(),
             lan: false,
             turn: AtomicBool::new(false),
+            running: Mutex::new(Running {
+                seed,
+                ..Running::default()
+            }),
         })
     }
 
     /// Let a model run this table. Without one, a person does.
     pub fn with_ai(mut self, ai: Option<TableAi>) -> Self {
         self.ai = ai;
+        self
+    }
+
+    /// The scenario file this table plays. Its sounds and portraits are beside it.
+    /// `seeded` says the campaign came from Studio and not from the file.
+    pub fn with_scenario(self, scenario: &str, seeded: bool) -> Self {
+        if !scenario.is_empty() {
+            if let Ok(mut running) = self.running.lock() {
+                running.scenario = Some(PathBuf::from(scenario));
+                if !seeded {
+                    running.seed = None;
+                }
+            }
+        }
         self
     }
 
@@ -120,11 +162,7 @@ impl NativeHost {
 
     /// The link to send a guest. `host_header` is how the host reached the desk.
     pub fn invite(&self, host_header: &str, port: u16) -> String {
-        let lan = if self.lan {
-            crate::table_host::lan_ips()
-        } else {
-            Vec::new()
-        };
+        let lan = self.lan_ips();
         crate::table_host::join_url(
             &self.public_url,
             host_header,
@@ -133,6 +171,19 @@ impl NativeHost {
             &self.guest_token(),
             &lan,
         )
+    }
+
+    /// Addresses on the local network, when the table is open to it.
+    pub fn lan_ips(&self) -> Vec<String> {
+        if self.lan {
+            crate::table_host::lan_ips()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn public_url(&self) -> &str {
+        &self.public_url
     }
 
     pub fn table_ai(&self) -> Option<&TableAi> {
@@ -178,6 +229,160 @@ impl NativeHost {
             extra,
         )?;
         *self.catalog.lock().map_err(|err| err.to_string())? = Some(worker);
+        if let Ok(mut running) = self.running.lock() {
+            running.dice = seed.map(str::to_string);
+            running.worker = extra.to_vec();
+        }
+        Ok(())
+    }
+
+    /// The scenario file on the table, when the table has one.
+    pub fn scenario(&self) -> Option<PathBuf> {
+        self.running.lock().ok()?.scenario.clone()
+    }
+
+    /// A table started with another scenario than the one it saved goes to the
+    /// new one. The saved campaign waits for its own scenario to come back.
+    pub fn follow_scenario(&self) -> Result<(), String> {
+        let Some(path) = self.scenario() else {
+            return Ok(());
+        };
+        let wanted = self
+            .running_seed()
+            .map_or_else(|| campaign_from_scenario(&path, &self.campaign_id), Ok)?;
+        let mut state = self.state.lock().map_err(|err| err.to_string())?;
+        let current = state["campaigns"][&self.campaign_id].clone();
+        match (scenario_id(&current), scenario_id(&wanted)) {
+            (Some(saved), Some(wanted_id)) if saved != wanted_id => {
+                let next = self.next_state(&state, wanted, Launch::Resume)?;
+                persist(&self.path, &self.campaign_id, &next)?;
+                *state = next;
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn running_seed(&self) -> Option<Value> {
+        self.running.lock().ok()?.seed.clone()
+    }
+
+    /// Put a scenario on the table, or start its game again. The campaign that
+    /// leaves stays saved, and the players keep their connections. Refused
+    /// launches leave the table as it was.
+    pub fn launch(&self, scenario: Option<&Path>, launch: Launch) -> Result<(), String> {
+        let running = self.running.lock().map_err(|err| err.to_string())?.clone();
+        let path = scenario.map(Path::to_path_buf).or(running.scenario.clone());
+        let campaign = match (&path, &running.seed) {
+            (_, Some(seed)) if launch == Launch::NewGame => seed.clone(),
+            (Some(path), _) => campaign_from_scenario(path, &self.campaign_id)?,
+            _ => return Err("This table has no scenario to start again.".into()),
+        };
+        let campaign = lift_campaign(campaign);
+        let mut state = self.state.lock().map_err(|err| err.to_string())?;
+        let next = self.next_state(&state, campaign, launch)?;
+        persist(&self.path, &self.campaign_id, &next)?;
+        if let Err(err) = self.launch_catalog(path.as_deref(), launch, &running) {
+            persist(&self.path, &self.campaign_id, &state)?;
+            return Err(err);
+        }
+        *state = next;
+        if let Ok(mut views) = self.catalog_views.lock() {
+            views.clear();
+        }
+        if let Ok(mut running) = self.running.lock() {
+            if launch != Launch::NewGame {
+                running.seed = None;
+            }
+            running.scenario = path;
+        }
+        Ok(())
+    }
+
+    fn next_state(&self, state: &Value, campaign: Value, launch: Launch) -> Result<Value, String> {
+        let current = &state["campaigns"][&self.campaign_id];
+        let shelf = |id: &str| format!("{}--{id}", self.campaign_id);
+        if let Some(leaving) = scenario_id(current) {
+            persist(&self.path, &shelf(leaving), state)?;
+        }
+        if launch != Launch::Resume {
+            // The game that ends keeps a name of its own.
+            let ended = crate::native_desk::fresh_id("ended");
+            persist(&self.path, &shelf(&ended), state)?;
+        }
+        let saved = match scenario_id(&campaign) {
+            Some(id) if launch == Launch::Resume => call(json!({
+                "op": "restore", "path": self.path, "campaign_id": shelf(id),
+            }))?["state"]
+                .clone(),
+            _ => Value::Null,
+        };
+        let reply = call(json!({
+            "op": "launch",
+            "state": state,
+            "campaign_id": self.campaign_id,
+            "campaign": campaign,
+            "saved": saved,
+        }))?;
+        if reply.get("ok") == Some(&json!(true)) {
+            Ok(reply["state"].clone())
+        } else {
+            Err(reply["message"]
+                .as_str()
+                .unwrap_or("that scenario did not start")
+                .to_string())
+        }
+    }
+
+    /// The worker keeps catalogue play, so it changes table too.
+    fn launch_catalog(
+        &self,
+        path: Option<&Path>,
+        launch: Launch,
+        running: &Running,
+    ) -> Result<(), String> {
+        let mut slot = self.catalog.lock().map_err(|err| err.to_string())?;
+        let catalog = match path {
+            Some(path) => scenario_is_catalog(path)?,
+            None => slot.is_some(),
+        };
+        if !catalog {
+            *slot = None;
+            return Ok(());
+        }
+        if let Some(worker) = slot.as_ref() {
+            let request = if launch == Launch::NewGame {
+                json!({"method": "POST", "path": "/api/reset", "gm": true, "body": {}})
+            } else {
+                let file = path
+                    .and_then(Path::file_name)
+                    .and_then(|name| name.to_str());
+                json!({"method": "POST", "path": "/api/launch", "gm": true, "body": {
+                    "file": file, "fresh": launch == Launch::Fresh,
+                }})
+            };
+            let (status, body) = worker.request(request)?;
+            return if status == 200 {
+                Ok(())
+            } else {
+                Err(body["error"]
+                    .as_str()
+                    .unwrap_or("that scenario did not start")
+                    .to_string())
+            };
+        }
+        let Some(path) = path else {
+            return Ok(());
+        };
+        *slot = Some(CatalogWorker::start(
+            path,
+            &self.path,
+            &self.campaign_id,
+            launch != Launch::Resume,
+            running.dice.as_deref(),
+            self.ai.is_none(),
+            &running.worker,
+        )?);
         Ok(())
     }
 
@@ -312,6 +517,15 @@ fn has_head(path: &str, slot: &str) -> bool {
     })
 }
 
+/// Which scenario a campaign plays. A campaign without one is never put aside
+/// for another.
+fn scenario_id(campaign: &Value) -> Option<&str> {
+    campaign
+        .pointer("/scenario/id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty() && !id.contains(char::is_whitespace))
+}
+
 fn saved_campaign(path: &str, campaign_id: &str) -> Option<Value> {
     let store = Store::open(path).ok()?;
     store.load_snapshot(campaign_id).ok()
@@ -386,14 +600,23 @@ fn authorize(state: &Value, request: &Value) -> Option<Value> {
     match op {
         "authenticate" | "join" => None,
         "reconnect" => authorize_reconnect(state, request),
-        "tokens" | "save" | "fail_save" | "shutdown" | "persist" | "restore" => {
-            require_role(state, request, "gm")
-        }
+        "tokens" | "rotate" | "launch" | "save" | "fail_save" | "shutdown" | "persist"
+        | "restore" => require_role(state, request, "gm"),
         _ => require_any_role(state, request),
     }
 }
 
 fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
+    // A seat claim outlives the invite it came with, so once the invite was
+    // replaced the player must show the new one.
+    if state.pointer("/tokens/rotated") == Some(&json!(true))
+        && state.pointer("/tokens/guest") != request.get("token")
+        && !gm_host_reconnect(state, request)
+    {
+        if let Some(denied) = require_role(state, request, "gm") {
+            return Some(denied);
+        }
+    }
     let seat = request.get("seat").and_then(Value::as_str).unwrap_or("");
     let claim_id = request
         .get("claim_id")
@@ -700,6 +923,7 @@ fn write_desk(stream: &mut TcpStream, reply: crate::native_desk::DeskReply) -> R
         403 => "Forbidden",
         404 => "Not Found",
         409 => "Conflict",
+        413 => "Content Too Large",
         502 => "Bad Gateway",
         _ => "Error",
     };

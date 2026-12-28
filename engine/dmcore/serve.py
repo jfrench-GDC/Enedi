@@ -4447,14 +4447,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     self._json(403, {"error": "scenario documents are for the host"})
                     return
                 with app.lock:
-                    try:
-                        doc = read_document(app.scenario_path)
-                    except (OSError, ValueError) as e:
-                        self._json(400, {"error": str(e)})
-                        return
-                    checked = check_document(doc)
-                    self._json(200, {"document": doc, "revision": document_revision(
-                        app.scenario_path, doc), **checked})
+                    self._json(*_scenario_read(app))
                 return
             if parsed.path == "/api/assets":
                 if not self._token_ok():
@@ -4817,396 +4810,13 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             })
                             return
                         self._bind_ctx(gm=True)
-                    if path == "/api/scenario":
-                        posted = body.get("document")
-                        dry = bool(body.get("dry"))
-                        try:
-                            current = read_document(app.scenario_path)
-                            revision = document_revision(app.scenario_path, current)
-                            if body.get("revision") != revision:
-                                self._json(409, {
-                                    "error": "The scenario changed. Copy any unsaved edits, then reopen the editor.",
-                                })
-                                return
-                            if dry:
-                                if not isinstance(posted, dict):
-                                    self._json(400, {"error": "the editor sent no scenario"})
-                                    return
-                                from .author import _merge
-                                merged = _merge(current, posted)
-                                self._json(200, {"document": merged, **check_document(merged)})
-                                return
-                            saved = save_document(app.scenario_path, posted, expected_revision=revision)
-                        except RevisionConflict as e:
-                            self._json(409, {"error": str(e)})
-                            return
-                        except (OSError, ValueError, RuntimeError) as e:
-                            self._json(400, {"error": str(e)})
-                            return
-                        if not saved.get("ok"):
-                            self._json(400, saved)
-                            return
-                        app.scenario = load_scenario(app.scenario_path)
-                        saved["revision"] = document_revision(app.scenario_path, app.scenario.raw)
-                        app.scenario_revision = saved["revision"]
-                        try:
-                            app.store.upsert_scenario_version(
-                                app.scenario.id, app.scenario.raw, source="save",
-                            )
-                        except Exception:
-                            pass
-                        app.session.scenario = app.scenario
-                        if app.session.gm is not None:
-                            from .gm import system_for
-                            app.session.gm.scenario = app.scenario
-                            app.session.gm.system = system_for(app.scenario)
-                        self._json(200, saved)
-                        return
-                    if path == "/api/scenario/assist":
-                        # Propose → validate → optional commit; same check/save as Save.
-                        ops = body.get("ops")
-                        commit = bool(body.get("commit"))
-                        try:
-                            current = read_document(app.scenario_path)
-                            revision = document_revision(app.scenario_path, current)
-                            if body.get("revision") is not None and body.get("revision") != revision:
-                                self._json(409, {
-                                    "error": "The scenario changed. Copy any unsaved edits, then reopen the editor.",
-                                })
-                                return
-                            result = apply_scenario_ops(
-                                ops,
-                                path=app.scenario_path,
-                                commit=commit,
-                                expected_revision=revision if commit else None,
-                            )
-                        except RevisionConflict as e:
-                            self._json(409, {"error": str(e)})
-                            return
-                        except (OSError, ValueError, RuntimeError) as e:
-                            self._json(400, {"error": str(e)})
-                            return
-                        if commit and result.get("ok"):
-                            app.scenario = load_scenario(app.scenario_path)
-                            result["revision"] = document_revision(
-                                app.scenario_path, app.scenario.raw)
-                            app.scenario_revision = result["revision"]
-                            app.session.scenario = app.scenario
-                            if app.session.gm is not None:
-                                from .gm import system_for
-                                app.session.gm.scenario = app.scenario
-                                app.session.gm.system = system_for(app.scenario)
-                        if commit and not result.get("ok"):
-                            self._json(400, result)
-                            return
-                        self._json(200, result)
-                        return
-                    if path == "/api/turn":
-                        text = str(body.get("text") or "").strip()
-                        if not text:
-                            self._json(400, {"error": "say what you do"})
-                            return
-                        if len(text) > 4000:
-                            self._json(400, {"error": "that message is too long"})
-                            return
-                        action = (
-                            App.turn
-                            if player_turn_uses_session(
-                                app, text, gm_screen=manual_gm_turn
-                            )
-                            else App.player_message
-                        )
-                        self._json(200, app.commit_action(action, text))
-                        return
-                    if path == "/api/gm/act":
-                        app.gm_desk()
-                        try:
-                            result = app.commit_action(
-                                App.gm_act, body if isinstance(body, dict) else {})
-                        except (EngineError, ValueError, TypeError) as e:
-                            self._json(400, {"error": str(e)})
-                            return
-                        self._json(200, {"ok": True, "result": result,
-                                         "message": result.get("message", "")})
-                        return
-                    if path == "/api/act":
-                        ok, err, payload = app.commit_action(
-                            App.run_act, body if isinstance(body, dict) else {},
-                            player_only=self._auth_role() == "guest",
-                        )
-                        if not ok:
-                            self._json(400, {"error": err or "act failed", "state": payload})
-                        else:
-                            self._json(200, payload)
-                        return
-                    if path == "/api/cure":
-                        try:
-                            state = app.commit_action(App._logged_engine_result, Engine.cure_ailment,
-                                                      str(body.get("id") or ""))
-                        except EngineError as e:
-                            self._json(400, {"error": str(e), "state": app.state_payload()})
-                            return
-                        self._json(200, state)
-                        return
-                    if path == "/api/round":
-                        self._json(200, app.commit_action(App.roll_round))
-                        return
-                    if path == "/api/use":
-                        item = str(body.get("item") or "").strip()
-                        ability = str(body.get("ability") or "").strip()
-                        if not item or not ability:
-                            self._json(400, {"error": "item and ability are required"})
-                            return
-                        target = body.get("target") or None
-                        spend = body.get("spend") if isinstance(body.get("spend"), dict) else None
-                        ok, err = app.commit_action(App.use_ability, item, ability, target, spend)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/equip":
-                        item = str(body.get("item") or "").strip()
-                        if not item:
-                            self._json(400, {"error": "an item is required"})
-                            return
-                        replace = str(body.get("replace") or "").strip() or None
-                        ok, err = app.commit_action(App.equip, item, replace)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/unequip":
-                        item = str(body.get("item") or "").strip()
-                        if not item:
-                            self._json(400, {"error": "an item is required"})
-                            return
-                        ok, err = app.commit_action(App.unequip, item)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/strike":
-                        target = str(body.get("target") or "").strip()
-                        if not target:
-                            self._json(400, {"error": "a target is required"})
-                            return
-                        attribute = str(body.get("attribute") or "").strip() or None
-                        ok, err = app.commit_action(App.strike, target, attribute)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/improvise":
-                        item = str(body.get("item") or "").strip()
-                        if not item:
-                            self._json(400, {"error": "an item is required"})
-                            return
-                        ability = str(body.get("ability") or "").strip() or None
-                        target = str(body.get("target") or "").strip() or None
-                        ok, err = app.commit_action(App.improvise, item, ability, target)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/glance":
-                        ok, err = app.commit_action(App.glance)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/look":
-                        ok, err = app.commit_action(App.look)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/study":
-                        feature = str(body.get("feature") or "barrel").strip() or "barrel"
-                        ok, err = app.commit_action(App.study, feature)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/recall":
-                        feature = str(body.get("feature") or "barrel").strip() or "barrel"
-                        ok, err = app.commit_action(App.recall, feature)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/examine":
-                        feature = str(body.get("feature") or "").strip()
-                        if not feature:
-                            self._json(400, {"error": "a place is required"})
-                            return
-                        ok, err = app.commit_action(App.examine, feature)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/read":
-                        item = str(body.get("item") or "").strip()
-                        if not item:
-                            self._json(400, {"error": "an item is required"})
-                            return
-                        ok, err = app.commit_action(App.read, item)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/journal/review":
-                        entry_id = str(body.get("id") or "").strip()
-                        if not entry_id:
-                            self._json(400, {"error": "an entry is required"})
-                            return
-                        ok, err = app.commit_action(App.review_journal, entry_id)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/talk":
-                        topic = str(body.get("topic") or "").strip()
-                        if not topic:
-                            self._json(400, {"error": "a topic is required"})
-                            return
-                        ability = str(body.get("ability") or "").strip() or None
-                        ok, err = app.commit_action(App.talk, topic, ability)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/move":
-                        location = str(body.get("location") or "").strip()
-                        if not location:
-                            self._json(400, {"error": "a location is required"})
-                            return
-                        ok, err = app.commit_action(App.move, location)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/force-exit":
-                        location = str(body.get("location") or "").strip()
-                        if not location:
-                            self._json(400, {"error": "a location is required"})
-                            return
-                        spend = body.get("spend") if isinstance(body.get("spend"), dict) else None
-                        ok, err = app.commit_action(App.force_exit, location, spend)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/depart":
-                        ok, err = app.commit_action(App.depart)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/take":
-                        item = str(body.get("item") or "").strip()
-                        if not item:
-                            self._json(400, {"error": "an item is required"})
-                            return
-                        ok, err = app.commit_action(App.take, item)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/character/check":
-                        sheet = body.get("sheet")
-                        if not isinstance(sheet, dict):
-                            self._json(400, {"error": "a sheet is required"})
-                            return
-                        roll = str(body.get("roll") or "").strip() or None
-                        rev = body.get("rev") if isinstance(body.get("rev"), int) else 0
-                        self._json(200, app.check_character(sheet, roll, rev))
-                        return
-                    if path == "/api/character/choose":
-                        mode = str(body.get("mode") or "").strip()
-                        sheet = body.get("sheet") if isinstance(body.get("sheet"), dict) else None
-                        ok, err = app.commit_action(App.choose_character, mode,
-                                                    str(body.get("id") or ""), sheet)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/character":
-                        hp = body.get("hp")
-                        sanity = body.get("sanity")
-                        if body.get("skip"):
-                            ok, err = app.commit_action(App.keep_dice, hp, sanity)
-                        else:
-                            dice = body.get("dice")
-                            if not isinstance(dice, list):
-                                self._json(400, {"error": "dice are required"})
-                                return
-                            ok, err = app.commit_action(App.forge_dice, dice, hp, sanity)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/upgrade":
-                        die = body.get("die")
-                        face = body.get("face")
-                        attribute = str(body.get("attribute") or "").strip()
-                        if die is None or face is None or not attribute:
-                            self._json(400, {"error": "die, face, and attribute are required"})
-                            return
-                        try:
-                            state = app.commit_action(App._logged_engine_result, Engine.spend_face_point,
-                                                      die, int(face), attribute)
-                        except EngineError as e:
-                            self._json(400, {"error": str(e), "state": app.state_payload()})
-                            return
-                        self._json(200, state)
-                        return
-                    if path == "/api/quilp":
-                        try:
-                            state = app.commit_action(App._logged_engine_result, Engine.complete_quilp_bargain)
-                        except EngineError as e:
-                            self._json(400, {"error": str(e), "state": app.state_payload()})
-                            return
-                        self._json(200, state)
-                        return
-                    if path == "/api/react":
-                        reaction = str(body.get("reaction") or "").strip()
-                        if not reaction:
-                            self._json(400, {"error": "a reaction is required"})
-                            return
-                        ok, err = app.commit_action(App.react, reaction)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/resolve":
-                        ok, err = app.commit_action(App.resolve_attack)
-                        if not ok:
-                            self._json(400, {"error": err, "state": app.state_payload()})
-                        else:
-                            self._json(200, app.state_payload())
-                        return
-                    if path == "/api/reset":
-                        self._json(200, app.reset())
+                    if path in TABLE_ROUTES:
+                        # Requests that need the GM were refused above.
+                        self._json(*table_request(
+                            app, path, body,
+                            gm=path in _GM_MUTATIONS or self._auth_role() != "guest",
+                            narrating=manual_gm_turn,
+                        ))
                         return
                     if path == "/api/invite/rotate":
                         # Host-only: mint (or replace) the guest join credential.
@@ -5430,170 +5040,251 @@ def _answered_turn(app: App, text: str) -> dict:
     return state
 
 
-def catalog_dispatch(app: App, request: dict) -> tuple[int, dict]:
-    """One catalogue desk request. Python builtins decide the outcome."""
-    method = str(request.get("method") or "GET").upper()
-    path = str(request.get("path") or "")
-    seat = str(request.get("seat") or "")
-    gm = bool(request.get("gm"))
-    body = request.get("body") if isinstance(request.get("body"), dict) else {}
-    _catalog_bind(seat, gm)
-    if method == "GET" and path == "/api/state":
-        return 200, _catalog_state(app, seat, gm)
-    if method == "GET" and path == "/api/gm/world":
-        if not gm:
-            return 403, {"error": "the GM screen is for the host"}
-        return 200, gm_desk.world(app)
-    if method != "POST":
-        return 400, {"error": "that catalog action is not on this host"}
-    if not seat and not gm:
-        return 400, {"error": "claim a seat at /join before playing"}
-    if not seat and gm and app._party_pcs():
-        _request_ctx.seat = app._party_pcs()[0].id
+def _adopt_scenario(app: App) -> str:
+    """The table goes on with the scenario just written to its file."""
+    app.scenario = load_scenario(app.scenario_path)
+    app.scenario_revision = document_revision(app.scenario_path, app.scenario.raw)
+    app.session.scenario = app.scenario
+    if app.session.gm is not None:
+        from .gm import system_for
+        app.session.gm.scenario = app.scenario
+        app.session.gm.system = system_for(app.scenario)
+    return app.scenario_revision
 
-    def refused(err, state=None):
-        payload = state if isinstance(state, dict) else app.state_payload()
-        return 400, {"error": err or "act failed", "state": payload}
 
-    if path == "/api/glance":
-        ok, err = app.commit_action(App.glance)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/look":
-        ok, err = app.commit_action(App.look)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/take":
-        item = str(body.get("item") or "").strip()
-        if not item:
-            return 400, {"error": "an item is required"}
-        ok, err = app.commit_action(App.take, item)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/strike":
-        target = str(body.get("target") or "").strip()
-        if not target:
-            return 400, {"error": "a target is required"}
-        attribute = str(body.get("attribute") or "").strip() or None
-        ok, err = app.commit_action(App.strike, target, attribute)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/character/check":
+def _scenario_read(app: App) -> tuple[int, dict]:
+    try:
+        doc = read_document(app.scenario_path)
+    except (OSError, ValueError) as e:
+        return 400, {"error": str(e)}
+    return 200, {"document": doc, "revision": document_revision(app.scenario_path, doc),
+                 **check_document(doc)}
+
+
+def _scenario_save(app: App, body: dict) -> tuple[int, dict]:
+    posted = body.get("document")
+    dry = bool(body.get("dry"))
+    try:
+        current = read_document(app.scenario_path)
+        revision = document_revision(app.scenario_path, current)
+        if body.get("revision") != revision:
+            return 409, {
+                "error": "The scenario changed. Copy any unsaved edits, then reopen the editor.",
+            }
+        if dry:
+            if not isinstance(posted, dict):
+                return 400, {"error": "the editor sent no scenario"}
+            from .author import _merge
+            merged = _merge(current, posted)
+            return 200, {"document": merged, **check_document(merged)}
+        saved = save_document(app.scenario_path, posted, expected_revision=revision)
+    except RevisionConflict as e:
+        return 409, {"error": str(e)}
+    except (OSError, ValueError, RuntimeError) as e:
+        return 400, {"error": str(e)}
+    if not saved.get("ok"):
+        return 400, saved
+    saved["revision"] = _adopt_scenario(app)
+    try:
+        app.store.upsert_scenario_version(
+            app.scenario.id, app.scenario.raw, source="save",
+        )
+    except Exception:
+        pass
+    return 200, saved
+
+
+def _scenario_assist(app: App, body: dict) -> tuple[int, dict]:
+    # Propose → validate → optional commit; same check/save as Save.
+    ops = body.get("ops")
+    commit = bool(body.get("commit"))
+    try:
+        current = read_document(app.scenario_path)
+        revision = document_revision(app.scenario_path, current)
+        if body.get("revision") is not None and body.get("revision") != revision:
+            return 409, {
+                "error": "The scenario changed. Copy any unsaved edits, then reopen the editor.",
+            }
+        result = apply_scenario_ops(
+            ops,
+            path=app.scenario_path,
+            commit=commit,
+            expected_revision=revision if commit else None,
+        )
+    except RevisionConflict as e:
+        return 409, {"error": str(e)}
+    except (OSError, ValueError, RuntimeError) as e:
+        return 400, {"error": str(e)}
+    if commit and result.get("ok"):
+        result["revision"] = _adopt_scenario(app)
+    if commit and not result.get("ok"):
+        return 400, result
+    return 200, result
+
+
+def _said(body: dict, field: str) -> str:
+    return str(body.get(field) or "").strip()
+
+
+def _spend(body: dict) -> dict | None:
+    return body.get("spend") if isinstance(body.get("spend"), dict) else None
+
+
+# What each play request names: the field, the refusal when it is empty, the
+# action, and the fields that may be left out.
+_NAMED_PLAY = {
+    "/api/take": ("item", "an item is required", App.take, ()),
+    "/api/read": ("item", "an item is required", App.read, ()),
+    "/api/equip": ("item", "an item is required", App.equip, ("replace",)),
+    "/api/unequip": ("item", "an item is required", App.unequip, ()),
+    "/api/improvise": ("item", "an item is required", App.improvise, ("ability", "target")),
+    "/api/strike": ("target", "a target is required", App.strike, ("attribute",)),
+    "/api/examine": ("feature", "a place is required", App.examine, ()),
+    "/api/talk": ("topic", "a topic is required", App.talk, ("ability",)),
+    "/api/move": ("location", "a location is required", App.move, ()),
+    "/api/react": ("reaction", "a reaction is required", App.react, ()),
+    "/api/journal/review": ("id", "an entry is required", App.review_journal, ()),
+}
+_PLAIN_PLAY = {
+    "/api/glance": App.glance,
+    "/api/look": App.look,
+    "/api/depart": App.depart,
+    "/api/resolve": App.resolve_attack,
+}
+_BARREL_PLAY = {"/api/study": App.study, "/api/recall": App.recall}
+_ENGINE_PLAY = {
+    "/api/cure": lambda body: (Engine.cure_ailment, str(body.get("id") or "")),
+    "/api/quilp": lambda body: (Engine.complete_quilp_bargain,),
+    "/api/upgrade": lambda body: (Engine.spend_face_point, body.get("die"),
+                                  int(body.get("face")), _said(body, "attribute")),
+}
+# Both servers answer these through table_request: the HTTP one below, and the
+# native host by way of its worker.
+TABLE_ROUTES = frozenset({
+    *_NAMED_PLAY, *_PLAIN_PLAY, *_BARREL_PLAY, *_ENGINE_PLAY,
+    "/api/round", "/api/use", "/api/force-exit", "/api/act", "/api/turn",
+    "/api/character", "/api/character/check", "/api/character/choose",
+    "/api/gm/act", "/api/reset", "/api/scenario", "/api/scenario/assist",
+})
+
+
+def table_request(app: App, path: str, body: dict, *, gm: bool,
+                  narrating: bool = False) -> tuple[int, dict]:
+    """Answer one posted desk request for the seat already bound to it."""
+    if path in _NAMED_PLAY:
+        field, missing, action, extra = _NAMED_PLAY[path]
+        named = _said(body, field)
+        if not named:
+            return 400, {"error": missing}
+        done = app.commit_action(action, named, *(_said(body, key) or None for key in extra))
+    elif path in _PLAIN_PLAY:
+        done = app.commit_action(_PLAIN_PLAY[path])
+    elif path in _BARREL_PLAY:
+        done = app.commit_action(_BARREL_PLAY[path], _said(body, "feature") or "barrel")
+    elif path in _ENGINE_PLAY:
+        if path == "/api/upgrade" and (body.get("die") is None or body.get("face") is None
+                                       or not _said(body, "attribute")):
+            return 400, {"error": "die, face, and attribute are required"}
+        try:
+            return 200, app.commit_action(App._logged_engine_result, *_ENGINE_PLAY[path](body))
+        except EngineError as err:
+            done = False, str(err)
+    elif path == "/api/round":
+        return 200, app.commit_action(App.roll_round)
+    elif path == "/api/use":
+        item, ability = _said(body, "item"), _said(body, "ability")
+        if not item or not ability:
+            return 400, {"error": "item and ability are required"}
+        done = app.commit_action(App.use_ability, item, ability, body.get("target") or None,
+                                 _spend(body))
+    elif path == "/api/force-exit":
+        location = _said(body, "location")
+        if not location:
+            return 400, {"error": "a location is required"}
+        done = app.commit_action(App.force_exit, location, _spend(body))
+    elif path == "/api/character/check":
         sheet = body.get("sheet")
         if not isinstance(sheet, dict):
             return 400, {"error": "a sheet is required"}
-        roll = str(body.get("roll") or "").strip() or None
         rev = body.get("rev") if isinstance(body.get("rev"), int) else 0
-        return 200, app.check_character(sheet, roll, rev)
-    if path == "/api/character/choose":
-        mode = str(body.get("mode") or "").strip()
+        return 200, app.check_character(sheet, _said(body, "roll") or None, rev)
+    elif path == "/api/character/choose":
         sheet = body.get("sheet") if isinstance(body.get("sheet"), dict) else None
-        ok, err = app.commit_action(
-            App.choose_character, mode, str(body.get("id") or ""), sheet
-        )
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/character":
-        hp = body.get("hp")
-        sanity = body.get("sanity")
+        done = app.commit_action(App.choose_character, _said(body, "mode"),
+                                 str(body.get("id") or ""), sheet)
+    elif path == "/api/character":
+        hp, sanity = body.get("hp"), body.get("sanity")
         if body.get("skip"):
-            ok, err = app.commit_action(App.keep_dice, hp, sanity)
+            done = app.commit_action(App.keep_dice, hp, sanity)
+        elif isinstance(body.get("dice"), list):
+            done = app.commit_action(App.forge_dice, body["dice"], hp, sanity)
         else:
-            dice = body.get("dice")
-            if not isinstance(dice, list):
-                return 400, {"error": "dice are required"}
-            ok, err = app.commit_action(App.forge_dice, dice, hp, sanity)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/round":
-        return 200, app.commit_action(App.roll_round)
-    if path == "/api/equip":
-        item = str(body.get("item") or "").strip()
-        if not item:
-            return 400, {"error": "an item is required"}
-        ok, err = app.commit_action(App.equip, item)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/unequip":
-        item = str(body.get("item") or "").strip()
-        if not item:
-            return 400, {"error": "an item is required"}
-        ok, err = app.commit_action(App.unequip, item)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/examine":
-        feature = str(body.get("feature") or "").strip()
-        if not feature:
-            return 400, {"error": "a place is required"}
-        ok, err = app.commit_action(App.examine, feature)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/study":
-        feature = str(body.get("feature") or "barrel").strip() or "barrel"
-        ok, err = app.commit_action(App.study, feature)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/recall":
-        feature = str(body.get("feature") or "barrel").strip() or "barrel"
-        ok, err = app.commit_action(App.recall, feature)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/talk":
-        topic = str(body.get("topic") or "").strip()
-        if not topic:
-            return 400, {"error": "a topic is required"}
-        ability = str(body.get("ability") or "").strip() or None
-        ok, err = app.commit_action(App.talk, topic, ability)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/move":
-        location = str(body.get("location") or "").strip()
-        if not location:
-            return 400, {"error": "a location is required"}
-        ok, err = app.commit_action(App.move, location)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/react":
-        reaction = str(body.get("reaction") or "").strip()
-        if not reaction:
-            return 400, {"error": "a reaction is required"}
-        ok, err = app.commit_action(App.react, reaction)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/resolve":
-        ok, err = app.commit_action(App.resolve_attack)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/journal/review":
-        entry_id = str(body.get("id") or "").strip()
-        if not entry_id:
-            return 400, {"error": "an entry is required"}
-        ok, err = app.commit_action(App.review_journal, entry_id)
-        return (200, app.state_payload()) if ok else refused(err)
-    if path == "/api/upgrade":
-        die = body.get("die")
-        face = body.get("face")
-        attribute = str(body.get("attribute") or "").strip()
-        if die is None or face is None or not attribute:
-            return 400, {"error": "die, face, and attribute are required"}
+            return 400, {"error": "dice are required"}
+    elif path == "/api/act":
+        ok, err, payload = app.commit_action(App.run_act, body, player_only=not gm)
+        return (200, payload) if ok else (400, {"error": err or "act failed", "state": payload})
+    elif path == "/api/turn":
+        text = _said(body, "text")
+        if not text:
+            return 400, {"error": "say what you do"}
+        if len(text) > 4000:
+            return 400, {"error": "that message is too long"}
+        runs = player_turn_uses_session(app, text, gm_screen=narrating)
         try:
-            state = app.commit_action(
-                App._logged_engine_result, Engine.spend_face_point, die, int(face), attribute)
-        except EngineError as err:
-            return refused(str(err))
-        return 200, state
-    if path == "/api/gm/act":
-        if not gm:
-            return 403, {"error": "the GM screen is for the host"}
+            return 200, app.commit_action(_answered_turn if runs else App.player_message, text)
+        except ModelSilent as exc:
+            return 502, {"error": str(exc), "state": app.state_payload()}
+    elif not gm:
+        return 403, {"error": "Open the GM desk (/gm) to change this party table."}
+    elif path == "/api/gm/act":
         app.gm_desk()
         try:
             result = app.commit_action(App.gm_act, body)
         except (EngineError, ValueError, TypeError) as err:
             return 400, {"error": str(err)}
         return 200, {"ok": True, "result": result, "message": result.get("message", "")}
-    if path == "/api/act":
-        ok, err, payload = app.commit_action(
-            App.run_act, body, player_only=not gm)
-        return (200, payload) if ok else refused(err, payload)
-    if path == "/api/turn":
-        text = str(body.get("text") or "").strip()
-        if not text:
-            return 400, {"error": "say what you do"}
-        narrating = gm and body.get("as") == "gm"
-        action = App.player_message if app.session.manual and not narrating else _answered_turn
-        try:
-            return 200, app.commit_action(action, text)
-        except ModelSilent as exc:
-            return 502, {"error": str(exc), "state": app.state_payload()}
-    return 400, {
-        "error": "This table is on the native host. That catalog action is not on this host yet.",
-        "state": app.state_payload() if seat or gm else {},
-    }
+    elif path == "/api/reset":
+        return 200, app.reset()
+    elif path == "/api/scenario":
+        return _scenario_save(app, body)
+    else:
+        return _scenario_assist(app, body)
+    ok, err = done
+    if not ok:
+        return 400, {"error": err or "act failed", "state": app.state_payload()}
+    return 200, app.state_payload()
+
+
+def catalog_dispatch(app: App, request: dict) -> tuple[int, dict]:
+    """One desk request from the native host. Python builtins decide the outcome."""
+    method = str(request.get("method") or "GET").upper()
+    path = str(request.get("path") or "")
+    seat = str(request.get("seat") or "")
+    gm = bool(request.get("gm"))
+    body = request.get("body") if isinstance(request.get("body"), dict) else {}
+    _catalog_bind(seat, gm)
+    try:
+        if method == "GET" and path == "/api/state":
+            return 200, _catalog_state(app, seat, gm)
+        if method == "GET" and path in ("/api/gm/world", "/api/scenario"):
+            if not gm:
+                return 403, {"error": "the GM screen is for the host"}
+            return (200, gm_desk.world(app)) if path == "/api/gm/world" else _scenario_read(app)
+        if method == "POST" and path == "/api/launch" and gm:
+            ok, err = app.launch(str(body.get("file") or ""), fresh=body.get("fresh") is not False)
+            return (200, {"ok": True}) if ok else (400, {"error": err})
+        if method != "POST" or path not in TABLE_ROUTES:
+            return 404, {"error": "not found"}
+        if not seat and not gm:
+            return 403, {"error": "claim a seat at /join before playing"}
+        if not seat and app._party_pcs():
+            _request_ctx.seat = app._party_pcs()[0].id
+        return table_request(app, path, body, gm=gm, narrating=gm and body.get("as") == "gm")
+    except NoSession as refused:
+        return 400, _client_refusal(refused.body)
+    except Exception:  # a bug, not a rejected action
+        traceback.print_exc()
+        return 500, {"error": "server error"}
 
 
 def worker_provider(manual: bool) -> Provider:

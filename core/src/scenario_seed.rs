@@ -13,7 +13,7 @@ use crate::scenario_play;
 use crate::store::Store;
 
 /// Keys a table file may carry beside the scenario it plays.
-const TABLE_KEYS: &[&str] = &["procedures", "document", "secret"];
+pub(crate) const TABLE_KEYS: &[&str] = &["procedures", "document", "secret"];
 
 /// Open a scenario for play. The document is the one [`content`] imported, so a
 /// file the reader refuses never reaches a table, and the campaign pins the
