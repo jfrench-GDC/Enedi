@@ -2221,7 +2221,7 @@
       <span class="thinkdot" aria-hidden="true"></span>
       <span id="thinklabel">The moment holds</span>
     </div>
-    <div id="theater" class="theater hidden" aria-live="polite">
+    <div id="theater" class="theater hidden" role="dialog" aria-modal="true" aria-label="Theater" aria-live="polite">
       <div id="theater-read"></div>
       <div id="theater-die-label" class="theater-die-label"></div>
       <div class="theater-dice">
@@ -2235,7 +2235,7 @@
       <button id="story-roll-btn" class="primary" type="button">Roll</button>
     </div>
     <form id="composer" class="composer" action="#">
-      <textarea id="input" rows="2" placeholder="Talk, look, act…" enterkeyhint="send"></textarea>
+      <textarea id="input" rows="2" placeholder="Talk, look, act…" aria-label="Turn" enterkeyhint="send"></textarea>
       <div class="composer-actions">
         <button id="mic" class="voice" type="button" disabled>Voice</button>
         <button id="commit" class="primary" type="button">Send</button>

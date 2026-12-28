@@ -1371,6 +1371,10 @@ mod tests {
             "{propose}"
         );
         assert!(
+            propose.contains("aria-label=\"Propose\""),
+            "Frame chips need an accessible name: {propose}"
+        );
+        assert!(
             propose.contains("data-suggest") && !propose.contains("disabled"),
             "{propose}"
         );
@@ -1410,6 +1414,10 @@ mod tests {
         assert!(
             lodge.contains("data-suggest=\"I lodge a warrant: \""),
             "{lodge}"
+        );
+        assert!(
+            lodge.contains("aria-label=\"Lodge\""),
+            "renamed Frame chips keep the authored accessible name: {lodge}"
         );
         assert!(!lodge.contains("disabled"), "{lodge}");
         assert!(
