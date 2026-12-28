@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use crate::desk_voice;
 use crate::native_host::{HttpMessage, NativeHost};
 use crate::offers::offers;
 use crate::protocol::ProtocolHello;
@@ -180,6 +181,15 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
                 }
             })
         }
+        ("GET", "/api/voice") => with_session(host, http, |session| {
+            json_reply(200, desk_voice::status(), session.cookies.clone())
+        }),
+        ("POST", "/api/transcribe") => with_session(host, http, |session| {
+            let kind = header(http, "content-type");
+            let said = desk_voice::transcribe(&http.raw, kind, session.role == "gm");
+            let status = if said["ok"] == json!(true) { 200 } else { 400 };
+            json_reply(status, said, session.cookies.clone())
+        }),
         ("GET", "/api/stream") => with_session(host, http, |session| stream_payload(host, session)),
         ("GET", "/api/turn-status") => json_reply(200, json!({"pending": false}), Vec::new()),
         _ => with_session(host, http, |session| {
@@ -207,6 +217,23 @@ fn with_session(
     match ensure_session(host, http) {
         Ok(session) => then(&session),
         Err(reply) => reply,
+    }
+}
+
+/// The largest body this request may send. A recording is larger than the rest.
+pub(crate) fn upload_limit(host: &NativeHost, http: &HttpMessage) -> usize {
+    let supplied = query_value(&http.query, "k").unwrap_or("");
+    let cookie = cookie_token(header(http, "cookie"));
+    let token = if supplied.is_empty() {
+        cookie
+    } else {
+        supplied
+    };
+    if http.method == "POST" && http.path == "/api/transcribe" && token_role(host, token).is_some()
+    {
+        crate::voice::MAX_AUDIO_BYTES
+    } else {
+        0
     }
 }
 
@@ -517,6 +544,7 @@ fn claim_seat(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> D
                     query: http.query.clone(),
                     headers: http.headers.clone(),
                     body: String::new(),
+                    raw: Vec::new(),
                 };
                 return catalog_reply(host, &next, &state_http);
             }
@@ -1908,7 +1936,7 @@ fn session_clone(session: &DeskSession) -> DeskSession {
     }
 }
 
-fn fresh_id(prefix: &str) -> String {
+pub(crate) fn fresh_id(prefix: &str) -> String {
     let mut bytes = [0u8; 8];
     let _ = getrandom::getrandom(&mut bytes);
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();

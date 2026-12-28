@@ -979,6 +979,47 @@ fn a_gm_secret_told_to_one_seat_reaches_that_seat_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Send a request whose body is not text.
+fn upload(addr: std::net::SocketAddr, cookies: &str, body: &[u8]) -> String {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    let head = format!(
+        "POST /api/transcribe HTTP/1.1\r\nHost: localhost\r\nCookie: {cookies}\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    // A refused upload closes the socket before the whole body is sent.
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+    let mut reply = String::new();
+    let _ = stream.read_to_string(&mut reply);
+    reply
+}
+
+#[test]
+fn a_recording_reaches_dictation_only_from_someone_at_the_table() {
+    let (dir, host, addr) = served_desk("enedi-host-voice");
+    let (_, _, ada) = desk_call(addr, "dm_token=guest-token", "GET", "/api/state", "");
+    let (status, voice, _) = desk_call(addr, &ada, "GET", "/api/voice", "");
+    assert_eq!(status, 200);
+    assert_eq!(voice["backend"], "parakeet");
+    let before = host.snapshot();
+
+    let clip = vec![0xff_u8; 3_000_000];
+    let known = upload(addr, &ada, &clip);
+    assert!(known.starts_with("HTTP/1.1 400"), "{known}");
+    assert!(known.contains("\"ok\":false"), "{known}");
+    let stranger = upload(addr, "dm_token=wrong", &clip);
+    assert!(!stranger.contains("\"ok\""), "{stranger}");
+    let empty = upload(addr, &ada, b"");
+    assert!(empty.contains("the recording was empty"), "{empty}");
+    assert_eq!(
+        host.snapshot()["campaigns"],
+        before["campaigns"],
+        "dictation changes no table"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn cookie_jar(reply: &str) -> String {
     reply
         .lines()

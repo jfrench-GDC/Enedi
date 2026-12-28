@@ -532,7 +532,9 @@ pub fn serve_forever(host: Arc<NativeHost>, listener: TcpListener) {
 }
 
 fn handle(host: Arc<NativeHost>, mut stream: TcpStream) -> Result<(), String> {
-    let http = read_http(&mut stream)?;
+    let http = read_http(&mut stream, |head| {
+        crate::native_desk::upload_limit(&host, head)
+    })?;
     if let Some(reply) = crate::native_desk::handle(&host, &http) {
         return write_desk(&mut stream, reply);
     }
@@ -550,7 +552,9 @@ pub struct HttpMessage {
     pub path: String,
     pub query: String,
     pub headers: String,
+    /// The body as text. A recording is only whole in `raw`.
     pub body: String,
+    pub raw: Vec<u8>,
 }
 
 struct HttpPage {
@@ -813,9 +817,16 @@ fn json_request(http: &HttpMessage) -> Result<Value, String> {
     }
 }
 
-fn read_http(stream: &mut TcpStream) -> Result<HttpMessage, String> {
+const MAX_BODY: usize = 1_000_000;
+
+/// Read one request. `limit` sees the request before its body is read, so a
+/// large body is taken only from someone the table knows.
+fn read_http(
+    stream: &mut TcpStream,
+    limit: impl FnOnce(&HttpMessage) -> usize,
+) -> Result<HttpMessage, String> {
     let mut buf = Vec::new();
-    let mut chunk = [0u8; 1024];
+    let mut chunk = [0u8; 16 * 1024];
     let header_end = loop {
         let n = stream.read(&mut chunk).map_err(|err| err.to_string())?;
         if n == 0 {
@@ -828,7 +839,7 @@ fn read_http(stream: &mut TcpStream) -> Result<HttpMessage, String> {
         if let Some(index) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
             break Some(index + 4);
         }
-        if buf.len() > 1_000_000 {
+        if buf.len() > MAX_BODY {
             return Err("the request is too large".into());
         }
     };
@@ -839,31 +850,10 @@ fn read_http(stream: &mut TcpStream) -> Result<HttpMessage, String> {
             query: String::new(),
             headers: String::new(),
             body: String::new(),
+            raw: Vec::new(),
         });
     };
     let headers = String::from_utf8_lossy(&buf[..header_end]).into_owned();
-    let length = content_length(&headers).unwrap_or(0);
-    if length > 1_000_000 {
-        return Err("the request is too large".into());
-    }
-    while buf.len() < header_end + length {
-        let n = stream.read(&mut chunk).map_err(|err| err.to_string())?;
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        if buf.len() > 1_000_000 {
-            return Err("the request is too large".into());
-        }
-    }
-    let body = if length == 0 {
-        String::from_utf8_lossy(&buf[header_end..])
-            .trim()
-            .to_string()
-    } else {
-        let end = (header_end + length).min(buf.len());
-        String::from_utf8_lossy(&buf[header_end..end]).to_string()
-    };
     let line = headers.lines().next().unwrap_or("");
     let mut parts = line.split_whitespace();
     let method = parts.next().unwrap_or("GET").to_string();
@@ -872,13 +862,36 @@ fn read_http(stream: &mut TcpStream) -> Result<HttpMessage, String> {
         .split_once('?')
         .map(|(path, query)| (path.to_string(), query.to_string()))
         .unwrap_or_else(|| (target.to_string(), String::new()));
-    Ok(HttpMessage {
+    let length = content_length(&headers).unwrap_or(0);
+    let mut http = HttpMessage {
         method,
         path,
         query,
         headers,
-        body,
-    })
+        body: String::new(),
+        raw: Vec::new(),
+    };
+    if length > MAX_BODY && length > limit(&http) {
+        return Err("the request is too large".into());
+    }
+    while buf.len() < header_end + length {
+        let n = stream.read(&mut chunk).map_err(|err| err.to_string())?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    let end = if length == 0 {
+        buf.len()
+    } else {
+        (header_end + length).min(buf.len())
+    };
+    http.raw = buf[header_end..end].to_vec();
+    if length <= MAX_BODY {
+        let text = String::from_utf8_lossy(&http.raw);
+        http.body = if length == 0 { text.trim() } else { &text }.to_string();
+    }
+    Ok(http)
 }
 
 fn content_length(headers: &str) -> Option<usize> {

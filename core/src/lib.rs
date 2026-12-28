@@ -9,6 +9,8 @@ mod catalogues;
 pub mod checks;
 mod compiler;
 pub mod content;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod desk_voice;
 pub mod document;
 pub mod executor;
 pub mod gm_context;
