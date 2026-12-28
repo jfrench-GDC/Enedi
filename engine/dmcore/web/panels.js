@@ -255,7 +255,7 @@
     const waitLine = waiting
       ? `<p class="wait-line" role="status" aria-live="polite">${esc(waiting)}</p>`
       : "";
-    const proceed = waiting === "Waiting for the roll"
+    const proceed = waiting === "Waiting for the roll" && state.roll_continue !== false
       ? chip("Continue", "", { act: { type: "continue_roll" } })
       : "";
 

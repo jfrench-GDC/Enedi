@@ -1105,7 +1105,7 @@ def _studio_document(document: dict, profile: dict | None = None) -> dict:
         document = core_bridge.journeys("gather", document, profile.get("world"), profile.get("kit"))
     if document.get("procedures") == [] and (document.get("resources") or document.get("tracks")):
         # Use the same definition checks as a full document without installing a dummy action.
-        errors = [d for d in procedures.diagnose(document)
+        errors = [d for d in procedures.publication_errors(document)
                   if d["message"] != "a ruleset needs a procedure"]
         if errors:
             raise procedures.ProcedureError(errors[0]["message"], errors)

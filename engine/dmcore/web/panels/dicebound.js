@@ -74,7 +74,7 @@
       const waitLine = waiting
         ? `<p class="wait-line" role="status" aria-live="polite">${P.esc(waiting)}</p>`
         : "";
-      const proceed = waiting === "Waiting for the roll"
+      const proceed = waiting === "Waiting for the roll" && state.roll_continue !== false
         ? P.chip("Continue", "", { act: { type: "continue_roll" } })
         : "";
       return P.appendPlays(parts, proceed + waitLine + P.playsBlock(chips.filter(Boolean)));

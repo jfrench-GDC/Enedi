@@ -1082,6 +1082,7 @@ def _fingerprint(campaign) -> dict | None:
 def _stored_receipt(engine: Engine, result: dict, command_id: str | None = None) -> dict:
     """The outcome this step committed, including an outstanding choice it left open."""
     receipt = dict(result) if isinstance(result, dict) else {"result": result}
+    receipt.pop("own", None)
     campaign = getattr(engine, "campaign", None)
     raw = campaign.procedure_state if campaign is not None else None
     state = raw if isinstance(raw, dict) else {}

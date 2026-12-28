@@ -313,32 +313,28 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
         .or_else(|| state.get("waiting").and_then(Value::as_str))
         .unwrap_or("")
         .trim();
-    let wait_line = if waiting.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<p class=\"wait-line\" role=\"status\" aria-live=\"polite\">{}</p>",
-            esc(waiting)
-        )
+    let offered = rows(authored, "actions");
+    let reason = |action: &Value| -> String {
+        let reason = action.get("blocked").and_then(Value::as_str).unwrap_or("");
+        reason.trim().to_string()
     };
-    let actions = authored
-        .get("actions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    // The answers to an open question are offered beside actions that each say
+    // why they wait. Only a list with no reasons of its own is held as a whole.
+    let explained = offered.iter().any(|action| !reason(action).is_empty());
+    let actions = offered
+        .iter()
         .filter(|action| action.get("id").and_then(Value::as_str).is_some())
         .map(|action| {
             let id = action.get("id").and_then(Value::as_str).unwrap_or("");
             let label = action.get("label").and_then(Value::as_str).unwrap_or(id);
-            let blocked = action
-                .get("blocked")
-                .and_then(Value::as_str)
-                .filter(|reason| !reason.is_empty())
-                .unwrap_or(waiting);
+            let blocked = match reason(action) {
+                own if own.is_empty() && !explained => waiting.to_string(),
+                own => own,
+            };
             let hint = if blocked.is_empty() || blocked == waiting {
                 hint(&price(action, &resources))
             } else {
-                hint(blocked)
+                hint(&blocked)
             };
             let spec = serde_json::json!({"type": "kernel_action", "action": id});
             let targets = rows(action, "targets");
@@ -364,7 +360,7 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
             } else {
                 chip(label, &spec, !blocked.is_empty())
             };
-            format!("<div class=\"seen\">{button}{hint}</div>",)
+            format!("<div class=\"seen\">{button}{hint}</div>")
         })
         .collect::<String>();
     let play = if actions.is_empty() {
@@ -374,11 +370,7 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
     };
     (
         readouts,
-        format!(
-            "{}{wait_line}{}{play}",
-            continue_roll(state, waiting),
-            piles(authored)
-        ),
+        format!("{}{}{play}", roll_wait(state), piles(authored)),
     )
 }
 
@@ -511,7 +503,26 @@ fn piles(authored: &Value) -> String {
     block("Cards", &lines)
 }
 
-pub fn continue_roll(state: &Value, waiting: &str) -> String {
+/// What the table is waiting for, once, with Continue for the seat that may press it.
+pub fn roll_wait(state: &Value) -> String {
+    let waiting = state
+        .pointer("/authored/waiting")
+        .and_then(Value::as_str)
+        .filter(|line| !line.trim().is_empty())
+        .or_else(|| state.get("waiting").and_then(Value::as_str))
+        .unwrap_or("")
+        .trim();
+    if waiting.is_empty() {
+        return String::new();
+    }
+    format!(
+        "{}<p class=\"wait-line\" role=\"status\" aria-live=\"polite\">{}</p>",
+        continue_roll(state, waiting),
+        esc(waiting)
+    )
+}
+
+fn continue_roll(state: &Value, waiting: &str) -> String {
     if waiting != "Waiting for the roll" {
         return String::new();
     }
@@ -680,6 +691,21 @@ mod tests {
             "the offered target goes with the command: {play}"
         );
         assert!(play.contains("No available target") && play.contains("disabled"));
+    }
+
+    #[test]
+    fn the_seat_that_is_asked_can_press_its_answers() {
+        let (_, play) = authored_play(
+            &json!({"authored": {"waiting": "Buy", "resources": [], "actions": [
+                {"id": "answer-0", "label": "Wave", "target": "self", "blocked": ""},
+                {"id": "draw", "label": "Draw", "target": "self", "blocked": "Buy"}
+            ]}}),
+            true,
+        );
+        let buttons: Vec<&str> = play.split("<button").skip(1).collect();
+        assert_eq!(buttons.len(), 2, "{play}");
+        assert!(!buttons[0].contains("disabled"), "{play}");
+        assert!(buttons[1].contains("disabled"), "{play}");
     }
 
     #[test]

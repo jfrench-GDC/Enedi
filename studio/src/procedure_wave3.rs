@@ -28,6 +28,7 @@ const ROUNDING: &[(&str, &str)] = &[
     ("ceil", "Up"),
     ("zero", "Toward zero"),
     ("nearest", "Nearest whole number"),
+    ("even", "Nearest, halves to even"),
 ];
 const ROLL_RESULTS: &[(&str, &str)] = &[
     ("sum", "Sum of faces"),
@@ -41,6 +42,7 @@ const ROLL_RESULTS: &[(&str, &str)] = &[
     ("hit", "Hit faces"),
     ("width", "Matching set size"),
     ("height", "Matching set face"),
+    ("symbols", "Dice showing a symbol"),
 ];
 const COMPARE_RESULTS: &[(&str, &str)] = &[
     ("margin", "Margin"),
@@ -393,6 +395,8 @@ impl<'a> Editor<'a> {
             current
         };
         let reading_site = site.clone();
+        let symbols = self.symbols();
+        let first_symbol = symbols[0].0.clone();
         panel = panel.child(chooser(
             self.s,
             self.k,
@@ -403,18 +407,34 @@ impl<'a> Editor<'a> {
             move |s, id| {
                 reading_site.edit(s, |node| {
                     node["reading"] = json!(id);
-                    if matches!(id, "width" | "height") {
-                        node.as_object_mut()
-                            .unwrap()
-                            .entry("at")
-                            .or_insert_with(|| literal("number", 0));
+                    if id == "symbols" {
+                        node["at"] = json!({"lit": first_symbol});
+                    } else if matches!(id, "width" | "height") {
+                        if node["at"]["lit"].is_string() {
+                            node["at"] = Value::Null;
+                        }
+                        if node["at"].is_null() {
+                            node["at"] = literal("number", 0);
+                        }
                     } else {
                         node.as_object_mut().unwrap().remove("at");
                     }
                 })
             },
         ));
-        if matches!(current, "width" | "height") || (current == "count" && node.get("at").is_some())
+        if current == "symbols" {
+            let place = site.clone();
+            panel = panel.child(chooser(
+                self.s,
+                self.k,
+                &site.key("symbol"),
+                "Symbol",
+                &symbols,
+                node["at"]["lit"].as_str().unwrap_or(""),
+                move |s, id| place.field(s, "at", json!({"lit": id})),
+            ));
+        } else if matches!(current, "width" | "height")
+            || (current == "count" && node.get("at").is_some())
         {
             panel = panel.child(self.expression(
                 site,
@@ -442,6 +462,24 @@ impl<'a> Editor<'a> {
             ));
         }
         panel
+    }
+
+    /// Every symbol the book's own dice can show, then the blank face.
+    fn symbols(&self) -> Vec<(String, String)> {
+        let mut found: Vec<(String, String)> = Vec::new();
+        for face in self
+            .definitions("instruments")
+            .filter_map(|die| die["faces"].as_array())
+            .flatten()
+        {
+            if let Some(name) = face["value"]["symbol"].as_str() {
+                if !found.iter().any(|(id, _)| id == name) {
+                    found.push((name.to_owned(), pretty(name)));
+                }
+            }
+        }
+        found.push(("blank".into(), "Blank".into()));
+        found
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -44,11 +44,11 @@ OPS = (
     "advance", "unlock", "target", "reroll",
 )
 MODES = ("sum", "highest", "lowest", "successes", "pool")
-ROUNDS = ("floor", "ceil", "nearest", "zero")
+ROUNDS = ("floor", "ceil", "nearest", "even", "zero")
 CALCS = ("add", "sub", "mul", "div", "half", "cap", "min", "max", "eq", "gt", "lt", "gte", "lte")
 READINGS = (
     "highest", "lowest", "sum", "difference", "count", "successes", "margin",
-    "faces", "hit", "width", "height",
+    "faces", "hit", "width", "height", "symbols",
 )
 PILE_READINGS = ("count", "digest", "icons", "ungrounded")
 MATCH_READINGS = ("matching",)
@@ -106,7 +106,7 @@ _STEP_KEYS = {
     "token_return": _STEP_COMMON | {"token", "to"},
     "effect": _STEP_COMMON | {
         "id", "priority", "while", "listen", "resource", "add", "duration",
-        "when_other", "owner", "on_expire",
+        "when_other", "owner", "on_expire", "replace",
     },
     "emit": _STEP_COMMON | {"event", "for", "payload"},
     "end": _STEP_COMMON | {"outcome"},
@@ -238,6 +238,12 @@ def _sheet_binding(sheet, path: str, diags: list) -> None:
     diags.append(_diag(path, "unknown sheet binding"))
 
 
+def _symbol_name(at) -> str:
+    """The authored symbol a reading counts. Blank faces are counted as ``blank``."""
+    name = at.get("lit") if isinstance(at, dict) else at
+    return name if isinstance(name, str) else ""
+
+
 def _value_type(node: Any, env: dict, path: str, diags: list) -> str:
     """The type of a bound value. A designer picks a reference, a literal, or an arithmetic op."""
     if not isinstance(node, dict):
@@ -298,6 +304,8 @@ def _value_type(node: Any, env: dict, path: str, diags: list) -> str:
         reading = node.get("reading", "sum")
         if reading not in READINGS:
             diags.append(_diag(path + ".reading", "unknown reading"))
+        if reading == "symbols" and not _symbol_name(node.get("at")):
+            diags.append(_diag(path + ".at", "name the symbol to count, or blank"))
         return "collection" if reading == "faces" else "number"
     if "all" in node or "any" in node:
         key = "all" if "all" in node else "any"
@@ -326,7 +334,7 @@ def _value_type(node: Any, env: dict, path: str, diags: list) -> str:
                     diags.append(_diag(f"{path}.of.{index}", "arithmetic takes numbers"))
         rounding = node.get("round")
         if rounding is not None and rounding not in ROUNDS:
-            diags.append(_diag(path + ".round", "rounding is floor, ceil, nearest, or zero"))
+            diags.append(_diag(path + ".round", "rounding is floor, ceil, nearest, even, or zero"))
         if op in ("eq", "gt", "lt", "gte", "lte"):
             return "boolean"
         return "number"
@@ -683,6 +691,81 @@ def _mentions_opposed(node) -> bool:
     return False
 
 
+_NESTED_STEPS = ("steps", "then", "else", "body")
+
+
+def publication_errors(document: dict) -> list:
+    """What stops a book being published: :func:`diagnose`, and a summed total nobody uses.
+
+    A single run stays free to roll and look, as a rehearsal of one step does.
+    """
+    diags = diagnose(document)
+    rows = document.get("procedures") if isinstance(document, dict) else None
+    for proc in rows if isinstance(rows, list) else []:
+        steps = proc.get("steps") if isinstance(proc, dict) else None
+        if isinstance(steps, list):
+            _refuse_sum_without_difficulty(proc, steps, f"procedures.{proc.get('id')}.steps", diags)
+    return diags
+
+
+def _refuse_sum_without_difficulty(proc: dict, steps: list, path: str, diags: list) -> None:
+    """The Rust compiler's rule: a summed total has to reach something.
+
+    Storing it under a name does not use it. A procedure that only rolls shows
+    its total to the table.
+    """
+    rolls: list[tuple[str, str]] = []
+    stored: list[tuple[str, set]] = []
+    used = {str(out["name"]) for out in proc.get("outputs") or []
+            if isinstance(out, dict) and out.get("name")}
+
+    def refs(node) -> set:
+        if isinstance(node, dict):
+            named = {node[key] for key in ("ref", "read") if isinstance(node.get(key), str)}
+            return named.union(*(refs(value) for value in node.values()))
+        if isinstance(node, list):
+            return set().union(*(refs(value) for value in node))
+        return set()
+
+    def walk(rows: list, at: str) -> int:
+        count = 0
+        for index, step in enumerate(rows):
+            count += 1
+            if not isinstance(step, dict):
+                continue
+            here, read = f"{at}.{index}", set()
+            for key, value in step.items():
+                if key in _NESTED_STEPS and isinstance(value, list):
+                    count += walk(value, f"{here}.{key}")
+                else:
+                    read |= refs(value)
+            if (step.get("op") == "roll" and step.get("mode") in (None, "sum")
+                    and "against" not in step and step.get("instrument") != "family"
+                    and step.get("lifetime") in (None, "temporary")):
+                rolls.append((here, str(step.get("as") or "")))
+            if step.get("op") in ("read", "reroll") and isinstance(step.get("roll"), str):
+                used.add(step["roll"])
+            if step.get("op") == "set" and isinstance(step.get("name"), str):
+                stored.append((step["name"], read))
+            else:
+                used.update(read)
+        return count
+
+    if walk(steps, path) < 2:
+        return
+    grew = True
+    while grew:
+        before = len(used)
+        for name, read in stored:
+            if name in used:
+                used.update(read)
+        grew = len(used) > before
+    for here, name in rolls:
+        if not any(item == name or item.startswith(name + ".") for item in used):
+            diags.append(_diag(
+                here, "a sum roll without a difficulty needs a comparison or another use for its total"))
+
+
 def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=None, tracks=None) -> None:
     tracks = tracks or {}
     if not isinstance(steps, list):
@@ -737,7 +820,8 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                 env[name] = kind if kind in TYPES else "number"
                 assigned.add(name)
         elif op == "read":
-            _value_type({"read": step.get("roll"), "reading": step.get("reading", "sum")}, env, at, diags)
+            _value_type({"read": step.get("roll"), "reading": step.get("reading", "sum"),
+                         "at": step.get("at")}, env, at, diags)
             if step.get("as"):
                 env[str(step["as"])] = "number"
                 assigned.add(str(step["as"]))
@@ -965,7 +1049,7 @@ def unaffordable_pool(attribute: str, need: int, have: int) -> str:
 def document(procedures: list, *, revision="1", resources=None, tracks=None,
              zones=None, dice=None, pools=None, pool=None, blows=None, cards=None, tokens=None,
              conditions=None, time=None, ends=None, events=None, sheet=None,
-             presents=None, facts=None, values=None) -> dict:
+             presents=None, facts=None, values=None, instruments=None) -> dict:
     doc = {"version": VERSION, "revision": revision, "procedures": procedures}
     for key, value in (
         ("resources", resources), ("tracks", tracks), ("zones", zones),
@@ -973,6 +1057,7 @@ def document(procedures: list, *, revision="1", resources=None, tracks=None,
         ("cards", cards), ("tokens", tokens), ("conditions", conditions),
         ("time", time), ("ends", ends), ("events", events), ("sheet", sheet),
         ("presents", presents), ("facts", facts), ("values", values),
+        ("instruments", instruments),
     ):
         if value is not None:
             doc[key] = value
@@ -1355,6 +1440,8 @@ def _round(value: float, mode: str) -> int:
         return int(math.ceil(value))
     if mode == "zero":
         return int(value)
+    if mode == "even":
+        return round(value)
     if mode == "nearest":
         if value >= 0:
             return int(math.floor(value + 0.5))
@@ -1413,6 +1500,12 @@ def count_at(faces: list, at: int) -> int:
         1 for face in faces
         if isinstance(face, int) and not isinstance(face, bool) and int(face) >= int(at)
     )
+
+
+def symbols_shown(faces: list, name: str) -> int:
+    """How many dice show ``name``. ``blank`` counts the empty faces."""
+    want = None if name == "blank" else name
+    return sum(1 for face in faces if face == want and not isinstance(face, (bool, int)))
 
 
 def matching_set(faces: list, min_height: int = 0) -> tuple[int, int] | None:
@@ -2018,6 +2111,8 @@ class Runner:
         readings = cap.get("readings") or {}
         if reading == "count" and at is not None:
             return count_at(cap.get("faces") or [], int(at))
+        if reading == "symbols":
+            return symbols_shown(cap.get("faces") or [], _symbol_name(at))
         if reading in ("width", "height"):
             need = 0 if at is None else int(at)
             pair = matching_set(cap.get("faces") or [], need)
@@ -2465,17 +2560,20 @@ class Runner:
             raise ProcedureError(f"missing reference {resource}")
         self.ensure_actor(actor)
         listeners = sorted(self.effects, key=lambda item: (item.get("priority", 0), item.get("id", "")))
-        extra = 0
         if not getattr(self, "_in_listen", False):
             for effect in listeners:
                 if effect.get("listen") != "adjust":
                     continue
                 if effect.get("resource") not in (None, resource):
                     continue
+                if self._another_seats_balance(effect, resource, actor):
+                    continue
                 if not self._effect_live(effect):
                     continue
-                extra += int(effect.get("add") or 0)
-        delta += extra
+                # Priority decides the order, so a replacement drops only what came before it.
+                if effect.get("replace") is not None:
+                    delta = int(effect["replace"])
+                delta += int(effect.get("add") or 0)
         key = self.slot(resource, actor)
         before = int(self.values.get(key, 0))
         meta = self.resources[resource]
@@ -2512,6 +2610,15 @@ class Runner:
                              group="effect", committed=True, source=effect.get("id", "effect"))
         finally:
             self._in_listen = False
+
+    def _another_seats_balance(self, effect, resource, actor) -> bool:
+        """A lasting effect reaches a personal balance only on the seat it belongs to."""
+        meta = self.resources[resource]
+        return (
+            meta.get("owner", "personal") == "personal"
+            and meta.get("other_write") is not True
+            and effect.get("owner") not in (None, "", actor)
+        )
 
     def _effect_live(self, effect) -> bool:
         guard = effect.get("while")
@@ -3218,6 +3325,7 @@ class Runner:
             "on_expire": step.get("on_expire"),
             "expired": False,
             "source": frame["id"],
+            **({"replace": int(step["replace"])} if step.get("replace") is not None else {}),
         })
         self.effects.sort(key=lambda item: (item["priority"], item["id"]))
         return "next"
@@ -4371,7 +4479,7 @@ def dispatch(payload: dict) -> dict:
     """One JSON command. An authored document is tried through the table host."""
     command = payload.get("command")
     if command == "validate":
-        return {"diagnostics": diagnose(payload.get("document") or {})}
+        return {"diagnostics": publication_errors(payload.get("document") or {})}
     if command == "vocabulary":
         return vocabulary()
     if command == "template":
@@ -4399,7 +4507,7 @@ def dispatch(payload: dict) -> dict:
 
 
 def _sample_profile(payload: dict, doc: dict) -> dict:
-    found = diagnose(doc) if isinstance(doc, dict) else [{"path": "procedures", "message": "no procedures", "severity": "error"}]
+    found = publication_errors(doc) if isinstance(doc, dict) else [{"path": "procedures", "message": "no procedures", "severity": "error"}]
     procedure = payload.get("procedure")
     if not procedure and isinstance(doc, dict):
         rows = doc.get("procedures") or []
