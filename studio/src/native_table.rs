@@ -2074,6 +2074,12 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    pub fn start_pier(scenario: &Path, database: &Path) -> Desk {
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        let file = scenario.to_str().unwrap();
+        start(file, "pier", &launch(), true, database.to_str().unwrap()).expect("native host")
+    }
+
     pub fn studio_procedure_tables_reconnect_across_a_restart() {
         let bin = host_bin();
         assert!(bin.is_file(), "build enedi_host before this Studio test");

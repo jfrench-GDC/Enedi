@@ -19,6 +19,16 @@ pub fn campaign_from_scenario(path: &Path, campaign_id: &str) -> Result<Value, S
     let (scenario, beside) =
         content::import_table_file(&path.to_string_lossy(), content::TABLE_KEYS)
             .map_err(|err| format!("The scenario could not be read: {err}"))?;
+    campaign_from_parts(path, scenario, &beside, campaign_id)
+}
+
+/// The same, for a scenario already in hand. `path` says where its rules are.
+pub fn campaign_from_parts(
+    path: &Path,
+    scenario: Option<Value>,
+    beside: &Map<String, Value>,
+    campaign_id: &str,
+) -> Result<Value, String> {
     let bare = Value::Object(beside.clone());
     let source = scenario.as_ref().unwrap_or(&bare);
     let title = source
@@ -26,7 +36,7 @@ pub fn campaign_from_scenario(path: &Path, campaign_id: &str) -> Result<Value, S
         .and_then(Value::as_str)
         .unwrap_or(campaign_id);
     let seats = party_seats(source);
-    let mut document = procedure_document(path, source, &beside);
+    let mut document = procedure_document(path, source, beside);
     stamp_player_actions(&mut document);
     let mut campaign = json!({
         "id": campaign_id,

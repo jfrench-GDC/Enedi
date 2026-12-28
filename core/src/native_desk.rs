@@ -148,6 +148,13 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
         ("POST", path) if path.starts_with("/api/studio/") => {
             with_session(host, http, |session| studio_write(session, http))
         }
+        ("GET" | "POST", "/api/scenario") => with_session(host, http, |session| {
+            if host.has_catalog() {
+                catalog_reply(host, session, http)
+            } else {
+                design_sheet(host, session, http)
+            }
+        }),
         ("GET", "/api/state") => {
             with_session(host, http, |session| state_payload(host, session, http))
         }
@@ -413,6 +420,37 @@ fn launch(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskR
     match change_table(host, session, Some(&path), launch) {
         Some(refused) => refused,
         None => library_payload(host, session, http),
+    }
+}
+
+/// The scenario on the table, read or saved from the GM's design sheet.
+fn design_sheet(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    let reply = |status, body: Value| json_reply(status, body, session.cookies.clone());
+    if session.role != "gm" {
+        return reply(403, json!({"error": HOST_ONLY}));
+    }
+    let mut saving = false;
+    let done = if http.method.eq_ignore_ascii_case("GET") {
+        host.read_scenario()
+    } else {
+        let Some(_pending) = host.begin_turn() else {
+            return reply(409, json!({"error": STILL_ANSWERING}));
+        };
+        let body = parse_body(http);
+        saving = body["dry"] != json!(true);
+        host.save_scenario(&body)
+    };
+    match done {
+        Err(error) if error == scenario_file::CHANGED => reply(409, json!({"error": error})),
+        Err(error) => reply(400, json!({"error": error})),
+        // A check answers with its list. A save that failed the check is refused.
+        Ok(mut body) if saving && body["ok"] != json!(true) => {
+            let issues = body["issues"].as_array().into_iter().flatten();
+            let said: Vec<&str> = issues.filter_map(Value::as_str).collect();
+            body["error"] = json!(said.join(" "));
+            reply(400, body)
+        }
+        Ok(body) => reply(200, body),
     }
 }
 
