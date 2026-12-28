@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 
 #[test]
 fn blocked_by_picks_a_scenario_item_and_keeps_a_missing_one_visible() {
