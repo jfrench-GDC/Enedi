@@ -199,7 +199,7 @@ impl NativeHost {
         self.turn
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
-            .then_some(PendingTurn(&self.turn))
+            .then(|| PendingTurn(&self.turn))
     }
 
     pub fn turn_pending(&self) -> bool {

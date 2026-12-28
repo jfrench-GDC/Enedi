@@ -19,7 +19,8 @@ concurrency:
 jobs:
   test-and-package:
     runs-on: macos-latest
-    timeout-minutes: 90
+    # Tests take about 75 minutes on a cold cache, and packaging builds release after them.
+    timeout-minutes: 150
     env:
       HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
