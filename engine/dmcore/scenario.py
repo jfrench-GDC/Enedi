@@ -847,6 +847,17 @@ class Scenario:
                 if check_pin is not None:
                     from .wave3_play import catalog_procedure_pin
                     seated = catalog_procedure_pin(self.ruleset)
+                    if seated is None and runtime["kind"] == "authored":
+                        from .systems import profile_for
+                        profile = profile_for(self.ruleset)
+                        document = profile.get("procedures")
+                        if (
+                            profile.get("procedures_origin") == "authored"
+                            and isinstance(document, dict)
+                            and document.get("procedures")
+                        ):
+                            from .procedure_play import pin
+                            seated = pin(document, profile.get("revision") or document.get("revision"))
                     if seated is not None:
                         check_pin = dict(check_pin, procedures=seated)
         protocol = kernels.quorum_protocol_for(self.ruleset, snapshot["spec"] if snapshot else None)
@@ -856,6 +867,10 @@ class Scenario:
             else:
                 from .procedure_play import pin
                 snapshot = pin(runtime["document"], runtime["revision"])
+                check_pin = check_snapshot(self.ruleset)
+                if check_pin is not None:
+                    check_pin = dict(check_pin, procedures=snapshot)
+                    snapshot = None
 
         c = Campaign(
             id=campaign_id,

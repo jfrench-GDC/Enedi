@@ -578,6 +578,24 @@
             "symbol"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "Combined or multi-pip face. The authored document stores the same map.",
+          "type": "object",
+          "properties": {
+            "pips": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "pips"
+          ],
+          "additionalProperties": false
         }
       ]
     },

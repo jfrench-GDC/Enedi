@@ -18,8 +18,14 @@ use crate::shell;
 
 #[path = "procedure_author.rs"]
 pub(crate) mod author;
+#[path = "procedure_dice.rs"]
+pub(super) mod dice;
 #[path = "procedure_core.rs"]
 mod native_check;
+#[path = "procedure_piles.rs"]
+pub(super) mod piles;
+#[path = "procedure_wave3.rs"]
+mod wave3;
 
 const PANE: &str = "@engine.pane";
 const OPEN: &str = "@engine.proc";
@@ -501,6 +507,7 @@ fn follow(k: &Kit, key: String, label: &str, open: impl Fn(&mut Studio) + 'stati
         .build(k)
         .w_full()
         .key(key)
+        .press_on_return()
 }
 
 pub fn inspector(s: &Studio, k: &Kit) -> El {
@@ -707,7 +714,27 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
                             .color(shell::muted()),
                     )
                     .child(crate::paper::side_title(k, title))
-                    .child(author::step_controls(s, k, step.0, &step.1))
+                    .child(wave3::inspector(s, k, proc, step.0, &step.1))
+                    .child(if s.book_editable() {
+                        let at = step.0;
+                        piles::step_controls(
+                            s,
+                            k,
+                            &format!("pile-step-{}-{at}", pid(proc)),
+                            &step.1,
+                            move |s, field, value| {
+                                edit_selected(s, |row| {
+                                    if value.is_null() {
+                                        row.remove(field);
+                                    } else {
+                                        row.insert(field.into(), value);
+                                    }
+                                });
+                            },
+                        )
+                    } else {
+                        col()
+                    })
                     .child(shell::kicker(k, "Current reading").color(shell::muted()))
                     .child(shell::prose(k, &step_sentence(&step.1)))
                     .key("engine-inspector-step");
@@ -1198,6 +1225,7 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
                 page.child(who_editor(s, k, proc))
                     .child(automation_editor(k, proc))
                     .child(when_editor(s, k, proc))
+                    .child(wave3::availability(s, k, proc))
                     .child(cost_editor(s, k, proc))
                     .child(author::details(s, k, proc))
             }
@@ -1500,7 +1528,10 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
             .child(press(k, "Undo", "procedure-step-undo", false, |studio| undo_outline(studio)))
             .child(press(k, "Duplicate", "procedure-duplicate", false, |studio| duplicate_selected(studio)))
             .child(press(k, "Move up", "procedure-move-up", false, |studio| move_selected(studio, -1)));
-        page = page.child(actions);
+        page = page
+            .child(actions)
+            .child(wave3::add_controls(s, k, proc))
+            .child(piles::operations(s, k));
     }
     page
 }
@@ -3152,7 +3183,21 @@ pub(crate) fn step_sentence(step: &Value) -> String {
             } else {
                 String::new()
             };
-            format!("Roll {count}d{sides}{dc}{extra}{tail}")
+            let scored = match step["mode"].as_str() {
+                Some("highest") => ", highest face",
+                Some("lowest") => ", lowest face",
+                Some("successes") => ", count successes",
+                Some("pool") => ", dice pool",
+                _ => "",
+            };
+            let kept = match (step["keep"].as_str(), step["keep_n"].as_i64()) {
+                (Some("highest"), Some(n)) => format!(", keep highest {n}"),
+                (Some("lowest"), Some(n)) => format!(", keep lowest {n}"),
+                (Some("highest"), None) => ", keep highest".into(),
+                (Some("lowest"), None) => ", keep lowest".into(),
+                _ => String::new(),
+            };
+            format!("Roll {count}d{sides}{dc}{scored}{kept}{extra}{tail}")
         }
         "set" => format!(
             "Set {}",
@@ -3829,7 +3874,8 @@ pub(crate) fn extract_step(s: &mut Studio) {
     remember(s, STEP, &at.to_string());
 }
 
-fn add_step(s: &mut Studio, step: Value) {
+fn add_step(s: &mut Studio, mut step: Value) {
+    piles::name_pile_read(s, &mut step);
     snapshot(s);
     let mut doc = document_map(s);
     let Some(current) = current_id(s) else {
@@ -4574,6 +4620,29 @@ pub fn bind_number_value(s: &mut Studio, id: &str, amount: i64) {
         json!({"id": id, "label": id, "type": "number", "initial": amount}),
     );
     save_document(s, doc);
+}
+
+/// Keep an existing procedure value's starting amount with the Engine number control.
+pub fn sync_number_value(s: &mut Studio, id: &str, amount: i64) {
+    if id.is_empty() || id == "procedures" || family_setting(id) {
+        return;
+    }
+    let mut doc = document_map(s);
+    let Some(values) = doc.get_mut("values").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut found = false;
+    for row in values {
+        if row.get("id").and_then(Value::as_str) == Some(id) {
+            if let Some(map) = row.as_object_mut() {
+                map.insert("initial".into(), json!(amount));
+                found = true;
+            }
+        }
+    }
+    if found {
+        save_document(s, doc);
+    }
 }
 
 fn pile(s: &Studio, kind: &str) -> Vec<Value> {

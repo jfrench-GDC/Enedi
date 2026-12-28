@@ -1878,7 +1878,7 @@ fn number_field(
     range: std::ops::RangeInclusive<i64>,
     edit: impl Fn(&mut Studio) -> &mut NumberFieldState + 'static,
 ) -> El {
-    Field::new()
+    let field = Field::new()
         .label(label)
         .control(
             NumberField::new(value)
@@ -1891,7 +1891,8 @@ fn number_field(
                 .build(k),
         )
         .build(k)
-        .key(key)
+        .key(key);
+    crate::pickers::name_number_focus(field, key)
 }
 
 #[cfg(test)]
@@ -2255,6 +2256,9 @@ mod tests {
         let mut rt = Runtime::new(studio, view, (800.0, 1400.0), env);
         rt.frame(0.0);
         let click = |rt: &mut Runtime<Studio>, key: &str| {
+            // A changed step list springs to its new height before it takes a click.
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
             let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
             rt.pointer_down(x, y);
             rt.pointer_up(x, y);
@@ -2362,6 +2366,9 @@ mod tests {
         let mut rt = Runtime::new(studio, panes, (900.0, 1800.0), env);
         rt.frame(0.0);
         let click = |rt: &mut Runtime<Studio>, key: &str| {
+            // A changed step list springs to its new height before it takes a click.
+            rt.settle_all();
+            rt.frame(1.0 / 60.0);
             let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
             rt.pointer_down(x, y);
             rt.pointer_up(x, y);

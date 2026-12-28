@@ -10742,6 +10742,57 @@ impl Studio {
                 .into();
     }
 
+    /// Open a catalog Wave 3 overlay as a blank book the author can edit.
+    ///
+    /// The shipped catalog ruleset stays read-only. This book starts from the
+    /// same procedure document a new catalog campaign pins.
+    pub fn open_wave3_overlay(&mut self, family: &str) {
+        let document = match enedi_core::wave3::document(family) {
+            Ok(document) => document,
+            Err(error) => {
+                self.status = error;
+                return;
+            }
+        };
+        let label = if self.draft_name.text.trim().is_empty() {
+            format!("{family} overlay")
+        } else {
+            self.draft_name.text.trim().to_string()
+        };
+        self.draft_name = TextEdit::new(&label);
+        self.draft_family = "blank".into();
+        self.write_ruleset();
+        if self.open_book_doc().is_none() {
+            return;
+        }
+        let values = document
+            .get("values")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        self.set_mechanic("procedures", document);
+        for row in values {
+            let Some(id) = row.get("id").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            if id.is_empty() || id == "procedures" {
+                continue;
+            }
+            if row.get("type").and_then(serde_json::Value::as_str) == Some("number")
+                || row
+                    .get("initial")
+                    .and_then(serde_json::Value::as_i64)
+                    .is_some()
+            {
+                if let Some(initial) = row.get("initial").cloned() {
+                    self.set_mechanic(id, initial);
+                }
+            }
+        }
+        self.show_design(DesignTool::Engine);
+        self.status = format!("Editing the {family} overlay as a blank book.");
+    }
+
     /// Who may edit a catalog ruleset or scenario in place.
     ///
     /// A platform admin may. So may the person running Studio from this checkout:

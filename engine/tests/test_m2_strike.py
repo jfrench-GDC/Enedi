@@ -18,7 +18,6 @@ from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError, UnaffordableError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.procedure_play import TableRunner, panel
-from dmcore.procedures import ProcedureError
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
 from dmcore.state import StateStore
@@ -526,7 +525,7 @@ class RustStrike(unittest.TestCase):
             self.assertEqual(_pool(engine, "bo"), {"Tide": 1})
             self.assertEqual(_wounds(engine, "bo"), 1)
 
-    def test_the_compiler_strikes_and_a_branch_cannot(self):
+    def test_the_compiler_strikes_and_the_pin_keeps_a_branch(self):
         doc = strike_document()
         self.assertEqual(procedures.diagnose(doc), [])
         profile = {
@@ -549,13 +548,26 @@ class RustStrike(unittest.TestCase):
         branched = strike_document()
         branched["procedures"][0]["steps"] = [{
             "op": "branch",
-            "when": {"lit": True, "type": "boolean"},
-            "then": [{"op": "strike", "attribute": "Brawn", "damage": 1, "ac": 10}],
+            "when": {"calc": "eq", "of": [{"lit": 0}, {"lit": 1}]},
+            "then": [{"op": "commit"}],
+            "else": [{"op": "strike", "attribute": "Brawn", "damage": 1, "ac": 10}],
         }]
         profile["procedures"] = branched
-        with self.assertRaises(ProcedureError) as refused:
-            core_bridge.import_checks(profile)
-        self.assertIn("unsupported effect", str(refused.exception).lower())
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["else"][0]["op"], "strike")
+        engine = self._open("strike-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                struck = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "strike",
+                     "target": "bo", "command_id": "strike-branched"},
+                    engine,
+                )
+                self.assertEqual(struck["outcome"]["id"], "resolved")
+                self.assertEqual(_wounds(engine, "bo"), 1)
+                self.assertEqual(_wounds(engine, "ada"), 0)
 
     def test_a_new_campaign_wounds_the_other_seat_and_leaves_their_pool(self):
         engine = self._open("strike-rust")

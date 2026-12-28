@@ -30,6 +30,7 @@ pub mod pack_harvest;
 pub mod pack_launch;
 pub mod piles;
 pub mod platform;
+pub mod procedure_diagnose;
 pub mod protocol;
 pub mod provider;
 #[cfg(feature = "python")]
