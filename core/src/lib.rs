@@ -18,6 +18,10 @@ pub mod executor;
 pub mod frame;
 pub mod gm_context;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod gm_desk;
+#[cfg(not(target_arch = "wasm32"))]
+mod gm_words;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod graph_mirror;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_http;
@@ -317,6 +321,11 @@ mod python {
     #[pyfunction]
     fn project_frame(request: &str) -> PyResult<String> {
         frame::project(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    #[pyo3(name = "gm_desk")]
+    fn run_gm_desk(request: &str) -> PyResult<String> {
+        super::gm_desk::gm_desk(request).map_err(PyValueError::new_err)
     }
     #[pyfunction]
     fn decide_clock(request: &str) -> PyResult<String> {
@@ -745,6 +754,7 @@ mod python {
         m.add_function(wrap_pyfunction!(resolve_check, m)?)?;
         m.add_function(wrap_pyfunction!(project_frame, m)?)?;
         m.add_function(wrap_pyfunction!(split_outputs, m)?)?;
+        m.add_function(wrap_pyfunction!(run_gm_desk, m)?)?;
         m.add_function(wrap_pyfunction!(decide_clock, m)?)?;
         m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
         m.add_function(wrap_pyfunction!(compare_state, m)?)?;

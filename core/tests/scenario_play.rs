@@ -480,3 +480,207 @@ fn requirement_21_the_desk_paths_play_the_scenario_for_their_own_seat() {
     assert!(!moved.to_string().contains("SECRET-SMUGGLER"), "{moved}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A served harbour table, one GM and one player. The folder is the caller's.
+fn harbour_desk(
+    dir: &std::path::Path,
+) -> (
+    std::sync::Arc<enedi_core::native_host::NativeHost>,
+    std::net::SocketAddr,
+) {
+    use enedi_core::native_host::{serve, serve_forever, NativeHost};
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join("harbour.yaml");
+    std::fs::write(&path, HARBOUR).unwrap();
+    let campaign = campaign_from_scenario(&path, "harbour").unwrap();
+    let store = dir.join("table.sqlite");
+    let host = std::sync::Arc::new(
+        NativeHost::open(store.to_str().unwrap(), "harbour", campaign).unwrap(),
+    );
+    host.request(json!({"op": "tokens", "host_token": "host-token", "guest_token": "guest-token"}))
+        .unwrap();
+    let listener = serve(std::sync::Arc::clone(&host), "127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let serving = std::sync::Arc::clone(&host);
+    std::thread::spawn(move || serve_forever(serving, listener));
+    (host, addr)
+}
+
+#[test]
+fn requirement_26_the_gm_desk_is_saved_here_and_players_see_only_what_is_shown() {
+    let dir = std::env::temp_dir().join(format!("enedi-gm-desk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (host, addr) = harbour_desk(&dir);
+    let (_, _, gm) = call(addr, "dm_token=host-token", "GET", "/api/state", json!({}));
+    let (_, _, guest) = call(addr, "dm_token=guest-token", "GET", "/api/state", json!({}));
+    let (status, seen, ada) = call(
+        addr,
+        &guest,
+        "POST",
+        "/api/seats/claim",
+        json!({"seat": "ada"}),
+    );
+    assert_eq!(status, 200, "{seen}");
+    let power = |body: Value| call(addr, &gm, "POST", "/api/gm/act", body);
+    let does = |body: Value| {
+        let (status, reply, _) = power(body.clone());
+        assert_eq!(status, 200, "{body}: {reply}");
+        reply
+    };
+    let world = || call(addr, &gm, "GET", "/api/gm/world", json!({})).1;
+    let player = || call(addr, &ada, "GET", "/api/state", json!({})).1;
+
+    does(json!({"op": "note_save", "title": "Hooks", "body": "GM-ONLY-NOTE"}));
+    does(json!({"op": "table_save", "id": "omens", "name": "Omens", "rows": ["A bell"]}));
+    assert_eq!(
+        does(json!({"op": "table_roll", "table": "omens"}))["message"],
+        "A bell"
+    );
+    does(json!({"op": "calendar", "day": 2, "minute": 65}));
+    does(json!({"op": "weather_set", "label": "Fog"}));
+    assert!(
+        player()["shown"]["clock"].is_null(),
+        "the date is not shared yet"
+    );
+    does(json!({"op": "calendar", "share": true}));
+    assert!(player()["shown"]["clock"]
+        .as_str()
+        .unwrap()
+        .ends_with("01:05"));
+    assert_eq!(player()["shown"]["weather"], "Fog");
+
+    let rolled = does(json!({"op": "roll", "formula": "2d6+3", "public": true}));
+    let total = rolled["result"]["roll"]["total"].as_i64().unwrap();
+    assert!((5..=15).contains(&total), "{rolled}");
+    let said = player()["transcript"].to_string();
+    assert!(
+        said.contains(&format!("The GM rolls 2d6+3: {total}.")),
+        "{said}"
+    );
+
+    // The knife waits in the lane, so the quay's fight has only the party.
+    does(json!({"op": "init_roll"}));
+    does(json!({"op": "init_set", "id": "knife", "value": 40}));
+    let order = world()["desk"]["initiative"]["order"].clone();
+    assert_eq!(order[0]["name"], "Knife");
+    assert_eq!(order.as_array().unwrap().len(), 3);
+
+    does(json!({"op": "battle_token", "location": "lane", "token": "knife", "x": 3, "y": 4}));
+    does(json!({"op": "show", "kind": "battle", "ref": "lane"}));
+    assert_eq!(player()["shown"]["show"]["battle"]["tokens"], json!([]));
+    does(json!({"op": "battle_hide", "location": "lane", "token": "knife", "hidden": false}));
+    let knife = player()["shown"]["show"]["battle"]["tokens"][0].clone();
+    assert_eq!((&knife["x"], &knife["y"]), (&json!(3), &json!(4)));
+    assert!(knife["hp"].is_null(), "a foe's health stays with the GM");
+    assert_eq!(world()["battles"]["lane"]["tokens"][0]["hp"], 3);
+
+    // The map holds the places somebody knows, and no name of any other.
+    does(json!({"op": "show", "kind": "map"}));
+    let map = player()["shown"]["show"]["map"].clone();
+    assert_eq!(map["nodes"].as_array().unwrap().len(), 1, "{map}");
+    does(json!({"op": "show", "kind": "card", "ref": "mara"}));
+    let card = player()["shown"]["show"]["row"].clone();
+    assert_eq!(card["name"], "Mara");
+    does(json!({"op": "sound", "ambience": "rain.ogg"}));
+    assert_eq!(player()["location"]["ambience"], "/audio/rain.ogg");
+    does(json!({"op": "map_pos", "location": "vault", "x": 0.5, "y": 0.25}));
+    assert_eq!(world()["locations"][2]["pos"], json!([0.5, 0.25]));
+
+    let seen = player().to_string();
+    for private in ["GM-ONLY-NOTE", "MARA-PRIVATE", "gm_desk", "Omens"] {
+        assert!(
+            !seen.contains(private),
+            "{private} reached a player: {seen}"
+        );
+    }
+    does(json!({"op": "curtain", "on": true}));
+    assert!(player()["shown"]["show"].is_null());
+
+    // A retry rolls nothing again, and a refusal or a failed save changes nothing.
+    let once = json!({"op": "roll", "formula": "5d100", "command_id": "roll-1"});
+    let first = does(once.clone());
+    let rolls = world()["desk"]["rolls"].clone();
+    assert_eq!(does(once)["result"], first["result"]);
+    assert_eq!(world()["desk"]["rolls"], rolls);
+    let before = world()["desk"].clone();
+    for (body, why) in [
+        (json!({"op": "roll", "formula": "lots"}), "lots"),
+        (
+            json!({"op": "show", "kind": "card", "ref": "nobody"}),
+            "nobody",
+        ),
+        (
+            json!({"op": "sound", "music": "../secret.ogg"}),
+            "pick a sound",
+        ),
+        (
+            json!({"op": "init_set", "id": "ada", "value": "high"}),
+            "high",
+        ),
+    ] {
+        let (status, refused, _) = power(body);
+        assert_eq!(status, 400, "{refused}");
+        assert!(
+            refused["error"].as_str().unwrap().contains(why),
+            "{refused}"
+        );
+    }
+    host.request(json!({"op": "fail_save"})).unwrap();
+    let (status, lost, _) = power(json!({"op": "narrate", "text": "LOST-LINE"}));
+    assert_eq!(status, 400, "{lost}");
+    assert_eq!(world()["desk"], before);
+    assert!(!player()["transcript"].to_string().contains("LOST-LINE"));
+    let (status, _, _) = call(addr, &ada, "POST", "/api/gm/act", json!({"op": "curtain"}));
+    assert_eq!(status, 403);
+
+    let log = does(json!({"op": "export_log"}));
+    let log = std::fs::read_to_string(log["result"]["path"].as_str().unwrap()).unwrap();
+    assert!(log.starts_with("# The Harbour"), "{log}");
+    assert!(
+        log.contains("GM-ONLY-NOTE") && log.contains("**Table:** The GM rolls"),
+        "{log}"
+    );
+
+    // The desk is in the save file, so another process finds it.
+    let store = dir.join("table.sqlite");
+    let saved = call_saved(store.to_str().unwrap());
+    for part in ["notes", "calendar", "initiative", "map", "sound", "rolls"] {
+        assert_eq!(saved["gm_desk"][part], before[part], "{part}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn call_saved(path: &str) -> Value {
+    let request = json!({"op": "restore", "path": path, "campaign_id": "harbour"});
+    let reply: Value = serde_json::from_str(&session_host(&request.to_string()).unwrap()).unwrap();
+    reply["state"]["campaigns"]["harbour"].clone()
+}
+
+#[test]
+fn requirement_26_a_played_rule_keeps_the_gm_desk_and_never_carries_it_to_a_player() {
+    let mut table = Table::open();
+    let note = json!({
+        "op": "desk", "connection_id": "gm",
+        "command": {"id": "d1", "power": {"op": "note_save", "title": "T", "body": "GM-ONLY-NOTE"}},
+    });
+    table.ask(note.clone());
+    let desk = table.campaign()["gm_desk"].clone();
+    assert_eq!(desk["notes"][0]["body"], "GM-ONLY-NOTE");
+
+    let played = table.ask(json!({
+        "op": "submit", "connection_id": "ada",
+        "command": {"type": "play", "id": "learn-1", "procedure": "ask-the-harbourmaster",
+                    "actor": "ada", "inputs": {}, "facts": []},
+    }));
+    table.does("ada", json!({"type": "move", "location": "vault"}));
+    assert_eq!(table.campaign()["gm_desk"], desk);
+    for seen in [&played["view"], &played["result"], &table.view("ada")] {
+        assert!(!seen.to_string().contains("GM-ONLY-NOTE"), "{seen}");
+    }
+
+    let mut theirs = note;
+    theirs["connection_id"] = json!("ada");
+    theirs["command"]["id"] = json!("d2");
+    assert_eq!(table.try_ask(theirs)["code"], "ROLE_DENIED");
+    assert_eq!(table.campaign()["gm_desk"], desk);
+}
