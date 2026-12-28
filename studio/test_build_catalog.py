@@ -1,5 +1,6 @@
 """Verify Studio's rules adapter without writing to the author's rules folder."""
 
+import gzip
 import json
 import unittest
 from pathlib import Path
@@ -9,8 +10,8 @@ from unittest.mock import patch
 from dmcore import book, kernels, systems
 from dmcore.book_plan import compile as compile_book
 from studio.build_catalog import (
-    light_reading, preview_quorum, project, project_chapters, reset_studio_book, save_studio_book,
-    written_book,
+    light_reading, preview_quorum, project, project_chapters, reset_studio_book, runtime_dump,
+    save_studio_book, written_book,
 )
 
 
@@ -266,6 +267,22 @@ class TestStudioRules(unittest.TestCase):
             self.assertEqual(result["mechanics"]["procedures"]["revision"], live["procedures"]["revision"])
             with self.assertRaisesRegex(ValueError, "Only built-in"):
                 reset_studio_book(result, {})
+
+    def test_the_shipped_catalogue_matches_the_rules_it_was_made_from(self):
+        """Studio reads this file, not Python. Refresh it with --write-shipped."""
+        def settled(node):
+            # Citations move with every edit to the cited file, and so do revisions.
+            if isinstance(node, dict):
+                return {key: settled(value) for key, value in node.items()
+                        if key not in ("line", "end", "revision", "procedures_revision")}
+            return [settled(value) for value in node] if isinstance(node, list) else node
+
+        path = Path(__file__).resolve().parent / "catalog" / "catalog_runtime.json.gz"
+        shipped = json.loads(gzip.decompress(path.read_bytes()))
+        made = json.loads(json.dumps(runtime_dump()))
+        self.assertEqual(set(shipped), set(made))
+        for key in made:
+            self.assertTrue(settled(shipped[key]) == settled(made[key]), f"{key} is out of date")
 
     def test_pinned_check_and_card_piles_survive_save_and_reopen(self):
         with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):
@@ -561,6 +578,14 @@ class TestStudioRules(unittest.TestCase):
         self.assertEqual(preview["after"]["ticks"], preview["before"]["ticks"] - 1)
         with self.assertRaisesRegex(ValueError, "Quorum move and role"):
             preview_quorum({"kernels": template, "action": "shout", "role": "composer"})
+        renamed = json.loads(json.dumps(template))
+        self.assertTrue(all(row.get("op") for row in renamed["protocol"]["moves"]))
+        for row in renamed["protocol"]["moves"]:
+            if row["id"] == "propose":
+                row["id"] = "lodge"
+        lodged = preview_quorum({"kernels": renamed, "action": "lodge", "role": "composer"})
+        self.assertIsNone(lodged["blocked"])
+        self.assertEqual(lodged["after"]["ticks"], lodged["before"]["ticks"] - 1)
 
 
 PROCEDURES = {

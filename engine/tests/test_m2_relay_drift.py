@@ -87,7 +87,7 @@ class PythonRelayDrift(unittest.TestCase):
         self.assertEqual(runtime["kind"], "declarative")
         self.assertEqual(runtime["spec"]["host"], kernels.PROTOCOL_HOST)
         self.assertIn(
-            "Engine.quorum_move still recounts catalog Frame drift",
+            "new Quorum and Relay Compact campaigns recount Frame drift in Rust",
             NATIVE_STILL,
         )
 

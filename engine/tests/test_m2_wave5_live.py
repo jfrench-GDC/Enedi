@@ -17,11 +17,13 @@ from dmcore import core_bridge, procedures, systems
 from dmcore.blank_play import (
     quorum_drift_document,
     quorum_frame_document,
+    quorum_retrieve_document,
     quorum_seal_document,
     quorum_win_document,
     relay_frame_document,
 )
 from dmcore.contract import compile_profile
+from dmcore.procedures import ProcedureError
 from dmcore.dice import roller_from_campaign
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
@@ -440,6 +442,41 @@ class RustWave5Live(unittest.TestCase):
         rust = core_bridge.run(core_bridge.RUST, doc, "propose", {}, actor="ada")
         self.assertEqual(rust["status"], "completed")
         self.assertEqual(rust["zones"]["frame"], ["rumour"])
+
+    def test_authored_frame_document_uses_renamed_move_labels(self):
+        shipped = quorum_frame_document()
+        self.assertEqual(
+            [(row["id"], row["label"]) for row in shipped["procedures"][:4]],
+            [("propose", "Propose"), ("cite", "Cite"), ("revise", "Revise"), ("seal", "Seal")],
+        )
+        doc = quorum_frame_document(moves={
+            "insert_warrant": ("lodge", "Lodge"),
+            "add_cites": ("ground", "Ground"),
+            "amend_warrant": ("rewrite", "Rewrite"),
+            "seal_frame": ("bind", "Bind"),
+        })
+        self.assertEqual(
+            [(row["id"], row["label"]) for row in doc["procedures"][:4]],
+            [("lodge", "Lodge"), ("ground", "Ground"), ("rewrite", "Rewrite"), ("bind", "Bind")],
+        )
+        runner = Runner(doc)
+        proposed = runner.start("lodge", {}, actor="ada")
+        self.assertEqual(proposed["status"], "completed")
+        self.assertEqual(proposed["zones"]["frame"], ["rumour"])
+        cited = runner.start("ground", {}, actor="ada")
+        self.assertEqual(cited["status"], "completed")
+        revised = runner.start("rewrite", {}, actor="ada")
+        self.assertEqual(revised["status"], "completed")
+        sealed = runner.start("bind", {}, actor="ada")
+        self.assertEqual(sealed["status"], "completed")
+        with self.assertRaisesRegex(ProcedureError, "missing reference propose"):
+            runner.start("propose", {}, actor="ada")
+        retrieve = quorum_retrieve_document(move_id="fetch", label="Fetch")
+        self.assertEqual(retrieve["procedures"][0]["id"], "fetch")
+        self.assertEqual(retrieve["procedures"][0]["label"], "Fetch")
+        seal = quorum_seal_document(move_id="bind", label="Bind")
+        self.assertEqual(seal["procedures"][0]["id"], "bind")
+        self.assertEqual(seal["procedures"][0]["label"], "Bind")
 
     def test_lock_recounts_stale_drift_on_a_rust_campaign(self):
         digest = procedures._digest_of(quorum_win_document(), ["carrier"])

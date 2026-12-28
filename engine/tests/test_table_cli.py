@@ -163,4 +163,7 @@ def test_a_restarted_table_prints_links_that_open_it(tmp_path):
             proc.terminate()
             proc.wait(timeout=10)
             proc.stdout.close()
+        # The host went with its launcher, so the port and the save are free.
+        with pytest.raises(OSError):
+            urllib.request.urlopen(base, timeout=5)
     assert invites[0] == invites[1]
