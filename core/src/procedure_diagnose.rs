@@ -1181,6 +1181,15 @@ fn walk_steps(
                     tracks,
                 );
             }
+            "face" => {
+                let named = step["resource"].as_str().filter(|id| !id.is_empty());
+                if let Some(id) = named.filter(|id| !resources.contains_key(*id)) {
+                    diags.push(diag(
+                        &format!("{at}.resource"),
+                        &format!("missing reference {id}"),
+                    ));
+                }
+            }
             "adjust" | "advance" => {
                 if step.get("target").and_then(Value::as_str) == Some("other") {
                     let (kind, defined) = if op == "advance" {
