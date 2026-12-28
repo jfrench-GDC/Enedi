@@ -133,6 +133,27 @@ class TestStudioWeb(unittest.TestCase):
                     "path=../dmcore/serve.py", "path=library.art/../the_haunting.yaml"):
             self.assertEqual(self.get(f"/api/studio/picture?{bad}")[0], 404, bad)
 
+    def test_the_library_is_saved_by_the_same_rust_writer_as_the_native_host(self) -> None:
+        text = ("id: quay\ntitle: Quay\nruleset: ember-lite\nstarting_location: quay\n"
+                "locations:\n- {id: quay, name: Quay, exits: []}\n")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch.object(studio_web.paths, "scenarios_dir", lambda: root):
+                made = studio_web.write_scenario({"file": "quay.yaml", "text": text})
+                opened = studio_web.scenario_file("quay.yaml")
+                self.assertEqual(opened["revision"], made["revision"])
+                edit = {"file": "quay.yaml", "text": text.replace("Quay", "Pier"),
+                        "revision": made["revision"]}
+                studio_web.write_scenario(edit)
+                for refused in (edit, {"file": "quay.yaml", "text": text},
+                                {"file": "odd.yaml", "text": "id: odd\nwether: fog\n"}):
+                    with self.assertRaises(studio_web.Refused):
+                        studio_web.write_scenario(refused)
+                copied = studio_web.copy_scenario({"file": "quay.yaml", "id": "pier"})
+                self.assertEqual(copied["id"], "pier")
+                self.assertEqual(sorted(path.name for path in root.iterdir()),
+                                 ["pier.yaml", "quay.yaml"])
+
     def test_play_cannot_launch_a_shared_party_table_but_gm_can(self) -> None:
         """Shared-token multi-seat: /play clears dm_gm, so /api/launch needs /gm."""
         self.get(f"/play?k={TOKEN}")

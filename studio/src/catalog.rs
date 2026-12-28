@@ -34,6 +34,8 @@ pub fn scenarios() -> Vec<Scenario> {
     struct File {
         file: String,
         text: String,
+        #[serde(default)]
+        journal_text: Option<String>,
     }
     #[derive(Deserialize)]
     struct Shelf {
@@ -46,7 +48,13 @@ pub fn scenarios() -> Vec<Scenario> {
         shelf
             .files
             .iter()
-            .filter_map(|file| parse_scenario(std::path::Path::new(&file.file), &file.text))
+            .filter_map(|file| {
+                parse_scenario(
+                    std::path::Path::new(&file.file),
+                    &file.text,
+                    file.journal_text.as_deref(),
+                )
+            })
             .collect(),
     )
 }
@@ -209,6 +217,31 @@ fn pack_import_cmd(flag: &str, payload: &serde_json::Value) -> Result<serde_json
         "--commit" => crate::pack_browser::commit(payload),
         other => Err(format!("that pack action is not available ({other})")),
     }
+}
+
+/// Copy the whole file, its journal and its artwork. The board holds only part of a
+/// scenario, so a copy made from the board would drop the rest.
+pub fn copy_scenario(
+    source: &Scenario,
+    id: &str,
+    title: &str,
+    credit: &crate::model::Credits,
+) -> Result<Scenario, String> {
+    let body = serde_json::json!({
+        "file": source.file, "id": id, "title": title,
+        "credit": {
+            "designer": credit.designer, "author": credit.author,
+            "publisher": credit.publisher, "developer": credit.developer,
+        },
+    });
+    #[cfg(target_arch = "wasm32")]
+    let made: serde_json::Value =
+        crate::net::table_json("POST", "/api/studio/scenario-copy", Some(&body))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let made = enedi_core::scenario_file::copy(&crate::hold::scenarios_dir(), &body)?;
+    let file = made["file"].as_str().ok_or("The copy returned no file.")?;
+    read_scenario(&crate::hold::scenarios_dir().join(file))
+        .ok_or_else(|| format!("Could not reload {file}"))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -548,7 +581,7 @@ pub(crate) fn apply_board_in(
         return Err("Choose a scenario backed by a library file.".into());
     }
     let path = root.join(&scene.file);
-    let base = parse_scenario(&path, &scene.source_yaml)
+    let base = parse_scenario(&path, &scene.source_yaml, scene.source_journal.as_deref())
         .ok_or("Reopen the scenario to recover its source document.")?;
     let mut body = serde_json::json!({
         "file": scene.file, "source": scene.source_yaml, "before": base,
@@ -583,7 +616,11 @@ fn author(body: &serde_json::Value, _root: &std::path::Path) -> Result<serde_jso
         .get("text")
         .and_then(|value| value.as_str())
         .ok_or("Reopen the scenario to recover its source document.")?;
-    let mut report = crate::scenario_author::apply_from_source(text, body)?;
+    let mut report = crate::scenario_author::apply_from_source(
+        text,
+        current.get("journal_text").and_then(|value| value.as_str()),
+        body,
+    )?;
     let dry = body
         .get("dry")
         .and_then(|value| value.as_bool())
@@ -595,7 +632,9 @@ fn author(body: &serde_json::Value, _root: &std::path::Path) -> Result<serde_jso
         .get("text")
         .and_then(|value| value.as_str())
         .ok_or("The scenario writer returned no document.")?;
-    let mut save = serde_json::json!({"file": file, "text": written});
+    let mut save = serde_json::json!({
+        "file": file, "text": written, "revision": current["revision"],
+    });
     if let (Some(journal_file), Some(journal_text)) = (
         report.get("journal_file").and_then(|value| value.as_str()),
         report.get("journal_text").and_then(|value| value.as_str()),
@@ -629,13 +668,15 @@ fn author(body: &serde_json::Value, root: &std::path::Path) -> Result<serde_json
     crate::scenario_author::apply_board(&path, body)
 }
 
+/// The scenario and journal as the host has them now.
 #[cfg(target_arch = "wasm32")]
-pub fn read_scenario(path: &std::path::Path) -> Option<Scenario> {
+pub fn saved_source(name: &str) -> Result<enedi_core::scenario_file::Source, String> {
     #[derive(Deserialize)]
     struct File {
         text: String,
+        journal_file: Option<String>,
+        journal_text: Option<String>,
     }
-    let name = path.file_name()?.to_str()?;
     let file: File = crate::net::table_json(
         "GET",
         &format!(
@@ -643,30 +684,30 @@ pub fn read_scenario(path: &std::path::Path) -> Option<Scenario> {
             crate::platform::encode(name)
         ),
         None,
-    )
-    .ok()?;
-    parse_scenario(path, &file.text)
+    )?;
+    Ok(enedi_core::scenario_file::Source {
+        text: file.text,
+        journal: file.journal_file.zip(file.journal_text),
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn read_scenario(path: &std::path::Path) -> Option<Scenario> {
+    let source = saved_source(path.file_name()?.to_str()?).ok()?;
+    let journal = source.journal.as_ref().map(|(_, text)| text.as_str());
+    parse_scenario(path, &source.text, journal)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_scenario(path: &std::path::Path) -> Option<Scenario> {
-    let text = fs::read_to_string(path).ok()?;
-    parse_scenario(path, &text)
+    let source = enedi_core::scenario_file::read(path).ok()?;
+    let journal = source.journal.as_ref().map(|(_, text)| text.as_str());
+    parse_scenario(path, &source.text, journal)
 }
 
-fn parse_scenario(path: &std::path::Path, text: &str) -> Option<Scenario> {
-    let report_text = {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let path_text = path.to_str()?;
-            enedi_core::content::import_scenario_file(path_text)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = path;
-            enedi_core::content::import_scenario(text)
-        }
-    };
+/// The desktop and the page read a scenario from the same text the same way.
+fn parse_scenario(path: &std::path::Path, text: &str, journal: Option<&str>) -> Option<Scenario> {
+    let report_text = enedi_core::content::import_scenario_parts(text, journal);
     let report: serde_json::Value = serde_json::from_str(&report_text).ok()?;
     if report.get("ok") != Some(&serde_json::Value::Bool(true)) {
         return None;
@@ -698,6 +739,7 @@ fn parse_scenario(path: &std::path::Path, text: &str) -> Option<Scenario> {
             .unwrap_or("")
             .to_string(),
         source_yaml: text.to_owned(),
+        source_journal: journal.map(str::to_owned),
         description: field(map, "description"),
         setup: field(map, "setup"),
         voice: field(map, "voice"),
