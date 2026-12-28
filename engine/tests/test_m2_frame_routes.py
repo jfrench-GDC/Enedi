@@ -4,6 +4,7 @@ import hashlib
 import http.cookiejar
 import json
 import os
+import shutil
 import signal
 import socket
 import struct
@@ -579,16 +580,38 @@ def _chrome_bin():
         "chromium-browser",
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
     ):
         if not candidate:
             continue
         path = Path(candidate)
         if path.is_file() and os.access(path, os.X_OK):
             return str(path)
-        found = subprocess.run(["which", candidate], capture_output=True, text=True)
-        if found.returncode == 0 and found.stdout.strip():
-            return found.stdout.strip()
+        found = shutil.which(candidate)
+        if found:
+            return found
     raise AssertionError("theater Continue needs Chrome or Chromium to click the desk")
+
+
+def _stop_chrome(chrome):
+    if os.name == "nt":
+        # Windows has no process groups to signal. taskkill ends the whole tree.
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(chrome.pid)], capture_output=True)
+        chrome.wait(timeout=5)
+        return
+    try:
+        os.killpg(chrome.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        chrome.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(chrome.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            chrome.kill()
+        chrome.wait(timeout=5)
 
 
 class _Cdp:
@@ -886,6 +909,8 @@ def test_theater_continue_makes_seal_and_pass_reachable(tmp_path, monkeypatch):
                 "--disable-gpu",
                 "--no-first-run",
                 "--no-default-browser-check",
+                # The desk scrolls in a short window, and a chip below the fold cannot be hit.
+                "--window-size=1280,1024",
                 f"--user-data-dir={user_dir.name}",
                 f"--remote-debugging-port={debug_port}",
                 "about:blank",
@@ -996,18 +1021,7 @@ def test_theater_continue_makes_seal_and_pass_reachable(tmp_path, monkeypatch):
         if cdp is not None:
             cdp.close()
         if chrome is not None:
-            try:
-                os.killpg(chrome.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                chrome.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(chrome.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    chrome.kill()
-                chrome.wait(timeout=5)
+            _stop_chrome(chrome)
         user_dir.cleanup()
         _close_host(app, httpd)
 
@@ -1187,6 +1201,8 @@ def test_wasm_frame_desk_keyboard_focus_and_accessible_names(tmp_path, monkeypat
                 "--disable-gpu",
                 "--no-first-run",
                 "--no-default-browser-check",
+                # The desk scrolls in a short window, and a chip below the fold cannot be hit.
+                "--window-size=1280,1024",
                 f"--user-data-dir={user_dir.name}",
                 f"--remote-debugging-port={debug_port}",
                 "about:blank",
@@ -1327,17 +1343,6 @@ def test_wasm_frame_desk_keyboard_focus_and_accessible_names(tmp_path, monkeypat
         if cdp is not None:
             cdp.close()
         if chrome is not None:
-            try:
-                os.killpg(chrome.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                chrome.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(chrome.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    chrome.kill()
-                chrome.wait(timeout=5)
+            _stop_chrome(chrome)
         user_dir.cleanup()
         _close_host(app, httpd)
