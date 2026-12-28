@@ -245,11 +245,16 @@ class ActApiTests(unittest.TestCase):
         _request_ctx.seat = None
         _request_ctx.gm = False
 
+    def _finish(self, app, ok, err, payload):
+        if ok and payload.get("waiting") == "Waiting for the roll":
+            return app.run_act({"type": "continue_roll"})
+        return ok, err, payload
+
     def test_ember_act_check_opens_theater(self):
         app = _app(SCENARIOS / "ember_hollow.yaml", seed=7)
-        ok, err, payload = app.run_act({
+        ok, err, payload = self._finish(app, *app.run_act({
             "type": "check", "ability": "WIS", "difficulty": "medium",
-        })
+        }))
         self.assertTrue(ok, err)
         self.assertIsNone(err)
         theater = payload.get("last_theater") or payload.get("last_gate")
@@ -264,9 +269,9 @@ class ActApiTests(unittest.TestCase):
         pc = app._pc()
         skills = pc.data.get("skills") or {}
         ability = next(iter(skills), "Spot Hidden")
-        ok, err, payload = app.run_act({
+        ok, err, payload = self._finish(app, *app.run_act({
             "type": "check", "ability": ability, "difficulty": "regular",
-        })
+        }))
         self.assertTrue(ok, err)
         theater = payload.get("last_theater") or payload.get("last_gate")
         self.assertEqual(theater.get("mode"), "percentile")
@@ -278,18 +283,18 @@ class ActApiTests(unittest.TestCase):
         before = int(pc.data.get("fate_points") or 0)
         skills = pc.data.get("skills") or {}
         ability = next(iter(skills), "Investigate")
-        ok, err, payload = app.run_act({
+        ok, err, payload = self._finish(app, *app.run_act({
             "type": "check", "ability": ability, "dc": 0, "purpose": "overcome",
-        })
+        }))
         self.assertTrue(ok, err)
         theater = payload.get("last_theater") or payload.get("last_gate")
         self.assertEqual(theater.get("mode"), "fudge")
 
         if before > 0:
-            ok2, err2, payload2 = app.run_act({
+            ok2, err2, payload2 = self._finish(app, *app.run_act({
                 "type": "check", "ability": ability, "invokes": 1,
                 "purpose": "invoke", "dc": 0,
-            })
+            }))
             self.assertTrue(ok2, err2)
             after = int(app._pc().data.get("fate_points") or 0)
             self.assertEqual(after, before - 1)
@@ -312,9 +317,9 @@ class ActApiTests(unittest.TestCase):
         if not path.is_file():
             self.skipTest("vampire_smoke scenario not present")
         app = _app(path, seed=11)
-        ok, err, payload = app.run_act({
+        ok, err, payload = self._finish(app, *app.run_act({
             "type": "check", "ability": "Strength+Athletics", "difficulty": 6,
-        })
+        }))
         self.assertTrue(ok, err)
         theater = payload.get("last_theater") or payload.get("last_gate")
         self.assertEqual(theater.get("mode"), "hits")
@@ -332,9 +337,9 @@ class ActApiTests(unittest.TestCase):
         if not path.is_file():
             self.skipTest("year_zero_smoke scenario not present")
         app = _app(path, seed=13)
-        ok, err, payload = app.run_act({
+        ok, err, payload = self._finish(app, *app.run_act({
             "type": "check", "ability": "Strength+Force",
-        })
+        }))
         self.assertTrue(ok, err)
         theater = payload.get("last_theater") or payload.get("last_gate")
         self.assertEqual(theater.get("mode"), "hits")

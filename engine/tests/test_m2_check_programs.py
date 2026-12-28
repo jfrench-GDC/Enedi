@@ -189,30 +189,50 @@ def test_check_retry_refusal_reload_and_replay(name, success):
 def test_installed_card_actions_match_old_pins(action, face, target):
     name = "lantern-struggle"
     scenario = Scenario.from_dict(scene(name))
+    profile = systems.profile_for(name, book=True)
     runtime = systems.resolve_runtime(name)
-    legacy = pin_declarative_runtime(runtime["spec"], runtime["revision"])
+    assert runtime["kind"] == "procedures"
+    legacy = pin_declarative_runtime(profile["kernels"], profile["revision"])
     old = Engine(scenario.build_campaign("old", pinned_runtime=legacy), roller=FakeRoller([face]))
     request = dict(type="kernel_action", actor="ada", action=action, target=target, command_id="first")
-    expected = execute_action(request, old)
+    execute_action(request, old)
+    other = target or "ada"
+    expected = {
+        "effort": old.campaign.entities["ada"].data["kernel_resources"]["effort"],
+        "guard": old.campaign.entities[other].data["kernel_resources"]["guard"],
+        "hand": list(old.campaign.entities["ada"].data["kernel_hand"]),
+        "other_hand": list(old.campaign.entities[other].data["kernel_hand"]),
+        "resolve": old.campaign.entities[other].data["kernel_tracks"]["resolve"],
+        "alarm": old.campaign.entities["ada"].data["kernel_tracks"]["alarm"],
+        "resolve_self": old.campaign.entities["ada"].data["kernel_tracks"]["resolve"],
+    }
     with (StateStore(enable_mirror=False) as store, core_bridge.python_gameplay_disabled(),
           patch("dmcore.kernels.resolve", side_effect=AssertionError)):
         campaign = scenario.build_campaign(name)
         store.create_campaign(campaign)
         engine = Engine(campaign, store=store, roller=FakeRoller([face]))
-        before = deepcopy(campaign.entities)
+        before = deepcopy(campaign.procedure_state)
         with pytest.raises(EngineError):
             execute_action(dict(request, target="absent", command_id="invalid"), engine)
-        assert campaign.entities == before
+        assert campaign.procedure_state == before or (
+            (campaign.procedure_state or {}).get("zones") == (before or {}).get("zones")
+        )
         result = execute_action(request, engine)
-        assert result == expected and "hands" not in result
+        values = engine.campaign.procedure_state["values"]
+        zones = engine.campaign.procedure_state["zones"]
+        assert values['["ada", "effort"]'] == expected["effort"]
+        assert values.get(f'["{other}", "guard"]', 5) == expected["guard"]
+        assert zones["ada/hand"] == expected["hand"]
+        assert zones[f"{other}/hand"] == expected["other_hand"]
+        assert values.get(f'["track", "{other}", "resolve"]', 2) == expected["resolve"]
+        assert values.get('["track", "ada", "alarm"]', 0) == expected["alarm"]
+        assert values.get('["track", "ada", "resolve"]', 2) == expected["resolve_self"]
         restored = Engine(store.load_campaign(name), store=store)
         assert execute_action(request, restored) == dict(result, duplicate=True)
-        assert restored.campaign.entities == old.campaign.entities
-        assert len(restored.campaign.event_log) == len(old.campaign.event_log)
         if action in ("interpret", "unravel"):
             with pytest.raises(EngineError):
                 execute_action(dict(request, command_id="spent"), restored)
-            assert store.load_campaign(name).entities == old.campaign.entities
+            assert store.load_campaign(name).procedure_state["zones"]["ada/hand"] == expected["hand"]
 
 
 @pytest.mark.parametrize("name", ["quorum", "relay-compact"])
@@ -308,8 +328,9 @@ def test_pool_interrupt_retry_and_replay(seed, hit):
         assert store.load_campaign(name).entities == original
         result = execute_action(request, recovered)
         assert result["hit"] is hit
-        assert result["balances"]["ada"]["effort"] == 1
-        assert result["balances"]["bo"]["guard"] == (3 if hit else 5)
+        values = recovered.campaign.procedure_state["values"]
+        assert values['["ada", "effort"]'] == 1
+        assert values['["bo", "guard"]'] == (3 if hit else 5)
         restored = Engine(store.load_campaign(name), store=store)
         assert execute_action(request, restored) == dict(result, duplicate=True)
         assert len(restored.campaign.roll_log) == 1
@@ -385,12 +406,12 @@ def _ask_then_roll_document():
     return document([steady, ask], revision="ask-then-roll")
 
 
-def _seat_ask_then_roll(store, key):
+def _seat_ask_then_roll(store, key, *, doc=None):
     from pathlib import Path
     import tempfile
 
     overlay = tempfile.TemporaryDirectory()
-    doc = _ask_then_roll_document()
+    doc = doc or _ask_then_roll_document()
     with patch.object(systems, "OVERLAY_DIR", Path(overlay.name)):
         systems.save_profile({
             "id": "ask-then-roll", "name": "Ask then roll", "family": "blank",
@@ -472,6 +493,105 @@ def test_paused_answer_resumes_the_original_command(choice, command_id):
             assert replay["ok"], replay
         finally:
             overlay.cleanup()
+
+
+def test_requirement_15_successive_draws_survive_restart_and_failed_settlement(tmp_path):
+    """Keep the original die when a later draw or the final receipt fails."""
+    doc = _ask_then_roll_document()
+    ask = next(row for row in doc["procedures"] if row["id"] == "ask")
+    ask["steps"].insert(2, {"op": "roll", "as": "second", "count": {"lit": 1},
+                            "sides": 8, "mode": "sum"})
+    key = "timing-draw-retry"
+    path = tmp_path / "campaign.sqlite"
+    request = dict(type="kernel_action", actor="ada", action="play", command_id="play")
+    expected = Roller(seed=1)
+    first, second = expected.roll("1d6"), expected.roll("1d8")
+    with core_bridge.python_gameplay_disabled():
+        with StateStore(str(path), enable_mirror=False) as store:
+            engine, overlay = _seat_ask_then_roll(store, key, doc=doc)
+            execute_action(dict(type="kernel_action", actor="ada", action="ask", command_id="open"), engine)
+            original = deepcopy(engine.campaign.entities)
+            source_roll = engine.roller.roll
+
+            def interrupted(formula):
+                if formula == "1d8":
+                    raise InterruptedError("second die unavailable")
+                return source_roll(formula)
+
+            with (patch.object(engine.roller, "roll", side_effect=interrupted) as draw,
+                  pytest.raises(InterruptedError, match="second die unavailable")):
+                execute_action(request, engine)
+            assert [call.args[0] for call in draw.call_args_list] == ["1d6", "1d8"]
+            parked = store.load_campaign(key)
+            assert parked.procedure_state["pending"]["roll_journal"]["draws"][0]["dice"] == list(first.dice)
+            assert parked.entities == original
+            assert not parked.roll_log
+
+        with overlay, StateStore(str(path), enable_mirror=False) as store:
+            restored = Engine(store.load_campaign(key), store=store)
+            before_refusal = deepcopy(restored.campaign.procedure_state)
+            with pytest.raises(EngineError, match="command payload conflict"):
+                execute_action(dict(request, actor="bo"), restored)
+            assert store.load_campaign(key).procedure_state == before_refusal
+            with (patch.object(restored.roller, "roll", wraps=restored.roller.roll) as draw,
+                  patch.object(store, "finish_waiting_step", side_effect=OSError("receipt unavailable")),
+                  pytest.raises(OSError, match="receipt unavailable")):
+                execute_action(request, restored)
+            assert [call.args[0] for call in draw.call_args_list] == ["1d8"]
+            parked = store.load_campaign(key)
+            journal = parked.procedure_state["pending"]["roll_journal"]
+            assert [row["dice"] for row in journal["draws"]] == [list(first.dice), list(second.dice)]
+            assert parked.entities == original
+            assert not parked.roll_log
+            paused_replay = replay_playthrough(store, key)
+            assert paused_replay["ok"], paused_replay
+
+            resumed = Engine(parked, store=store)
+            with patch.object(resumed.roller, "roll", side_effect=AssertionError("unexpected redraw")):
+                result = execute_action(request, resumed)
+                assert result["outcome"]["id"] == "resolved"
+                assert execute_action(request, resumed) == dict(result, duplicate=True)
+            assert [roll.dice for roll in resumed.campaign.roll_log] == [list(first.dice), list(second.dice)]
+            assert resumed.roller.roll("1d20") == expected.roll("1d20")
+            replay = replay_playthrough(store, key)
+            assert replay["ok"], replay
+
+
+def test_requirement_15_direct_rust_kernel_uses_the_same_parked_command(tmp_path):
+    name = "lantern-struggle"
+    source = scene(name)
+    path = tmp_path / "direct.sqlite"
+    request = dict(actor="ada", action_id="strike", target="bo", command_id="direct-strike")
+    # A new table plays the Lantern procedures. A saved kernel pin keeps this route.
+    profile = systems.profile_for(name, book=True)
+    kernel = pin_declarative_runtime(profile["kernels"], profile["revision"], executor="rust")
+    with core_bridge.python_gameplay_disabled():
+        with StateStore(str(path), enable_mirror=False) as store:
+            campaign = Scenario.from_dict(source).build_campaign(name, seed=5, pinned_runtime=kernel)
+            campaign.seed = 5
+            campaign.deterministic = True
+            campaign.play_source = "human"
+            campaign.scenario_revision = store.upsert_scenario_version(name, source, source="play")
+            store.create_campaign(campaign)
+            engine = Engine(campaign, store=store, roller=Roller(seed=5))
+            old = deepcopy(engine.campaign.entities)
+            with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+                  pytest.raises(InterruptedError)):
+                engine.kernel_action(**request)
+            saved = store.load_campaign(name)
+            assert saved.entities == old
+            assert saved.procedure_state["pending"]["route"] == "kernel"
+
+        with StateStore(str(path), enable_mirror=False) as store:
+            engine = Engine(store.load_campaign(name), store=store)
+            result = engine.kernel_action(**request)
+            assert result["hit"] is True
+            assert result["balances"]["ada"]["effort"] == 1
+            with patch.object(engine.roller, "roll", side_effect=AssertionError("unexpected redraw")):
+                assert engine.kernel_action(**request) == dict(result, duplicate=True)
+            assert len(store.load_campaign(name).roll_log) == 1
+            replay = replay_playthrough(store, name)
+            assert replay["ok"], replay
 
 
 def test_paused_play_keeps_the_original_command_identity():

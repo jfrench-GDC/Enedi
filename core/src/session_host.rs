@@ -1736,18 +1736,111 @@ fn party_seats(campaign: &Value) -> Vec<String> {
 
 fn restrict_view_seats(command: &mut Value, campaign: &Value) {
     let party = party_seats(campaign);
+    let actor = command
+        .get("actor")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let target = command
+        .get("target")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let keep_foe = foe_at_actor_location(campaign, &actor, &target);
     let Some(view) = command.get_mut("view").and_then(Value::as_object_mut) else {
         return;
     };
+    // The expanded scene audience is opt-in. Unlike the UI projection sent
+    // with an action, these facts come from the saved campaign, not its caller.
+    view.insert(
+        "scene_actors".into(),
+        Value::Array(scene_actors(campaign, &party)),
+    );
     let Some(rows) = view.get("seats").and_then(Value::as_array) else {
         return;
     };
     let kept: Vec<Value> = rows
         .iter()
-        .filter(|row| seat_label(row).is_some_and(|id| party.iter().any(|name| name == &id)))
+        .filter(|row| {
+            seat_label(row).is_some_and(|id| {
+                party.iter().any(|name| name == &id) || (keep_foe && id == target)
+            })
+        })
         .cloned()
         .collect();
     view.insert("seats".into(), json!(kept));
+}
+
+/// A fist names a foe who is not a party seat. Keep that one submitted seat
+/// when the saved campaign still has that foe alive. The host snapshot can
+/// lag the table's location, so the adapter's resolved target is the place check.
+fn foe_at_actor_location(campaign: &Value, actor: &str, target: &str) -> bool {
+    if actor.is_empty() || target.is_empty() || actor == target {
+        return false;
+    }
+    let entities = campaign
+        .get("entities")
+        .or_else(|| campaign.pointer("/session/entities"))
+        .and_then(Value::as_object);
+    let Some(foe) = entities.and_then(|rows| rows.get(target)) else {
+        return false;
+    };
+    let kind = foe.get("kind").and_then(Value::as_str).unwrap_or("");
+    if kind == "pc" || kind.is_empty() {
+        return false;
+    }
+    let hp = foe
+        .get("hp")
+        .or_else(|| foe.pointer("/data/hp"))
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
+    hp > 0 && foe.get("alive").and_then(Value::as_bool) != Some(false)
+}
+
+fn scene_actors(campaign: &Value, party: &[String]) -> Vec<Value> {
+    let mut actors = Vec::new();
+    let mut project = |entity: &Value, key: Option<&str>| {
+        let Some(id) = entity["id"].as_str().or(key).filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let Some(kind @ ("pc" | "npc" | "enemy")) = entity["kind"].as_str() else {
+            return;
+        };
+        if kind == "pc" && !party.iter().any(|seat| seat == id) {
+            return;
+        }
+        let data = &entity["data"];
+        let location = data["location"]
+            .as_str()
+            .filter(|loc| !loc.is_empty())
+            .or_else(|| {
+                if kind == "pc" {
+                    campaign["current_location"].as_str()
+                } else {
+                    None
+                }
+            });
+        let alive = data["hp"].as_i64().is_none_or(|hp| hp > 0)
+            && !data["conditions"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|c| c == "dead"));
+        actors.push(json!({"id":id,"name":entity["name"],"kind":kind,
+            "location":location,"alive":alive,"hidden":data["hidden"].as_bool().unwrap_or(false)}));
+    };
+    match campaign.get("entities") {
+        Some(Value::Object(map)) => {
+            for (key, entity) in map {
+                project(entity, Some(key));
+            }
+        }
+        Some(Value::Array(rows)) => {
+            for entity in rows {
+                project(entity, None);
+            }
+        }
+        _ => {}
+    }
+    actors
 }
 
 fn keep_party_session_seats(session: &mut Value, campaign: &Value) {

@@ -871,6 +871,17 @@ class Scenario:
                 if check_pin is not None:
                     from .wave3_play import catalog_procedure_pin
                     seated = catalog_procedure_pin(self.ruleset)
+                    if seated is None and runtime["kind"] == "authored":
+                        from .systems import profile_for
+                        profile = profile_for(self.ruleset)
+                        document = profile.get("procedures")
+                        if (
+                            profile.get("procedures_origin") == "authored"
+                            and isinstance(document, dict)
+                            and document.get("procedures")
+                        ):
+                            from .procedure_play import pin
+                            seated = pin(document, profile.get("revision") or document.get("revision"))
                     if seated is not None:
                         check_pin = dict(check_pin, procedures=seated)
         protocol = kernels.quorum_protocol_for(self.ruleset, snapshot["spec"] if snapshot else None)
@@ -880,13 +891,40 @@ class Scenario:
             else:
                 from .procedure_play import pin
                 snapshot = pin(runtime["document"], runtime["revision"])
+                check_pin = check_snapshot(self.ruleset)
+                if check_pin is not None:
+                    check_pin = dict(check_pin, procedures=snapshot)
+                    snapshot = None
 
+        runtime_pin = check_pin or snapshot
+        # New Dicebound tables keep the check pin and add the procedure
+        # document for the pool, faces, marks, hands, clock, and blows.
+        # A replay supplies the saved runtime, so an older save without
+        # that document is not rewritten.
+        if (
+            pinned_runtime is None
+            and self.ruleset == "dicebound"
+            and isinstance(runtime_pin, dict)
+            and runtime_pin.get("kind") == "checks"
+            and "dicebound" not in runtime_pin
+        ):
+            from .dicebound_play import catalog_pin
+            from .systems import profile_for
+            runtime_pin = dict(runtime_pin)
+            profile = profile_for(self.ruleset)
+            held = catalog_pin(profile)
+            from .dicebound_play import bargain_from_rules
+            bargain = bargain_from_rules(profile.get("rules") or {})
+            if bargain:
+                held = dict(held)
+                held["bargain"] = bargain
+            runtime_pin["dicebound"] = held
         c = Campaign(
             id=campaign_id,
             scenario_id=self.id,
             ruleset=self.ruleset,
             current_location=self.starting_location or None,
-            runtime=check_pin or snapshot,
+            runtime=runtime_pin,
         )
         if snapshot is not None:
             hard = [issue for issue in self.validate(campaign=c) if not issue.startswith("warning:")]
@@ -1153,6 +1191,19 @@ class Scenario:
                     location = self.location(ref) if isinstance(ref, str) else None
                     if location is not None:
                         ent.data["location"] = location.id
+            if (
+                pinned_runtime is None
+                and snapshot.get("kind") == "procedures"
+            ):
+                from .procedure_sets import fill_kernel_starts
+                from .systems import profile_for
+                from .contract import digest_of
+                spec = (profile_for(self.ruleset).get("kernels")
+                        if snapshot.get("document") else None)
+                if isinstance(spec, dict) and spec.get("host") == kernels.HOST:
+                    fill_kernel_starts(snapshot["document"], spec, c.entities.values())
+                    snapshot["digest"] = digest_of(snapshot["document"])
+                    c.runtime = snapshot
 
         # Relationship edges: an NPC's 'reacts_to' field becomes a queryable graph
         # edge, so Halven -> (rescued_wren) can be traversed by the DM. This is the

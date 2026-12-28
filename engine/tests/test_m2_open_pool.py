@@ -18,7 +18,6 @@ from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.procedure_play import TableRunner, panel
-from dmcore.procedures import ProcedureError
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
 from dmcore.state import StateStore
@@ -93,8 +92,8 @@ class RustOpenPool(unittest.TestCase):
         self.addCleanup(overlay.stop)
         self.store = StateStore(enable_mirror=False)
 
-    def _open(self, campaign):
-        doc = open_pool_document()
+    def _open(self, campaign, doc=None):
+        doc = open_pool_document() if doc is None else doc
         systems.save_profile({
             "id": "open-pool", "name": "Open the pool", "family": "blank",
             "procedures": doc, "procedures_intent": "replace",
@@ -118,7 +117,7 @@ class RustOpenPool(unittest.TestCase):
         self.store.create_campaign(built)
         return Engine(built, store=self.store, roller=Roller(seed=7))
 
-    def test_the_compiler_opens_the_pool_and_a_branch_cannot(self):
+    def test_the_compiler_opens_the_pool_and_the_pin_keeps_a_branch(self):
         doc = open_pool_document()
         self.assertEqual(procedures.diagnose(doc), [])
         profile = {
@@ -137,13 +136,60 @@ class RustOpenPool(unittest.TestCase):
         branched = open_pool_document()
         branched["procedures"][0]["steps"] = [{
             "op": "branch",
+            "when": {"calc": "eq", "of": [{"lit": 0}, {"lit": 1}]},
+            "then": [{"op": "commit"}],
+            "else": [{"op": "pool"}],
+        }]
+        profile["procedures"] = branched
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["else"][0]["op"], "pool")
+        engine = self._open("pool-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                opened = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "open_pool",
+                     "command_id": "pool-branched"},
+                    engine,
+                )
+                self.assertEqual(opened["outcome"]["id"], "resolved")
+                faces = [{"Brawn": 1}, {}, {"Finesse": 1}, {"Insight": 1}]
+                first = faces[int(engine.roller.history[-1].dice[0]) - 1]
+                self.assertEqual(_pool(engine, "ada"), first)
+                self.assertIsNone(_pool(engine, "bo"))
+
+    def test_the_pin_keeps_a_branch_that_takes_its_first_arm(self):
+        doc = open_pool_document()
+        profile = {
+            "id": "open-pool", "name": "Open the pool", "family": "blank",
+            "sheet": "written", "runtime_status": "procedures", "built_in": False,
+            "procedures": doc,
+        }
+        branched = open_pool_document()
+        branched["procedures"][0]["steps"] = [{
+            "op": "branch",
             "when": {"lit": True, "type": "boolean"},
             "then": [{"op": "pool"}],
         }]
         profile["procedures"] = branched
-        with self.assertRaises(ProcedureError) as refused:
-            core_bridge.import_checks(profile)
-        self.assertIn("unsupported effect", str(refused.exception).lower())
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "pool")
+        engine = self._open("pool-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                opened = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "open_pool",
+                     "command_id": "pool-branched"},
+                    engine,
+                )
+                self.assertEqual(opened["outcome"]["id"], "resolved")
+                faces = [{"Brawn": 1}, {}, {"Finesse": 1}, {"Insight": 1}]
+                first = faces[int(engine.roller.history[-1].dice[0]) - 1]
+                self.assertEqual(_pool(engine, "ada"), first)
+                self.assertIsNone(_pool(engine, "bo"))
 
     def test_a_new_campaign_replaces_one_pool_and_leaves_the_other_seat(self):
         engine = self._open("pool-rust")

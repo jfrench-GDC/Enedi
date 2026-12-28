@@ -235,6 +235,9 @@ locations:
         tag: perception
       cost:
         Vision: 1
+      recall:
+        cost:
+          Insight: 1
       prose:
         miss: You lean over the wax. Whatever is scored there will not resolve. The lid stays
           sealed.

@@ -82,14 +82,14 @@ NATIVE_STILL = (
     "catalog quorum resolves as a built-in engine",
     "Engine.system_check still retrieves against opacity from the catalog",
     "Engine.quorum_move still seals a catalog Frame digest",
-    "catalog lantern-struggle resolves as a declarative kernels host",
+    "old lantern-struggle pins still resolve as a declarative kernels host",
     "kernels.resolve still commits a card and reads opposition icons passively",
     "catalog relay-compact resolves as a declarative quorum_v1 overlay",
     "Engine.quorum_move still retrieves against opacity from the catalog",
     "Engine.quorum_move still recounts catalog Frame drift",
     "Engine.quorum_move still locks a catalog Frame through pulse close",
     "kernels.resolve still cancels matching opposition icons without consuming them",
-    "opposition hand privacy stays on the catalog kernels host",
+    "opposition hand privacy stays on old lantern kernel pins",
 )
 
 # The seated check adds this ability from the acting character's sheet.

@@ -32,6 +32,16 @@
   button, textarea, .kicker, .nav, .cost, .pill { font-family: var(--font-sans); }
   button { border: 0; cursor: pointer; }
   button:disabled { opacity: .45; cursor: default; }
+  button.skill:disabled,
+  button.panel-chip:disabled {
+    opacity: 1;
+    color: var(--text-primary);
+    background: var(--layer-01);
+    border: var(--border-width) solid var(--border-strong);
+    cursor: default;
+  }
+  button.skill:disabled .skill-name,
+  button.panel-chip:disabled .skill-name { color: var(--text-primary); }
   button:focus-visible,
   a.lib:focus-visible,
   .tab:focus-visible,
@@ -280,6 +290,13 @@
     flex: 1; min-height: 0; overflow: auto; width: 100%;
     display: flex; flex-direction: column; align-items: center; gap: var(--space-06);
   }
+  #hand > button.skill,
+  #hand > .wait-line,
+  #hand > .plays {
+    flex: 0 0 auto;
+    width: min(100%, 40rem);
+  }
+  #hand > button.skill { min-height: 44px; }
   .uiblock { display: flex; flex-direction: column; gap: var(--space-05); width: min(100%, 40rem); }
   .stage { display: flex; flex-direction: column; gap: var(--space-05); }
 
@@ -1822,6 +1839,20 @@
   @media (max-width: 520px) {
     .place h1 { font-size: 1.05rem; }
     .speak { padding: var(--space-04); }
+  }
+  @media (max-width: 720px) {
+    html:not(.phone) header.top .header-bar {
+      flex-wrap: wrap;
+      align-items: flex-start;
+    }
+    html:not(.phone) header.top .place {
+      flex: 1 1 100%;
+      max-width: 100%;
+    }
+    html:not(.phone) header.top .header-actions {
+      flex: 1 1 100%;
+      justify-content: flex-start;
+    }
   }
   @media (min-width: 1080px) {
     html:not(.phone) main {

@@ -21,10 +21,10 @@ from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.procedure_play import panel
-from dmcore.procedures import ProcedureError, run
+from dmcore.procedures import run
 from dmcore.scenario import Scenario, load_scenario
 from dmcore.session import execute_action
-from dmcore.state import StateStore
+from dmcore.state import StateStore, pin_declarative_runtime
 
 from tests._util import FakeRoller
 
@@ -70,13 +70,14 @@ def _action_ids(engine, actor):
 class PythonLanternIcons(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
 
-    def test_lantern_struggle_stays_a_declarative_kernels_host(self):
+    def test_new_lantern_struggle_campaigns_play_generated_procedures(self):
         runtime = systems.resolve_runtime("lantern-struggle")
-        self.assertEqual(runtime["kind"], "declarative")
-        self.assertEqual(runtime["spec"]["host"], kernels.HOST)
-        self.assertIn("card_struggle", runtime["spec"])
+        self.assertEqual(runtime["kind"], "procedures")
+        profile = systems.profile_for("lantern-struggle")
+        self.assertEqual(profile["kernels"]["host"], kernels.HOST)
+        self.assertIn("card_struggle", profile["kernels"])
         self.assertIn(
-            "catalog lantern-struggle resolves as a declarative kernels host",
+            "old lantern-struggle pins still resolve as a declarative kernels host",
             NATIVE_STILL,
         )
         self.assertIn(
@@ -84,13 +85,15 @@ class PythonLanternIcons(unittest.TestCase):
             NATIVE_STILL,
         )
         self.assertIn(
-            "opposition hand privacy stays on the catalog kernels host",
+            "opposition hand privacy stays on old lantern kernel pins",
             NATIVE_STILL,
         )
 
     def test_catalog_wins_when_strength_beats_opposition_and_icons_stay(self):
         scenario = load_scenario(str(FIXTURE))
-        campaign = scenario.build_campaign("lantern-icons")
+        profile = systems.profile_for("lantern-struggle", book=True)
+        legacy = pin_declarative_runtime(profile["kernels"], profile["revision"])
+        campaign = scenario.build_campaign("lantern-icons", pinned_runtime=legacy)
         engine = Engine(campaign, roller=Roller(seed=0))
         pc = campaign.entities["pc"]
         mark = campaign.entities["mark"]
@@ -115,7 +118,7 @@ class PythonLanternIcons(unittest.TestCase):
         self.assertEqual(mark.data["kernel_tracks"]["resolve"], resolve - 1)
         self.assertIsNone(won.get("roll"))
 
-        empty = scenario.build_campaign("lantern-icons-empty")
+        empty = scenario.build_campaign("lantern-icons-empty", pinned_runtime=legacy)
         empty.entities["pc"].data["kernel_hand"] = []
         broke = Engine(empty, roller=Roller(seed=0))
         before = empty.to_dict()
@@ -296,7 +299,7 @@ class RustLanternIcons(unittest.TestCase):
         self.store.create_campaign(built)
         return Engine(built, store=self.store, roller=FakeRoller())
 
-    def test_the_compiler_keeps_move_then_compare_and_a_branch_cannot_move(self):
+    def test_the_compiler_keeps_move_then_compare_and_the_pin_keeps_a_branch(self):
         doc = lantern_icons_document()
         self.assertEqual(procedures.diagnose(doc), [])
         profile = {
@@ -340,18 +343,62 @@ class RustLanternIcons(unittest.TestCase):
             "calc": "gt", "of": [{"ref": "margin"}, {"lit": 0}],
         })
         branched = lantern_icons_document()
-        branched["procedures"][0]["steps"] = [{
+        moved = branched["procedures"][0]["steps"][0]
+        branched["procedures"][0]["steps"][0] = {
+            "op": "branch",
+            "when": {"calc": "eq", "of": [{"lit": 0}, {"lit": 1}]},
+            "then": [{"op": "commit"}],
+            "else": [moved],
+        }
+        profile["procedures"] = branched
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["else"][0]["op"], "move")
+        engine = self._open("lantern-icons-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                held = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "interpret",
+                     "command_id": "lantern-icons-branched"},
+                    engine,
+                )
+                self.assertEqual(held["outcome"]["id"], "success")
+                self.assertEqual(_pile(engine, "ada", "spent"), ["lantern_notes"])
+                self.assertEqual(_current(engine, "ada", "mark"), 1)
+                self.assertEqual(_current(engine, "bo", "mark"), 0)
+
+    def test_the_pin_keeps_a_branch_that_takes_its_first_arm(self):
+        doc = lantern_icons_document()
+        profile = {
+            "id": "lantern-icons", "name": "Lantern icons", "family": "blank",
+            "sheet": "written", "runtime_status": "procedures", "built_in": False,
+            "procedures": doc,
+        }
+        branched = lantern_icons_document()
+        moved = branched["procedures"][0]["steps"][0]
+        branched["procedures"][0]["steps"][0] = {
             "op": "branch",
             "when": {"lit": True, "type": "boolean"},
-            "then": [{
-                "op": "move", "card": "lantern_notes",
-                "from": "hand", "to": "spent",
-            }],
-        }]
+            "then": [moved],
+        }
         profile["procedures"] = branched
-        with self.assertRaises(ProcedureError) as refused:
-            core_bridge.import_checks(profile)
-        self.assertIn("unsupported effect", str(refused.exception).lower())
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "move")
+        engine = self._open("lantern-icons-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                held = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "interpret",
+                     "command_id": "lantern-icons-branched"},
+                    engine,
+                )
+                self.assertEqual(held["outcome"]["id"], "success")
+                self.assertEqual(_pile(engine, "ada", "spent"), ["lantern_notes"])
+                self.assertEqual(_current(engine, "ada", "mark"), 1)
+                self.assertEqual(_current(engine, "bo", "mark"), 0)
 
     def test_a_new_campaign_cancels_icons_and_refuses_a_missing_card(self):
         engine = self._open("lantern-icons-rust")
@@ -522,7 +569,7 @@ class RustLanternIcons(unittest.TestCase):
         self.assertFalse(_offer(restored, "bo")["blocked"])
         self.assertNotIn("opposition", _action_ids(restored, "ada"))
         self.assertIn(
-            "opposition hand privacy stays on the catalog kernels host",
+            "opposition hand privacy stays on old lantern kernel pins",
             NATIVE_STILL,
         )
 
@@ -565,6 +612,6 @@ class RustLanternIcons(unittest.TestCase):
         self.assertEqual(_current(engine, "bo", "mark"), 0)
         self.assertEqual(_zones(engine).get("opposition"), ["tangled_mark"])
         self.assertIn(
-            "opposition hand privacy stays on the catalog kernels host",
+            "opposition hand privacy stays on old lantern kernel pins",
             NATIVE_STILL,
         )
