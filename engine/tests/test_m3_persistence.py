@@ -16,6 +16,7 @@ import tempfile
 import time
 import unittest
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge
@@ -445,6 +446,39 @@ class M3LiveHostPersistence(unittest.TestCase):
             )
             self.addCleanup(restored.close)
             self.assertEqual(restored.load_campaign("played").entities["pc"].hp, 10)
+
+
+class M3LiveTableLog(unittest.TestCase):
+    def test_a_long_live_game_keeps_each_logged_step_small_and_replays(self) -> None:
+        """Each row holds only its own rolls. The replay close compares them all."""
+        from dmcore.playtest_stats import replay_playthrough
+        from dmcore.serve import App, build_app
+
+        scenario = Path(__file__).resolve().parents[1] / "scenarios" / "ember_hollow.yaml"
+        with tempfile.TemporaryDirectory() as folder:
+            app = build_app(
+                str(scenario), db=os.path.join(folder, "t.sqlite"), campaign_id="long",
+                seed=7, token="host", manual=True, reset=True,
+            )
+            self.addCleanup(app.store.close)
+            for turn in range(24):
+                for body in (
+                    {"type": "check", "ability": "WIS", "dc": 10, "purpose": "look",
+                     "command_id": f"look-{turn}"},
+                    {"type": "continue_roll"},
+                ):
+                    if body["type"] == "check" or app.engine.campaign.procedure_state.get("pending"):
+                        ok, error, _state = app.commit_action(App.run_act, body)
+                        self.assertTrue(ok, error)
+            campaign_id = app.engine.campaign.id
+            log = app.store.load_action_log(campaign_id)
+            self.assertEqual(len(log), 24)
+            self.assertEqual(sum(len(row["state"]["rolls"]) for row in log), 24)
+            self.assertEqual(log[-1]["state"]["rolls_before"], 23)
+            early, late = (len(json.dumps(log[turn]["state"])) for turn in (2, 23))
+            self.assertLess(late, early * 1.1)
+            replayed = replay_playthrough(app.store, campaign_id)
+            self.assertTrue(replayed["ok"], replayed)
 
 
 class M3RemainingGaps(unittest.TestCase):

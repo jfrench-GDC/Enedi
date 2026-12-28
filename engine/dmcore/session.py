@@ -1137,6 +1137,12 @@ def _defer_play_commit(
     pending = getattr(engine, "_deferred_play_commits", None)
     if not isinstance(pending, list):
         return
+    state = _fingerprint(getattr(engine, "campaign", None))
+    before = getattr(engine, "_rolls_before_draft", 0)
+    if before and isinstance(state, dict) and isinstance(state.get("rolls"), list):
+        # Earlier rolls are in earlier rows. Repeating them in every row would
+        # make a long game's save grow with the square of its length.
+        state = dict(state, rolls=state["rolls"][before:], rolls_before=before)
     pending.append({
         "spec": dict(spec) if isinstance(spec, dict) else spec,
         "ok": ok,
@@ -1146,7 +1152,7 @@ def _defer_play_commit(
         "command_id": command_id,
         "digest": digest,
         "result": dict(result) if isinstance(result, dict) else result,
-        "state": _fingerprint(getattr(engine, "campaign", None)),
+        "state": state,
         "waiting_seq": waiting_seq,
     })
 

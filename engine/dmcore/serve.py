@@ -3648,6 +3648,7 @@ class App:
         draft.engine.persist = False
         draft.engine.store = _DraftStore(self.store)
         draft.engine._deferred_play_commits = []
+        draft.engine._rolls_before_draft = len(self.engine.campaign.roll_log)
         draft.session = copy(self.session)
         draft.session.engine = draft.engine
         draft.session.turns = list(self.session.turns)
