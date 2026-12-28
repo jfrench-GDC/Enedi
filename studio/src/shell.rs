@@ -1426,6 +1426,26 @@ pub fn small_caps(k: &Kit, size: f32) -> TextStyle {
     }
 }
 
+/// What the last action said. A refused save on a rules page shows here too.
+fn toolbar_note(s: &Studio, k: &Kit) -> Option<El> {
+    let summary = toolbar_status(&s.status);
+    if summary.is_empty() {
+        return None;
+    }
+    // Prefer room for Check/Save over a long status; full text stays in the inspector.
+    let status_cap = if s.dirty { 140.0 } else { 220.0 };
+    Some(
+        text(summary)
+            .font(k.ty.small)
+            .color(status_color(&s.status))
+            .max_w(status_cap)
+            .min_w(0.0)
+            .truncate_fade()
+            .help(s.status.clone())
+            .key("toolbar-status"),
+    )
+}
+
 /// Toolbar for an open ruleset: status, Find, Undo, Redo, Project, Save, Try It.
 fn workbench_actions(s: &Studio, k: &Kit) -> El {
     let mut band = row()
@@ -1444,6 +1464,7 @@ fn workbench_actions(s: &Studio, k: &Kit) -> El {
             .truncate_fade()
             .key("toolbar-unsaved"),
     );
+    band = band.children(toolbar_note(s, k));
     if crate::find::available(s) {
         band = band.child(
             Button::new("Find")
@@ -1541,22 +1562,8 @@ fn actions(s: &Studio, k: &Kit) -> El {
                 .key("toolbar-unsaved"),
         );
     }
-    if document && !s.status.is_empty() {
-        let summary = toolbar_status(&s.status);
-        if !summary.is_empty() {
-            // Prefer room for Check/Save over a long status; full text stays in the inspector.
-            let status_cap = if s.dirty { 140.0 } else { 220.0 };
-            band = band.child(
-                text(summary)
-                    .font(k.ty.small)
-                    .color(status_color(&s.status))
-                    .max_w(status_cap)
-                    .min_w(0.0)
-                    .truncate_fade()
-                    .help(s.status.clone())
-                    .key("toolbar-status"),
-            );
-        }
+    if document {
+        band = band.children(toolbar_note(s, k));
     }
     if let Some(label) = crate::find::back_label(s).filter(|_| {
         s.surface == Surface::Board || (s.surface == Surface::Rules && s.book.is_none())
