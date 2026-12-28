@@ -4,10 +4,11 @@
 use serde_json::{json, Map, Value};
 
 use super::checks::{
-    ai_flags, clean_credits, clean_declarations, duplicate_flags, find_duplicates, fingerprint,
-    parse_ai_reply, read_package, risk_of, seller_flags, Package, Rejected, MAX_PACKAGE_BYTES,
+    ai_flags, ai_question, clean_credits, clean_declarations, compile_flag, duplicate_flags,
+    find_duplicates, fingerprint, parse_ai_reply, read_package, risk_of, seller_flags, Package,
+    Rejected, AI_PROMPT, MAX_PACKAGE_BYTES,
 };
-use crate::packages::{compile_note, dependencies, listing_key, Dependency};
+use crate::packages::{dependencies, listing_key, Dependency};
 
 use super::sign::{sha256_hex, sign_object_url, sign_object_url_for};
 use super::social::unix_iso;
@@ -34,31 +35,31 @@ fn event(state: &mut PlatformState, id: &str, actor: &str, action: &str, note: &
     }));
 }
 
-/// The approved submission of `need`'s listing, when it is new enough.
-fn approved_listing<'a>(state: &'a PlatformState, need: &Dependency) -> Option<&'a Value> {
-    state.submissions.values().find(|row| {
-        row.get("status").and_then(Value::as_str) == Some("approved")
-            && row
-                .get("version")
-                .and_then(Value::as_i64)
-                .is_some_and(|version| version >= need.version)
-            && key_of(row) == need.listing_key
-    })
-}
-
-fn key_of(row: &Value) -> String {
+pub fn key_of(row: &Value) -> String {
     let text = |name: &str| row.get(name).and_then(Value::as_str).unwrap_or("");
     listing_key(text("owner_id"), text("kind"), text("item_id"))
 }
 
-/// Every listing a package needs, or a refusal naming the first one the Shop
-/// does not offer.
-fn needed_listings(state: &PlatformState, manifest: &Value) -> Result<Vec<Value>, HttpError> {
+/// Every listing a package needs, found among the shop's `rows`, or a refusal
+/// naming the first one the Shop does not offer.
+pub fn needed_listings<'a>(
+    rows: impl Iterator<Item = &'a Value> + Clone,
+    manifest: &Value,
+) -> Result<Vec<Value>, HttpError> {
     let needs = dependencies(manifest).map_err(|message| HttpError::new(422, message))?;
+    let offered = |need: &Dependency| {
+        rows.clone().find(|row| {
+            row["status"] == "approved"
+                && row["version"]
+                    .as_i64()
+                    .is_some_and(|version| version >= need.version)
+                && key_of(row) == need.listing_key
+        })
+    };
     needs
         .iter()
         .map(|need| {
-            let row = approved_listing(state, need).ok_or_else(|| {
+            let row = offered(need).ok_or_else(|| {
                 HttpError::new(
                     409,
                     format!(
@@ -274,14 +275,6 @@ fn uploaded_package(state: &PlatformState, row: &Value) -> Result<Package, HttpE
     read_package(&bytes, kind, item_id).map_err(|Rejected(message)| HttpError::new(422, message))
 }
 
-const AI_PROMPT: &str = r#"You review community uploads for a tabletop RPG store. Sellers upload scenarios (adventures) or rule sets as YAML.
-Your notes help a human moderator; you never decide alone. Watch for: copyrighted or trademarked settings, characters and rules text
-(e.g. D&D, Warhammer, Call of Cthulhu, Pathfinder, Star Wars, Tolkien, published modules), content lifted from other works,
-low-effort or incoherent AI-generated filler ("slop"), and broken or empty content. Original homages using generic fantasy tropes are fine.
-Reply with JSON only: {"summary": string (2 sentences), "originality": "original"|"derivative"|"likely_copied"|"unclear",
-"known_ip": string[] (protected names/works it uses), "ai_generated": "low"|"medium"|"high", "quality": 1-5,
-"red_flags": string[] (short), "recommendation": "approve"|"review"|"reject"}"#;
-
 /// The messages for the AI reviewer, once this caller may have the package checked.
 pub fn ai_prompt(
     state: &PlatformState,
@@ -300,23 +293,9 @@ pub fn ai_prompt(
         return Err(HttpError::new(409, "There is nothing to check."));
     }
     let print = fingerprint(&uploaded_package(state, row)?);
-    let count = |name: &str| print[name].as_array().map_or(0, Vec::len);
-    let text = |name: &str| row.get(name).and_then(Value::as_str).unwrap_or("");
-    let user = format!(
-        "Kind: {}\nTitle: {}\nSummary: {}\nCredits: {}\nSeller declarations: {}\n\
-         Files: {} ({} images)\nContent excerpt:\n{}",
-        text("kind"),
-        text("title"),
-        text("summary"),
-        row["credits"],
-        row["declarations"],
-        count("files"),
-        count("images"),
-        print["preview"].as_str().unwrap_or(""),
-    );
     Ok(json!([
         {"role": "system", "content": AI_PROMPT},
-        {"role": "user", "content": user},
+        {"role": "user", "content": ai_question(row, &print)},
     ]))
 }
 
@@ -327,7 +306,7 @@ fn run_checks(
     now_ms: i64,
 ) -> Result<Value, HttpError> {
     let pkg = uploaded_package(state, row)?;
-    needed_listings(state, &pkg.manifest)?;
+    needed_listings(state.submissions.values(), &pkg.manifest)?;
     let fp = fingerprint(&pkg);
     let mut cover_key = String::new();
     if let Some(cover) = &pkg.cover {
@@ -421,22 +400,7 @@ fn run_checks(
             ),
         }));
     }
-    if row.get("kind").and_then(Value::as_str) == Some("ruleset") {
-        let main = pkg.manifest.get("main").and_then(Value::as_str);
-        let note = pkg
-            .files
-            .iter()
-            .find(|file| Some(file.path.as_str()) == main)
-            .and_then(|file| std::str::from_utf8(&file.data).ok())
-            .and_then(compile_note);
-        if let Some(note) = note {
-            flags.push(json!({
-                "level": "medium",
-                "code": "does_not_compile",
-                "message": format!("Its procedures do not compile: {note}"),
-            }));
-        }
-    }
+    flags.extend(compile_flag(&pkg));
     if fp.get("words").and_then(Value::as_u64).unwrap_or(0) < 150 {
         flags.push(json!({
             "level": "medium",
@@ -665,7 +629,7 @@ pub fn review(
         .chars()
         .take(4000)
         .collect::<String>();
-    if needs_note && note.len() < 5 {
+    if needs_note && note.chars().count() < 5 {
         return Err(HttpError::new(400, "Write a note the seller will see."));
     }
     let id = body.get("id").and_then(Value::as_str).unwrap_or("");
@@ -830,8 +794,23 @@ pub fn install(
             },
         )
     })?;
-    let needed = needed_listings(state, &package.manifest)?;
+    let needed = needed_listings(state.submissions.values(), &package.manifest)?;
     let mut next = state.clone();
+    let owner = who.get("id").and_then(Value::as_str).unwrap_or("");
+    let id = text("id");
+    if !state
+        .entitlements
+        .values()
+        .any(|held| held["account_id"] == json!(owner) && held["submission_id"] == json!(id))
+    {
+        event(
+            &mut next,
+            &id,
+            owner,
+            "installed",
+            &format!("v{}", info["version"]),
+        );
+    }
     next.installed.insert(
         listing_key.to_string(),
         json!({
@@ -844,10 +823,7 @@ pub fn install(
         }),
     );
     next.entitlements.insert(
-        format!(
-            "{}:{listing_key}",
-            who.get("id").and_then(Value::as_str).unwrap_or("")
-        ),
+        format!("{owner}:{listing_key}"),
         json!({
             "account_id": who.get("id"),
             "listing_key": listing_key,

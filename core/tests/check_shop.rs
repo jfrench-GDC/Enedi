@@ -12,26 +12,13 @@ use enedi_core::platform::connect_database;
 use serde_json::{json, Value};
 
 /// Never `DATABASE_URL`: this makes and drops databases and roles.
-const LOCAL: &str = "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable";
+fn local() -> String {
+    std::env::var("ENEDI_TEST_POSTGRES").unwrap_or_else(|_| {
+        "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
+    })
+}
 
-const ACCOUNTS: &str = r#"
-do $$ declare name text; begin
-  foreach name in array array['anonymous', 'authenticated', 'socialsync', 'shopsvc'] loop
-    if not exists (select 1 from pg_roles where rolname = name) then
-      execute format('create role %I', name);
-    end if;
-  end loop;
-end $$;
-create schema auth;
-create function auth.user_id() returns text language sql stable as $$ select null::text $$;
-create schema neon_auth;
-create table neon_auth."user" (
-  id uuid primary key default gen_random_uuid(), name text, email text unique,
-  "emailVerified" boolean not null default false, role text, banned boolean,
-  "banReason" text, "banExpires" timestamptz, "createdAt" timestamptz not null default now());
-create table neon_auth.session (
-  "userId" uuid, "updatedAt" timestamptz, "expiresAt" timestamptz);
-"#;
+const ACCOUNTS: &str = include_str!("accounts.sql");
 
 #[derive(Clone, Copy, PartialEq)]
 enum Bucket {
@@ -52,12 +39,18 @@ impl Copy {
         // Roles belong to the whole server, so two copies cannot be made at once.
         static MAKING: Mutex<()> = Mutex::new(());
         let _making = MAKING.lock().unwrap_or_else(|err| err.into_inner());
-        let mut server = connect_database(LOCAL).ok()?;
+        let mut server = match connect_database(&local()) {
+            Ok(server) => server,
+            Err(err) if std::env::var_os("ENEDI_REQUIRE_POSTGRES").is_some() => {
+                panic!("these tests must have a Postgres: {err}")
+            }
+            Err(_) => return None,
+        };
         let database = format!("enedi_check_shop_{name}_{}", std::process::id());
         server
             .batch_execute(&format!("create database {database}"))
             .unwrap();
-        let url = LOCAL.replace("/postgres?", &format!("/{database}?"));
+        let url = local().replace("/postgres?", &format!("/{database}?"));
         let mut db = connect_database(&url).unwrap();
         db.batch_execute(ACCOUNTS).unwrap();
         for schema in ["schema.sql", "accounts_store.sql"] {
@@ -109,7 +102,7 @@ impl Copy {
 
 impl Drop for Copy {
     fn drop(&mut self) {
-        if let Ok(mut server) = connect_database(LOCAL) {
+        if let Ok(mut server) = connect_database(&local()) {
             let _ = server.batch_execute(&format!("drop database {} with (force)", self.database));
         }
     }
@@ -321,7 +314,7 @@ fn another_branchs_database_is_refused_before_anything_is_written() {
     let Some(copy) = Copy::make("other", Bucket::Works) else {
         return;
     };
-    connect_database(LOCAL)
+    connect_database(&local())
         .unwrap()
         .batch_execute(&format!(
             "alter database {} set neon.branch_id = 'br-falling-salad-bge6drs1'",

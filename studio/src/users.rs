@@ -1,7 +1,8 @@
 //! Admin › Users: who has an Enedi account, what they're doing, and the
 //! controls to manage them. Lists come from the `admin_stats` / `admin_users`
-//! database functions; actions go to Neon Auth's admin API. Both refuse
-//! anyone who isn't a platform admin, whatever this page shows.
+//! database functions; actions go to Neon Auth's admin API. Studio asks
+//! `enedi_platform::accounts` whether the caller may manage accounts. SQL
+//! still refuses a non-admin as the database guard.
 
 use rune::{El, TextEdit, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit, SegmentedControl, TextArea, TextInput};
@@ -52,8 +53,14 @@ pub struct UserRow {
 }
 
 impl UserRow {
+    /// The account still carries the admin role. A ban is a separate badge;
+    /// platform admin itself is `is_admin_user(role, banned)`.
     pub fn is_admin(&self) -> bool {
-        self.role.split(',').any(|role| role.trim() == "admin")
+        enedi_platform::accounts::role_includes_admin(&self.role)
+    }
+
+    pub fn is_platform_admin(&self) -> bool {
+        enedi_platform::accounts::is_admin_user(&self.role, self.banned)
     }
 }
 
@@ -102,6 +109,8 @@ impl Users {
 // ---- Requests ---------------------------------------------------------------
 
 fn load(session: &Session, search: &str, offset: i64) -> Result<(Stats, Vec<UserRow>), String> {
+    enedi_platform::accounts::require_platform_admin(&session.role, session.banned)
+        .map_err(|err| err.error)?;
     let token = platform::bearer(Some(session)).map_err(Fail::text)?;
     let stats =
         platform::rest("POST", "rpc/admin_stats", &token, Some(&json!({}))).map_err(Fail::text)?;
@@ -219,6 +228,11 @@ impl Studio {
         let Some(session) = p.session.clone() else {
             return;
         };
+        if enedi_platform::accounts::require_platform_admin(&session.role, session.banned).is_err()
+        {
+            p.users.note = "Admins only.".into();
+            return;
+        }
         if p.users.loading {
             return;
         }
@@ -300,6 +314,11 @@ impl Studio {
         let Some(session) = p.session.clone() else {
             return;
         };
+        if enedi_platform::accounts::require_platform_admin(&session.role, session.banned).is_err()
+        {
+            p.users.note = "Admins only.".into();
+            return;
+        }
         if p.users.working {
             return;
         }
@@ -1165,7 +1184,19 @@ mod tests {
         )
         .unwrap();
         assert!(rows[0].is_admin() && rows[0].last_active.is_none());
+        assert!(rows[0].is_platform_admin());
         assert_eq!(rows[0].total, 4);
+        let banned_admin = UserRow {
+            role: "admin".into(),
+            banned: true,
+            ..UserRow::default()
+        };
+        assert!(banned_admin.is_admin());
+        assert!(!banned_admin.is_platform_admin());
+        assert!(
+            enedi_platform::accounts::require_platform_admin("user", false).is_err(),
+            "a non-admin cannot list accounts"
+        );
         let sessions: Vec<UserSession> = serde_json::from_str(
             r#"[{"id":"s1","token":"t","createdAt":"2026-12-10T11:14:52Z","updatedAt":"2026-12-10T11:14:52Z","expiresAt":"2026-12-17T11:14:52Z","userAgent":"curl/8","ipAddress":"x"}]"#,
         )

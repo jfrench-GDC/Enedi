@@ -4,7 +4,9 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import pg from 'pg';
-import { ALLOWED, fingerprint } from './checks.mjs';
+import { b64, rustCall } from './rust.mjs';
+
+const ALLOWED = new Set(['yaml', 'yml', 'json', 'md', 'txt', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'ogg', 'mp3', 'wav', 'm4a', 'aac', 'flac', 'webm']);
 
 const root = resolve(process.argv[2] ?? new URL('../../../engine', import.meta.url).pathname);
 const scenarios = join(root, 'scenarios');
@@ -47,7 +49,9 @@ for (const shelf of ['library.art', 'library.icons']) {
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
 for (const item of items) {
-  const fp = fingerprint({ files: item.files });
+  const fp = await rustCall('shop.fingerprint_files', {
+    files: item.files.map((f) => ({ path: f.path, ext: f.ext, data_b64: b64(f.data) })),
+  });
   delete fp.preview;
   await pool.query(
     `insert into catalog_fingerprints (item_key, title, fingerprint, updated_at) values ($1, $2, $3, now())

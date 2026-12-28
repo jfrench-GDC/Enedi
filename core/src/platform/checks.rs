@@ -19,11 +19,19 @@ const PERMS: usize = 64;
 const IGNORED_SMALL_FILE: u64 = 256;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rejected(pub String);
 
+impl std::fmt::Display for Rejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Rejected {}
+
 impl Rejected {
-    fn new(message: impl Into<String>) -> Self {
+    pub fn new(message: impl Into<String>) -> Self {
         Self(message.into())
     }
 }
@@ -36,16 +44,10 @@ pub struct PackageFile {
 }
 
 #[derive(Clone, Debug)]
-pub struct Cover {
-    pub data: Vec<u8>,
-    pub ext: String,
-}
-
-#[derive(Clone, Debug)]
 pub struct Package {
     pub manifest: Value,
     pub files: Vec<PackageFile>,
-    pub cover: Option<Cover>,
+    pub cover: Option<PackageFile>,
 }
 
 fn ext(path: &str) -> String {
@@ -93,7 +95,7 @@ pub fn clean_declarations(d: &Value) -> Result<Value, Rejected> {
     if !matches!(ai_use.as_str(), "none" | "assisted" | "generated") {
         return Err(Rejected::new("Say whether AI tools were used."));
     }
-    if ai_use != "none" && ai_details.len() < 10 {
+    if ai_use != "none" && ai_details.chars().count() < 10 {
         return Err(Rejected::new("Describe how AI tools were used."));
     }
     if !credits_sources {
@@ -218,12 +220,8 @@ pub fn read_package(bytes: &[u8], kind: &str, item_id: &str) -> Result<Package, 
     let cover = manifest
         .get("cover")
         .and_then(Value::as_str)
-        .and_then(|cover_path| {
-            files.iter().find(|f| f.path == cover_path).map(|f| Cover {
-                data: f.data.clone(),
-                ext: f.ext.clone(),
-            })
-        });
+        .and_then(|cover| files.iter().find(|file| file.path == cover))
+        .cloned();
     Ok(Package {
         manifest,
         files,
@@ -677,6 +675,47 @@ pub fn duplicate_flags(dupes: &[Value]) -> Vec<Value> {
         }
     }
     flags
+}
+
+/// A rule set whose procedures do not compile is worth a look, not a refusal.
+pub fn compile_flag(pkg: &Package) -> Option<Value> {
+    if pkg.manifest["kind"] != "ruleset" {
+        return None;
+    }
+    let main = pkg.manifest["main"].as_str()?;
+    let file = pkg.files.iter().find(|file| file.path == main)?;
+    let note = crate::packages::compile_note(std::str::from_utf8(&file.data).ok()?)?;
+    Some(json!({
+        "level": "medium",
+        "code": "does_not_compile",
+        "message": format!("Its procedures do not compile: {note}"),
+    }))
+}
+
+pub const AI_PROMPT: &str = r#"You review community uploads for a tabletop RPG store. Sellers upload scenarios (adventures) or rule sets as YAML.
+Your notes help a human moderator; you never decide alone. Watch for: copyrighted or trademarked settings, characters and rules text
+(e.g. D&D, Warhammer, Call of Cthulhu, Pathfinder, Star Wars, Tolkien, published modules), content lifted from other works,
+low-effort or incoherent AI-generated filler ("slop"), and broken or empty content. Original homages using generic fantasy tropes are fine.
+Reply with JSON only: {"summary": string (2 sentences), "originality": "original"|"derivative"|"likely_copied"|"unclear",
+"known_ip": string[] (protected names/works it uses), "ai_generated": "low"|"medium"|"high", "quality": 1-5,
+"red_flags": string[] (short), "recommendation": "approve"|"review"|"reject"}"#;
+
+/// What the AI reviewer is told about one submission.
+pub fn ai_question(row: &Value, print: &Value) -> String {
+    let count = |name: &str| print[name].as_array().map_or(0, Vec::len);
+    let text = |name: &str| row.get(name).and_then(Value::as_str).unwrap_or("");
+    format!(
+        "Kind: {}\nTitle: {}\nSummary: {}\nCredits: {}\nSeller declarations: {}\n\
+         Files: {} ({} images)\nContent excerpt:\n{}",
+        text("kind"),
+        text("title"),
+        text("summary"),
+        row["credits"],
+        row["declarations"],
+        count("files"),
+        count("images"),
+        print["preview"].as_str().unwrap_or(""),
+    )
 }
 
 pub fn parse_ai_reply(content: &Value) -> Result<Value, String> {

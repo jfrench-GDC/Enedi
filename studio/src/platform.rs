@@ -2,9 +2,11 @@
 //!
 //! Content lives in Neon Postgres behind the Data API; accounts are Neon Auth.
 //! Every call runs on a worker thread and reports back through one channel that
-//! `take_platform` drains from the app's poll. Row-level security in the database
-//! decides who may write; `admin` here only chooses which controls to show.
-//! Schema and the social sync function: `platform/` at the repo root.
+//! `take_platform` drains from the app's poll. Neon Auth supplies role, banned,
+//! and email verification. `enedi_platform::accounts` decides admin and listing
+//! access. Row-level security in the database remains the write guard; `admin`
+//! here chooses which controls to show. Schema and the social sync function:
+//! `platform/` at the repo root.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -260,11 +262,21 @@ pub struct Session {
     pub name: String,
     #[serde(default)]
     pub role: String,
+    #[serde(default)]
+    pub banned: bool,
+    #[serde(default)]
+    pub email_verified: bool,
 }
 
 impl Session {
+    /// Platform admin as decided by `enedi_platform::accounts`. A banned
+    /// admin is not an admin. The name stays for existing Studio callers.
     pub fn is_admin_role(&self) -> bool {
-        self.role.split(',').any(|role| role.trim() == "admin")
+        enedi_platform::accounts::is_admin_user(&self.role, self.banned)
+    }
+
+    pub fn email_is_verified(&self) -> bool {
+        self.email_verified
     }
 }
 
@@ -907,11 +919,15 @@ fn fetch(session: Option<Session>) -> Result<Fetched, String> {
         },
         None => (bearer(None).map_err(Fail::text)?, false),
     };
-    let admin = session.is_some()
-        && !expired
-        && rest("POST", "rpc/is_platform_admin", &token, Some(&json!({})))
+    let admin = if expired {
+        false
+    } else if let Some(signed) = session.as_ref() {
+        session_for(signed.cookie.clone())
             .ok()
-            .is_some_and(|reply| reply.ok() && reply.body.trim() == "true");
+            .is_some_and(|fresh| fresh.is_admin_role())
+    } else {
+        false
+    };
     let feed = Feed {
         posts: rows(&token, "news_posts?select=*&order=pinned.desc,published_at.desc.nullsfirst,created_at.desc&limit=60")
             .map_err(Fail::text)?,
@@ -979,12 +995,20 @@ fn session_for(cookie: String) -> Result<Session, String> {
             .to_string()
     };
     forget_token();
+    let flag = |camel: &str, snake: &str| {
+        user.get(camel)
+            .or_else(|| user.get(snake))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
     Ok(Session {
         cookie,
         user_id: field("id"),
         email: field("email"),
         name: field("name"),
         role: field("role"),
+        banned: flag("banned", "banned"),
+        email_verified: flag("emailVerified", "email_verified"),
     })
 }
 
@@ -2240,6 +2264,47 @@ mod tests {
         };
         assert!(!session_reply_alive(&dead));
         assert!(jwt_from_reply(&dead).is_none());
+    }
+
+    #[test]
+    fn admin_decision_rejects_non_admin_and_banned_admin() {
+        let user = Session {
+            role: "user".into(),
+            banned: false,
+            email_verified: true,
+            ..Session::default()
+        };
+        assert!(!user.is_admin_role());
+        let admin = Session {
+            role: "user, admin".into(),
+            banned: false,
+            email_verified: true,
+            ..Session::default()
+        };
+        assert!(admin.is_admin_role());
+        let banned = Session {
+            role: "admin".into(),
+            banned: true,
+            email_verified: true,
+            ..Session::default()
+        };
+        assert!(!banned.is_admin_role());
+        assert!(admin.email_is_verified());
+        let unverified = Session {
+            role: "user".into(),
+            email_verified: false,
+            ..Session::default()
+        };
+        assert!(!unverified.email_is_verified());
+        assert!(enedi_platform::accounts::may_read_submission(
+            "seller-1", "seller-1", "user", false
+        ));
+        assert!(!enedi_platform::accounts::may_read_submission(
+            "seller-2", "seller-1", "user", false
+        ));
+        assert!(enedi_platform::accounts::may_read_review_queue(
+            "admin", false
+        ));
     }
 
     #[test]

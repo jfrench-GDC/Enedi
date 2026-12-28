@@ -2897,10 +2897,7 @@ mod tests {
     #[test]
     fn a_failed_database_load_does_not_overwrite_the_snapshot() {
         let _guard = postgres_guard();
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+        let Some((url, mut client)) = crate::platform::test_database::open("host") else {
             return;
         };
         client
@@ -3041,10 +3038,7 @@ mod tests {
     #[test]
     fn an_object_read_retries_the_database_after_a_failed_load() {
         let _guard = postgres_guard();
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+        let Some((url, mut client)) = crate::platform::test_database::open("host") else {
             return;
         };
         client
@@ -3140,10 +3134,7 @@ mod tests {
     #[test]
     fn an_unsigned_object_read_does_not_reload_the_database() {
         let _guard = postgres_guard();
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+        let Some((url, mut client)) = crate::platform::test_database::open("host") else {
             return;
         };
         client
@@ -3200,10 +3191,7 @@ mod tests {
     #[test]
     fn a_failed_file_persist_does_not_leave_database_changes() {
         let _guard = postgres_guard();
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+        let Some((url, mut client)) = crate::platform::test_database::open("host") else {
             return;
         };
         let state_path = temp_state_path();
@@ -3355,10 +3343,7 @@ mod tests {
     #[test]
     fn a_database_connect_failure_restores_the_previous_file() {
         let _guard = postgres_guard();
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+        let Some((url, mut client)) = crate::platform::test_database::open("host") else {
             return;
         };
         let state_path = temp_state_path();
@@ -3459,12 +3444,7 @@ mod tests {
     }
 
     fn bak_recovery_host() -> Option<(std::path::PathBuf, Host, Value)> {
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
-            return None;
-        };
+        let (url, mut client) = crate::platform::test_database::open("host")?;
         let state_path = temp_state_path();
         std::fs::write(
             &state_path,
@@ -3497,10 +3477,7 @@ mod tests {
     #[test]
     fn a_failed_restore_does_not_keep_the_rejected_snapshot() {
         let _guard = postgres_guard();
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+        let Some((url, mut client)) = crate::platform::test_database::open("host") else {
             return;
         };
         let state_path = temp_state_path();

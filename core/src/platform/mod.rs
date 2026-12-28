@@ -13,16 +13,18 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod blobs;
-mod checks;
+pub mod checks;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod fetch;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod neon;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod objects;
-mod shop;
+pub mod shop;
 mod sign;
-mod social;
+pub mod social;
+#[cfg(test)]
+pub(crate) mod test_database;
 
 use std::collections::BTreeMap;
 
@@ -32,8 +34,8 @@ use serde_json::{json, Map, Value};
 #[cfg(not(target_arch = "wasm32"))]
 pub use neon::connect as connect_database;
 pub use sign::{
-    b64_decode, b64_encode, hex_encode, sign_object_url, sign_object_url_for, sign_token,
-    verify_object_url, verify_object_url_for, verify_session, verify_token,
+    b64_decode, b64_encode, hex_encode, sha256_hex, sign_object_url, sign_object_url_for,
+    sign_token, verify_object_url, verify_object_url_for, verify_session, verify_token,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -82,8 +84,8 @@ impl PlatformState {
 
 #[derive(Debug)]
 pub struct HttpError {
-    status: u16,
-    message: String,
+    pub status: u16,
+    pub message: String,
 }
 
 impl HttpError {

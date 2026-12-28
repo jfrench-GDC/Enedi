@@ -14,6 +14,8 @@ fn sign_in(s: &mut Studio, admin: bool) {
         email: "admin@enedi.app".into(),
         name: "Justin".into(),
         role: if admin { "admin".into() } else { "user".into() },
+        banned: false,
+        email_verified: true,
     });
     s.platform.admin = admin;
     s.welcome = None;

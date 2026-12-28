@@ -1263,6 +1263,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "enedi-platform"
+version = "0.1.0"
+dependencies = [
+ "enedi-core",
+ "image",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "zip",
+]
+
+[[package]]
 name = "enumflags2"
 version = "0.7.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4664,6 +4676,7 @@ dependencies = [
  "base64 0.22.1",
  "cpal",
  "enedi-core",
+ "enedi-platform",
  "flacenc",
  "flate2",
  "getrandom 0.4.3",

@@ -3,8 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "pretest": "node ensure-wasm.mjs",
     "test": "node --test",
-    "bundle": "esbuild index.mjs --bundle --platform=node --target=node24 --format=esm --banner:js=\"import{createRequire as ___cr}from'module';import{fileURLToPath as ___f}from'url';import{dirname as ___d}from'path';const require=___cr(import.meta.url);const __filename=___f(import.meta.url);const __dirname=___d(__filename);\" --outfile=dist/index.mjs && cd dist && rm -f ../socialsync.zip && zip -q ../socialsync.zip index.mjs"
+    "bundle": "node ensure-wasm.mjs && esbuild index.mjs --bundle --platform=node --target=node24 --format=esm --banner:js=\"import{createRequire as ___cr}from'module';import{fileURLToPath as ___f}from'url';import{dirname as ___d}from'path';const require=___cr(import.meta.url);const __filename=___f(import.meta.url);const __dirname=___d(__filename);\" --outfile=dist/index.mjs && cp ../../services/target/wasm32-unknown-unknown/release/enedi_platform.wasm dist/enedi_platform.wasm && cd dist && rm -f ../socialsync.zip && zip -q ../socialsync.zip index.mjs enedi_platform.wasm"
   },
   "dependencies": {
     "@neon/functions": "*",

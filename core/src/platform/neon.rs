@@ -66,11 +66,35 @@ pub fn load_state(client: &mut Client) -> Result<Value, String> {
         "reports",
         rows_by_id(client, "select * from shop_reports", "id"),
     )?;
+    add_installs(client, &mut state)?;
     overlay_table(&mut state, "catalog", catalog(client))?;
     overlay_table(&mut state, "social_accounts", social_accounts(client))?;
     overlay_table(&mut state, "posts", posts(client))?;
     overlay_table(&mut state, "tokens", secrets(client))?;
     Ok(state)
+}
+
+/// Whoever installed a listing has it, whichever shop host they did it through.
+fn add_installs(client: &mut Client, state: &mut Value) -> Result<(), String> {
+    let rows = client
+        .query(
+            "select distinct actor_id, submission_id::text as id from shop_events
+             where action = 'installed'",
+            &[],
+        )
+        .map_err(|err| err.to_string())?;
+    if !rows.is_empty() && !state["entitlements"].is_object() {
+        state["entitlements"] = json!({});
+    }
+    for row in rows {
+        let (account, id): (String, String) = (row.get("actor_id"), row.get("id"));
+        let key = format!("{account}:{id}");
+        if state["entitlements"].get(&key).is_none() {
+            state["entitlements"][key] =
+                json!({"account_id": account, "submission_id": id, "owned": true});
+        }
+    }
+    Ok(())
 }
 
 fn overlay_table(
@@ -767,13 +791,11 @@ mod tests {
 
     #[test]
     fn a_local_url_without_sslmode_still_connects() {
-        let url = "postgresql://ubuntu@/postgres?host=/var/run/postgresql";
-        if connect("postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable")
-            .is_err()
-        {
+        let Some((url, _)) = crate::platform::test_database::open("neon") else {
             return;
-        }
-        connect(url).expect("a local Postgres URL must still connect when TLS is preferred");
+        };
+        let url = url.replace("&sslmode=disable", "");
+        connect(&url).expect("a local Postgres URL must still connect when TLS is preferred");
     }
 
     #[test]
@@ -809,10 +831,7 @@ mod tests {
 
     #[test]
     fn uuid_columns_reload_as_text() {
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = connect(&url) else {
+        let Some(mut client) = local_client() else {
             return;
         };
         client
@@ -831,10 +850,7 @@ mod tests {
     }
 
     fn local_client() -> Option<Client> {
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        connect(&url).ok()
+        Some(crate::platform::test_database::open("neon")?.1)
     }
 
     fn db_guard() -> std::sync::MutexGuard<'static, ()> {
@@ -1417,6 +1433,30 @@ mod tests {
 
     fn draft(owner: &str) -> Value {
         json!({"owner_id": owner, "kind": "scenario", "item_id": "x", "title": "X", "status": "draft"})
+    }
+
+    #[test]
+    fn an_install_recorded_by_the_other_shop_host_counts_here() {
+        let _guard = db_guard();
+        let Some(mut client) = local_client() else {
+            return;
+        };
+        let id = "20000000-0000-0000-0000-000000000001";
+        client
+            .batch_execute(&format!(
+                "insert into shop_submissions (id, owner_id, kind, item_id, title, status)
+                 values ('{id}', 'seller-3', 'ruleset', 'tide', 'Tide', 'superseded');
+                 insert into shop_events (submission_id, actor_id, action)
+                 values ('{id}', 'buyer-3', 'installed')"
+            ))
+            .unwrap();
+        let state = load_state(&mut client).unwrap();
+        client
+            .batch_execute(&format!("delete from shop_submissions where id = '{id}'"))
+            .unwrap();
+        let held = &state["entitlements"][format!("buyer-3:{id}")];
+        assert_eq!(held["owned"], true, "{state}");
+        assert_eq!(held["submission_id"], id);
     }
 
     #[test]

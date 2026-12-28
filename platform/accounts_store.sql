@@ -3,6 +3,10 @@
 --
 -- Admins are Neon Auth users whose Better Auth role includes `admin`
 -- (Studio > Users > Make admin, or the Neon Console). Banned admins lose it.
+--
+-- `platform/services` (`accounts::is_admin_user`) owns this decision for
+-- Studio and the shop/socialsync adapters. The functions below stay as the
+-- Postgres row-level security guard. They apply the same rule.
 
 create or replace function public.is_admin_user(uid text) returns boolean
 language sql stable security definer set search_path = ''
@@ -17,8 +21,22 @@ create or replace function public.is_platform_admin() returns boolean
 language sql stable security definer set search_path = ''
 as $$ select public.is_admin_user(auth.user_id()) $$;
 
+-- Facts only. Callers pass role, banned, and email_verified to Rust.
+create or replace function public.account_facts(uid text) returns jsonb
+language sql stable security definer set search_path = ''
+as $$
+  select jsonb_build_object(
+    'role', coalesce(u.role, 'user'),
+    'banned', coalesce(u.banned, false),
+    'email_verified', coalesce(u."emailVerified", false)
+  )
+  from neon_auth."user" u where u.id::text = uid
+$$;
+
 revoke all on function public.is_admin_user(text) from public, anonymous, authenticated;
+revoke all on function public.account_facts(text) from public, anonymous, authenticated;
 grant execute on function public.is_admin_user(text) to socialsync;
+grant execute on function public.account_facts(text) to socialsync;
 
 -- Store ---------------------------------------------------------------------
 
@@ -175,6 +193,7 @@ as $$
     'email_verified', u."emailVerified",
     'created_at', u."createdAt",
     'banned', coalesce(u.banned, false),
+    'role', coalesce(u.role, 'user'),
     'admin', public.is_admin_user(uid),
     'approved', (select count(*) from public.shop_submissions s where s.owner_id = uid and s.status in ('approved', 'superseded')),
     'rejected', (select count(*) from public.shop_submissions s where s.owner_id = uid and s.status in ('rejected', 'removed')),
@@ -185,6 +204,7 @@ $$;
 revoke all on function public.seller_profile(text) from public, anonymous, authenticated;
 grant execute on function public.seller_profile(text) to shopsvc;
 grant execute on function public.is_admin_user(text) to shopsvc;
+grant execute on function public.account_facts(text) to shopsvc;
 
 -- Users admin ---------------------------------------------------------------
 
