@@ -327,9 +327,10 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_m3_persistence.py::M3PersistenceHost::test_the_host_adapts_rust_persistence_without_owning_sql_writes
+    behavioural_test: engine/tests/test_native_desk_parity.py::test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without_python
   status: partial
-  notes: The live host now opens one Rust connection and saves through NativeStore. A live native connection refuses Python SQL writes. A missing native store cannot write a live campaign file through Python. The production graph mirror dual-writes through a Rust adapter. Play evidence walks the committed campaign in Rust. Playtest inspection reads run on that store. Replay apply stays on the host because R5 requires the host walk. The locked sentence still requires a thin host adapter, and M4 owns session orchestration. M3 is signed off. This requirement stays partial.
+  notes: A table with attached rules plays, saves and restarts on the native host with no Python. The named test puts a trap where the interpreter would be, and the trap stays untouched until a catalogue table opens. Rust also decides the GM desk for both kinds of table. The live host saves through NativeStore and a live connection refuses Python SQL writes. Requirement 24 keeps Dicebound, Ember, BRP/CoC and the other catalogue families on Python builtins, so a Python worker still decides their play. Whether that worker counts as the thin adapter this sentence asks for is the product owner's decision, so this requirement stays partial.
+
 - id: '27'
   title: Break up Studio's large application model into focused modules
   acceptance:
