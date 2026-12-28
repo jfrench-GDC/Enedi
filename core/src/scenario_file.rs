@@ -93,11 +93,11 @@ fn report(text: &str) -> Result<Value, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use disk::replace_all;
-#[cfg(not(target_arch = "wasm32"))]
 pub use disk::{
     asset_folder, copy, export, free_name, import, open, read, remove, save, shelf, write, SHELVES,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use disk::{library_path, replace_all};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod disk {
@@ -487,7 +487,7 @@ mod disk {
         Ok(())
     }
 
-    fn library_path(root: &Path, name: &str) -> Result<PathBuf, String> {
+    pub(crate) fn library_path(root: &Path, name: &str) -> Result<PathBuf, String> {
         if !content::sibling_file_name(name)
             || name.contains('\\')
             || !(name.ends_with(".yaml") || name.ends_with(".yml"))

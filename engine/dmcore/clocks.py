@@ -1,10 +1,11 @@
 """Entity-attached clocks: triggers, schedule/progress advance, chance gates.
 
-The engine owns campaign state; this module decides whether a clock matches an
-event context and how to bump schedule/progress counters. Ops stay in the engine.
+The engine owns campaign state; this module matches a clock to an event context.
+Rust decides which beats are due, progress, and chance. Ops stay in the engine.
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 
@@ -197,66 +198,36 @@ def gated_out(clock: dict, ctx: dict) -> bool:
     return False
 
 
-def resolve_chance(beat: dict, roller) -> dict:
-    """Roll optional chance; return ``{ok, roll, detail}``.
+def _decide(**question) -> dict:
+    """Rust decides which beats are due, how far a track moves, and what a chance means."""
+    from . import core_bridge
 
-    ``chance`` may be 0–1 float or 0–100 percent (>1 treated as percent).
+    decide = getattr(core_bridge._core(), "decide_clock", None)
+    if not callable(decide):
+        raise core_bridge.ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for clocks")
+    return core_bridge._call(decide, json.dumps(question, default=str))
+
+
+def resolve_chance(beat: dict, roller) -> dict:
+    """Roll a beat's optional chance; return ``{ok, roll, detail}``.
+
+    ``chance`` may be 0–1 or 0–100 percent (>1 treated as percent).
     ``chance_die`` + ``chance_on`` is an alternate die-band gate.
     """
-    if not isinstance(beat, dict):
-        return {"ok": True, "roll": None, "detail": ""}
-    if beat.get("chance_die"):
-        formula = str(beat.get("chance_die") or "1d100").strip() or "1d100"
-        rec = roller.roll(formula)
-        face = int(rec.dice[0]) if rec.dice else 0
-        on = beat.get("chance_on")
-        if isinstance(on, list) and on:
-            ok = face in {int(x) for x in on}
-        elif isinstance(on, (int, float)):
-            ok = face >= int(on)
-        else:
-            ok = face >= 50
-        return {"ok": ok, "roll": face, "detail": f"{formula}→{face}"}
-    if beat.get("chance") is None:
-        return {"ok": True, "roll": None, "detail": ""}
-    try:
-        raw = float(beat.get("chance"))
-    except (TypeError, ValueError):
-        return {"ok": True, "roll": None, "detail": ""}
-    # Values > 1 are percent; 0–1 are fractions.
-    threshold = raw / 100.0 if raw > 1.0 else raw
-    threshold = max(0.0, min(1.0, threshold))
-    rec = roller.roll("1d100")
-    face = int(rec.dice[0]) if rec.dice else 100
-    ok = face <= int(round(threshold * 100))
-    return {"ok": ok, "roll": face, "detail": f"d100≤{int(round(threshold * 100))}→{face}"}
+    beat = beat if isinstance(beat, dict) else {}
+    answer = _decide(type="chance", beat=beat)
+    if "draw" not in answer:
+        return answer
+    dice = roller.roll(answer["draw"]).dice
+    return _decide(type="chance", beat=beat, face=int(dice[0]) if dice else 0)
 
 
-def advance_schedule(clock: dict, runtime: dict) -> list[dict]:
-    """Bump schedule counter; return newly due beats (not yet marked fired)."""
-    fired = {str(x) for x in (runtime.get("fired") or [])}
-    try:
-        token = int(runtime.get("token") or 0) + 1
-    except (TypeError, ValueError):
-        token = 1
-    runtime["token"] = token
-    due = []
-    for index, beat in enumerate(clock.get("beats") or []):
-        if not isinstance(beat, dict):
-            continue
-        try:
-            after = int(
-                beat.get("after")
-                if beat.get("after") is not None
-                else beat.get("after_round") or 0
-            )
-        except (TypeError, ValueError):
-            after = 0
-        op = beat.get("op") or beat.get("do") or "note"
-        key = f"{after}:{op}"
-        if after == token and key not in fired:
-            due.append((key, dict(beat)))
-    return due
+def advance_schedule(clock: dict, runtime: dict, *, delay: int = 0) -> list[tuple]:
+    """Count one round; return every beat due on it (not yet marked fired)."""
+    answer = _decide(type="schedule", clock=clock, runtime=runtime, delay=delay)
+    runtime["token"] = answer["token"]
+    beats = clock.get("beats") or []
+    return [(row["key"], dict(beats[row["index"]])) for row in answer["due"]]
 
 
 def mark_fired(runtime: dict, keys: list[str]) -> None:
@@ -268,38 +239,14 @@ def mark_fired(runtime: dict, keys: list[str]) -> None:
 
 
 def advance_progress(clock: dict, runtime: dict, *, amount: int = 1) -> dict:
-    """Bump progress; return ``{current, maximum, filled, milestones}``."""
-    try:
-        maximum = max(1, int(clock.get("maximum") or runtime.get("maximum") or 1))
-    except (TypeError, ValueError):
-        maximum = 1
-    try:
-        current = int(runtime.get("current", clock.get("current", 0)) or 0)
-    except (TypeError, ValueError):
-        current = 0
-    before = current
-    current = min(maximum, current + max(0, int(amount)))
-    runtime["current"] = current
-    runtime["maximum"] = maximum
-    milestones = []
-    seen = {str(x) for x in (runtime.get("milestones_fired") or [])}
-    for row in clock.get("on") or []:
-        if not isinstance(row, dict):
-            continue
-        try:
-            at = int(row.get("at") or 0)
-        except (TypeError, ValueError):
-            at = 0
-        key = f"at:{at}"
-        if before < at <= current and key not in seen:
-            milestones.append((key, dict(row)))
-    filled = before < maximum <= current
+    """Move a track; return ``{current, maximum, filled, milestones, on_fill}``."""
+    answer = _decide(type="progress", clock=clock, runtime=runtime, amount=int(amount))
+    runtime["current"], runtime["maximum"] = answer["current"], answer["maximum"]
+    marks = clock.get("on") or []
     return {
-        "current": current,
-        "maximum": maximum,
-        "filled": filled,
-        "milestones": milestones,
-        "on_fill": dict(clock.get("on_fill") or {}) if filled else None,
+        **answer,
+        "milestones": [(row["key"], dict(marks[row["index"]])) for row in answer["milestones"]],
+        "on_fill": dict(clock.get("on_fill") or {}) if answer["filled"] else None,
     }
 
 

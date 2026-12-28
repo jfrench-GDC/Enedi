@@ -136,6 +136,7 @@ pub fn frames(gate: &Value) -> &'static [&'static str] {
                 D20_FRAMES
             }
         }
+        "protocol" => &[],
         _ => D20_FRAMES,
     }
 }
@@ -277,6 +278,17 @@ pub fn math_html(gate: &Value) -> String {
                 .unwrap_or("regular"))
         );
     }
+    if mode == "protocol" {
+        let note = gate
+            .get("note")
+            .and_then(|v| v.as_str())
+            .filter(|text| !text.is_empty())
+            .unwrap_or("The move resolved.");
+        return format!(
+            "<div class=\"gate\"><span class=\"pill\">{outcome}</span> {}</div>",
+            esc(note)
+        );
+    }
     let d20 = json_text(gate.get("d20").unwrap_or(&Value::Null));
     let total = json_text(gate.get("total").unwrap_or(&Value::Null));
     let target = json_text(
@@ -318,12 +330,23 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_null_theater_does_not_open_an_empty_roll() {
+    fn json_null_rolls_are_not_a_theater() {
         let state = json!({
             "last_theater": null,
             "last_gate": null
         });
-        assert!(pick_theater(&state).is_none());
+        assert!(
+            pick_theater(&state).is_none(),
+            "a fresh table with JSON null rolls must not open the theater"
+        );
+        let missing = json!({});
+        assert!(pick_theater(&missing).is_none());
+        let gate_only = json!({
+            "last_theater": null,
+            "last_gate": {"d20": 18, "outcome": "success", "action": "search"}
+        });
+        let picked = pick_theater(&gate_only).expect("a real gate still opens");
+        assert_eq!(picked["d20"], 18);
     }
 
     #[test]
@@ -366,5 +389,29 @@ mod tests {
             !theater_tick_applies(2, 3),
             "a leaked tumble from an earlier gate must not write the later theater"
         );
+    }
+
+    #[test]
+    fn protocol_theater_does_not_invent_a_d20_line() {
+        let gate = json!({
+            "mode": "protocol",
+            "action": "Lodge",
+            "outcome": "success",
+            "natural": null,
+            "total": null,
+            "target": null,
+            "note": "digest a546d8c8b9a2; Pulse closed"
+        });
+        let html = math_html(&gate);
+        assert!(
+            !html.contains("d20"),
+            "a protocol move has no d20 faces: {html}"
+        );
+        assert!(html.contains("digest a546d8c8b9a2"), "{html}");
+        assert!(
+            frames(&gate).is_empty(),
+            "protocol theater must not tumble d20 faces"
+        );
+        assert_eq!(theater_face(&gate), "◇");
     }
 }

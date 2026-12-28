@@ -283,22 +283,23 @@ pub fn preview_quorum(
 ) -> Result<QuorumPreview, String> {
     let wire = serde_json::to_value(spec).map_err(|err| err.to_string())?;
     validate_kernel(&wire)?;
-    let moves = [
-        "propose",
-        "challenge",
-        "cite",
-        "revise",
-        "retrieve",
-        "seal",
-        "pass",
-    ];
-    let roles = ["composer", "critic", "scout"];
-    if !moves.contains(&action) || !roles.contains(&role) {
-        return Err("Choose a Quorum move and role to preview.".into());
-    }
     let protocol = wire.get("protocol").cloned().unwrap_or(json!({}));
+    let roles = ["composer", "critic", "scout"];
+    let named = protocol["moves"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["id"] == action);
+    let (Some(named), true) = (named, roles.contains(&role)) else {
+        return Err("Choose a Quorum move and role to preview.".into());
+    };
+    // A book may rename a move. What it does is its operation.
+    let op = named["op"]
+        .as_str()
+        .or_else(|| crate::model::legacy_move_op(action))
+        .unwrap_or("");
     let cost = quorum_cost(&protocol, action, role);
-    let before_challenges = if matches!(action, "cite" | "revise") {
+    let before_challenges = if matches!(op, "add_cites" | "amend_warrant") {
         1
     } else {
         0
@@ -318,10 +319,10 @@ pub fn preview_quorum(
             blocked: Some(format!("Sample seat needs {cost} Attention (has 3)")),
         });
     }
-    let seals = if action == "seal" { 1 } else { 0 };
-    let open_challenges = match action {
-        "challenge" => 1,
-        "cite" | "revise" => 0,
+    let seals = if op == "seal_frame" { 1 } else { 0 };
+    let open_challenges = match op {
+        "open_challenge" => 1,
+        "add_cites" | "amend_warrant" => 0,
         _ => before_challenges,
     };
     // Partner already acted, so this sample Pulse closes. Win is checked
@@ -480,6 +481,16 @@ fn save_draft(draft: &Value, as_owner: bool) -> Result<Book, String> {
             }
         }
         rules.remove("catalogue");
+        match rules.remove("pinned_check") {
+            None => {}
+            Some(Value::Null) => {
+                if let Some(map) = profile.as_object_mut() {
+                    map.remove("pinned_check");
+                }
+            }
+            Some(check) if check["version"] == 1 => profile["pinned_check"] = check,
+            Some(_) => return Err("The pinned check must be a version 1 program.".into()),
+        }
         profile["rules"] = Value::Object(rules);
     }
     if let Some(wait) = draft.get("wait_lines") {
@@ -496,6 +507,15 @@ fn save_draft(draft: &Value, as_owner: bool) -> Result<Book, String> {
                 return Err("Built-in rulesets cannot replace their engine".into());
             }
             profile["kernels"] = validate_kernel(kernels)?;
+            if profile["kernels"]["host"] == "quorum_v1" {
+                // A protocol book runs Quorum's check and Frame program.
+                let quorum = &runtime()["profiles"]["quorum"];
+                for key in ["check_program", "frame_program"] {
+                    if profile.get(key).is_none() {
+                        profile[key] = quorum[key].clone();
+                    }
+                }
+            }
         }
     }
     if let Some(kit) = draft.get("kit") {
@@ -605,6 +625,9 @@ fn merge_overlay(profile: &mut Value, overlay: &Value) {
         "journal",
         "rules",
         "kernels",
+        "pinned_check",
+        "check_program",
+        "frame_program",
         "procedures",
         "procedures_history",
         "characters",
@@ -630,23 +653,36 @@ fn finish_profile(profile: &mut Value, overlay: Option<&Value>) {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let kernels = profile.get("kernels").cloned();
+    let kernels = profile
+        .get("kernels")
+        .filter(|kernels| !kernels.is_null())
+        .cloned();
+    let procedures = profile
+        .pointer("/procedures/procedures")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| !rows.is_empty());
+    // A written check is enough to open a table.
+    let pinned = profile.pointer("/pinned_check/version") == Some(&json!(1));
+    // A pool-spend book with its own procedures plays those. The old spec
+    // stays on the book so tables already pinned to it still open.
+    let generated = procedures
+        && kernels
+            .as_ref()
+            .is_some_and(|kernels| kernels["host"] == "pool_spend_roll");
     let protocol = kernels
         .as_ref()
         .and_then(|row| row.get("host"))
         .and_then(Value::as_str)
         == Some("quorum_v1");
-    profile["engine"] = json!(builtin(&id) || kernels.is_some());
+    profile["engine"] = json!(builtin(&id) || kernels.is_some() || (pinned && !procedures));
     profile["runtime_status"] = json!(if builtin(&id) {
         "builtin"
-    } else if kernels.is_some() {
+    } else if kernels.is_some() && !generated {
         "declarative"
-    } else if profile
-        .pointer("/procedures/procedures")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| !rows.is_empty())
-    {
+    } else if procedures {
         "procedures"
+    } else if pinned {
+        "authored"
     } else {
         "book_only"
     });
@@ -747,6 +783,9 @@ fn project(profile: &Value) -> Result<Book, String> {
     let mut mechanics = profile.get("rules").cloned().unwrap_or(json!({}));
     if let Some(procedures) = profile.get("procedures") {
         mechanics["procedures"] = procedures.clone();
+    }
+    if let Some(check) = profile.get("pinned_check").filter(|row| row.is_object()) {
+        mechanics["pinned_check"] = check.clone();
     }
     let book = json!({
         "id": profile.get("id").cloned().unwrap_or(json!("")),
@@ -1580,11 +1619,22 @@ fn validate_protocol(value: &Value) -> Result<(), String> {
         "pass",
     ];
     let mut seen = BTreeSet::new();
+    let mut bound = BTreeSet::new();
     for (index, item) in moves.iter().enumerate() {
         let row_path = format!("{path}.moves[{index}]");
-        protocol_fields(item, &row_path, &["id", "cost"], &["discounts"])?;
+        protocol_fields(item, &row_path, &["id", "cost"], &["discounts", "op"])?;
         let move_id = item.get("id").and_then(Value::as_str).unwrap_or("");
-        if !known.contains(&move_id) || !seen.insert(move_id.to_string()) {
+        // A move that names its Frame operation may be called anything.
+        let op = item.get("op").map(|op| op.as_str().unwrap_or(""));
+        if let Some(op) = op {
+            if !crate::model::quorum_move_key(move_id) || !seen.insert(move_id.to_string()) {
+                return Err(format!("{row_path}.id must be a unique move key"));
+            }
+            if !crate::model::FRAME_OPS.contains(&op) {
+                return Err(format!("{row_path}.op must be a Frame operation"));
+            }
+            bound.insert(op);
+        } else if !known.contains(&move_id) || !seen.insert(move_id.to_string()) {
             return Err(format!("{row_path}.id must be a known, unique Quorum move"));
         }
         let cost_path = format!("{row_path}.cost");
@@ -1601,7 +1651,11 @@ fn validate_protocol(value: &Value) -> Result<(), String> {
         )?;
         if let Some(discounts) = item.get("discounts") {
             let discount_path = format!("{row_path}.discounts");
-            if !matches!(move_id, "challenge" | "propose") {
+            let discounted = match op {
+                Some(op) => crate::model::DISCOUNT_OPS.contains(&op),
+                None => matches!(move_id, "challenge" | "propose"),
+            };
+            if !discounted {
                 return Err(format!(
                     "{discount_path} is only supported for Challenge or Propose"
                 ));
@@ -1618,7 +1672,14 @@ fn validate_protocol(value: &Value) -> Result<(), String> {
             }
         }
     }
-    if seen.len() != known.len() {
+    if !bound.is_empty() {
+        if moves.iter().any(|row| row.get("op").is_none()) {
+            return Err(format!("{path}.moves must bind an operation on every move"));
+        }
+        if bound.len() != moves.len() || bound.len() != crate::model::FRAME_OPS.len() {
+            return Err(format!("{path}.moves must bind each Frame operation once"));
+        }
+    } else if seen.len() != known.len() {
         let missing: Vec<&str> = known
             .iter()
             .copied()
@@ -2151,8 +2212,49 @@ fn valid_id(id: &str) -> bool {
 }
 
 #[cfg(test)]
-mod shelf_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn a_written_check_survives_saving_and_makes_a_blank_book_playable() {
+        let dir = std::env::temp_dir().join(format!("studio-pinned-check-{}", std::process::id()));
+        in_overlay(&dir, || {
+            let blank = json!({"id": "pin-house", "name": "Pin House", "family": "blank"});
+            let made = save_draft(&blank, false).unwrap();
+            assert_eq!(made.runtime_status, "book_only");
+            assert!(!made.runs);
+            let mut draft = serde_json::to_value(&made).unwrap();
+            draft["mechanics"]["pinned_check"] = json!({"version": 1, "setup": [["target", 4]]});
+            let saved = save_draft(&draft, false).unwrap();
+            assert_eq!(saved.runtime_status, "authored");
+            assert!(saved.runs);
+            let (_, books, _) = load().unwrap();
+            let opened = books.iter().find(|book| book.id == "pin-house").unwrap();
+            let mut draft = serde_json::to_value(opened).unwrap();
+            assert_eq!(draft["mechanics"]["pinned_check"]["setup"][0][1], 4);
+            draft["mechanics"]["pinned_check"] = json!({"version": 2});
+            assert!(save_draft(&draft, false).is_err());
+            draft["mechanics"]["pinned_check"] = Value::Null;
+            let cleared = save_draft(&draft, false).unwrap();
+            assert_eq!(cleared.runtime_status, "book_only");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_renamed_move_needs_its_operation() {
+        let mut spec = runtime()["kernel_catalog"]["templates"]["quorum_v1"].clone();
+        let moves = spec["protocol"]["moves"].as_array_mut().unwrap();
+        moves[0]["id"] = json!("lodge");
+        assert!(validate_kernel(&spec).is_ok());
+        let op = spec["protocol"]["moves"][0]["op"].take();
+        assert!(validate_kernel(&spec).is_err());
+        spec["protocol"]["moves"][0]["op"] = json!("wait");
+        assert!(validate_kernel(&spec).unwrap_err().contains("once"));
+        spec["protocol"]["moves"][0]["op"] = op;
+        spec["protocol"]["moves"][0]["id"] = json!("2nd");
+        assert!(validate_kernel(&spec).is_err());
+    }
 
     #[test]
     fn every_ruleset_on_the_shelf_carries_the_revision_a_save_checks() {

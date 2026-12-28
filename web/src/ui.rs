@@ -312,14 +312,6 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
         .or_else(|| state.get("waiting").and_then(Value::as_str))
         .unwrap_or("")
         .trim();
-    let wait_line = if waiting.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<p class=\"wait-line\" role=\"status\" aria-live=\"polite\">{}</p>",
-            esc(waiting)
-        )
-    };
     let actions = authored
         .get("actions")
         .and_then(Value::as_array)
@@ -367,16 +359,34 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
             )
         })
         .collect::<String>();
-    (
-        readouts,
-        format!(
-            "{}{wait_line}<div class=\"seen\"><div class=\"who\">Actions</div><div class=\"hand\">{actions}</div></div>",
-            continue_roll(state, waiting),
-        ),
+    let play = if actions.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"seen\"><div class=\"who\">Actions</div><div class=\"hand\">{actions}</div></div>")
+    };
+    (readouts, format!("{}{play}", roll_wait(state)))
+}
+
+/// What the table is waiting for, once, with Continue for the seat that may press it.
+pub fn roll_wait(state: &Value) -> String {
+    let waiting = state
+        .pointer("/authored/waiting")
+        .and_then(Value::as_str)
+        .filter(|line| !line.trim().is_empty())
+        .or_else(|| state.get("waiting").and_then(Value::as_str))
+        .unwrap_or("")
+        .trim();
+    if waiting.is_empty() {
+        return String::new();
+    }
+    format!(
+        "{}<p class=\"wait-line\" role=\"status\" aria-live=\"polite\">{}</p>",
+        continue_roll(state, waiting),
+        esc(waiting)
     )
 }
 
-pub fn continue_roll(state: &Value, waiting: &str) -> String {
+fn continue_roll(state: &Value, waiting: &str) -> String {
     if waiting != "Waiting for the roll" {
         return String::new();
     }
@@ -392,9 +402,26 @@ pub fn continue_roll(state: &Value, waiting: &str) -> String {
 
 pub fn chip(label: &str, spec: &Value, disabled: bool) -> String {
     format!(
-        "<button type=\"button\" class=\"skill panel-chip\" data-act=\"{}\" {}><div class=\"skill-name\">{}</div></button>",
+        "<button type=\"button\" class=\"skill panel-chip\" data-act=\"{}\" aria-label=\"{}\" {}><div class=\"skill-name\">{}</div></button>",
         esc(&spec.to_string()),
+        esc(label),
         if disabled { "disabled" } else { "" },
+        esc(label)
+    )
+}
+
+/// Desk rail panels other than Play live inside `#rail-scroll`.
+pub fn rail_scroll_open(panel: &str) -> bool {
+    !panel.is_empty() && panel != "play"
+}
+
+/// A fiction line the player can edit before sending. Used when the move needs
+/// text the chip cannot send on its own.
+pub fn suggest_chip(label: &str, line: &str) -> String {
+    format!(
+        "<button type=\"button\" class=\"skill panel-chip\" data-suggest=\"{}\" aria-label=\"{}\"><div class=\"skill-name\">{}</div></button>",
+        esc(line),
+        esc(label),
         esc(label)
     )
 }
@@ -439,6 +466,27 @@ pub fn card_plays(hand: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn empty_authored_actions_do_not_paint_a_blank_heading() {
+        let state = json!({
+            "authored": {"actions": [], "resources": []},
+            "seated": true
+        });
+        let (_resources, actions) = authored_play(&state, true);
+        assert!(
+            actions.is_empty(),
+            "an empty authored action list must not leave an Actions heading: {actions}"
+        );
+    }
+
+    #[test]
+    fn pack_rail_opens_the_scroll_panel() {
+        assert!(rail_scroll_open("pack"));
+        assert!(rail_scroll_open("you"));
+        assert!(!rail_scroll_open("play"));
+        assert!(!rail_scroll_open(""));
+    }
 
     #[test]
     fn authored_play_shows_the_wait_line() {

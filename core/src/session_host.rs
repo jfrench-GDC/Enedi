@@ -90,6 +90,8 @@ struct Request {
     guest_token: Value,
     #[serde(default)]
     connection_token: Value,
+    #[serde(default)]
+    saved: Value,
 }
 
 pub fn session_host(request: &str) -> Result<String, String> {
@@ -147,7 +149,15 @@ pub fn session_host(request: &str) -> Result<String, String> {
             &request.claim_id,
             &request.role,
         ),
+        "release" => release_seat(&state, &request.connection_id, &request.seat),
         "tokens" => set_tokens(&state, &request.host_token, &request.guest_token),
+        "rotate" => rotate_invite(&state, &request.guest_token),
+        "launch" => launch(
+            &state,
+            &request.campaign_id,
+            &request.campaign,
+            &request.saved,
+        ),
         "transcript" => append_transcript(
             &state,
             &request.connection_id,
@@ -1204,6 +1214,111 @@ fn claim_seat(
         Some(connection_id),
         false,
     )
+}
+
+/// Open a held seat. The host may free any seat, and a player only their own.
+fn release_seat(state: &HostState, connection_id: &Value, seat: &Value) -> Value {
+    let connection_id = match id_text(connection_id, "connection_id", state) {
+        Ok(id) => id,
+        Err(body) => return body,
+    };
+    let seat = match id_text(seat, "seat", state) {
+        Ok(id) => id,
+        Err(body) => return body,
+    };
+    if !state.connections.contains_key(connection_id) {
+        return no_session(state);
+    }
+    let held = state.seats.get(seat);
+    let own = held.is_some_and(|held| {
+        held.get("connection_id").and_then(Value::as_str) == Some(connection_id)
+    });
+    if !own && role_for(state, connection_id, &Value::Null) != "gm" {
+        return refusal(state, "DENIED", "open /gm to free seats".into(), None);
+    }
+    if held.is_none() {
+        return refusal(
+            state,
+            "SEAT_OPEN",
+            "that seat is already open".into(),
+            Some("seat"),
+        );
+    }
+    let mut next = state.clone();
+    next.seats.remove(seat);
+    ok(
+        "RELEASED",
+        "freed the seat".into(),
+        &next,
+        None,
+        state.connections.get(connection_id).map(String::as_str),
+        Some(connection_id),
+        false,
+    )
+}
+
+/// Replace the guest invite. Every player needs the new link, and a seat they
+/// held is still theirs when they open it.
+fn rotate_invite(state: &HostState, guest_token: &Value) -> Value {
+    let guest_token = match id_text(guest_token, "guest_token", state) {
+        Ok(token) => token,
+        Err(body) => return body,
+    };
+    let mut next = state.clone();
+    next.tokens.insert("guest".into(), json!(guest_token));
+    next.tokens.insert("rotated".into(), json!(true));
+    let guests: Vec<String> = next
+        .connections
+        .keys()
+        .filter(|id| role_for(state, id, &Value::Null) != "gm")
+        .cloned()
+        .collect();
+    for id in guests {
+        next.connections.remove(&id);
+        next.roles.remove(&id);
+        next.connection_tokens.remove(&id);
+        next.connection_claims.remove(&id);
+        next.lobby.retain(|row| row.as_str() != Some(id.as_str()));
+    }
+    ok(
+        "ROTATED",
+        "replaced the guest invite".into(),
+        &next,
+        None,
+        None,
+        None,
+        false,
+    )
+}
+
+/// Put another campaign on this table. Everyone stays connected, and a seat
+/// stays claimed when the new party has it. `saved` is that campaign's earlier
+/// session, when the table goes back to one.
+fn launch(state: &HostState, campaign_id: &Value, campaign: &Value, saved: &Value) -> Value {
+    let earlier = match parse_state(saved) {
+        Ok(earlier) => earlier,
+        Err(err) => return refusal(state, "INVALID_STATE", err, Some("saved")),
+    };
+    let resumed = campaign_id
+        .as_str()
+        .and_then(|id| earlier.campaigns.get(id))
+        .cloned();
+    let campaign = resumed.as_ref().unwrap_or(campaign);
+    let mut next = state.clone();
+    let party = party_seats(campaign);
+    next.seats
+        .retain(|seat, _| party.iter().any(|name| name == seat));
+    next.receipts = earlier.receipts;
+    next.transcript = earlier.transcript;
+    next.turn_order = Vec::new();
+    next.fail_next_save = false;
+    let mut body = save(&next, campaign_id, campaign);
+    if body.get("ok") == Some(&json!(true)) {
+        // An undo must not bring back the campaign that left the table.
+        body["state"]["previous"] = Value::Null;
+        body["code"] = json!("LAUNCHED");
+    }
+    body
 }
 
 fn set_tokens(state: &HostState, host_token: &Value, guest_token: &Value) -> Value {

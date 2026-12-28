@@ -31,6 +31,26 @@ jobs:
           path: build/quality
           if-no-files-found: warn
 
+  live-tables:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      # Rune is a git dependency. Set RUNE_TOKEN if that repository is private.
+      - name: Git access for Rune
+        if: env.HAS_RUNE_TOKEN == 'true'
+        run: git config --global url."https://x-access-token:${{ secrets.RUNE_TOKEN }}@github.com/".insteadOf "https://github.com/"
+      - uses: ./.github/actions/setup-acceptance
+      - name: Native host
+        run: cargo build --locked --manifest-path core/Cargo.toml --bin enedi_host
+      - name: Player and GM pages
+        run: bash studio/web/build.sh
+      - name: Two players and a GM in Chromium, Firefox and WebKit
+        working-directory: e2e
+        run: npx playwright test --config tables.config.ts
+
   enedi-check:
     runs-on: ubuntu-latest
     timeout-minutes: 20

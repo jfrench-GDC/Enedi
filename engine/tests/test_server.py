@@ -2004,6 +2004,7 @@ class TestLibraryAndRules(unittest.TestCase):
             self.assertTrue(state.get("party_sheets"))
             status, player, _ = host._get("/play?view=desk")
             self.assertIn(b"Library", player)
+            host._get("/gm")
             code, resumed = host._post("/api/launch", {
                 "file": "nightmare_dicebound.yaml", "fresh": False,
             })
