@@ -818,6 +818,9 @@ pub struct RulesIndex {
     pub book: usize,
 }
 
+const VOICE_ASKING: &str = "Waiting for you to allow the microphone… Esc cancels.";
+const VOICE_LISTENING: &str = "Listening… click the mic or press ⇧⌘D again when done. Esc cancels.";
+
 impl Studio {
     pub fn sample() -> Studio {
         let account = crate::account::Account::load();
@@ -2633,9 +2636,13 @@ impl Studio {
         };
         match crate::recording::Recording::start() {
             Ok(recording) => {
+                self.desk_voice_note = if recording.asking() {
+                    VOICE_ASKING
+                } else {
+                    VOICE_LISTENING
+                }
+                .into();
                 self.desk_recording = Some((desk.port, campaign, recording));
-                self.desk_voice_note =
-                    "Listening… click the mic or press ⇧⌘D again when done. Esc cancels.".into();
             }
             Err(error) => self.desk_voice_note = error,
         }
@@ -2643,6 +2650,7 @@ impl Studio {
 
     pub fn cancel_recording(&mut self) {
         self.desk_recording = None;
+        self.desk_transcription = None;
         self.desk_voice_note.clear();
     }
 
@@ -2668,15 +2676,7 @@ impl Studio {
         let token = self.desk.as_ref().unwrap().token().to_string();
         match recording.stop() {
             Ok(wav) => {
-                let (send, receive) = std::sync::mpsc::channel();
-                crate::net::background(move || {
-                    let _ = send.send(crate::table::transcribe_audio(
-                        port,
-                        &token,
-                        "audio/wav",
-                        &wav,
-                    ));
-                });
+                let receive = crate::table::transcribe_later(port, token, wav);
                 self.desk_transcription = Some((port, campaign, self.desk_face, receive));
                 self.desk_voice_note = "Transcribing…".into();
             }
@@ -2690,6 +2690,9 @@ impl Studio {
         };
         if !self.recording_at(*port, campaign) {
             self.cancel_recording();
+            true
+        } else if self.desk_voice_note == VOICE_ASKING && !recording.asking() {
+            self.desk_voice_note = VOICE_LISTENING.into();
             true
         } else if recording.finished() {
             // Auto-finish like a dictate session that hit the limit.

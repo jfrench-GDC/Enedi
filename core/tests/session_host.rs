@@ -1017,6 +1017,11 @@ fn a_recording_reaches_dictation_only_from_someone_at_the_table() {
         before["campaigns"],
         "dictation changes no table"
     );
+    assert_eq!(
+        host.snapshot()["connections"],
+        before["connections"],
+        "dictation opens no connection"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

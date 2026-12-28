@@ -181,15 +181,20 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
                 }
             })
         }
-        ("GET", "/api/voice") => with_session(host, http, |session| {
-            json_reply(200, desk_voice::status(), session.cookies.clone())
-        }),
-        ("POST", "/api/transcribe") => with_session(host, http, |session| {
-            let kind = header(http, "content-type");
-            let said = desk_voice::transcribe(&http.raw, kind, session.role == "gm");
-            let status = if said["ok"] == json!(true) { 200 } else { 400 };
-            json_reply(status, said, session.cookies.clone())
-        }),
+        // Dictation needs no seat, so it opens no connection of its own.
+        ("GET", "/api/voice") => match token_role(host, token_of(http)) {
+            Some(_) => json_reply(200, desk_voice::status(), Vec::new()),
+            None => not_joined(),
+        },
+        ("POST", "/api/transcribe") => match token_role(host, token_of(http)) {
+            Some(role) => {
+                let kind = header(http, "content-type");
+                let said = desk_voice::transcribe(&http.raw, kind, role == "host");
+                let status = if said["ok"] == json!(true) { 200 } else { 400 };
+                json_reply(status, said, Vec::new())
+            }
+            None => not_joined(),
+        },
         ("GET", "/api/stream") => with_session(host, http, |session| stream_payload(host, session)),
         ("GET", "/api/turn-status") => json_reply(200, json!({"pending": false}), Vec::new()),
         _ => with_session(host, http, |session| {
@@ -220,16 +225,22 @@ fn with_session(
     }
 }
 
+/// The token a request carries, from its link or its cookie.
+fn token_of(http: &HttpMessage) -> &str {
+    query_value(&http.query, "k")
+        .filter(|token| !token.is_empty())
+        .unwrap_or_else(|| cookie_token(header(http, "cookie")))
+}
+
+fn not_joined() -> DeskReply {
+    json_reply(403, json!({"error": "join the table first"}), Vec::new())
+}
+
 /// The largest body this request may send. A recording is larger than the rest.
 pub(crate) fn upload_limit(host: &NativeHost, http: &HttpMessage) -> usize {
-    let supplied = query_value(&http.query, "k").unwrap_or("");
-    let cookie = cookie_token(header(http, "cookie"));
-    let token = if supplied.is_empty() {
-        cookie
-    } else {
-        supplied
-    };
-    if http.method == "POST" && http.path == "/api/transcribe" && token_role(host, token).is_some()
+    if http.method == "POST"
+        && http.path == "/api/transcribe"
+        && token_role(host, token_of(http)).is_some()
     {
         crate::voice::MAX_AUDIO_BYTES
     } else {
@@ -238,19 +249,9 @@ pub(crate) fn upload_limit(host: &NativeHost, http: &HttpMessage) -> usize {
 }
 
 fn ensure_session(host: &NativeHost, http: &HttpMessage) -> Result<DeskSession, DeskReply> {
-    let supplied = query_value(&http.query, "k").unwrap_or("");
-    let cookie = cookie_token(header(http, "cookie"));
-    let token = if !supplied.is_empty() {
-        supplied
-    } else {
-        cookie
-    };
+    let token = token_of(http);
     let Some(role) = token_role(host, token) else {
-        return Err(json_reply(
-            403,
-            json!({"error": "join the table first"}),
-            Vec::new(),
-        ));
+        return Err(not_joined());
     };
     let cookies_in = header(http, "cookie");
     let held_id = cookie_named(cookies_in, CONN_COOKIE);
