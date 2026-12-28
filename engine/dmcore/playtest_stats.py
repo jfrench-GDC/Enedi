@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -881,6 +882,33 @@ def seated_fingerprint(campaign) -> dict:
     return _legacy_fingerprint(campaign)
 
 
+_MINTED_FACT = re.compile(r"f_[0-9a-f]{12}")
+_TICKET = re.compile(r"([a-z]+)_[0-9a-f]{12}")
+
+
+def _fact_identity(fact) -> str:
+    """An authored fact by its id, and one the table recorded by what it says.
+
+    The table mints a random ticket for a note it writes during play. A replay
+    mints another, so the ticket is not part of the seated result.
+    """
+    if _MINTED_FACT.fullmatch(str(fact.id)):
+        return f"{fact.kind}:{fact.text}"
+    return fact.id
+
+
+def _without_tickets(value):
+    """Entity data with each random blow, roll, or note ticket cut to its kind."""
+    if isinstance(value, dict):
+        return {key: _without_tickets(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_without_tickets(item) for item in value]
+    if isinstance(value, str):
+        ticket = _TICKET.fullmatch(value)
+        return ticket.group(1) if ticket else value
+    return value
+
+
 def _fingerprint_snapshot(campaign) -> dict:
     """Raw campaign rows. Rust decides the canonical fingerprint."""
     state = campaign.procedure_state if isinstance(campaign.procedure_state, dict) else {}
@@ -907,7 +935,7 @@ def _fingerprint_snapshot(campaign) -> dict:
             for record in campaign.roll_log
         ],
         "facts": [
-            {"id": fact.id, "known_by": list(fact.known_by or [])}
+            {"id": _fact_identity(fact), "known_by": list(fact.known_by or [])}
             for fact in campaign.facts
         ],
         "inventories": [
@@ -915,7 +943,8 @@ def _fingerprint_snapshot(campaign) -> dict:
             for entity in campaign.entities.values()
         ],
         "entities": [
-            {"id": entity.id, "kind": entity.kind, "name": entity.name, "data": entity.data}
+            {"id": entity.id, "kind": entity.kind, "name": entity.name,
+             "data": _without_tickets(entity.data)}
             for entity in campaign.entities.values()
         ],
         "offers": _offers(campaign, raw=True),
@@ -943,8 +972,8 @@ def _legacy_fingerprint(campaign) -> dict:
         for record in campaign.roll_log
     ]
     facts = [
-        [fact.id, sorted(fact.known_by or [])]
-        for fact in sorted(campaign.facts, key=lambda fact: fact.id)
+        [_fact_identity(fact), sorted(fact.known_by or [])]
+        for fact in sorted(campaign.facts, key=_fact_identity)
     ]
     inventories = {
         entity.id: list(entity.inventory or [])
@@ -1023,7 +1052,9 @@ def replay_playthrough(store: StateStore, campaign_id: str) -> dict[str, Any]:
     state = c.procedure_state if isinstance(c.procedure_state, dict) else {}
     pending = state.get("pending") if isinstance(state.get("pending"), dict) else {}
     runtime = c.runtime if isinstance(c.runtime, dict) else {}
-    nested = isinstance(runtime.get("procedures"), dict)
+    # These pins sit beside a check pin. The first owned command names the
+    # executor, so an earlier catalog command was recorded without one.
+    nested = any(isinstance(runtime.get(name), dict) for name in ("procedures", "dicebound"))
     seated = (
         runtime.get("kind") == "procedures"
         or bool(state)

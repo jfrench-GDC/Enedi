@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from dmcore import core_bridge, procedures
-from dmcore.dice import Roller
+from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError, UnaffordableError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.scenario import Scenario
@@ -368,11 +368,13 @@ def _pin_dock_replay(scenario, engine, store):
 
 
 def _seat_dock(seed):
-    scenario, engine, store = dock()
+    # A replay rebuilds the table from its seed, and the seed also places clues.
+    scenario, _, store = dock()
+    campaign = scenario.build_campaign("seated-dock", seed=seed)
+    campaign.seed = seed
+    store.create_campaign(campaign)
+    engine = Engine(campaign, store=store, roller=Roller(seed=seed))
     _pin_dock_replay(scenario, engine, store)
-    engine.campaign.seed = seed
-    engine.roller = Roller(seed=seed)
-    store.save(engine.campaign)
     return scenario, engine, store
 
 
@@ -396,8 +398,7 @@ def _ready_knife_and_townsman(engine):
 
 
 def test_requirement_15_dicebound_pool_parks_before_the_faces():
-    scenario, engine, store = dock()
-    _pin_dock_replay(scenario, engine, store)
+    scenario, engine, store = _seat_dock(1)
     before_pool = deepcopy(engine._resolve("pc").data.get("pool"))
     before_dice = deepcopy(engine._resolve("pc").data.get("dice"))
     with core_bridge.python_gameplay_disabled():
@@ -408,7 +409,7 @@ def test_requirement_15_dicebound_pool_parks_before_the_faces():
         assert saved.entities["pc"].data.get("pool") == before_pool
         assert saved.entities["pc"].data.get("dice") == before_dice
         assert saved.procedure_state["pending"]["route"] == "roll_round"
-        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        restored = Engine(saved, store=store, roller=roller_from_campaign(saved))
         with pytest.raises(EngineError, match="Waiting for the roll"):
             restored.spend_face_point("pc", "ash", 2, "Insight", command_id="face-while-pool")
         pool = restored.roll_round("pc", command_id="pool-round")
@@ -434,7 +435,7 @@ def test_requirement_15_dicebound_strike_parks_before_the_cost_and_the_die(tmp_p
         assert saved.entities["pc"].data["pool"] == before_pool
         assert saved.entities["enemy-Red Townsman"].hp == before_hp
         assert saved.procedure_state["pending"]["route"] == "strike"
-        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        restored = Engine(saved, store=store, roller=roller_from_campaign(saved))
         struck = restored.strike("pc", "red townsman", attribute="Brawn", command_id="fist")
         assert struck["d20"] >= 1
         assert restored._resolve("pc").data["pool"].get("Brawn", 0) == before_pool.get("Brawn", 0) - 1
@@ -830,7 +831,7 @@ def test_requirement_15_dicebound_card_look_study_and_improvise_park_before_the_
         assert saved.entities["pc"].data["pool"] == before_pool
         assert saved.entities["enemy-Red Townsman"].hp == before_hp
         assert saved.procedure_state["pending"]["route"] == "use_ability"
-        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        restored = Engine(saved, store=store, roller=roller_from_campaign(saved))
         played = restored.use_ability(
             "pc", "knife", "hard_stab", target="red townsman", command_id="stab",
         )
@@ -854,7 +855,7 @@ def test_requirement_15_dicebound_card_look_study_and_improvise_park_before_the_
         saved = store.load_campaign(engine.campaign.id)
         assert saved.entities["pc"].data["pool"] == before_pool
         assert saved.procedure_state["pending"]["route"] == "look"
-        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        restored = Engine(saved, store=store, roller=roller_from_campaign(saved))
         looked = restored.look("pc", command_id="look")
         assert looked["kind"] == "look"
         assert restored._resolve("pc").data["pool"].get("Vision", 0) == before_pool.get("Vision", 0) - 1
@@ -875,7 +876,7 @@ def test_requirement_15_dicebound_card_look_study_and_improvise_park_before_the_
         saved = store.load_campaign(engine.campaign.id)
         assert saved.entities["pc"].data["pool"] == before_pool
         assert saved.procedure_state["pending"]["route"] == "study"
-        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        restored = Engine(saved, store=store, roller=roller_from_campaign(saved))
         studied = restored.study_mark("pc", "barrel", command_id="study")
         assert studied["kind"] == "study"
         assert "Vision" not in (restored._resolve("pc").data.get("pool") or {})
@@ -898,7 +899,7 @@ def test_requirement_15_dicebound_card_look_study_and_improvise_park_before_the_
         assert saved.entities["pc"].data["pool"] == before_pool
         assert saved.entities["nail-board"].data.get("uses") == 1
         assert saved.procedure_state["pending"]["route"] == "improvise"
-        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        restored = Engine(saved, store=store, roller=roller_from_campaign(saved))
         swung = restored.improvise(
             "pc", "nail-board", "Swing", target="red townsman", command_id="swing",
         )
@@ -935,7 +936,7 @@ def test_requirement_15_dicebound_card_look_study_and_improvise_spend_a_set_pool
         assert saved.entities["pc"].data["pool"] == before_pool
         assert saved.entities["enemy-Red Townsman"].hp == before_hp
         assert saved.procedure_state["pending"]["route"] == "use_ability"
-        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        restored = Engine(saved, store=store, roller=roller_from_campaign(saved))
         played = restored.use_ability(
             "pc", "knife", "hard_stab", target="red townsman", command_id="stab",
         )
@@ -958,7 +959,7 @@ def test_requirement_15_dicebound_card_look_study_and_improvise_spend_a_set_pool
         saved = store.load_campaign(engine.campaign.id)
         assert saved.entities["pc"].data["pool"] == {"Vision": 2}
         assert saved.procedure_state["pending"]["route"] == "look"
-        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        restored = Engine(saved, store=store, roller=roller_from_campaign(saved))
         looked = restored.look("pc", command_id="look")
         assert looked["kind"] == "look"
         assert restored._resolve("pc").data["pool"] == {"Vision": 1}
@@ -978,7 +979,7 @@ def test_requirement_15_dicebound_card_look_study_and_improvise_spend_a_set_pool
         saved = store.load_campaign(engine.campaign.id)
         assert saved.entities["pc"].data["pool"] == {"Vision": 1, "Insight": 1}
         assert saved.procedure_state["pending"]["route"] == "study"
-        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        restored = Engine(saved, store=store, roller=roller_from_campaign(saved))
         studied = restored.study_mark("pc", "barrel", command_id="study")
         assert studied["kind"] == "study"
         assert "Vision" not in (restored._resolve("pc").data.get("pool") or {})
@@ -1001,7 +1002,7 @@ def test_requirement_15_dicebound_card_look_study_and_improvise_spend_a_set_pool
         assert saved.entities["pc"].data["pool"] == {"Brawn": 2}
         assert saved.entities["nail-board"].data.get("uses") == 1
         assert saved.procedure_state["pending"]["route"] == "improvise"
-        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        restored = Engine(saved, store=store, roller=roller_from_campaign(saved))
         swung = restored.improvise(
             "pc", "nail-board", "Swing", target="red townsman", command_id="swing",
         )

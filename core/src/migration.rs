@@ -77,7 +77,27 @@ fn face_value(v: &Value, path: &str) -> Result<FaceValue, String> {
             .ok_or_else(|| format!("{path}/symbol: expected text"))?;
         return Ok(FaceValue::Symbol(symbol.into()));
     }
-    Err(format!("{path}: expected a number, a symbol or blank"))
+    if keys == ["pips"] {
+        let rows = obj["pips"]
+            .as_object()
+            .ok_or_else(|| format!("{path}/pips: expected named pip counts"))?;
+        let mut pips = crate::symbol_dice::Pips::new();
+        for (name, value) in rows {
+            if !atom(name) {
+                return Err(format!("{path}/pips: unknown attribute {name}"));
+            }
+            let count = whole(value, &format!("{path}/pips/{name}"))?;
+            if count <= 0 {
+                return Err(format!("{path}/pips/{name}: expected positive pips"));
+            }
+            pips.insert(name.clone(), count);
+        }
+        crate::symbol_dice::checked_total(&pips).map_err(|why| format!("{path}/pips: {why}"))?;
+        return Ok(crate::symbol_dice::face_value(&pips));
+    }
+    Err(format!(
+        "{path}: expected a number, a symbol, pips, or blank"
+    ))
 }
 
 fn faces(v: &Value, path: &str) -> Result<Vec<Face>, String> {
@@ -573,30 +593,25 @@ fn pip_face(value: &Value, path: &str, cap: u32) -> Result<Face, String> {
             weight: 1,
         });
     }
-    let mut pips = BTreeMap::new();
-    let mut total = 0u32;
-    for (name, count) in face {
+    let mut pips = crate::symbol_dice::Pips::new();
+    for (name, value) in face {
         if !atom(name) {
             return Err(format!("{path}: unknown attribute {name}"));
         }
-        let n = whole(count, &format!("{path}/{name}"))?;
-        if n < 1 {
-            return Err(format!("{path}/{name}: expected a positive pip count"));
+        let count = whole(value, &format!("{path}/{name}"))?;
+        if count <= 0 {
+            return Err(format!("{path}/{name}: expected positive pips"));
         }
-        let n = u32::try_from(n)
-            .map_err(|_| format!("{path}/{name}: expected a positive pip count"))?;
-        total = total.saturating_add(n);
-        pips.insert(name.clone(), i64::from(n));
+        pips.insert(name.clone(), count);
     }
-    if total > cap {
+    let total = crate::symbol_dice::checked_total(&pips).map_err(|why| format!("{path}: {why}"))?;
+    if total > i64::from(cap) {
         return Err(format!("{path}: a face may hold at most {cap} points"));
     }
-    let value = if pips.len() == 1 && pips.values().next() == Some(&1) {
-        FaceValue::Symbol(pips.keys().next().cloned().unwrap_or_default())
-    } else {
-        FaceValue::Pips(pips)
-    };
-    Ok(Face { value, weight: 1 })
+    Ok(Face {
+        value: crate::symbol_dice::face_value(&pips),
+        weight: 1,
+    })
 }
 
 fn import_dice(body: &Value, draft: &mut Ruleset, owned: &mut Owned) -> Result<(), String> {

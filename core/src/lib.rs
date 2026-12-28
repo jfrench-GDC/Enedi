@@ -44,6 +44,7 @@ pub mod sheet;
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
+mod symbol_dice;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
 pub mod voice;
@@ -205,6 +206,11 @@ mod python {
     fn compile_bundle(source: &str) -> PyResult<String> {
         let value: Value = decode(source)?;
         Ok(document::compile_bundle(&value).to_string())
+    }
+    #[pyfunction]
+    fn host_plan(source: &str) -> PyResult<String> {
+        let value: Value = decode(source)?;
+        Ok(document::host_plan(&value).to_string())
     }
     #[pyfunction]
     fn margin(total: i64, against: i64) -> PyResult<i64> {
@@ -665,6 +671,7 @@ mod python {
         m.add_function(wrap_pyfunction!(wave3_document, m)?)?;
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(compile_bundle, m)?)?;
+        m.add_function(wrap_pyfunction!(host_plan, m)?)?;
         m.add_function(wrap_pyfunction!(margin, m)?)?;
         m.add_function(wrap_pyfunction!(succeeds, m)?)?;
         m.add_function(wrap_pyfunction!(can_afford, m)?)?;
