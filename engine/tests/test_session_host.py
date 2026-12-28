@@ -16,9 +16,9 @@ import urllib.error
 import urllib.request
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from dmcore import gm_desk
+from dmcore import gm_desk, session_host
 from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError
 from dmcore.procedures import ProcedureError
@@ -107,6 +107,33 @@ class SessionHostTests(unittest.TestCase):
         refused = host.submit("bram", {"type": "end_turn"})
         self.assertEqual(refused["code"], "NO_SESSION")
         self.assertEqual(host.state["campaigns"]["dock-campaign"]["hp"], 4)
+
+    def test_a_question_in_flight_does_not_undo_a_detach(self):
+        """A dropped stream detaches a seat while another request asks the gate."""
+        questions = {
+            "gate": lambda host: host.gate("ada"),
+            "view": lambda host: host.view("ada"),
+            "prompt": lambda host: host.prompt("ada"),
+            "project": lambda host: host.project("ada"),
+        }
+        for op, ask in questions.items():
+            with self.subTest(op=op):
+                host = SessionHost()
+                host.save("dock-campaign", _campaign())
+                host.attach("ada", "dock-campaign")
+                host.attach("bram", "dock-campaign")
+                real = session_host._call
+
+                def detach_first(request):
+                    body = real(request)
+                    if request["op"] == op:
+                        host.detach("bram")
+                    return body
+
+                with patch.object(session_host, "_call", detach_first):
+                    ask(host)
+                self.assertFalse(host.gate("bram")["ok"])
+                self.assertTrue(host.gate("ada")["ok"])
 
     def test_an_unknown_campaign_and_a_bad_op_leave_the_host_unchanged(self):
         host = SessionHost()

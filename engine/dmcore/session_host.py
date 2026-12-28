@@ -15,6 +15,7 @@ import json
 from .procedures import ProcedureError
 
 CLI_CONNECTION = "cli"
+_READ_ONLY_OPS = frozenset({"view", "gate", "prompt", "project"})
 
 # These requests carry a campaign's event log without reading or showing it.
 _LOG_ONLY_CARRIED = frozenset({"save", "gate", "attach", "claim", "detach"})
@@ -387,13 +388,16 @@ class SessionHost:
         receipts = self.state.get("receipts")
         if self._restored or not isinstance(receipts, dict) or op == "persist":
             body = send({"op": op, "state": self.state, **fields})
-            self._restored = False
         else:
             stored = self._receipt_for(fields.get("command"))
             sent = {fields["command"]["id"]: stored} if stored is not None else {}
             body = send({"op": op, "state": {**self.state, "receipts": sent}, **fields})
             body["state"]["receipts"] = {**receipts, **(body["state"].get("receipts") or {})}
-        self.state = body["state"]
+        # A question changes nothing. Writing its older copy back would undo a
+        # detach that another request made while the host was answering.
+        if op not in _READ_ONLY_OPS:
+            self.state = body["state"]
+            self._restored = False
         return body
 
 
