@@ -723,6 +723,33 @@ pub(crate) fn people_at<'a>(campaign: &'a Value, place: &str) -> Vec<&'a Value> 
         .collect()
 }
 
+/// The enemies the scenario puts in one place, and whether each is defeated.
+pub(crate) fn foes_at(campaign: &Value, place: &str) -> Vec<(Value, bool)> {
+    let defeated = &campaign["progress"]["defeated"];
+    let mut out = Vec::new();
+    for fight in rows(document(campaign), "encounters")
+        .filter(|row| text(row, "location") == place && !place.is_empty())
+    {
+        for foe in rows(fight, "enemies") {
+            let name = text(foe, "name");
+            let id = match text(foe, "id") {
+                "" => format!("enemy-{name}"),
+                id => id.to_string(),
+            };
+            let beaten = [text(fight, "id"), text(fight, "name"), &id, name]
+                .iter()
+                .any(|name| holds(defeated, name));
+            out.push((
+                json!({"id": id, "name": if name.is_empty() { &id } else { name },
+                    "kind": "enemy", "present": true, "location": place,
+                    "hidden": flag(foe, "hidden"), "template": text(foe, "template")}),
+                beaten,
+            ));
+        }
+    }
+    out
+}
+
 pub fn document(campaign: &Value) -> &Value {
     match campaign.get("scenario") {
         Some(doc) if doc.is_object() => doc,

@@ -767,8 +767,9 @@ fn apply_attached(
     let mut seen = command.clone();
     if matches!(seen["type"].as_str(), Some("play" | "answer")) {
         let actor = seen["actor"].as_str().unwrap_or("").to_string();
+        let target = seen["target"].as_str().unwrap_or("").to_string();
         if campaign["scenario"].is_object() && scenario_play::seats(campaign).contains(&actor) {
-            match seat_view::view(campaign, &actor, "pc", &Value::Null) {
+            match seat_view::command_view(campaign, &actor, &target) {
                 Ok(view) => seen["view"] = view,
                 Err(err) => return refusal(state, "REFUSED", err, None),
             }

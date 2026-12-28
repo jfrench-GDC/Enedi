@@ -164,6 +164,12 @@ fn people(campaign: &Value) -> Vec<Value> {
                 out.push(person(id, name, "npc", place, row["hidden"] == true));
             }
         }
+        for (mut row, beaten) in scenario_play::foes_at(campaign, place) {
+            if !out.iter().any(|seen| seen["id"] == row["id"]) {
+                row["alive"] = json!(!beaten);
+                out.push(row);
+            }
+        }
     }
     out
 }
@@ -198,6 +204,16 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
     Ok(session)
 }
 
+/// The view the rules check an action against. Only the enemy it is aimed at may
+/// stand beside the party, so an effect on everyone stays on the players.
+pub fn command_view(campaign: &Value, seat: &str, target: &str) -> Result<Value, String> {
+    let mut view = view(campaign, seat, "pc", &Value::Null)?;
+    if let Some(seats) = view["seats"].as_array_mut() {
+        seats.retain(|row| row["kind"] == "pc" || row["id"] == target);
+    }
+    Ok(view)
+}
+
 /// What one seat may read and do. `kind` is `pc` or `gm`.
 pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result<Value, String> {
     let document = document_of(campaign);
@@ -220,8 +236,11 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         }
     }
     let people = people(campaign);
-    let party: Vec<&Value> = people.iter().filter(|row| row["kind"] == "pc").collect();
-    let present = party.iter().any(|row| row["id"] == seat);
+    // A blow may be aimed at an enemy, so those stand beside the party here.
+    let seats: Vec<&Value> = people.iter().filter(|row| row["kind"] != "npc").collect();
+    let present = seats
+        .iter()
+        .any(|row| row["id"] == seat && row["kind"] == "pc");
     let here = stood(campaign, seat);
     let resources = by_id(&document, "resources");
     let profile: Map<String, Value> = by_id(&document, "values")
@@ -231,7 +250,7 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     let mut view = json!({
         "actor": seat, "kind": kind, "present": present, "alive": true, "down": false,
         "ends": true, "ended": scenario_play::over(campaign), "pending": pending, "location": here,
-        "seats": party, "scene_actors": people,
+        "seats": seats, "scene_actors": people,
         "procedures": procedures, "instruments": list("instruments"),
         "resources": resources, "tracks": by_id(&document, "tracks"),
         "zones": held("zones", json!({})), "zone_meta": list("zones"), "cards": list("cards"),

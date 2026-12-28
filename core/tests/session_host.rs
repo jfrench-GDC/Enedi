@@ -1136,11 +1136,19 @@ fn sheet_scenario(folder: &std::path::Path) -> std::path::PathBuf {
     };
     let scenario = json!({
         "id": "dock", "title": "Dock", "starting_location": "quay",
-        "locations": [{"id": "quay", "name": "The Quay", "description": "Wet boards."}],
+        "locations": [{"id": "quay", "name": "The Quay", "description": "Wet boards.", "exits": ["loft"]},
+                      {"id": "loft", "name": "The Loft", "description": "Dry boards."}],
         "party": [
             {"id": "ada", "name": "Ada", "fields": {"focus": 3, "depth": 5}},
             {"id": "bo", "name": "Bo", "fields": {"focus": 9}},
         ],
+        "npcs": [
+            {"id": "mira", "name": "Mira", "location": "quay"},
+            {"id": "lurker", "name": "Lurker", "location": "quay", "hidden": true},
+            {"id": "far", "name": "Far", "location": "loft"},
+        ],
+        "encounters": [{"id": "fight", "name": "The Fight", "location": "quay", "enemies": [
+            {"id": "eel", "name": "Eel", "hp": 4, "ac": 10}]}],
         "procedures": {
             "version": 1, "revision": "1",
             "resources": [
@@ -1152,6 +1160,9 @@ fn sheet_scenario(folder: &std::path::Path) -> std::path::PathBuf {
                 action("push", 2, "resource.depth"),
                 {"id": "aid", "label": "aid", "player_action": true, "inputs": [], "outputs": [],
                  "steps": [{"op": "adjust", "resource": "focus", "target": "other", "amount": 2}]},
+                {"id": "hail", "label": "hail", "player_action": true, "target": "other_actor",
+                 "inputs": [], "outputs": [],
+                 "steps": [{"op": "adjust", "resource": "store", "amount": 1}]},
             ],
         },
     });
@@ -1234,5 +1245,25 @@ fn a_table_plays_the_numbers_on_each_characters_sheet() {
     assert_eq!((kept(0), kept(1)), (json!(1), json!(11)));
     let (status, _, _) = act(&ada, "aid", "four", Some("nobody"));
     assert_eq!(status, 400);
+
+    // An action can be aimed at anyone in the scene who is not hidden or beaten.
+    let hailed = || {
+        let state = desk_call(addr, &ada, "GET", "/api/state", "").1;
+        let rows = state["authored"]["actions"].as_array().unwrap().clone();
+        let row = rows.into_iter().find(|row| row["id"] == "hail").unwrap();
+        let ids = row["targets"].as_array().unwrap().iter();
+        ids.map(|row| row["id"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hailed(), ["bo", "mira", "eel"]);
+    let (status, reply, _) = act(&ada, "hail", "five", Some("mira"));
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(panel(&ada).3, 6);
+    assert_eq!(act(&ada, "hail", "six", Some("lurker")).0, 400);
+    let (_, _, gm) = desk_call(addr, "dm_token=host-token", "GET", "/api/state", "");
+    let body = json!({"type": "defeat", "enemy": "eel", "command_id": "beaten"}).to_string();
+    let (status, reply, _) = desk_call(addr, &gm, "POST", "/api/act", &body);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(hailed(), ["bo", "mira"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
