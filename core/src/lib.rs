@@ -19,6 +19,7 @@ pub mod host_http;
 pub mod host_store;
 pub mod kernel;
 pub mod knowledge;
+pub mod library;
 pub mod media;
 pub mod migration;
 #[cfg(not(target_arch = "wasm32"))]
@@ -33,6 +34,7 @@ pub mod pack;
 pub mod pack_harvest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pack_launch;
+pub mod packages;
 pub mod piles;
 pub mod platform;
 pub mod protocol;

@@ -1093,6 +1093,33 @@ mod tests {
             rt.find("community-update").is_some(),
             "a newer approved version offers an update"
         );
+
+        let store = &mut rt.state.platform.store;
+        store.installed[0].version = 2;
+        store.kept.insert("k1".into(), vec![1]);
+        store.pins.insert(
+            "k1".into(),
+            enedi_core::packages::Pin {
+                scenario: enedi_core::packages::Edition {
+                    listing_key: "k1".into(),
+                    version: 1,
+                    ..Default::default()
+                },
+                dependencies: Vec::new(),
+            },
+        );
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("community-update").is_none());
+        assert!(rt.find("community-roll-back-1").is_some());
+        assert!(
+            rt.find("community-upgrade-campaign").is_some(),
+            "a campaign on an earlier version can be moved on purpose"
+        );
+        rt.state.platform.store.pins.clear();
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("community-upgrade-campaign").is_none());
     }
 
     #[test]

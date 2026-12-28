@@ -43,6 +43,7 @@ pub struct Cover {
 
 #[derive(Clone, Debug)]
 pub struct Package {
+    pub manifest: Value,
     pub files: Vec<PackageFile>,
     pub cover: Option<Cover>,
 }
@@ -176,6 +177,7 @@ pub fn read_package(bytes: &[u8], kind: &str, item_id: &str) -> Result<Package, 
             "The package does not match the item being submitted.",
         ));
     }
+    crate::packages::dependencies(&manifest).map_err(Rejected::new)?;
     let mut files = Vec::new();
     for (path, data) in &entries {
         if path == "enedi.json" {
@@ -222,7 +224,11 @@ pub fn read_package(bytes: &[u8], kind: &str, item_id: &str) -> Result<Package, 
                 ext: f.ext.clone(),
             })
         });
-    Ok(Package { files, cover })
+    Ok(Package {
+        manifest,
+        files,
+        cover,
+    })
 }
 
 fn fnv(text: &str, seed: u32) -> u32 {

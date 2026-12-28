@@ -773,7 +773,10 @@ requirements:
   - Intentional campaign upgrades.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: cargo:core/tests/packages.rs::requirement_53_a_package_goes_from_seller_to_a_campaign_that_keeps_its_version
+  status: partial
+  notes: The named test takes one rule set and one scenario from the seller's files through the Shop service into a buyer's library, then updates, rolls back and moves a saved campaign on the native host. The live store has not been exercised, and the product owner has not signed this off.
 - id: '54'
   title: Final release approval
   acceptance:

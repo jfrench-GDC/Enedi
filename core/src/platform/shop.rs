@@ -7,6 +7,8 @@ use super::checks::{
     ai_flags, clean_credits, clean_declarations, duplicate_flags, find_duplicates, fingerprint,
     parse_ai_reply, read_package, risk_of, seller_flags, Rejected, MAX_PACKAGE_BYTES,
 };
+use crate::packages::{compile_note, dependencies, listing_key, Dependency};
+
 use super::sign::{b64_decode, sha256_hex, sign_object_url, sign_object_url_for};
 use super::{account_of, HttpError, PlatformState};
 
@@ -37,6 +39,65 @@ fn object_bytes(state: &PlatformState, key: &str) -> Option<Vec<u8>> {
         .get(key)
         .and_then(Value::as_str)
         .and_then(b64_decode)
+}
+
+/// The approved submission of `need`'s listing, when it is new enough.
+fn approved_listing<'a>(state: &'a PlatformState, need: &Dependency) -> Option<&'a Value> {
+    state.submissions.values().find(|row| {
+        row.get("status").and_then(Value::as_str) == Some("approved")
+            && row
+                .get("version")
+                .and_then(Value::as_i64)
+                .is_some_and(|version| version >= need.version)
+            && key_of(row) == need.listing_key
+    })
+}
+
+fn key_of(row: &Value) -> String {
+    let text = |name: &str| row.get(name).and_then(Value::as_str).unwrap_or("");
+    listing_key(text("owner_id"), text("kind"), text("item_id"))
+}
+
+/// Every listing a package needs, or a refusal naming the first one the Shop
+/// does not offer.
+fn needed_listings(state: &PlatformState, manifest: &Value) -> Result<Vec<Value>, HttpError> {
+    let needs = dependencies(manifest).map_err(|message| HttpError::new(422, message))?;
+    needs
+        .iter()
+        .map(|need| {
+            let row = approved_listing(state, need).ok_or_else(|| {
+                HttpError::new(
+                    409,
+                    format!(
+                        "This needs {} version {} or later, which is not in the Shop.",
+                        need.title, need.version
+                    ),
+                )
+            })?;
+            Ok(json!({
+                "id": row.get("id"),
+                "listing_key": need.listing_key,
+                "kind": row.get("kind"),
+                "item_id": row.get("item_id"),
+                "title": row.get("title"),
+                "version": row.get("version"),
+            }))
+        })
+        .collect()
+}
+
+/// Whether this account has installed some version of the listing `row` is in.
+fn owns_listing(state: &PlatformState, who: &Value, row: &Value) -> bool {
+    let key = key_of(row);
+    state.entitlements.values().any(|held| {
+        held.get("account_id") == who.get("id")
+            && held.get("owned") == Some(&json!(true))
+            && held
+                .get("submission_id")
+                .and_then(Value::as_str)
+                .and_then(|id| state.submissions.get(id))
+                .is_some_and(|held| key_of(held) == key)
+    })
 }
 
 pub fn start(
@@ -224,6 +285,7 @@ fn run_checks(
     let item_id = row.get("item_id").and_then(Value::as_str).unwrap_or("");
     let pkg = read_package(&bytes, kind, item_id)
         .map_err(|Rejected(message)| HttpError::new(422, message))?;
+    needed_listings(state, &pkg.manifest)?;
     let fp = fingerprint(&pkg);
     let mut cover_key = String::new();
     if let Some(cover) = &pkg.cover {
@@ -319,6 +381,22 @@ fn run_checks(
                 declarations.get("ai_details").and_then(Value::as_str).unwrap_or("")
             ),
         }));
+    }
+    if kind == "ruleset" {
+        let main = pkg.manifest.get("main").and_then(Value::as_str);
+        let note = pkg
+            .files
+            .iter()
+            .find(|file| Some(file.path.as_str()) == main)
+            .and_then(|file| std::str::from_utf8(&file.data).ok())
+            .and_then(compile_note);
+        if let Some(note) = note {
+            flags.push(json!({
+                "level": "medium",
+                "code": "does_not_compile",
+                "message": format!("Its procedures do not compile: {note}"),
+            }));
+        }
     }
     if fp.get("words").and_then(Value::as_u64).unwrap_or(0) < 150 {
         flags.push(json!({
@@ -461,7 +539,11 @@ pub fn download(
     let owner = row.get("owner_id").and_then(Value::as_str);
     let who_id = who.get("id").and_then(Value::as_str);
     let admin = who.get("admin").and_then(Value::as_bool) == Some(true);
-    if row.get("status").and_then(Value::as_str) != Some("approved") && owner != who_id && !admin {
+    // A newer version replaces the listing. Someone who has the older one can
+    // still fetch it for a campaign that plays on it.
+    let status = row.get("status").and_then(Value::as_str);
+    let kept = status == Some("superseded") && owns_listing(state, who, row);
+    if status != Some("approved") && !kept && owner != who_id && !admin {
         return Err(HttpError::new(404, "Not available."));
     }
     let key = row.get("package_key").and_then(Value::as_str).unwrap_or("");
@@ -657,7 +739,7 @@ pub fn install(
     secret: &[u8],
     now: i64,
 ) -> Result<(PlatformState, Value), HttpError> {
-    let info = download(state, who, body, secret, now)?;
+    let mut info = download(state, who, body, secret, now)?;
     let listing_key = body
         .get("listing_key")
         .and_then(Value::as_str)
@@ -667,27 +749,30 @@ pub fn install(
     let key = super::sign::verify_object_url_for(secret, url, now, "GET")
         .map_err(|message| HttpError::new(403, message))?;
     let bytes = object_bytes(state, &key).ok_or_else(|| HttpError::new(404, "Not available."))?;
-    let expected = info.get("sha256").and_then(Value::as_str).unwrap_or("");
+    let text = |name: &str| {
+        info.get(name)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let (expected, kind, item_id) = (text("sha256"), text("kind"), text("item_id"));
     if sha256_hex(&bytes) != expected {
         return Err(HttpError::new(
             422,
             "The download didn't match its checksum. Try again.",
         ));
     }
-    let kind = info.get("kind").and_then(Value::as_str).unwrap_or("");
-    let item_id = info.get("item_id").and_then(Value::as_str).unwrap_or("");
-    if read_package(&bytes, kind, item_id).is_err() {
-        if previous.is_some() {
-            return Err(HttpError::new(
-                422,
-                "It downloaded, but Studio couldn't open it. The previous edition stays installed.",
-            ));
-        }
-        return Err(HttpError::new(
+    let package = read_package(&bytes, &kind, &item_id).map_err(|_| {
+        HttpError::new(
             422,
-            "It downloaded, but Studio couldn't open it.",
-        ));
-    }
+            if previous.is_some() {
+                "It downloaded, but Studio couldn't open it. The previous edition stays installed."
+            } else {
+                "It downloaded, but Studio couldn't open it."
+            },
+        )
+    })?;
+    let needed = needed_listings(state, &package.manifest)?;
     let mut next = state.clone();
     next.installed.insert(
         listing_key.to_string(),
@@ -709,9 +794,11 @@ pub fn install(
             "account_id": who.get("id"),
             "listing_key": listing_key,
             "submission_id": info.get("id"),
+            "version": info.get("version"),
             "owned": true,
         }),
     );
+    info["dependencies"] = json!(needed);
     Ok((next, info))
 }
 
@@ -729,6 +816,7 @@ pub fn player_view(state: &PlatformState) -> Value {
                 "summary": row.get("summary"),
                 "credits": row.get("credits"),
                 "version": row.get("version"),
+                "listing_key": key_of(row),
                 "owner_name": row.get("owner_name"),
                 "package_bytes": row.get("package_bytes"),
                 "package_sha256": row.get("package_sha256"),

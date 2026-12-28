@@ -48,6 +48,11 @@ impl CatalogWorker {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
+        // A campaign on an earlier package version plays that version's files.
+        // The desk goes on serving the library in DM_CONTENT.
+        if let Ok(content) = std::env::var("ENEDI_TABLE_CONTENT") {
+            command.env("DM_CONTENT", content);
+        }
         if reset {
             command.arg("--reset");
         }
@@ -125,7 +130,7 @@ impl Drop for CatalogWorker {
     }
 }
 
-fn catalog_database(database: &str) -> String {
+pub(crate) fn catalog_database(database: &str) -> String {
     format!("{database}.catalog.sqlite")
 }
 

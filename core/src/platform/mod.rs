@@ -1390,6 +1390,144 @@ mod tests {
         assert!(!logs.contains(SECRET));
     }
 
+    fn package(kind: &str, item_id: &str, main: &str, text: &str, needs: Value) -> Vec<u8> {
+        let mut cursor = Cursor::new(Vec::new());
+        let mut zip = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default();
+        let manifest = json!({
+            "format": 2, "kind": kind, "item_id": item_id, "main": main, "dependencies": needs,
+        });
+        zip.start_file("enedi.json", options).unwrap();
+        zip.write_all(manifest.to_string().as_bytes()).unwrap();
+        zip.start_file(main, options).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+        zip.finish().unwrap();
+        cursor.into_inner()
+    }
+
+    fn shop(state: &Value, who: &str, route: &str, body: Value) -> Value {
+        call(json!({
+            "op": "shop", "route": route, "method": "POST", "now": NOW,
+            "headers": headers(who), "providers": providers(), "state": state, "body": body,
+        }))
+    }
+
+    /// Submit as seller-1 and return the submission id with the finish reply.
+    fn submit(state: &Value, kind: &str, item_id: &str, bytes: &[u8]) -> (String, Value) {
+        let hash = crate::platform::sign::sha256_hex(bytes);
+        let started = shop(
+            state,
+            "seller-1",
+            "/submit/start",
+            json!({"kind": kind, "item_id": item_id, "title": item_id,
+                   "package": {"bytes": bytes.len(), "sha256": hash}, "declarations": declared()}),
+        );
+        let id = started["result"]["id"].as_str().unwrap().to_string();
+        let uploaded = shop(
+            &started["state"],
+            "seller-1",
+            "/upload",
+            json!({"key": format!("submissions/seller-1/{id}/package.zip"), "bytes_b64": b64_encode(bytes)}),
+        );
+        let finished = shop(
+            &uploaded["state"],
+            "seller-1",
+            "/submit/finish",
+            json!({"id": id}),
+        );
+        (id, finished)
+    }
+
+    fn publish(state: &Value, kind: &str, item_id: &str, bytes: &[u8]) -> (String, Value) {
+        let (id, finished) = submit(state, kind, item_id, bytes);
+        assert_eq!(finished["ok"], true, "{}", finished["error"]);
+        let approved = shop(
+            &finished["state"],
+            "admin-1",
+            "/admin/review",
+            json!({"id": id, "action": "approve"}),
+        );
+        assert_eq!(approved["ok"], true, "{}", approved["error"]);
+        (id, approved["state"].clone())
+    }
+
+    #[test]
+    fn a_scenario_needs_its_rule_set_in_the_shop() {
+        let key = crate::packages::listing_key("seller-1", "ruleset", "tidewater");
+        let needs = |version: i64| {
+            json!([{"kind": "ruleset", "item_id": "tidewater", "title": "Tidewater",
+                    "listing_key": key, "version": version}])
+        };
+        let yaml = format!("id: dock\nruleset: tidewater\ntext:\n{}\n", prose());
+        let scenario = package("scenario", "dock", "dock.yaml", &yaml, needs(1));
+
+        let (_, missing) = submit(&json!({}), "scenario", "dock", &scenario);
+        assert_eq!(missing["status"], 409, "{missing}");
+        assert!(missing["error"].as_str().unwrap().contains("Tidewater"));
+
+        let rules = package(
+            "ruleset",
+            "tidewater",
+            "tidewater.json",
+            r#"{"id":"tidewater"}"#,
+            json!([]),
+        );
+        let (rules_id, state) = publish(&json!({}), "ruleset", "tidewater", &rules);
+        let (_, newer) = submit(
+            &state,
+            "scenario",
+            "dock",
+            &package("scenario", "dock", "dock.yaml", &yaml, needs(2)),
+        );
+        assert_eq!(newer["status"], 409);
+
+        let (id, state) = publish(&state, "scenario", "dock", &scenario);
+        let installed = shop(&state, "buyer-1", "/install", json!({"id": id}));
+        assert_eq!(installed["ok"], true, "{}", installed["error"]);
+        let needed = &installed["result"]["dependencies"];
+        assert_eq!(needed.as_array().unwrap().len(), 1);
+        assert_eq!(needed[0]["id"], rules_id.as_str());
+        assert_eq!(needed[0]["listing_key"], key.as_str());
+
+        let gone = shop(
+            &state,
+            "seller-1",
+            "/submit/withdraw",
+            json!({"id": rules_id}),
+        );
+        let refused = shop(&gone["state"], "buyer-1", "/install", json!({"id": id}));
+        assert_eq!(refused["status"], 409);
+        assert_eq!(refused["state"]["entitlements"], json!({}));
+    }
+
+    #[test]
+    fn an_owner_can_still_fetch_the_version_a_campaign_plays() {
+        let yaml = |line: &str| format!("id: dock\ntext:\n{}\n  - {line}\n", prose());
+        let edition = |line: &str| package("scenario", "dock", "dock.yaml", &yaml(line), json!([]));
+        let (first, state) = publish(&json!({}), "scenario", "dock", &edition("one"));
+        let bought = shop(&state, "buyer-1", "/install", json!({"id": first}));
+        let (second, state) = publish(&bought["state"], "scenario", "dock", &edition("two"));
+        assert_eq!(state["submissions"][&first]["status"], "superseded");
+        assert_eq!(state["submissions"][&second]["version"], 2);
+
+        let kept = shop(&state, "buyer-1", "/download", json!({"id": first}));
+        assert_eq!(kept["result"]["version"], 1, "{kept}");
+        let state = {
+            let mut state = state.clone();
+            state["accounts"]["buyer-2"] = state["accounts"]["buyer-1"].clone();
+            state
+        };
+        let stranger = shop(&state, "buyer-2", "/download", json!({"id": first}));
+        assert_eq!(stranger["status"], 404);
+        let removed = {
+            let mut state = state.clone();
+            state["submissions"][&first]["status"] = json!("removed");
+            state
+        };
+        let refused = shop(&removed, "buyer-1", "/download", json!({"id": first}));
+        assert_eq!(refused["status"], 404);
+    }
+
     #[test]
     fn a_failed_install_keeps_the_previous_edition() {
         let (bytes, hash) = scenario_zip();
