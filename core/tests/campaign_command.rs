@@ -290,7 +290,11 @@ fn a_repeated_command_does_not_tick_again_and_a_changed_payload_conflicts() {
 fn an_earlier_command_survives_a_later_one_in_the_session_they_share() {
     let run = |session: &str, id: &str| -> serde_json::Value {
         let command = json!({"schema": 1, "id": id, "type": "end_turn"});
-        serde_json::from_str(&submit(session, &command.to_string()).unwrap()).unwrap()
+        let reply = submit(session, &command.to_string()).unwrap();
+        let mut reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+        // The host that keeps the session keeps the log in it.
+        reply["session"]["command_log"] = reply["command_log"].clone();
+        reply
     };
     let first = run(&session(json!({})), "one");
     let second = run(&first["session"].to_string(), "two");

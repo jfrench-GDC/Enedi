@@ -776,6 +776,11 @@ fn apply_attached(
     if let Some(object) = saved.as_object_mut() {
         if let Some(session) = applied.get("session") {
             let mut session = session.clone();
+            // The log goes on with the session, so the next command still knows
+            // this one.
+            if let Some(log) = applied.get("command_log") {
+                session["command_log"] = log.clone();
+            }
             keep_party_session_seats(&mut session, campaign);
             tidy_log(&mut session);
             if let Some(pending) = pending_from_session(&session, &applied) {

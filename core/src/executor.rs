@@ -422,17 +422,9 @@ fn terminal(body: &Value) -> bool {
 
 fn carry_log(mut finished: Value, session: &Value) -> Value {
     if let Some(log) = session.get("command_log") {
-        keep_log(&mut finished, log.clone());
+        finished["command_log"] = log.clone();
     }
     finished
-}
-
-/// The log goes on with the session, so the next command still knows this one.
-fn keep_log(finished: &mut Value, log: Value) {
-    if let Some(session) = finished.get_mut("session").and_then(Value::as_object_mut) {
-        session.insert("command_log".into(), log.clone());
-    }
-    finished["command_log"] = log;
 }
 
 fn remember_command(mut finished: Value, session: &Value, command: &Value) -> Value {
@@ -463,7 +455,7 @@ fn remember_command(mut finished: Value, session: &Value, command: &Value) -> Va
             "events": finished.get("events").cloned().unwrap_or(json!([])),
         }),
     );
-    keep_log(&mut finished, Value::Object(log));
+    finished["command_log"] = Value::Object(log);
     finished
 }
 
