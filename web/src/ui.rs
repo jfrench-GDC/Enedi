@@ -551,6 +551,9 @@ fn journey(authored: &Value) -> String {
                 return format!("{} · down", named(row));
             }
             let health = &row["health"];
+            if health.is_null() {
+                return named(row).to_string();
+            }
             format!("{} · {} {}", named(row), named(health), health["current"])
         })
         .collect();
@@ -750,7 +753,8 @@ mod tests {
                     "statuses": ["Soaked"],
                     "tokens": [{"id": "t", "label": "Ember", "count": 2}],
                     "foes": [{"id": "e", "name": "Eel", "down": false,
-                              "health": {"label": "Grit", "current": 4}}]
+                              "health": {"label": "Grit", "current": 4}},
+                             {"id": "c", "name": "Crab", "down": false}]
                 },
                 "zones": [{"id": "hand", "label": "Hand", "count": 1, "cards": [{"id": "s", "label": "Spark"}]},
                           {"id": "deck", "label": "Deck", "count": 2}],
@@ -770,9 +774,14 @@ mod tests {
             "Soaked",
             "Ember 2",
             "Eel · Grit 4",
+            "Crab",
         ] {
             assert!(seen.contains(line), "{line}: {seen}");
         }
+        assert!(
+            !seen.contains("null"),
+            "a foe's private number is left out: {seen}"
+        );
         for line in ["Hand: Spark", "Deck: 2 cards"] {
             assert!(
                 play.contains(line),
