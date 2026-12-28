@@ -83,7 +83,19 @@ const test = base.extend<{ table: Table }>({
 // The control with the focus has a second mirror, which has no place of its own.
 const button = (page: Page, name: string | RegExp) =>
   page.locator("[role=button]:not([id^=rune-focus]), button").and(page.getByRole("button", { name, exact: true })).first();
-const press = (page: Page, name: string | RegExp) => button(page, name).click({ force: true });
+// A page slides its controls into place when it opens. A forced click does not wait for that.
+async function press(page: Page, name: string | RegExp) {
+  const control = button(page, name);
+  await control.waitFor({ state: "attached" });
+  let before = "";
+  await expect(async () => {
+    const place = JSON.stringify(await control.boundingBox());
+    const still = place === before;
+    before = place;
+    expect(still, `${name} is still moving`).toBe(true);
+  }).toPass({ intervals: [150], timeout: 10_000 });
+  await control.click({ force: true });
+}
 const go = (page: Page, name: string, timeout?: number) =>
   page.getByRole("listitem", { name, exact: true }).first().click({ force: true, timeout });
 
@@ -211,7 +223,9 @@ test("a chapter added to a shipped ruleset is still there when the page is opene
   await open(page, table, "/rules");
   await press(page, /^Ember-Lite\./);
   await press(page, "New chapter");
+  await expect(page.getByRole("textbox", { name: "Chapter title" })).toHaveText("New chapter");
   await press(page, "GM");
+  await expect(page.locator("[id^=rune-focus][aria-label=GM]")).toBeAttached();
   await press(page, "Save");
   await expect.poll(() => existsSync(rules)).toBe(true);
   const saved = JSON.parse(readFileSync(rules, "utf8"));
@@ -290,6 +304,8 @@ test("every page of Studio opens in a browser", async ({ page, table }) => {
   page.on("pageerror", (error) => broken.push(error.message));
   await open(page, table, "/rules");
   await press(page, /^Ember-Lite\./);
+  // The open ruleset has a list of pages of its own.
+  await expect(page.getByRole("listitem", { name: "Project files", exact: true })).toBeAttached();
   const names = await page
     .getByRole("listitem")
     .evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label") ?? ""));

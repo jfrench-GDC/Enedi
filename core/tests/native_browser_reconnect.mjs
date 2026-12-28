@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { press, pressFor, pressToSend } from "./desk_press.mjs";
 
 const hostBin = process.env.ENEDI_HOST;
 const web = process.env.DM_STUDIO_WEB;
@@ -127,22 +128,13 @@ async function openDesk(page, path) {
   }
 }
 
-async function clickNamed(page, name) {
-  const button = page.getByRole("button", { name, exact: true });
-  await button.first().waitFor({ timeout: 15000 });
-  // The page draws its buttons itself, so a click cannot wait for one the desk still greys out.
-  const late = Date.now() + 15000;
-  while (!(await button.first().isEnabled())) {
-    if (Date.now() > late) throw new Error(`still greyed out: ${name}`);
-    await page.waitForTimeout(50);
-  }
-  await button.first().click({ force: true });
+function named(page, name) {
+  return page.getByRole("button", { name, exact: true });
 }
 
 async function claim(page, seat) {
   await openDesk(page, "/join?k=guest-token");
-  await clickNamed(page, `Play as ${seat}`);
-  await page.getByRole("button", { name: "Mark", exact: true }).waitFor({ timeout: 15000 });
+  await pressFor(named(page, `Play as ${seat}`), named(page, "Mark"));
   const text = await page.locator("body").innerText();
   if (text.includes("Choose a seat.") || text.includes(`Play as ${seat}`)) {
     throw new Error(`${seat} is still choosing a seat`);
@@ -213,12 +205,7 @@ async function gmWorld(page) {
 }
 
 async function ask(page) {
-  const sent = page.waitForResponse(
-    (response) => response.url().includes("/api/act") && response.request().method() === "POST",
-    { timeout: 15000 },
-  );
-  await clickNamed(page, "Ask");
-  const reply = await sent;
+  const reply = await pressToSend(named(page, "Ask"), "/api/act");
   let body = null;
   try {
     body = await reply.json();
@@ -235,15 +222,10 @@ async function say(page, line) {
     const bounds = el.getBoundingClientRect();
     return { x: bounds.x + Math.max(bounds.width / 2, 8), y: bounds.y + Math.max(bounds.height / 2, 8) };
   });
-  const sent = page.waitForResponse(
-    (response) => response.url().includes("/api/turn") && response.request().method() === "POST",
-    { timeout: 15000 },
-  );
   await page.mouse.click(rect.x, rect.y);
   await page.waitForTimeout(200);
   await page.keyboard.type(line, { delay: 10 });
-  await clickNamed(page, "Send");
-  const reply = await sent;
+  const reply = await pressToSend(named(page, "Send"), "/api/turn");
   if (!reply.ok()) throw new Error(`transcript refused ${reply.status()}`);
 }
 
@@ -306,21 +288,11 @@ try {
   if (!JSON.stringify(noted.body.transcript || []).includes("Ada lights the lantern.")) {
     throw new Error(`transcript missing before restart ${JSON.stringify(noted.body.transcript)}`);
   }
-  const marked = ada.waitForResponse(
-    (response) => response.url().includes("/api/act") && response.request().method() === "POST",
-    { timeout: 15000 },
-  );
-  await clickNamed(ada, "Mark");
-  const markReply = await marked;
+  const markReply = await pressToSend(named(ada, "Mark"), "/api/act");
   if (!markReply.ok()) throw new Error(`Mark refused ${markReply.status()}`);
   if (!markCommands.length) throw new Error("Mark did not send a command id");
 
-  const failed = gm.waitForResponse(
-    (response) => response.url().includes("/api/gm/fail-save") && response.request().method() === "POST",
-    { timeout: 15000 },
-  );
-  await clickNamed(gm, "Fail the next save");
-  const failedSave = await failed;
+  const failedSave = await pressToSend(named(gm, "Fail the next save"), "/api/gm/fail-save");
   if (!failedSave.ok()) throw new Error(`fail_save refused ${failedSave.status()}`);
 
   const refusedAsk = await ask(bram);
@@ -405,7 +377,7 @@ try {
   if (JSON.stringify(order) !== JSON.stringify(["ada", "bram"])) {
     throw new Error(`turn order ${JSON.stringify(order)}`);
   }
-  await clickNamed(gm, "Resolve with 4");
+  await press(named(gm, "Resolve with 4"));
   await gm.waitForFunction(
     async () => {
       const world = await fetch("/api/gm/world", { credentials: "same-origin" }).then((response) =>
@@ -421,12 +393,7 @@ try {
     null,
     { timeout: 15000 },
   );
-  const replayed = ada.waitForResponse(
-    (response) => response.url().includes("/api/act") && response.request().method() === "POST",
-    { timeout: 15000 },
-  );
-  await clickNamed(ada, "Mark");
-  const replay = await replayed;
+  const replay = await pressToSend(named(ada, "Mark"), "/api/act");
   if (!replay.ok()) throw new Error(`idempotent replay failed ${replay.status()}`);
   if (markCommands.length < 2 || markCommands[0] !== markCommands[1]) {
     throw new Error(`Mark replay used a new command id ${JSON.stringify(markCommands)}`);
