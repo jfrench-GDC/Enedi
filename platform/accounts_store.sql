@@ -3,6 +3,10 @@
 --
 -- Admins are Neon Auth users whose Better Auth role includes `admin`
 -- (Studio > Users > Make admin, or the Neon Console). Banned admins lose it.
+--
+-- `platform/services` (`accounts::is_admin_user`) owns this decision for
+-- Studio and the shop/socialsync adapters. The functions below stay as the
+-- Postgres row-level security guard. They apply the same rule.
 
 create or replace function public.is_admin_user(uid text) returns boolean
 language sql stable security definer set search_path = ''
@@ -17,8 +21,22 @@ create or replace function public.is_platform_admin() returns boolean
 language sql stable security definer set search_path = ''
 as $$ select public.is_admin_user(auth.user_id()) $$;
 
+-- Facts only. Callers pass role, banned, and email_verified to Rust.
+create or replace function public.account_facts(uid text) returns jsonb
+language sql stable security definer set search_path = ''
+as $$
+  select jsonb_build_object(
+    'role', coalesce(u.role, 'user'),
+    'banned', coalesce(u.banned, false),
+    'email_verified', coalesce(u."emailVerified", false)
+  )
+  from neon_auth."user" u where u.id::text = uid
+$$;
+
 revoke all on function public.is_admin_user(text) from public, anonymous, authenticated;
+revoke all on function public.account_facts(text) from public, anonymous, authenticated;
 grant execute on function public.is_admin_user(text) to socialsync;
+grant execute on function public.account_facts(text) to socialsync;
 
 -- Store ---------------------------------------------------------------------
 
@@ -49,9 +67,13 @@ create table if not exists public.shop_submissions (
   reviewed_at    timestamptz,
   submitted_at   timestamptz,
   approved_at    timestamptz,
+  published      boolean not null default false,
   created_at     timestamptz not null default now(),
   updated_at     timestamptz not null default now()
 );
+
+alter table public.shop_submissions
+  add column if not exists published boolean not null default false;
 
 -- Automatic check results: admin-only (sellers see the review note instead).
 create table if not exists public.shop_checks (
@@ -137,17 +159,16 @@ drop policy if exists admins_resolve on public.shop_reports;
 create policy admins_resolve on public.shop_reports for update to authenticated
   using (public.is_platform_admin()) with check (public.is_platform_admin());
 
--- What everyone sees in Shop > Community: the newest approved version of each item.
+-- What everyone sees in Shop > Community: the version Rust published for each item.
 -- listing_key names one seller's item across versions without exposing their id.
 drop view if exists public.shop_listings;
 create view public.shop_listings with (security_barrier) as
-select distinct on (s.owner_id, s.kind, s.item_id)
+select
   s.id, s.kind, s.item_id, s.title, s.summary, s.credits, s.version,
   s.owner_name, s.package_bytes, s.package_sha256, (s.cover_key <> '') as has_cover, s.approved_at,
   md5(s.owner_id || '/' || s.kind || '/' || s.item_id) as listing_key
 from public.shop_submissions s
-where s.status = 'approved'
-order by s.owner_id, s.kind, s.item_id, s.version desc;
+where s.status = 'approved' and s.published;
 grant select on public.shop_listings to anonymous, authenticated;
 
 -- shop function role: created read_write via the Neon API, narrowed here.
@@ -175,6 +196,7 @@ as $$
     'email_verified', u."emailVerified",
     'created_at', u."createdAt",
     'banned', coalesce(u.banned, false),
+    'role', coalesce(u.role, 'user'),
     'admin', public.is_admin_user(uid),
     'approved', (select count(*) from public.shop_submissions s where s.owner_id = uid and s.status in ('approved', 'superseded')),
     'rejected', (select count(*) from public.shop_submissions s where s.owner_id = uid and s.status in ('rejected', 'removed')),
@@ -185,6 +207,7 @@ $$;
 revoke all on function public.seller_profile(text) from public, anonymous, authenticated;
 grant execute on function public.seller_profile(text) to shopsvc;
 grant execute on function public.is_admin_user(text) to shopsvc;
+grant execute on function public.account_facts(text) to shopsvc;
 
 -- Users admin ---------------------------------------------------------------
 

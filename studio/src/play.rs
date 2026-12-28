@@ -122,6 +122,39 @@ fn setup(s: &Studio, k: &Kit) -> El {
             .child(shell::stack_title(k, &scene.title))
             .child(shell::kicker(k, &format!("{ruleset_name} · {runs}")))
             .child(shell::prose(k, &format!("Starts at {start}.")));
+        if let Some(pin) = crate::store::campaign_pin_for(scene) {
+            head = head.child(shell::prose(
+                k,
+                &format!(
+                    "This campaign is pinned to scenario version {} and rule set version {}.",
+                    pin.scenario.version, pin.ruleset.version
+                ),
+            ));
+            let installed = s
+                .platform
+                .store
+                .installed
+                .iter()
+                .find(|row| row.kind == "scenario" && row.local_id == scene.id);
+            if installed.is_some_and(|row| row.version > pin.scenario.version) {
+                head = head.child(
+                    Button::new("Upgrade this campaign")
+                        .variant(ButtonVariant::Outline)
+                        .help("Move this campaign to the copies now in your library")
+                        .on_press(|s: &mut Studio| s.upgrade_open_campaign())
+                        .build(k)
+                        .key("campaign-upgrade"),
+                );
+            }
+            head = head.child(
+                Button::new("Restore earlier campaign versions")
+                    .variant(ButtonVariant::Ghost)
+                    .help("Put this campaign back on the package versions it used before the last upgrade")
+                    .on_press(|s: &mut Studio| s.rollback_open_campaign())
+                    .build(k)
+                    .key("campaign-restore"),
+            );
+        }
     } else {
         head = head.child(shell::prose(k, "Choose a scenario."));
     }

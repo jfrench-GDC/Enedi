@@ -14,6 +14,7 @@
 - Rehearsal (`rehearse`) and the live executor must agree on mechanical outcomes for mechanics this crate claims.
 - `session_host` (`core/src/session_host.rs`) stores one saved campaign and attaches connections to it. A second connection reads that same save. A command with no attached session is refused and the save is unchanged. An attached command is not applied. This gate does not read a command id, a digest, a seat, or an offer.
 - `content` (`core/src/content.rs`) reads YAML and JSON. `authoring_v2` is the only rules format it accepts. A scenario import keeps the places, people, facts, and other sections the file already wrote. An unknown format, a missing name, or an unreachable place is refused, and nothing is imported.
+- `packages` (`core/src/packages.rs`) decides package format, dependency declarations, compatibility, library install and rollback, catalogue publication, and campaign version pins. A refused install or upgrade leaves the previous copy unchanged. Hosts keep zip bytes and files.
 
 ## When you add a mechanic
 

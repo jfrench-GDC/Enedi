@@ -773,7 +773,10 @@ requirements:
   - Intentional campaign upgrades.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: cargo:core/tests/requirement_53.rs::requirement_53_packages_listings_pins_rollback_and_intentional_upgrades
+  status: partial
+  notes: Ruleset and scenario manifests, dependency declarations, compatibility, validation, install, published listings, version updates, campaign pins, rollback, and intentional upgrades are decided in Rust. Studio now packages a saved scenario and ruleset into installable zips. A live Shop listing round-trip still needs independent review. Requirement 53 stays partial. M4 is not complete.
 - id: '54'
   title: Final release approval
   acceptance:

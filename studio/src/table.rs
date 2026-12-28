@@ -297,6 +297,7 @@ fn start_in(
     if !scenario.is_file() {
         return Err(format!("{file} is not in the scenario folder."));
     }
+    crate::store::pin_started_file(file, scenario_id)?;
     let port = free_port()?;
     let token = private_token()?;
     let mut child = crate::hold::python_command();

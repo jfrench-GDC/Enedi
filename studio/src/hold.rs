@@ -3,6 +3,7 @@
 //! Archive hides a thing and leaves its file. Delete removes the file.
 //! A built-in ruleset has no file of its own, so deleting it only takes it off the shelf.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -147,9 +148,26 @@ pub fn data_root() -> PathBuf {
     path
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_CONTENT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub fn set_test_content_root(path: Option<PathBuf>) {
+    TEST_CONTENT.with(|slot| *slot.borrow_mut() = path);
+}
+
 /// Writable scenarios and rulesets. A packaged build keeps them in the user profile, seeded
 /// from the read-only bundle by [`seed_content`]; a source checkout edits the engine in place.
 pub fn content_root() -> PathBuf {
+    #[cfg(test)]
+    {
+        if let Some(path) = TEST_CONTENT.with(|slot| slot.borrow().clone()) {
+            let _ = fs::create_dir_all(&path);
+            return path;
+        }
+    }
     if let Ok(path) = std::env::var("DM_CONTENT") {
         let path = PathBuf::from(path);
         let _ = fs::create_dir_all(&path);

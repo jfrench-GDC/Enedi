@@ -310,6 +310,124 @@ impl Store {
         Ok(rev)
     }
 
+    /// Record the scenario and ruleset package versions this campaign uses.
+    /// A later library update does not change this pin.
+    pub fn pin_campaign_packages(
+        &mut self,
+        pin: &crate::packages::CampaignPin,
+    ) -> Result<(), String> {
+        let payload = serde_json::to_string(pin).map_err(|err| err.to_string())?;
+        self.with_write(|conn| {
+            conn.execute(
+                "INSERT INTO campaign_package_pins (campaign_id, pin, previous)
+                 VALUES (?1, ?2, NULL)
+                 ON CONFLICT(campaign_id) DO UPDATE SET pin = excluded.pin",
+                rusqlite::params![pin.campaign_id, payload],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn load_campaign_package_pin(
+        &self,
+        campaign_id: &str,
+    ) -> Result<Option<crate::packages::CampaignPin>, String> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT pin FROM campaign_package_pins WHERE campaign_id = ?",
+                [campaign_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|err| err.to_string())?;
+        match raw {
+            Some(text) => serde_json::from_str(&text)
+                .map(Some)
+                .map_err(|err| err.to_string()),
+            None => Ok(None),
+        }
+    }
+
+    fn load_previous_campaign_package_pin(
+        &self,
+        campaign_id: &str,
+    ) -> Result<Option<crate::packages::CampaignPin>, String> {
+        let raw: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT previous FROM campaign_package_pins WHERE campaign_id = ?",
+                [campaign_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|err| err.to_string())?;
+        match raw.flatten() {
+            Some(text) if !text.is_empty() => serde_json::from_str(&text)
+                .map(Some)
+                .map_err(|err| err.to_string()),
+            _ => Ok(None),
+        }
+    }
+
+    /// Intentional upgrade. A refused decision leaves the stored pin unchanged.
+    pub fn upgrade_campaign_packages(
+        &mut self,
+        campaign_id: &str,
+        scenario: &crate::packages::InstalledPackage,
+        ruleset: &crate::packages::InstalledPackage,
+        available: &[crate::packages::Available],
+        scenario_manifest: &crate::packages::Manifest,
+        intentional: bool,
+    ) -> Result<crate::packages::CampaignPin, String> {
+        let current = self
+            .load_campaign_package_pin(campaign_id)?
+            .ok_or_else(|| "This campaign has no package pin to upgrade.".to_string())?;
+        let next = crate::packages::decide_campaign_upgrade(
+            &current,
+            scenario,
+            ruleset,
+            available,
+            scenario_manifest,
+            intentional,
+        )?;
+        let pin_json = serde_json::to_string(&next).map_err(|err| err.to_string())?;
+        let previous_json = serde_json::to_string(&current).map_err(|err| err.to_string())?;
+        self.with_write(|conn| {
+            conn.execute(
+                "UPDATE campaign_package_pins SET pin = ?1, previous = ?2 WHERE campaign_id = ?3",
+                rusqlite::params![pin_json, previous_json, campaign_id],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })?;
+        Ok(next)
+    }
+
+    /// Restore the previous campaign pin. A missing previous pin leaves the
+    /// current pin unchanged.
+    pub fn rollback_campaign_packages(
+        &mut self,
+        campaign_id: &str,
+    ) -> Result<crate::packages::CampaignPin, String> {
+        let current = self
+            .load_campaign_package_pin(campaign_id)?
+            .ok_or_else(|| "This campaign has no package pin to restore.".to_string())?;
+        let previous = self.load_previous_campaign_package_pin(campaign_id)?;
+        let restored = crate::packages::decide_campaign_rollback(&current, previous.as_ref())?;
+        let pin_json = serde_json::to_string(&restored).map_err(|err| err.to_string())?;
+        self.with_write(|conn| {
+            conn.execute(
+                "UPDATE campaign_package_pins SET pin = ?1, previous = NULL WHERE campaign_id = ?2",
+                rusqlite::params![pin_json, campaign_id],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })?;
+        Ok(restored)
+    }
+
     pub fn load_scenario_version(&self, revision: &str) -> Result<Option<Value>, String> {
         self.conn
             .query_row(
@@ -800,6 +918,11 @@ fn ensure_stats_tables(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
             ts TEXT NOT NULL,
             type TEXT NOT NULL,
             payload TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE TABLE IF NOT EXISTS campaign_package_pins (
+            campaign_id TEXT PRIMARY KEY,
+            pin TEXT NOT NULL,
+            previous TEXT
         );
         "#,
     )
@@ -1635,6 +1758,105 @@ mod tests {
             reopened.load_snapshot("other").unwrap()["current_location"],
             json!("gate")
         );
+        reopened.close().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let wal = format!("{}-wal", path.display());
+        let shm = format!("{}-shm", path.display());
+        let _ = std::fs::remove_file(wal);
+        let _ = std::fs::remove_file(shm);
+    }
+
+    fn package_row(
+        kind: &str,
+        item_id: &str,
+        version: i64,
+        sha: &str,
+    ) -> crate::packages::InstalledPackage {
+        crate::packages::InstalledPackage {
+            listing_key: format!("{kind}:{item_id}"),
+            kind: kind.into(),
+            item_id: item_id.into(),
+            version,
+            sha256: sha.into(),
+        }
+    }
+
+    #[test]
+    fn a_campaign_keeps_its_package_pin_when_an_upgrade_is_refused() {
+        let mut store = Store::open(":memory:").unwrap();
+        let pin = crate::packages::decide_campaign_pin(
+            "played",
+            &package_row("scenario", "fog-chapel", 2, "s2"),
+            &package_row("ruleset", "harbour", 2, "r2"),
+        )
+        .unwrap();
+        store.pin_campaign_packages(&pin).unwrap();
+
+        let manifest = crate::packages::parse_manifest(&json!({
+            "format": 1,
+            "kind": "scenario",
+            "item_id": "fog-chapel",
+            "main": "fog.yaml",
+            "version": 3,
+            "ruleset": "harbour",
+            "dependencies": [{ "kind": "ruleset", "item_id": "harbour", "version": 2 }]
+        }))
+        .unwrap();
+        let err = store
+            .upgrade_campaign_packages(
+                "played",
+                &package_row("scenario", "fog-chapel", 3, "s3"),
+                &package_row("ruleset", "harbour", 2, "r2"),
+                &[],
+                &manifest,
+                true,
+            )
+            .unwrap_err();
+        assert!(err.contains("harbour"), "{err}");
+        let held = store.load_campaign_package_pin("played").unwrap().unwrap();
+        assert_eq!(held.scenario.version, 2);
+        assert_eq!(held.scenario.sha256, "s2");
+
+        let upgraded = store
+            .upgrade_campaign_packages(
+                "played",
+                &package_row("scenario", "fog-chapel", 3, "s3"),
+                &package_row("ruleset", "harbour", 2, "r2"),
+                &[crate::packages::Available {
+                    kind: "ruleset".into(),
+                    item_id: "harbour".into(),
+                    version: 2,
+                    catalog: false,
+                }],
+                &manifest,
+                true,
+            )
+            .unwrap();
+        assert_eq!(upgraded.scenario.version, 3);
+        let restored = store.rollback_campaign_packages("played").unwrap();
+        assert_eq!(restored.scenario.version, 2);
+        store.close().unwrap();
+    }
+
+    #[test]
+    fn a_saved_campaign_pin_survives_reopen() {
+        let path = temp_db("package-pin");
+        let mut store = Store::open(path.to_str().unwrap()).unwrap();
+        let pin = crate::packages::decide_campaign_pin(
+            "played",
+            &package_row("scenario", "fog-chapel", 2, "s2"),
+            &package_row("ruleset", "harbour", 1, "r1"),
+        )
+        .unwrap();
+        store.pin_campaign_packages(&pin).unwrap();
+        store.close().unwrap();
+        let reopened = Store::open(path.to_str().unwrap()).unwrap();
+        let held = reopened
+            .load_campaign_package_pin("played")
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.scenario.version, 2);
+        assert_eq!(held.ruleset.version, 1);
         reopened.close().unwrap();
         let _ = std::fs::remove_file(&path);
         let wal = format!("{}-wal", path.display());

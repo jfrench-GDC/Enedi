@@ -93,6 +93,7 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
     match installed {
         Some(mine) if mine.version >= listing.version => {
             let key = listing.listing_key.clone();
+            let rollback_key = listing.listing_key.clone();
             column = column.child(
                 row()
                     .gap(8.0)
@@ -117,6 +118,18 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
                         .key("community-open"),
                     ),
             );
+            if mine.version > 1 {
+                column = column.child(
+                    Button::new("Restore earlier copy")
+                        .variant(ButtonVariant::Outline)
+                        .disabled(busy)
+                        .help("Put back the package version that was installed before the last update")
+                        .on_press(move |s: &mut Studio| s.rollback_community(&rollback_key))
+                        .build(k)
+                        .w_full()
+                        .key("community-rollback"),
+                );
+            }
         }
         Some(_) => {
             column = column.child(

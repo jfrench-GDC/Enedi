@@ -19,6 +19,9 @@ pub mod migration;
 pub mod mirror;
 pub mod model;
 pub mod offers;
+pub mod packages;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pin_play;
 #[cfg(feature = "python")]
 mod python_persist;
 pub mod rehearsal;
@@ -487,6 +490,10 @@ mod python {
     fn host_session(request: &str) -> PyResult<String> {
         crate::session_host::session_host(request).map_err(PyValueError::new_err)
     }
+    #[pyfunction(name = "pinned_play_paths")]
+    fn host_pinned_play_paths(request: &str) -> PyResult<String> {
+        crate::pin_play::pinned_play_paths(request).map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
@@ -543,6 +550,7 @@ mod python {
         m.add_class::<crate::python_persist::NativeArchive>()?;
         m.add_class::<crate::python_persist::NativeGraphMirror>()?;
         m.add_function(wrap_pyfunction!(host_session, m)?)?;
+        m.add_function(wrap_pyfunction!(host_pinned_play_paths, m)?)?;
         Ok(())
     }
 }

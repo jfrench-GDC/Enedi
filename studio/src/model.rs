@@ -4728,6 +4728,7 @@ impl Studio {
                         .is_some_and(|desk| desk.scenario_id == id)
                 {
                     self.desk_face = face;
+                    self.pin_open_campaign();
                     self.reveal_desk();
                     return;
                 }
@@ -4743,6 +4744,7 @@ impl Studio {
                     self.status = format!("Starting {title}…");
                     return;
                 }
+                self.pin_open_campaign();
                 self.seat_desk(face, &title);
             }
         }
@@ -4759,6 +4761,7 @@ impl Studio {
         match result {
             Ok(desk) => {
                 self.desk = Some(desk);
+                self.pin_open_campaign();
                 self.seat_desk(face, &title);
             }
             Err(err) => {

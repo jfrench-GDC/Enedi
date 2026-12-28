@@ -198,6 +198,8 @@ pub struct Installed {
     pub submission_id: String,
     pub version: i64,
     pub kind: String,
+    pub item_id: String,
+    pub sha256: String,
     pub local_id: String,
     pub file: String,
     pub title: String,
@@ -657,6 +659,7 @@ pub fn package_scenario(scene: &Scenario) -> Result<Package, String> {
         "title": scene.title,
         "main": scene.file,
         "ruleset": scene.ruleset,
+        "dependencies": [{ "kind": "ruleset", "item_id": scene.ruleset }],
         "cover": cover,
     }))
 }
@@ -685,6 +688,7 @@ pub fn package_ruleset(book: &Book) -> Result<Package, String> {
         "item_id": book.id,
         "title": book.name,
         "main": file,
+        "dependencies": [],
         "cover": cover,
     }))
 }
@@ -746,6 +750,491 @@ pub fn unpack(bytes: &[u8]) -> Result<Unpacked, String> {
         })
         .ok_or("The package has no manifest.")?;
     Ok(Unpacked { manifest, files })
+}
+
+fn installed_package(row: &Installed) -> enedi_core::packages::InstalledPackage {
+    enedi_core::packages::InstalledPackage {
+        listing_key: row.listing_key.clone(),
+        kind: row.kind.clone(),
+        item_id: if row.item_id.is_empty() {
+            row.local_id.clone()
+        } else {
+            row.item_id.clone()
+        },
+        version: row.version,
+        sha256: row.sha256.clone(),
+    }
+}
+
+/// Rulesets and scenarios already on this machine, for dependency checks.
+pub fn available_packages(
+    books: &[crate::model::Book],
+    installed: &[Installed],
+) -> Vec<enedi_core::packages::Available> {
+    let mut out = Vec::new();
+    for book in books {
+        out.push(enedi_core::packages::Available {
+            kind: "ruleset".into(),
+            item_id: book.id.clone(),
+            version: 0,
+            catalog: book.built_in,
+        });
+    }
+    for row in installed {
+        let item_id = if row.item_id.is_empty() {
+            row.local_id.clone()
+        } else {
+            row.item_id.clone()
+        };
+        if let Some(have) = out
+            .iter_mut()
+            .find(|have| have.kind == row.kind && have.item_id == item_id)
+        {
+            have.version = row.version;
+            have.catalog = false;
+        } else {
+            out.push(enedi_core::packages::Available {
+                kind: row.kind.clone(),
+                item_id: item_id.clone(),
+                version: row.version,
+                catalog: false,
+            });
+        }
+        if row.local_id != item_id
+            && !out
+                .iter()
+                .any(|have| have.kind == row.kind && have.item_id == row.local_id)
+        {
+            out.push(enedi_core::packages::Available {
+                kind: row.kind.clone(),
+                item_id: row.local_id.clone(),
+                version: row.version,
+                catalog: false,
+            });
+        }
+    }
+    out
+}
+
+fn versions_dir(root: &Path, listing_key: &str, version: i64) -> PathBuf {
+    root.join("community-packages")
+        .join(listing_key.replace(['/', '\\', ':'], "_"))
+        .join(version.to_string())
+}
+
+fn package_shelf() -> PathBuf {
+    crate::hold::data_root()
+}
+
+fn copy_scenario_companions(
+    scenarios: &Path,
+    dest: &Path,
+    file: &str,
+    local_id: &str,
+) -> Result<(), String> {
+    let stem = Path::new(file)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(local_id);
+    if let Ok(entries) = std::fs::read_dir(scenarios) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&format!("{stem}.")) {
+                copy_tree(&entry.path(), &dest.join(&name))?;
+            }
+        }
+    }
+    let path = scenarios.join(file);
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    let journal = journal_file_name(&raw);
+    if let Some(name) = journal {
+        let source = scenarios.join(&name);
+        if source.is_file() {
+            copy_tree(&source, &dest.join(&name))?;
+        }
+    }
+    Ok(())
+}
+
+fn journal_file_name(raw: &str) -> Option<String> {
+    let value: Value = if raw.trim_start().starts_with('{') {
+        serde_json::from_str(raw).ok()?
+    } else {
+        let yaml: serde_yaml::Value = serde_yaml::from_str(raw).ok()?;
+        serde_json::to_value(yaml).ok()?
+    };
+    value
+        .get("journal_file")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.contains('/') && !name.contains('\\'))
+        .map(str::to_string)
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    if from.is_file() {
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|err| format!("Could not keep the earlier copy: {err}"))?;
+        }
+        std::fs::copy(from, to).map_err(|err| format!("Could not keep the earlier copy: {err}"))?;
+        return Ok(());
+    }
+    if !from.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(to).map_err(|err| format!("Could not keep the earlier copy: {err}"))?;
+    for entry in
+        std::fs::read_dir(from).map_err(|err| format!("Could not keep the earlier copy: {err}"))?
+    {
+        let entry = entry.map_err(|err| format!("Could not keep the earlier copy: {err}"))?;
+        copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
+fn snapshot_install(
+    root: &Path,
+    row: &Installed,
+    scenarios: &Path,
+    rulesets: &Path,
+    art: &Path,
+) -> Result<(), String> {
+    let dest = versions_dir(root, &row.listing_key, row.version);
+    let _ = std::fs::remove_dir_all(&dest);
+    std::fs::create_dir_all(&dest)
+        .map_err(|err| format!("Could not keep the earlier copy: {err}"))?;
+    if row.kind == "scenario" {
+        copy_tree(&scenarios.join(&row.file), &dest.join(&row.file))?;
+        copy_scenario_companions(scenarios, &dest, &row.file, &row.local_id)?;
+    } else {
+        copy_tree(&rulesets.join(&row.file), &dest.join(&row.file))?;
+        if let Ok(entries) = std::fs::read_dir(art) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with(&format!("{}-", row.local_id)) {
+                    copy_tree(&entry.path(), &dest.join("art").join(&name))?;
+                }
+            }
+        }
+    }
+    let meta = serde_json::to_vec(row).unwrap_or_default();
+    write_file(&dest.join("installed.json"), &meta)
+}
+
+fn restore_snapshot(
+    root: &Path,
+    row: &Installed,
+    scenarios: &Path,
+    rulesets: &Path,
+    art: &Path,
+) -> Result<(), String> {
+    let src = versions_dir(root, &row.listing_key, row.version);
+    if !src.is_dir() {
+        return Err("There is no earlier copy of this package to restore.".into());
+    }
+    if row.kind == "scenario" {
+        copy_tree(&src.join(&row.file), &scenarios.join(&row.file))?;
+        if let Ok(entries) = std::fs::read_dir(&src) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name != row.file && name != "installed.json" {
+                    copy_tree(&entry.path(), &scenarios.join(&name))?;
+                }
+            }
+        }
+    } else {
+        copy_tree(&src.join(&row.file), &rulesets.join(&row.file))?;
+        let art_src = src.join("art");
+        if art_src.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(&art_src) {
+                for entry in entries.flatten() {
+                    copy_tree(&entry.path(), &art.join(entry.file_name()))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validate, then write. A refused install leaves the previous copy unchanged.
+pub fn apply_library_install(
+    bytes: &[u8],
+    sha256: &str,
+    version: i64,
+    listing_key: &str,
+    submission_id: &str,
+    title: &str,
+    previous: Option<&Installed>,
+    available: &[enedi_core::packages::Available],
+    placement: &Placement,
+    shelf: &Path,
+    scenarios: &Path,
+    rulesets: &Path,
+    art: &Path,
+) -> Result<Installed, String> {
+    let package = unpack(bytes)?;
+    let mut manifest = enedi_core::packages::parse_manifest(&package.manifest)?;
+    if version >= 1 {
+        manifest.version = version;
+    }
+    let current = previous.map(installed_package);
+    enedi_core::packages::decide_install(&manifest, sha256, current.as_ref(), available)?;
+    if let Some(previous) = previous {
+        snapshot_install(shelf, previous, scenarios, rulesets, art)?;
+        let pointer = versions_dir(shelf, listing_key, 0);
+        std::fs::create_dir_all(&pointer)
+            .map_err(|err| format!("Could not keep the earlier copy: {err}"))?;
+        write_file(
+            &pointer.join("previous.json"),
+            &serde_json::to_vec(previous).unwrap_or_default(),
+        )?;
+    }
+    let written = (|| {
+        let file = if manifest.kind == "scenario" {
+            install_scenario(&package, placement, scenarios)?
+        } else {
+            install_ruleset(&package, placement, rulesets, art)?
+        };
+        Ok::<_, String>(Installed {
+            listing_key: listing_key.to_string(),
+            submission_id: submission_id.to_string(),
+            version: manifest.version,
+            kind: manifest.kind.clone(),
+            item_id: manifest.item_id.clone(),
+            sha256: sha256.to_string(),
+            local_id: placement.id.clone(),
+            file,
+            title: title.to_string(),
+        })
+    })();
+    match written {
+        Ok(row) => Ok(row),
+        Err(err) => {
+            if let Some(previous) = previous {
+                let _ = restore_snapshot(shelf, previous, scenarios, rulesets, art);
+            }
+            Err(err)
+        }
+    }
+}
+
+fn studio_db() -> PathBuf {
+    crate::hold::data_root().join("studio.sqlite")
+}
+
+fn catalog_package(kind: &str, item_id: &str) -> Installed {
+    Installed {
+        listing_key: format!("catalog:{kind}:{item_id}"),
+        kind: kind.into(),
+        item_id: item_id.into(),
+        local_id: item_id.into(),
+        version: 0,
+        ..Installed::default()
+    }
+}
+
+fn package_for_scenario(scene: &Scenario, installed: &[Installed]) -> Installed {
+    installed
+        .iter()
+        .find(|row| row.kind == "scenario" && row.local_id == scene.id)
+        .cloned()
+        .unwrap_or_else(|| catalog_package("scenario", &scene.id))
+}
+
+fn package_for_ruleset(ruleset: &str, installed: &[Installed]) -> Installed {
+    installed
+        .iter()
+        .find(|row| row.kind == "ruleset" && (row.local_id == ruleset || row.item_id == ruleset))
+        .cloned()
+        .unwrap_or_else(|| catalog_package("ruleset", ruleset))
+}
+
+fn campaign_id_for(scenario_id: &str) -> Result<String, String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = scenario_id;
+        return Err("Campaign package pins stay on this computer.".into());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let store = enedi_core::store::Store::open(studio_db().to_str().unwrap_or(""))?;
+        let id = store
+            .campaign_head("solo", scenario_id)?
+            .unwrap_or_else(|| "solo".into());
+        store.close().ok();
+        Ok(id)
+    }
+}
+
+/// Pin a started campaign from its scenario file, before the table loads it.
+pub fn pin_started_file(file: &str, scenario_id: &str) -> Result<(), String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (file, scenario_id);
+        return Ok(());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let path = crate::hold::scenarios_dir().join(file);
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|_| format!("{file} is not in the scenario folder."))?;
+        let value: Value = if raw.trim_start().starts_with('{') {
+            serde_json::from_str(&raw).map_err(|err| err.to_string())?
+        } else {
+            let yaml: serde_yaml::Value =
+                serde_yaml::from_str(&raw).map_err(|err| err.to_string())?;
+            serde_json::to_value(yaml).map_err(|err| err.to_string())?
+        };
+        let ruleset = value
+            .get("ruleset")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        pin_started_ids(scenario_id, &ruleset, &load_installed())
+    }
+}
+
+/// Pin a started campaign to the copies on this machine. A later library
+/// update does not change that pin.
+pub fn pin_started_campaign(scene: &Scenario, installed: &[Installed]) -> Result<(), String> {
+    pin_started_ids(&scene.id, &scene.ruleset, installed)
+}
+
+fn pin_started_ids(
+    scenario_id: &str,
+    ruleset: &str,
+    installed: &[Installed],
+) -> Result<(), String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (scenario_id, ruleset, installed);
+        return Ok(());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let campaign_id = campaign_id_for(scenario_id)?;
+        let mut store = enedi_core::store::Store::open(studio_db().to_str().unwrap_or(""))?;
+        if store.load_campaign_package_pin(&campaign_id)?.is_some() {
+            store.close().ok();
+            return Ok(());
+        }
+        let scenario = installed
+            .iter()
+            .find(|row| row.kind == "scenario" && row.local_id == scenario_id)
+            .cloned()
+            .unwrap_or_else(|| catalog_package("scenario", scenario_id));
+        let book = installed
+            .iter()
+            .find(|row| {
+                row.kind == "ruleset" && (row.local_id == ruleset || row.item_id == ruleset)
+            })
+            .cloned()
+            .unwrap_or_else(|| catalog_package("ruleset", ruleset));
+        let pin = enedi_core::packages::decide_campaign_pin(
+            &campaign_id,
+            &installed_package(&scenario),
+            &installed_package(&book),
+        )?;
+        store.pin_campaign_packages(&pin)?;
+        store.close().ok();
+        Ok(())
+    }
+}
+
+pub fn campaign_pin_for(scene: &Scenario) -> Option<enedi_core::packages::CampaignPin> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = scene;
+        return None;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let campaign_id = campaign_id_for(&scene.id).ok()?;
+        let store = enedi_core::store::Store::open(studio_db().to_str().unwrap_or("")).ok()?;
+        let pin = store.load_campaign_package_pin(&campaign_id).ok().flatten();
+        store.close().ok();
+        pin
+    }
+}
+
+pub fn upgrade_started_campaign(
+    scene: &Scenario,
+    installed: &[Installed],
+    books: &[Book],
+) -> Result<enedi_core::packages::CampaignPin, String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (scene, installed, books);
+        return Err("Campaign package pins stay on this computer.".into());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let campaign_id = campaign_id_for(&scene.id)?;
+        let scenario = package_for_scenario(scene, installed);
+        let ruleset = package_for_ruleset(&scene.ruleset, installed);
+        let manifest = enedi_core::packages::parse_manifest(&json!({
+            "format": 1,
+            "kind": "scenario",
+            "item_id": if scenario.item_id.is_empty() { scenario.local_id.clone() } else { scenario.item_id.clone() },
+            "main": if scene.file.is_empty() { "scenario.yaml" } else { scene.file.as_str() },
+            "version": scenario.version.max(1),
+            "ruleset": scene.ruleset,
+            "dependencies": [{ "kind": "ruleset", "item_id": scene.ruleset }],
+        }))?;
+        let mut store = enedi_core::store::Store::open(studio_db().to_str().unwrap_or(""))?;
+        let pin = store.upgrade_campaign_packages(
+            &campaign_id,
+            &installed_package(&scenario),
+            &installed_package(&ruleset),
+            &available_packages(books, installed),
+            &manifest,
+            true,
+        )?;
+        store.close().ok();
+        Ok(pin)
+    }
+}
+
+pub fn rollback_started_campaign(
+    scene: &Scenario,
+) -> Result<enedi_core::packages::CampaignPin, String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = scene;
+        return Err("Campaign package pins stay on this computer.".into());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let campaign_id = campaign_id_for(&scene.id)?;
+        let mut store = enedi_core::store::Store::open(studio_db().to_str().unwrap_or(""))?;
+        let pin = store.rollback_campaign_packages(&campaign_id)?;
+        store.close().ok();
+        Ok(pin)
+    }
+}
+
+/// Restore the previous library copy of an installed listing.
+pub fn rollback_library_install(
+    current: &Installed,
+    shelf: &Path,
+    scenarios: &Path,
+    rulesets: &Path,
+    art: &Path,
+) -> Result<Installed, String> {
+    let pointer = versions_dir(shelf, &current.listing_key, 0).join("previous.json");
+    let previous: Installed = std::fs::read_to_string(&pointer)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .ok_or_else(|| "There is no earlier copy of this package to restore.".to_string())?;
+    enedi_core::packages::decide_library_rollback(
+        Some(&installed_package(current)),
+        Some(&installed_package(&previous)),
+    )?;
+    restore_snapshot(shelf, &previous, scenarios, rulesets, art)?;
+    Ok(previous)
 }
 
 fn safe_stem(raw: &str) -> String {
@@ -1000,6 +1489,9 @@ fn load(session: &Session, admin: bool) -> Result<Loaded, String> {
         "shop_listings?select=*&order=approved_at.desc&limit=200",
     )
     .map_err(Fail::text)?;
+    if !enedi_platform::accounts::may_list_own_submissions(&session.user_id, &session.user_id) {
+        return Err("Sign in to read your submissions.".into());
+    }
     let mine = platform::rows(
         &token,
         &format!(
@@ -1008,6 +1500,8 @@ fn load(session: &Session, admin: bool) -> Result<Loaded, String> {
         ),
     )
     .map_err(Fail::text)?;
+    let admin =
+        admin && enedi_platform::accounts::may_read_review_queue(&session.role, session.banned);
     let (queue, reports) = if admin {
         (
             Some(platform::rows(&token, "shop_submissions?select=*&status=neq.draft&order=submitted_at.desc.nullslast&limit=300").map_err(Fail::text)?),
@@ -1135,7 +1629,8 @@ impl Studio {
             return;
         }
         store.loading = true;
-        let admin = p.admin || session.is_admin_role();
+        let admin = session.is_admin_role()
+            && enedi_platform::accounts::may_read_review_queue(&session.role, session.banned);
         p.run(move || {
             let result = load(&session, admin);
             if let Ok(loaded) = &result {
@@ -1467,56 +1962,76 @@ impl Studio {
             }
         }
         let placement = place(&item_id, previous.as_ref(), &taken_ids, &taken_files);
+        let available = available_packages(&self.books, &store.installed);
         let id = submission_id.to_string();
         self.platform.store.working = true;
         self.show_flash(format!("Adding {title}…"));
         self.platform.run(move || {
             let result = download(&session, &id).and_then(|got| {
-                let package = unpack(&got.bytes)?;
-                let file = if kind == "scenario" {
-                    install_scenario(&package, &placement, &crate::hold::scenarios_dir())?
-                } else {
-                    let art = crate::audio::beside_kind(crate::assets::LIBRARY, "art").ok_or("No library art shelf.")?;
-                    install_ruleset(&package, &placement, &crate::hold::rulesets_dir(), &art)?
-                };
-                let scene = (kind == "scenario")
-                    .then(|| crate::catalog::read_scenario(&crate::hold::scenarios_dir().join(&file)))
+                let art = crate::audio::beside_kind(crate::assets::LIBRARY, "art")
+                    .ok_or("No library art shelf.")?;
+                let sha = sha256_hex(&got.bytes);
+                let row = apply_library_install(
+                    &got.bytes,
+                    &sha,
+                    got.version,
+                    &listing_key,
+                    &id,
+                    &title,
+                    previous.as_ref(),
+                    &available,
+                    &placement,
+                    &package_shelf(),
+                    &crate::hold::scenarios_dir(),
+                    &crate::hold::rulesets_dir(),
+                    &art,
+                )?;
+                let scene = (row.kind == "scenario")
+                    .then(|| {
+                        crate::catalog::read_scenario(&crate::hold::scenarios_dir().join(&row.file))
+                    })
                     .flatten();
-                let book = (kind == "ruleset")
-                    .then(|| crate::catalog::rules().1.into_iter().find(|book| book.id == placement.id))
+                let book = (row.kind == "ruleset")
+                    .then(|| {
+                        crate::catalog::rules()
+                            .1
+                            .into_iter()
+                            .find(|book| book.id == placement.id)
+                    })
                     .flatten();
                 if scene.is_none() && book.is_none() {
+                    if let Some(previous) = previous.as_ref() {
+                        let _ = restore_snapshot(
+                            &package_shelf(),
+                            previous,
+                            &crate::hold::scenarios_dir(),
+                            &crate::hold::rulesets_dir(),
+                            &art,
+                        );
+                    }
                     return Err("It downloaded, but Studio couldn't open it. Report it so the seller can fix it.".into());
                 }
-                Ok((file, got.version, scene, book))
+                Ok((row, scene, book))
             });
             Box::new(move |s: &mut Studio| {
                 s.platform.store.working = false;
                 match result {
-                    Ok((file, version, scene, book)) => {
+                    Ok((row, scene, book)) => {
                         if let Some(scene) = scene {
-                            match s.scenarios.iter_mut().find(|row| row.id == scene.id) {
-                                Some(row) => *row = scene,
+                            match s.scenarios.iter_mut().find(|item| item.id == scene.id) {
+                                Some(item) => *item = scene,
                                 None => s.scenarios.push(scene),
                             }
                         }
                         if let Some(book) = book {
-                            match s.books.iter_mut().find(|row| row.id == book.id) {
-                                Some(row) => *row = book,
+                            match s.books.iter_mut().find(|item| item.id == book.id) {
+                                Some(item) => *item = book,
                                 None => s.books.push(book),
                             }
                         }
                         let store = &mut s.platform.store;
-                        store.installed.retain(|row| row.listing_key != listing_key);
-                        store.installed.push(Installed {
-                            listing_key,
-                            submission_id: id,
-                            version,
-                            kind,
-                            local_id: placement.id,
-                            file,
-                            title: title.clone(),
-                        });
+                        store.installed.retain(|item| item.listing_key != listing_key);
+                        store.installed.push(row);
                         save_installed(&store.installed);
                         s.show_flash(format!("{title} is in your library."));
                     }
@@ -1524,6 +2039,88 @@ impl Studio {
                 }
             }) as Apply
         });
+    }
+
+    /// Restore the previous library copy of an installed community item.
+    pub fn rollback_community(&mut self, listing_key: &str) {
+        let Some(current) = self
+            .platform
+            .store
+            .installed
+            .iter()
+            .find(|row| row.listing_key == listing_key)
+            .cloned()
+        else {
+            self.show_flash("Nothing from this listing is installed.");
+            return;
+        };
+        let art = match crate::audio::beside_kind(crate::assets::LIBRARY, "art") {
+            Some(path) => path,
+            None => {
+                self.show_flash("No library art shelf.");
+                return;
+            }
+        };
+        match rollback_library_install(
+            &current,
+            &package_shelf(),
+            &crate::hold::scenarios_dir(),
+            &crate::hold::rulesets_dir(),
+            &art,
+        ) {
+            Ok(previous) => {
+                let store = &mut self.platform.store;
+                store.installed.retain(|row| row.listing_key != listing_key);
+                store.installed.push(previous);
+                save_installed(&store.installed);
+                self.show_flash("Restored the earlier copy.");
+            }
+            Err(err) => self.show_flash(err),
+        }
+    }
+
+    pub fn pin_open_campaign(&mut self) {
+        let Some(id) = self.table.scenario.clone() else {
+            return;
+        };
+        let Some(scene) = self.scenarios.iter().find(|scene| scene.id == id).cloned() else {
+            return;
+        };
+        if let Err(err) = pin_started_campaign(&scene, &self.platform.store.installed) {
+            self.show_flash(err);
+        }
+    }
+
+    pub fn upgrade_open_campaign(&mut self) {
+        let Some(id) = self.table.scenario.clone() else {
+            return;
+        };
+        let Some(scene) = self.scenarios.iter().find(|scene| scene.id == id).cloned() else {
+            return;
+        };
+        match upgrade_started_campaign(&scene, &self.platform.store.installed, &self.books) {
+            Ok(pin) => self.show_flash(format!(
+                "This campaign now uses scenario version {}.",
+                pin.scenario.version
+            )),
+            Err(err) => self.show_flash(err),
+        }
+    }
+
+    pub fn rollback_open_campaign(&mut self) {
+        let Some(id) = self.table.scenario.clone() else {
+            return;
+        };
+        let Some(scene) = self.scenarios.iter().find(|scene| scene.id == id).cloned() else {
+            return;
+        };
+        match rollback_started_campaign(&scene) {
+            Ok(pin) => self.show_flash(format!(
+                "This campaign is back on scenario version {}.",
+                pin.scenario.version
+            )),
+            Err(err) => self.show_flash(err),
+        }
     }
 
     /// Open what an installed community item became on this machine.
@@ -2039,7 +2636,7 @@ mod tests {
         );
         let session = platform::live_sign_in(&email, password.trim()).expect("sign in");
         assert!(
-            session.is_admin_role(),
+            session.is_admin_role() && !session.banned,
             "the test account reviews its own submission"
         );
 
@@ -2202,5 +2799,318 @@ mod tests {
         assert_eq!(checks[0].duplicates[0].text_similarity, 1.0);
         assert_eq!(checks[0].preview(), "The lantern");
         assert_eq!(status_label("changes_requested"), "Changes requested");
+    }
+
+    fn scenario_zip(version_note: &str, ruleset: &str) -> Vec<u8> {
+        let manifest = format!(
+            r#"{{"format":1,"kind":"scenario","item_id":"fog","main":"fog.yaml","ruleset":"{ruleset}","dependencies":[{{"kind":"ruleset","item_id":"{ruleset}"}}]}}"#
+        );
+        let yaml = format!("id: fog\ntitle: Fog {version_note}\nruleset: {ruleset}\n");
+        zip_of(&[
+            ("enedi.json", manifest.as_bytes()),
+            ("fog.yaml", yaml.as_bytes()),
+        ])
+    }
+
+    #[test]
+    fn a_refused_install_leaves_the_previous_copy_unchanged() {
+        let root = temp("pin-install");
+        let scenarios = root.join("scenarios");
+        let rulesets = root.join("rulesets");
+        let art = root.join("art");
+        std::fs::create_dir_all(&scenarios).unwrap();
+        std::fs::create_dir_all(&rulesets).unwrap();
+        std::fs::create_dir_all(&art).unwrap();
+        let placement = Placement {
+            stem: "fog-community".into(),
+            id: "fog-community".into(),
+        };
+        let harbour = [enedi_core::packages::Available {
+            kind: "ruleset".into(),
+            item_id: "harbour".into(),
+            version: 0,
+            catalog: true,
+        }];
+        let first = scenario_zip("one", "harbour");
+        let installed = apply_library_install(
+            &first,
+            &sha256_hex(&first),
+            1,
+            "scenario:fog",
+            "sub-1",
+            "Fog",
+            None,
+            &harbour,
+            &placement,
+            &root,
+            &scenarios,
+            &rulesets,
+            &art,
+        )
+        .unwrap();
+        let before = std::fs::read_to_string(scenarios.join("fog-community.yaml")).unwrap();
+        assert!(before.contains("Fog one"), "{before}");
+
+        let missing = scenario_zip("two", "missing-rules");
+        let err = apply_library_install(
+            &missing,
+            &sha256_hex(&missing),
+            2,
+            "scenario:fog",
+            "sub-2",
+            "Fog",
+            Some(&installed),
+            &harbour,
+            &placement,
+            &root,
+            &scenarios,
+            &rulesets,
+            &art,
+        )
+        .unwrap_err();
+        assert!(err.contains("missing-rules"), "{err}");
+        let after = std::fs::read_to_string(scenarios.join("fog-community.yaml")).unwrap();
+        assert_eq!(after, before);
+
+        let second = scenario_zip("two", "harbour");
+        let updated = apply_library_install(
+            &second,
+            &sha256_hex(&second),
+            2,
+            "scenario:fog",
+            "sub-2",
+            "Fog",
+            Some(&installed),
+            &harbour,
+            &placement,
+            &root,
+            &scenarios,
+            &rulesets,
+            &art,
+        )
+        .unwrap();
+        let upgraded = std::fs::read_to_string(scenarios.join("fog-community.yaml")).unwrap();
+        assert!(upgraded.contains("Fog two"), "{upgraded}");
+        let restored =
+            rollback_library_install(&updated, &root, &scenarios, &rulesets, &art).unwrap();
+        assert_eq!(restored.version, 1);
+        let rolled = std::fs::read_to_string(scenarios.join("fog-community.yaml")).unwrap();
+        assert!(rolled.contains("Fog one"), "{rolled}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_kept_scenario_copy_includes_its_sidecar_and_journal() {
+        let root = temp("pin-companions");
+        let scenarios = root.join("scenarios");
+        std::fs::create_dir_all(&scenarios).unwrap();
+        std::fs::write(
+            scenarios.join("fog-community.yaml"),
+            "id: fog\ntitle: Fog\nruleset: harbour\njournal_file: fog-journal.yaml\n",
+        )
+        .unwrap();
+        std::fs::write(
+            scenarios.join("fog-community.procedures.json"),
+            "{\"procedures\":[]}",
+        )
+        .unwrap();
+        std::fs::write(scenarios.join("fog-journal.yaml"), "entries: []\n").unwrap();
+        let row = Installed {
+            listing_key: "scenario:fog".into(),
+            kind: "scenario".into(),
+            item_id: "fog".into(),
+            local_id: "fog".into(),
+            file: "fog-community.yaml".into(),
+            version: 1,
+            ..Installed::default()
+        };
+        snapshot_install(
+            &root,
+            &row,
+            &scenarios,
+            &root.join("rulesets"),
+            &root.join("art"),
+        )
+        .unwrap();
+        let kept = versions_dir(&root, "scenario:fog", 1);
+        assert!(kept.join("fog-community.procedures.json").is_file());
+        assert!(kept.join("fog-journal.yaml").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn studio_packages_a_saved_scenario_and_ruleset_into_installable_zips() {
+        let stamp = format!("pack53-{}", std::process::id());
+        let content = temp("pack53-content");
+        crate::hold::set_test_content_root(Some(content.clone()));
+        let scenarios = crate::hold::scenarios_dir();
+        let rulesets = crate::hold::rulesets_dir();
+        std::fs::create_dir_all(&scenarios).unwrap();
+        std::fs::create_dir_all(&rulesets).unwrap();
+        let scenario_file = format!("{stamp}.yaml");
+        let scenario_path = scenarios.join(&scenario_file);
+        let art_dir = scenarios.join(format!("{stamp}.art"));
+        std::fs::create_dir_all(&art_dir).unwrap();
+        std::fs::write(art_dir.join("cover.png"), b"png").unwrap();
+        std::fs::write(
+            &scenario_path,
+            format!(
+                "id: {stamp}\ntitle: Pack Chapel\nruleset: harbour\nart: {scenario_file}|cover.png\n"
+            ),
+        )
+        .unwrap();
+        let ruleset_path = rulesets.join(format!("{stamp}.json"));
+        let ruleset_cover = format!("{stamp}-cover.png");
+        std::fs::write(
+            &ruleset_path,
+            format!(
+                r#"{{"id":"{stamp}","name":"Harbour Pack","art":"library.yaml|{ruleset_cover}"}}"#
+            ),
+        )
+        .unwrap();
+        let library_art = crate::audio::beside_kind(crate::assets::LIBRARY, "art");
+        if let Some(dir) = &library_art {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(dir.join(&ruleset_cover), b"png");
+        }
+
+        let scene = crate::model::Scenario {
+            id: stamp.clone(),
+            title: "Pack Chapel".into(),
+            ruleset: "harbour".into(),
+            file: scenario_file.clone(),
+            source_yaml: String::new(),
+            description: String::new(),
+            setup: String::new(),
+            voice: String::new(),
+            credit: crate::model::Credits {
+                designer: String::new(),
+                author: String::new(),
+                publisher: String::new(),
+                developer: String::new(),
+            },
+            built_in: false,
+            art: format!("{scenario_file}|cover.png"),
+            starting: String::new(),
+            ending: String::new(),
+            places: Vec::new(),
+            people: Vec::new(),
+            items: Vec::new(),
+            facts: Vec::new(),
+            aims: Vec::new(),
+            threats: Vec::new(),
+            sheets: Vec::new(),
+        };
+        let book: crate::model::Book = serde_json::from_value(json!({
+            "id": stamp,
+            "name": "Harbour Pack",
+            "family": "",
+            "says": "",
+            "runs": false,
+            "chapters": [],
+            "art": format!("library.yaml|{ruleset_cover}"),
+        }))
+        .expect("ruleset");
+
+        let scenario_package = package_scenario(&scene).expect("scenario zip");
+        let ruleset_package = package_ruleset(&book).expect("ruleset zip");
+        let scenario_unpacked = unpack(&scenario_package.bytes).expect("scenario unpack");
+        let ruleset_unpacked = unpack(&ruleset_package.bytes).expect("ruleset unpack");
+        let scenario_manifest = enedi_core::packages::parse_manifest(&scenario_unpacked.manifest)
+            .expect("scenario manifest");
+        let ruleset_manifest = enedi_core::packages::parse_manifest(&ruleset_unpacked.manifest)
+            .expect("ruleset manifest");
+        assert_eq!(scenario_manifest.kind, "scenario");
+        assert_eq!(ruleset_manifest.kind, "ruleset");
+        assert!(
+            scenario_manifest
+                .dependencies
+                .iter()
+                .any(|dep| dep.kind == "ruleset" && dep.item_id == "harbour")
+        );
+        enedi_core::packages::check_compatibility(&scenario_manifest).expect("scenario format");
+        enedi_core::packages::check_compatibility(&ruleset_manifest).expect("ruleset format");
+        enedi_core::packages::check_dependencies(
+            &scenario_manifest,
+            &[enedi_core::packages::Available {
+                kind: "ruleset".into(),
+                item_id: "harbour".into(),
+                version: 0,
+                catalog: true,
+            }],
+        )
+        .expect("scenario depends on harbour");
+
+        let install_root = temp("pack53-install");
+        let install_scenarios = install_root.join("scenarios");
+        let install_rulesets = install_root.join("rulesets");
+        let install_art = install_root.join("art");
+        std::fs::create_dir_all(&install_scenarios).unwrap();
+        std::fs::create_dir_all(&install_rulesets).unwrap();
+        std::fs::create_dir_all(&install_art).unwrap();
+        let harbour = [enedi_core::packages::Available {
+            kind: "ruleset".into(),
+            item_id: "harbour".into(),
+            version: 0,
+            catalog: true,
+        }];
+        let installed_scenario = apply_library_install(
+            &scenario_package.bytes,
+            &scenario_package.sha256,
+            1,
+            &format!("scenario:{stamp}"),
+            "sub-scenario",
+            "Pack Chapel",
+            None,
+            &harbour,
+            &Placement {
+                stem: format!("{stamp}-community"),
+                id: format!("{stamp}-community"),
+            },
+            &install_root,
+            &install_scenarios,
+            &install_rulesets,
+            &install_art,
+        )
+        .expect("install scenario");
+        let installed_ruleset = apply_library_install(
+            &ruleset_package.bytes,
+            &ruleset_package.sha256,
+            1,
+            &format!("ruleset:{stamp}"),
+            "sub-ruleset",
+            "Harbour Pack",
+            None,
+            &[],
+            &Placement {
+                stem: format!("{stamp}-community"),
+                id: format!("{stamp}-community"),
+            },
+            &install_root,
+            &install_scenarios,
+            &install_rulesets,
+            &install_art,
+        )
+        .expect("install ruleset");
+        let installed_yaml =
+            std::fs::read_to_string(install_scenarios.join(&installed_scenario.file)).unwrap();
+        assert!(
+            installed_yaml.contains(&format!("id: {stamp}-community")),
+            "{installed_yaml}"
+        );
+        assert!(
+            install_scenarios
+                .join(format!("{stamp}-community.art/cover.png"))
+                .is_file()
+        );
+        let installed_book: Value = serde_json::from_str(
+            &std::fs::read_to_string(install_rulesets.join(&installed_ruleset.file)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(installed_book["id"], format!("{stamp}-community"));
+
+        crate::hold::set_test_content_root(None);
+        let _ = std::fs::remove_dir_all(content);
+        let _ = std::fs::remove_dir_all(install_root);
     }
 }

@@ -4825,6 +4825,30 @@ def lan_ips() -> list[str]:
     return sorted(ips)
 
 
+def _pinned_play_paths(db: str, campaign_id: str, scenario_path: str) -> tuple[str, str | None]:
+    """Ask Rust which files this campaign pin must play. A missing core keeps the live file."""
+    try:
+        import enedi_core
+    except ImportError:
+        return scenario_path, None
+    function = getattr(enedi_core, "pinned_play_paths", None)
+    if not callable(function):
+        return scenario_path, None
+    try:
+        body = json.loads(function(json.dumps({
+            "db": db,
+            "campaign_id": campaign_id,
+            "scenario": scenario_path,
+        })))
+    except ValueError as exc:
+        raise ValueError(str(exc)) from exc
+    if not isinstance(body, dict) or not body.get("ok"):
+        raise ValueError("the campaign pin did not name a playable copy")
+    scenario = str(body.get("scenario") or scenario_path)
+    ruleset = body.get("ruleset")
+    return scenario, str(ruleset) if ruleset else None
+
+
 def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "solo",
               provider: Provider | None = None, seed: int | None = None,
               reset: bool = False, token: str | None = None,
@@ -4832,13 +4856,19 @@ def build_app(scenario_path: str, *, db: str = ":memory:", campaign_id: str = "s
               guest_token: str | None = None, validate: bool = False,
               force: bool = False, play_source: str = "human",
               deterministic: bool = True) -> App:
-    scenario = load_scenario(scenario_path)
+    live = load_scenario(scenario_path)
     store = StateStore(db)
     base_campaign = campaign_id
     if reset:
         campaign_id = f"{campaign_id}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
     else:
-        campaign_id = store.campaign_head(base_campaign, scenario.id) or campaign_id
+        campaign_id = store.campaign_head(base_campaign, live.id) or campaign_id
+    pinned_scenario, _pinned_ruleset = _pinned_play_paths(db, campaign_id, scenario_path)
+    scenario = live if pinned_scenario == scenario_path else load_scenario(pinned_scenario)
+    if scenario.id != live.id:
+        store.close()
+        raise ValueError("the pinned scenario copy is a different campaign")
+    scenario_path = pinned_scenario
     try:
         campaign = store.load_campaign(campaign_id)
     except KeyError:

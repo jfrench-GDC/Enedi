@@ -12,6 +12,8 @@ create table if not exists public.platform_admins (
 
 -- security definer so RLS policies can consult platform_admins without
 -- granting readers access to the whole table; never true for NULL user ids.
+-- accounts_store.sql replaces this with the Neon Auth role rule. Both stay
+-- as the Postgres guard. Studio and services ask platform/services in Rust.
 create or replace function public.is_platform_admin() returns boolean
 language sql stable security definer set search_path = public, pg_temp
 as $$ select exists (select 1 from public.platform_admins where user_id = auth.user_id()) $$;
