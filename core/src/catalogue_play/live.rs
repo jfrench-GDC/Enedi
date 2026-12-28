@@ -454,7 +454,9 @@ fn waiting_row(store: &Store, id: &str) -> Result<Option<i64>, String> {
 fn playable(campaign: &Value, rules: &Value) -> Result<(), Stop> {
     let stop = |why: &str| Err(Stop::Elsewhere(why.to_string()));
     let pin = &campaign["runtime"];
-    let ours = pin["kind"] == "checks" && pin["executor"] == "rust" && pin["spec"].is_object();
+    let checks = super::start::pinned_checks(pin);
+    let ours =
+        checks["kind"] == "checks" && checks["executor"] == "rust" && checks["spec"].is_object();
     if !ours || pin.get("procedures").is_some() != rules["runtime"].get("procedures").is_some() {
         return stop("a save from before its rules were pinned");
     }

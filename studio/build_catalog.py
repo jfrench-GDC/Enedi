@@ -786,17 +786,18 @@ def table_rules() -> dict:
 
     from dmcore import creation
     from dmcore.gm_desk import genre_for
-    from dmcore.scenario import Scenario
+    from dmcore.scenario import Location, Scenario
     from dmcore.systems import OVERLAY_DIR
 
     held = {}
     for key in sorted({*PROFILES, *(path.stem for path in OVERLAY_DIR.glob("*.json"))}):
-        blank = Scenario(id=key, title=key, ruleset=key)
+        blank = Scenario(id=key, title=key, ruleset=key, starting_location="here",
+                         locations={"here": Location(id="here", name="Here")})
         try:
             runtime = blank.build_campaign(key, seed=1).runtime or {}
         except ValueError:  # a book with no table of its own
             continue
-        if runtime.get("kind") != "checks":
+        if runtime.get("kind") != "checks" and "check" not in runtime:
             continue
         profile, overlay = profile_for(key), OVERLAY_DIR / f"{key}.json"
         held[key] = {

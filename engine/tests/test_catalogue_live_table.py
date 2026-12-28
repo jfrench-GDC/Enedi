@@ -187,7 +187,8 @@ def _numbered(value, seen: dict):
 
 
 @pytest.mark.parametrize("name", ["ember_hollow", "the_haunting", "vampire_smoke", "year_zero_smoke",
-                                  "lattice_handshake", "army-of-the-damned", "signal_accord", *GAMES])
+                                  "lattice_handshake", "army-of-the-damned", "signal_accord",
+                                  "fixtures/relay_compact", *GAMES])
 def test_a_live_table_plays_without_python_and_saves_what_python_saves(name, tmp_path):
     path = _scenario(name, tmp_path)
     theirs = tmp_path / "python.sqlite"
@@ -225,7 +226,9 @@ def test_a_live_table_plays_without_python_and_saves_what_python_saves(name, tmp
         app.store.close()
         app = python()
     app.store.close()
-    assert played > 6
+    if name != "fixtures/relay_compact":  # It has little to press.
+        assert played > 6
+    assert played > 3
     ours = tmp_path / "table.sqlite.catalog.sqlite"
     unlike = _differences(_saved(ours), _saved(theirs))
     unlike += _differences(_log(ours), _log(theirs))
@@ -319,7 +322,8 @@ def _numbered(value, seen: dict):
 
 
 @pytest.mark.parametrize("name", ["ember_hollow", "the_haunting", "vampire_smoke", "year_zero_smoke",
-                                  "lattice_handshake", "army-of-the-damned", "signal_accord", *GAMES])
+                                  "lattice_handshake", "army-of-the-damned", "signal_accord",
+                                  "fixtures/relay_compact", *GAMES])
 def test_a_gm_runs_a_live_table_without_python(name, tmp_path):
     path = _scenario(name, tmp_path)
     theirs = tmp_path / "python.sqlite"

@@ -28,7 +28,8 @@ from dmcore.wave3_play import catalog_procedure_pin
 
 SCENARIOS = Path(__file__).resolve().parents[1] / "scenarios"
 SCENES = ["ember_hollow", "army-of-the-damned", "the_haunting", "year_zero_smoke",
-          "vampire_smoke", "lattice_handshake", "signal_accord", "furnished"]
+          "vampire_smoke", "lattice_handshake", "signal_accord", "furnished",
+          "fixtures/relay_compact"]
 # What these scenes hold that only the Python table plays so far.
 NOT_YET = {"a place that has to be forced open is not on this host yet"}
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT[0-9:.]+(?:Z|\+00:00)?")
@@ -868,9 +869,10 @@ def _arguments(app, seat: str, pick: random.Random) -> list[tuple[str, dict]]:
             *(("/api/turn", {"text": line.format(**named), "as": "gm"}) for line in LINES_ARGUED[:8])]
 
 
-@pytest.mark.parametrize("seed", range(1, 7))
-def test_a_debate_answers_and_saves_the_same(seed):
-    app = build_app(str(SCENARIOS / "signal_accord.yaml"), seed=seed, manual=True, reset=True)
+@pytest.mark.parametrize("name, seed", [
+    *(("signal_accord", seed) for seed in range(1, 7)), *(("fixtures/relay_compact", seed) for seed in (1, 2, 3))])
+def test_a_debate_answers_and_saves_the_same(name, seed):
+    app = build_app(str(SCENARIOS / f"{name}.yaml"), seed=seed, manual=True, reset=True)
     app._hold_live_rolls()
     app.engine.session_host = None
     pick, missing, moves = random.Random(seed), set(), 0
@@ -888,19 +890,22 @@ def test_a_debate_answers_and_saves_the_same(seed):
         _asked(app, {"method": "GET", "path": "/api/state", "seat": seat, "gm": gm}, missing)
         moves = sum(row.type == "quorum_move" for row in app.engine.campaign.event_log)
     assert not missing
-    assert moves > 5
+    if name == "signal_accord":
+        assert moves > 5
+    assert moves > 1
 
 
+@pytest.mark.parametrize("name", ["signal_accord", "fixtures/relay_compact"])
 @pytest.mark.parametrize("opening, ending", [
     ({"type": "propose", "text": "The guard interval is unknown", "gap": True}, "won"),
     ({"type": "pass"}, "lost"), ({"type": "propose", "text": "It holds"}, "lost")])
-def test_a_debate_ends_the_same(opening, ending):
-    app = build_app(str(SCENARIOS / "signal_accord.yaml"), seed=1, manual=True, reset=True)
+def test_a_debate_ends_the_same(name, opening, ending):
+    app = build_app(str(SCENARIOS / f"{name}.yaml"), seed=1, manual=True, reset=True)
     app._hold_live_rolls()
     app.engine.session_host = None
     missing = set()
     for turn in range(40):
-        seat = app._party_pcs()[turn % 3].id
+        seat = app._party_pcs()[turn % len(app._party_pcs())].id
         play = {"type": "seal"} if ending == "won" and turn else opening
         for body in (play, {"type": "pass"}):
             _asked(app, {"method": "POST", "path": "/api/act", "seat": seat, "gm": True, "body": body}, missing)
@@ -912,7 +917,7 @@ def test_a_debate_ends_the_same(opening, ending):
 
 
 @pytest.mark.parametrize("path", sorted(
-    path for path in SCENARIOS.glob("*.yaml") if "ruleset:" in path.read_text(encoding="utf-8")),
+    path for path in SCENARIOS.rglob("*.yaml") if "ruleset:" in path.read_text(encoding="utf-8")),
     ids=lambda path: path.stem)
 def test_a_new_game_starts_the_same(path, monkeypatch):
     scenario = load_scenario(str(path))
@@ -921,7 +926,7 @@ def test_a_new_game_starts_the_same(path, monkeypatch):
         pytest.skip("this game still starts on the Python table")
     for seed in (1, 2, 3):
         theirs = scenario.build_campaign("table", seed=seed)
-        if (theirs.runtime or {}).get("kind") != "checks":
+        if "checks" not in ((theirs.runtime or {}).get("kind"), (theirs.runtime or {}).get("check", {}).get("kind")):
             pytest.skip("the native host already starts this one")
         ours = json.loads(enedi_core.play_catalogue(json.dumps({
             "scenario": scenario.raw, "id": "table", "seed": seed,

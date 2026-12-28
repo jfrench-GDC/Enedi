@@ -136,10 +136,13 @@ pub(crate) fn campaign(
 ) -> Play<Value> {
     let ruleset = text(&document["ruleset"]).to_lowercase();
     let runtime = &rules["runtime"];
-    if runtime["kind"] != "checks" || truthy(&rules["profile"]["pool"]) {
+    let checks = pinned_checks(runtime);
+    if checks["kind"] != "checks" || truthy(&rules["profile"]["pool"]) {
         return missing("a new game of these rules");
     }
-    let debate = &runtime["spec"]["frame"];
+    // A protocol of the book's own is pinned whole, with its checks inside.
+    let own_protocol = runtime["kind"] == "declarative";
+    let debate = &checks["spec"]["frame"];
     if truthy(&rules["profile"]["quorum"]) && !debate.is_object() {
         return missing("a new debate");
     }
@@ -181,7 +184,12 @@ pub(crate) fn campaign(
             raw_text(&member["id"]),
             either(raw_text(&member["name"]), "pc"),
         );
-        let data = character(document, member, &start, &items, &rules["profile"]["rules"]);
+        let tuned = if own_protocol {
+            &Value::Null
+        } else {
+            &rules["profile"]["rules"]
+        };
+        let data = character(document, member, &start, &items, tuned);
         place(&id, "pc", either(raw_text(&member["name"]), "PC"), data);
     }
     for (key, meeting) in indexed(&document["encounters"])? {
@@ -189,8 +197,15 @@ pub(crate) fn campaign(
         for foe in rows(&meeting["enemies"]) {
             let name = either(raw_text(&foe["name"]), "enemy");
             let id = either(raw_text(&foe["id"]), format!("enemy-{name}"));
-            place(&id, "enemy", name, enemy(foe, &meeting, &meeting_id));
+            let mut data = enemy(foe, &meeting, &meeting_id);
+            if own_protocol {
+                data["hidden"] = json!(truthy(&foe["hidden"]));
+            }
+            place(&id, "enemy", name, data);
         }
+    }
+    if own_protocol {
+        stand_in_places(&mut people, &locations);
     }
     let at = now();
     let mut campaign = json!({
@@ -208,6 +223,30 @@ pub(crate) fn campaign(
     index(&mut campaign);
     choose_case(&mut campaign, &document["case_variants"], seed);
     Ok(campaign)
+}
+
+/// The checks a game was started with, on their own or inside a book's protocol.
+pub(super) fn pinned_checks(runtime: &Value) -> &Value {
+    if runtime["kind"] == "declarative" {
+        &runtime["check"]
+    } else {
+        runtime
+    }
+}
+
+/// Someone who was put at a place by its name stands at its id.
+fn stand_in_places(people: &mut Map<String, Value>, locations: &Map<String, Value>) {
+    for person in people.values_mut() {
+        if !["pc", "npc", "enemy"].contains(&text(&person["kind"]).as_str()) {
+            continue;
+        }
+        let Some(named) = person["data"]["location"].as_str() else {
+            continue;
+        };
+        if let Some((id, _)) = found(locations, named) {
+            person["data"]["location"] = json!(id);
+        }
+    }
 }
 
 /// Everyone sees where they stand as a saved game opens. Doing it again adds nothing.
@@ -537,6 +576,7 @@ fn character(
 ) -> Value {
     let mut data = sheet(member);
     let own_dice = match whole(&rules["die_count"]) {
+        0 if !truthy(rules) => 2,
         0 => 4,
         dice => dice.max(1),
     };
@@ -569,7 +609,7 @@ fn character(
     data
 }
 
-/// An item by id or by name, in any case.
+/// An item or a place by id or by name, in any case.
 fn found<'a>(items: &'a Map<String, Value>, wanted: &str) -> Option<(String, &'a Value)> {
     let low = wanted.to_lowercase();
     items
