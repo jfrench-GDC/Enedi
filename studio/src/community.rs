@@ -5,7 +5,7 @@ use rune_kit::{Button, ButtonVariant, Field, Kit, SegmentedControl, Switch, Text
 
 use crate::model::Studio;
 use crate::shell;
-use crate::store::{AI_USES, Listing, REASONS, SubmitDraft};
+use crate::store::{AI_USES, Installed, Listing, REASONS, SubmitDraft};
 
 /// Covers for approved community work of one kind (`scenario` or `ruleset`).
 pub fn shelf(s: &Studio, k: &Kit, kind: &str) -> El {
@@ -145,6 +145,9 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
                 .child(shell::prose(k, "Free while the store is in early access."));
         }
     }
+    if let Some(mine) = installed {
+        column = column.children(versions(s, k, mine));
+    }
     let report_id = listing.id.clone();
     column = column.child(
         Button::new("Report a problem")
@@ -155,6 +158,52 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
             .key("community-report"),
     );
     Some(column)
+}
+
+/// Which version a saved campaign plays, and the versions to go back to.
+fn versions(s: &Studio, k: &Kit, mine: &Installed) -> Vec<El> {
+    let store = &s.platform.store;
+    let mut out = Vec::new();
+    if let Some(pin) = store
+        .pins
+        .get(&mine.listing_key)
+        .filter(|pin| pin.scenario.version != mine.version)
+    {
+        let key = mine.listing_key.clone();
+        out.push(
+            shell::prose(
+                k,
+                &format!(
+                    "Your saved campaign plays version {} and stays on it until you move it.",
+                    pin.scenario.version
+                ),
+            )
+            .key("community-campaign-version"),
+        );
+        out.push(
+            Button::new(format!("Move campaign to version {}", mine.version))
+                .variant(ButtonVariant::Outline)
+                .disabled(store.working)
+                .help("Keeps the play so far. Refused if this version lacks something in use")
+                .on_press(move |s: &mut Studio| s.upgrade_campaign(&key))
+                .build(k)
+                .w_full()
+                .key("community-upgrade-campaign"),
+        );
+    }
+    for version in store.kept.get(&mine.listing_key).into_iter().flatten() {
+        let (key, version) = (mine.listing_key.clone(), *version);
+        out.push(
+            Button::new(format!("Go back to version {version}"))
+                .variant(ButtonVariant::Ghost)
+                .disabled(store.working)
+                .help("Puts the copy kept on this computer back in your library")
+                .on_press(move |s: &mut Studio| s.roll_back_community(&key, version))
+                .build(k)
+                .key(format!("community-roll-back-{version}")),
+        );
+    }
+    out
 }
 
 fn seller(k: &Kit, listing: &Listing) -> El {

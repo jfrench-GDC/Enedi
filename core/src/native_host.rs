@@ -4,8 +4,10 @@
 //! procedure commands, and projects each seat. A catalogue table asks a Python
 //! worker to apply glance, take, strike, and the other builtins.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -14,12 +16,28 @@ use serde_json::{json, Value};
 use crate::catalog_worker::CatalogWorker;
 use crate::session_host::session_host;
 use crate::store::Store;
+use crate::table_ai::TableAi;
 
 pub struct NativeHost {
     pub path: String,
     pub campaign_id: String,
     state: Mutex<Value>,
     catalog: Mutex<Option<CatalogWorker>>,
+    /// What each seat last read from the worker, shown while it is narrating.
+    catalog_views: Mutex<BTreeMap<String, Value>>,
+    ai: Option<TableAi>,
+    public_url: String,
+    lan: bool,
+    turn: AtomicBool,
+}
+
+/// One turn with the model. The table takes the next when this is dropped.
+pub struct PendingTurn<'a>(&'a AtomicBool);
+
+impl Drop for PendingTurn<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 impl NativeHost {
@@ -79,7 +97,68 @@ impl NativeHost {
             campaign_id: campaign_id.to_string(),
             state: Mutex::new(state),
             catalog: Mutex::new(None),
+            catalog_views: Mutex::new(BTreeMap::new()),
+            ai: None,
+            public_url: String::new(),
+            lan: false,
+            turn: AtomicBool::new(false),
         })
+    }
+
+    /// Let a model run this table. Without one, a person does.
+    pub fn with_ai(mut self, ai: Option<TableAi>) -> Self {
+        self.ai = ai;
+        self
+    }
+
+    /// Where a guest can reach this table: a public address, or the local network.
+    pub fn with_invites(mut self, public_url: &str, lan: bool) -> Self {
+        self.public_url = public_url.to_string();
+        self.lan = lan;
+        self
+    }
+
+    /// The link to send a guest. `host_header` is how the host reached the desk.
+    pub fn invite(&self, host_header: &str, port: u16) -> String {
+        let lan = if self.lan {
+            crate::table_host::lan_ips()
+        } else {
+            Vec::new()
+        };
+        crate::table_host::join_url(
+            &self.public_url,
+            host_header,
+            port,
+            "",
+            &self.guest_token(),
+            &lan,
+        )
+    }
+
+    pub fn table_ai(&self) -> Option<&TableAi> {
+        self.ai.as_ref()
+    }
+
+    /// Start a turn, unless one is already waiting for the model.
+    pub fn begin_turn(&self) -> Option<PendingTurn<'_>> {
+        self.turn
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+            .then_some(PendingTurn(&self.turn))
+    }
+
+    pub fn turn_pending(&self) -> bool {
+        self.turn.load(Ordering::Acquire)
+    }
+
+    pub fn remember_catalog_view(&self, key: String, view: &Value) {
+        if let Ok(mut views) = self.catalog_views.lock() {
+            views.insert(key, view.clone());
+        }
+    }
+
+    pub fn catalog_view(&self, key: &str) -> Option<Value> {
+        self.catalog_views.lock().ok()?.get(key).cloned()
     }
 
     pub fn start_catalog(
@@ -87,6 +166,7 @@ impl NativeHost {
         scenario: &str,
         reset: bool,
         seed: Option<&str>,
+        extra: &[String],
     ) -> Result<(), String> {
         let worker = CatalogWorker::start(
             std::path::Path::new(scenario),
@@ -94,6 +174,8 @@ impl NativeHost {
             &self.campaign_id,
             reset,
             seed,
+            self.ai.is_none(),
+            extra,
         )?;
         *self.catalog.lock().map_err(|err| err.to_string())? = Some(worker);
         Ok(())
@@ -198,6 +280,36 @@ impl NativeHost {
             Ok(response)
         }
     }
+}
+
+/// Whether this file holds a table under this name.
+pub fn is_saved(path: &str, campaign_id: &str) -> bool {
+    if !std::path::Path::new(path).is_file() {
+        return false;
+    }
+    let hosted = call(json!({"op": "restore", "path": path, "campaign_id": campaign_id}))
+        .is_ok_and(|reply| {
+            reply
+                .pointer("/state/campaigns")
+                .and_then(|campaigns| campaigns.get(campaign_id))
+                .is_some()
+        });
+    hosted || saved_campaign(path, campaign_id).is_some() || has_head(path, campaign_id)
+}
+
+/// The Python server saved each fresh start under its own name and kept the
+/// table's name as a pointer to the latest.
+fn has_head(path: &str, slot: &str) -> bool {
+    Store::open(path).is_ok_and(|store| {
+        store
+            .connection()
+            .query_row(
+                "SELECT 1 FROM campaign_heads WHERE slot = ?1",
+                [slot],
+                |_| Ok(()),
+            )
+            .is_ok()
+    })
 }
 
 fn saved_campaign(path: &str, campaign_id: &str) -> Option<Value> {
@@ -588,7 +700,9 @@ fn write_desk(stream: &mut TcpStream, reply: crate::native_desk::DeskReply) -> R
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
+        409 => "Conflict",
         416 => "Range Not Satisfiable",
+        502 => "Bad Gateway",
         _ => "Error",
     };
     let mut headers = format!(

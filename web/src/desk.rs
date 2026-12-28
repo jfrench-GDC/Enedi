@@ -753,7 +753,12 @@ async fn send_gm_turn() {
     if let Some(commit) = by_id("commit").and_then(|el| el.dyn_into::<HtmlElement>().ok()) {
         let _ = commit.set_attribute("disabled", "");
     }
-    match api("/api/turn", Some(serde_json::json!({ "text": text }))).await {
+    match api(
+        "/api/turn",
+        Some(serde_json::json!({ "text": text, "as": "gm" })),
+    )
+    .await
+    {
         Ok(state) => {
             GM.with(|desk| desk.borrow_mut().state = Some(state));
             render_gm();

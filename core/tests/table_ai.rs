@@ -1,0 +1,374 @@
+//! A model runs a native table through the same desk the players use.
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use enedi_core::native_host::{serve, serve_forever, NativeHost};
+use enedi_core::table_ai::TableAi;
+use serde_json::{json, Value};
+
+const KEY: &str = "a-key-nobody-may-see";
+
+/// A model server. Each reply waits until the test sends its words.
+struct Model {
+    url: String,
+    asked: Receiver<String>,
+    say: Sender<String>,
+}
+
+fn model() -> Model {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (heard, asked) = channel();
+    let (say, words) = channel::<String>();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            heard.send(read_message(&mut stream)).unwrap();
+            let Ok(words) = words.recv() else { return };
+            let body = json!({"choices": [{"message": {"content": words}}]}).to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    Model { url, asked, say }
+}
+
+fn read_message(stream: &mut TcpStream) -> String {
+    let mut bytes = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        if let Some((head, body)) = text.split_once("\r\n\r\n") {
+            let length = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap_or(0);
+            if body.len() >= length {
+                return text;
+            }
+        }
+        let read = stream.read(&mut chunk).unwrap();
+        assert!(read > 0, "the request ended early");
+        bytes.extend_from_slice(&chunk[..read]);
+    }
+}
+
+fn ai(url: &str) -> Option<TableAi> {
+    TableAi::from_settings(|name| match name {
+        "DM_PROVIDER" => Some("openai".into()),
+        "DM_OPENAI_URL" => Some(url.into()),
+        "DM_OPENAI_KEY" => Some(KEY.into()),
+        "DM_OPENAI_MODEL" => Some("house-model".into()),
+        _ => None,
+    })
+}
+
+fn campaign() -> Value {
+    let scenario = json!({
+        "id": "harbour",
+        "title": "The Harbour",
+        "starting_location": "quay",
+        "locations": [
+            {"id": "quay", "name": "The Quay", "description": "Wet boards.", "exits": ["loft"]},
+            {"id": "loft", "name": "The Loft", "exits": ["quay"]}
+        ],
+        "party": [{"id": "ada", "name": "Ada"}, {"id": "bram", "name": "Bram"}]
+    });
+    let seats = vec!["ada".to_string(), "bram".to_string()];
+    let mut campaign = json!({
+        "id": "harbour",
+        "title": "The Harbour",
+        "current_location": "quay",
+        "locations": scenario["locations"],
+        "seats": seats,
+        "turn_order": seats,
+        "facts": [],
+        "document": {"procedures": []},
+    });
+    campaign["progress"] = enedi_core::scenario_play::start(&scenario, &seats);
+    campaign["scenario"] = scenario;
+    enedi_core::scenario_play::begin(&mut campaign);
+    campaign
+}
+
+struct Table {
+    host: Arc<NativeHost>,
+    addr: SocketAddr,
+    path: String,
+    _folder: Folder,
+}
+
+struct Folder(std::path::PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn table(name: &str, ai: Option<TableAi>) -> Table {
+    let folder = std::env::temp_dir().join(format!("enedi-table-ai-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("table.sqlite").to_string_lossy().into_owned();
+    let host = NativeHost::open(&path, "harbour", campaign())
+        .unwrap()
+        .with_ai(ai);
+    host.request(
+        json!({"op": "tokens", "host_token": "host-secret", "guest_token": "guest-invite"}),
+    )
+    .unwrap();
+    let host = Arc::new(host);
+    let listener = serve(Arc::clone(&host), "127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let serving = Arc::clone(&host);
+    thread::spawn(move || serve_forever(serving, listener));
+    Table {
+        host,
+        addr,
+        path,
+        _folder: Folder(folder),
+    }
+}
+
+/// One browser. It keeps its cookies.
+#[derive(Clone)]
+struct Browser {
+    addr: SocketAddr,
+    cookies: Vec<(String, String)>,
+}
+
+impl Browser {
+    fn open(table: &Table, token: &str) -> Self {
+        Self {
+            addr: table.addr,
+            cookies: vec![("dm_token".into(), token.into())],
+        }
+    }
+
+    fn seated(table: &Table, seat: &str) -> Self {
+        let mut browser = Self::open(table, "guest-invite");
+        let (status, body) = browser.send("POST", "/api/seats/claim", json!({"seat": seat}));
+        assert_eq!(status, 200, "{body}");
+        browser
+    }
+
+    fn send(&mut self, method: &str, path: &str, body: Value) -> (u16, Value) {
+        let body = if method == "GET" {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        let cookies: Vec<String> = self
+            .cookies
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        let mut stream = TcpStream::connect(self.addr).unwrap();
+        write!(
+            stream,
+            "{method} {path} HTTP/1.1\r\nHost: table\r\nCookie: {}\r\nContent-Length: {}\r\n\r\n{body}",
+            cookies.join("; "),
+            body.len()
+        )
+        .unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+        for line in head.lines() {
+            let Some(pair) = line.strip_prefix("Set-Cookie: ") else {
+                continue;
+            };
+            let (name, value) = pair.split(';').next().unwrap().split_once('=').unwrap();
+            self.cookies.retain(|(held, _)| held != name);
+            self.cookies.push((name.into(), value.into()));
+        }
+        let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, serde_json::from_str(body).unwrap())
+    }
+
+    fn state(&mut self) -> Value {
+        self.send("GET", "/api/state", json!({})).1
+    }
+}
+
+fn spoken(state: &Value) -> Vec<(String, String)> {
+    state["transcript"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["role"].as_str().unwrap().to_string(),
+                row["text"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+fn line(role: &str, text: &str) -> (String, String) {
+    (role.into(), text.into())
+}
+
+const SOON: Duration = Duration::from_secs(20);
+
+#[test]
+fn the_chosen_model_answers_a_player_and_every_seat_hears_it() {
+    let model = model();
+    let table = table("answers", ai(&model.url));
+    let mut ada = Browser::seated(&table, "ada");
+    let mut bram = Browser::seated(&table, "bram");
+    model.say.send("Water slaps the boards.".into()).unwrap();
+
+    let (status, state) = ada.send("POST", "/api/turn", json!({"text": "I listen."}));
+    assert_eq!(status, 200, "{state}");
+    let heard = vec![
+        line("player", "I listen."),
+        line("gm", "Water slaps the boards."),
+    ];
+    assert_eq!(spoken(&state), heard);
+    assert_eq!(spoken(&bram.state()), heard);
+
+    let asked = model.asked.recv_timeout(SOON).unwrap();
+    assert!(asked.starts_with("POST /v1/chat/completions"), "{asked}");
+    assert!(asked.contains(&format!("Authorization: Bearer {KEY}")));
+    assert!(asked.contains("house-model"), "{asked}");
+    assert!(asked.contains("Ada: I listen."), "{asked}");
+
+    // The reply is saved with the table, and the key is not.
+    let reopened = NativeHost::open(&table.path, "harbour", json!({})).unwrap();
+    assert_eq!(
+        reopened.snapshot()["transcript"][1]["text"],
+        "Water slaps the boards."
+    );
+    assert!(!reopened.snapshot().to_string().contains(KEY));
+    assert!(!state.to_string().contains(KEY));
+    // The host's own connection has left the table.
+    let connections = table.host.snapshot()["connections"].to_string();
+    assert!(!connections.contains("table-ai"), "{connections}");
+}
+
+#[test]
+fn the_other_seat_plays_on_while_the_model_writes() {
+    let model = model();
+    let table = table("pending", ai(&model.url));
+    let mut ada = Browser::seated(&table, "ada");
+    let mut bram = Browser::seated(&table, "bram");
+    let mut asking = ada.clone();
+    let turn = thread::spawn(move || asking.send("POST", "/api/turn", json!({"text": "I wait."})));
+    model.asked.recv_timeout(SOON).unwrap();
+
+    assert_eq!(
+        bram.send("GET", "/api/turn-status", json!({})),
+        (200, json!({"pending": true}))
+    );
+    let state = bram.state();
+    assert_eq!(state["turn_pending"], true);
+    assert_eq!(spoken(&state), vec![line("player", "I wait.")]);
+    let (status, moved) = bram.send("POST", "/api/move", json!({"to": "loft"}));
+    assert_eq!(status, 200, "{moved}");
+    let (status, busy) = bram.send("POST", "/api/turn", json!({"text": "Me too."}));
+    assert_eq!(status, 409, "{busy}");
+
+    model.say.send("The tide goes out.".into()).unwrap();
+    let (status, state) = turn.join().unwrap();
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(
+        spoken(&ada.state()),
+        vec![line("player", "I wait."), line("gm", "The tide goes out.")]
+    );
+    assert_eq!(ada.state()["turn_pending"], false);
+    assert_eq!(ada.state()["location"]["id"], "loft");
+}
+
+#[test]
+fn a_model_that_is_down_keeps_the_line_and_says_so() {
+    let gone = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}/v1", listener.local_addr().unwrap())
+    };
+    let table = table("down", ai(&gone));
+    let mut ada = Browser::seated(&table, "ada");
+    for _ in 0..2 {
+        // The desk puts the words back in the box, so sending them again must
+        // not say them twice.
+        let (status, body) = ada.send("POST", "/api/turn", json!({"text": "Hello?"}));
+        assert_eq!(status, 502, "{body}");
+        let error = body["error"].as_str().unwrap();
+        assert!(error.contains("house-model did not answer"), "{error}");
+        assert!(!body.to_string().contains(KEY));
+        assert!(!body.to_string().contains(&gone), "{body}");
+        assert_eq!(spoken(&body["state"]), vec![line("player", "Hello?")]);
+        assert_eq!(body["state"]["turn_pending"], false);
+    }
+}
+
+#[test]
+fn the_model_moves_the_party_only_when_the_gm_allowed_it() {
+    let model = model();
+    let table = table("moves", ai(&model.url));
+    let mut ada = Browser::seated(&table, "ada");
+    let mut gm = Browser::open(&table, "host-secret");
+    let climb = "You climb to the loft.\n```json\n{\"actions\": [{\"type\": \"move\", \"location\": \"loft\"}]}\n```";
+
+    model.say.send(climb.into()).unwrap();
+    let (_, body) = ada.send("POST", "/api/turn", json!({"text": "Up we go."}));
+    assert!(
+        body["error"].as_str().unwrap().contains("Nobody moved"),
+        "{body}"
+    );
+    assert_eq!(body["state"]["location"]["id"], "quay");
+    // Prose about an arrival that did not happen is not read out.
+    assert_eq!(spoken(&body["state"]), vec![line("player", "Up we go.")]);
+
+    let (status, allowed) = gm.send(
+        "POST",
+        "/api/gm/act",
+        json!({"op": "ai_permissions", "type": "ai_permissions", "allow": ["move"]}),
+    );
+    assert_eq!(status, 200, "{allowed}");
+    model.say.send(climb.into()).unwrap();
+    let (status, state) = ada.send("POST", "/api/turn", json!({"text": "Up, then."}));
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(state["location"]["id"], "loft");
+    assert_eq!(
+        spoken(&state).last(),
+        Some(&line("gm", "You climb to the loft."))
+    );
+}
+
+#[test]
+fn only_the_gm_desk_speaks_as_the_gm() {
+    let table = table("voice", None);
+    let mut ada = Browser::seated(&table, "ada");
+    let mut gm = Browser::open(&table, "host-secret");
+    let (status, state) = ada.send(
+        "POST",
+        "/api/turn",
+        json!({"text": "The door opens.", "as": "gm", "role": "gm"}),
+    );
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(spoken(&state), vec![line("player", "The door opens.")]);
+    let (status, state) = gm.send(
+        "POST",
+        "/api/turn",
+        json!({"text": "It does not.", "as": "gm"}),
+    );
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(spoken(&state).last(), Some(&line("gm", "It does not.")));
+    let state = ada.state();
+    assert_eq!(state["transcript"][0]["seat"], "ada");
+}

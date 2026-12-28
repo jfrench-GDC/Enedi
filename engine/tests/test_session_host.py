@@ -19,7 +19,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from dmcore import gm_desk
-from dmcore.cli import _build
 from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError
 from dmcore.procedures import ProcedureError
@@ -249,40 +248,6 @@ class SessionHostTests(unittest.TestCase):
         self.assertFalse(played.rejections)
         self.assertTrue(engine.has_item("halven", "ring"))
         self.assertNotEqual(store.load_campaign(campaign.id).state_signature(), before_saved)
-
-    def test_cli_build_attaches_the_cli_connection(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        held = {}
-
-        def capture(self, *, max_turns=None):
-            held["presence"] = self.presence
-            held["connection_id"] = self.connection_id
-
-        original = Session.interactive
-        Session.interactive = capture
-        self.addCleanup(setattr, Session, "interactive", original)
-        _build(SimpleNamespace(
-            scenario=os.path.join(
-                os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml"
-            ),
-            validate=False,
-            force=True,
-            db=os.path.join(folder.name, "cli-build.sqlite"),
-            seed=1,
-            resume=None,
-            campaign="cli-build",
-            print_state=False,
-            demo=False,
-            manual=True,
-            provider="scripted",
-            model=None,
-        ))
-        self.assertEqual(held["connection_id"], CLI_CONNECTION)
-        self.assertEqual(
-            held["presence"].state["connections"].get(CLI_CONNECTION),
-            "cli-build",
-        )
 
     def test_a_gm_desk_mock_without_a_host_still_runs_the_power(self):
         """A Mock invents the gate. That invented refusal must not stop a GM power."""

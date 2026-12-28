@@ -162,6 +162,17 @@ def install_step() -> Step:
     )
 
 
+def host_step() -> Step:
+    # The engine and Studio tests start this binary. Building it here keeps
+    # them off a missing or an out-of-date one.
+    return Step(
+        kind="build",
+        argv=["cargo", "build", "--locked", "--manifest-path", "core/Cargo.toml", "--bin", "enedi_host"],
+        cwd=ROOT,
+        env=_env({}),
+    )
+
+
 def engine_pytest_step() -> Step:
     updates = {"PYTHONDONTWRITEBYTECODE": "1"}
     return Step(
@@ -251,6 +262,8 @@ def build_plan(args: argparse.Namespace) -> list[Step]:
     if full or args.engine or args.rules:
         steps.append(maturin_step())
         steps.append(install_step())
+    if full or args.engine or args.studio:
+        steps.append(host_step())
     if full or args.engine:
         steps.append(engine_pytest_step())
     if full or args.rules:

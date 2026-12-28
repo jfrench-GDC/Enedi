@@ -14,6 +14,9 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use enedi_core::library::{self, Installed, Shelf};
+use enedi_core::packages::{Pin, campaign_pin, move_saved_campaign, record_pin};
+use enedi_core::scenario_seed::{campaign_from_scenario, scenario_is_catalog};
 use serde_json::{Value, json};
 
 use crate::table::{Desk, Launch};
@@ -200,6 +203,32 @@ fn find_python() -> String {
         })
 }
 
+/// The chosen GM, in the settings the host and its worker read. A blank field
+/// leaves the usual choice. The key goes this way because arguments are visible
+/// to every program on the computer.
+fn ai_env(launch: &Launch) -> Vec<(&'static str, String)> {
+    if launch.manual {
+        return vec![("DM_TABLE_MANUAL", "1".into())];
+    }
+    let openai = launch.provider == "openai";
+    let mut env = vec![
+        ("DM_TABLE_MANUAL", String::new()),
+        ("DM_PROVIDER", launch.provider.clone()),
+        ("DM_DECIDER_MODEL", launch.decider.clone()),
+        ("DM_OLLAMA_URL", launch.ollama_url.clone()),
+    ];
+    if openai {
+        env.push(("DM_OPENAI_MODEL", launch.model.clone()));
+        env.push(("DM_OPENAI_URL", launch.api_url.clone()));
+        env.push(("DM_OPENAI_KEY", launch.api_key.clone()));
+    } else {
+        env.push(("DM_MODEL", launch.model.clone()));
+        env.push(("DM_NARRATOR_MODEL", launch.model.clone()));
+    }
+    env.retain(|(name, value)| *name == "DM_TABLE_MANUAL" || !value.is_empty());
+    env
+}
+
 pub fn native_host_args(
     database: &str,
     campaign_id: &str,
@@ -248,8 +277,28 @@ pub fn start(
     fresh: bool,
     database: &str,
 ) -> Result<Desk, String> {
+    start_from(
+        file,
+        scenario_id,
+        launch,
+        fresh,
+        database,
+        &crate::store::load_installed(),
+        &crate::store::shelf(),
+    )
+}
+
+fn start_from(
+    file: &str,
+    scenario_id: &str,
+    launch: &Launch,
+    fresh: bool,
+    database: &str,
+    installed: &[Installed],
+    shelf: &Shelf,
+) -> Result<Desk, String> {
     CANCEL.store(false, Ordering::SeqCst);
-    let scenario = crate::hold::scenarios_dir().join(file);
+    let scenario = shelf.scenarios.join(file);
     if !scenario.is_file() && !Path::new(file).is_file() {
         return Err(format!("{file} is not in the scenario folder."));
     }
@@ -263,7 +312,23 @@ pub fn start(
     } else {
         scenario_id.to_string()
     };
-    prepare_campaign(database, &campaign_id, &scenario_path, fresh)?;
+    let current = library::current_pin(file, installed);
+    let saved = (!fresh)
+        .then(|| library::saved_campaign(database, &campaign_id))
+        .flatten();
+    let content = PathBuf::from(format!("{database}.{campaign_id}.content"));
+    let held = saved.as_ref().and_then(campaign_pin);
+    if let (Some(_), None, Some(current)) = (&saved, &held, &current) {
+        record_pin(database, &campaign_id, current)?;
+    }
+    let pin = held.or(current);
+    let pinned = match &pin {
+        Some(pin) => library::pinned_content(shelf, installed, pin, &content)?,
+        None => None,
+    };
+    let table_content = pinned.is_some().then_some(content);
+    let scenario_path = pinned.unwrap_or(scenario_path);
+    prepare_campaign(database, &campaign_id, &scenario_path, pin.as_ref(), fresh)?;
     let (host_token, guest_token) = if fresh {
         (
             crate::table::private_token()?,
@@ -280,7 +345,7 @@ pub fn start(
     let bind = format!("{}:0", enedi_core::table_host::bind_host(launch.lan));
     let binary = host_binary()?;
     let seed = seed_path(database, &campaign_id);
-    let catalog = !hosts_scenario(scenario_path.to_str().unwrap_or(file));
+    let catalog = scenario_is_catalog(&scenario_path)?;
     let scenario_arg = scenario_path.to_string_lossy().into_owned();
     let mut command = Command::new(&binary);
     command
@@ -298,8 +363,14 @@ pub fn start(
         .env("DM_CONTENT", crate::hold::content_root())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    for (name, value) in ai_env(launch) {
+        command.env(name, value);
+    }
     if catalog {
         command.env("DM_PYTHON", worker_python());
+    }
+    if let Some(content) = table_content {
+        command.env("ENEDI_TABLE_CONTENT", content);
     }
     if let Some(web) = studio_web_dir() {
         command.env("DM_STUDIO_WEB", web);
@@ -730,7 +801,12 @@ pub fn desk_http(
     let mut stream = TcpStream::connect(("127.0.0.1", port))
         .map_err(|err| format!("The native host did not answer: {err}"))?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(20)))
+        // A turn lasts as long as the model takes. The host gives up at 120 s.
+        .set_read_timeout(Some(Duration::from_secs(if path == "/api/turn" {
+            150
+        } else {
+            20
+        })))
         .map_err(|err| err.to_string())?;
     let cookie = stored_cookie(port, token, gm);
     let request = if payload.is_empty() {
@@ -818,9 +894,13 @@ fn prepare_campaign(
     database: &str,
     campaign_id: &str,
     scenario: &Path,
+    pin: Option<&Pin>,
     fresh: bool,
 ) -> Result<(), String> {
-    let campaign = campaign_from_scenario(scenario, campaign_id)?;
+    let mut campaign = campaign_from_scenario(scenario, campaign_id)?;
+    if let Some(pin) = pin {
+        campaign["package"] = json!(pin);
+    }
     let seed = seed_path(database, campaign_id);
     if let Some(parent) = seed.parent() {
         std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
@@ -839,6 +919,19 @@ fn prepare_campaign(
             .map_err(|err| err.to_string())?;
     }
     Ok(())
+}
+
+/// Move a saved campaign to the installed version of its scenario.
+pub fn upgrade_campaign(
+    database: &str,
+    row: &Installed,
+    installed: &[Installed],
+    shelf: &Shelf,
+) -> Result<(), String> {
+    let pin = library::current_pin(&row.file, installed)
+        .ok_or("That scenario is not in your library.")?;
+    let next = campaign_from_scenario(&shelf.scenarios.join(&row.file), &row.local_id)?;
+    move_saved_campaign(database, &row.local_id, &next, &pin)
 }
 
 fn seed_path(database: &str, campaign_id: &str) -> PathBuf {
@@ -893,169 +986,14 @@ fn saved_table_tokens(database: &str, campaign_id: &str) -> Option<(String, Stri
     Some((host, guest))
 }
 
-fn campaign_from_scenario(path: &Path, campaign_id: &str) -> Result<Value, String> {
-    let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
-    let yaml: serde_yaml::Value = serde_yaml::from_str(&text)
-        .map_err(|err| format!("The scenario could not be read: {err}"))?;
-    let title = yaml
-        .get("title")
-        .and_then(serde_yaml::Value::as_str)
-        .unwrap_or(campaign_id);
-    let facts = yaml_facts(yaml.get("facts"));
-    let seats = yaml_seats(yaml.get("party"));
-    let mut document = procedure_document(&yaml);
-    stamp_player_actions(&mut document);
-    Ok(json!({
-        "id": campaign_id,
-        "scenario_id": campaign_id,
-        "title": title,
-        "status": "active",
-        "ruleset": yaml.get("ruleset").and_then(serde_yaml::Value::as_str),
-        "current_location": yaml.get("starting_location").and_then(serde_yaml::Value::as_str),
-        "locations": yaml.get("locations").map(yaml_to_json).unwrap_or(json!([])),
-        "facts": facts,
-        "seats": seats,
-        "turn_order": seats,
-        "document": document,
-        "secret": yaml.get("secret").map(|value| yaml_to_json(value)),
-    }))
-}
-
-fn stamp_player_actions(document: &mut Value) {
-    let Some(rows) = document.get_mut("procedures").and_then(Value::as_array_mut) else {
-        return;
-    };
-    for row in rows {
-        if row.get("player_action").is_none() {
-            row["player_action"] = json!(true);
-        }
-        if row.get("label").is_none() {
-            if let Some(id) = row.get("id").cloned() {
-                row["label"] = id;
-            }
-        }
-    }
-}
-
-fn yaml_facts(value: Option<&serde_yaml::Value>) -> Value {
-    let Some(serde_yaml::Value::Sequence(rows)) = value else {
-        return json!([]);
-    };
-    let facts: Vec<Value> = rows
-        .iter()
-        .filter_map(|row| {
-            let id = row.get("id").and_then(serde_yaml::Value::as_str)?;
-            let text = row
-                .get("text")
-                .and_then(serde_yaml::Value::as_str)
-                .unwrap_or("");
-            let gm_only = row
-                .get("gm_only")
-                .and_then(serde_yaml::Value::as_bool)
-                .unwrap_or(false)
-                || row.get("kind").and_then(serde_yaml::Value::as_str) == Some("gm_secret");
-            let known = row
-                .get("known_by")
-                .map(|value| yaml_to_json(value))
-                .unwrap_or(json!([]));
-            Some(json!({
-                "id": id,
-                "text": text,
-                "kind": if gm_only { "gm_secret" } else { "world" },
-                "known_by": known,
-            }))
-        })
-        .collect();
-    json!(facts)
-}
-
-fn yaml_seats(value: Option<&serde_yaml::Value>) -> Vec<String> {
-    let Some(serde_yaml::Value::Sequence(rows)) = value else {
-        return Vec::new();
-    };
-    rows.iter()
-        .filter_map(|row| {
-            row.get("id")
-                .and_then(serde_yaml::Value::as_str)
-                .or_else(|| row.get("name").and_then(serde_yaml::Value::as_str))
-                .map(str::to_string)
-        })
-        .collect()
-}
-
-fn yaml_to_json(value: &serde_yaml::Value) -> Value {
-    serde_json::to_value(value).unwrap_or(Value::Null)
-}
-
-fn procedure_document(yaml: &serde_yaml::Value) -> Value {
-    if let Some(document) = yaml_procedures(yaml.get("procedures")) {
-        return document;
-    }
-    if let Some(document) = yaml
-        .get("document")
-        .and_then(|document| yaml_procedures(document.get("procedures")))
-    {
-        return document;
-    }
-    if let Some(ruleset) = yaml.get("ruleset").and_then(serde_yaml::Value::as_str) {
-        if let Some(document) = ruleset_procedures(ruleset) {
-            return document;
-        }
-    }
-    json!({"procedures": []})
-}
-
-fn yaml_procedures(value: Option<&serde_yaml::Value>) -> Option<Value> {
-    let value = value?;
-    let json = yaml_to_json(value);
-    if json.get("procedures").and_then(Value::as_array).is_some() {
-        return Some(json);
-    }
-    json.as_array()
-        .filter(|rows| !rows.is_empty())
-        .map(|rows| json!({"procedures": rows}))
-}
-
-fn ruleset_procedures(ruleset: &str) -> Option<Value> {
-    if ruleset.is_empty() || ruleset.contains('/') || ruleset.contains('\\') {
-        return None;
-    }
-    let path = crate::hold::rulesets_dir().join(format!("{ruleset}.json"));
-    let text = std::fs::read_to_string(path).ok()?;
-    let book: Value = serde_json::from_str(&text).ok()?;
-    let procedures = book.get("procedures")?;
-    if procedures
-        .get("procedures")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| !rows.is_empty())
-    {
-        return Some(procedures.clone());
-    }
-    procedures
-        .as_array()
-        .filter(|rows| !rows.is_empty())
-        .map(|rows| json!({"procedures": rows}))
-}
-
 pub fn hosts_scenario(file: &str) -> bool {
     let scenario = crate::hold::scenarios_dir().join(file);
     let path = if scenario.is_file() {
         scenario
-    } else if Path::new(file).is_file() {
-        PathBuf::from(file)
     } else {
-        return false;
+        PathBuf::from(file)
     };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return false;
-    };
-    let Ok(yaml) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
-        return false;
-    };
-    procedure_document(&yaml)
-        .get("procedures")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| !rows.is_empty())
+    scenario_is_catalog(&path).is_ok_and(|catalog| !catalog)
 }
 
 fn guest_invite(port: u16, lan: bool, guest_token: &str) -> String {
@@ -1502,6 +1440,134 @@ pub mod tests {
             .unwrap_or_else(|| panic!("Red Townsman missing after restart: {state}"));
         assert_eq!(after, wounded, "{state}");
         drop(resumed);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    pub fn a_saved_campaign_stays_on_its_version_until_it_is_moved() {
+        let bin = host_bin();
+        assert!(bin.is_file(), "build enedi_host before this Studio test");
+        unsafe { std::env::set_var("ENEDI_HOST", &bin) };
+        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
+        let root = temp_root("studio-native-editions");
+        let shelf = Shelf::at(&root.join("library"));
+        let row = |kind: &str, id: &str, file: &str, version, needs: &[&str]| Installed {
+            listing_key: format!("{kind}-{id}"),
+            version,
+            kind: kind.into(),
+            local_id: id.into(),
+            file: file.into(),
+            dependencies: needs.iter().map(|need| need.to_string()).collect(),
+            ..Installed::default()
+        };
+        // A procedure table takes its rules from an installed rule set. A
+        // catalogue table reads its scenario through the worker.
+        let harbour =
+            std::fs::read_to_string(crate::hold::scenarios_dir().join("nightmare_dicebound.yaml"))
+                .unwrap();
+        let retitle = |yaml: &str, id: &str, version: i64| {
+            yaml.lines()
+                .filter(|line| !line.starts_with("journal_file:"))
+                .map(|line| {
+                    if line.starts_with("id:") {
+                        format!("id: {id}")
+                    } else if line.starts_with("title:") {
+                        format!("title: Edition {version}")
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let lay = |shelf: &Shelf, version: i64, places: &str| {
+            std::fs::create_dir_all(&shelf.scenarios).unwrap();
+            std::fs::create_dir_all(&shelf.rulesets).unwrap();
+            std::fs::write(
+                shelf.scenarios.join("dock.yaml"),
+                format!(
+                    "id: dock\ntitle: Edition {version}\nruleset: tide\nstarting_location: pier\n\
+                     locations:\n{places}party:\n- id: ada\n  name: Ada\n"
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                shelf.rulesets.join("tide.json"),
+                json!({"id": "tide", "procedures": {"procedures": [{
+                    "id": format!("haul-{version}"), "steps": [],
+                }]}})
+                .to_string(),
+            )
+            .unwrap();
+            std::fs::write(
+                shelf.scenarios.join("harbour.yaml"),
+                retitle(&harbour, "harbour", version),
+            )
+            .unwrap();
+        };
+        let rows = |version| {
+            vec![
+                row("ruleset", "tide", "tide.json", version, &[]),
+                row("scenario", "dock", "dock.yaml", version, &["ruleset-tide"]),
+                row("scenario", "harbour", "harbour.yaml", version, &[]),
+            ]
+        };
+        let db = root.join("table.sqlite");
+        let db = db.to_str().unwrap();
+        let playing = |file: &str, id: &str, fresh, installed: &[Installed]| {
+            let desk = start_from(file, id, &launch(), fresh, db, installed, &shelf)
+                .unwrap_or_else(|err| panic!("{file}: {err}"));
+            let state =
+                desk_http(desk.port, desk.token(), true, "GET", "/api/state", None).unwrap();
+            let saved = library::saved_campaign(db, id).unwrap();
+            format!("{} {}", state["scenario"], saved["document"])
+        };
+        let pier = "- id: pier\n  name: Pier\n";
+        lay(&shelf, 1, pier);
+        assert!(playing("dock.yaml", "dock", true, &rows(1)).contains("haul-1"));
+        assert!(playing("harbour.yaml", "harbour", true, &rows(1)).contains("Edition 1"));
+
+        let update = |version: i64, places: &str| {
+            let staged = Shelf::at(&root.join(format!("staged-{version}")));
+            lay(&staged, version, places);
+            for (held, next) in rows(version - 1).iter().zip(rows(version)) {
+                shelf.replace(Some(held), &next, &staged).unwrap();
+            }
+        };
+        update(2, pier);
+        assert!(hosts_scenario(
+            shelf.scenarios.join("dock.yaml").to_str().unwrap()
+        ));
+        for (file, id, old, new) in [
+            ("dock.yaml", "dock", "haul-1", "haul-2"),
+            ("harbour.yaml", "harbour", "Edition 1", "Edition 2"),
+        ] {
+            let state = playing(file, id, false, &rows(2));
+            assert!(
+                state.contains(old) && !state.contains(new),
+                "{id} moved: {state}"
+            );
+            let row = rows(2).into_iter().find(|row| row.local_id == id).unwrap();
+            upgrade_campaign(db, &row, &rows(2), &shelf).unwrap();
+            let state = playing(file, id, false, &rows(2));
+            assert!(
+                state.contains(new) && !state.contains(old),
+                "{id} did not move: {state}"
+            );
+        }
+
+        // The next version drops the place the campaign is at.
+        update(3, "- id: loft\n  name: Loft\n");
+        let dock = rows(3).remove(1);
+        let refused = upgrade_campaign(db, &dock, &rows(3), &shelf).unwrap_err();
+        assert!(refused.contains("pier"), "{refused}");
+        assert!(playing("dock.yaml", "dock", false, &rows(3)).contains("haul-2"));
+
+        // With the kept copy gone the table says so, and starts nothing.
+        std::fs::remove_dir_all(&shelf.kept).unwrap();
+        let missing = start_from("dock.yaml", "dock", &launch(), false, db, &rows(3), &shelf)
+            .err()
+            .expect("a missing version is refused");
+        assert!(missing.contains("version 2"), "{missing}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2214,5 +2280,133 @@ pub mod tests {
         drop(bram);
         drop(resumed);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A model that answers every request with the same words, and hands over
+    /// what it was asked.
+    fn model_server(words: &'static str) -> (String, std::sync::mpsc::Receiver<String>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (heard, asked) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut bytes = Vec::new();
+                let mut chunk = [0; 4096];
+                loop {
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let length = head
+                            .to_ascii_lowercase()
+                            .lines()
+                            .find_map(|line| {
+                                line.strip_prefix("content-length:")?.trim().parse().ok()
+                            })
+                            .unwrap_or(0usize);
+                        if body.len() >= length {
+                            let _ = heard.send(text);
+                            break;
+                        }
+                    }
+                    match stream.read(&mut chunk) {
+                        Ok(read) if read > 0 => bytes.extend_from_slice(&chunk[..read]),
+                        _ => break,
+                    }
+                }
+                let body = json!({"choices": [{"message": {"content": words}}]}).to_string();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (url, asked)
+    }
+
+    /// The model picked in Studio's settings narrates both kinds of table, and
+    /// its key is on no command line and in no reply.
+    #[test]
+    fn the_model_studio_chose_runs_the_table() {
+        // Made here, so no shell or editor on this computer already shows it.
+        let key = format!("studio-model-{}", std::process::id());
+        let key = key.as_str();
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
+        let root = temp_root("studio-native-ai");
+        std::fs::create_dir_all(&root).unwrap();
+        let dock = root.join("dock.yaml");
+        std::fs::write(
+            &dock,
+            "id: dock\ntitle: Dock\nstarting_location: dock\nparty:\n- id: pc\n\
+             locations:\n- id: dock\n  name: Dock\n  description: Wet boards.\n\
+             procedures:\n- id: mark\n  player_action: true\n  steps:\n\
+             \x20 - op: set\n    name: note\n    type: boolean\n    value: {lit: true}\n",
+        )
+        .unwrap();
+        let minster = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
+        for (file, id) in [(dock, "dock"), (minster, "minster-requiem")] {
+            let (url, asked) = model_server("Rain drums on the boards.");
+            let chosen = Launch {
+                provider: "openai".into(),
+                model: "house-model".into(),
+                api_url: url,
+                api_key: key.into(),
+                manual: false,
+                ..launch()
+            };
+            let db = root.join(format!("{id}.sqlite"));
+            let desk = start(
+                file.to_str().unwrap(),
+                id,
+                &chosen,
+                true,
+                db.to_str().unwrap(),
+            )
+            .expect("the table starts");
+            let token = desk.token().to_string();
+            desk_http(
+                desk.port,
+                &token,
+                true,
+                "POST",
+                "/api/seats/claim",
+                Some(&json!({"seat": "pc"})),
+            )
+            .expect("claim pc");
+            #[cfg(target_os = "linux")]
+            assert!(
+                !command_lines().contains(key),
+                "the key is on a command line"
+            );
+            let state = desk_http(
+                desk.port,
+                &token,
+                true,
+                "POST",
+                "/api/turn",
+                Some(&json!({"text": "I listen to the weather."})),
+            )
+            .expect("the model answers");
+            let said = state["transcript"].to_string();
+            assert!(said.contains("I listen to the weather."), "{id}: {said}");
+            assert!(said.contains("Rain drums on the boards."), "{id}: {said}");
+            assert!(!state.to_string().contains(key));
+            let request = asked.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(request.contains("house-model"), "{id}");
+            assert!(request.contains(key), "{id}");
+            drop(desk);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn command_lines() -> String {
+        std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| std::fs::read(entry.path().join("cmdline")).ok())
+            .map(|line| String::from_utf8_lossy(&line).into_owned())
+            .collect()
     }
 }

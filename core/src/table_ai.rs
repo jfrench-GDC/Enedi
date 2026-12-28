@@ -1,0 +1,334 @@
+//! The model a native table asks to narrate, and the turn that asks it.
+//!
+//! The settings are the ones Studio and `dmcore.serve` already share. They
+//! arrive in the environment, so the key is never on a command line, and
+//! nothing here prints it. A table with no provider, or with `DM_TABLE_MANUAL`
+//! set, is run by a person.
+
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use crate::gm_context;
+use crate::native_host::NativeHost;
+
+/// How long a table waits for one reply.
+const REPLY_LIMIT: Duration = Duration::from_secs(120);
+/// How many changes one reply may ask for.
+const MOST_COMMANDS: usize = 8;
+
+pub struct TableAi {
+    kind: &'static str,
+    model: String,
+    base_url: String,
+    key: String,
+    /// Nobody chose this model by name, so a table without it is run by a person.
+    optional: bool,
+}
+
+impl TableAi {
+    pub fn from_env() -> Option<Self> {
+        Self::from_settings(|name| std::env::var(name).ok())
+    }
+
+    pub fn from_settings(read: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        let set = |name: &str| read(name).filter(|value| !value.trim().is_empty());
+        if set("DM_TABLE_MANUAL").is_some() {
+            return None;
+        }
+        let first = |names: &[&str], fallback: &str| {
+            names
+                .iter()
+                .find_map(|name| set(name))
+                .unwrap_or_else(|| fallback.to_string())
+        };
+        let provider = set("DM_PROVIDER")?.to_ascii_lowercase();
+        match provider.as_str() {
+            // A routed table splits deciding from narrating. The host decides
+            // here, so only the narrator is asked.
+            "ollama" | "local" | "auto" | "routed" | "split" => Some(Self {
+                kind: "ollama",
+                model: first(&["DM_NARRATOR_MODEL", "DM_MODEL"], "qwen3:8b"),
+                base_url: first(&["DM_OLLAMA_URL"], "http://localhost:11434"),
+                key: String::new(),
+                optional: provider == "auto",
+            }),
+            "openai" => Some(Self {
+                kind: "openai",
+                model: first(&["DM_OPENAI_MODEL"], "gpt-4o-mini"),
+                base_url: first(&["DM_OPENAI_URL"], "https://api.openai.com/v1"),
+                key: first(&["DM_OPENAI_KEY"], ""),
+                optional: false,
+            }),
+            _ => None,
+        }
+    }
+
+    /// False only for a model nobody chose that is not running.
+    fn answers(&self) -> bool {
+        !self.optional || crate::provider::provider_available(&self.base_url)
+    }
+
+    fn ask(&self, messages: &[Value]) -> Value {
+        crate::provider::http_chat(&json!({
+            "kind": self.kind,
+            "model": self.model,
+            "base_url": self.base_url,
+            "api_key": self.key,
+            "messages": messages,
+            "timeout": REPLY_LIMIT.as_secs(),
+            "retries": 0,
+        }))
+    }
+
+    /// What to tell the table when a reply did not come. The provider's own
+    /// message can quote the request, so it is not passed on.
+    fn unavailable(&self) -> String {
+        format!(
+            "{} did not answer, so nothing was narrated. Your line is saved. Check the model in Studio's settings, then try again.",
+            self.model
+        )
+    }
+}
+
+/// How a player's line ended.
+pub enum Turn {
+    /// The line is saved, and so is the reply when a model runs this table.
+    Done,
+    /// The GM is still answering an earlier line. Nothing was saved.
+    Busy,
+    /// The table did not take the line. Nothing was saved.
+    Refused(String),
+    /// The line is saved and there is no reply.
+    Unanswered(String),
+}
+
+/// Say one line at a table. The state is not held while the model writes, so
+/// the other seats go on playing, and the reply is checked against the table as
+/// it stands when it arrives.
+pub fn turn(
+    host: &NativeHost,
+    connection_id: &str,
+    connection_token: &str,
+    seat: &str,
+    line: &str,
+) -> Turn {
+    let model = host.table_ai();
+    let _pending = match model.map(|_| host.begin_turn()) {
+        Some(None) => return Turn::Busy,
+        Some(guard) => guard,
+        None => None,
+    };
+    let before = host.snapshot();
+    let mut spoken = transcript(&before);
+    // The desk puts an unanswered line back in the box, so the same words sent
+    // again are that line, not a second one.
+    let again = model.is_some()
+        && spoken.last().is_some_and(|row| {
+            row.get("text").and_then(Value::as_str) == Some(line)
+                && row.get("connection_id").and_then(Value::as_str) == Some(connection_id)
+                && row.get("role").is_none()
+        });
+    if again {
+        spoken.pop();
+    } else {
+        let noted = host.client_request(json!({
+            "op": "transcript",
+            "connection_id": connection_id,
+            "connection_token": connection_token,
+            "text": line,
+        }));
+        if let Err(message) = accepted(noted) {
+            return Turn::Refused(message);
+        }
+    }
+    let Some(model) = model.filter(|model| model.answers()) else {
+        return Turn::Done;
+    };
+    let prompt = gm_context::prompt(&campaign(host, &before), &spoken, seat, line);
+    let reply = model.ask(&prompt.messages);
+    let proposal = gm_context::proposal(&campaign(host, &host.snapshot()), &reply);
+    if proposal.error.is_some() {
+        return Turn::Unanswered(model.unavailable());
+    }
+    let narrator = match Narrator::join(host) {
+        Ok(narrator) => narrator,
+        Err(message) => return Turn::Unanswered(message),
+    };
+    let is_move = |row: &Value| row.get("type").and_then(Value::as_str) == Some("move");
+    let asked_to_move = reply
+        .get("actions")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| rows.iter().any(is_move));
+    let mut moved = false;
+    for command in proposal.commands.into_iter().take(MOST_COMMANDS) {
+        let moves = is_move(&command);
+        moved |= narrator.change(command).is_ok() && moves;
+    }
+    if asked_to_move && !moved {
+        // The prose describes an arrival that did not happen.
+        return Turn::Unanswered(
+            "The GM described a move this table does not allow. Nobody moved, and your line is saved.".into(),
+        );
+    }
+    // The words are checked after the changes, since a move can teach a name.
+    let words = gm_context::proposal(&campaign(host, &host.snapshot()), &reply).narration;
+    if words.is_empty() {
+        return Turn::Unanswered(
+            "The reply had nothing the table may hear, so it was not read out. Your line is saved. Try again."
+                .into(),
+        );
+    }
+    match narrator.say(&words) {
+        Ok(()) => Turn::Done,
+        Err(message) => Turn::Unanswered(message),
+    }
+}
+
+/// Add a line in the GM's voice. Only the host can: a client's `role` is
+/// dropped before its request is read.
+pub fn narrate(host: &NativeHost, connection_id: &str, words: &str) -> Result<(), String> {
+    accepted(host.request(json!({
+        "op": "transcript",
+        "connection_id": connection_id,
+        "role": "gm",
+        "text": words,
+    })))
+}
+
+/// Run `then` on a connection the host opens for itself and closes after.
+pub fn hosted<T>(
+    host: &NativeHost,
+    then: impl FnOnce(&str, &str) -> Result<T, String>,
+) -> Result<T, String> {
+    let own = Narrator::join(host)?;
+    then(&own.connection_id, &own.connection_token)
+}
+
+/// The host's own connection for one reply. It leaves the table when dropped.
+struct Narrator<'a> {
+    host: &'a NativeHost,
+    connection_id: String,
+    connection_token: String,
+}
+
+impl<'a> Narrator<'a> {
+    fn join(host: &'a NativeHost) -> Result<Self, String> {
+        let mut narrator = Self {
+            host,
+            connection_id: crate::native_desk::fresh_id("table-ai"),
+            connection_token: String::new(),
+        };
+        let joined = host.request(json!({
+            "op": "authenticate",
+            "connection_id": narrator.connection_id,
+            "token": host.host_token(),
+        }))?;
+        if let Some(token) = joined.get("connection_token").and_then(Value::as_str) {
+            narrator.connection_token = token.into();
+        }
+        accepted(Ok(joined))?;
+        accepted(host.request(json!({
+            "op": "attach",
+            "connection_id": narrator.connection_id,
+            "campaign_id": host.campaign_id,
+        })))?;
+        Ok(narrator)
+    }
+
+    fn change(&self, mut command: Value) -> Result<(), String> {
+        command["id"] = json!(crate::native_desk::fresh_id("cmd"));
+        accepted(self.host.request(json!({
+            "op": "scenario",
+            "connection_id": self.connection_id,
+            "command": command,
+        })))
+    }
+
+    fn say(&self, words: &str) -> Result<(), String> {
+        narrate(self.host, &self.connection_id, words)
+    }
+}
+
+impl Drop for Narrator<'_> {
+    fn drop(&mut self) {
+        let _ = self.host.request(json!({
+            "op": "detach",
+            "connection_id": self.connection_id,
+        }));
+    }
+}
+
+fn accepted(reply: Result<Value, String>) -> Result<(), String> {
+    let reply = reply?;
+    if reply.get("ok") == Some(&json!(true)) {
+        return Ok(());
+    }
+    Err(reply
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("the table refused that line")
+        .to_string())
+}
+
+fn transcript(snapshot: &Value) -> Vec<Value> {
+    snapshot
+        .get("transcript")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn campaign(host: &NativeHost, snapshot: &Value) -> Value {
+    snapshot
+        .get("campaigns")
+        .and_then(|campaigns| campaigns.get(&host.campaign_id))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(rows: &'static [(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        move |name| {
+            rows.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        }
+    }
+
+    #[test]
+    fn a_table_asks_the_model_studio_chose() {
+        let api = TableAi::from_settings(read(&[
+            ("DM_PROVIDER", "openai"),
+            ("DM_OPENAI_MODEL", "house-model"),
+            ("DM_OPENAI_URL", "http://models.test/v1"),
+            ("DM_OPENAI_KEY", "k"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            (api.kind, api.model.as_str(), api.base_url.as_str()),
+            ("openai", "house-model", "http://models.test/v1")
+        );
+        let routed = TableAi::from_settings(read(&[
+            ("DM_PROVIDER", "routed"),
+            ("DM_NARRATOR_MODEL", "teller"),
+            ("DM_DECIDER_MODEL", "judge"),
+        ]))
+        .unwrap();
+        assert_eq!((routed.kind, routed.model.as_str()), ("ollama", "teller"));
+    }
+
+    #[test]
+    fn a_person_runs_a_table_with_no_model() {
+        assert!(TableAi::from_settings(read(&[])).is_none());
+        assert!(TableAi::from_settings(read(&[("DM_PROVIDER", "scripted")])).is_none());
+        assert!(TableAi::from_settings(read(&[
+            ("DM_PROVIDER", "ollama"),
+            ("DM_TABLE_MANUAL", "1")
+        ]))
+        .is_none());
+    }
+}

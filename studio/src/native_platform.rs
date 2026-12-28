@@ -259,16 +259,25 @@ pub fn listings(
 }
 
 fn listing_row(row: &Value) -> Value {
+    let text = |name: &str| row.get(name).and_then(Value::as_str).unwrap_or("");
     json!({
         "id": row.get("id"),
         "kind": row.get("kind"),
         "item_id": row.get("item_id"),
         "title": row.get("title"),
         "summary": row.get("summary"),
-        "owner_id": row.get("owner_id"),
+        "credits": row.get("credits"),
+        "version": row.get("version"),
         "owner_name": row.get("owner_name"),
-        "cover_key": row.get("cover_key"),
+        "package_bytes": row.get("package_bytes"),
+        "package_sha256": row.get("package_sha256"),
+        "has_cover": !text("cover_key").is_empty(),
         "approved_at": row.get("reviewed_at").or_else(|| row.get("updated_at")),
+        "listing_key": enedi_core::packages::listing_key(
+            text("owner_id"),
+            text("kind"),
+            text("item_id"),
+        ),
     })
 }
 
@@ -474,6 +483,22 @@ mod tests {
         assert_eq!(saved["accounts"]["seller-native"]["email_verified"], false);
         assert_eq!(saved["accounts"]["seller-native"]["approved"], 3);
         let _ = fs::remove_dir_all(state.parent().unwrap());
+    }
+
+    #[test]
+    fn a_native_listing_carries_what_the_shop_shows() {
+        let row = json!({
+            "id": "a", "owner_id": "seller-1", "kind": "scenario", "item_id": "fog-chapel",
+            "title": "Fog", "summary": "", "credits": {}, "owner_name": "Ada", "version": 3,
+            "package_bytes": 10, "package_sha256": "x", "cover_key": "x/cover.png",
+        });
+        let listing: crate::store::Listing = serde_json::from_value(listing_row(&row)).unwrap();
+        assert_eq!((listing.version, listing.package_bytes), (3, 10));
+        assert!(listing.has_cover);
+        assert_eq!(
+            listing.listing_key,
+            enedi_core::packages::listing_key("seller-1", "scenario", "fog-chapel")
+        );
     }
 
     #[test]

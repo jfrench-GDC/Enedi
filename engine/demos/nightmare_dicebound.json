@@ -1,0 +1,15 @@
+{
+  "gm": [
+    "@glance",
+    "@take lantern",
+    "@round",
+    "@take moon",
+    "Fog closes over the end of the dock."
+  ],
+  "model": [
+    {
+      "say": "I hold the lantern up and look along the dock.",
+      "reply": "The light reaches the nearest barrels and stops there."
+    }
+  ]
+}

@@ -24,6 +24,7 @@ pub mod host_http;
 pub mod host_store;
 pub mod kernel;
 pub mod knowledge;
+pub mod library;
 pub mod media;
 pub mod migration;
 #[cfg(not(target_arch = "wasm32"))]
@@ -38,6 +39,7 @@ pub mod pack;
 pub mod pack_harvest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pack_launch;
+pub mod packages;
 pub mod piles;
 pub mod platform;
 pub mod protocol;
@@ -49,6 +51,7 @@ pub mod replay;
 pub mod resolution;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod rules_file;
+pub mod scenario_check;
 pub mod scenario_file;
 pub mod scenario_play;
 #[cfg(not(target_arch = "wasm32"))]
@@ -60,6 +63,10 @@ pub mod source;
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod table_ai;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod table_cli;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
 pub mod try_it;
