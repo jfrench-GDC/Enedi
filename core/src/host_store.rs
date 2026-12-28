@@ -441,6 +441,7 @@ impl Store {
         })
     }
 
+    /// Drop saved presence for one campaign. The campaign snapshot stays.
     pub fn clear_session_host(&mut self, campaign_id: &str) -> Result<(), String> {
         self.with_write(|conn| {
             conn.execute(

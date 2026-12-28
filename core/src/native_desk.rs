@@ -1,9 +1,9 @@
 //! Browser desk contract for the native table host.
 //!
 //! Join cookies, `/api/state`, seats, and procedure `/api/act` stay the
-//! shapes the wasm desk already uses. A catalogue table asks the Python
-//! worker for glance, take, strike, and GM powers. Secrets stay out of
-//! player payloads.
+//! shapes the wasm desk already uses. A procedure GM desk keeps and reveals
+//! facts on this host. A catalogue table asks the Python worker for glance,
+//! take, strike, and the other builtins. Secrets stay out of player payloads.
 
 use std::fs;
 use std::io::Read;
@@ -142,11 +142,18 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
         ("POST", "/api/gm/fail-save") => {
             with_session(host, http, |session| fail_next_save(host, session, http))
         }
-        ("POST", "/api/act") | ("POST", "/api/gm/act") => with_session(host, http, |session| {
+        ("POST", "/api/act") => with_session(host, http, |session| {
             if host.has_catalog() {
                 catalog_reply(host, session, http)
             } else {
                 run_act(host, session, http)
+            }
+        }),
+        ("POST", "/api/gm/act") => with_session(host, http, |session| {
+            if host.has_catalog() {
+                catalog_reply(host, session, http)
+            } else {
+                gm_act(host, session, http)
             }
         }),
         ("POST", "/api/turn") => with_session(host, http, |session| {
@@ -614,6 +621,118 @@ fn fail_next_save(host: &NativeHost, session: &DeskSession, http: &HttpMessage) 
             400,
             json!({
                 "error": reply.get("message").and_then(Value::as_str).unwrap_or("fail_save refused"),
+            }),
+            session.cookies.clone(),
+        ),
+        Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
+    }
+}
+
+fn gm_act(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    if session.role != "gm" {
+        return json_reply(
+            403,
+            json!({"error": "the GM desk is for the host"}),
+            session.cookies.clone(),
+        );
+    }
+    let body = parse_body(http);
+    let op = body.get("op").and_then(Value::as_str).unwrap_or("");
+    if matches!(op, "add_fact" | "reveal_fact") {
+        return gm_fact(host, session, http, &body, op);
+    }
+    run_act(host, session, http)
+}
+
+fn gm_fact(
+    host: &NativeHost,
+    session: &DeskSession,
+    http: &HttpMessage,
+    body: &Value,
+    op: &str,
+) -> DeskReply {
+    let snapshot = host.snapshot();
+    let mut campaign = campaign_of(&snapshot, &host.campaign_id).clone();
+    if !campaign.is_object() {
+        return json_reply(
+            400,
+            json!({"error": "this table has no saved campaign"}),
+            session.cookies.clone(),
+        );
+    }
+    if campaign.get("facts").and_then(Value::as_array).is_none() {
+        campaign["facts"] = json!([]);
+    }
+    let seats = campaign.get("seats").cloned().unwrap_or_else(|| json!([]));
+    let facts = campaign["facts"].as_array_mut().expect("facts");
+    if op == "add_fact" {
+        let text = body
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if text.is_empty() {
+            return json_reply(
+                400,
+                json!({"error": "a fact needs text"}),
+                session.cookies.clone(),
+            );
+        }
+        let secret = body.get("secret") == Some(&json!(true));
+        let reveal = body.get("reveal") == Some(&json!(true));
+        let known = if reveal { seats.clone() } else { json!([]) };
+        facts.push(json!({
+            "id": fresh_id("fact"),
+            "text": text,
+            "kind": if secret { "gm_secret" } else { "world" },
+            "known_by": known,
+        }));
+    } else {
+        let fact_id = body.get("fact").and_then(Value::as_str).unwrap_or("");
+        let Some(fact) = facts
+            .iter_mut()
+            .find(|row| row.get("id").and_then(Value::as_str) == Some(fact_id))
+        else {
+            return json_reply(
+                400,
+                json!({"error": "there is no such fact"}),
+                session.cookies.clone(),
+            );
+        };
+        let to = body.get("to").and_then(Value::as_str).unwrap_or("all");
+        if to == "all" {
+            fact["known_by"] = seats.clone();
+            if fact.get("kind").and_then(Value::as_str) == Some("gm_secret") {
+                fact["kind"] = json!("world");
+            }
+        } else {
+            let mut known = fact
+                .get("known_by")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if !known.iter().any(|who| who.as_str() == Some(to)) {
+                known.push(json!(to));
+            }
+            fact["known_by"] = json!(known);
+        }
+    }
+    match host.client_request(json!({
+        "op": "save",
+        "connection_id": session.connection_id,
+        "connection_token": session.connection_token,
+        "campaign_id": host.campaign_id,
+        "campaign": campaign,
+    })) {
+        Ok(reply) if reply.get("ok") == Some(&json!(true)) => match desk_state(host, session, http)
+        {
+            Ok(state) => json_reply(200, state, session.cookies.clone()),
+            Err(message) => json_reply(400, json!({"error": message}), session.cookies.clone()),
+        },
+        Ok(reply) => json_reply(
+            400,
+            json!({
+                "error": reply.get("message").and_then(Value::as_str).unwrap_or("the fact was not saved"),
             }),
             session.cookies.clone(),
         ),

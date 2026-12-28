@@ -1914,6 +1914,13 @@ impl Studio {
                     self.reveal_desk();
                     return;
                 }
+                if reuse && self.desk.as_ref().is_some_and(|desk| desk.is_native()) {
+                    self.desk = None;
+                    crate::table::start_in_background(&file, &id, &launch, fresh);
+                    self.starting_table = Some((face, title.clone()));
+                    self.status = format!("Starting {title}…");
+                    return;
+                }
                 if reuse {
                     if let Err(err) = self.desk.as_mut().unwrap().switch(&file, &id, fresh) {
                         self.status = err;
@@ -2870,6 +2877,7 @@ impl Studio {
         let Some(desk) = self.desk.as_ref() else {
             return;
         };
+        let body = crate::commands::stamp(path, &body);
         crate::table::kick(
             desk.port,
             desk.token(),
@@ -3376,7 +3384,13 @@ impl Studio {
                     self.show_flash(message);
                 }
                 if let Some(err) = note.error {
+                    if note.acted {
+                        let dropped = err.contains("did not answer") || err.contains("stopped");
+                        crate::commands::settle_last(!dropped);
+                    }
                     self.status = err;
+                } else if note.acted {
+                    crate::commands::settle_last(true);
                 }
                 true
             }

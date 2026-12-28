@@ -853,6 +853,18 @@ fn overview(s: &Studio, k: &Kit, world: &Value) -> El {
         .map(|row| Value::String(st(row, "id")))
         .collect();
     page = page.child(section(k, "Party")).child(links(k, world, &ids));
+    if world.get("test_hooks") == Some(&json!(true)) {
+        page = page.child(
+            Button::new("Fail the next save")
+                .variant(ButtonVariant::Submit)
+                .disabled(crate::table::busy())
+                .on_press(|s: &mut Studio| {
+                    s.desk_act("/api/gm/fail-save", json!({}));
+                })
+                .build(k)
+                .key("gm-fail-save"),
+        );
+    }
     let typed = !s.gm.fact.text.trim().is_empty();
     let note_fact = |label: &str, key: &str, secret: bool, reveal: bool| {
         Button::new(label)

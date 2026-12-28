@@ -130,6 +130,76 @@ pub fn host_binary() -> Result<PathBuf, String> {
     Err("The native host binary is missing. Build enedi_host before starting a table.".into())
 }
 
+/// The interpreter for the catalogue worker: an explicit `DM_PYTHON`, the
+/// runtime bundled beside the engine, the usual install locations (a Finder
+/// launch does not see the shell `PATH`), then `PATH`.
+fn worker_python() -> String {
+    static PROGRAM: OnceLock<String> = OnceLock::new();
+    PROGRAM.get_or_init(find_python).clone()
+}
+
+fn python_candidates() -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(path) = std::env::var("DM_PYTHON") {
+        out.push(path);
+    }
+    let bundled = crate::hold::engine_root().join("..").join("python");
+    for rel in ["bin/python3", "python.exe", "python3.exe"] {
+        let path = bundled.join(rel);
+        if path.is_file() {
+            out.push(path.to_string_lossy().into_owned());
+        }
+    }
+    if cfg!(windows) {
+        out.extend(["py", "python", "python3"].map(String::from));
+    } else {
+        for path in [
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
+        ] {
+            if Path::new(path).is_file() {
+                out.push(path.into());
+            }
+        }
+        out.extend(["python3", "python"].map(String::from));
+    }
+    out
+}
+
+fn python_runs(program: &str, check: &str) -> bool {
+    Command::new(program)
+        .args(["-c", check])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// The first Python 3 that can load the worker's dependencies, else the first Python 3 at all.
+fn find_python() -> String {
+    let candidates = python_candidates();
+    let ready = "import sys, yaml; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)";
+    if let Some(found) = candidates
+        .iter()
+        .find(|program| python_runs(program, ready))
+    {
+        return found.clone();
+    }
+    let any = "import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)";
+    candidates
+        .iter()
+        .find(|program| python_runs(program, any))
+        .cloned()
+        .unwrap_or_else(|| {
+            candidates
+                .last()
+                .cloned()
+                .unwrap_or_else(|| "python3".into())
+        })
+}
+
 pub fn native_host_args(
     database: &str,
     campaign_id: &str,
@@ -210,6 +280,7 @@ pub fn start(
     let bind = format!("{}:0", enedi_core::table_host::bind_host(launch.lan));
     let binary = host_binary()?;
     let seed = seed_path(database, &campaign_id);
+    let catalog = !hosts_scenario(scenario_path.to_str().unwrap_or(file));
     let scenario_arg = scenario_path.to_string_lossy().into_owned();
     let mut command = Command::new(&binary);
     command
@@ -227,6 +298,9 @@ pub fn start(
         .env("DM_CONTENT", crate::hold::content_root())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if catalog {
+        command.env("DM_PYTHON", worker_python());
+    }
     if let Some(web) = studio_web_dir() {
         command.env("DM_STUDIO_WEB", web);
     }
@@ -1152,7 +1226,6 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[test]
     pub fn studio_launches_a_catalog_table_on_the_native_host() {
         let bin = host_bin();
         assert!(bin.is_file(), "build enedi_host before this Studio test");
@@ -1182,6 +1255,253 @@ pub mod tests {
             "{page}"
         );
         drop(desk);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    pub fn studio_starts_the_native_host_for_a_catalog_table() {
+        let bin = host_bin();
+        assert!(bin.is_file(), "build enedi_host before this Studio test");
+        unsafe { std::env::set_var("ENEDI_HOST", &bin) };
+        unsafe { std::env::set_var("ENEDI_CATALOG_SEED", "23") };
+        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
+        let root = temp_root("studio-native-catalog");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("table.sqlite");
+        let scenario = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
+        assert!(scenario.is_file(), "{}", scenario.display());
+        let desk = start(
+            scenario.to_str().unwrap(),
+            "minster-requiem",
+            &launch(),
+            true,
+            db.to_str().unwrap(),
+        )
+        .expect("catalog table starts on the native host");
+        assert!(desk.is_native());
+        let token = desk.token().to_string();
+        let port = desk.port;
+        let claimed = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/seats/claim",
+            Some(&json!({"seat": "pc"})),
+        )
+        .expect("claim pc");
+        assert_eq!(claimed["seat"], "pc", "{claimed}");
+        let kept = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/character",
+            Some(&json!({"skip": true, "hp": 15, "sanity": 10})),
+        )
+        .expect("keep dice");
+        assert_eq!(kept["pc"]["id"], "pc", "{kept}");
+        let glanced =
+            desk_http(port, &token, true, "POST", "/api/glance", Some(&json!({}))).expect("glance");
+        assert!(
+            glanced["ground"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == "lantern"),
+            "{glanced}"
+        );
+        let taken = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/take",
+            Some(&json!({"item": "lantern"})),
+        )
+        .expect("take");
+        assert!(
+            taken["pc"]["hands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["id"] == "lantern")
+                || taken["pc"]["inventory"].as_array().is_some_and(|rows| rows
+                    .iter()
+                    .any(|entry| entry["id"] == "lantern" || entry.as_str() == Some("lantern"))),
+            "{taken}"
+        );
+        let refused = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/strike",
+            Some(&json!({"target": "nobody", "attribute": "Brawn"})),
+        );
+        assert!(refused.is_err(), "{refused:?}");
+        let foe = townsman_after_rounds(port, &token);
+        let before = foe_hp(&foe);
+        let struck = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/strike",
+            Some(&json!({"target": foe["id"], "attribute": "Brawn"})),
+        )
+        .expect("strike the Red Townsman");
+        let after = foe_hp_of(&struck, "Red Townsman").unwrap_or_else(|| {
+            let state = desk_http(port, &token, true, "GET", "/api/state", None)
+                .expect("state after the strike");
+            foe_hp_of(&state, "Red Townsman")
+                .unwrap_or_else(|| panic!("Red Townsman missing after the strike: {state}"))
+        });
+        assert!(
+            after < before,
+            "a strike must wound Red Townsman: before {before}, after {after}, {struck}"
+        );
+        drop(desk);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn held_lantern(state: &Value) -> bool {
+        let hands = state["pc"]["hands"].as_array().cloned().unwrap_or_default();
+        let inventory = state["pc"]["inventory"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        hands
+            .iter()
+            .chain(inventory.iter())
+            .any(|entry| entry["id"] == "lantern" || entry.as_str() == Some("lantern"))
+    }
+
+    fn foe_hp(foe: &Value) -> i64 {
+        foe["hp"]
+            .as_i64()
+            .or_else(|| foe["hit_points"].as_i64())
+            .unwrap_or(0)
+    }
+
+    fn foe_hp_of(state: &Value, name: &str) -> Option<i64> {
+        state["enemies"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["name"] == name).map(foe_hp))
+    }
+
+    fn townsman_after_rounds(port: u16, token: &str) -> Value {
+        for _ in 0..8 {
+            let round = desk_http(port, token, true, "POST", "/api/round", Some(&json!({})))
+                .expect("round");
+            if let Some(foe) = round["enemies"].as_array().and_then(|rows| {
+                rows.iter()
+                    .find(|row| row["name"] == "Red Townsman")
+                    .cloned()
+            }) {
+                return foe;
+            }
+        }
+        panic!("Red Townsman did not appear after eight rounds");
+    }
+
+    pub fn studio_catalog_table_keeps_play_across_a_restart() {
+        let bin = host_bin();
+        assert!(bin.is_file(), "build enedi_host before this Studio test");
+        unsafe { std::env::set_var("ENEDI_HOST", &bin) };
+        unsafe { std::env::set_var("ENEDI_CATALOG_SEED", "23") };
+        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
+        let root = temp_root("studio-native-catalog-restart");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("table.sqlite");
+        let scenario = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
+        assert!(scenario.is_file(), "{}", scenario.display());
+        let desk = start(
+            scenario.to_str().unwrap(),
+            "minster-requiem",
+            &launch(),
+            true,
+            db.to_str().unwrap(),
+        )
+        .expect("catalog table starts on the native host");
+        let token = desk.token().to_string();
+        let port = desk.port;
+        desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/seats/claim",
+            Some(&json!({"seat": "pc"})),
+        )
+        .expect("claim pc");
+        desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/character",
+            Some(&json!({"skip": true, "hp": 15, "sanity": 10})),
+        )
+        .expect("keep dice");
+        desk_http(port, &token, true, "POST", "/api/glance", Some(&json!({}))).expect("glance");
+        let taken = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/take",
+            Some(&json!({"item": "lantern"})),
+        )
+        .expect("take");
+        assert!(held_lantern(&taken), "{taken}");
+        let foe = townsman_after_rounds(port, &token);
+        let before = foe_hp(&foe);
+        let struck = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/strike",
+            Some(&json!({"target": foe["id"], "attribute": "Brawn"})),
+        )
+        .expect("strike");
+        let wounded = foe_hp_of(&struck, "Red Townsman").unwrap_or_else(|| {
+            let state = desk_http(port, &token, true, "GET", "/api/state", None)
+                .expect("state after the strike");
+            foe_hp_of(&state, "Red Townsman")
+                .unwrap_or_else(|| panic!("Red Townsman missing after the strike: {state}"))
+        });
+        assert!(
+            wounded < before,
+            "a strike must wound Red Townsman: before {before}, after {wounded}, {struck}"
+        );
+        drop(desk);
+
+        let resumed = start(
+            scenario.to_str().unwrap(),
+            "minster-requiem",
+            &launch(),
+            false,
+            db.to_str().unwrap(),
+        )
+        .expect("catalog table restarts without reset");
+        let token = resumed.token().to_string();
+        let port = resumed.port;
+        let _ = desk_http(
+            port,
+            &token,
+            true,
+            "POST",
+            "/api/seats/claim",
+            Some(&json!({"seat": "pc"})),
+        );
+        let state =
+            desk_http(port, &token, true, "GET", "/api/state", None).expect("state after restart");
+        assert!(held_lantern(&state), "{state}");
+        let after = foe_hp_of(&state, "Red Townsman")
+            .unwrap_or_else(|| panic!("Red Townsman missing after restart: {state}"));
+        assert_eq!(after, wounded, "{state}");
+        drop(resumed);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1249,7 +1569,6 @@ pub mod tests {
         );
     }
 
-    #[test]
     pub fn studio_launches_the_native_host_and_keeps_player_secrets_out() {
         let bin = host_bin();
         assert!(
@@ -1345,6 +1664,48 @@ pub mod tests {
                 .is_some_and(|err| err.contains("catalog action")),
             "{catalog:?}"
         );
+
+        let noted = desk_http(
+            desk.port,
+            desk.token(),
+            true,
+            "POST",
+            "/api/gm/act",
+            Some(&json!({
+                "op": "add_fact",
+                "text": "the tide covers a locked chest",
+                "secret": true,
+                "reveal": false
+            })),
+        )
+        .expect("procedure GM fact");
+        assert!(
+            noted.to_string().contains("the tide covers a locked chest"),
+            "{noted}"
+        );
+        let player_after_note =
+            desk_http(guest.port, guest.token(), false, "GET", "/api/state", None)
+                .expect("player state after GM fact");
+        assert!(
+            !player_after_note
+                .to_string()
+                .contains("the tide covers a locked chest"),
+            "{player_after_note}"
+        );
+        let refused_note = desk_http(
+            guest.port,
+            guest.token(),
+            false,
+            "POST",
+            "/api/gm/act",
+            Some(&json!({
+                "op": "add_fact",
+                "text": "the tide covers a locked chest",
+                "secret": true,
+                "reveal": false
+            })),
+        );
+        assert!(refused_note.is_err(), "{refused_note:?}");
 
         let lobby = post(
             desk.port,
@@ -1513,7 +1874,6 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[test]
     pub fn studio_procedure_tables_reconnect_across_a_restart() {
         let bin = host_bin();
         assert!(bin.is_file(), "build enedi_host before this Studio test");

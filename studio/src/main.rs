@@ -13,6 +13,7 @@ mod cards;
 mod catalog;
 mod chargen;
 mod checks;
+mod commands;
 mod community;
 mod compiler_status;
 mod creation_check;
@@ -200,6 +201,12 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.cancel_recording();
         return true;
     }
+    if matches!(&ev.key, rune::Key::Escape) && s.starting_table.is_some() {
+        crate::table::cancel_start();
+        s.starting_table = None;
+        s.status = "The table start was cancelled.".into();
+        return true;
+    }
     if find::on_key(s, ev, tx) || find::on_slash(s, ev, tx) {
         return true;
     }
@@ -372,10 +379,17 @@ fn start_state() -> Studio {
     Studio::sample()
 }
 
+/// A join link already authenticated the page. The Studio account overlay stays off.
+fn skip_join_account_gate(s: &mut Studio) {
+    s.welcome = None;
+    s.platform.gate = false;
+}
+
 /// In the browser, Studio opens at the desk of the table that served the page
-/// (`/gm` opens the GM face), behind the same sign-in as the desktop app. The
-/// first-run sheet is skipped: it picks the GM for tables this computer starts,
-/// and the page's table already has the GM its host chose.
+/// (`/gm` opens the GM face). A join link is enough to play: the table token
+/// already authenticated this page, so the Studio account gate stays off.
+/// The first-run sheet is skipped: it picks the GM for tables this computer
+/// starts, and the page's table already has the GM its host chose.
 #[cfg(target_arch = "wasm32")]
 fn start_state() -> Studio {
     if crate::rules_catalog::proof_requested() {
@@ -385,7 +399,7 @@ fn start_state() -> Studio {
         crate::author_proof::write_browser_author_proof();
     }
     let mut s = Studio::sample();
-    s.welcome = None;
+    skip_join_account_gate(&mut s);
     let mut desk = crate::table::page();
     let gm = desk.is_gm_page();
     let running = crate::table::running_file().and_then(|file| {
@@ -878,6 +892,31 @@ mod tests {
         assert!(
             rt.find("login-screen").is_some(),
             "signing out returns to the sign-in screen"
+        );
+    }
+
+    #[test]
+    fn a_join_link_desk_does_not_open_the_sign_in_overlay() {
+        let mut rt = studio();
+        rt.state.platform.gate = true;
+        rt.state.show_play();
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(
+            rt.find("login-screen").is_some(),
+            "desktop Studio still opens on the account gate"
+        );
+        skip_join_account_gate(&mut rt.state);
+        rt.state.show_desk(model::DeskFace::Player);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(
+            rt.find("login-screen").is_none(),
+            "a join link is enough to play; the account overlay stays off"
+        );
+        assert!(
+            !rt.state.platform.gated(),
+            "the join-link desk is not waiting for a Studio account"
         );
     }
 
