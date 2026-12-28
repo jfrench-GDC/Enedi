@@ -3597,9 +3597,10 @@ fn reads_sheet(proc: &Value) -> bool {
 
 fn value_ref_input(row: &Value, key: &str) -> bool {
     row["inputs"].as_array().is_some_and(|inputs| {
-        inputs
-            .iter()
-            .any(|slot| slot["type"] == "number" && slot["name"] == key)
+        // A chosen source is a typed reference, so `value_ref` already finds it.
+        inputs.iter().any(|slot| {
+            slot["type"] == "number" && slot["name"] == key && slot.get("source").is_none()
+        })
     })
 }
 
@@ -3658,7 +3659,7 @@ fn document_map(s: &Studio) -> serde_json::Map<String, Value> {
     s.mechanic("procedures")
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_else(|| {
-            json!({"version": 1, "revision": "1", "procedures": []})
+            json!({"version": 1, "binding_version": 2, "revision": "1", "procedures": []})
                 .as_object()
                 .cloned()
                 .unwrap_or_default()

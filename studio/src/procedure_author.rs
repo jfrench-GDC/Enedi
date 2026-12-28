@@ -1720,6 +1720,135 @@ fn add_procedure_from_overview(s: &mut Studio) {
     remember(s, TAB, "details");
 }
 
+/// The place and name of each number this procedure takes.
+fn number_inputs(p: &Value) -> Vec<(usize, String)> {
+    p["inputs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter(|(_, slot)| slot["type"] == "number" && slot["name"] != "actor")
+        .filter_map(|(at, slot)| Some((at, slot["name"].as_str()?.to_string())))
+        .collect()
+}
+
+fn clear_source(p: &mut Value, at: usize) {
+    if let Some(slot) = p["inputs"][at].as_object_mut() {
+        slot.remove("source");
+    }
+}
+
+/// Every number a player action can read, as the reference it stores.
+fn number_sources(s: &Studio) -> Vec<(String, String)> {
+    let switches: Vec<String> = definitions(s, "values")
+        .iter()
+        .filter(|row| row["type"].as_str().unwrap_or("number") != "number")
+        .map(pid)
+        .collect();
+    let balances = definitions(s, "resources")
+        .into_iter()
+        .map(|row| (format!("resource.{}", pid(&row)), label_of(&row)));
+    let settings = number_values(s)
+        .into_iter()
+        .filter(|(id, _)| !switches.contains(id))
+        .map(|(id, label)| (format!("value.{id}"), format!("Setting · {label}")));
+    balances.chain(settings).collect()
+}
+
+/// Store the definition a source names. Studio lists some before they are saved.
+fn store_source(s: &mut Studio, reference: &str) {
+    if let Some(id) = reference.strip_prefix("resource.") {
+        ensure_sheet_row(s, id);
+    } else if let Some(id) = reference.strip_prefix("value.") {
+        if let Some(amount) = s.mechanic(id).and_then(|value| value.as_i64()) {
+            bind_number_value(s, id, amount);
+        }
+    }
+}
+
+fn source_choices(s: &Studio, k: &Kit, p: &Value) -> El {
+    let mut body = col().w_full().gap(8.0);
+    let sources = number_sources(s);
+    for (at, name) in number_inputs(p) {
+        if p["player_action"] != true {
+            body = body.child(paper::support(
+                k,
+                &format!(
+                    "{} comes from the procedure that calls this one.",
+                    pretty(&name)
+                ),
+            ));
+            continue;
+        }
+        let stored = p["inputs"][at]["source"]["ref"].as_str().unwrap_or("");
+        let mut choices = row().w_full().gap(8.0).flex_wrap().child(press(
+            k,
+            "Not chosen",
+            format!("unbind-input-{name}"),
+            stored.is_empty(),
+            move |s| change(s, |p| clear_source(p, at)),
+        ));
+        for (reference, label) in &sources {
+            let picked = reference.clone();
+            choices = choices.child(press(
+                k,
+                label,
+                format!("bind-input-{name}-{reference}"),
+                stored == reference,
+                move |s| {
+                    store_source(s, &picked);
+                    change(s, |p| {
+                        p["inputs"][at]["source"] = json!({"ref": picked});
+                    });
+                },
+            ));
+        }
+        let note = if sources.iter().any(|(reference, _)| reference == stored) {
+            "Each step reads this number as it stands then, after any cost is paid."
+        } else {
+            "Choose a source before you publish."
+        };
+        body = body
+            .child(paper::label(k, &format!("Source for {}", pretty(&name))))
+            .child(choices)
+            .child(paper::support(k, note));
+    }
+    body
+}
+
+/// Turn an older document's shared names into chosen sources the author can see.
+/// A number with no match stays open, and publishing asks for it.
+fn choose_sources(s: &mut Studio) {
+    if !s.book_editable() {
+        return;
+    }
+    let known: Vec<String> = number_sources(s).into_iter().map(|(id, _)| id).collect();
+    let mut used = Vec::new();
+    let mut doc = document_map(s);
+    for p in doc
+        .get_mut("procedures")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter(|p| p["player_action"] == true)
+    {
+        for (at, name) in number_inputs(p) {
+            let found = [format!("resource.{name}"), format!("value.{name}")]
+                .into_iter()
+                .find(|reference| known.contains(reference));
+            if let Some(reference) = found {
+                p["inputs"][at]["source"] = json!({"ref": reference});
+                used.push(reference);
+            }
+        }
+    }
+    doc.insert("binding_version".into(), json!(2));
+    save_document(s, doc);
+    for reference in &used {
+        store_source(s, reference);
+    }
+}
+
 pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
     let mut body = col()
         .w_full()
@@ -1734,13 +1863,19 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
                 "Make a working copy to change this procedure.",
             ));
     }
-    for input in p["inputs"].as_array().into_iter().flatten() {
-        if input["type"] != "number" {
-            continue;
-        }
-        let Some(key) = input["name"].as_str() else {
-            continue;
-        };
+    let chosen = document_map(s).get("binding_version") == Some(&json!(2));
+    let numbers = number_inputs(p);
+    if !chosen && p["player_action"] == true && !numbers.is_empty() {
+        body = body.child(press(
+            k,
+            "Choose where numbers come from",
+            "choose-input-sources",
+            false,
+            choose_sources,
+        ));
+    }
+    for (_, key) in numbers.iter().filter(|_| !chosen) {
+        let key = key.as_str();
         if let Some(resource) = definitions(s, "resources").iter().find(|v| pid(v) == key) {
             body = body.child(paper::support(
                 k,
@@ -1800,12 +1935,23 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
             title,
             format!("role-{flag}"),
             p["player_action"] == flag,
-            move |s| change(s, |p| p["player_action"] = json!(flag)),
+            move |s| {
+                change(s, |p| {
+                    p["player_action"] = json!(flag);
+                    // An internal call takes its numbers from its caller.
+                    for (at, _) in number_inputs(p).into_iter().filter(|_| !flag) {
+                        clear_source(p, at);
+                    }
+                })
+            },
         ));
     }
     body = body.child(roles).child(paper::support(k,
-        "Player actions appear on procedure-backed tables. Internal procedures run through a call. Existing native rulesets keep their own dispatcher."))
-        .child(paper::label(k, "Cost before resolution"));
+        "Player actions appear on procedure-backed tables. Internal procedures run through a call. Existing native rulesets keep their own dispatcher."));
+    if chosen {
+        body = body.child(source_choices(s, k, p));
+    }
+    body = body.child(paper::label(k, "Cost before resolution"));
     for (i, cost) in p["cost"].as_array().into_iter().flatten().enumerate() {
         let label = definitions(s, "resources")
             .iter()

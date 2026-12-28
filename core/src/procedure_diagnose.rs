@@ -92,6 +92,7 @@ const READINGS: &[&str] = &[
 const PILE_READINGS: &[&str] = &["count", "digest", "icons", "ungrounded"];
 const DOC_KEYS: &[&str] = &[
     "version",
+    "binding_version",
     "revision",
     "resources",
     "tracks",
@@ -177,6 +178,32 @@ pub struct Diagnostic {
     pub message: String,
 }
 
+/// A number source that is missing, unknown or supplied twice.
+pub fn input_sources(document: &Value) -> Vec<Diagnostic> {
+    use crate::input_sources::{explicit, faults, Place};
+    if document.get("binding_version").is_some() && !explicit(document) {
+        return vec![diag(
+            "procedures.binding_version",
+            "unsupported binding version",
+        )];
+    }
+    faults(document)
+        .iter()
+        .map(|fault| {
+            let id = document["procedures"][fault.row]["id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map_or_else(|| fault.row.to_string(), str::to_string);
+            let place = match &fault.place {
+                Place::Input { name, .. } if name.is_empty() => "inputs.?.source".into(),
+                Place::Input { name, .. } => format!("inputs.{name}.source"),
+                Place::Call { name } => format!("steps.inputs.{name}"),
+            };
+            diag(&format!("procedures.{id}.{place}"), &fault.message)
+        })
+        .collect()
+}
+
 /// Every static problem in a procedure document.
 pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
@@ -200,6 +227,8 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             "a ruleset revision is required",
         ));
     }
+
+    diags.extend(input_sources(document));
 
     let mut resources: BTreeMap<String, &Value> = BTreeMap::new();
     for (index, row) in rows(document, "resources").iter().enumerate() {
@@ -1083,6 +1112,9 @@ fn walk_steps(
                         .into_iter()
                         .flatten()
                     {
+                        if spec.get("source").is_some() {
+                            continue;
+                        }
                         if let Some(name) = spec.get("name").and_then(Value::as_str) {
                             if mapped.is_none_or(|map| !map.contains_key(name)) {
                                 diags.push(diag(

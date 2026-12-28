@@ -29,7 +29,7 @@ from .procedures import (
     construct,
     publication_errors,
     document,
-    normalize,
+    runnable,
     run,
 )
 
@@ -389,7 +389,7 @@ def _manifest(document: dict) -> list:
 
 
 def _plan_from_v1(document: dict, public: list | None = None) -> dict:
-    checked = normalize(document)
+    checked = runnable(document)
     ids = [row["id"] for row in checked.get("procedures") or [] if isinstance(row, dict) and row.get("id")]
     shown = list(ids if public is None else public)
     body = {
@@ -1047,6 +1047,15 @@ def compile_profile(profile: dict) -> dict:
     if _builtin_profile(profile):
         return {"ok": True, "builtin": True, "plan": None, "document": None, "diagnostics": [], "sources": {}}
     body = profile.get("procedures") if isinstance(profile.get("procedures"), dict) else {"version": 1, "procedures": []}
+    if "binding_version" in body:
+        from . import core_bridge
+        found = core_bridge.input_faults(body)
+        if found:
+            return {
+                "ok": False, "builtin": False, "plan": None, "document": None, "sources": {},
+                "diagnostics": [_diag(row["path"], row["message"], "INVALID") for row in found],
+            }
+        body = core_bridge.lower_inputs(body)
     procedures = [copy.deepcopy(row) for row in body.get("procedures") or [] if isinstance(row, dict)]
     resources = [copy.deepcopy(row) for row in body.get("resources") or [] if isinstance(row, dict)]
     sources: dict[str, str] = {}

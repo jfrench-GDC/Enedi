@@ -2611,6 +2611,21 @@ fn translate(row: &Value, at: &str, doc: &mut Ruleset, owned: &mut Owned) -> Res
 }
 
 pub fn import_checks(source: &Value) -> Result<Value, String> {
+    if source["procedures"].get("binding_version").is_none() {
+        return import_bound(source);
+    }
+    // The author's faults are reported on the document the author wrote.
+    refuse_diagnosed(source)?;
+    let mut bound = source.clone();
+    bound["procedures"] = crate::input_sources::lower(bound["procedures"].take())?;
+    let mut imported = import_bound(&bound)?;
+    if imported.get("original").is_some() {
+        imported["original"] = source.clone();
+    }
+    Ok(imported)
+}
+
+fn import_bound(source: &Value) -> Result<Value, String> {
     match import_narrow_checks(source) {
         Ok(imported) => {
             refuse_diagnosed(source)?;
@@ -2684,6 +2699,7 @@ fn import_narrow_checks(source: &Value) -> Result<Value, String> {
         body,
         &[
             "version",
+            "binding_version",
             "revision",
             "procedures",
             "values",

@@ -19,6 +19,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from .contract import digest_of
+from .core_bridge import ExecutorUnavailable, host_unavailable
 from .dice import DiceError, Roll
 from .engine import Engine, EngineError, RollParked
 from .engines.quorum import MOVES as QUORUM_MOVES
@@ -894,9 +895,13 @@ def _execute_action_command(spec: dict, engine: Engine, *, chooser: str | None =
                     )
         except EngineError as exc:
             _restore_host_state(engine, held_host)
-            if str(exc) != "command payload conflict":
+            # A missing executor is not a ruling. The same command id works once it is back.
+            if str(exc) != "command payload conflict" and not host_unavailable(exc):
                 _commit_refusal(engine, spec, command_id, digest, str(exc), chooser)
             raise
+        except ExecutorUnavailable as exc:
+            _restore_host_state(engine, held_host)
+            raise EngineError(str(exc)) from exc
         except Exception:
             _restore_host_state(engine, held_host)
             raise

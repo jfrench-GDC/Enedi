@@ -560,10 +560,11 @@ fn unbound_numeric_input(session: &str, command: &Value) -> Result<(), String> {
         if slot.get("type").and_then(Value::as_str) != Some("number") {
             continue;
         }
-        if known_resource(&session, command, name)
-            || known_profile_int(&session, command, name)
-            || supplied_number(command, name)
-        {
+        // With binding version 2 a shared name binds nothing.
+        let named = !crate::input_sources::explicit(&session["document"])
+            && (known_resource(&session, command, name)
+                || known_profile_int(&session, command, name));
+        if named || supplied_number(command, name) {
             continue;
         }
         return Err(format!("Bind the input {name} in Studio"));

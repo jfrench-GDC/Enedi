@@ -54,7 +54,7 @@ PILE_READINGS = ("count", "digest", "icons", "ungrounded")
 MATCH_READINGS = ("matching",)
 
 _DOC_KEYS = {
-    "version", "revision", "resources", "tracks", "conditions", "zones", "dice", "pools", "pool", "blows", "cards",
+    "version", "binding_version", "revision", "resources", "tracks", "conditions", "zones", "dice", "pools", "pool", "blows", "cards",
     "tokens", "procedures", "time", "ends", "events", "sheet",     "presents", "facts", "values",
     # Named dice. A seated roll draws these faces instead of a plain dN.
     "instruments",
@@ -377,6 +377,9 @@ def diagnose(document: dict) -> list:
         diags.append(_diag("procedures.version", f"version {VERSION} is required"))
     if not str(document.get("revision") or "").strip():
         diags.append(_diag("procedures.revision", "a ruleset revision is required"))
+    if _names_sources(document):
+        from . import core_bridge
+        diags.extend(_diag(row["path"], row["message"]) for row in core_bridge.input_faults(document))
 
     resources: dict[str, dict] = {}
     for index, row in enumerate(document.get("resources") or []):
@@ -883,6 +886,8 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
             if isinstance(callee_proc, dict):
                 mapped = inputs if isinstance(inputs, dict) else {}
                 for spec in callee_proc.get("inputs") or []:
+                    if isinstance(spec, dict) and "source" in spec:
+                        continue
                     if isinstance(spec, dict) and spec.get("name") and spec["name"] not in mapped:
                         diags.append(_diag(
                             at + ".inputs." + str(spec["name"]),
@@ -1000,6 +1005,24 @@ def normalize(document: dict) -> dict:
     if found:
         raise ProcedureError(found[0]["message"], found)
     return copy.deepcopy(document)
+
+
+def _names_sources(document: dict) -> bool:
+    """True when the document says where an action's numbers come from. Rust checks it."""
+    return "binding_version" in document or any(
+        isinstance(slot, dict) and "source" in slot
+        for proc in document.get("procedures") or [] if isinstance(proc, dict)
+        for slot in proc.get("inputs") or []
+    )
+
+
+def runnable(document: dict) -> dict:
+    """The document a table plays: checked, with each chosen number source resolved."""
+    checked = normalize(document)
+    if "binding_version" not in checked:
+        return checked
+    from . import core_bridge
+    return normalize(core_bridge.lower_inputs(checked))
 
 
 # --- authoring: configure, compose, and construct write the same document ---
@@ -4105,7 +4128,7 @@ def _checked(doc: dict, revision: str | None) -> dict:
         raise ProcedureError("a ruleset is a procedure document")
     if revision is not None and str(revision) != str(doc.get("revision")):
         raise ProcedureError("This resolution is pinned to a different ruleset revision.")
-    return normalize(doc)
+    return runnable(doc)
 
 
 def run(doc: dict, procedure_id: str, inputs: dict | None = None, *, seed: int = 1,
@@ -4557,6 +4580,16 @@ def _try_authored(payload: dict) -> dict:
     doc = payload["document"]
     procedure = payload.get("procedure") or doc["procedures"][0]["id"]
     inputs = dict(payload["inputs"]) if isinstance(payload.get("inputs"), dict) else {}
+    if "binding_version" in doc:
+        from . import core_bridge
+        tried = Workbench(doc["procedures"]).closure(procedure)["procedures"]
+        wanted = {row["id"] for row in tried}
+        doc = dict(doc, procedures=[row for row in doc["procedures"] if row.get("id") in wanted])
+        found = core_bridge.input_faults(doc)
+        if found:
+            return {"diagnostics": [_diag(row["path"], row["message"]) for row in found],
+                    "result": None, "procedure": procedure}
+        doc = core_bridge.lower_inputs(doc)
     action = next((p for p in doc["procedures"] if p.get("id") == procedure), {})
     resources = {r["id"]: r.get("initial", 0) for r in doc.get("resources") or []}
     numbers = {v["id"]: v["initial"] for v in doc.get("values") or [] if type(v.get("initial")) is int}
