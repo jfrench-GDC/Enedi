@@ -281,7 +281,7 @@ fn raw_or_zero(value: &Value) -> String {
     }
 }
 
-fn portrait(value: &Value) -> String {
+pub(crate) fn portrait(value: &Value) -> String {
     let name = text(value);
     if name.starts_with("http://") || name.starts_with("https://") {
         return name;

@@ -1405,19 +1405,19 @@ class App:
                     ]
                     if isinstance(e.data.get("attack_choice"), dict):
                         row["attack_choice"] = e.data["attack_choice"]
-                authored = e.data.get("weak_points") or []
+                marks = e.data.get("weak_points") or []
                 seen = {
                     str(x) for x in (known_marks.get(e.id) or [])
                     if str(x).strip()
                 }
-                if isinstance(authored, list) and seen:
+                if isinstance(marks, list) and seen:
                     row["weak_points"] = [
                         {
                             "id": p.get("id"),
                             "name": p.get("name"),
                             "hint": p.get("hint"),
                         }
-                        for p in authored
+                        for p in marks
                         if isinstance(p, dict)
                         and str(p.get("id") or p.get("name") or "").strip() in seen
                     ]

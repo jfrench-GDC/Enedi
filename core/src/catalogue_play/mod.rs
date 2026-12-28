@@ -3,15 +3,19 @@
 //! `missing`, with nothing changed, so the caller can leave the game where it is.
 
 mod clocks;
+mod desk;
 mod dice;
 mod fight;
 mod gear;
 mod journal;
 mod light;
+mod lines;
 mod procedures;
 mod rolls;
 mod scene;
+mod speech;
 mod table;
+mod theater;
 mod value;
 mod view;
 
@@ -26,8 +30,12 @@ pub use table::Refusal;
 ///
 /// The request names the `profile`, the `campaign` and the action's `spec`: its
 /// `type`, the `actor`, and the fields that action reads. A refused action
-/// returns the campaign as it came in.
+/// returns the campaign as it came in. A `request` in place of a `spec` is what
+/// a player's screen sent, and the answer is the whole reply to it.
 pub fn act(request: Value) -> Value {
+    if request["request"].is_object() {
+        return desk::answer(request);
+    }
     let Value::Object(mut request) = request else {
         return json!({"ok": false, "reason": "a request must be an object"});
     };
@@ -63,6 +71,12 @@ fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
     let word = |key: &str| raw_text(&spec[key]);
     let kind = raw_text(&spec["type"]);
     match kind.as_str() {
+        // How the desk words and shows something that has already happened.
+        "words" => Ok(json!({
+            "line": lines::line(&spec["result"]),
+            "theater": theater::shown(&spec["result"], &word("family")),
+            "incoming": theater::incoming(&spec["result"], &word("family"), &spec["pool"]),
+        })),
         "glance" => table.glance(actor),
         "examine" => table.examine(actor, &word("feature")),
         "take" => table.take(actor, &word("item")),
@@ -91,7 +105,7 @@ fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
         "roll" => table.free_roll(spec),
         "attack" => table.attack(spec),
         "resolve" => table.resolve_blow(actor),
-        "react" => table.react(actor),
+        "react" => table.react(actor, &word("reaction")),
         "damage" => {
             let hp = table.damage(&word("target"), whole(&spec["amount"]), &spec["source"])?;
             Ok(json!({"kind": "damage", "new_hp": hp}))

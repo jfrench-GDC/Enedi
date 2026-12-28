@@ -15,10 +15,11 @@ from pathlib import Path
 import enedi_core
 import pytest
 
-from dmcore import serve
+from dmcore import gm_desk, serve
 from dmcore.engine import EngineError, player_rejection
 from dmcore.serve import build_app
 from dmcore.session import execute_action
+from dmcore.state import _campaign_from_snapshot
 from dmcore.systems import PROFILES, profile_for
 from dmcore.wave3_play import catalog_procedure_pin
 
@@ -542,3 +543,258 @@ def test_each_game_plays_its_own_actions_the_same(ruleset, monkeypatch, tmp_path
             _compare_screen(app, engine, who, monkeypatch)
     assert not missing
     assert played > 20
+
+
+FIELDS = {
+    "item": ["axe"], "item_name": ["The axe"], "ability": ["Swing"], "name": ["Old Tom", "Dodge"],
+    "result": ["success", "fail", "done", "partial"], "damage": [0, 4], "damage_dice": [[4], [2, 2]],
+    "target": ["foe"], "target_name": ["The foe"], "new_hp": [0, 7], "hit": [True, False],
+    "effect": [{}, {"damage": 3, "sanity": -2, "grant": ["lamp", "key"]}, {"grant": "a key", "heal": 1,
+               "condition": "shaken", "journal": "x", "echo": 2}],
+    "replaced": ["torch"], "from_take": [True], "d20": [1, 14], "ac": [12], "effective_ac": [15],
+    "note": ["It gives.", ""], "text": ["He nods.\n", "He nods."], "line": ["It swings."],
+    "attacker_name": ["Tom"], "attack_name": ["Claw"], "attack_line": ["It rakes you."],
+    "attack_choice": [{"die": "d6", "face": 4, "attack_name": "Claw"}, {"die": "d6", "face": 2,
+                      "attack_id": "claw"}, {"die": "d6"}],
+    "dice": [[3, 14], [14]], "to_hit": [0, 5], "total": [0, 19], "tier": ["Boss", "minor"],
+    "die": ["boss", "red"], "die_label": ["Red Die"], "would_hit": [True, False], "defence": [True],
+    "reactions": [[{"id": "dodge", "name": "Dodge", "cost": {"Finesse": 1}},
+                   {"id": "duck", "cost": {}}, {"id": "block", "cost": {"Brawn": 9}}],
+                  [{"id": "dodge", "cost": {"Finesse": 1, "Brawn": 0}}]],
+    "used": [["duck"], []], "table_total": [17], "fumble": [True, False], "critical": [True, False],
+    "counter": [{"d20": 12, "success": True, "slipped": True, "dc": 10}, {"d20": 4, "success": False,
+                "name": "Block", "text": "It lands."}, {"success": True, "d20": 9, "note": "Held."}],
+    "pending_attack": [{"would_hit": True, "effective_ac": 14}, {"last_counter": {"d20": 3}}],
+    "reaction": ["dodge"], "sanity_from": [9], "sanity_to": [9, 7], "perform": [True],
+    "amount": [1, 3], "reason": ["a win"], "attribute": ["Brawn"], "already": [True],
+    "location": ["quay"], "description": ["Wet stone."], "woke": ["Something stirs."],
+    "stayed": [True, False], "opened": [True], "already_open": [True], "status": ["complete", "open"],
+    "formula": ["3d6"], "from": ["pc"], "to": ["foe"], "ok": [True, False], "cost": [{"Brawn": 2}],
+    "label": ["Save"], "roll": [11], "outcome": [{"label": "Success"}], "says": [["Well."]],
+    "struggle": [{"strength": 3, "opposition": 2, "icon": "skulls"}], "broken": [True],
+    "shown": [[{"die": "Brawn", "face": {"Brawn": 1}}, {"die": "Insight", "face": {}}]],
+    "pool": [{"Brawn": 2, "Vision": 0}, {}], "clock": ["Tick."], "error": ["none"],
+    "gate": [{"d20": 9, "action": "Climb", "effective_dc": 12, "bands": {"fail": "No."}},
+             {"ability": "Climb", "base_dc": 8, "odd": 4}],
+}
+CHECKS = {
+    "natural": [3, 14], "total": [9, 21], "dc": [15], "difficulty": [12, "hard", 0, 7], "level": [
+        "success", "tie", "hard", "complete-success"], "success": [True, False], "roll": [44],
+    "value": [60, 0], "tens": [4], "units": [4], "dice": [[1, 0, -1, 1], [6, 2, 9], [4], []],
+    "successes": [0, 3], "hits": [[6, 6], 2], "sides": [6, 10, 500], "success_on": [5], "need": [1, 2],
+    "margin": [2], "shifts": [1], "modifier": [3], "ability": ["Climb"], "ac": [13], "hit": [
+        True, False], "critical": [True], "fumble": [True], "damage": [0, 6], "again": [10],
+    "family": ["Fate", "pool"], "invokes": [1], "skill": [2],
+}
+LINES = ["roll_round", "clock", "use_ability", "equip", "unequip", "extinguish", "relight", "strike",
+         "improvise", "check", "attack", "react", "omen", "death", "victory", "rout", "cure",
+         "enemy_attack", "damage", "heal", "transfer", "take", "depart", "remain", "glance", "look",
+         "study", "recall", "examine", "read", "talk", "roll", "move", "force_exit", "objective",
+         "objective_update", "condition", "fact", "face_points", "spend_face", "third_die",
+         "quilp_bargain", "advance_turn", "kernel_action"]
+
+
+def test_the_desk_words_and_shows_each_result_the_same():
+    """What a result says and which dice it shows, for results of every shape."""
+    from dmcore.theater import from_incoming, theater_from_result
+
+    pick = random.Random(7)
+
+    def some(table: dict, part: float) -> dict:
+        return {key: pick.choice(values) for key, values in table.items() if pick.random() < part}
+
+    campaign = {"entities": {}, "ruleset": "coc7"}
+    for _ in range(1500):
+        kind = pick.choice([*LINES, "check", "check", "attack"])
+        result = {**some(FIELDS, pick.choice((0.2, 0.5, 0.9))), "kind": kind}
+        if kind in {"check", "attack"}:
+            result["result"] = some(CHECKS, pick.choice((0.3, 0.6)))
+        if kind != "objective":
+            result.pop("status", None)
+        if kind == "omen":
+            # An omen's effect is a line, not a table of changes.
+            result["effect"] = "Your hands go cold."
+        family = pick.choice(["", "brp", "fate", "storyteller", "pool", "ember", "quorum"])
+        pool = pick.choice([{}, {"Finesse": 2}])
+        native = json.loads(enedi_core.play_catalogue(json.dumps({
+            "profile": {}, "campaign": campaign,
+            "spec": {"type": "words", "result": result, "family": family, "pool": pool}})))["result"]
+        theirs = {"line": serve.describe_result(result),
+                  "theater": theater_from_result(result, family=family),
+                  "incoming": from_incoming(result, family=family or None, pool=pool)}
+        unlike = _differences(*(json.loads(json.dumps({key: row[key] for key in theirs}))
+                                for row in (native, theirs)))
+        assert not unlike, (result, family, unlike)
+
+
+REMEMBERED = ("last_shown", "last_gate", "last_theater", "last_omen", "last_incoming", "last_check",
+              "last_attack", "last_held_turn", "last_callout", "last_turn_ms")
+ASIDES = ("omen", "death", "victory", "rout", "objective", "objective_update")
+# What only the Python table answers so far.
+ELSEWHERE = {
+    *NOT_YET, "speech in a scene's own words is not on this host yet",
+    "a page with someone's lines in it is not on this host yet",
+}
+
+
+def _around(app) -> dict:
+    """The scenario's own words and sounds, and what the host adds to a screen."""
+    scenario, schema = app.scenario, app._character_options()
+    sounds, files = {}, set()
+    places = {place.id: {key: getattr(place, key, None) for key in (
+        "ambience", "ambience_gain", "ambience_layers", "music", "music_gain", "surface")}
+        for place in scenario.locations.values()}
+    for place in places.values():
+        files |= {place["ambience"], place["music"], f"footsteps-{place['surface']}.mp3"}
+    for name in filter(None, files):
+        sounds[name] = app._loop_url(name)
+    return {
+        "title": scenario.title, "scenario_id": scenario.id, "description": scenario.description,
+        "scenario_revision": getattr(app, "scenario_revision", None), "ruleset": scenario.ruleset,
+        "intro": scenario.setup, "sheet_schema": schema[0], "premades": schema[1],
+        "shown": gm_desk.public_show(app), "sound": app.gm_desk().data.get("sound"),
+        "knife": app.engine.knife_state(app._party_pcs()[0].id), "places": places,
+        "sounds": sounds, "people": [ent.name for ent in app.engine.campaign.entities.values()
+                                     if ent.kind == "npc"],
+    }
+
+
+def _memory(app) -> dict:
+    return {"transcript": app.transcript, **{key: getattr(app, key, None) for key in REMEMBERED},
+            "drafts": app.__dict__.get("_character_drafts", {}),
+            "unshown": [row for row in app.engine._results
+                        if row.get("kind") in ASIDES and not row.get("_shown")]}
+
+
+def _asked(app, request: dict, missing: set[str]) -> bool:
+    """One request answered by both tables, with the same reply, save and memory."""
+    app.engine.campaign.roller_state = app.engine.roller.capture()
+    native = json.loads(enedi_core.play_catalogue(json.dumps({
+        "profile": profile_for(app.engine.campaign.ruleset), "around": _around(app),
+        "campaign": app.engine.campaign.to_dict(), "memory": _memory(app), "request": request,
+    })))
+    status, body = serve.catalog_dispatch(app, deepcopy(request))
+    if native.get("missing"):
+        missing.add(native["reason"])
+        return status == 200
+    app.engine.campaign.roller_state = app.engine.roller.capture()
+    unlike = _differences(_event_less(_plain(native["body"])),
+                          _event_less(_plain(json.loads(json.dumps(body)))))
+    assert not unlike and native["status"] == status, (request, unlike)
+    unlike = _differences(_held(_save(native["campaign"])),
+                          _held(_save(app.engine.campaign.to_dict())))
+    assert not unlike, (request, unlike)
+    theirs = json.loads(json.dumps(_memory(app)))
+    unlike = _differences(_event_less(_plain(native["memory"])), _event_less(_plain(theirs)))
+    assert not unlike, (request, unlike)
+    _hand_over(app, native)
+    return status == 200
+
+
+def _hand_over(app, native: dict):
+    """Python goes on from what Rust saved, as it would after a table changed hosts."""
+    pending = (native["campaign"].get("procedure_state") or {}).get("pending") or {}
+    if native["status"] != 200 or pending.get("route") == "procedure":
+        return
+    campaign = _campaign_from_snapshot(native["campaign"])
+    app.engine.campaign = campaign
+    app.engine.roller.restore(campaign.roller_state)
+
+
+def _held(save: dict) -> dict:
+    """A save whose waiting roll is told by its command, which is all either table needs.
+
+    Python notes the executor when it next saves a screen, and Rust when it shows one."""
+    state = save.get("procedure_state") or {}
+    state.setdefault("executor", "rust")
+    save["procedure_state"], pending = state, state.get("pending")
+    if pending:
+        save["procedure_state"]["pending"] = {key: pending.get(key) for key in (
+            "kind", "route", "actor", "spec")}
+        if pending["route"] == "procedure":
+            # Python also keeps how far the procedure had got. The roll's end is compared in full.
+            save["procedure_state"] = {key: state[key] for key in ("executor", "pending")}
+    return save
+
+
+def _event_less(value):
+    """Numbers that only tell one showing of a card from the next."""
+    if isinstance(value, dict):
+        return {key: "new" if key in ("event_id", "decision") and row else _event_less(row)
+                for key, row in value.items()}
+    return [_event_less(row) for row in value] if isinstance(value, list) else value
+
+
+def _presses(app, actor: str, pick: random.Random) -> list[tuple[str, dict]]:
+    """What a player's buttons send, rightly and wrongly."""
+    entities = list(app.engine.campaign.entities.values())
+    named = {kind: [ent.id for ent in entities if ent.kind == kind] or ["nothing"]
+             for kind in ("object", "location", "npc", "enemy")}
+    here = app.engine.campaign.entities.get(app.engine.campaign.current_location)
+    scenery = [str(row.get("id")) for row in (here.data.get("features") or [])] if here else []
+    look = [*scenery, *named["npc"], *named["object"], *named["enemy"], "nothing at all"]
+    return [
+        ("/api/glance", {}), ("/api/examine", {"feature": pick.choice(look)}),
+        ("/api/examine", {"feature": " "}), ("/api/take", {"item": pick.choice(named["object"])}),
+        ("/api/read", {"item": pick.choice(named["object"])}),
+        ("/api/equip", {"item": pick.choice(named["object"]), "replace": pick.choice(["", "lamp"])}),
+        ("/api/unequip", {"item": pick.choice(named["object"])}),
+        ("/api/talk", {"topic": pick.choice(["ask", "nobody", *named["npc"]])}),
+        ("/api/move", {"location": pick.choice(named["location"])}),
+        ("/api/react", {"reaction": "dodge"}), ("/api/resolve", {}),
+        ("/api/journal/review", {"id": pick.choice(["nothing", *named["object"]])}),
+        ("/api/act", {}), ("/api/act", {"type": "attack", "target": pick.choice(named["enemy"])}),
+        ("/api/act", {"type": "attack", "target": "nobody"}),
+        ("/api/act", {"type": "check", "ability": pick.choice(["Listen", "STR", "Fight", "Wits"]),
+                      **pick.choice([{}, {"dc": 12}, {"purpose": "invoke"}, {"difficulty": "hard"}])}),
+        ("/api/act", {"type": "glance"}),
+        ("/api/act", {"type": pick.choice(["extinguish", "relight"]), "item": pick.choice(
+            named["object"])}),
+        ("/api/act", {"type": "kernel_action", "action": pick.choice(["end-turn", "nothing", *(
+            row["id"] for row in (app.engine.procedure_doc or {}).get("procedures") or [])])}),
+        ("/api/act", {"type": "check", "ability": " "}), ("/api/act", {"type": "advance_turn"}),
+        ("/api/act", {"type": "continue_roll"}),
+    ]
+
+
+def _table(app, rounds: int, pick: random.Random) -> tuple[set[str], int]:
+    missing, played = set(), 0
+    seats = [pc.id for pc in app._party_pcs()]
+    _asked(app, {"method": "GET", "path": "/api/state", "seat": "", "gm": False}, missing)
+    _asked(app, {"method": "POST", "path": "/api/glance", "seat": "", "gm": False}, missing)
+    for _ in range(rounds):
+        presses = _presses(app, seats[0], pick)
+        for path, body in pick.sample(presses, len(presses)):
+            seat, gm = pick.choice([(seats[0], False), (seats[0], False), ("", True), (seats[-1], True)])
+            request = {"method": "POST", "path": path, "seat": seat, "gm": gm, "body": body}
+            played += _asked(app, request, missing)
+            if (app.engine.campaign.procedure_state or {}).get("pending") and pick.random() < 0.7:
+                played += _asked(app, {**request, "path": "/api/act",
+                                       "body": {"type": "continue_roll"}}, missing)
+            if pick.random() < 0.3:
+                _asked(app, {"method": "GET", "path": "/api/state", "seat": seat, "gm": gm}, missing)
+    return missing, played
+
+
+@pytest.mark.parametrize("name", SCENES)
+def test_a_players_buttons_answer_and_save_the_same(name, tmp_path):
+    path = _furnished(tmp_path) if name == "furnished" else SCENARIOS / f"{name}.yaml"
+    app = build_app(str(path), seed=1, manual=True, reset=True)
+    app._hold_live_rolls()
+    app.engine.session_host = None
+    missing, played = _table(app, 3, random.Random(1))
+    assert missing <= ELSEWHERE
+    assert played > 5
+
+
+@pytest.mark.parametrize("ruleset", CHECKED)
+def test_each_familys_buttons_answer_and_save_the_same(ruleset, tmp_path):
+    app = build_app(_fight_scene(ruleset, tmp_path), seed=1, manual=True, reset=True)
+    app._hold_live_rolls()
+    app.engine.session_host = None
+    _arm(app.engine, app._party_pcs()[0].id,
+         next(ent.id for ent in app.engine.campaign.entities.values() if ent.kind == "enemy"),
+         random.Random(1))
+    missing, played = _table(app, 3, random.Random(1))
+    assert missing <= ELSEWHERE
+    assert played > 8

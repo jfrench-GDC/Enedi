@@ -624,10 +624,16 @@ impl Table {
     }
 
     /// A defence paid for with rolled dice. Only a game with a pool of them has any.
-    pub fn react(&mut self, actor: &str) -> Play<Value> {
+    pub fn react(&mut self, actor: &str, reaction: &str) -> Play<Value> {
         self.require_quiet(actor, "react")?;
         let who = self.resolve(actor)?;
-        self.blow_waiting(actor, &who)?;
+        let blow = self.blow_waiting(actor, &who)?;
+        if !rows(&blow["reactions"])
+            .iter()
+            .any(|row| row["id"] == reaction)
+        {
+            return refuse(format!("no reaction {}", quoted(reaction)));
+        }
         missing("a reaction to a blow")
     }
 

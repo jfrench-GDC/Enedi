@@ -76,13 +76,20 @@ impl Table {
         if !pinned.is_empty() && pinned != "rust" {
             return refuse(format!("EXECUTOR_INCOMPATIBLE: {pinned}"));
         }
-        if truthy(&state["pending"]) {
+        if truthy(&state["pending"]) && state["pending"]["kind"] != "waiting_roll" {
             return missing("a procedure left open");
         }
         if UNPLAYED.iter().any(|part| truthy(&book[*part])) {
             return missing("a procedure document with more than balances");
         }
         Ok(book.clone())
+    }
+
+    fn no_roll_waiting(&self) -> Play<()> {
+        if self.campaign["procedure_state"]["pending"].is_null() {
+            return Ok(());
+        }
+        refuse("Waiting for the roll")
     }
 
     /// The saved balances, with this actor's own seeded from the sheet once.
@@ -162,7 +169,11 @@ impl Table {
             "present": entity.is_some(),
             "alive": entity.is_some_and(Self::alive),
             "ended": truthy(&state["ended"]),
-            "pending": null,
+            "pending": match &state["pending"] {
+                Value::Null => Value::Null,
+                held => json!({"decision": held["decision"], "actor": held["actor"],
+                               "pause": held["session"]["pause"]}),
+            },
             "procedures": book["procedures"],
             "instruments": [],
             "resources": by_id(&book["resources"]),
@@ -244,6 +255,7 @@ impl Table {
     /// Play one of the game's own actions.
     pub fn book_action(&mut self, spec: &Value) -> Play<Value> {
         let book = self.playable_book()?;
+        self.no_roll_waiting()?;
         let action = raw_text(&spec["action"]);
         if action == END_TURN {
             return self.end_turn(spec);
@@ -449,6 +461,7 @@ impl Table {
     /// Count down what lasts for a number of turns.
     pub fn end_turn(&mut self, spec: &Value) -> Play<Value> {
         let book = self.playable_book()?;
+        self.no_roll_waiting()?;
         let mut command = json!({"schema": executor::COMMAND_SCHEMA, "type": "end_turn"});
         if truthy(&spec["command_id"]) {
             command["id"] = spec["command_id"].clone();

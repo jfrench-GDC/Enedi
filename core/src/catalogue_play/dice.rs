@@ -8,6 +8,7 @@ use super::value::whole;
 const SIZE: usize = 624;
 
 /// MT19937, read the way Python's `random.Random` reads it.
+#[derive(Clone)]
 pub(crate) struct Dice {
     seed: Value,
     words: Vec<u32>,
