@@ -515,6 +515,16 @@ def offers(view: dict) -> dict:
     return _call(_core().seat_offers, json.dumps(view, allow_nan=False))
 
 
+def plan_book(book, owners, revision: str) -> dict:
+    """The procedures a rule book's typed entries describe."""
+    try:
+        from enedi_core import plan_book as plan
+    except ImportError as exc:
+        raise ProcedureError("COMPILER_UNAVAILABLE: install the Rust authoring module") from exc
+    book = book if isinstance(book, dict) else {}
+    return _call(plan, json.dumps(book, allow_nan=False), json.dumps(sorted(owners)), revision)
+
+
 def journeys(step: str, document: dict, world: dict | None = None, kit: dict | None = None):
     """Gather, diagnose, or expand the authored journeys. Rust owns each of them."""
     run = getattr(_core(), "author_journeys", None)

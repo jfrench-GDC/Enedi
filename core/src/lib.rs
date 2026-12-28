@@ -5,6 +5,7 @@ pub mod archive;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod asset_file;
 pub mod assist;
+pub mod book_plan;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod catalog_worker;
 mod catalogues;
@@ -58,6 +59,7 @@ mod python_persist;
 pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
+pub mod rule_words;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod rules_file;
 pub mod scenario_check;
@@ -491,6 +493,13 @@ mod python {
         };
         out.map(|value| value.to_string())
             .map_err(PyValueError::new_err)
+    }
+    /// The plan for a rule book's typed entries.
+    #[pyfunction]
+    fn plan_book(book: &str, owners: &str, revision: &str) -> PyResult<String> {
+        let owners =
+            serde_json::from_str(owners).map_err(|err| PyValueError::new_err(err.to_string()))?;
+        Ok(crate::book_plan::compile(&decode(book)?, &owners, revision).to_string())
     }
     #[pyfunction]
     fn project_frame(request: &str) -> PyResult<String> {
@@ -946,6 +955,7 @@ mod python {
         m.add_function(wrap_pyfunction!(decide_clock, m)?)?;
         m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
         m.add_function(wrap_pyfunction!(author_journeys, m)?)?;
+        m.add_function(wrap_pyfunction!(plan_book, m)?)?;
         m.add_function(wrap_pyfunction!(compare_state, m)?)?;
         m.add_function(wrap_pyfunction!(fingerprint, m)?)?;
         m.add_function(wrap_pyfunction!(replay_step, m)?)?;
