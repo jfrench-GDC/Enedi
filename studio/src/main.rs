@@ -155,7 +155,15 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .child(shell::frame(s, cx, &k, sidebar, main, inspector))
         .children(layer)
         .on_layout_tx(|s: &mut Studio, size, tx: &mut Tx| {
-            if cfg!(test) || s.display_fit {
+            // The navigation would take over half of a phone, so it folds on arrival there.
+            let phone = s.phone.get();
+            if phone && !s.phone_folded {
+                s.sidebar.set_open(false);
+            }
+            s.phone_folded = phone;
+            // A browser owns its window: asking for a size there only stretches the page
+            // below its bottom edge.
+            if cfg!(any(test, target_arch = "wasm32")) || s.display_fit {
                 return;
             }
             s.display_fit = true;
@@ -3987,6 +3995,19 @@ mod tests {
                     || card.get("id").and_then(|id| id.as_str()) == Some("card-1")),
             "Draw a card fills from Engine values, not Kit: {draw}"
         );
+    }
+
+    #[test]
+    fn a_phone_folds_the_navigation_and_keeps_its_toggle() {
+        let mut rt = studio();
+        assert!(rt.state.sidebar.is_open());
+        rt.set_viewport((390.0, 844.0), 2.0);
+        settle(&mut rt);
+        assert!(!rt.state.sidebar.is_open(), "the page has the whole phone");
+        rt.state.sidebar.set_open(true);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.state.sidebar.is_open(), "opened by hand, it stays");
     }
 
     /// Piles, cards, and a scene target on Engine values and the procedure.

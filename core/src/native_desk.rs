@@ -1523,12 +1523,20 @@ fn roster(snapshot: &Value, campaign: &Value) -> Vec<Value> {
         .map(|id| {
             let held = claimed.get(&id);
             let filled = held.is_some();
+            let name = campaign["scenario"]["party"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|row| row["id"] == id.as_str())
+                .and_then(|row| row["name"].as_str())
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or(&id);
             json!({
                 "id": id,
-                "name": id,
+                "name": name,
                 "open": !filled,
                 "filled": filled,
-                "label": id,
+                "label": name,
             })
         })
         .collect()

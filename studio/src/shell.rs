@@ -164,7 +164,24 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
     if !phone {
         page = page.child(sidebar);
     }
-    let page = page.child(main.grow(1.0).min_h(0.0).min_w(0.0).clip_soft(0.0));
+    let mut trailing = actions(s, k);
+    let main = main.grow(1.0).min_h(0.0).min_w(0.0).clip_soft(0.0);
+    let page = if phone && matches!(s.surface, Surface::Board | Surface::Rules) {
+        // A document has more actions than a phone's toolbar holds, so they get their own lines.
+        let lines = trailing.w_full().wrap().px(12.0).py(6.0);
+        trailing = row();
+        page.child(
+            col()
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .min_w(0.0)
+                .child(lines)
+                .child(main),
+        )
+    } else {
+        page.child(main)
+    };
     let title = match s.ruleset_crumb() {
         Some((ruleset, page)) => {
             let back = crate::find::back_label(s);
@@ -218,7 +235,6 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
             .truncate_fade()
             .selection_enabled(false),
     };
-    let mut trailing = actions(s, k);
     if phone && attach_inspector {
         let (label, help) = if s.phone_side {
             ("Story", "Back to the main pane")
@@ -251,8 +267,8 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
     if s.surface != Surface::Rules || s.book.is_none() {
         split = split.toolbar_in_panel();
     }
-    // At the table the navigation starts folded, so its toggle stays in reach.
-    if s.surface != Surface::Desk {
+    // At the table and on a phone the navigation starts folded, so its toggle stays in reach.
+    if s.surface != Surface::Desk && !phone {
         split = split.hide_sidebar_toggle();
     }
     if let Some(inspector) = inspector {

@@ -256,6 +256,26 @@ test("a rule written in the book moves to the engine with the keyboard", async (
   await expect.poll(() => readFileSync(rules, "utf8")).toContain('"player_action"');
 });
 
+test("Studio fits a laptop window and a phone", async ({ page, table }) => {
+  const canvas = () => page.locator("canvas").first().boundingBox();
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await open(page, table, "/edit");
+  expect(await canvas()).toMatchObject({ width: 1280, height: 700 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(button(page, "Show sidebar")).toBeAttached();
+  await expect.poll(canvas).toMatchObject({ width: 390, height: 844 });
+  // The phone gives the board the whole screen, and the navigation is one press away.
+  await expect(page.getByRole("listitem", { name: "Overview" })).toHaveCount(0);
+  await press(page, "Show sidebar");
+  await expect(page.getByRole("listitem", { name: "Overview" })).toBeAttached();
+
+  // A player on a phone can reach the line they type on.
+  await page.goto(`${table.url}/join?k=guest-token`);
+  await press(page, "Play as Ada");
+  const send = await button(page, "Send").boundingBox();
+  expect(send!.y + send!.height).toBeLessThanOrEqual(844);
+});
+
 test("a scenario is exported from the browser", async ({ page, table }) => {
   await open(page, table, "/edit");
   const [file] = await Promise.all([page.waitForEvent("download"), press(page, "Export JSON")]);
