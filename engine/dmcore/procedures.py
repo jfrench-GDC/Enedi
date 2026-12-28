@@ -479,13 +479,10 @@ def diagnose(document: dict) -> list:
                     if not isinstance(cards, list):
                         diags.append(_diag(path + ".starts", "starting cards are a list"))
                         continue
-                    seen_cards = set()
+                    # A starting deck may hold copies of one card, as a shared pile may.
                     for card in cards:
                         name = card.get("id") if isinstance(card, dict) else card
-                        name = _id(name, path + ".starts", diags)
-                        if name in seen_cards:
-                            diags.append(_diag(path + ".starts", "duplicate card"))
-                        seen_cards.add(name)
+                        _id(name, path + ".starts", diags)
     for index, row in enumerate(document.get("cards") or []):
         path = f"cards.{index}"
         if isinstance(row, str):

@@ -58,6 +58,9 @@ pub(crate) struct Guard {
     pub market: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space: Option<String>,
+    /// A pile that must have something to draw, once its reshuffle is counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stock: Option<String>,
 }
 
 fn str_at<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -107,6 +110,23 @@ pub(crate) fn place_of(book: &Journeys, state: &State, actor: &str) -> String {
         return travel.start.clone();
     }
     story
+}
+
+/// Who keeps a balance: the character, the place they stand in, or the table.
+/// Without a place graph there is one of each, as before.
+pub(crate) fn keeper(
+    book: Option<&Journeys>,
+    state: Option<&State>,
+    owner: &str,
+    actor: &str,
+) -> String {
+    match (owner, book, state) {
+        ("personal", ..) => actor.into(),
+        ("location", Some(book), Some(state)) if book.travel.is_some() => {
+            format!("place:{}", place_of(book, state, actor))
+        }
+        _ => owner.into(),
+    }
 }
 
 pub(crate) fn here<'a>(book: &'a Journeys, state: &State, actor: &str) -> Option<&'a Place> {
@@ -335,6 +355,17 @@ pub(crate) fn met(
             copies(state, actor).any(|row| str_at(row, "item") == item && (!held || worn(row))),
             *not,
         ),
+        Need::Tag {
+            tag,
+            worn: held,
+            not,
+        } => (
+            copies(state, actor).any(|row| {
+                (!held || worn(row))
+                    && (book.item(str_at(row, "item"))).is_some_and(|item| item.tags.contains(tag))
+            }),
+            *not,
+        ),
         Need::Reward { reward, not } => (times(state, actor, reward) > 0, *not),
         Need::Token {
             token,
@@ -435,10 +466,30 @@ pub(crate) fn refusal(
     }
     if let Some(zone) = &guard.space {
         if pile_full(book, table, actor, zone) {
-            return Some(format!("{} is full", super::label(doc, "zones", zone)));
+            return Some(format!("{} is full", pile_name(doc, zone)));
+        }
+    }
+    if let Some(zone) = &guard.stock {
+        let refill = book
+            .cards
+            .as_ref()
+            .and_then(|cards| cards.reshuffle.get(zone));
+        let empty = |zone: &str| table.pile(zone, actor).is_empty();
+        if empty(zone) && refill.is_none_or(|from| empty(from)) {
+            return Some(format!("{} is empty", pile_name(doc, zone)));
         }
     }
     None
+}
+
+/// A pile's own name, as the start of a sentence.
+fn pile_name(doc: &Value, zone: &str) -> String {
+    let name = super::label(doc, "zones", zone);
+    let mut letters = name.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => name,
+    }
 }
 
 /// Every raise that applies to this character's roll, with where it came from.

@@ -21,7 +21,7 @@ pub(crate) mod author;
 #[path = "procedure_dice.rs"]
 pub(super) mod dice;
 #[path = "procedure_journeys.rs"]
-pub(super) mod journeys_page;
+pub(crate) mod journeys_page;
 #[path = "procedure_core.rs"]
 mod native_check;
 #[path = "procedure_piles.rs"]
@@ -3641,7 +3641,7 @@ fn uses_reaction(value: &Value) -> bool {
 }
 
 fn pretty(text: &str) -> String {
-    let spaced = text.replace('_', " ");
+    let spaced = text.replace(['_', '-'], " ");
     let mut chars = spaced.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
@@ -4418,7 +4418,7 @@ fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
                 panel = panel.child(
                     shell::prose(
                         k,
-                        "Add a number, card, or pile before a compare can name one.",
+                        "Nothing to compare yet. Add a number on the Tracks tab, or a card with a symbol on the Cards tab.",
                     )
                     .key("engine-compare-needs-value"),
                 );
@@ -4427,6 +4427,7 @@ fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
             let right = compare_choice_id(step.get("right"));
             panel = panel
                 .child(shell::kicker(k, "Left"))
+                .child(compare_side_note(k, "left", &step["left"], &left, &values))
                 .child(choice_row(
                     k,
                     &values,
@@ -4437,6 +4438,13 @@ fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
                     },
                 ))
                 .child(shell::kicker(k, "Right"))
+                .child(compare_side_note(
+                    k,
+                    "right",
+                    &step["right"],
+                    &right,
+                    &values,
+                ))
                 .child(choice_row(
                     k,
                     &values,
@@ -4935,20 +4943,62 @@ fn compare_choices(s: &Studio) -> Vec<(String, String)> {
         }
     }
     let icons = card_icon_names(s);
+    let zones = s.mechanic("procedures").map(|doc| doc["zones"].clone());
+    let zones = zones
+        .as_ref()
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     for (id, label) in zone_choices(s) {
         choices.push((format!("zone.{id}"), format!("{label} count")));
+        // A target answers only with the symbols its pile opposes.
+        let answers = zones
+            .iter()
+            .find(|zone| pid(zone) == id)
+            .map(|zone| zone["opposed_icons"].clone())
+            .unwrap_or_default();
         for icon in &icons {
             choices.push((
                 format!("zone.{id}.{icon}"),
                 format!("{label} · {}", pretty(icon)),
             ));
-            choices.push((
-                format!("aim.zone.{id}.{icon}"),
-                format!("Target {label} · {}", pretty(icon)),
-            ));
+            if answers
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row == icon.as_str()))
+            {
+                choices.push((
+                    format!("aim.zone.{id}.{icon}"),
+                    format!("Target {label} · {}", pretty(icon)),
+                ));
+            }
         }
     }
     choices
+}
+
+/// What a side holds when none of the choices below it is lit.
+fn compare_side_note(
+    k: &Kit,
+    side: &str,
+    node: &Value,
+    chosen: &str,
+    values: &[(String, String)],
+) -> El {
+    if values.iter().any(|(id, _)| id == chosen) {
+        return col();
+    }
+    let text = if let Some(fixed) = node["lit"].as_i64() {
+        format!("This side is the number {fixed}. Choose something below to use it instead.")
+    } else if node["read"].is_string() {
+        "This side is the roll above. Choose something below to use it instead.".into()
+    } else if chosen.starts_with("aim.zone.") {
+        "The target no longer answers with this symbol. Turn the symbol on under Opposed icons for that pile, or choose another below.".into()
+    } else if chosen.is_empty() {
+        "This side is worked out from other values. Choose something below to replace it.".into()
+    } else {
+        "This side names something that was removed. Choose another below.".into()
+    };
+    shell::prose(k, &text).key(format!("engine-compare-{side}-note"))
 }
 
 fn card_icon_names(s: &Studio) -> Vec<String> {

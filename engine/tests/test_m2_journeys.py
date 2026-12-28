@@ -122,7 +122,9 @@ class Table:
         return self.play("ada", "end-turn")
 
 
-class Journeys(unittest.TestCase):
+class Seated(unittest.TestCase):
+    """A published book at a live table, with Python gameplay switched off."""
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -134,10 +136,10 @@ class Journeys(unittest.TestCase):
             context.__enter__()
             self.addCleanup(context.__exit__, None, None, None)
 
-    def publish(self, document, *, world=None, kit=None, name="book"):
+    def publish(self, document, *, world=None, kit=None, name="book", **profile):
         systems.save_profile({
             "id": name, "name": name, "family": "blank", "procedures": document,
-            "procedures_intent": "replace", "world": world or {}, "kit": kit or {},
+            "procedures_intent": "replace", "world": world or {}, "kit": kit or {}, **profile,
         })
         # A second save of what the first returned changes nothing.
         saved = systems.profile_for(name, book=True)
@@ -161,6 +163,8 @@ class Journeys(unittest.TestCase):
         report = replay_playthrough(table.store, table.engine.campaign.id)
         self.assertTrue(report["ok"], report)
 
+
+class Journeys(Seated):
     def travelling(self):
         return _document({
             "travel": {"start": "quay"},

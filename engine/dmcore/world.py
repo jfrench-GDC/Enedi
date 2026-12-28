@@ -316,6 +316,8 @@ def _normalize_places(raw: Any) -> dict[str, dict]:
             place["connections"] = links
         if isinstance(row.get("enter"), list) and row["enter"]:
             place["enter"] = copy.deepcopy(row["enter"])
+        if isinstance(row.get("holds"), dict) and row["holds"]:
+            place["holds"] = copy.deepcopy(row["holds"])
         places[ident] = place
         if len(places) >= 40:
             break

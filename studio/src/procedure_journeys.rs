@@ -17,6 +17,8 @@ const OPEN_ROW: &str = "@engine.play.open";
 /// Where a control's choices come from. Each one names the page that adds more.
 #[derive(Clone, Copy, PartialEq)]
 enum From {
+    PlaceNumbers,
+    Tags,
     Resources,
     Tracks,
     Facts,
@@ -167,7 +169,10 @@ const EFFECTS: &[Kind] = &[
         title: "Grant an action",
         needs: Some(From::Actions),
         blank: |id| json!({"do": "grant", "ability": id}),
-        fields: &[One("ability", "Action", From::Actions, false)],
+        fields: &[
+            One("ability", "Action", From::Actions, false),
+            Flag("remove", "Take it away instead"),
+        ],
         rolls: false,
     },
     Kind {
@@ -282,6 +287,18 @@ const NEEDS: &[Kind] = &[
         blank: |id| json!({"is": "item", "item": id}),
         fields: &[
             One("item", "Item", From::Items, false),
+            Flag("worn", "Must be equipped"),
+            Flag("not", "Must not have it"),
+        ],
+        rolls: false,
+    },
+    Kind {
+        tag: "tag",
+        title: "Something tagged",
+        needs: Some(From::Tags),
+        blank: |id| json!({"is": "tag", "tag": id}),
+        fields: &[
+            One("tag", "Tag", From::Tags, false),
             Flag("worn", "Must be equipped"),
             Flag("not", "Must not have it"),
         ],
@@ -411,6 +428,7 @@ const PLACE: &[Field] = &[
     One("climate", "Climate", From::Climates, true),
     List("connections", "Ways out", "+ Way", blank_way, WAY),
     Kinds("enter", "On arrival", true),
+    Amounts("holds", "This place opens with", From::PlaceNumbers),
 ];
 const USED: &[Field] = deed!(AIMED_CHECK,);
 fn blank_used() -> Value {
@@ -567,6 +585,7 @@ const SETS: &[Set] = &[
         add: "Name what happens",
         blank: || json!({"track": "", "at": 1}),
         fields: &[
+            Text("label", "Name"),
             One("track", "Clock", From::Tracks, false),
             Number("at", "At segment", 1, 999),
             Kinds("gives", "What happens", true),
@@ -634,6 +653,7 @@ const SETS: &[Set] = &[
             Text("label", "Name"),
             One("slot", "Worn on (none is only carried)", From::Slots, true),
             Number("size", "Room it takes", 1, 20),
+            Many("tags", "Tags a requirement can ask for", From::Tags),
             Many("grants", "Actions its wearer may take", From::Actions),
             List(
                 "bonuses",
@@ -803,6 +823,7 @@ const SETS: &[Set] = &[
         add: "Name what happens",
         blank: || json!({"enters": ""}),
         fields: &[
+            Text("label", "Name"),
             One("card", "Card (none is any card)", From::Cards, true),
             One("enters", "Enters", From::Piles, false),
             Kinds("gives", "What happens", true),
@@ -995,6 +1016,19 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
     let play = &doc["journeys"];
     match from {
         From::Resources => named(&doc["resources"]),
+        From::Tags => {
+            let mut list = Vec::new();
+            for tag in rows_of(&play["items"]).flat_map(|row| rows_of(&row["tags"])) {
+                let tag = tag.as_str().unwrap_or("").to_string();
+                more(&mut list, vec![(tag.clone(), tag)]);
+            }
+            list
+        }
+        From::PlaceNumbers => named(&json!(
+            rows_of(&doc["resources"])
+                .filter(|row| row["owner"] == "location")
+                .collect::<Vec<_>>()
+        )),
         From::Tracks => named(&doc["tracks"]),
         From::Facts => named(&doc["facts"]),
         From::Statuses => named(&doc["conditions"]),
@@ -1058,6 +1092,10 @@ fn rows_of(value: &Value) -> impl Iterator<Item = &Value> {
 fn home(from: From) -> &'static str {
     match from {
         From::Resources => "No numbers yet. Add one on the Tracks tab.",
+        From::Tags => "No tags yet. Name one here.",
+        From::PlaceNumbers => {
+            "No number is kept by each place. Set one's scope to Each place on the Tracks tab."
+        }
         From::Tracks => "No clocks yet. Add a track on the Tracks tab.",
         From::Facts => "No facts yet. Add one on the Tracks tab.",
         From::Statuses => "No statuses yet. Name one under World.",
@@ -1175,7 +1213,6 @@ fn field(
                 empty,
                 move |s, value| write(s, &to, value.map(|value| json!(value))),
             )
-            .w_full()
         }
         Flag(key, label) => {
             let (to, on) = (at(key), held[key] == true);
@@ -1225,8 +1262,9 @@ fn field(
             let now: Vec<String> = rows_of(&held[key])
                 .filter_map(|row| row.as_str().map(str::to_string))
                 .collect();
-            let have = now.clone();
-            chips(
+            let (have, more) = (now.clone(), now.clone());
+            let again = to.clone();
+            let line = chips(
                 k,
                 &at(key),
                 label,
@@ -1244,7 +1282,24 @@ fn field(
                         write(s, &to, Some(json!(next)));
                     }
                 },
-            )
+            );
+            if *from != From::Tags {
+                return line;
+            }
+            let add = format!("{}-new", key_of(&again));
+            col().w_full().gap(8.0).child(line).child(pickers::add_row(
+                k,
+                s,
+                &add,
+                "Name a tag",
+                move |s, name| {
+                    let mut next = more.clone();
+                    if !next.contains(&name) {
+                        next.push(name);
+                    }
+                    write(s, &again, Some(json!(next)));
+                },
+            ))
         }
         Who => {
             let mut list = vec![
@@ -1411,7 +1466,7 @@ fn remove(k: &Kit, path: &str, title: &str) -> El {
     press(
         k,
         &format!("Remove {title}"),
-        format!("{}-remove", key_of(path)),
+        format!("{}-delete", key_of(path)),
         false,
         move |s| rewrite(s, &at, None),
     )
@@ -1508,6 +1563,19 @@ fn problems(s: &Studio) -> Vec<Problem> {
         return Vec::new();
     }
     journeys::diagnose(&doc)
+}
+
+/// What the compiler page says about this section: its faults, or its actions.
+pub(crate) fn compiled(s: &Studio) -> Result<Vec<(String, String)>, Vec<Problem>> {
+    let found = problems(s);
+    if !found.is_empty() {
+        return Err(found);
+    }
+    let expanded = journeys::expand(&document(s)).unwrap_or_default();
+    Ok(rows_of(&expanded["procedures"])
+        .filter(|row| row.get("journey").is_some() && row["player_action"] == true)
+        .filter_map(|row| Some((row["id"].as_str()?.into(), row["label"].as_str()?.into())))
+        .collect())
 }
 
 /// The topic and open row a problem belongs to.
@@ -1640,7 +1708,7 @@ fn open_row(
     form.child(press(
         k,
         &format!("Remove {title}"),
-        format!("{}-remove", key_of(path)),
+        format!("{}-delete", key_of(path)),
         false,
         move |s| {
             let status = at
@@ -1663,7 +1731,7 @@ fn remove_place(k: &Kit, path: &str, title: &str) -> El {
     press(
         k,
         &format!("Remove {title}"),
-        format!("{}-remove", key_of(path)),
+        format!("{}-delete", key_of(path)),
         false,
         move |s| {
             s.world_place_remove(&id);
@@ -1813,7 +1881,7 @@ fn add_entry(s: &mut Studio, set: &'static Set, name: &str, bound: Option<&str>)
             let at = format!("conditions/{}", rows_of(&known).count());
             write(s, &at, Some(json!({"id": id, "label": name.trim()})));
         }
-    } else if !matches!(set.at, "alarms" | "cards/triggers") {
+    } else {
         entry["label"] = json!(name.trim());
     }
     let path = format!("{base}/{}", rows.len());
@@ -1943,7 +2011,7 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
             }
         }
         for set in SETS.iter().filter(|set| set.topic == open) {
-            body = body.child(set_section(s, k, &doc, set));
+            body = body.child(set_section(s, k, &doc, set).pt(12.0));
         }
     }
     let title = TOPICS
@@ -2006,11 +2074,16 @@ fn keep_table(s: &mut Studio, rules: &str, desk: &Desk) {
 
 fn cast(s: &Studio, doc: &Value) -> Vec<Person> {
     let person = |id: String, name: String, kind: &str, template: String| Person {
+        location: if kind == "pc" {
+            // Every player starts where the Travel page says.
+            String::new()
+        } else {
+            try_place(s, doc, &id)
+        },
         id,
         name,
         kind: kind.into(),
         template,
-        location: String::new(),
     };
     let mut party = options(s, doc, From::Party);
     for (id, name) in [("player-one", "Player one"), ("player-two", "Player two")] {
@@ -2032,6 +2105,17 @@ fn cast(s: &Studio, doc: &Value) -> Vec<Person> {
         out.push(person(format!("foe-{id}"), name, "enemy", id));
     }
     out
+}
+
+/// Where someone who is not a player stands in this trial. A story decides it in play.
+fn try_place(s: &Studio, doc: &Value, id: &str) -> String {
+    let start = &doc["journeys"]["travel"]["start"];
+    let picked = focus(s, &format!("@engine.play.place.{id}"));
+    if picked.is_empty() || start.is_null() || s.world_view()["places"][&picked].is_null() {
+        start.as_str().unwrap_or("").into()
+    } else {
+        picked
+    }
 }
 
 fn start_table(s: &mut Studio) {
@@ -2119,6 +2203,25 @@ fn try_it(s: &Studio, k: &Kit, doc: &Value) -> El {
                 start_table,
             )),
     );
+    if !doc["journeys"]["travel"].is_null() {
+        let places = named(&s.world_view()["places"]);
+        for who in cast(s, doc).iter().filter(|who| who.kind != "pc") {
+            let to = format!("@engine.play.place.{}", who.id);
+            body = body.child(pickers::choice_chips(
+                k,
+                &format!("{} is at", who.name),
+                &format!("play-try-place-{}", who.id),
+                &places,
+                std::slice::from_ref(&who.location),
+                move |s, place| {
+                    remember(s, &to, place);
+                    if !focus(s, &try_key(s)).is_empty() {
+                        start_table(s);
+                    }
+                },
+            ));
+        }
+    }
     let told = focus(s, TRY_TOLD);
     let Some((desk, stale)) = open else {
         return if told.is_empty() {

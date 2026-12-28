@@ -1219,11 +1219,12 @@ pub(crate) fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
         .and_then(|meta| meta.get("owner"))
         .and_then(Value::as_str)
         .unwrap_or("personal");
-    let key = if owner == "personal" {
-        py_key(&[json!(actor), json!(resource)])
-    } else {
-        py_key(&[json!(owner), json!(resource)])
-    };
+    let book = (owner == "location")
+        .then(|| crate::journeys::Journeys::of(view).ok().flatten())
+        .flatten();
+    let state = view.get("journey").and_then(Value::as_object);
+    let keeper = crate::journeys::state::keeper(book.as_ref(), state, owner, actor);
+    let key = py_key(&[json!(keeper), json!(resource)]);
     if let Some(value) = view
         .get("values")
         .and_then(|values| values.get(&key))

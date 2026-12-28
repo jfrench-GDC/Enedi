@@ -2,6 +2,7 @@
 //! Kit. This copies what play needs from there into the journeys section.
 use super::{Climate, Deed, Journeys, Place, Way};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 fn text(value: Option<&Value>) -> String {
     value
@@ -54,12 +55,18 @@ fn places(world: &Value) -> Result<Vec<Place>, String> {
                 .map_err(|err| format!("arriving in {id}: {err}"))?,
             None => Vec::new(),
         };
+        let holds = match row.get("holds") {
+            Some(map) => serde_json::from_value(map.clone())
+                .map_err(|err| format!("what {id} holds: {err}"))?,
+            None => BTreeMap::new(),
+        };
         out.push(Place {
             id: (*id).clone(),
             name: name(id),
             climate: text(row.get("climate")),
             ways: Vec::new(),
             enter,
+            holds,
         });
     }
     let mut back: Vec<(String, Value, String)> = Vec::new();

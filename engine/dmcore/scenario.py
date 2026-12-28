@@ -175,6 +175,8 @@ CREATION_KEYS = (
     "armour", "shield", "weapon_damage", "weapon_ability", "weapon_proficiency", "skill_dice",
     "special_dice", "mastered", "trade", "belief", "parentage", "items", "rolled", "hp_roll",
     "thac0", "hunger", "power",
+    # Numbers a ruleset declares for its own characters.
+    "fields", "tracks",
 )
 
 

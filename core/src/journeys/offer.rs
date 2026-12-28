@@ -168,7 +168,7 @@ pub(crate) fn may_aim(view: &Value, row: &Value, target: &str) -> bool {
         .into_iter()
         .flatten()
         .any(|other| other["id"] == target && other["kind"] == "pc");
-    if aims == "seat" {
+    if aims == "seat" || (aims == "anyone" && seated) {
         return seated;
     }
     // A duel between seats is a target too, when the row reads a rival's pile.
