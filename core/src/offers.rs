@@ -121,7 +121,20 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         actions.push(cancel);
     }
     if let Some(pending) = pending {
-        if pending.get("actor").and_then(Value::as_str) == Some(actor.as_str()) {
+        let pause = pending.get("pause").cloned().unwrap_or(json!({}));
+        let simultaneous = pause
+            .get("participants")
+            .and_then(Value::as_array)
+            .is_some_and(|seats| {
+                seats
+                    .iter()
+                    .any(|seat| seat.as_str() == Some(actor.as_str()))
+                    && pause
+                        .get("answers")
+                        .and_then(Value::as_object)
+                        .is_none_or(|rows| !rows.contains_key(&actor))
+            });
+        if pending.get("actor").and_then(Value::as_str) == Some(actor.as_str()) || simultaneous {
             let pause = pending.get("pause").cloned().unwrap_or(json!({}));
             if pause.get("kind").and_then(Value::as_str) == Some("waiting_reaction") {
                 let window = pause.get("window").and_then(Value::as_str);
@@ -447,6 +460,25 @@ fn waiting(pending: &Value, actor: &str) -> String {
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty())
             .unwrap_or("Choose how to continue")
+            .to_string();
+    }
+    if pause
+        .get("participants")
+        .and_then(Value::as_array)
+        .is_some_and(|seats| seats.iter().any(|seat| seat.as_str() == Some(actor)))
+    {
+        if pause
+            .get("answers")
+            .and_then(Value::as_object)
+            .is_some_and(|rows| rows.contains_key(actor))
+        {
+            return "Waiting for the other seats".into();
+        }
+        return pause
+            .get("prompt")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("Choose at the same time.")
             .to_string();
     }
     "Waiting for the acting player".into()

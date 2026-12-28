@@ -1501,6 +1501,14 @@
                 "$ref": "#/$defs/ChoiceOption"
               },
               "x-enedi-role": "executable"
+            },
+            "participants": {
+              "description": "Seats that answer together. Empty when only `seat` answers.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "x-enedi-role": "executable"
             }
           },
           "additionalProperties": false,
@@ -1826,6 +1834,12 @@
             },
             "window": {
               "$ref": "#/$defs/Window",
+              "x-enedi-role": "executable"
+            },
+            "optional": {
+              "description": "A before or after window can always be passed. A reaction uses this\nflag: true lets the seat pass, false requires the play.",
+              "type": "boolean",
+              "default": true,
               "x-enedi-role": "executable"
             }
           },

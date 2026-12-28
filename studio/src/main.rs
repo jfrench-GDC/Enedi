@@ -4462,6 +4462,365 @@ mod tests {
         );
     }
 
+    fn simultaneous_editor() -> Runtime<Studio> {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Together");
+        rt.state.write_ruleset();
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@character.person", "Ada");
+        click(&mut rt, "character-add-person");
+        rt.state.set_draft("@character.person", "Bo");
+        click(&mut rt, "character-add-person");
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "procedure-add-simultaneous");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-2");
+        settle(&mut rt);
+        rt
+    }
+
+    #[test]
+    fn studio_names_the_seats_on_a_simultaneous_choice() {
+        let mut rt = simultaneous_editor();
+        assert!(rt.find("engine-choice-seat-ada").is_some());
+        assert!(rt.find("engine-choice-seat-bo").is_some());
+        click(&mut rt, "engine-choice-seat-ada");
+        settle(&mut rt);
+        click(&mut rt, "engine-choice-seat-bo");
+        settle(&mut rt);
+        let doc = rt.state.mechanic("procedures").unwrap();
+        let step = &doc["procedures"][0]["steps"][2];
+        assert_eq!(step["participants"], serde_json::json!(["ada", "bo"]));
+        assert_eq!(step["prompt"], "Choose at the same time.");
+
+        rt.state.show_try_it();
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        let key = "@try.together.check-1.native";
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Waiting · Choose at the same time."),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        click(&mut rt, "native-option-ada-yes");
+        settle(&mut rt);
+        click(&mut rt, "native-option-bo-no");
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        assert!(
+            !rt.state.drafts[key].text.contains("Waiting"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        assert!(
+            rt.state.drafts[key].text.contains("rolled"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+    }
+
+    fn simultaneous_empty_editor() -> Runtime<Studio> {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Alone");
+        rt.state.write_ruleset();
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "procedure-add-simultaneous");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-2");
+        settle(&mut rt);
+        rt
+    }
+
+    #[test]
+    #[ignore]
+    fn shoot_simultaneous_choice() {
+        capture_inspector("simultaneous", simultaneous_named_editor, |doc| {
+            doc["procedures"][0]["steps"][2]["participants"] = serde_json::json!(["ada"]);
+        });
+        capture_inspector("simultaneous-empty", simultaneous_empty_editor, |_| {});
+    }
+
+    fn simultaneous_named_editor() -> Runtime<Studio> {
+        let mut rt = simultaneous_editor();
+        click(&mut rt, "engine-choice-seat-ada");
+        settle(&mut rt);
+        click(&mut rt, "engine-choice-seat-bo");
+        settle(&mut rt);
+        rt
+    }
+
+    fn window_editor() -> Runtime<Studio> {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Windows");
+        rt.state.write_ruleset();
+        rt.state.show_characters();
+        rt.invalidate();
+        settle(&mut rt);
+        rt.state.set_draft("@character.track", "Light");
+        click(&mut rt, "character-add-track");
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-create");
+        settle(&mut rt);
+        click(&mut rt, "engine-tab-steps");
+        settle(&mut rt);
+        click(&mut rt, "procedure-add-effect");
+        settle(&mut rt);
+        click(&mut rt, "insert-0--tracks-light");
+        settle(&mut rt);
+        click(&mut rt, "engine-proc-back");
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "procedure-add-before");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-2");
+        settle(&mut rt);
+        rt
+    }
+
+    fn window_empty_editor() -> Runtime<Studio> {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Alone");
+        rt.state.write_ruleset();
+        rt.state.show_design(DesignTool::Engine);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "procedure-new");
+        settle(&mut rt);
+        click(&mut rt, "procedure-add-before");
+        settle(&mut rt);
+        click(&mut rt, "engine-step-2");
+        settle(&mut rt);
+        rt
+    }
+
+    #[test]
+    fn studio_authors_a_before_or_after_window() {
+        let mut rt = window_editor();
+        assert!(rt.find("engine-window-before").is_some());
+        assert!(rt.find("engine-window-after").is_some());
+        assert!(rt.find("engine-window-reaction").is_some());
+        assert!(rt.find("procedure-add-reaction").is_some());
+        assert!(rt.find("engine-window-procedure-action-1").is_some());
+        click(&mut rt, "engine-window-procedure-action-1");
+        settle(&mut rt);
+        click(&mut rt, "engine-window-after");
+        settle(&mut rt);
+        let doc = rt.state.mechanic("procedures").unwrap();
+        let search = doc["procedures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["steps"]
+                    .as_array()
+                    .is_some_and(|steps| steps.iter().any(|step| step["op"] == "wait"))
+            })
+            .unwrap();
+        assert_eq!(search["id"], "check-2");
+        let step = search["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["op"] == "wait")
+            .unwrap();
+        assert_eq!(step["kind"], "after");
+        assert_eq!(step["procedure"], "action-1");
+        assert_eq!(step["optional"], true);
+        let sentence = crate::procedure_ui::step_sentence(step);
+        assert!(sentence.contains("after"), "{sentence}");
+        assert!(!sentence.contains("action-1"), "{sentence}");
+
+        rt.state.show_try_it();
+        rt.state.set_draft("@try.windows.check-2.face-roll", "10");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        let key = "@try.windows.check-2.native";
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Waiting · Play after this step or pass."),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        click(&mut rt, "native-window-pass");
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        assert!(
+            !rt.state.drafts[key].text.contains("Waiting"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        assert!(
+            rt.state.drafts[key].text.contains("rolled"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        click(&mut rt, "native-window-play");
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        assert!(
+            rt.state.drafts[key].text.contains("Light"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+    }
+
+    #[test]
+    fn studio_authors_a_reaction_wait() {
+        let mut rt = window_editor();
+        click(&mut rt, "engine-step-2");
+        settle(&mut rt);
+        click(&mut rt, "engine-window-reaction");
+        settle(&mut rt);
+        click(&mut rt, "engine-window-procedure-action-1");
+        settle(&mut rt);
+        assert!(rt.find("engine-window-optional").is_some());
+        let doc = rt.state.mechanic("procedures").unwrap();
+        let search = doc["procedures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["steps"]
+                    .as_array()
+                    .is_some_and(|steps| steps.iter().any(|step| step["op"] == "wait"))
+            })
+            .unwrap();
+        let step = search["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["op"] == "wait")
+            .unwrap();
+        assert_eq!(step["kind"], "reaction");
+        assert_eq!(step["procedure"], "action-1");
+        assert_eq!(step["optional"], true);
+        let sentence = crate::procedure_ui::step_sentence(step);
+        assert!(sentence.contains("reaction"), "{sentence}");
+        assert!(!sentence.contains("action-1"), "{sentence}");
+
+        click(&mut rt, "engine-window-optional");
+        settle(&mut rt);
+        let doc = rt.state.mechanic("procedures").unwrap();
+        let step = doc["procedures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == search["id"])
+            .unwrap()["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["op"] == "wait")
+            .unwrap()
+            .clone();
+        assert_eq!(step["optional"], false);
+
+        rt.state.show_try_it();
+        rt.state.set_draft("@try.windows.check-2.face-roll", "10");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        let key = "@try.windows.check-2.native";
+        assert!(
+            rt.state.drafts[key]
+                .text
+                .contains("Waiting · Play a reaction."),
+            "{}",
+            rt.state.drafts[key].text
+        );
+        assert!(rt.find("native-window-pass").is_none());
+        click(&mut rt, "native-window-play");
+        settle(&mut rt);
+        click(&mut rt, "native-run");
+        assert!(
+            rt.state.drafts[key].text.contains("Light"),
+            "{}",
+            rt.state.drafts[key].text
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn shoot_timing_window() {
+        capture_inspector("window", window_named_editor, |doc| {
+            if let Some(steps) = doc["procedures"].as_array_mut().and_then(|rows| {
+                rows.iter_mut()
+                    .find(|row| {
+                        row["steps"]
+                            .as_array()
+                            .is_some_and(|steps| steps.iter().any(|step| step["op"] == "wait"))
+                    })
+                    .and_then(|row| row["steps"].as_array_mut())
+            }) {
+                if let Some(step) = steps.iter_mut().find(|step| step["op"] == "wait") {
+                    step["procedure"] = serde_json::json!("");
+                }
+            }
+        });
+        capture_inspector("window-empty", window_empty_editor, |_| {});
+        capture_inspector("reaction", reaction_named_editor, |doc| {
+            if let Some(steps) = doc["procedures"].as_array_mut().and_then(|rows| {
+                rows.iter_mut()
+                    .find(|row| {
+                        row["steps"]
+                            .as_array()
+                            .is_some_and(|steps| steps.iter().any(|step| step["op"] == "wait"))
+                    })
+                    .and_then(|row| row["steps"].as_array_mut())
+            }) {
+                if let Some(step) = steps.iter_mut().find(|step| step["op"] == "wait") {
+                    step["procedure"] = serde_json::json!("");
+                }
+            }
+        });
+    }
+
+    fn reaction_named_editor() -> Runtime<Studio> {
+        let mut rt = window_editor();
+        click(&mut rt, "engine-window-reaction");
+        settle(&mut rt);
+        click(&mut rt, "engine-window-procedure-action-1");
+        settle(&mut rt);
+        rt
+    }
+
+    fn window_named_editor() -> Runtime<Studio> {
+        let mut rt = window_editor();
+        click(&mut rt, "engine-window-procedure-action-1");
+        settle(&mut rt);
+        rt
+    }
+
     #[test]
     fn native_compiler_counts_actions_and_field_errors() {
         use model::DesignTool;
