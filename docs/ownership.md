@@ -140,4 +140,14 @@ Follow the [TDD amendment](tdd-v1.3-m2-neutrality.md). Studio owns explicit auth
 
 ### M2.0 transfers on 18 December 2026
 
+### M2.0 transfers on 28 December 2026
+
+| Decision | Rust owner | What the host still does |
+| --- | --- | --- |
+| Which schedule beats are due, how far a progress track moves, and what a beat's chance means | `core/src/clocks.rs`, called through `core_bridge` by `engine/dmcore/clocks.py` | Matches a clock to its event, draws the chance die, and runs the beat's verb |
+| Which finished outputs reach the table, only the acting seat, or nobody | `core/src/disclosure.rs`, called by `procedure_play._settle` | Puts the shared part in the event log, the receipt and the transcript, and returns the seat's own part to its caller |
+| Whether a sum roll without a difficulty is used | `core/src/procedure_diagnose.rs`. `procedures.diagnose` applies the same rule to a rehearsal | Shows the refusal at its path |
+
+A pinned Dicebound table counts its linger round on the pin, then runs every due beat through the same clock as a catalogue table. The pin records the beat's flag. `engine/tests/test_m2_dicebound_catalogue_parity.py` plays both with the same dice.
+
 Rollback before release means reverting the affected code and its new authoring surface together. Preserve the matching runtime for existing saves. Do not repin a campaign to recover from a missing binding.

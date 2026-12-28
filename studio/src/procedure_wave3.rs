@@ -28,6 +28,7 @@ const ROUNDING: &[(&str, &str)] = &[
     ("ceil", "Up"),
     ("zero", "Toward zero"),
     ("nearest", "Nearest whole number"),
+    ("even", "Nearest, halves to even"),
 ];
 const ROLL_RESULTS: &[(&str, &str)] = &[
     ("sum", "Sum of faces"),

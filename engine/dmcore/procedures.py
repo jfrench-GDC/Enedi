@@ -44,7 +44,7 @@ OPS = (
     "advance", "unlock", "target", "reroll",
 )
 MODES = ("sum", "highest", "lowest", "successes", "pool")
-ROUNDS = ("floor", "ceil", "nearest", "zero")
+ROUNDS = ("floor", "ceil", "nearest", "even", "zero")
 CALCS = ("add", "sub", "mul", "div", "half", "cap", "min", "max", "eq", "gt", "lt", "gte", "lte")
 READINGS = (
     "highest", "lowest", "sum", "difference", "count", "successes", "margin",
@@ -638,6 +638,7 @@ def diagnose(document: dict) -> list:
         assigned: set[str] = set()
         calls[pid] = []
         _walk_steps(steps, env, assigned, calls[pid], f"{path}.steps", diags, resources, known, tracks)
+        _refuse_sum_without_difficulty(proc, steps, f"{path}.steps", diags)
         for out in proc.get("outputs") or []:
             if not isinstance(out, dict) or out.get("type") not in TYPES:
                 diags.append(_diag(path + ".outputs", "an output needs a name and a type"))
@@ -670,6 +671,64 @@ def _mentions_opposed(node) -> bool:
     if isinstance(node, list):
         return any(_mentions_opposed(item) for item in node)
     return False
+
+
+_NESTED_STEPS = ("steps", "then", "else", "body")
+
+
+def _refuse_sum_without_difficulty(proc: dict, steps: list, path: str, diags: list) -> None:
+    """The Rust compiler's rule: a summed total has to reach something.
+
+    Storing it under a name does not use it. A procedure that only rolls shows
+    its total to the table.
+    """
+    rolls: list[tuple[str, str]] = []
+    stored: list[tuple[str, set]] = []
+    used = {str(out["name"]) for out in proc.get("outputs") or []
+            if isinstance(out, dict) and out.get("name")}
+
+    def refs(node) -> set:
+        if isinstance(node, dict):
+            named = {node[key] for key in ("ref", "read") if isinstance(node.get(key), str)}
+            return named.union(*(refs(value) for value in node.values()))
+        if isinstance(node, list):
+            return set().union(*(refs(value) for value in node))
+        return set()
+
+    def walk(rows: list, at: str) -> int:
+        count = 0
+        for index, step in enumerate(rows):
+            count += 1
+            if not isinstance(step, dict):
+                continue
+            here, read = f"{at}.{index}", set()
+            for key, value in step.items():
+                if key in _NESTED_STEPS and isinstance(value, list):
+                    count += walk(value, f"{here}.{key}")
+                else:
+                    read |= refs(value)
+            if (step.get("op") == "roll" and step.get("mode") in (None, "sum")
+                    and "against" not in step and step.get("instrument") != "family"):
+                rolls.append((here, str(step.get("as") or "")))
+            if step.get("op") == "set" and isinstance(step.get("name"), str):
+                stored.append((step["name"], read))
+            else:
+                used.update(read)
+        return count
+
+    if walk(steps, path) < 2:
+        return
+    grew = True
+    while grew:
+        before = len(used)
+        for name, read in stored:
+            if name in used:
+                used.update(read)
+        grew = len(used) > before
+    for here, name in rolls:
+        if not any(item == name or item.startswith(name + ".") for item in used):
+            diags.append(_diag(
+                here, "a sum roll without a difficulty needs a comparison or another use for its total"))
 
 
 def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=None, tracks=None) -> None:
@@ -1344,6 +1403,8 @@ def _round(value: float, mode: str) -> int:
         return int(math.ceil(value))
     if mode == "zero":
         return int(value)
+    if mode == "even":
+        return round(value)
     if mode == "nearest":
         if value >= 0:
             return int(math.floor(value + 0.5))
