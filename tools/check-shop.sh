@@ -38,6 +38,9 @@ trap 'exit 130' INT TERM
 
 cargo build --locked --quiet --manifest-path "$root/core/Cargo.toml" \
   --bin check_shop --bin enedi_platform_host
+shop="$root/platform/functions/shop"
+sh "$root/platform/services/build-wasm.sh" >/dev/null
+(cd "$shop" && npm ci --silent --no-fund --no-audit)
 
 expires=$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) + d.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ"))')
 echo "Making a temporary copy of the store. Sign in to Neon if a browser opens."
@@ -55,4 +58,4 @@ owner=$(neon databases list --project-id "$PROJECT" --branch "$copy" --output js
   echo "DATABASE_URL=$(neon connection-string "$copy" --project-id "$PROJECT" --database-name "$DATABASE" --role-name "$owner")"
 } >>"$work/keys.env"
 
-"$root/core/target/debug/check_shop" "$work/keys.env"
+"$root/core/target/debug/check_shop" "$work/keys.env" "$shop"

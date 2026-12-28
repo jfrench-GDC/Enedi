@@ -1,6 +1,10 @@
 //! Takes a test item through the shop on a temporary copy of the real services:
 //! sold, reviewed, installed, updated and withdrawn, with a restart between.
 //!
+//! The store's SQL is applied to the copy first, as a deploy would. Then the
+//! check runs on `enedi_platform_host`, and on the deployed function's own code
+//! when its folder is given.
+//!
 //! `tools/check-shop.sh` makes the copy, runs this and deletes the copy. This
 //! writes accounts and listings, so it stops before the first write when any
 //! address is the live store's.
@@ -21,6 +25,8 @@ const LIVE: [&str; 2] = ["ep-orange-violet-bgpbc8fe", "br-falling-salad-bge6drs1
 const ORIGIN: &str = "http://localhost";
 const SESSION_COOKIE: &str = "__Secure-neon-auth.session_token";
 
+const STORE_SQL: &str = include_str!("../../../platform/accounts_store.sql");
+
 type Outcome<T = ()> = Result<T, String>;
 
 fn main() -> ExitCode {
@@ -28,7 +34,8 @@ fn main() -> ExitCode {
         eprintln!("Run tools/check-shop.sh. It makes the copy of the store that this needs.");
         return ExitCode::FAILURE;
     };
-    match read_keys(Path::new(&file)).and_then(|keys| check(&keys)) {
+    let functions = std::env::args().nth(2).map(PathBuf::from);
+    match read_keys(Path::new(&file)).and_then(|keys| check(&keys, functions)) {
         Ok(()) => {
             println!("\nThe shop works on the copy of the real services.");
             ExitCode::SUCCESS
@@ -130,7 +137,7 @@ fn ensure(holds: bool, otherwise: impl FnOnce() -> String) -> Outcome {
     }
 }
 
-fn check(keys: &Keys) -> Outcome {
+fn check(keys: &Keys, functions: Option<PathBuf>) -> Outcome {
     refuse_live(keys)?;
     let copy = key(keys, "NEON_BRANCH_ID")?;
     let mut db = connect_database(key(keys, "DATABASE_URL")?)?;
@@ -142,6 +149,9 @@ fn check(keys: &Keys) -> Outcome {
         before.len()
     ));
 
+    db.batch_execute(STORE_SQL).map_err(said)?;
+    step("applied the store's SQL to the copy");
+
     let run = random_hex(4)?;
     let auth = key(keys, "NEON_AUTH_BASE_URL")?;
     let mut account = |name: &str, admin: bool| Account::create(&mut db, auth, name, &run, admin);
@@ -150,17 +160,68 @@ fn check(keys: &Keys) -> Outcome {
     let buyer = account("buyer", false)?;
     step("made a seller, a reviewer and a buyer, and signed each in");
 
-    let work = tempdir(&run)?;
+    let people = People {
+        seller,
+        reviewer,
+        buyer,
+    };
+
+    let mut programs = vec![Program::Host];
+    programs.extend(functions.map(Program::Function));
+    for program in &programs {
+        println!("\n{}", program.name());
+        let work = tempdir(&random_hex(4)?)?;
+        trade(program, keys, &mut db, &people, &work.0)?;
+    }
+    println!();
+
+    let after = listings(&mut db)?;
+    for (id, held) in &before {
+        ensure(after.get(id) == Some(held), || {
+            format!("Submission {id}, which was there before, was changed or lost.")
+        })?;
+    }
+    ensure(after.len() == before.len() + 2 * programs.len(), || {
+        format!(
+            "Expected {} new submissions, and found {} where there were {}.",
+            2 * programs.len(),
+            after.len(),
+            before.len()
+        )
+    })?;
+    step("every submission that was there before is unchanged");
+    Ok(())
+}
+
+struct People {
+    seller: Account,
+    reviewer: Account,
+    buyer: Account,
+}
+
+/// One item sold, reviewed, installed, replaced and withdrawn on `program`.
+fn trade(
+    program: &Program,
+    keys: &Keys,
+    db: &mut postgres::Client,
+    people: &People,
+    work: &Path,
+) -> Outcome {
+    let People {
+        seller,
+        reviewer,
+        buyer,
+    } = people;
     let secret = random_hex(32)?;
-    let mut host = Shop::start(keys, &secret, &work.0.join("first.json"))?;
-    let item = format!("shop-check-{run}");
+    let mut host = Shop::start(program, keys, &secret, &work.join("first.json"))?;
+    let item = format!("shop-check-{}", random_hex(4)?);
     let first = package(&item, "first")?;
-    let v1 = sell(&host, &seller, &item, &first)?;
+    let v1 = sell(&host, seller, &item, &first)?;
     step("sent version 1 for review, with its package uploaded");
-    refused(&host, &buyer, "/download", json!({"id": v1}), 404)?;
+    refused(&host, buyer, "/download", json!({"id": v1}), 404)?;
     refused(
         &host,
-        &seller,
+        seller,
         "/admin/review",
         json!({"id": v1, "action": "approve"}),
         403,
@@ -170,48 +231,33 @@ fn check(keys: &Keys) -> Outcome {
     // The second host starts with an empty folder, so all it knows is what the
     // first one saved in the database and the bucket.
     drop(host);
-    host = Shop::start(keys, &secret, &work.0.join("second.json"))?;
-    approve(&host, &reviewer, &v1)?;
-    ensure(status_of(&mut db, &v1)? == "approved", || {
+    host = Shop::start(program, keys, &secret, &work.join("second.json"))?;
+    approve(&host, reviewer, &v1)?;
+    ensure(status_of(db, &v1)? == "approved", || {
         "The approval did not reach the database.".into()
     })?;
     step("restarted the shop, and the reviewer approved version 1");
-    fetch(&host, &buyer, keys, &v1, &first)?;
-    install(&host, &buyer, &item, &v1, 1)?;
+    fetch(&host, buyer, keys, &v1, &first)?;
+    install(&host, buyer, &item, &v1, 1)?;
     step("the buyer downloaded version 1 from the bucket unchanged, and installed it");
 
     let second = package(&item, "second")?;
-    let v2 = sell(&host, &seller, &item, &second)?;
-    approve(&host, &reviewer, &v2)?;
-    fetch(&host, &buyer, keys, &v2, &second)?;
-    install(&host, &buyer, &item, &v2, 2)?;
-    ensure(status_of(&mut db, &v1)? == "superseded", || {
+    let v2 = sell(&host, seller, &item, &second)?;
+    approve(&host, reviewer, &v2)?;
+    fetch(&host, buyer, keys, &v2, &second)?;
+    install(&host, buyer, &item, &v2, 2)?;
+    ensure(status_of(db, &v1)? == "superseded", || {
         "Version 2 did not replace version 1 in the Shop.".into()
     })?;
-    fetch(&host, &buyer, keys, &v1, &first)?;
+    fetch(&host, buyer, keys, &v1, &first)?;
     step("version 2 replaced it, and the buyer can still fetch version 1");
 
-    call(&host, &seller, "/submit/withdraw", json!({"id": v2}))?;
-    refused(&host, &buyer, "/download", json!({"id": v2}), 404)?;
-    ensure(status_of(&mut db, &v2)? == "withdrawn", || {
+    call(&host, seller, "/submit/withdraw", json!({"id": v2}))?;
+    refused(&host, buyer, "/download", json!({"id": v2}), 404)?;
+    ensure(status_of(db, &v2)? == "withdrawn", || {
         "The withdrawal did not reach the database.".into()
     })?;
     step("the seller withdrew it, and it left the Shop");
-
-    let after = listings(&mut db)?;
-    for (id, held) in &before {
-        ensure(after.get(id) == Some(held), || {
-            format!("Submission {id}, which was there before, was changed or lost.")
-        })?;
-    }
-    ensure(after.len() == before.len() + 2, || {
-        format!(
-            "Expected 2 new submissions, and found {} where there were {}.",
-            after.len(),
-            before.len()
-        )
-    })?;
-    step("every submission that was there before is unchanged");
     Ok(())
 }
 
@@ -387,21 +433,52 @@ fn post(url: &str, body: &Value, headers: &[(&str, &str)]) -> Outcome<Reply> {
     finish(request.send_string(&body.to_string()))
 }
 
-/// The shop's own program, as it runs when deployed.
+/// The two programs that can serve the shop.
+enum Program {
+    Host,
+    /// The folder of the function that Neon runs.
+    Function(PathBuf),
+}
+
+impl Program {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Host => "The Rust shop host",
+            Self::Function(_) => "The function that Neon runs",
+        }
+    }
+
+    fn command(&self) -> Outcome<Command> {
+        match self {
+            Self::Host => {
+                let program = std::env::current_exe()
+                    .map_err(|err| err.to_string())?
+                    .with_file_name(format!(
+                        "enedi_platform_host{}",
+                        std::env::consts::EXE_SUFFIX
+                    ));
+                let mut command = Command::new(program);
+                command.args(["--port", "0"]);
+                Ok(command)
+            }
+            Self::Function(folder) => {
+                let mut command = Command::new("node");
+                command.arg(folder.join("serve.mjs"));
+                Ok(command)
+            }
+        }
+    }
+}
+
+/// One running shop.
 struct Shop {
     child: Child,
     url: String,
 }
 
 impl Shop {
-    fn start(keys: &Keys, secret: &str, state: &Path) -> Outcome<Self> {
-        let program = std::env::current_exe()
-            .map_err(|err| err.to_string())?
-            .with_file_name(format!(
-                "enedi_platform_host{}",
-                std::env::consts::EXE_SUFFIX
-            ));
-        let mut command = Command::new(program);
+    fn start(program: &Program, keys: &Keys, secret: &str, state: &Path) -> Outcome<Self> {
+        let mut command = program.command()?;
         // Channel tokens stay out: some change when used, and the live store needs them.
         for name in [
             "X_BEARER_TOKEN",
@@ -412,6 +489,9 @@ impl Shop {
             "TIKTOK_REFRESH_TOKEN",
             "NEON_AUTH_JWKS_URL",
             "AWS_S3_BUCKET",
+            "SHOP_AI_KEY",
+            "NEON_AI_GATEWAY_BASE_URL",
+            "NEON_AI_GATEWAY_TOKEN",
         ] {
             command.env_remove(name);
         }
@@ -426,7 +506,6 @@ impl Shop {
             command.env(name, key(keys, name)?);
         }
         let mut child = command
-            .args(["--port", "0"])
             .env("SHOP_BUCKET", bucket(keys))
             .env("DM_PLATFORM_LIVE", "1")
             .env("DM_PLATFORM_SIGNING_SECRET", secret)
@@ -508,7 +587,11 @@ fn sell(shop: &Shop, seller: &Account, item: &str, package: &[u8]) -> Outcome<St
     )?;
     let id = started["id"].as_str().unwrap_or("").to_string();
     let upload = started["upload_url"].as_str().unwrap_or("");
-    let reply = finish(ureq::put(upload).send_bytes(package))?;
+    let reply = finish(
+        ureq::put(upload)
+            .set("Content-Type", "application/zip")
+            .send_bytes(package),
+    )?;
     ensure(reply.ok(), || {
         format!("The package upload was refused: {}", reply.words())
     })?;

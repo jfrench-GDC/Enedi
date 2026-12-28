@@ -85,6 +85,7 @@ impl Copy {
         .unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_check_shop"))
             .arg(&keys)
+            .args(function())
             .output()
             .unwrap();
         std::fs::remove_file(keys).unwrap();
@@ -147,6 +148,17 @@ fn read(stream: &TcpStream) -> Option<Request> {
                 .is_some_and(|value| value.starts_with("AWS4-HMAC-SHA256")),
         body,
     })
+}
+
+/// The deployed function's folder, once `npm ci` and `build-wasm.sh` have run.
+/// The workflow that must have a Postgres must have this too.
+fn function() -> Option<String> {
+    let folder = format!("{}/../platform/functions/shop", env!("CARGO_MANIFEST_DIR"));
+    let ready = std::path::Path::new(&folder).join("node_modules").exists()
+        && std::path::Path::new(&folder)
+            .join("enedi_platform.wasm")
+            .exists();
+    (ready || std::env::var_os("ENEDI_REQUIRE_POSTGRES").is_some()).then_some(folder)
 }
 
 type Answer = (u16, Vec<(&'static str, String)>, Vec<u8>);
@@ -288,7 +300,8 @@ fn a_test_item_goes_through_the_whole_shop_on_a_copy() {
     let said = text(&output);
     assert!(output.status.success(), "{said}");
     assert!(said.contains("The shop works on the copy"), "{said}");
-    assert_eq!(copy.count("public.shop_submissions"), 3);
+    let programs = 1 + function().iter().count() as i64;
+    assert_eq!(copy.count("public.shop_submissions"), 1 + 2 * programs);
     for hidden in ["stand-in-secret", "Bearer", "token="] {
         assert!(!said.contains(hidden), "{hidden} was printed: {said}");
     }

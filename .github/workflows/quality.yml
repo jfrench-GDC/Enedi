@@ -114,6 +114,13 @@ jobs:
         run: |
           sudo systemctl start postgresql.service
           sudo -u postgres createuser --superuser runner
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: The function that Neon runs
+        run: |
+          sh platform/services/build-wasm.sh
+          npm --prefix platform/functions/shop ci
       - name: Shop host tests on the store's schema
         run: cargo test --locked --manifest-path core/Cargo.toml --lib --test check_shop
 
