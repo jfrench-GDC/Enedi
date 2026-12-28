@@ -7,6 +7,7 @@ use super::value::{raw_text, rows, text, truthy, whole};
 /// The brightness ladder of one ruleset.
 pub(crate) struct Tables {
     severity: Vec<(String, i64)>,
+    sanity: Vec<(String, i64)>,
 }
 
 fn table(value: &Value) -> Option<Vec<(String, i64)>> {
@@ -48,6 +49,7 @@ impl Tables {
         }
         Self {
             severity: table(&rules["env_severity"]).unwrap_or(severity),
+            sanity: table(&rules["env_sanity"]).unwrap_or_else(|| column("sanity")),
         }
     }
 
@@ -98,6 +100,11 @@ impl Tables {
 
     pub fn effective(&self, status: &str, added: i64, weather: &[String]) -> String {
         self.level(self.place(status, weather), added)
+    }
+
+    /// What a round spent here does to Sanity.
+    pub fn sanity_toll(&self, status: &str, added: i64, weather: &[String]) -> i64 {
+        at(&self.sanity, &self.effective(status, added, weather)).unwrap_or(0)
     }
 
     /// What stepping into a lit place gives back.

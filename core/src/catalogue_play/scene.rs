@@ -731,35 +731,12 @@ impl Table {
             json!({"entity": who, "from": old, "to": new, "reason": reason}),
         );
         if new < old {
-            self.clock_event("stat_below", &[who])?;
+            self.stat_fell(who, "sanity", new)?;
         }
         self.results.push(
             json!({"kind": "sanity", "actor": who, "from": old, "to": new, "reason": reason}),
         );
         Ok(new)
-    }
-
-    /// Clocks that would move now. This host does not run them yet.
-    fn clock_event(&self, kind: &str, only: &[&str]) -> Play<()> {
-        for entity in self.entities() {
-            if !only.is_empty() && !only.contains(&entity["id"].as_str().unwrap_or_default()) {
-                continue;
-            }
-            for clock in rows(&entity["data"]["clocks"]) {
-                let when = if truthy(&clock["when"]) {
-                    &clock["when"]
-                } else {
-                    &self.profile["world"]["clock_types"][text(&clock["type"]).as_str()]
-                        ["default_when"]
-                };
-                let quiet = when["kind"].as_str().is_some_and(|at| at != kind)
-                    || (when["kind"].is_null() && when.get("all").is_none());
-                if !quiet {
-                    return missing("a clock that moves now");
-                }
-            }
-        }
-        Ok(())
     }
 
     // -- pages -------------------------------------------------------------------
@@ -810,9 +787,6 @@ impl Table {
         if truthy(&data["check"]) && data["check"].is_object() {
             return missing("writing that has to be worked out");
         }
-        if truthy(&data["effect"]) && data["effect"].is_object() {
-            return missing("a page that does something when it is read");
-        }
         let id = raw_text(&object["id"]);
         let page = Self::page(&object);
         let fact = format!("clue-{id}");
@@ -842,8 +816,10 @@ impl Table {
         if !learned.is_empty() {
             self.event("fact_learned", json!({"entity": who, "facts": learned}));
             self.touch(&who, &format!("evidence:{id}"), false);
-            self.facts_learned(&who, &learned);
         }
+        let applied = self.apply_effect(&who, None, &data["effect"])?;
+        learned.extend(ids(&applied["learned"]));
+        self.facts_learned(&who, &learned);
         self.unlock(&who, &Moment::new("read", &id));
         let mut payload = json!({
             "actor": who, "item": id, "name": object["name"], "note": page, "text": page,
@@ -1146,7 +1122,7 @@ impl Table {
         let Some(pc) = pc else {
             return Ok(to);
         };
-        self.clock_event("move", &[])?;
+        self.clock_event("move", Some(&pc), json!({"from": from, "to": to}))?;
         self.learn_places(&pc, std::slice::from_ref(&to));
         let seen = self.reveal_adjacent(&pc, &to);
         let heal = self.light.entry_heal(

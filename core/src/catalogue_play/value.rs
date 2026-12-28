@@ -146,3 +146,10 @@ pub(crate) fn place_words(name: &str) -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
+
+/// Take a field off a sheet or a scene.
+pub(crate) fn drop_key(data: &mut Value, key: &str) {
+    if let Some(data) = data.as_object_mut() {
+        data.shift_remove(key);
+    }
+}

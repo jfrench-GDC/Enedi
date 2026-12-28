@@ -2,8 +2,13 @@
 //! Python table keeps. A rule this host does not have yet comes back marked
 //! `missing`, with nothing changed, so the caller can leave the game where it is.
 
+mod clocks;
+mod dice;
+mod fight;
+mod gear;
 mod journal;
 mod light;
+mod rolls;
 mod scene;
 mod table;
 mod value;
@@ -12,29 +17,25 @@ mod view;
 use serde_json::{json, Value};
 
 use table::{missing, Play, Table};
-use value::{raw_text, truthy};
+use value::{either, ids, raw_text, truthy, whole};
 
 pub use table::Refusal;
 
 /// Apply one action to a saved campaign.
 ///
-/// The request names the `profile`, the `campaign`, the `actor`, the `action`
-/// and what it is about (`target`). A refused action returns the campaign as it
-/// came in.
+/// The request names the `profile`, the `campaign` and the action's `spec`: its
+/// `type`, the `actor`, and the fields that action reads. A refused action
+/// returns the campaign as it came in.
 pub fn act(request: Value) -> Value {
     let Value::Object(mut request) = request else {
         return json!({"ok": false, "reason": "a request must be an object"});
     };
     let mut take = |key: &str| request.remove(key).unwrap_or(Value::Null);
-    let (profile, campaign) = (take("profile"), take("campaign"));
-    let (actor, action, target) = (
-        raw_text(&take("actor")),
-        raw_text(&take("action")),
-        raw_text(&take("target")),
-    );
+    let (profile, campaign, spec) = (take("profile"), take("campaign"), take("spec"));
     let mut table = Table::new(campaign.clone(), profile);
-    match perform(&mut table, &actor, &action, &target) {
+    match perform(&mut table, &spec) {
         Ok(mut result) => {
+            table.keep_dice();
             if let Some(result) = result.as_object_mut() {
                 result.insert("ok".into(), json!(true));
             }
@@ -49,7 +50,7 @@ pub fn act(request: Value) -> Value {
     }
 }
 
-fn perform(table: &mut Table, actor: &str, action: &str, target: &str) -> Play<Value> {
+fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
     // These change what walking, talking and looking do, so they are not
     // half-played here.
     for (kind, what) in [("pool", "play with a dice pool"), ("quorum", "debate play")] {
@@ -57,20 +58,56 @@ fn perform(table: &mut Table, actor: &str, action: &str, target: &str) -> Play<V
             return missing(what);
         }
     }
-    match action {
+    let actor = &either(raw_text(&spec["actor"]), "pc");
+    let word = |key: &str| raw_text(&spec[key]);
+    let kind = raw_text(&spec["type"]);
+    match kind.as_str() {
         "glance" => table.glance(actor),
-        "examine" => table.examine(actor, target),
-        "take" => table.take(actor, target),
-        "read" => table.read(actor, target),
-        "talk" => table.talk(actor, target),
-        "travel" => table.travel(actor, target),
-        "review_journal" => table.review_journal(actor, target).map(|()| Value::Null),
+        "examine" => table.examine(actor, &word("feature")),
+        "take" => table.take(actor, &word("item")),
+        "read" => table.read(actor, &word("item")),
+        "talk" => table.talk(actor, spec["topic"].as_str().unwrap_or("ask")),
+        "move" => table.travel(actor, &word("location")),
+        "review_journal" => table
+            .review_journal(actor, &word("item"))
+            .map(|()| Value::Null),
         "note" => {
-            table.note_mentions(actor, target);
-            table.places_mentioned(actor, target);
+            table.note_mentions(actor, &word("said"));
+            table.places_mentioned(actor, &word("said"));
             Ok(Value::Null)
         }
-        "screen" => Ok(table.screen(actor, target == "gm")),
-        _ => missing(&format!("the action {action}")),
+        "screen" => Ok(table.screen(actor, truthy(&spec["gm"]))),
+        "roll" => table.free_roll(spec),
+        "attack" => table.attack(spec),
+        "resolve" => table.resolve_blow(actor),
+        "react" => table.react(actor),
+        "damage" => {
+            let hp = table.damage(&word("target"), whole(&spec["amount"]), &spec["source"])?;
+            Ok(json!({"kind": "damage", "new_hp": hp}))
+        }
+        "heal" => {
+            let hp = table.heal(&word("target"), whole(&spec["amount"]), &spec["source"])?;
+            Ok(json!({"kind": "heal", "new_hp": hp}))
+        }
+        "equip" => table.equip(actor, &word("item"), &word("replace")),
+        "unequip" => table.unequip(actor, &word("item")),
+        "extinguish" => table.extinguish(actor, &word("item")),
+        "relight" => table.relight(actor, &word("item")),
+        "transfer" => table.transfer(&word("from"), &word("to"), &word("item")),
+        "objective" => Ok(table.objective(spec)),
+        "condition" => table.condition(spec),
+        "fact" => {
+            let known: Vec<String> = ids(&spec["known_by"]);
+            let known: Vec<&str> = known.iter().map(String::as_str).collect();
+            table.fact(&either(word("kind"), "world"), &word("text"), &known);
+            Ok(json!({"kind": "fact"}))
+        }
+        "check" => table.check(spec),
+        "system_check" => table.system_check(spec, None),
+        "opposed" => table.opposed(spec),
+        "defence" => table.defence(spec),
+        "damage_bonus" | "insanity" | "skill_tick" | "chase" | "stress" | "absorb"
+        | "consequence" | "concede" | "taken_out" | "aspects" => table.protocol(&kind, spec),
+        _ => missing(&format!("the action {kind}")),
     }
 }

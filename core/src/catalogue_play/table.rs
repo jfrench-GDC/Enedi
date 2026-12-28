@@ -3,6 +3,7 @@
 
 use serde_json::{json, Map, Value};
 
+use super::dice::Dice;
 use super::light::{self, Tables};
 use super::value::*;
 
@@ -53,6 +54,7 @@ pub(crate) struct Table {
     pub campaign: Value,
     pub profile: Value,
     pub light: Tables,
+    pub dice: Dice,
     /// What this action did, in order.
     pub results: Vec<Value>,
 }
@@ -60,10 +62,18 @@ pub(crate) struct Table {
 impl Table {
     pub fn new(campaign: Value, profile: Value) -> Self {
         Self {
+            dice: Dice::of(&campaign),
             campaign,
             light: Tables::of(&profile),
             profile,
             results: Vec::new(),
+        }
+    }
+
+    /// Save where the dice stream has got to.
+    pub fn keep_dice(&mut self) {
+        if self.dice.moved {
+            self.campaign["roller_state"] = self.dice.saved();
         }
     }
 
@@ -113,6 +123,10 @@ impl Table {
     pub fn data_mut(&mut self, id: &str) -> &mut Value {
         let entity = &mut self.campaign["entities"][id];
         object_at(entity, "data")
+    }
+
+    pub fn name(&self, id: &str) -> String {
+        raw_text(&self.campaign["entities"][id]["name"])
     }
 
     pub fn here(&self) -> String {
