@@ -520,6 +520,12 @@ impl Studio {
         self.desk_act("/api/turn", body);
     }
 
+    pub fn stop_turn(&mut self) {
+        if let Some(desk) = self.desk.as_ref() {
+            crate::table::stop_turn(desk.port, desk.token(), self.desk_face == DeskFace::Gm);
+        }
+    }
+
     pub fn reset_desk_campaign(&mut self) {
         if self.desk_reset_confirm {
             self.desk_reset_confirm = false;

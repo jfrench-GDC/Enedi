@@ -390,6 +390,14 @@ impl Studio {
         };
         let (id, title) = (scene.id.clone(), scene.title.clone());
         let held = crate::catalog::held_source(scene);
+        if self
+            .desk
+            .as_ref()
+            .is_some_and(|desk| desk.scenario_id == id)
+        {
+            self.status = format!("{title} is on the table. Close the table before you delete it.");
+            return;
+        }
         if !self.confirm_delete(&format!("scenario:{file}"), &title) {
             return;
         }

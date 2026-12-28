@@ -30,6 +30,7 @@ locations:
   exits: [quay]
 npcs:
 - {id: mara, name: Mara, location: quay, personality: MARA-PRIVATE, reacts_to: tide-table}
+- {id: stowaway, name: STOWAWAY, location: quay, hidden: true}
 facts:
 - {id: tide-table, text: The tide turns at nine., known_by: []}
 - {id: smuggler, text: SECRET-SMUGGLER is Mara., kind: gm_secret}
@@ -47,6 +48,7 @@ journal:
 - {id: j-start, title: Landfall, text: You came by night., unlock: {on: start}}
 - {id: j-tide, text: ENTRY-TIDE, unlock: {on: learn, fact: tide-table}}
 - {id: j-vault, text: ENTRY-VAULT, unlock: {on: enter, location: vault}}
+- {id: j-stowaway, text: ENTRY-STOWAWAY, unlock: {on: talk, npc: stowaway}}
 - {id: j-gang, text: ENTRY-GANG, unlock: {on: defeat, enemy: knife}}
 party:
 - {id: ada, name: Ada}
@@ -198,6 +200,7 @@ fn requirement_21_each_seat_and_a_spectator_see_only_what_they_may() {
             "AIM-SMUGGLER",
             "MARA-PRIVATE",
             "ENTRY-",
+            "STOWAWAY",
             "LEDGER-PAGE",
             "It drops",
             "It holds rope",
@@ -215,6 +218,9 @@ fn requirement_21_each_seat_and_a_spectator_see_only_what_they_may() {
     // A guess about something hidden reads the same as a guess about nothing.
     let hidden = table.refuses("ada", json!({"type": "examine", "feature": "hatch"}));
     let absent = table.refuses("ada", json!({"type": "examine", "feature": "nothing"}));
+    assert_eq!(hidden, absent);
+    let hidden = table.refuses("ada", json!({"type": "talk", "npc": "stowaway"}));
+    let absent = table.refuses("ada", json!({"type": "talk", "npc": "nobody"}));
     assert_eq!(hidden, absent);
     let far = table.refuses("ada", json!({"type": "move", "location": "atlantis"}));
     table.does("ada", json!({"type": "move", "location": "lane"}));
@@ -671,6 +677,39 @@ fn call_saved(path: &str) -> Value {
     reply["state"]["campaigns"]["harbour"].clone()
 }
 
+#[test]
+fn requirement_21_a_rule_that_ends_the_game_ends_it_for_the_table() {
+    for (outcome, ends) in [
+        ("defeat", "lost"),
+        ("victory", "won"),
+        ("the tide", "ended"),
+    ] {
+        let dir =
+            std::env::temp_dir().join(format!("enedi-rule-end-{ends}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let harbour =
+            format!("{HARBOUR}- id: finish\n  steps:\n  - {{op: end, outcome: {outcome}}}\n");
+        let (_host, addr) = scenario_desk(&dir, &harbour);
+        let (_, _, jar) = call(addr, "dm_token=guest-token", "GET", "/api/state", json!({}));
+        let claim = json!({"seat": "ada"});
+        let ada = call(addr, &jar, "POST", "/api/seats/claim", claim).2;
+        let play = |rule: &str| {
+            let body = json!({"op": "play", "type": "play", "procedure": rule});
+            call(addr, &ada, "POST", "/api/act", body)
+        };
+        let status = || call(addr, &ada, "GET", "/api/state", json!({})).1["status"].clone();
+        let (code, reply, _) = play("ask-the-harbourmaster");
+        assert_eq!(code, 200, "{reply}");
+        assert_eq!(status(), "active", "a finished rule is not a finished game");
+        let (code, reply, _) = play("finish");
+        assert_eq!(code, 200, "{reply}");
+        assert_eq!(status(), ends);
+        assert_ne!(play("ask-the-harbourmaster").0, 200);
+        assert_eq!(status(), ends);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 /// No provider is set up here, so a person makes every decision to the end.
 #[test]
 fn requirement_21_a_person_runs_the_whole_game_to_its_ending_without_a_model() {
@@ -716,7 +755,24 @@ fn requirement_21_a_person_runs_the_whole_game_to_its_ending_without_a_model() {
     // A new aim takes the story up again, and the ending is kept in the save.
     rules(json!({"op": "objective", "name": "Open the vault", "status": "open"}));
     assert_eq!(status(&jars[0]), "active");
+    // Every aim was lost, so the story ends as a loss.
     rules(json!({"op": "objective", "name": "Open the vault", "status": "failed"}));
+    assert_eq!(status(&jars[0]), "lost");
+    rules(json!({"op": "objective", "name": "Open the vault", "status": "complete"}));
+    assert_eq!(status(&jars[0]), "won");
+
+    // Nothing a player does after the end takes it away.
+    let play = json!({"op": "play", "type": "play", "procedure": "ask-the-harbourmaster"});
+    for (path, body) in [
+        ("/api/act", play),
+        ("/api/act", json!({"op": "end_turn"})),
+        ("/api/move", json!({"location": "quay"})),
+    ] {
+        let (code, reply, _) = call(addr, &jars[0], "POST", path, body);
+        assert_ne!(code, 200, "{path}: {reply}");
+        assert!(reply.to_string().contains("This game is over."), "{reply}");
+    }
+    assert_eq!(status(&jars[0]), "won");
     drop(host);
     let store = dir.join("table.sqlite");
     let saved = enedi_core::library::saved_campaign(store.to_str().unwrap(), "harbour").unwrap();

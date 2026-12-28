@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use crate::gm_context;
 use crate::native_host::NativeHost;
+use crate::scenario_play::{self, Authority};
 
 /// How long a table waits for one reply.
 const REPLY_LIMIT: Duration = Duration::from_secs(120);
@@ -69,8 +70,8 @@ impl TableAi {
         !self.optional || crate::provider::provider_available(&self.base_url)
     }
 
-    fn ask(&self, messages: &[Value]) -> Value {
-        crate::provider::http_chat(&json!({
+    fn request(&self, messages: &[Value]) -> Value {
+        json!({
             "kind": self.kind,
             "model": self.model,
             "base_url": self.base_url,
@@ -78,7 +79,7 @@ impl TableAi {
             "messages": messages,
             "timeout": REPLY_LIMIT.as_secs(),
             "retries": 0,
-        }))
+        })
     }
 
     /// What to tell the table when a reply did not come. The provider's own
@@ -99,6 +100,8 @@ pub enum Turn {
     Busy,
     /// The table did not take the line. Nothing was saved.
     Refused(String),
+    /// Someone stopped the GM. The line is saved and nothing was narrated.
+    Stopped,
     /// The line is saved and there is no reply.
     Unanswered(String),
 }
@@ -146,7 +149,11 @@ pub fn turn(
         return Turn::Done;
     };
     let prompt = gm_context::prompt(&campaign(host, &before), &spoken, seat, line);
-    let reply = model.ask(&prompt.messages);
+    let request = model.request(&prompt.messages);
+    let Some(reply) = host.wait_for_reply(seat, move || crate::provider::http_chat(&request))
+    else {
+        return Turn::Stopped;
+    };
     let proposal = gm_context::proposal(&campaign(host, &host.snapshot()), &reply);
     if proposal.error.is_some() {
         return Turn::Unanswered(model.unavailable());
@@ -155,20 +162,27 @@ pub fn turn(
         Ok(narrator) => narrator,
         Err(message) => return Turn::Unanswered(message),
     };
-    let is_move = |row: &Value| row.get("type").and_then(Value::as_str) == Some("move");
     let asked_to_move = reply
         .get("actions")
         .and_then(Value::as_array)
         .is_some_and(|rows| rows.iter().any(is_move));
+    let commands: Vec<Value> = proposal.commands.into_iter().take(MOST_COMMANDS).collect();
+    if asked_to_move && !would_move(campaign(host, &host.snapshot()), &commands) {
+        // The prose describes an arrival that cannot happen, so it is not read
+        // out, and nothing else it proposed changes unseen.
+        return Turn::Unanswered(
+            "The GM described a move this table does not allow. Nobody moved, nothing else changed, and your line is saved.".into(),
+        );
+    }
     let mut moved = false;
-    for command in proposal.commands.into_iter().take(MOST_COMMANDS) {
+    for command in commands {
         let moves = is_move(&command);
         moved |= narrator.change(command).is_ok() && moves;
     }
     if asked_to_move && !moved {
-        // The prose describes an arrival that did not happen.
+        // Another seat changed the table while these were being applied.
         return Turn::Unanswered(
-            "The GM described a move this table does not allow. Nobody moved, and your line is saved.".into(),
+            "The table changed before the GM's move. Nobody moved, and your line is saved.".into(),
         );
     }
     // The words are checked after the changes, since a move can teach a name.
@@ -183,6 +197,23 @@ pub fn turn(
         Ok(()) => Turn::Done,
         Err(message) => Turn::Unanswered(message),
     }
+}
+
+/// Whether one of these commands moves the party, each played on what the ones
+/// before it leave. The table itself is not touched.
+fn would_move(mut campaign: Value, commands: &[Value]) -> bool {
+    let mut moved = false;
+    for command in commands {
+        if let Ok(next) = scenario_play::apply(&campaign, command, Authority::Ai) {
+            moved |= is_move(command);
+            campaign = next;
+        }
+    }
+    moved
+}
+
+fn is_move(row: &Value) -> bool {
+    row.get("type").and_then(Value::as_str) == Some("move")
 }
 
 /// Add a line in the GM's voice. Only the host can: a client's `role` is

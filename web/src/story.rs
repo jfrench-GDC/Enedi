@@ -80,6 +80,7 @@ pub fn ending(state: &Value) -> &'static str {
     match state.get("status").and_then(Value::as_str) {
         Some("won") => "won",
         Some("lost") => "lost",
+        Some("ended") => "ended",
         _ if quorum("locked") => "won",
         _ if quorum("failed") || dead => "lost",
         _ => "",
@@ -90,7 +91,7 @@ pub fn ending(state: &Value) -> &'static str {
 pub fn ending_html(state: &Value) -> String {
     let words = match ending(state) {
         "won" => "Case closed",
-        "lost" => "The game is over",
+        "lost" | "ended" => "The game is over",
         _ => return String::new(),
     };
     let kind = ending(state);

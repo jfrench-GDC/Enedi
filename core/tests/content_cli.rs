@@ -117,11 +117,14 @@ fn requirement_28_the_terminal_gives_the_reasons_studio_gives_and_writes_nothing
         assert!(checked["issues"].to_string().contains(says), "{checked}");
         let editor: Value = serde_json::from_str(&content::import_scenario(&text)).unwrap();
         for reason in scenario_edit::refusals(&editor) {
+            // A check imports nothing, so it does not say that it did not.
+            let reason = reason.replace(" This file was not imported.", "");
             assert!(
                 checked["issues"][0].as_str().unwrap().contains(&reason),
                 "{reason}\n{checked}"
             );
         }
+        assert!(!checked.to_string().contains("not imported"), "{checked}");
         let (ok, refused) = run(
             &["import", path.to_str().unwrap(), library.to_str().unwrap()],
             "",

@@ -30,6 +30,8 @@ const TOKEN_COOKIE: &str = "enedi_token";
 const SEAT_COOKIE: &str = "dm_seat";
 const CLAIM_COOKIE: &str = "dm_claim";
 const GM_COOKIE: &str = "dm_gm";
+const STOPPED: &str =
+    "The GM was stopped, so nothing was narrated. Your line is saved. Send it again to ask again.";
 const STILL_ANSWERING: &str = "The GM is still answering. Wait for the reply, then try again.";
 
 pub struct DeskReply {
@@ -146,7 +148,7 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
             with_session(host, http, |session| studio_read(session, http))
         }
         ("POST", path) if path.starts_with("/api/studio/") => {
-            with_session(host, http, |session| studio_write(session, http))
+            with_session(host, http, |session| studio_write(host, session, http))
         }
         ("GET" | "POST", "/api/scenario") => with_session(host, http, |session| {
             if host.has_catalog() {
@@ -191,6 +193,7 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
                 run_turn(host, session, http)
             }
         }),
+        ("POST", "/api/turn/stop") => with_session(host, http, |session| stop_turn(host, session)),
         ("POST", "/api/move" | "/api/examine" | "/api/take" | "/api/read" | "/api/talk") => {
             with_session(host, http, |session| {
                 if host.has_catalog() {
@@ -1199,6 +1202,7 @@ fn run_turn(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Des
     let (status, error) = match said {
         Turn::Done => (200, None),
         Turn::Busy => (409, Some(STILL_ANSWERING.to_string())),
+        Turn::Stopped => (409, Some(STOPPED.to_string())),
         Turn::Refused(message) => (400, Some(message)),
         Turn::Unanswered(message) => (502, Some(message)),
     };
@@ -1211,6 +1215,22 @@ fn run_turn(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Des
         (Err(message), None) => json_reply(400, json!({"error": message}), cookies),
         (Err(_), Some(error)) => json_reply(status, json!({"error": error}), cookies),
     }
+}
+
+/// Stop waiting for the model's reply to this seat's line. The GM may stop any.
+fn stop_turn(host: &NativeHost, session: &DeskSession) -> DeskReply {
+    let cookies = session.cookies.clone();
+    if host.stop_reply(&session.seat, session.role == "gm") {
+        return json_reply(200, json!({"ok": true}), cookies);
+    }
+    let error = if host.has_catalog() && host.turn_pending() {
+        "This game's GM cannot be stopped while it answers. Wait for the reply."
+    } else if host.turn_pending() {
+        "Only the player who spoke, or the GM, can stop this reply."
+    } else {
+        "The GM is not answering anyone."
+    };
+    json_reply(409, json!({"error": error}), cookies)
 }
 
 fn stream_payload(host: &NativeHost, session: &DeskSession) -> DeskReply {
@@ -1292,6 +1312,7 @@ fn desk_state(
         "state_revision": revision_of(&snapshot),
         "join": "/join",
         "turn_pending": host.turn_pending(),
+        "can_stop_turn": host.may_stop_reply(&session.seat, session.role == "gm"),
     });
     if campaign.get("scenario").is_some_and(Value::is_object) {
         show_scenario(&mut state, campaign, &view, session);
@@ -1429,7 +1450,7 @@ fn authored_panel(campaign: &Value, projected: &Value, seat: &str, role: &str) -
         "kind": if role == "gm" { "gm" } else { "pc" },
         "present": !seat.is_empty(),
         "alive": true,
-        "ended": false,
+        "ended": scenario_play::over(campaign),
         "pending": pending,
         "procedures": procedures,
         "resources": document.get("resources").cloned().unwrap_or(json!({})),
@@ -1895,7 +1916,7 @@ fn studio_read(session: &DeskSession, http: &HttpMessage) -> DeskReply {
     }
 }
 
-fn studio_write(session: &DeskSession, http: &HttpMessage) -> DeskReply {
+fn studio_write(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
     if session.role != "gm" {
         return json_reply(
             403,
@@ -1911,6 +1932,17 @@ fn studio_write(session: &DeskSession, http: &HttpMessage) -> DeskReply {
         };
     }
     let body = parse_body(http);
+    if http.path == "/api/studio/scenario-remove" {
+        let whole = |path: PathBuf| path.canonicalize().unwrap_or(path);
+        let named = scenarios_dir().join(body["file"].as_str().unwrap_or(""));
+        if host.scenario().map(whole) == Some(whole(named)) {
+            return json_reply(
+                400,
+                json!({"error": "This table is playing that scenario. Put another one on the table before you delete it."}),
+                session.cookies.clone(),
+            );
+        }
+    }
     let written = match http.path.as_str() {
         "/api/studio/asset-copy" => asset_file::copy(&scenarios_dir(), &body),
         "/api/studio/asset-remove" => asset_file::remove(&scenarios_dir(), &body),

@@ -16,7 +16,7 @@ mod words;
 pub use check::{diagnose, Problem};
 pub use expand::{expand, granted_procedures};
 pub use gather::gather;
-pub(crate) use words::{describe, label};
+pub(crate) use words::{describe, effect, guard, label};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

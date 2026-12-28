@@ -2558,6 +2558,43 @@ mod tests {
         assert_eq!(generated.owner, "procedures.search");
     }
 
+    /// A rule written as a topic or an alarm has its own words in the Book, and
+    /// they open where it is edited.
+    #[test]
+    fn requirement_23_a_topic_and_an_alarm_are_read_in_the_book() {
+        use serde_json::json;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("One Tide");
+        rt.state.write_ruleset();
+        rt.state.set_mechanic(
+            "procedures",
+            json!({
+                "version": 1, "revision": "1", "procedures": [],
+                "tracks": [{"id": "doom", "label": "Doom", "min": 0, "max": 4, "owner": "shared"}],
+                "journeys": {
+                    "version": 1,
+                    "topics": [{"id": "tide", "label": "Ask about the tide", "person": "mara",
+                                "gives": [{"do": "clock", "track": "doom", "by": 1}]}],
+                    "alarms": [{"id": "bell", "label": "The bell", "track": "doom", "at": 4,
+                                "gives": [], "resets": true}],
+                },
+            }),
+        );
+        let sections = rt.state.generated_reading();
+        for (kind, says) in [
+            ("derived", "raises Doom by 1"),
+            ("automatic", "when Doom reaches 4"),
+        ] {
+            let section = sections.iter().find(|section| section.kind == kind);
+            let section = section.expect(kind);
+            assert!(section.generated.contains(says), "{}", section.generated);
+            rt.state.open_reading(kind, &section.id);
+            assert_eq!(rt.state.draft_mut("@engine.value_section").text, "play");
+        }
+    }
+
     /// One changed number: the readable rule follows it, the play changes, and only
     /// the advice and the test that belong to that rule are marked, also after a save.
     #[test]
