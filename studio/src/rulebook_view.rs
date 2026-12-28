@@ -678,6 +678,38 @@ fn reading_section(s: &Studio, k: &Kit, section: &crate::model::ReadingSection) 
             .child(
                 shell::prose(k, &section.generated).key(format!("book-generated-{}", section.id)),
             );
+        if s.book_editable() {
+            let fits = section.id.clone();
+            block = block.child(
+                Button::new("The advice still fits")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |studio: &mut Studio| studio.confirm_advice(&fits))
+                    .build(k)
+                    .key(format!("book-confirm-{}", section.id)),
+            );
+        }
+    }
+    let tested = (section.kind == "procedure").then(|| s.try_evidence(&section.id));
+    if let Some((result, current)) = tested.flatten() {
+        let case = section.id.clone();
+        let line = if current {
+            format!("Last test: {}", result.lines().next().unwrap_or(""))
+        } else {
+            "The rule changed after its last test.".into()
+        };
+        let state = if current { "tested" } else { "untested" };
+        block = block
+            .child(shell::prose(k, &line).key(format!("book-{state}-{}", section.id)))
+            .child(
+                Button::new("Test again")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |studio: &mut Studio| {
+                        let ruleset = studio.book.clone().unwrap_or_default();
+                        crate::procedure_ui::try_it(studio, &ruleset, &case);
+                    })
+                    .build(k)
+                    .key(format!("book-test-{}", section.id)),
+            );
     }
     block = block.child(
         Button::new("Open")
@@ -929,15 +961,12 @@ fn page_controls(s: &Studio, k: &Kit) -> El {
     }
     if page == "preview" {
         if let Some(entry) = s.selected_rule_entry() {
-            let stale = s.advice_is_stale(&entry.id);
-            controls = controls.child(shell::prose(
-                k,
-                if stale {
-                    "The wording was written against an older rule."
-                } else {
-                    "The wording matches the last mechanical snapshot."
-                },
-            ));
+            if s.passage_is_stale(&s.chapter, &entry.id) {
+                controls = controls.child(shell::prose(
+                    k,
+                    "The wording was written against an older rule.",
+                ));
+            }
         }
     }
     controls
@@ -1174,7 +1203,7 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
             if d.bands.is_empty() {
                 content = content.child(shell::prose(
                     k,
-                    "No result bands yet. Each band needs a low end, a high end, and an effect.",
+                    "With no result bands, this check passes or fails against its target.",
                 ));
             } else {
                 for (at, band) in d.bands.iter().enumerate() {

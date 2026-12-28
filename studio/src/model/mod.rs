@@ -10046,6 +10046,7 @@ impl Studio {
                     return;
                 }
                 self.remember_book(Some(if name { "entry-title" } else { "entry-text" }));
+                let words = (!name).then(|| (chapter.clone(), id.clone()));
                 if let Some(entry) = self
                     .books
                     .iter_mut()
@@ -10058,6 +10059,10 @@ impl Studio {
                     } else {
                         entry.text = text;
                     }
+                }
+                // The first words for a linked rule are about that rule as it is.
+                if let Some((chapter, id)) = words {
+                    self.first_passage(&chapter, &id);
                 }
             }
             Selection::None
