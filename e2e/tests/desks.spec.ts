@@ -129,3 +129,23 @@ test("a client version mismatch refuses the desk", async ({ page }) => {
   await commandsReady(page);
   await expect(page.locator("#error")).toContainText("client 99");
 });
+
+test("the phone's bottom tabs open their surface", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/state", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ scene: { title: "A room" }, transcript: [] }),
+    });
+  });
+  await page.goto("/index.html");
+  await commandsReady(page);
+  const dock = page.getByRole("navigation", { name: "Player surfaces" });
+  await expect(page.locator("#tab-hand")).toBeVisible();
+  await dock.getByRole("button", { name: "You" }).click();
+  await expect(page.locator("#tab-you")).toBeVisible();
+  await expect(page.locator("#tab-hand")).toBeHidden();
+  await dock.getByRole("button", { name: "Story" }).click();
+  await expect(page.locator("#tab-hand")).toBeVisible();
+});
