@@ -5,6 +5,7 @@
 //! facts on this host. A catalogue table asks the Python worker for glance,
 //! take, strike, and the other builtins. Secrets stay out of player payloads.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::desk_voice;
+use crate::gm_desk;
 use crate::media;
 use crate::native_host::{HttpMessage, Launch, NativeHost};
 use crate::offers::offers;
@@ -953,7 +955,124 @@ fn gm_act(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskR
     if scenario_play::is_scenario_command(op) {
         return scenario_act(host, session, http, &body);
     }
+    if op == "export_log" {
+        return export_log(host, session);
+    }
+    if gm_desk::is_desk_op(op) {
+        return desk_act(host, session, http, &body);
+    }
     run_act(host, session, http)
+}
+
+/// Use the GM's own desk through the session host, which saves it.
+fn desk_act(
+    host: &NativeHost,
+    session: &DeskSession,
+    http: &HttpMessage,
+    body: &Value,
+) -> DeskReply {
+    let id = body["command_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map_or_else(|| fresh_id("cmd"), str::to_string);
+    let mut power = body.clone();
+    if let Some(object) = power.as_object_mut() {
+        object.remove("command_id");
+    }
+    let done = host
+        .client_request(json!({
+            "op": "desk",
+            "connection_id": session.connection_id,
+            "connection_token": session.connection_token,
+            "command": {"id": id, "power": power},
+        }))
+        .and_then(|reply| {
+            if reply["ok"] == json!(true) {
+                Ok(reply["result"].clone())
+            } else {
+                Err(reply["message"]
+                    .as_str()
+                    .unwrap_or("the desk did not change")
+                    .to_string())
+            }
+        });
+    match (done, desk_state(host, session, http)) {
+        (Ok(result), Ok(mut state)) => {
+            state["message"] = result["message"].clone();
+            state["result"] = result;
+            json_reply(200, state, session.cookies.clone())
+        }
+        (Err(message), state) => json_reply(
+            400,
+            json!({"error": message, "state": state.unwrap_or(json!({}))}),
+            session.cookies.clone(),
+        ),
+        (_, Err(message)) => json_reply(400, json!({"error": message}), session.cookies.clone()),
+    }
+}
+
+/// Write the session beside the table's save file.
+fn export_log(host: &NativeHost, session: &DeskSession) -> DeskReply {
+    let snapshot = host.snapshot();
+    let campaign = campaign_of(&snapshot, &host.campaign_id);
+    let title = campaign["title"].as_str().unwrap_or(&host.campaign_id);
+    let mut lines = desk_transcript(&snapshot);
+    for line in lines.as_array_mut().into_iter().flatten() {
+        if line["who"].is_null() {
+            line["who"] = line["seat"].clone();
+        }
+    }
+    let desk = gm_desk::open(
+        &campaign["gm_desk"],
+        campaign["scenario"]["genre"].as_str().unwrap_or(""),
+    );
+    let log = gm_desk::session_log(title, &desk, lines.as_array().map_or(&[], Vec::as_slice));
+    let path = host.session_log_path();
+    let written = path
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(&path, log));
+    match written {
+        Ok(()) => {
+            let message = format!("Session log saved to {}.", path.display());
+            json_reply(
+                200,
+                json!({
+                    "ok": true,
+                    "message": message,
+                    "result": {"op": "export_log", "path": path, "message": message},
+                }),
+                session.cookies.clone(),
+            )
+        }
+        Err(err) => json_reply(
+            400,
+            json!({"error": format!("the session log was not saved: {err}")}),
+            session.cookies.clone(),
+        ),
+    }
+}
+
+/// The player screen and the sound the GM chose. Everyone at the table gets
+/// this, so it holds only what the desk already redacted.
+fn show_gm_screen(state: &mut Value, campaign: &Value) {
+    let mut desk = gm_desk::open(
+        &campaign["gm_desk"],
+        campaign["scenario"]["genre"].as_str().unwrap_or(""),
+    );
+    state["shown"] = gm_desk::shown(&mut desk, &gm_desk::table_scene(campaign));
+    for key in ["ambience", "music"] {
+        let Some(file) = desk["sound"][key].as_str().filter(|file| !file.is_empty()) else {
+            continue;
+        };
+        state["location"][format!("{key}_file")] = json!(file);
+        state["location"][key] = json!(
+            media::audio_safe_name(file).map_or(String::new(), |name| format!("/audio/{name}"))
+        );
+        if key == "ambience" {
+            state["location"]["ambience_layers"] = json!([]);
+        }
+    }
 }
 
 /// Change the scenario through the session host, which decides who is asking
@@ -1129,6 +1248,7 @@ fn desk_state(
     if campaign.get("scenario").is_some_and(Value::is_object) {
         show_scenario(&mut state, campaign, &view, session);
     }
+    show_gm_screen(&mut state, campaign);
     if let Some(prompt) = projected
         .get("prompt")
         .cloned()
@@ -1667,9 +1787,39 @@ fn gm_world(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Des
         );
     }
     match desk_state(host, session, http) {
-        Ok(state) => json_reply(200, state, session.cookies.clone()),
+        Ok(mut state) => {
+            add_gm_desk(host, &mut state);
+            json_reply(200, state, session.cookies.clone())
+        }
         Err(message) => json_reply(403, json!({"error": message}), session.cookies.clone()),
     }
+}
+
+/// What only the GM's own screen shows: the desk, its tables, and every board.
+fn add_gm_desk(host: &NativeHost, state: &mut Value) {
+    let snapshot = host.snapshot();
+    let campaign = campaign_of(&snapshot, &host.campaign_id);
+    let world = gm_desk::world(&campaign["gm_desk"], &gm_desk::table_scene(campaign));
+    for (key, value) in world.as_object().into_iter().flatten() {
+        if key != "positions" {
+            state[key] = value.clone();
+        }
+    }
+    for place in state["locations"].as_array_mut().into_iter().flatten() {
+        if let Some(at) = place["id"]
+            .as_str()
+            .map(|id| world["positions"][id].clone())
+        {
+            place["pos"] = at;
+        }
+    }
+    let loops: BTreeSet<String> = scenario_path(host)
+        .map_or(Vec::new(), |scenario| media::list_loops(&scenario))
+        .iter()
+        .filter_map(|row| row["name"].as_str().or(row["id"].as_str()))
+        .map(str::to_string)
+        .collect();
+    state["audio"] = json!(loops);
 }
 
 fn studio_read(session: &DeskSession, http: &HttpMessage) -> DeskReply {
