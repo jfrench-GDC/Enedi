@@ -231,7 +231,7 @@ mod tests {
                 "version": 1, "revision": "1", "binding_version": 2,
                 "resources": [{"id": "force"}, {"id": "focus"}],
                 "procedures": [{
-                    "id": "push",
+                    "id": "push", "player_action": true,
                     "inputs": [{"name": "force", "type": "number", "source": {"ref": source}}],
                     "steps": [{"op": "adjust", "resource": "force", "amount": {"ref": "input.force"}}]
                 }]
