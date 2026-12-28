@@ -8,6 +8,8 @@ pub mod assist;
 pub mod book_plan;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod catalog_worker;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod catalogue_play;
 mod catalogues;
 pub mod checks;
 pub mod clocks;
@@ -197,6 +199,13 @@ mod python {
         let value: Value =
             serde_json::from_str(document).map_err(|err| PyValueError::new_err(err.to_string()))?;
         Ok(knowledge::project(&value, seat, who).to_string())
+    }
+    /// Apply one action to a saved catalogue campaign. See `catalogue_play::act`.
+    #[pyfunction]
+    fn play_catalogue(request: &str) -> PyResult<String> {
+        let request: Value =
+            serde_json::from_str(request).map_err(|err| PyValueError::new_err(err.to_string()))?;
+        Ok(crate::catalogue_play::act(request).to_string())
     }
     #[pyfunction]
     fn extract_pdf_text(path: &str, max_chars: usize) -> String {
@@ -940,6 +949,7 @@ mod python {
         m.add_function(wrap_pyfunction!(import_scenario_file, m)?)?;
         m.add_function(wrap_pyfunction!(export_scenario, m)?)?;
         m.add_function(wrap_pyfunction!(knowledge_project, m)?)?;
+        m.add_function(wrap_pyfunction!(play_catalogue, m)?)?;
         m.add_function(wrap_pyfunction!(extract_pdf_text, m)?)?;
         m.add_function(wrap_pyfunction!(classify_pack_path, m)?)?;
         m.add_function(wrap_pyfunction!(create_scenario_file, m)?)?;

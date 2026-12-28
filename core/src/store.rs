@@ -585,7 +585,7 @@ fn append_action(
     Ok(next)
 }
 
-fn stamp() -> String {
+pub(crate) fn stamp() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
