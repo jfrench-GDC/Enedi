@@ -858,6 +858,15 @@ impl Studio {
         );
     }
 
+    /// A page has no library folder of its own to pack from or install into, so
+    /// it says where that is done and starts nothing.
+    fn needs_desktop(&mut self) -> bool {
+        if cfg!(target_arch = "wasm32") {
+            self.show_flash("Open Studio on your computer to publish or install.");
+        }
+        cfg!(target_arch = "wasm32")
+    }
+
     pub(crate) fn open_submit(
         &mut self,
         kind: &str,
@@ -866,6 +875,9 @@ impl Studio {
         summary: &str,
         credit: &Credits,
     ) {
+        if self.needs_desktop() {
+            return;
+        }
         let me = self.account.name.trim().to_string();
         let credits = if credit.is_empty() {
             Credits::owned_by(&me)
@@ -1144,6 +1156,9 @@ impl Studio {
 
     /// Add an approved community item (or try one under review, for admins).
     pub fn install_community(&mut self, submission_id: &str) {
+        if self.needs_desktop() {
+            return;
+        }
         let Some(session) = self.platform.session.clone() else {
             return;
         };

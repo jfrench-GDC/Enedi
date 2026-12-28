@@ -12,11 +12,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::catalog_worker::CatalogWorker;
-use crate::scenario_seed::{campaign_from_scenario, scenario_is_catalog};
+use crate::content;
+use crate::scenario_edit;
+use crate::scenario_file::{self, Expect};
+use crate::scenario_seed::{campaign_from_parts, campaign_from_scenario, scenario_is_catalog};
 use crate::session_host::session_host;
 use crate::store::Store;
 use crate::table_ai::TableAi;
@@ -308,6 +311,83 @@ impl NativeHost {
         Ok(())
     }
 
+    /// The scenario file on the table, for the GM's design sheet.
+    pub fn read_scenario(&self) -> Result<Value, String> {
+        let path = self.scenario().ok_or(NO_SCENARIO)?;
+        let held = scenario_file::read(&path)?;
+        let (document, _) = scenario_parts(&held)?;
+        let mut reply = scenario_edit::check(&document);
+        reply["revision"] = json!(held.revision());
+        Ok(reply)
+    }
+
+    /// Save a GM's edit to the scenario file and go on playing with it. The
+    /// reply says what must be repaired when the edit is not a scenario. Any
+    /// refusal leaves the file and the game as they were.
+    pub fn save_scenario(&self, body: &Value) -> Result<Value, String> {
+        let path = self.scenario().ok_or(NO_SCENARIO)?;
+        let held = scenario_file::read(&path)?;
+        let revision = held.revision();
+        if body["revision"].as_str() != Some(revision.as_str()) {
+            return Err(scenario_file::CHANGED.into());
+        }
+        let posted = &body["document"];
+        if !posted.is_object() {
+            return Err("The editor sent no scenario.".into());
+        }
+        let (current, beside) = scenario_parts(&held)?;
+        let merged = scenario_edit::merge(&current, posted);
+        let mut reply = scenario_edit::check(&merged);
+        if body["dry"] == json!(true) || reply["ok"] != json!(true) {
+            return Ok(reply);
+        }
+        if current["built_in"] == json!(true) {
+            return Err(scenario_edit::READ_ONLY.into());
+        }
+        let source = scenario_edit::written(&held, &current, &merged, &beside)?;
+
+        let mut state = self.state.lock().map_err(|err| err.to_string())?;
+        let live = &state["campaigns"][&self.campaign_id];
+        if crate::packages::campaign_pin(live).is_some() {
+            return Err("This scenario came from the Shop. Make a copy to edit it.".into());
+        }
+        let started = Some(&live["scenario"])
+            .filter(|scenario| scenario.is_object())
+            .unwrap_or(&current);
+        let seed = |scenario: &Value| {
+            campaign_from_parts(&path, Some(scenario.clone()), &beside, &self.campaign_id)
+        };
+        let next = scenario_edit::follow(live, &seed(started)?, &seed(&merged)?)?;
+        let saved = call(json!({
+            "op": "save",
+            "state": *state,
+            "campaign_id": self.campaign_id,
+            "campaign": next,
+        }))?;
+        if saved["ok"] != json!(true) {
+            return Err(saved["message"]
+                .as_str()
+                .unwrap_or("The scenario was not saved.")
+                .to_string());
+        }
+        let mut next = saved["state"].clone();
+        // An undo must not bring back the scenario from before the edit.
+        next["previous"] = Value::Null;
+
+        let revision = scenario_file::write(&path, &source, Expect::Revision(&revision))?;
+        if let Err(err) = persist(&self.path, &self.campaign_id, &next) {
+            scenario_file::write(&path, &held, Expect::Revision(&revision))?;
+            return Err(err);
+        }
+        *state = next;
+        if let Ok(mut running) = self.running.lock() {
+            // A new game starts from the edited file.
+            running.seed = None;
+        }
+        reply["revision"] = json!(revision);
+        Ok(reply)
+    }
+
     fn next_state(&self, state: &Value, campaign: Value, launch: Launch) -> Result<Value, String> {
         let current = &state["campaigns"][&self.campaign_id];
         let shelf = |id: &str| format!("{}--{id}", self.campaign_id);
@@ -533,6 +613,15 @@ fn scenario_id(campaign: &Value) -> Option<&str> {
         .pointer("/scenario/id")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty() && !id.contains(char::is_whitespace))
+}
+
+const NO_SCENARIO: &str = "This table was not started from a scenario file.";
+
+/// A table file's scenario, and what it carries beside it.
+fn scenario_parts(held: &scenario_file::Source) -> Result<(Value, Map<String, Value>), String> {
+    let journal = held.journal.as_ref().map(|(_, text)| text.as_str());
+    let (scenario, beside) = content::table_text(&held.text, journal)?;
+    Ok((scenario.ok_or(NO_SCENARIO)?, beside))
 }
 
 fn saved_campaign(path: &str, campaign_id: &str) -> Option<Value> {

@@ -727,18 +727,57 @@ async fn run_job(job: &Job) -> DeskNote {
     with_world(job, note).await
 }
 
+/// Read or save the scenario on a native table for the design sheet.
+#[cfg(not(target_arch = "wasm32"))]
+fn native_editor(job: &Job) -> EditorNote {
+    let ask = |method: &str, path: &str, body: Option<&Value>| {
+        crate::native_table::desk_http(job.port, &job.token, job.gm, method, path, body)
+    };
+    let answer = match &job.action {
+        Some((path, body)) => {
+            let body = serde_json::from_str(body).unwrap_or(Value::Null);
+            ask("POST", path, Some(&body))
+        }
+        None => ask("GET", "/api/scenario", None),
+    };
+    let mut note = EditorNote {
+        document: None,
+        revision: None,
+        files: Vec::new(),
+        error: None,
+        saved: false,
+    };
+    match answer {
+        Ok(mut value) => {
+            note.revision = value["revision"].as_str().map(str::to_owned);
+            note.document = value.get_mut("document").map(Value::take);
+            note.saved = job.action.is_some();
+        }
+        Err(error) => note.error = Some(error),
+    }
+    if job.action.is_none() {
+        note.files = ask("GET", "/api/audio", None)
+            .map(|value| audio_names(&value))
+            .unwrap_or_default();
+    }
+    note
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn native_job(job: &Job) -> DeskNote {
     if job.editor != 0 {
-        return DeskNote {
-            error: Some("The native host does not open the live scenario editor.".into()),
-            ..DeskNote::default()
-        };
+        let note = native_editor(job);
+        if job.generation == inbox().generation.load(Ordering::SeqCst) {
+            *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) = Some(note);
+        }
+        if job.editor == 1 {
+            return DeskNote::default();
+        }
     }
     let http_state =
         crate::native_table::desk_http(job.port, &job.token, job.gm, "GET", "/api/state", None);
     if http_state.is_ok() {
-        if let Some((path, body)) = &job.action {
+        if let Some((path, body)) = job.action.as_ref().filter(|_| job.editor == 0) {
             let parsed = serde_json::from_str(body).unwrap_or(Value::Null);
             match crate::native_table::desk_http(
                 job.port,
@@ -1325,6 +1364,70 @@ mod live_tests {
     #[test]
     fn studio_procedure_tables_reconnect_across_a_restart() {
         crate::native_table::tests::studio_procedure_tables_reconnect_across_a_restart();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn requirement_28_the_design_sheet_saves_on_a_table_with_attached_rules() {
+        let root = std::env::temp_dir().join(format!("studio-design-28-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let scenario = root.join("pier.yaml");
+        std::fs::write(
+            &scenario,
+            "id: pier\ntitle: Pier\nstarting_location: quay\nlocations:\n- {id: quay, name: Quay}\n\
+             party:\n- {id: ada, name: Ada}\nprocedures:\n- id: mark\n  steps: []\n",
+        )
+        .unwrap();
+        let desk = crate::native_table::tests::start_pier(&scenario, &root.join("pier.sqlite"));
+        let mut job = Job {
+            generation: 0,
+            port: desk.port,
+            token: desk.token().to_string(),
+            gm: true,
+            action: None,
+            editor: 1,
+        };
+        let opened = native_editor(&job);
+        assert_eq!(opened.error, None);
+        let mut document = opened.document.unwrap();
+        document["locations"][0]["name"] = serde_json::json!("The Long Pier");
+        let save = |document: &Value, revision: &Option<String>| {
+            Some((
+                "/api/scenario".to_string(),
+                serde_json::json!({"document": document, "revision": revision}).to_string(),
+            ))
+        };
+        job.editor = 2;
+        job.action = save(&document, &opened.revision);
+        let saved = native_editor(&job);
+        assert!(
+            saved.saved && saved.revision != opened.revision,
+            "{:?}",
+            saved.error
+        );
+        assert!(
+            std::fs::read_to_string(&scenario)
+                .unwrap()
+                .contains("The Long Pier")
+        );
+
+        // The sheet that was open before the save cannot write over it.
+        let stale = native_editor(&job);
+        assert!(!stale.saved);
+        assert!(stale.error.unwrap().contains("changed on disk"));
+        let state = crate::native_table::desk_http(
+            desk.port,
+            desk.token(),
+            true,
+            "GET",
+            "/api/state",
+            None,
+        )
+        .unwrap();
+        assert!(state.to_string().contains("The Long Pier"), "{state}");
+        drop(desk);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

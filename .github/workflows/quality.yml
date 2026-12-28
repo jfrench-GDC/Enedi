@@ -50,6 +50,9 @@ jobs:
       - name: Two players and a GM in Chromium, Firefox and WebKit
         working-directory: e2e
         run: npx playwright test --config tables.config.ts
+      - name: Studio's library, board and rules in the three browsers
+        working-directory: e2e
+        run: npx playwright test --config playwright.studio.config.ts
 
   enedi-check:
     runs-on: ubuntu-latest

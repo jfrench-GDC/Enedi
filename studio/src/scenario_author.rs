@@ -8,30 +8,8 @@ use std::fs;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
-use enedi_core::scenario_file;
+use enedi_core::{scenario_edit, scenario_file};
 use serde_json::{Map, Value, json};
-
-const EDITABLE: &[&str] = &[
-    "title",
-    "description",
-    "setup",
-    "voice",
-    "starting_location",
-    "ending_location",
-    "designer",
-    "author",
-    "publisher",
-    "developer",
-    "built_in",
-    "npcs",
-    "locations",
-    "items",
-    "facts",
-    "objectives",
-    "encounters",
-    "journal",
-    "reactions",
-];
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn apply_board(path: &Path, request: &Value) -> Result<Value, String> {
@@ -72,21 +50,25 @@ pub fn apply_from_source(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     if current.get("built_in").and_then(Value::as_bool) == Some(true) && !dry && !as_owner {
-        return Err("Catalog scenario — make a copy to edit.".into());
+        return Err(scenario_edit::READ_ONLY.into());
     }
     let before = request.get("before").cloned().unwrap_or(json!({}));
     let after = request.get("after").cloned().unwrap_or(json!({}));
     let posted = board_changes(&current, &before, &after)?;
-    let merged = merge(&current, &posted);
+    let merged = scenario_edit::merge(&current, &posted);
     if dry || posted.as_object().is_some_and(Map::is_empty) {
-        return Ok(check_document(&merged));
+        return Ok(scenario_edit::check(&merged));
     }
-    let mut checked = check_document(&merged);
+    let mut checked = scenario_edit::check(&merged);
     if checked.get("ok") != Some(&json!(true)) {
         return Ok(checked);
     }
-    let written = written_scenario(&current, &merged)?;
-    checked["text"] = json!(written.scenario);
+    let held = scenario_file::Source {
+        text: current_text.into(),
+        journal: None,
+    };
+    let written = scenario_edit::written(&held, &current, &merged, &Map::new())?;
+    checked["text"] = json!(written.text);
     if let Some(journal) = written.journal {
         checked["journal_file"] = json!(journal.0);
         checked["journal_text"] = json!(journal.1);
@@ -108,14 +90,14 @@ fn apply_merged(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     if current.get("built_in").and_then(Value::as_bool) == Some(true) && !dry && !as_owner {
-        return Err("Catalog scenario — make a copy to edit.".into());
+        return Err(scenario_edit::READ_ONLY.into());
     }
     let before = request.get("before").cloned().unwrap_or(json!({}));
     let after = request.get("after").cloned().unwrap_or(json!({}));
     let posted = board_changes(&current, &before, &after)?;
-    let merged = merge(current, &posted);
+    let merged = scenario_edit::merge(current, &posted);
     if dry || posted.as_object().is_some_and(Map::is_empty) {
-        return Ok(check_document(&merged));
+        return Ok(scenario_edit::check(&merged));
     }
     save_document(path, held, current, &merged)
 }
@@ -133,62 +115,6 @@ fn read_document_text(text: &str, journal: Option<&str>) -> Result<Value, String
         .ok_or_else(|| "The scenario reader returned no document.".into())
 }
 
-struct WrittenScenario {
-    scenario: String,
-    journal: Option<(String, String)>,
-}
-
-fn written_scenario(current: &Value, merged: &Value) -> Result<WrittenScenario, String> {
-    let mut main = merged.clone();
-    let journal_rel = merged
-        .get("journal_file")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    let mut journal = None;
-    if !journal_rel.is_empty() {
-        if let Some(rows) = merged.get("journal").cloned() {
-            if current.get("journal") != Some(&rows) {
-                journal = Some((
-                    journal_rel,
-                    format!(
-                        "# Written by the scenario editor (journal).\n{}",
-                        serde_yaml::to_string(&json!({"journal": rows}))
-                            .map_err(|err| err.to_string())?
-                    ),
-                ));
-            }
-        }
-        if let Some(object) = main.as_object_mut() {
-            object.remove("journal");
-        }
-    }
-    Ok(WrittenScenario {
-        scenario: format!(
-            "# Written by the scenario editor.\n{}",
-            serde_yaml::to_string(&main).map_err(|err| err.to_string())?
-        ),
-        journal,
-    })
-}
-
-fn check_document(document: &Value) -> Value {
-    let text = serde_yaml::to_string(document).unwrap_or_default();
-    let report: Value =
-        serde_json::from_str(&enedi_core::content::import_scenario(&text)).unwrap_or(json!({}));
-    if report.get("ok") == Some(&json!(true)) {
-        json!({"ok": true, "issues": [], "warnings": [], "document": document})
-    } else {
-        json!({
-            "ok": false,
-            "issues": diagnostic_messages(&report),
-            "warnings": [],
-            "document": document,
-        })
-    }
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 fn save_document(
     path: &Path,
@@ -196,15 +122,11 @@ fn save_document(
     current: &Value,
     merged: &Value,
 ) -> Result<Value, String> {
-    let mut checked = check_document(merged);
+    let mut checked = scenario_edit::check(merged);
     if checked.get("ok") != Some(&json!(true)) {
         return Ok(checked);
     }
-    let written = written_scenario(current, merged)?;
-    let next = scenario_file::Source {
-        text: written.scenario,
-        journal: written.journal,
-    };
+    let next = scenario_edit::written(held, current, merged, &Map::new())?;
     // The first save keeps the file as it was before the editor touched it.
     let changed = std::iter::once(path.to_path_buf()).chain(
         next.journal
@@ -246,30 +168,6 @@ fn pin_saved_version(document: &Value) {
         return;
     };
     let _ = store.upsert_scenario_version(id, document, "save", None);
-}
-
-fn merge(current: &Value, posted: &Value) -> Value {
-    let mut merged = current.clone();
-    let Some(object) = merged.as_object_mut() else {
-        return merged;
-    };
-    for key in EDITABLE {
-        if let Some(value) = posted.get(*key) {
-            object.insert((*key).to_string(), value.clone());
-        }
-    }
-    if let Some(ruleset) = posted.get("ruleset").and_then(Value::as_str) {
-        let next = ruleset.trim().to_ascii_lowercase();
-        if !next.is_empty() {
-            object.insert("ruleset".into(), json!(next));
-        }
-    }
-    if let Some(party) = posted.get("party").and_then(Value::as_array) {
-        if !party.is_empty() {
-            object.insert("party".into(), json!(party));
-        }
-    }
-    merged
 }
 
 fn board_changes(current: &Value, before: &Value, after: &Value) -> Result<Value, String> {
@@ -1683,23 +1581,8 @@ fn aim(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
     Ok(Value::Object(row))
 }
 
-fn diagnostic_messages(report: &Value) -> Vec<String> {
-    report
-        .get("diagnostics")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|row| {
-            row.get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("invalid")
-                .to_string()
-        })
-        .collect()
-}
-
 fn issues(report: &Value) -> String {
-    diagnostic_messages(report).join(" · ")
+    scenario_edit::refusals(report).join(" · ")
 }
 
 #[cfg(test)]
