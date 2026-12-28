@@ -590,7 +590,11 @@ fn waiting(pending: &Value, actor: &str) -> String {
     if voted {
         return "Waiting for the other seats".into();
     }
-    if pending.get("actor").and_then(Value::as_str) == Some(actor) {
+    let mine = pending.get("actor").and_then(Value::as_str) == Some(actor);
+    if mine && pause["kind"] == "waiting_roll" {
+        return "Waiting for the roll".into();
+    }
+    if mine {
         return pause
             .get("prompt")
             .and_then(Value::as_str)

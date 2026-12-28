@@ -1044,6 +1044,9 @@ fn render_player() {
     if let Some(exits) = state.pointer("/location/exits").filter(|_| !mapped) {
         actions.push_str(&ui::ways(exits));
     }
+    if by_id("place-mount").is_some() {
+        set_html("place-mount", &ui::place(&state));
+    }
     if by_id("story").is_some() {
         set_html("story", &story);
     }
@@ -1058,6 +1061,7 @@ fn render_player() {
     bind_player_chips();
     bind_story_switch();
     bind_rail();
+    bind_dock();
     run_typewriter();
 }
 
@@ -1331,6 +1335,34 @@ fn bind_rail() {
                 let _ = scroll
                     .class_list()
                     .toggle_with_force("rail-on", ui::rail_scroll_open(&name));
+            }
+        }) as Box<dyn FnMut(Event)>);
+        let _ = button.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
+        handler.forget();
+    }
+}
+
+/// The phone's bottom tabs. Each shows one surface and stays chosen as play goes on.
+fn bind_dock() {
+    for button in query_all("nav.dock [data-tab]:not([data-bound])") {
+        let _ = button.set_attribute("data-bound", "true");
+        let name = button.get_attribute("data-tab").unwrap_or_default();
+        let handler = Closure::wrap(Box::new(move |_event: Event| {
+            for tab in query_all("nav.dock [data-tab]") {
+                let on = tab.get_attribute("data-tab").as_deref() == Some(name.as_str());
+                let _ = tab.class_list().toggle_with_force("active", on);
+                if on {
+                    let _ = tab.set_attribute("aria-current", "page");
+                } else {
+                    let _ = tab.remove_attribute("aria-current");
+                }
+                let surface = tab.get_attribute("data-tab").unwrap_or_default();
+                if let Some(panel) = by_id(&format!("tab-{surface}")) {
+                    let _ = panel.class_list().toggle_with_force("active", on);
+                }
+            }
+            if let Some(root) = query_all("html").into_iter().next() {
+                let _ = root.set_attribute("data-surface", &name);
             }
         }) as Box<dyn FnMut(Event)>);
         let _ = button.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
