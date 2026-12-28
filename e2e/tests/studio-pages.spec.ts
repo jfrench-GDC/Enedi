@@ -184,8 +184,11 @@ test("a chapter added to a shipped ruleset is still there when the page is opene
   const rules = join(table.library, "../rulesets/ember-lite.json");
   await open(page, table, "/rules");
   await press(page, /^Ember-Lite\./);
+  // Presses that share a frame can all land where the last one was, so wait for each.
   await press(page, "New chapter");
+  await expect(page.getByRole("textbox", { name: "Chapter title" })).toHaveText("New chapter");
   await press(page, "GM");
+  await expect(page.locator("[id^=rune-focus][aria-label=GM]")).toBeAttached();
   await press(page, "Save");
   await expect.poll(() => existsSync(rules)).toBe(true);
   const saved = JSON.parse(readFileSync(rules, "utf8"));
