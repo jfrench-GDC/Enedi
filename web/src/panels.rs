@@ -287,6 +287,15 @@ fn quorum_warrant_line(warrant: &Value) -> String {
 }
 
 pub fn play(state: &Value, actions: &str) -> String {
+    // An authored panel carries its own wait line. Every other family gets it here,
+    // so a parked roll always shows the seat how to go on.
+    if state.get("authored").is_some_and(Value::is_object) {
+        return family_strip(state, actions);
+    }
+    format!("{}{}", ui::roll_wait(state), family_strip(state, actions))
+}
+
+fn family_strip(state: &Value, actions: &str) -> String {
     let system = system_of(state);
     let Some(family) = resolve(&system) else {
         return actions.to_string();
@@ -467,19 +476,7 @@ fn dicebound_play(state: &Value) -> String {
         &serde_json::json!({"type": "kernel_action", "action": "strike"}),
         held,
     ));
-    let wait_line = if waiting.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<p class=\"wait-line\" role=\"status\" aria-live=\"polite\">{}</p>",
-            esc(waiting)
-        )
-    };
-    format!(
-        "{}{wait_line}{}",
-        ui::continue_roll(state, waiting),
-        plays_block(&chips)
-    )
+    plays_block(&chips)
 }
 
 fn brp_you(pc: &Value) -> String {
@@ -1086,20 +1083,32 @@ fn quorum_hands(state: &Value) -> String {
     )
 }
 
-fn quorum_move_id(state: &Value, op: &str, fallback: &str) -> String {
+fn quorum_offer<'a>(state: &'a Value, op: &str) -> Option<&'a Value> {
     state
-        .pointer("/quorum/offers")
-        .and_then(Value::as_array)
-        .and_then(|rows| {
-            rows.iter().find_map(|row| {
-                (row.get("op").and_then(Value::as_str) == Some(op))
-                    .then(|| row.get("id").and_then(Value::as_str))
-                    .flatten()
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_string)
-            })
-        })
-        .unwrap_or_else(|| fallback.to_string())
+        .pointer("/quorum/offers")?
+        .as_array()?
+        .iter()
+        .find(|row| row.get("op").and_then(Value::as_str) == Some(op))
+}
+
+fn quorum_move_id(state: &Value, op: &str, fallback: &str) -> String {
+    quorum_offer(state, op)
+        .and_then(|row| row.get("id").and_then(Value::as_str))
+        .filter(|id| !id.is_empty())
+        .unwrap_or(fallback)
+        .to_string()
+}
+
+/// Why the rules refuse this move now. An older table sends no reason.
+fn quorum_refusal<'a>(state: &'a Value, op: &str) -> Option<&'a str> {
+    let offer = quorum_offer(state, op)?;
+    (offer.get("blocked").and_then(Value::as_bool) == Some(true)).then(|| {
+        offer
+            .get("reason")
+            .and_then(Value::as_str)
+            .filter(|reason| !reason.is_empty())
+            .unwrap_or("Not available now")
+    })
 }
 
 fn quorum_move_label(id: &str) -> String {
@@ -1153,49 +1162,98 @@ fn quorum_play(state: &Value) -> String {
                 .collect::<Vec<String>>(),
         )
     };
-    let challenge_spec = if first_warrant.is_empty() {
+    let target = quorum_offer(state, "open_challenge")
+        .and_then(|row| row.get("targets").and_then(Value::as_array))
+        .and_then(|rows| rows.first().and_then(Value::as_str))
+        .unwrap_or(first_warrant);
+    let challenge_spec = if target.is_empty() {
         serde_json::json!({})
     } else {
-        serde_json::json!({"type": challenge, "warrant": first_warrant})
+        serde_json::json!({"type": challenge, "warrant": target})
     };
     let revise_line = if first_warrant.is_empty() {
         format!("I {revise} a warrant on the Frame")
     } else {
         format!("I {revise} warrant {first_warrant}")
     };
-    let mut html = section(&frame_head, &frame_body);
-    html.push_str(&section(
-        "Protocol moves",
-        &plays_block(
-            &(suggest_chip(
-                &quorum_move_label(&insert),
-                &format!("I {insert} a warrant: "),
-            ) + &chip(
-                &quorum_move_label(&challenge),
-                &challenge_spec,
-                first_warrant.is_empty(),
-            ) + &suggest_chip(
-                &quorum_move_label(&cite),
-                &format!("I {cite} Ledger facts onto a warrant"),
-            ) + &suggest_chip(&quorum_move_label(&revise), &revise_line)
-                + &chip(
-                    &quorum_move_label(&retrieve),
-                    &serde_json::json!({"type": retrieve}),
-                    false,
-                )
-                + &chip(
-                    &quorum_move_label(&seal),
-                    &serde_json::json!({"type": seal}),
-                    false,
-                )
-                + &chip(
-                    &quorum_move_label(&wait),
-                    &serde_json::json!({"type": wait}),
-                    false,
-                )),
+    let write = |op: &str, id: &str, line: &str| {
+        let label = quorum_move_label(id);
+        if quorum_refusal(state, op).is_some() {
+            chip(&label, &serde_json::json!({}), true)
+        } else {
+            suggest_chip(&label, line)
+        }
+    };
+    let play = |op: &str, id: &str, spec: Value, blocked: bool| {
+        chip(
+            &quorum_move_label(id),
+            &spec,
+            blocked || quorum_refusal(state, op).is_some(),
+        )
+    };
+    let chips = [
+        write(
+            "insert_warrant",
+            &insert,
+            &format!("I {insert} a warrant: "),
         ),
-    ));
-    html
+        play(
+            "open_challenge",
+            &challenge,
+            challenge_spec,
+            target.is_empty(),
+        ),
+        write(
+            "add_cites",
+            &cite,
+            &format!("I {cite} Ledger facts onto a warrant"),
+        ),
+        write("amend_warrant", &revise, &revise_line),
+        play(
+            "reveal_fact",
+            &retrieve,
+            serde_json::json!({"type": retrieve}),
+            false,
+        ),
+        play(
+            "seal_frame",
+            &seal,
+            serde_json::json!({"type": seal}),
+            false,
+        ),
+        play("wait", &wait, serde_json::json!({"type": wait}), false),
+    ]
+    .concat();
+    // One line per reason, naming the moves it stops.
+    let mut reasons: Vec<(&str, Vec<String>)> = Vec::new();
+    for (op, id) in [
+        ("insert_warrant", &insert),
+        ("open_challenge", &challenge),
+        ("add_cites", &cite),
+        ("amend_warrant", &revise),
+        ("reveal_fact", &retrieve),
+        ("seal_frame", &seal),
+        ("wait", &wait),
+    ] {
+        if let Some(reason) = quorum_refusal(state, op) {
+            let label = quorum_move_label(id);
+            match reasons.iter_mut().find(|(said, _)| *said == reason) {
+                Some((_, moves)) => moves.push(label),
+                None => reasons.push((reason, vec![label])),
+            }
+        }
+    }
+    let hints: String = reasons
+        .iter()
+        .map(|(reason, moves)| {
+            format!(
+                "<div class=\"hint\">{}: {}</div>",
+                esc(&moves.join(", ")),
+                esc(reason)
+            )
+        })
+        .collect();
+    section(&frame_head, &frame_body) + &section("Protocol moves", &(plays_block(&chips) + &hints))
 }
 
 fn storyteller_you(pc: &Value) -> String {
@@ -1315,6 +1373,31 @@ mod tests {
             .rfind("<button")
             .unwrap_or_else(|| panic!("{label} has no button in {html}"));
         html[start..=end + needle.len()].to_string()
+    }
+
+    #[test]
+    fn a_refused_frame_move_is_disabled_with_the_reason_from_the_rules() {
+        let state = |acted: bool| {
+            let offer = |id: &str, op: &str| {
+                serde_json::json!({"id": id, "op": op, "blocked": acted, "targets": ["w2"],
+                                   "reason": acted.then_some("Ada already acted this Pulse")})
+            };
+            serde_json::json!({"quorum": {
+                "frame": [{"id": "w1", "text": "Carrier holds", "cites": ["L1"]}, {"id": "w2", "text": "It fades", "gap": true}],
+                "offers": [offer("finish", "seal_frame"), offer("dig", "reveal_fact"),
+                           offer("hold", "wait"), offer("doubt", "open_challenge"),
+                           offer("write", "insert_warrant")]
+            }})
+        };
+        let open = quorum_play(&state(false));
+        assert!(!open.contains("disabled"), "{open}");
+        assert!(open.contains("w2") && open.contains("Finish"), "{open}");
+        let refused = quorum_play(&state(true));
+        assert_eq!(refused.matches("disabled").count(), 5, "{refused}");
+        assert!(
+            refused.contains("Write, Doubt, Dig, Finish, Hold: Ada already acted this Pulse"),
+            "{refused}"
+        );
     }
 
     #[test]
@@ -1500,6 +1583,27 @@ mod tests {
             !quorum_you_sheet.contains(">composer<"),
             "You must print the authored role label: {quorum_you_sheet}"
         );
+    }
+
+    #[test]
+    fn every_family_shows_one_wait_line_and_continue_to_the_rolling_seat() {
+        for family in FAMILIES.into_iter().chain(["house-rules"]) {
+            let mut state = json!({
+                "system": {"family": family},
+                "pc": {"pool": {"Vision": 1}},
+                "waiting": "Waiting for the roll",
+                "roll_continue": true
+            });
+            let mine = play(&state, "<button>Act</button>");
+            assert_eq!(mine.matches("wait-line").count(), 1, "{family}: {mine}");
+            assert_eq!(mine.matches("continue_roll").count(), 1, "{family}: {mine}");
+            assert!(mine.contains("Act"), "{family} dropped the play actions");
+            state["roll_continue"] = json!(false);
+            state["waiting"] = json!("Waiting for the acting player");
+            let other = play(&state, "");
+            assert_eq!(other.matches("wait-line").count(), 1, "{family}: {other}");
+            assert!(!other.contains("continue_roll"), "{family}: {other}");
+        }
     }
 
     #[test]

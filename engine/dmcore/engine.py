@@ -4975,25 +4975,7 @@ class Engine:
             return out
         # Schedule — captain_delay still shifts dock cast_off for legacy feel.
         delay = int(scene.get("captain_delay") or 0) if isinstance(scene, dict) else 0
-        due_raw = clocklib.advance_schedule(clock, runtime)
-        # Re-map due beats when delay pushes cast_off and later beats.
-        if delay:
-            token = int(runtime.get("token") or 0)
-            cast_at = 0
-            for beat in clock.get("beats") or []:
-                if isinstance(beat, dict) and str(beat.get("op") or beat.get("do") or "") == "cast_off":
-                    cast_at = int(beat.get("after") or beat.get("after_round") or 0)
-                    break
-            due_raw = []
-            fired = {str(x) for x in (runtime.get("fired") or [])}
-            for index, beat in enumerate(clock.get("beats") or []):
-                if not isinstance(beat, dict):
-                    continue
-                when = int(beat.get("after") or beat.get("after_round") or 0)
-                due = when + delay if delay and cast_at and when >= cast_at else when
-                key = f"{when}:{beat.get('op') or beat.get('do') or 'note'}"
-                if due == token and key not in fired:
-                    due_raw.append((key, dict(beat)))
+        due_raw = clocklib.advance_schedule(clock, runtime, delay=delay)
         keys = []
         for key, beat in due_raw:
             row = self._fire_clock_beat(actor, owner, clock, beat, scene, ctx)
@@ -5039,6 +5021,9 @@ class Engine:
         # Normalize for legacy runner.
         legacy = dict(beat)
         legacy["do"] = op
+        if ctx.get("kind") in ("place_round", "world_round") and actor is not None:
+            from . import dicebound_play
+            dicebound_play.mark_beat(self, actor.id, op)
         line = self._run_clock_beat(actor, scene if isinstance(scene, dict) else {}, legacy, owner=owner)
         row = {
             "kind": "clock",

@@ -312,14 +312,6 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
         .or_else(|| state.get("waiting").and_then(Value::as_str))
         .unwrap_or("")
         .trim();
-    let wait_line = if waiting.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<p class=\"wait-line\" role=\"status\" aria-live=\"polite\">{}</p>",
-            esc(waiting)
-        )
-    };
     let actions = authored
         .get("actions")
         .and_then(Value::as_array)
@@ -372,13 +364,29 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
     } else {
         format!("<div class=\"seen\"><div class=\"who\">Actions</div><div class=\"hand\">{actions}</div></div>")
     };
-    (
-        readouts,
-        format!("{}{wait_line}{play}", continue_roll(state, waiting)),
+    (readouts, format!("{}{play}", roll_wait(state)))
+}
+
+/// What the table is waiting for, once, with Continue for the seat that may press it.
+pub fn roll_wait(state: &Value) -> String {
+    let waiting = state
+        .pointer("/authored/waiting")
+        .and_then(Value::as_str)
+        .filter(|line| !line.trim().is_empty())
+        .or_else(|| state.get("waiting").and_then(Value::as_str))
+        .unwrap_or("")
+        .trim();
+    if waiting.is_empty() {
+        return String::new();
+    }
+    format!(
+        "{}<p class=\"wait-line\" role=\"status\" aria-live=\"polite\">{}</p>",
+        continue_roll(state, waiting),
+        esc(waiting)
     )
 }
 
-pub fn continue_roll(state: &Value, waiting: &str) -> String {
+fn continue_roll(state: &Value, waiting: &str) -> String {
     if waiting != "Waiting for the roll" {
         return String::new();
     }
