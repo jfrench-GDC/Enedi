@@ -445,6 +445,35 @@ def test_requirement_15_dicebound_strike_parks_before_the_cost_and_the_die(tmp_p
         assert replay["ok"], replay
 
 
+def test_requirement_15_dicebound_strike_hits_and_spends_one_of_a_set_pool():
+    scenario, engine, store = dock()
+    _pin_dock_replay(scenario, engine, store)
+    loc = engine.campaign.entities.get(engine.campaign.current_location)
+    if loc is not None:
+        loc.data["environment"] = "lit"
+    engine._scene(engine._resolve("pc"), create=True)["threat"] = True
+    townsman_here(engine)
+    engine._resolve("pc").data["pool"] = {"Brawn": 2}
+    before_pool = dict(engine._resolve("pc").data["pool"])
+    before_hp = engine._resolve("enemy-Red Townsman").hp
+    with core_bridge.python_gameplay_disabled():
+        with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+              pytest.raises(InterruptedError)):
+            engine.strike("pc", "red townsman", attribute="Brawn", command_id="fist")
+        saved = store.load_campaign(engine.campaign.id)
+        assert saved.entities["pc"].data["pool"] == before_pool
+        assert saved.entities["enemy-Red Townsman"].hp == before_hp
+        assert saved.procedure_state["pending"]["route"] == "strike"
+        restored = Engine(saved, store=store)
+        restored.roller = FakeRoller([15])
+        struck = restored.strike("pc", "red townsman", attribute="Brawn", command_id="fist")
+        assert struck["hit"] is True
+        assert restored._resolve("pc").data["pool"] == {"Brawn": 1}
+        with patch.object(restored.roller, "roll", side_effect=AssertionError("unexpected redraw")):
+            again = restored.strike("pc", "red townsman", attribute="Brawn", command_id="fist")
+        assert again["d20"] == struck["d20"]
+
+
 def test_requirement_15_dicebound_face_refuses_an_open_pool_and_keeps_the_point():
     from dmcore.dice import normalise_face
 
@@ -884,6 +913,107 @@ def test_requirement_15_dicebound_card_look_study_and_improvise_park_before_the_
         assert replay["ok"], replay
 
 
+def test_requirement_15_dicebound_card_look_study_and_improvise_spend_a_set_pool():
+    scenario, engine, store = dock(armed=True)
+    _pin_dock_replay(scenario, engine, store)
+    townsman_here(engine)
+    engine._resolve("pc").data["pool"] = {}
+    store.save(engine.campaign)
+    with core_bridge.python_gameplay_disabled():
+        with pytest.raises(UnaffordableError):
+            engine.use_ability("pc", "knife", "hard_stab", target="red townsman", command_id="broke")
+        pending = (engine.campaign.procedure_state or {}).get("pending") or {}
+        assert pending.get("kind") != "waiting_roll"
+        engine._resolve("pc").data["pool"] = {"Brawn": 3, "Finesse": 1}
+        store.save(engine.campaign)
+        before_pool = dict(engine._resolve("pc").data["pool"])
+        before_hp = engine._resolve("enemy-Red Townsman").hp
+        with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+              pytest.raises(InterruptedError)):
+            engine.use_ability("pc", "knife", "hard_stab", target="red townsman", command_id="stab")
+        saved = store.load_campaign(engine.campaign.id)
+        assert saved.entities["pc"].data["pool"] == before_pool
+        assert saved.entities["enemy-Red Townsman"].hp == before_hp
+        assert saved.procedure_state["pending"]["route"] == "use_ability"
+        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        played = restored.use_ability(
+            "pc", "knife", "hard_stab", target="red townsman", command_id="stab",
+        )
+        assert played["cost"] == {"Finesse": 1, "Brawn": 1}
+        assert restored._resolve("pc").data["pool"] == {"Brawn": 2}
+        with patch.object(restored.roller, "roll", side_effect=AssertionError("unexpected redraw")):
+            again = restored.use_ability(
+                "pc", "knife", "hard_stab", target="red townsman", command_id="stab",
+            )
+        assert again["result"] == played["result"]
+
+    scenario, engine, store = dock()
+    _pin_dock_replay(scenario, engine, store)
+    engine._resolve("pc").data["pool"] = {"Vision": 2}
+    store.save(engine.campaign)
+    with core_bridge.python_gameplay_disabled():
+        with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+              pytest.raises(InterruptedError)):
+            engine.look("pc", command_id="look")
+        saved = store.load_campaign(engine.campaign.id)
+        assert saved.entities["pc"].data["pool"] == {"Vision": 2}
+        assert saved.procedure_state["pending"]["route"] == "look"
+        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        looked = restored.look("pc", command_id="look")
+        assert looked["kind"] == "look"
+        assert restored._resolve("pc").data["pool"] == {"Vision": 1}
+        with patch.object(restored.roller, "roll", side_effect=AssertionError("unexpected redraw")):
+            again = restored.look("pc", command_id="look")
+        assert again["result"] == looked["result"]
+
+    scenario, engine, store = dock()
+    _pin_dock_replay(scenario, engine, store)
+    engine.glance("pc")
+    engine._resolve("pc").data["pool"] = {"Vision": 1, "Insight": 1}
+    store.save(engine.campaign)
+    with core_bridge.python_gameplay_disabled():
+        with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+              pytest.raises(InterruptedError)):
+            engine.study_mark("pc", "barrel", command_id="study")
+        saved = store.load_campaign(engine.campaign.id)
+        assert saved.entities["pc"].data["pool"] == {"Vision": 1, "Insight": 1}
+        assert saved.procedure_state["pending"]["route"] == "study"
+        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        studied = restored.study_mark("pc", "barrel", command_id="study")
+        assert studied["kind"] == "study"
+        assert "Vision" not in (restored._resolve("pc").data.get("pool") or {})
+        with patch.object(restored.roller, "roll", side_effect=AssertionError("unexpected redraw")):
+            again = restored.study_mark("pc", "barrel", command_id="study")
+        assert again.get("already") or again["result"] == studied["result"]
+
+    scenario, engine, store = dock()
+    _pin_dock_replay(scenario, engine, store)
+    engine.glance("pc")
+    townsman_here(engine)
+    engine._scene(engine._resolve("pc"), create=True)["threat"] = True
+    engine._resolve("pc").data["pool"] = {"Brawn": 2}
+    store.save(engine.campaign)
+    with core_bridge.python_gameplay_disabled():
+        with (patch.object(engine.roller, "roll", side_effect=InterruptedError),
+              pytest.raises(InterruptedError)):
+            engine.improvise("pc", "nail-board", "Swing", target="red townsman", command_id="swing")
+        saved = store.load_campaign(engine.campaign.id)
+        assert saved.entities["pc"].data["pool"] == {"Brawn": 2}
+        assert saved.entities["nail-board"].data.get("uses") == 1
+        assert saved.procedure_state["pending"]["route"] == "improvise"
+        restored = Engine(saved, store=store, roller=Roller(seed=saved.seed or 1))
+        swung = restored.improvise(
+            "pc", "nail-board", "Swing", target="red townsman", command_id="swing",
+        )
+        assert swung["improvised"] is True
+        assert restored._resolve("nail-board").data.get("uses") == 0
+        with patch.object(restored.roller, "roll", side_effect=AssertionError("unexpected redraw")):
+            again = restored.improvise(
+                "pc", "nail-board", "Swing", target="red townsman", command_id="swing",
+            )
+        assert again["result"] == swung["result"]
+
+
 def test_requirement_15_dicebound_recall_refuses_an_open_look_and_does_not_park():
     scenario, engine, store = _seat_dock(4)
     _act(engine, {"type": "glance", "actor": "pc", "command_id": "glance"})
@@ -917,6 +1047,42 @@ def test_requirement_15_dicebound_recall_refuses_an_open_look_and_does_not_park(
         assert again["kind"] == "recall"
         replay = replay_playthrough(store, engine.campaign.id)
         assert replay["ok"], replay
+
+
+def test_requirement_15_dicebound_recall_keeps_a_set_insight_while_a_look_waits():
+    scenario, engine, store = dock()
+    _pin_dock_replay(scenario, engine, store)
+    engine.glance("pc")
+    pc = engine._resolve("pc")
+    hall = engine._scene(pc, create=True)
+    hall["features"] = list({*(hall.get("features") or []), "barrel"})
+    hall["marks_seen"] = ["barrel"]
+    pc.data["pool"] = {"Insight": 1, "Vision": 1}
+    store.save(engine.campaign)
+    with core_bridge.python_gameplay_disabled():
+        engine.stop_at_roll_pause = True
+        paused = execute_action(
+            {"type": "look", "actor": "pc", "command_id": "hold-look"},
+            engine,
+        )
+        assert paused["status"] == "waiting_roll"
+        before = engine.campaign.state_signature()
+        with pytest.raises(EngineError, match="Waiting for the roll"):
+            engine.recall_mark("pc", "barrel", command_id="recall-held")
+        assert engine.campaign.state_signature() == before
+        assert engine._resolve("pc").data["pool"]["Insight"] == 1
+        pending = (engine.campaign.procedure_state or {}).get("pending") or {}
+        assert pending.get("route") == "look"
+        engine.stop_at_roll_pause = False
+        execute_action({"type": "look", "actor": "pc", "command_id": "hold-look"}, engine)
+        engine._resolve("pc").data.setdefault("pool", {})["Insight"] = 1
+        store.save(engine.campaign)
+        recalled = engine.recall_mark("pc", "barrel", command_id="recall-after")
+        assert recalled["kind"] == "recall"
+        pending = (engine.campaign.procedure_state or {}).get("pending") or {}
+        assert pending.get("kind") != "waiting_roll"
+        again = engine.recall_mark("pc", "barrel", command_id="recall-after")
+        assert again["kind"] == "recall"
 
 
 @pytest.mark.parametrize("name", [
