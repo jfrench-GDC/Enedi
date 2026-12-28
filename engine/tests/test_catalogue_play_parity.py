@@ -10,6 +10,7 @@ import json
 import random
 import re
 from copy import copy, deepcopy
+from functools import cache
 from pathlib import Path
 
 import enedi_core
@@ -33,7 +34,7 @@ SCENES = ["ember_hollow", "army-of-the-damned", "the_haunting", "year_zero_smoke
 # What these scenes hold that only the Python table plays so far.
 NOT_YET = {"a place that has to be forced open is not on this host yet"}
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT[0-9:.]+(?:Z|\+00:00)?")
-MADE_ID = re.compile(r"\b(ev|f|r|roll|st|atk|utt)_[0-9a-f]{8,}\b")
+MADE_ID = re.compile(r"\b(ev|f|r|roll|st|atk|utt|omen|enemy-[\w -]+?)_[0-9a-f]{8,}\b")
 
 
 # Ids the Python table keeps special rules for, and plain ones to use instead.
@@ -187,9 +188,15 @@ def _python(engine, spec: dict):
     return trial, True, answer
 
 
+@cache
+def _profile(ruleset: str) -> dict:
+    """The rules a table is given. A pool of dice is hurt by the omens in its book."""
+    return profile_for(ruleset, book=ruleset == "dicebound")
+
+
 def _rust(engine, spec: dict) -> dict:
     return json.loads(enedi_core.play_catalogue(json.dumps({
-        "profile": profile_for(engine.campaign.ruleset), "campaign": engine.campaign.to_dict(),
+        "profile": _profile(engine.campaign.ruleset), "campaign": engine.campaign.to_dict(),
         "spec": spec,
     })))
 
@@ -511,6 +518,141 @@ def test_each_family_fights_the_same(ruleset, tmp_path):
                 engine, played = trial, played + 1
     assert not missing
     assert played > 40
+
+
+HELD = ("knife", "lantern", "crowbar", "jamerson-notes", "red-seal-scrap")
+DICE_FIGHT = {"the-town-square": ("Red Townsman", "The Bell-Horror"),
+              "the-dock": ("market-mass-1",), "the-inn": ()}
+
+
+def _dice_fight(seed: int, pick: random.Random):
+    """A character with a pool of dice, armed and among foes with marks and conditions."""
+    app = build_app(str(SCENARIOS / "nightmare_dicebound.yaml"), seed=seed, manual=True, reset=True)
+    engine = app.engine
+    folk = engine.campaign.entities
+    place = pick.choice(list(DICE_FIGHT))
+    engine.campaign.current_location = place
+    data = folk["pc"].data
+    data.update(face_points=2, hp=pick.choice((3, 15, 40)), max_hp=40, max_sanity=30,
+                sanity=pick.choice((2, 10, 30)), round_token=1,
+                hurt_faces=pick.choice(([], [{"die": "iron", "index": 3}])),
+                ailments=[{"id": "omen-1", "name": "Shake", "does": pick.choice(
+                    ("d20-1", "d20-lowest", "")), "cost": {"Brawn": 1}}],
+                proficiency={"Brawn": 1}, known_weak_points={"enemy-The Bell-Horror": ["cracked-seal"]})
+    for item in [item for item in HELD if item in folk]:
+        folk[item].data.update(at=None, held_by="pc")
+        engine.add_item("pc", item)
+    for die in data["dice"]:
+        die["faces"] = [face or {pick.choice(("Brawn", "Finesse")): 1} for face in die["faces"]]
+    data["pool"] = {"Brawn": 3, "Finesse": 3, "Vision": 3, "Insight": 1}
+    data["hands"] = ["knife", pick.choice([item for item in HELD[1:] if item in folk])]
+    data["hand_ready"] = {item: 0 for item in data["hands"]}
+    data["inventory"][1]["abilities"].append(
+        {"name": "shout", "effect": {"status": pick.choice(("confused", "Knocked Down", "dazed")),
+                                     "status_rounds": 2, "damage": 3}})
+    for foe in DICE_FIGHT[place]:
+        folk[f"enemy-{foe}"].data["location"] = place
+        folk[f"enemy-{foe}"].data["hp"] = pick.choice((1, 3, 22))
+    folk["enemy-The Bell-Horror"].data["weak_points"][1].update(
+        damage_mult=1.5, on_hit={"status": "confused", "sanity": -1})
+    for item in ("bottle", "plank"):
+        folk[item].data["at"] = place
+    scene = engine._scene(folk["pc"], create=True)
+    scene.update(revealed=["bottle", "nail-board"], features=["barrel"], threat=True)
+    if pick.random() < 0.7:
+        engine.record_fact("character", "He is found.", ["pc"])
+        engine.campaign.facts[-1].id = "jamerson-found"
+    return app, engine
+
+
+def _next_fight(standing: list[tuple[str, object]], pick: random.Random):
+    """The fight that goes on: a blow is taken up more often than a new round."""
+    blows = [trial for kind, trial in standing if kind not in
+             ("roll_round", "heal", "damage", "equip", "unequip")]
+    return pick.choice(blows if blows and pick.random() < 0.8 else [trial for _, trial in standing])
+
+
+def _dice_moves(engine, pick: random.Random) -> list[dict]:
+    foes = [ent.id for ent in engine.campaign.entities.values() if ent.kind == "enemy"]
+    here = [foe for foe in foes if engine.campaign.entities[foe].alive() and
+            engine.campaign.entities[foe].data.get("location") == engine.campaign.current_location]
+    at = [*here * 4, *foes, "cracked seal", "bell's eye", "Red Townsman", "nobody", None]
+    held = [*HELD, "nothing"]
+    known = [(item, play) for item, plays in (("knife", ("quick_slash", "hard_stab", "shout")),
+                                              ("jamerson-notes", ("decipher",)), ("crowbar", ("pry",)))
+             for play in plays]
+    plays = ["quick_slash", "hard_stab", "shout", "decipher", "assemble", "pry", "sing"]
+    faces = ["Brawn", "Finesse", "Vision", "Insight"]
+    spends = [None, None, {"Finesse": 2}, {"Brawn": 1, "Finesse": 2}, {"Vision": 3}, {"Brawn": 0}]
+    moves = [
+        {"type": "roll_round"}, {"type": "roll_round", "tick_clock": pick.random() < 0.5},
+        *({"type": "strike", "target": pick.choice(at),
+           "attribute": pick.choice([None, "brawn", "Finesse", "Vision"])} for _ in range(3)),
+        *({"type": "use_ability", "item": pick.choice(held[:4]),
+           "ability": pick.choice(plays), "target": pick.choice(at),
+           "spend": pick.choice(spends)} for _ in range(5)),
+        *({"type": "use_ability", "item": item, "ability": play, "target": pick.choice(at),
+           "spend": pick.choice(spends[:3])} for item, play in known),
+        {"type": "improvise", "item": pick.choice(["bottle", "nail-board", "plank", "knife"]),
+         "target": pick.choice(at)},
+        *({"type": "react", "reaction": word}
+          for word in ("block", "dodge", "cover", "duck")),
+        {"type": "resolve"},
+        {"type": "study", "feature": pick.choice(["barrel", "crate", "bell", ""])},
+        {"type": "recall", "feature": pick.choice(["barrel", "bell", ""])},
+        {"type": "equip", "item": pick.choice(held), "replace": pick.choice([None, *held])},
+        {"type": "unequip", "item": pick.choice(held)},
+        {"type": "spend_face", "die": pick.choice(["iron", 0, 1, "9", "ash"]),
+         "face": pick.randrange(6), "attribute": pick.choice([*faces, "resolve", "luck"])},
+        {"type": "quilp_bargain"},
+        {"type": "damage", "target": pick.choice(["pc", *foes]), "amount": pick.choice((1, 9)),
+         "source": "a fall"},
+        {"type": "heal", "target": pick.choice(["pc", *foes]), "amount": 3},
+    ]
+    return [{"actor": "pc", **move} for move in moves]
+
+
+def test_no_foe_swings_at_someone_its_friend_has_just_felled():
+    """The killing blow is taken, though another foe was waiting to strike."""
+    pick = random.Random(4)
+    _app, engine = _dice_fight(4, pick)
+    folk = engine.campaign.entities
+    data = folk["pc"].data
+    data["hp"], data["pool"] = 1, {}
+    foe = next(ent.id for ent in folk.values() if ent.kind == "enemy")
+    other = next(ent.id for ent in folk.values() if ent.kind == "enemy" and ent.id != foe)
+    for ent in (foe, other):
+        folk[ent].data.update(location=engine.campaign.current_location, hp=5)
+    data["pending_attack"] = {
+        "id": "blow", "attacker": foe, "attacker_name": folk[foe].name, "target": "pc", "d20": 19,
+        "to_hit": 5, "ac": 10, "damage": "1d4+9", "used": [], "reactions": [], "hit_lands": True}
+    data["pending_attack_queue"] = [other]
+    missing = set()
+    after, ok = _compare(engine, {"type": "resolve", "actor": "pc"}, missing)
+    fallen = after.campaign.entities["pc"]
+    assert ok and not missing and not fallen.alive()
+    assert "pending_attack" not in fallen.data and "pending_attack_queue" not in fallen.data
+
+
+@pytest.mark.parametrize(("seed", "plays"), [
+    (4, {"strike", "react", "resolve"}), (5, {"strike", "improvise"}),
+    (101, {"strike", "quilp_bargain"}), (108, {"unequip"})])
+def test_a_fight_with_a_pool_of_dice_plays_the_same(seed, plays):
+    pick, missing, kinds = random.Random(seed), set(), set()
+    _app, engine = _dice_fight(pick.randrange(1000), pick)
+    for _ in range(3):
+        played = []
+        for spec in _dice_moves(engine, pick):
+            trial, ok = _compare(engine, spec, missing)
+            if ok:
+                kinds.add(spec["type"])
+                played.append((spec["type"], trial))
+        standing = [play for play in played if play[1].campaign.entities["pc"].alive()]
+        if not standing:
+            break
+        engine = _next_fight(standing, pick)
+    assert not missing
+    assert {"roll_round", "use_ability", *plays} <= kinds
 
 
 WRITTEN = [ruleset for ruleset in CHECKED if catalog_procedure_pin(ruleset)]

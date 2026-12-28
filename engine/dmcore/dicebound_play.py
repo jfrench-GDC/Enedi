@@ -2561,7 +2561,7 @@ def _resolve(spec: dict, engine) -> dict:
     engine._results.append({"kind": "enemy_attack", **result})
     nxt = None
     queue = [str(x) for x in (ent.data.get("pending_attack_queue") or []) if x]
-    while queue:
+    while queue and ent.alive():  # No foe swings at someone who has fallen.
         foe_id = queue.pop(0)
         ent.data["pending_attack_queue"] = list(queue)
         foe = engine.campaign.entity(foe_id)

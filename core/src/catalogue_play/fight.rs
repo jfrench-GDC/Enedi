@@ -3,7 +3,6 @@
 
 use serde_json::{json, Value};
 
-use super::journal::Moment;
 use super::rolls::{add_word, whole_or, Shared};
 use super::table::{missing, refuse, Play, Table};
 use super::value::*;
@@ -86,7 +85,7 @@ fn rating(data: &Value, name: &str) -> i64 {
 }
 
 /// `[1, 5]`, `6` or `1-5`.
-fn span(value: &Value) -> Option<(i64, i64)> {
+pub(super) fn span(value: &Value) -> Option<(i64, i64)> {
     match value {
         Value::Number(_) => Some((whole(value), whole(value))),
         Value::Array(ends) if (1..=2).contains(&ends.len()) => {
@@ -100,12 +99,12 @@ fn span(value: &Value) -> Option<(i64, i64)> {
     }
 }
 
-fn within(range: &Value, face: i64) -> bool {
+pub(super) fn within(range: &Value, face: i64) -> bool {
     span(range).is_some_and(|(low, high)| (low..=high).contains(&face))
 }
 
 /// The dice an author may pick an attack with.
-fn choice_sides(value: &Value) -> Option<i64> {
+pub(super) fn choice_sides(value: &Value) -> Option<i64> {
     let sides = match value {
         Value::Number(_) => whole(value),
         Value::String(text) => {
@@ -119,11 +118,11 @@ fn choice_sides(value: &Value) -> Option<i64> {
 }
 
 /// How a named die looks and is read, with the ruleset's changes.
-struct Look {
-    label: String,
-    sides: i64,
-    count: i64,
-    keep: String,
+pub(super) struct Look {
+    pub label: String,
+    pub sides: i64,
+    pub count: i64,
+    pub keep: String,
 }
 
 impl Table {
@@ -137,13 +136,44 @@ impl Table {
             return Ok(old);
         }
         let hp = (old - amount).max(0);
-        self.data_mut(&who)["hp"] = json!(hp);
-        let foe = self.campaign["entities"][who.as_str()]["kind"] == "enemy";
+        self.lose_hp(&who, wanted, hp, amount, source, false)?;
+        self.settle();
+        Ok(hp)
+    }
+
+    /// Put down hit points that a game's own rules have already worked out.
+    pub(super) fn hp_written(
+        &mut self,
+        who: &str,
+        wanted: &str,
+        hp: i64,
+        source: &Value,
+    ) -> Play<()> {
+        let old = whole(&self.data(who)["hp"]);
+        let hp = hp.max(0);
+        if hp == old {
+            return Ok(());
+        }
+        self.lose_hp(who, wanted, hp, (old - hp).max(0), source, true)
+    }
+
+    fn lose_hp(
+        &mut self,
+        who: &str,
+        wanted: &str,
+        hp: i64,
+        amount: i64,
+        source: &Value,
+        pinned: bool,
+    ) -> Play<()> {
+        let old = whole(&self.data(who)["hp"]);
+        self.data_mut(who)["hp"] = json!(hp);
+        let foe = self.campaign["entities"][who]["kind"] == "enemy";
         if old > 0 && hp == 0 {
-            add_word(self.data_mut(&who), "conditions", "down");
+            add_word(self.data_mut(who), "conditions", "down");
             self.settle_threat();
             if foe {
-                self.foe_fell(&who);
+                self.foe_fell(who, pinned)?;
             }
         }
         self.event(
@@ -154,9 +184,9 @@ impl Table {
             "kind": "damage", "target": wanted, "amount": amount, "new_hp": hp, "source": source,
         }));
         if hp < old {
-            self.stat_fell(&who, "hp", hp)?;
+            self.stat_fell(who, "hp", hp)?;
             if foe {
-                let counts = object_at(self.data_mut(&who), "clock_counters");
+                let counts = object_at(self.data_mut(who), "clock_counters");
                 let taken = whole(&counts["attacks_taken"]) + 1;
                 counts["attacks_taken"] = json!(taken);
                 for kind in ["attack", "attack_count"] {
@@ -164,13 +194,15 @@ impl Table {
                     self.clock_event(kind, None, about)?;
                 }
             }
+            self.harmed(who, "hp", hp)?;
         }
-        self.settle();
-        Ok(hp)
+        Ok(())
     }
 
-    fn foe_fell(&mut self, foe: &str) {
-        let Some(pc) = self.first_pc() else { return };
+    fn foe_fell(&mut self, foe: &str, pinned: bool) -> Play<()> {
+        let Some(pc) = self.first_pc() else {
+            return Ok(());
+        };
         let entity = self.campaign["entities"][foe].clone();
         let key = Self::foe_key(&entity);
         let data = &entity["data"];
@@ -180,16 +212,11 @@ impl Table {
             object_at(object_at(self.data_mut(&pc), "enemy_intel"), &key)["max_hp"] = json!(most);
             self.touch(&pc, &format!("enemy:{key}"), true);
         }
-        let encounter = raw_text(&data["encounter"]);
-        let what = either(encounter.clone(), either(key, foe));
-        let group = either(encounter, foe);
-        self.unlock(
-            &pc,
-            &Moment {
-                encounter: &group,
-                ..Moment::new("defeat", &what)
-            },
-        );
+        self.fall_opens(&pc, &entity, pinned)?;
+        if self.pooled() && Self::last_foe(&entity) {
+            self.finish_case(&pc);
+        }
+        Ok(())
     }
 
     /// Give hit points back, up to the most the sheet allows.
@@ -278,7 +305,7 @@ impl Table {
         Ok(json!({"kind": "attack", "result": blow.shown()}))
     }
 
-    fn shares_place(&self, who: &str, other: &str) -> bool {
+    pub(super) fn shares_place(&self, who: &str, other: &str) -> bool {
         let here = either(raw_text(&self.data(who)["location"]), self.here());
         !here.is_empty() && here == raw_text(&self.data(other)["location"])
     }
@@ -442,7 +469,7 @@ impl Table {
 
     // -- the answer ---------------------------------------------------------------------------
 
-    fn die_look(&self, boss: bool) -> Look {
+    pub(super) fn die_look(&self, boss: bool) -> Look {
         let own = &self.profile["rules"]["die_kinds"][if boss { "boss" } else { "enemy" }];
         let usual = if boss { "Boss Die" } else { "Enemy Die" };
         Look {
@@ -472,6 +499,9 @@ impl Table {
             || !self.shares_place(who, foe)
         {
             return Ok(None);
+        }
+        if self.pooled() {
+            return self.stage_on_pin(who, foe).map(Some);
         }
         let name = self.name(foe);
         let data = self.data(foe).clone();
@@ -527,7 +557,7 @@ impl Table {
         let pending = json!({
             "id": super::table::new_id("atk"), "attacker": foe, "attacker_name": name,
             "target": who, "d20": natural, "dice": faces, "tier": said(tier),
-            "die": if boss { "boss" } else { "enemy" }, "die_label": look.label,
+            "die": die_word(boss), "die_label": look.label,
             "to_hit": to_hit, "total": natural + to_hit,
             "table_total": if boss { json!(total) } else { Value::Null },
             "ac": ac, "defence": 0, "effective_ac": ac, "would_hit": lands, "used": [],
@@ -536,19 +566,24 @@ impl Table {
             "attack_extra": if truthy(&extra) { extra } else { Value::Null },
             "attack_choice": pick, "reactions": rows(&self.data(who)["reactions"]),
         });
-        self.raise_threat(who);
         self.log_outcome(rolled.at, "pending");
+        self.keep_blow(who, foe, &pending);
+        self.settle();
+        Ok(Some(pending))
+    }
+
+    /// Put a staged blow on the table.
+    pub(super) fn keep_blow(&mut self, who: &str, foe: &str, pending: &Value) {
+        self.raise_threat(who);
         self.data_mut(who)["pending_attack"] = pending.clone();
         if self.campaign["entities"][who]["kind"] == "pc" {
             self.note_foe_attack(who, foe);
         }
         let mut payload = json!({"actor": who});
-        for (key, value) in fields(&pending) {
+        for (key, value) in fields(pending) {
             payload[key] = value;
         }
         self.event("attack_pending", payload);
-        self.settle();
-        Ok(Some(pending))
     }
 
     /// Which of its attacks a foe uses, and how that was picked.
@@ -624,10 +659,13 @@ impl Table {
     }
 
     /// A defence paid for with rolled dice. Only a game with a pool of them has any.
-    pub fn react(&mut self, actor: &str, reaction: &str) -> Play<Value> {
+    pub fn react(&mut self, actor: &str, reaction: &str, command: &Value) -> Play<Value> {
         self.require_quiet(actor, "react")?;
         let who = self.resolve(actor)?;
         let blow = self.blow_waiting(actor, &who)?;
+        if self.pooled() {
+            return self.react_on_pin(actor, &who, reaction, command);
+        }
         if !rows(&blow["reactions"])
             .iter()
             .any(|row| row["id"] == reaction)
@@ -638,10 +676,13 @@ impl Table {
     }
 
     /// Take the blow that is waiting. The damage is rolled only now.
-    pub fn resolve_blow(&mut self, actor: &str) -> Play<Value> {
+    pub fn resolve_blow(&mut self, actor: &str, command: &Value) -> Play<Value> {
         self.require_quiet(actor, "resolve_pending")?;
         let who = self.resolve(actor)?;
         let pending = self.blow_waiting(actor, &who)?;
+        if self.pooled() {
+            return self.land_on_pin(&who, command);
+        }
         let rules = &self.profile["rules"];
         let (crit, multiplier) = (
             whole(rules.get("crit_natural").unwrap_or(&json!(20))),
@@ -678,16 +719,20 @@ impl Table {
         result["damage"] = json!(damage);
         result["damage_dice"] = json!(dice);
         result["resolved"] = json!(true);
-        drop_key(self.data_mut(&who), "pending_attack");
-        let mut payload = json!({"actor": who});
+        self.blow_taken(&who, result)
+    }
+
+    /// The waiting blow is over. The next foe in line swings.
+    pub(super) fn blow_taken(&mut self, who: &str, result: Value) -> Play<Value> {
+        drop_key(self.data_mut(who), "pending_attack");
+        let mut told = json!({"actor": who});
         for (key, value) in fields(&result) {
-            payload[key] = value;
+            told[key] = value;
         }
-        self.event("enemy_attack", payload);
-        let row = super::table::tagged("enemy_attack", result.clone());
-        self.results.push(row.clone());
-        let mut out = row;
-        if let Some(next) = self.next_blow(&who)? {
+        self.event("enemy_attack", told);
+        let mut out = super::table::tagged("enemy_attack", result);
+        self.results.push(out.clone());
+        if let Some(next) = self.next_blow(who)? {
             out["next_pending"] = next;
         }
         self.settle();
@@ -695,9 +740,13 @@ impl Table {
     }
 
     /// The next foe in line swings.
-    fn next_blow(&mut self, who: &str) -> Play<Option<Value>> {
+    pub(super) fn next_blow(&mut self, who: &str) -> Play<Option<Value>> {
         let mut queue = ids(&self.data(who)["pending_attack_queue"]);
         queue.retain(|id| !id.is_empty());
+        if self.pooled() && !Self::alive(&self.campaign["entities"][who]) {
+            // No foe swings at someone who has fallen.
+            queue.clear();
+        }
         while !queue.is_empty() {
             let foe = queue.remove(0);
             self.data_mut(who)["pending_attack_queue"] = json!(queue);
@@ -710,8 +759,16 @@ impl Table {
     }
 }
 
+pub(super) fn die_word(boss: bool) -> &'static str {
+    if boss {
+        "boss"
+    } else {
+        "enemy"
+    }
+}
+
 /// Text, or null when there is none.
-fn said(text: String) -> Value {
+pub(super) fn said(text: String) -> Value {
     if text.is_empty() {
         Value::Null
     } else {

@@ -89,7 +89,7 @@ impl Table {
         Ok(())
     }
 
-    fn journal_entry(&self, who: &str, id: &str) -> Option<Value> {
+    pub(super) fn journal_entry(&self, who: &str, id: &str) -> Option<Value> {
         // A repeated id means its last passage.
         rows(&self.data(who)["journal_book"])
             .iter()
@@ -107,6 +107,21 @@ impl Table {
             .filter(|entry| opens(entry, moment))
             .map(|entry| raw_text(&entry["id"]))
             .collect();
+        self.open_passages(who, found);
+    }
+
+    /// The passages that wait for this kind of moment, and what each waits for.
+    pub(super) fn passages_after(&self, who: &str, on: &str, what: &str) -> Vec<(String, String)> {
+        rows(&self.data(who)["journal_book"])
+            .iter()
+            .filter(|entry| entry["unlock"].is_object() && unlock_on(entry) == on)
+            .map(|entry| (raw_text(&entry["id"]), raw_text(&entry["unlock"][what])))
+            .filter(|(id, what)| !id.is_empty() && !what.is_empty())
+            .collect()
+    }
+
+    /// Open passages by id, each with the one it adds to. Returns the new ones.
+    pub(super) fn open_passages(&mut self, who: &str, found: Vec<String>) -> Vec<String> {
         let mut have = ids(&self.data(who)["journal_unlocked"]);
         let mut added = Vec::new();
         for id in found {
@@ -128,17 +143,18 @@ impl Table {
             added.push(id);
         }
         if added.is_empty() {
-            return;
+            return added;
         }
         self.data_mut(who)["journal_unlocked"] = json!(have);
         self.event("journal", json!({"entity": who, "unlocked": added}));
-        for id in added {
-            let entry = self.journal_entry(who, &id).unwrap_or_default();
+        for id in &added {
+            let entry = self.journal_entry(who, id).unwrap_or_default();
             let parent = text(&entry["expands"]);
             let expands = !parent.is_empty();
-            let card = if expands { parent } else { id };
+            let card = if expands { &parent } else { id };
             self.touch(who, &format!("scenario:{card}"), expands);
         }
+        added
     }
 
     pub fn foe_key(foe: &Value) -> String {
@@ -236,6 +252,7 @@ impl Table {
     pub fn facts_learned(&mut self, who: &str, facts: &[String]) {
         self.reword_aims(facts);
         for fact in facts {
+            self.fact_finishes(who, fact);
             self.unlock(who, &Moment::new("learn", fact));
         }
     }

@@ -168,10 +168,15 @@ impl Table {
         if let Some(scene) = scene.as_object_mut() {
             scene.shift_remove("combat_round");
         }
-        let data = self.data_mut(&pc);
-        data["reactions_used"] = json!(0);
-        if let Some(data) = data.as_object_mut() {
-            data.shift_remove("reaction_last");
+        self.reset_reactions(&pc);
+        if self.pooled() {
+            let here = self.here();
+            let boss = self.of_kind("enemy").any(|foe| {
+                foe["data"]["location"] == here.as_str()
+                    && raw_text(&foe["data"]["tier"]).to_lowercase() == "boss"
+            });
+            self.award_faces(&pc, if boss { 2 } else { 1 }, "combat");
+            self.finish_case(&pc);
         }
     }
 
@@ -414,7 +419,7 @@ impl Table {
             .collect()
     }
 
-    fn matched_point(&self, foe: &str, key: &str) -> Option<Value> {
+    pub(super) fn matched_point(&self, foe: &str, key: &str) -> Option<Value> {
         self.weak_points(foe).into_iter().find(|point| {
             let name = text(&point["name"]).to_lowercase();
             key == text(&point["id"]).to_lowercase()
@@ -722,8 +727,18 @@ impl Table {
         if most != 0 {
             new = new.min(most);
         }
+        self.sanity_written(who, new, reason)?;
+        Ok(new)
+    }
+
+    /// Put down a Sanity that is already worked out.
+    pub(super) fn sanity_written(&mut self, who: &str, new: i64, reason: &str) -> Play<()> {
+        let data = self.data(who);
+        let old = whole(&data["sanity"]);
+        let most = super::rolls::whole_or(&data["max_sanity"], i64::MAX);
+        let new = new.max(0).min(most);
         if new == old {
-            return Ok(old);
+            return Ok(());
         }
         self.data_mut(who)["sanity"] = json!(new);
         self.event(
@@ -736,7 +751,10 @@ impl Table {
         self.results.push(
             json!({"kind": "sanity", "actor": who, "from": old, "to": new, "reason": reason}),
         );
-        Ok(new)
+        if new < old {
+            self.harmed(who, "sanity", new)?;
+        }
+        Ok(())
     }
 
     // -- pages -------------------------------------------------------------------

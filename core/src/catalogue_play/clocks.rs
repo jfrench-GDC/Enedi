@@ -273,12 +273,12 @@ impl Table {
             state["maximum"] = moved["maximum"].clone();
             for due in rows(&moved["milestones"]) {
                 let beat = clock["on"][whole(&due["index"]) as usize].clone();
-                self.fire(who, owner, clock, &beat, false)?;
+                self.fire(who, owner, clock, &beat, now, false)?;
                 self.beat_fired(owner, &id, &raw_text(&due["key"]));
             }
             if truthy(&moved["filled"]) {
                 let beat = &clock["on_fill"];
-                let missed = self.fire(who, owner, clock, beat, true)?;
+                let missed = self.fire(who, owner, clock, beat, now, true)?;
                 if missed && truthy(&beat["chance_refund"]) {
                     let state = self.clock_state(owner, &id);
                     state["current"] = json!((whole(&state["current"]) - by).max(0));
@@ -291,7 +291,7 @@ impl Table {
         let mut fired = Vec::new();
         for row in rows(&due["due"]) {
             let beat = clock["beats"][whole(&row["index"]) as usize].clone();
-            let missed = self.fire(who, owner, clock, &beat, false)?;
+            let missed = self.fire(who, owner, clock, &beat, now, false)?;
             if !(missed && truthy(&beat["chance_refund"])) {
                 fired.push(raw_text(&row["key"]));
             }
@@ -326,6 +326,7 @@ impl Table {
         owner: &str,
         clock: &Value,
         beat: &Value,
+        now: &Value,
         fill: bool,
     ) -> Play<bool> {
         if !beat.is_object() || !truthy(beat) {
@@ -358,6 +359,9 @@ impl Table {
             let op = either(raw_text(&beat["op"]), raw_text(&beat["do"]));
             let op = either(op.trim().into(), "note");
             row["op"] = json!(op);
+            if matches!(now["kind"].as_str(), Some("place_round" | "world_round")) {
+                self.mark_beat(who, &op)?;
+            }
             row["event_id"] = json!(format!("clock:{owner}:{}:{op}", raw_text(&clock["id"])));
             either(
                 self.do_beat(who, owner, &op, beat)?,
@@ -552,12 +556,22 @@ impl Table {
     /// A new round begins. The place takes its toll, then its clocks move.
     /// Returns the line of the last one that spoke.
     pub fn next_round(&mut self, who: &str) -> Play<String> {
+        let round = self.begin_round(who);
+        self.place_toll(who, round)?;
+        self.tick_clocks(who)
+    }
+
+    pub(super) fn begin_round(&mut self, who: &str) -> i64 {
         let data = self.data_mut(who);
         let round = whole(&data["round_token"]) + 1;
         data["round_token"] = json!(round);
         drop_key(data, "chase_left");
         drop_key(data, "chase_round");
-        self.place_toll(who, round)?;
+        round
+    }
+
+    /// The place's clocks move, and the world's.
+    pub(super) fn tick_clocks(&mut self, who: &str) -> Play<String> {
         let here = self.here();
         let Some(place) = self.by_id(&here) else {
             return Ok(String::new());

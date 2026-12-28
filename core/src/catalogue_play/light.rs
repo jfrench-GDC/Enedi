@@ -8,6 +8,7 @@ use super::value::{raw_text, rows, text, truthy, whole};
 pub(crate) struct Tables {
     severity: Vec<(String, i64)>,
     sanity: Vec<(String, i64)>,
+    vision: Vec<(String, i64)>,
 }
 
 fn table(value: &Value) -> Option<Vec<(String, i64)>> {
@@ -50,6 +51,7 @@ impl Tables {
         Self {
             severity: table(&rules["env_severity"]).unwrap_or(severity),
             sanity: table(&rules["env_sanity"]).unwrap_or_else(|| column("sanity")),
+            vision: table(&rules["env_vision"]).unwrap_or_else(|| column("vision")),
         }
     }
 
@@ -105,6 +107,26 @@ impl Tables {
     /// What a round spent here does to Sanity.
     pub fn sanity_toll(&self, status: &str, added: i64, weather: &[String]) -> i64 {
         at(&self.sanity, &self.effective(status, added, weather)).unwrap_or(0)
+    }
+
+    /// How much harder this place makes it to see.
+    pub fn vision_shift(&self, status: &str, added: i64, weather: &[String]) -> i64 {
+        at(&self.vision, &self.effective(status, added, weather)).unwrap_or(0)
+    }
+
+    /// The numbers a game's own rules read a place's light from.
+    pub fn seeds(&self, status: &str, weather: &[String]) -> Vec<(&'static str, i64)> {
+        let layers = Self::layers(status, weather);
+        let dimmed = |layer: &String| self.value(layer).unwrap_or(0).min(0);
+        let rungs = || self.severity.iter().map(|row| -row.1);
+        vec![
+            ("base_light", self.value(status).unwrap_or(0)),
+            ("weather_light", layers.iter().map(dimmed).sum()),
+            ("has_weather", i64::from(!layers.is_empty())),
+            ("lit_at", self.value("lit").unwrap_or(1)),
+            ("light_floor", rungs().min().unwrap_or(0)),
+            ("light_top", rungs().max().unwrap_or(0)),
+        ]
     }
 
     /// What stepping into a lit place gives back.

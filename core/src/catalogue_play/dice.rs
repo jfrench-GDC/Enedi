@@ -231,6 +231,22 @@ pub(crate) fn reads(formula: &str) -> Result<(), String> {
     read(formula).map(|_| ())
 }
 
+/// The same dice with this much more added to them.
+pub(crate) fn with_bonus(formula: &str, bonus: i64) -> Option<String> {
+    let dice = read(formula).ok()?;
+    let kept = match (dice.highest, dice.lowest) {
+        (0, 0) => String::new(),
+        (0, lowest) => format!("kl{lowest}"),
+        (highest, _) => format!("kh{highest}"),
+    };
+    Some(format!(
+        "{}d{}{:+}{kept}",
+        dice.count,
+        dice.sides,
+        dice.modifier + bonus
+    ))
+}
+
 fn read(formula: &str) -> Result<Formula, String> {
     // A table never needs more, and a typing slip must not hold the game up.
     const MOST: usize = 10_000;

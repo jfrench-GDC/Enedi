@@ -9,6 +9,7 @@ mod debate;
 mod desk;
 mod dice;
 mod fight;
+mod gate;
 mod gear;
 mod gm;
 mod journal;
@@ -16,11 +17,17 @@ mod light;
 mod lines;
 pub mod live;
 mod log;
+mod omens;
+mod pool;
+mod pool_blows;
+mod pool_cards;
+mod pool_moves;
 mod procedures;
 mod rolls;
 mod scene;
 mod speech;
 mod start;
+mod story;
 mod table;
 mod talk;
 mod theater;
@@ -52,6 +59,11 @@ const LATER: &[&str] = &[
     "look",
     "study",
     "recall",
+];
+
+/// What a pool of dice changes about the shared scene, and is not here yet.
+const POOL_LATER: &[&str] = &[
+    "move", "talk", "glance", "examine", "take", "read", "screen", "attack",
 ];
 
 pub use table::Refusal;
@@ -116,14 +128,30 @@ fn begin(request: &Value) -> Value {
 }
 
 fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
-    // These change what walking, talking and looking do, so they are not
-    // half-played here.
-    if truthy(&table.profile["pool"]) {
-        return missing("play with a dice pool");
-    }
     let actor = &either(raw_text(&spec["actor"]), "pc");
     let word = |key: &str| raw_text(&spec[key]);
     let kind = raw_text(&spec["type"]);
+    if table.pooled() {
+        // These saves pin the rules their dice are spent by.
+        if table.pool_pin().is_none() {
+            return missing("a save from before its dice were pinned");
+        }
+        if POOL_LATER.contains(&kind.as_str()) {
+            return missing("this part of a game with a dice pool");
+        }
+        match kind.as_str() {
+            "roll_round" => return table.roll_round(spec),
+            "spend_face" => return table.spend_face(spec),
+            "strike" => return table.strike(spec),
+            "study" => return table.study(spec),
+            "recall" => return table.recall(spec),
+            "use_ability" => return table.use_ability(spec),
+            "improvise" => return table.improvise(spec),
+            "quilp_bargain" => return table.keep_bargain(spec),
+            "cure" => return table.cure(actor, &word("item")),
+            _ => {}
+        }
+    }
     match kind.as_str() {
         // How the desk words and shows something that has already happened.
         "words" => Ok(json!({
@@ -158,8 +186,8 @@ fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
         "procedure_answer" | "procedure_cancel" => table.answer_book(),
         "roll" => table.free_roll(spec),
         "attack" => table.attack(spec),
-        "resolve" => table.resolve_blow(actor),
-        "react" => table.react(actor, &word("reaction")),
+        "resolve" => table.resolve_blow(actor, &spec["command_id"]),
+        "react" => table.react(actor, &word("reaction"), &spec["command_id"]),
         "damage" => {
             let hp = table.damage(&word("target"), whole(&spec["amount"]), &spec["source"])?;
             Ok(json!({"kind": "damage", "new_hp": hp}))
@@ -168,7 +196,7 @@ fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
             let hp = table.heal(&word("target"), whole(&spec["amount"]), &spec["source"])?;
             Ok(json!({"kind": "heal", "new_hp": hp}))
         }
-        "equip" => table.equip(actor, &word("item"), &word("replace")),
+        "equip" => table.equip(actor, &word("item"), spec),
         "unequip" => table.unequip(actor, &word("item")),
         "extinguish" => table.extinguish(actor, &word("item")),
         "relight" => table.relight(actor, &word("item")),

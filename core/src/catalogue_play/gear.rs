@@ -3,11 +3,12 @@
 use serde_json::{json, Value};
 
 use super::light;
+use super::pool::{name_cards, rule, Ask, Start};
 use super::rolls::add_word;
 use super::table::{refuse, Play, Table};
 use super::value::*;
 
-fn card_id(card: &Value) -> String {
+pub(super) fn card_id(card: &Value) -> String {
     raw_text(if card.is_object() { &card["id"] } else { card })
 }
 
@@ -105,16 +106,69 @@ impl Table {
 
     // -- hands ------------------------------------------------------------------------
 
-    pub fn equip(&mut self, actor: &str, item: &str, replace: &str) -> Play<Value> {
+    pub(super) fn not_held<T>(&self, actor: &str, item: &str) -> Play<T> {
+        refuse(if actor == "pc" {
+            format!("You do not have {} in hand", quoted(item))
+        } else {
+            format!("{} does not have {} in hand", quoted(actor), quoted(item))
+        })
+    }
+
+    /// Every card in the pack, by its id.
+    pub(super) fn pack_ids(&self, who: &str) -> Vec<String> {
+        rows(&self.data(who)["inventory"])
+            .iter()
+            .map(card_id)
+            .filter(|id| !id.is_empty())
+            .collect()
+    }
+
+    /// Let the game's own rules move the cards. Returns the hands they left.
+    fn equip_on_pin(
+        &mut self,
+        who: &str,
+        item: (&str, &str),
+        old: &str,
+        command: &Value,
+    ) -> Play<Vec<String>> {
+        let (called, id) = item;
+        self.pin_pool()?;
+        let hands = self.hands(who);
+        let mut pack = self.pack_ids(who);
+        pack.retain(|card| !has(&hands, card));
+        let mut book = self.pool_book();
+        book["cards"] = json!([]);
+        name_cards(&mut book, pack.iter().chain(&hands));
+        let mut steps = Vec::new();
+        if !old.is_empty() {
+            steps.push(json!({"op": "move", "card": old, "from": "hand", "to": "pack"}));
+        }
+        steps.push(json!({"op": "move", "card": id, "from": "pack", "to": "hand"}));
+        steps.push(json!({"op": "adjust", "resource": "delay", "amount": {"lit": 1}}));
+        rule(&mut book, "equip")["steps"] = json!(steps);
+        let mut start = Start::with(&[("delay", 0)]);
+        start.zones = Some(json!({
+            format!("{who}/pack"): pack, format!("{who}/hand"): hands,
+            format!("{who}/offered"): [], format!("{who}/closed"): [],
+            format!("{who}/journal"): ids(&self.data(who)["journal_unlocked"]),
+        }));
+        self.seat(who, start);
+        self.play_rule(who, "equip", &book, Ask::with(command))?;
+        let hands = self.zone(who, "hand");
+        if !has(&hands, id) {
+            return refuse(format!("{} did not reach a hand", quoted(called)));
+        }
+        Ok(hands)
+    }
+
+    pub fn equip(&mut self, actor: &str, item: &str, spec: &Value) -> Play<Value> {
+        let replace = &raw_text(&spec["replace"]);
+        self.require_quiet(actor, "equip")?;
         let who = self.resolve(actor)?;
         self.require_alive(&who)?;
         self.no_blow_waiting(actor, &who)?;
         let Some(card) = self.carried(&who, item).cloned() else {
-            return refuse(if actor == "pc" {
-                format!("You do not have {} in hand", quoted(item))
-            } else {
-                format!("{} does not have {} in hand", quoted(actor), quoted(item))
-            });
+            return self.not_held(actor, item);
         };
         if !fits_a_hand(&card) {
             return refuse(format!(
@@ -145,10 +199,18 @@ impl Table {
             if !has(&hands, &old) {
                 return refuse(format!("{} is not in hand", quoted(replace)));
             }
-            self.put_away(&who, &mut hands, &old);
             replaced = json!(old);
         }
-        hands.push(id.clone());
+        let old = raw_text(&replaced);
+        if self.pooled() {
+            hands = self.equip_on_pin(&who, (item, &id), &old, &spec["command_id"])?;
+            drop_key(object_at(self.data_mut(&who), "hand_ready"), &old);
+        } else {
+            if !old.is_empty() {
+                self.put_away(&who, &mut hands, &old);
+            }
+            hands.push(id.clone());
+        }
         let data = self.data_mut(&who);
         data["hands"] = json!(hands);
         object_at(data, "hand_ready")[id.as_str()] = json!(round + wait);

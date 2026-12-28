@@ -29,14 +29,14 @@ fn sheet_reason(error: &str) -> String {
     capitalised(error.split_once(": ").map_or(error, |(_, reason)| reason))
 }
 
-fn by_id(section: &Value) -> Map<String, Value> {
+pub(super) fn by_id(section: &Value) -> Map<String, Value> {
     rows(section)
         .iter()
         .map(|row| (raw_text(&row["id"]), row.clone()))
         .collect()
 }
 
-fn slot(who: &str, resource: &str) -> String {
+pub(super) fn slot(who: &str, resource: &str) -> String {
     executor::py_key(&[json!(who), json!(resource)])
 }
 
@@ -121,7 +121,7 @@ impl Table {
     }
 
     /// The same, with this actor's own seeded from the sheet once.
-    fn balances(&self, book: &Value, who: &str) -> Result<Balances, String> {
+    pub(super) fn balances(&self, book: &Value, who: &str) -> Result<Balances, String> {
         let mut out = self.shared_balances(book)?;
         self.add_balances(&mut out, book, who)?;
         Ok(out)
@@ -224,7 +224,7 @@ impl Table {
     }
 
     /// What the offer rules read about the scene around this actor.
-    fn seat_view(&self, book: &Value, who: &str, held: &Balances) -> Value {
+    pub(super) fn seat_view(&self, book: &Value, who: &str, held: &Balances) -> Value {
         let here = |entity: &Value| either(raw_text(&entity["data"]["location"]), self.here());
         let row = |entity: &Value, place: String| {
             json!({
@@ -303,7 +303,7 @@ impl Table {
         view
     }
 
-    fn knows(&self, who: &str) -> Vec<String> {
+    pub(super) fn knows(&self, who: &str) -> Vec<String> {
         let mut known: Vec<String> = rows(&self.campaign["facts"])
             .iter()
             .filter(|fact| has(&ids(&fact["known_by"]), who))
@@ -313,7 +313,7 @@ impl Table {
         known
     }
 
-    fn session(&self, book: &Value, held: &Balances) -> Value {
+    pub(super) fn session(&self, book: &Value, held: &Balances) -> Value {
         let state = &self.campaign["procedure_state"];
         let kept = |key: &str, empty: Value| match &state[key] {
             Value::Null => empty,
@@ -459,7 +459,7 @@ impl Table {
     }
 
     /// Run a command to its end, drawing the faces it asks for.
-    fn run(&mut self, session: &Value, command: &Value) -> Result<Value, String> {
+    pub(super) fn run(&mut self, session: &Value, command: &Value) -> Result<Value, String> {
         let mut done = parsed(&executor::apply_command(
             &session.to_string(),
             &command.to_string(),
@@ -500,7 +500,13 @@ impl Table {
         self.campaign["procedure_state"] = state;
     }
 
-    fn settle_book(&mut self, book: &Value, row: &Value, who: &str, done: &Value) -> Play<Value> {
+    pub(super) fn settle_book(
+        &mut self,
+        book: &Value,
+        row: &Value,
+        who: &str,
+        done: &Value,
+    ) -> Play<Value> {
         let receipt = &done["receipt"];
         let drawn = rows(&receipt["rolls"]);
         let split = match disclosure::split(
@@ -635,8 +641,8 @@ fn lines(done: &Value) -> Vec<String> {
 }
 
 /// The balances an action starts from, and why a sheet could not give some of them.
-struct Balances {
-    values: Map<String, Value>,
+pub(super) struct Balances {
+    pub(super) values: Map<String, Value>,
     unread: Map<String, Value>,
 }
 
@@ -674,7 +680,7 @@ fn starting_values(book: &Value) -> Map<String, Value> {
 }
 
 /// The inputs a procedure asks for that the seat already has.
-fn inputs(book: &Value, row: &Value, who: &str, held: &Balances) -> Value {
+pub(super) fn inputs(book: &Value, row: &Value, who: &str, held: &Balances) -> Value {
     let (resources, start) = (by_id(&book["resources"]), starting_values(book));
     let mut out = json!({"actor": who});
     for input in rows(&row["inputs"]) {
