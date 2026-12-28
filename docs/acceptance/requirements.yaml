@@ -532,7 +532,7 @@ requirements:
     behavioural_test: engine/tests/test_m5_requirements.py::test_requirement_21_the_scenario_is_played_by_every_seat
   status: complete
   notes: >-
-    The bound test runs seven Rust proofs on a table with attached rules. They
+    The bound test runs eight Rust proofs on a table with attached rules. They
     cover state, facts for each seat, objectives, exits and people, discovery,
     journal entries that a rule unlocks, the human GM's reveals, the AI GM's two
     permissions, what a spectator sees, and refused grants. The last one plays a

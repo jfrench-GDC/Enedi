@@ -161,14 +161,14 @@ M4 is not signed off. Presence now persists with the campaign file. The native h
 
 ## M5 — Integrations, content and clients
 
-M5 is not signed off. The work is in place, and an independent review of the final commit is still owed. Requirements 21, 23, 27 and 28 each bind one test in `engine/tests/test_m5_requirements.py`, which runs the Rust proofs that name the requirement.
+M5 is not signed off. The work is in place. An independent review of `b679ccd` found eleven problems, which are fixed with a test for each behaviour. The commit to sign off is a later one, so the reviewer checks that one again. Requirements 21, 23, 27 and 28 each bind one test in `engine/tests/test_m5_requirements.py`, which runs the Rust proofs that name the requirement.
 
-- **AI, voice and media.** Rust builds the GM prompt, applies what a model proposes through the same checks as a person, and transcribes speech. A table with no model plays to its ending. A scenario's ending place now closes the story once no aim that a seat can see is open. The browser microphone asks for permission, and it can be cancelled, refused and tried again.
-- **Content.** One reader and one writer serve the desktop, the browser and `enedi_content` in a terminal. A stale or failed save changes nothing.
+- **AI, voice and media.** Rust builds the GM prompt, applies what a model proposes through the same checks as a person, and transcribes speech. A table with no model plays to its ending. A scenario's ending place now closes the story once no aim that a seat can see is open. The story is lost when none of those aims was met, and an ending that is reached stays. The player who spoke, or the GM, can stop a model's reply: the line stays, and a late reply is dropped. The browser microphone asks for permission, and it can be cancelled, refused and tried again.
+- **Content.** One reader and one writer serve the desktop, the browser and `enedi_content` in a terminal. A stale or failed save changes nothing. A PDF import names the text that it could not place.
 - **Studio.** The browser build of Studio replaces `app.html`, `rules.html` and `editor.html`. The model is split by subject into `studio/src/model`. A rule written in the Book moves into Engine, and the Book reads it back.
 - **Stats.** Replay plays a game again on the engine that ran it. A catalogue game runs its Python builtins again, and a live table says that its dice were live.
 
-What stays open by design: catalogue families keep their Python builtins (requirement 24), so Studio starts an interpreter for those games only. The table does not play a scene's sound triggers, so Studio refuses to save them and says so. A Book entry whose roll shape Engine cannot express stays in the Book.
+What stays open by design: catalogue families keep their Python builtins (requirement 24), so Studio starts an interpreter for those games only. The table does not play a scene's sound triggers, so Studio refuses to save them and says so. A catalogue game's reply cannot be stopped, because its worker answers one request at a time. A Book entry whose roll shape Engine cannot express stays in the Book.
 
 - [ ] Port AI provider adapters, GM assistance, context assembly, voice transcription, speech, audio and media orchestration. Exercise missing models, offline use, cancelling, retries and provider failure. A complete human-led game must work without AI. Provider output cannot author authoritative state or bypass validation.
 - [ ] Move scenario and rules authoring, YAML and JSON import/export, PDF extraction, pack conversion, asset handling, publication and validation to Rust. Prove semantic round trips, credits, stable references and actionable diagnostics for unsupported inputs.
