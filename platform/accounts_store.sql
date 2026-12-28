@@ -170,7 +170,13 @@ grant select on public.shop_listings to anonymous, authenticated;
 
 -- shop function role: created read_write via the Neon API, narrowed here.
 revoke insert, update, delete on public.news_posts, public.shop_releases, public.featured_scenarios,
-  public.platform_admins, public.social_accounts, public.social_posts from shopsvc;
+  public.social_accounts, public.social_posts from shopsvc;
+-- Roles replaced this table, and the live store no longer has it.
+do $$ begin
+  if to_regclass('public.platform_admins') is not null then
+    revoke insert, update, delete on public.platform_admins from shopsvc;
+  end if;
+end $$;
 revoke all on public.platform_secrets from shopsvc;
 drop policy if exists shop_service on public.shop_submissions;
 create policy shop_service on public.shop_submissions for all to shopsvc using (true) with check (true);

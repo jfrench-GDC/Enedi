@@ -119,6 +119,28 @@ fn refuse_live_database(client: &mut postgres::Client, copy: &str) -> Outcome {
     }
 }
 
+/// Everything `accounts_store.sql` builds on that this database lacks, all at
+/// once, so one run of the check names the whole list.
+fn missing(db: &mut postgres::Client) -> Outcome<Vec<String>> {
+    db.query(
+        "select 'table ' || name from unnest(array['public.news_posts', 'public.shop_releases',
+             'public.featured_scenarios', 'public.social_accounts', 'public.social_posts',
+             'public.platform_secrets', 'neon_auth.user', 'neon_auth.session']) name
+           where to_regclass(name) is null
+         union all
+         select 'function ' || name from unnest(array['public.touch_updated_at()',
+             'auth.user_id()']) name
+           where to_regprocedure(name) is null
+         union all
+         select 'role ' || name from unnest(array['anonymous', 'authenticated', 'socialsync',
+             'shopsvc']) name
+           where not exists (select 1 from pg_roles where rolname = name)",
+        &[],
+    )
+    .map(|rows| rows.iter().map(|row| row.get(0)).collect())
+    .map_err(said)
+}
+
 fn said(err: postgres::Error) -> String {
     err.as_db_error()
         .map(|db| format!("the database said: {}", db.message()))
@@ -149,6 +171,13 @@ fn check(keys: &Keys, functions: Option<PathBuf>) -> Outcome {
         before.len()
     ));
 
+    let absent = missing(&mut db)?;
+    ensure(absent.is_empty(), || {
+        format!(
+            "The store's SQL needs these, and the copy does not have them: {}.",
+            absent.join(", ")
+        )
+    })?;
     db.batch_execute(STORE_SQL).map_err(said)?;
     step("applied the store's SQL to the copy");
 

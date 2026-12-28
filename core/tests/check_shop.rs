@@ -58,6 +58,9 @@ impl Copy {
             db.batch_execute(&std::fs::read_to_string(path).unwrap())
                 .unwrap_or_else(|err| panic!("{schema}: {err:?}"));
         }
+        // The live store dropped this table when roles replaced it.
+        db.batch_execute("drop table public.platform_admins cascade")
+            .unwrap();
         db.batch_execute(
             "insert into public.shop_submissions (owner_id, kind, item_id, title, status)
              values ('someone', 'scenario', 'theirs', 'Someone''s scenario', 'approved')",
@@ -305,6 +308,26 @@ fn a_test_item_goes_through_the_whole_shop_on_a_copy() {
     for hidden in ["stand-in-secret", "Bearer", "token="] {
         assert!(!said.contains(hidden), "{hidden} was printed: {said}");
     }
+}
+
+#[test]
+fn everything_the_copy_lacks_is_named_at_once() {
+    let Some(copy) = Copy::make("lacks", Bucket::Works) else {
+        return;
+    };
+    connect_database(&copy.url)
+        .unwrap()
+        .batch_execute(
+            "drop table public.news_posts cascade; drop table public.social_posts cascade",
+        )
+        .unwrap();
+    let output = copy.check("br-copy-1");
+    let said = text(&output);
+    assert!(!output.status.success(), "{said}");
+    for name in ["table public.news_posts", "table public.social_posts"] {
+        assert!(said.contains(name), "{said}");
+    }
+    assert_eq!(copy.count("neon_auth.\"user\""), 0);
 }
 
 #[test]

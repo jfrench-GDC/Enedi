@@ -115,7 +115,7 @@ A channel missing its secret shows the exact fix under Channels and in the Sync 
 tools/check-shop.sh
 ```
 
-This makes a temporary Neon branch of the "Enedi Platform" project, applies `platform/accounts_store.sql` to it, and takes a test item through selling, review, download, install, an update and withdrawal, with a restart between. It does that twice: on `enedi_platform_host`, and on the code of the `shop` function served from this computer. It connects as the database owner, so it does not test the narrower rights of the deployed `shopsvc` role. Then it deletes the branch, which also expires after two hours. It needs Rust, Node, and a Neon account that can open the project; the first run opens a browser to sign in. It stops before writing anything if an address is the live store's. `core/tests/check_shop.rs` runs the same check against stand-ins where a local Postgres is listening.
+This makes a temporary Neon branch of the "Enedi Platform" project, applies `platform/accounts_store.sql` to it, first naming anything that SQL needs and the copy lacks, and takes a test item through selling, review, download, install, an update and withdrawal, with a restart between. It does that twice: on `enedi_platform_host`, and on the code of the `shop` function served from this computer. It connects as the database owner, so it does not test the narrower rights of the deployed `shopsvc` role. Then it deletes the branch, which also expires after two hours. It needs Rust, Node, and a Neon account that can open the project; the first run opens a browser to sign in. It stops before writing anything if an address is the live store's. `core/tests/check_shop.rs` runs the same check against stand-ins where a local Postgres is listening.
 
 ## Accounts and sign-in
 
