@@ -3,14 +3,14 @@
 //! `nightmare_dicebound.yaml` keeps its files in `nightmare_dicebound.audio`.
 //! Loop start, loop end, and crossfade live in `<stem>.loop.json` beside each file.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
+use crate::shelf_files::{self, Incoming};
+
 const EXTENSIONS: &[&str] = &["ogg", "mp3", "wav", "m4a", "aac", "flac", "webm"];
-const MAX_BYTES: u64 = 24 * 1024 * 1024;
 
 pub fn folder(scenario_file: &str) -> Option<PathBuf> {
     beside(scenario_file, "audio")
@@ -37,12 +37,12 @@ pub fn picture_path(owner: &str, name: &str) -> Option<PathBuf> {
     for kind in ["art", "portraits", "icons"] {
         if let Some(dir) = beside(owner, kind) {
             let path = dir.join(name);
-            if path.is_file() {
+            if shelf_files::is_file(&path) {
                 return Some(path);
             }
             if kind == "art" {
                 let nested = dir.join("rulesets").join(name);
-                if nested.is_file() {
+                if shelf_files::is_file(&nested) {
                     return Some(nested);
                 }
             }
@@ -52,23 +52,8 @@ pub fn picture_path(owner: &str, name: &str) -> Option<PathBuf> {
 }
 
 pub fn list_ext(dir: &Path, extensions: &[&str]) -> Vec<String> {
-    let mut names = fs::read_dir(dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.ok())
-        .filter_map(|entry| {
-            let name = entry.file_name().to_str()?.to_string();
-            if entry.path().is_file()
-                && safe_name(&name, extensions).as_deref() == Some(name.as_str())
-            {
-                Some(name)
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    names.sort();
+    let mut names = shelf_files::names(dir);
+    names.retain(|name| safe_name(name, extensions).as_deref() == Some(name.as_str()));
     names
 }
 
@@ -81,76 +66,32 @@ fn beside(scenario_file: &str, extension: &str) -> Option<PathBuf> {
 }
 
 pub fn list(dir: &Path) -> Vec<String> {
-    let mut names = fs::read_dir(dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.ok())
-        .filter_map(|entry| {
-            let name = entry.file_name().to_str()?.to_string();
-            if entry.path().is_file()
-                && safe_name(&name, EXTENSIONS).as_deref() == Some(name.as_str())
-            {
-                Some(name)
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    names.sort();
-    names
+    list_ext(dir, EXTENSIONS)
 }
 
-pub fn store(dir: &Path, source: &Path) -> Result<String, String> {
-    let raw = source
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| "That file has no name.".to_string())?;
-    let safe = safe_name(raw, EXTENSIONS)
+/// Put a sound on a shelf. The desktop app stores every sound as FLAC. A page
+/// has one thread, so it stores the file as it came and stays responsive.
+pub fn store(dir: &Path, file: &Incoming) -> Result<String, String> {
+    let safe = safe_name(&file.name, EXTENSIONS)
         .ok_or_else(|| "Use an audio file: ogg, mp3, wav, m4a, aac, flac, or webm.".to_string())?;
-    let len = fs::metadata(source)
-        .map_err(|_| "That file could not be read.".to_string())?
-        .len();
-    if len == 0 {
-        return Err("The file was empty.".into());
-    }
-    if len > MAX_BYTES {
-        return Err("That loop is too large (24 MB max).".into());
-    }
-    fs::create_dir_all(dir).map_err(|_| "The audio folder could not be created.".to_string())?;
-    let ext = safe.rsplit('.').next().unwrap_or("");
-    if ext == "flac" {
-        fs::copy(source, dir.join(&safe))
-            .map_err(|_| "The loop could not be stored.".to_string())?;
+    let (stem, ext) = safe.rsplit_once('.').unwrap_or((&safe, ""));
+    if ext == "flac" || crate::net::IN_BROWSER {
+        shelf_files::write(&dir.join(&safe), &file.bytes)?;
         return Ok(safe);
     }
-    let stem = safe
-        .rsplit_once('.')
-        .map(|(stem, _)| stem)
-        .unwrap_or(safe.as_str());
     let name = format!("{stem}.flac");
-    let pcm = read_pcm(source)?;
-    let bytes = to_flac(&pcm)?;
-    let dest = dir.join(&name);
-    let partial = dir.join(format!(".{name}.part"));
-    if fs::write(&partial, &bytes).is_err() {
-        let _ = fs::remove_file(&partial);
-        return Err("The loop could not be stored.".into());
-    }
-    if fs::rename(&partial, &dest).is_err() {
-        let _ = fs::remove_file(&partial);
-        return Err("The loop could not be stored.".into());
-    }
+    let bytes = to_flac(&read_pcm(&file.name, &file.bytes)?)?;
+    shelf_files::write(&dir.join(&name), &bytes)?;
     Ok(name)
 }
 
-struct Brought {
+struct Pcm {
     samples: Vec<i32>,
     channels: usize,
     rate: usize,
 }
 
-fn read_pcm(path: &Path) -> Result<Brought, String> {
+fn read_pcm(name: &str, bytes: &[u8]) -> Result<Pcm, String> {
     use symphonia::core::audio::SampleBuffer;
     use symphonia::core::codecs::DecoderOptions;
     use symphonia::core::formats::FormatOptions;
@@ -158,10 +99,10 @@ fn read_pcm(path: &Path) -> Result<Brought, String> {
     use symphonia::core::meta::MetadataOptions;
     use symphonia::core::probe::Hint;
 
-    let file = fs::File::open(path).map_err(|_| "That file could not be read.".to_string())?;
-    let source = MediaSourceStream::new(Box::new(file), Default::default());
+    let bytes = std::io::Cursor::new(bytes.to_vec());
+    let source = MediaSourceStream::new(Box::new(bytes), Default::default());
     let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
+    if let Some((_, ext)) = name.rsplit_once('.') {
         hint.with_extension(&ext.to_ascii_lowercase());
     }
     let probed = symphonia::default::get_probe()
@@ -220,7 +161,7 @@ fn read_pcm(path: &Path) -> Result<Brought, String> {
     if samples.is_empty() || channels == 0 {
         return Err("That file could not be converted to FLAC.".into());
     }
-    Ok(Brought {
+    Ok(Pcm {
         samples,
         channels,
         rate,
@@ -232,7 +173,7 @@ fn pcm16(sample: f32) -> i32 {
     (sample.clamp(-1.0, 1.0) * 32767.0).round() as i32
 }
 
-fn to_flac(pcm: &Brought) -> Result<Vec<u8>, String> {
+fn to_flac(pcm: &Pcm) -> Result<Vec<u8>, String> {
     use flacenc::bitsink::ByteSink;
     use flacenc::component::BitRepr;
     use flacenc::error::Verify;
@@ -250,25 +191,22 @@ fn to_flac(pcm: &Brought) -> Result<Vec<u8>, String> {
     Ok(sink.as_slice().to_vec())
 }
 
-pub fn store_file(dir: &Path, source: &Path, extensions: &[&str]) -> Result<String, String> {
-    let raw = source
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| "That file has no name.".to_string())?;
-    let safe = safe_name(raw, extensions)
-        .ok_or_else(|| format!("Use a {} file.", extensions.join(", ")))?;
-    let len = fs::metadata(source)
-        .map_err(|_| "That file could not be read.".to_string())?
-        .len();
-    if len == 0 {
-        return Err("The file was empty.".into());
-    }
-    if len > MAX_BYTES {
-        return Err("That file is too large (24 MB max).".into());
-    }
-    fs::create_dir_all(dir).map_err(|_| "The library folder could not be created.".to_string())?;
-    fs::copy(source, dir.join(&safe)).map_err(|_| "The file could not be stored.".to_string())?;
+pub fn store_file(dir: &Path, file: &Incoming, extensions: &[&str]) -> Result<String, String> {
+    let safe = shelf_name(&file.name, extensions)?;
+    shelf_files::write(&dir.join(&safe), &file.bytes)?;
     Ok(safe)
+}
+
+/// Copy a file that is already on a shelf onto the one at `dir`.
+pub fn copy_file(dir: &Path, source: &Path, extensions: &[&str]) -> Result<String, String> {
+    let name = source.file_name().and_then(|name| name.to_str());
+    let safe = shelf_name(name.unwrap_or(""), extensions)?;
+    shelf_files::copy(source, &dir.join(&safe))?;
+    Ok(safe)
+}
+
+fn shelf_name(name: &str, extensions: &[&str]) -> Result<String, String> {
+    safe_name(name, extensions).ok_or_else(|| format!("Use a {} file.", extensions.join(", ")))
 }
 
 fn safe_name(name: &str, extensions: &[&str]) -> Option<String> {
@@ -763,7 +701,7 @@ pub fn sidecar(audio: &Path) -> PathBuf {
 
 /// Saved points, or a full-file loop when the sidecar is missing or unreadable.
 pub fn read_span(audio: &Path) -> LoopSpan {
-    let Ok(text) = fs::read_to_string(sidecar(audio)) else {
+    let Some(text) = shelf_files::read_text(&sidecar(audio)) else {
         return LoopSpan::full();
     };
     serde_json::from_str::<LoopFile>(&text)
@@ -792,7 +730,7 @@ pub fn write_span(audio: &Path, span: LoopSpan) -> Result<(), String> {
     let span = span.ordered();
     let body = serde_json::to_string_pretty(&LoopFile::from(span))
         .map_err(|_| "The loop points could not be saved.".to_string())?;
-    fs::write(sidecar(audio), format!("{body}\n"))
+    shelf_files::write(&sidecar(audio), format!("{body}\n").as_bytes())
         .map_err(|_| "The loop points could not be saved.".to_string())
 }
 
@@ -934,20 +872,16 @@ struct PlaylistFile {
 }
 
 pub fn playlists(dir: &Path) -> Vec<Playlist> {
-    let mut lists = fs::read_dir(dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.path().is_file() && is_playlist(&entry.path()))
-        .filter_map(|entry| read_playlist(&entry.path()))
-        .collect::<Vec<_>>();
-    lists.sort_by(|a, b| a.file.cmp(&b.file));
-    lists
+    shelf_files::names(dir)
+        .iter()
+        .map(|name| dir.join(name))
+        .filter(|path| is_playlist(path))
+        .filter_map(|path| read_playlist(&path))
+        .collect()
 }
 
 pub fn read_playlist(path: &Path) -> Option<Playlist> {
-    let text = fs::read_to_string(path).ok()?;
+    let text = shelf_files::read_text(path)?;
     let file = serde_json::from_str::<PlaylistFile>(&text).ok()?;
     let name = path.file_name()?.to_str()?.to_string();
     Some(Playlist {
@@ -992,7 +926,8 @@ fn write_playlist(path: &Path, takes: &[String], span: LoopSpan) -> Result<(), S
     };
     let text = serde_json::to_string_pretty(&body)
         .map_err(|_| "The playlist could not be saved.".to_string())?;
-    fs::write(path, format!("{text}\n")).map_err(|_| "The playlist could not be saved.".to_string())
+    shelf_files::write(path, format!("{text}\n").as_bytes())
+        .map_err(|_| "The playlist could not be saved.".to_string())
 }
 
 /// Group `first` with `more` under `{stem}.playlist.json`.
@@ -1011,12 +946,9 @@ pub fn create_playlist(
     let path = dir.join(&file);
     let mut takes = vec![first.to_string()];
     takes.extend(more.iter().cloned());
-    if path.is_file() {
-        if let Some(existing) = read_playlist(&path) {
-            takes.extend(existing.takes);
-        }
+    if let Some(existing) = read_playlist(&path) {
+        takes.extend(existing.takes);
     }
-    fs::create_dir_all(dir).map_err(|_| "The audio folder could not be created.".to_string())?;
     write_playlist(&path, &takes, span)?;
     Ok(file)
 }
@@ -1058,6 +990,7 @@ pub fn pick_take(takes: &[String], previous: &str, unit: f32) -> Option<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn gain_reaches_four_times_the_recording() {
@@ -1084,12 +1017,12 @@ mod tests {
         let wav = dir.join("Slipway Fog.wav");
         fs::write(&wav, tone_wav()).unwrap();
         let library = dir.join("library");
-        let name = store(&library, &wav).unwrap();
+        let name = store(&library, &Incoming::read(&wav)).unwrap();
         assert_eq!(name, "Slipway-Fog.flac");
         let stored = fs::read(library.join(&name)).unwrap();
         assert!(stored.starts_with(b"fLaC"));
         assert!(!library.join("Slipway-Fog.wav").exists());
-        let again = store(&library, &library.join(&name)).unwrap();
+        let again = store(&library, &Incoming::read(&library.join(&name))).unwrap();
         assert_eq!(again, "Slipway-Fog.flac");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1108,8 +1041,8 @@ mod tests {
         fs::create_dir_all(&library).unwrap();
         let mono = dir.join("bell.wav");
         fs::write(&mono, wav(1, &vec![8_000; 400])).unwrap();
-        let mono_name = store(&library, &mono).unwrap();
-        let mono_pcm = read_pcm(&library.join(&mono_name)).unwrap();
+        let mono_name = store(&library, &Incoming::read(&mono)).unwrap();
+        let mono_pcm = read_pcm(&mono_name, &fs::read(library.join(&mono_name)).unwrap()).unwrap();
         assert_eq!(mono_pcm.channels, 1);
 
         let mut stereo = Vec::new();
@@ -1119,8 +1052,8 @@ mod tests {
         }
         let wide = dir.join("nave.wav");
         fs::write(&wide, wav(2, &stereo)).unwrap();
-        let wide_name = store(&library, &wide).unwrap();
-        let wide_pcm = read_pcm(&library.join(&wide_name)).unwrap();
+        let wide_name = store(&library, &Incoming::read(&wide)).unwrap();
+        let wide_pcm = read_pcm(&wide_name, &fs::read(library.join(&wide_name)).unwrap()).unwrap();
         assert_eq!(wide_pcm.channels, 2);
         assert!(wide_pcm.samples[0] > 4_000, "left {}", wide_pcm.samples[0]);
         assert!(

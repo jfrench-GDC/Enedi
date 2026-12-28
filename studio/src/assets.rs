@@ -360,26 +360,11 @@ fn sound_roles(scene: &Scenario, name: &str) -> (bool, bool, bool) {
 }
 
 fn images(dir: &std::path::Path) -> Vec<String> {
-    let mut names = std::fs::read_dir(dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.ok())
-        .filter_map(|entry| {
-            let name = entry.file_name().to_str()?.to_string();
-            let ext = std::path::Path::new(&name)
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if entry.path().is_file() && IMAGES.contains(&ext.as_str()) {
-                Some(name)
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    names.sort();
+    let mut names = crate::shelf_files::names(dir);
+    names.retain(|name| {
+        name.rsplit_once('.')
+            .is_some_and(|(_, ext)| IMAGES.contains(&ext.to_ascii_lowercase().as_str()))
+    });
     names
 }
 

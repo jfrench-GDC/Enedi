@@ -69,38 +69,10 @@ fn source(path: &Path) -> Option<std::path::PathBuf> {
 
 #[cfg(target_arch = "wasm32")]
 fn source(path: &Path) -> Option<std::path::PathBuf> {
-    let text = path.to_str()?;
-    if text.starts_with(REMOTE) {
+    if path.to_str()?.starts_with("blob:") {
         return Some(path.to_path_buf());
     }
-    let inside = path
-        .strip_prefix(crate::hold::scenarios_dir())
-        .ok()?
-        .to_str()?;
-    Some(format!("{REMOTE}?path={}", crate::platform::encode(inside)).into())
-}
-
-#[cfg(target_arch = "wasm32")]
-const REMOTE: &str = "/api/studio/picture";
-
-/// `owner.yaml|name.jpg` art on disk, or the host's copy in the browser.
-fn art(owner: &str, name: &str) -> Option<std::path::PathBuf> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        if owner.is_empty() || name.is_empty() || name.contains(['/', '\\', '|']) {
-            return None;
-        }
-        Some(
-            format!(
-                "{REMOTE}?owner={}&name={}",
-                crate::platform::encode(owner),
-                crate::platform::encode(name)
-            )
-            .into(),
-        )
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    crate::audio::picture_path(owner, name)
+    crate::shelf_files::url(path).map(Into::into)
 }
 
 /// Decode scenario cover art stored as `scenario.yaml|image.jpg`.
@@ -110,13 +82,13 @@ pub fn open_scenario_art(art: &str) -> Option<Pixels> {
         return None;
     }
     let (file, name) = art.split_once('|')?;
-    open(&self::art(file, name)?)
+    open(&crate::audio::picture_path(file, name)?)
 }
 
 /// Card or cover art stored as `owner.yaml|image.jpg`, decoded for a plate `width` points wide.
 pub fn open_scenario_art_at(art: &str, width: f32) -> Option<Pixels> {
     let (file, name) = art.trim().split_once('|')?;
-    open_at(&self::art(file, name)?, width)
+    open_at(&crate::audio::picture_path(file, name)?, width)
 }
 
 /// Cover for a ruleset: chosen `art` first, else the built-in plate.
@@ -130,7 +102,7 @@ pub fn open_book_cover(art: &str, book_id: &str) -> Option<Pixels> {
 /// Built-in ruleset covers (`library.art/rulesets/`). One plate per book.
 pub fn open_ruleset_art(book_id: &str) -> Option<Pixels> {
     let name = ruleset_cover_file(book_id)?;
-    open(&art(crate::assets::LIBRARY, name)?)
+    open(&crate::audio::picture_path(crate::assets::LIBRARY, name)?)
 }
 
 fn ruleset_cover_file(book_id: &str) -> Option<&'static str> {

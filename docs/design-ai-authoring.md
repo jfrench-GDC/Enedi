@@ -31,8 +31,8 @@ Invariant (same spirit as the AI GM): **propose → validate → commit**. The m
 
 | Surface | Path | Role |
 |--------|------|------|
-| Scenario editor | `engine/dmcore/web/editor.html` | Graph board for locations/exits; inspectors for NPCs, items, facts, objectives, encounters, setup, starting place, scenario `voice` |
-| Rules editor | `engine/dmcore/web/rules.html` | Rulebook shelf/chapters; cards, tables, resolutions, rails, profile `voice`; saves JSON overlays |
+| Scenario editor | `studio/src/board.rs`, `studio/src/inspect.rs` (served at `/edit`) | Graph board for locations/exits; inspectors for NPCs, items, facts, objectives, encounters, setup, starting place, scenario `voice` |
+| Rules editor | `studio/src/rules.rs`, `studio/src/paper.rs` (served at `/rules`) | Rulebook shelf/chapters; cards, tables, resolutions, rails, profile `voice`; saves JSON overlays |
 | Author API | `engine/dmcore/author.py` | Load / merge `EDITABLE` fields / `check_document` / `save_document` |
 | Optional chat-assist | (new, editor-adjacent) | Natural-language briefs (“add a sealed letter in the vestry known only to Mabel”) that emit patch ops; never a separate save path |
 
@@ -175,8 +175,8 @@ Stopship for assist: any apply that writes without showing a diff, any accept th
 | Artifact | Path |
 |----------|------|
 | Scenario merge / validate / save | [`engine/dmcore/author.py`](../engine/dmcore/author.py) |
-| Scenario editor UI | [`engine/dmcore/web/editor.html`](../engine/dmcore/web/editor.html) |
-| Rules book UI | [`engine/dmcore/web/rules.html`](../engine/dmcore/web/rules.html) |
+| Scenario editor UI | [`studio/src/board.rs`](../studio/src/board.rs) |
+| Rules book UI | [`studio/src/rules.rs`](../studio/src/rules.rs) |
 | Scenario schema + `validate` / `CLOCK_VERBS` | [`engine/dmcore/scenario.py`](../engine/dmcore/scenario.py) |
 | Profile merge, overlays, `PROFILES` | [`engine/dmcore/systems.py`](../engine/dmcore/systems.py) |
 | Book compose / overlay store | [`engine/dmcore/book.py`](../engine/dmcore/book.py) |

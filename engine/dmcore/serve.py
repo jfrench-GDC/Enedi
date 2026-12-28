@@ -199,8 +199,12 @@ def procedure_projection(host) -> dict:
 # Host-only faces: set dm_gm so multi-seat players holding the join token
 # cannot read every sheet or call scenario/reset/ruleset mutations.
 _GM_PATHS = frozenset({"/gm", "/edit", "/app", "/studio", "/rules", "/classic/gm"})
-# Studio's browser build replaces these faces when it has been built.
-_STUDIO_PAGES = frozenset({"/", "/play", "/console", "/join", "/gm"})
+# Studio's browser build is these pages: the host's library, board and rules.
+_STUDIO_ONLY = frozenset({"/app", "/studio", "/edit", "/rules"})
+# It also replaces the table's own faces when it has been built.
+_STUDIO_PAGES = _STUDIO_ONLY | {"/", "/play", "/console", "/join", "/gm"}
+_STUDIO_MISSING = ("Studio's browser version is not built on this host. "
+                   "Open Studio on the desktop, or build it with studio/web/build.sh.")
 _GZIPPED: dict[Path, tuple[str, bytes]] = {}
 _GZIP_LOCK = threading.Lock()
 
@@ -860,15 +864,6 @@ class App:
         except OSError:
             return ("<!doctype html><meta name=viewport content='width=device-width'>"
                     "<h1>dmcore/web/index.html is missing</h1>")
-
-    @staticmethod
-    def _load_editor() -> str:
-        path = WEB_DIR / "editor.html"
-        try:
-            return path.read_text(encoding="utf-8")
-        except OSError:
-            return ("<!doctype html><meta name=viewport content='width=device-width'>"
-                    "<h1>dmcore/web/editor.html is missing</h1>")
 
     @staticmethod
     def _load_page(name: str) -> str:
@@ -4208,14 +4203,19 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             role-scoped table, only the host."""
             return self._token_ok() and (not app.guest_token or self._is_gm())
 
-        def _studio_body(self) -> dict | None:
+        def _raw_body(self, limit: int) -> bytes | None:
             try:
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 length = 0
-            if length > studio_web.RELAY_LIMIT:
+            if length > limit:
                 return None
-            raw = self.rfile.read(length) if length > 0 else b"{}"
+            return self.rfile.read(length) if length > 0 else b""
+
+        def _studio_body(self) -> dict | None:
+            raw = self._raw_body(studio_web.RELAY_LIMIT)
+            if raw is None:
+                return None
             try:
                 body = json.loads(raw or b"{}")
             except json.JSONDecodeError:
@@ -4237,16 +4237,38 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 elif route == "pack-file":
                     self._json(200, studio_web.pack_file(first("path"), first("file")))
                 elif route == "rules":
-                    self._json(200, studio_web.rules_catalog())
-                elif route == "picture":
-                    found = studio_web.picture(first("owner"), first("name"), first("path"))
-                    if found is None:
-                        self._json(404, {"error": "no such picture"})
+                    self._json(200, studio_web.rules_files())
+                elif route == "assets":
+                    self._json(200, studio_web.asset_files())
+                elif route == "asset":
+                    try:
+                        status, mime, headers, data = studio_web.asset(
+                            first("path"), self.headers.get("Range") or "")
+                    except ValueError as exc:
+                        self._json(404, {"error": str(exc)})
                     else:
-                        self._send(200, found.read_bytes(), studio_web.picture_type(found),
-                                   {"Cache-Control": "private, max-age=300"})
+                        self._send(status, data, mime, headers)
                 else:
                     self._json(404, {"error": "not found"})
+            except (OSError, ValueError) as exc:
+                self._json(400, {"error": str(exc)})
+
+        def _studio_writer(self) -> bool:
+            if self._studio_reader() and self._is_gm():
+                return True
+            self._json(403, {"error": "open the table's /gm page to change the host's files"})
+            return False
+
+        def _studio_upload(self, path: str) -> None:
+            """A picture or sound, sent as itself."""
+            if not self._studio_writer():
+                return
+            data = self._raw_body(studio_web.ASSET_LIMIT)
+            if data is None:
+                self._json(400, {"error": "That file is too large (24 MB max)."})
+                return
+            try:
+                self._json(200, studio_web.write_asset(path, data))
             except (OSError, ValueError) as exc:
                 self._json(400, {"error": str(exc)})
 
@@ -4264,31 +4286,14 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 except OSError:
                     self._json(502, {"error": "the Enedi platform did not answer"})
                 return
-            if not self._studio_reader():
-                self._json(403, {"error": "the host's library is for the host"})
+            if not self._studio_writer():
                 return
-            if studio_web.writes(route, body) and not self._is_gm():
-                self._json(403, {"error": "open the table's /gm page to change the host's files"})
+            save = studio_web.WRITES.get(route)
+            if save is None:
+                self._json(404, {"error": "not found"})
                 return
-            payload = body.get("payload")
             try:
-                if route == "catalog":
-                    result = studio_web.catalog(str(body.get("action") or ""), payload)
-                elif route == "author":
-                    result = studio_web.author(body)
-                elif route == "pack":
-                    result = studio_web.pack(str(body.get("action") or ""), payload)
-                elif route == "create-scenario":
-                    result = studio_web.create_scenario(body)
-                elif route == "scenario":
-                    result = studio_web.write_scenario(body)
-                elif route == "scenario-copy":
-                    result = studio_web.copy_scenario(body)
-                elif route == "scenario-import":
-                    result = studio_web.import_scenario(body)
-                else:
-                    self._json(404, {"error": "not found"})
-                    return
+                result = save(body)
             except (OSError, ValueError) as exc:
                 self._json(400, {"error": str(exc)})
                 return
@@ -4383,10 +4388,6 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                 "/console": app._load_index(),
                 "/join": app._load_page("join.html"),
                 "/gm": app._load_gm(),
-                "/edit": app._load_editor(),
-                "/app": app._load_page("app.html"),
-                "/studio": app._load_page("app.html"),
-                "/rules": app._load_page("rules.html"),
                 "/ui.js": app._load_page("ui.js"),
                 "/dice.js": app._load_page("dice.js"),
                 "/commands.js": app._load_page("commands.js"),
@@ -4401,6 +4402,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             }.get(parsed.path)
             if studio_web is not None and parsed.path in _STUDIO_PAGES:
                 page = (studio_web / "index.html").read_text(encoding="utf-8")
+            missing = page is None and parsed.path in _STUDIO_ONLY
+            if missing:
+                page = _STUDIO_MISSING
             if page is not None:
                 is_asset = parsed.path.endswith(".js") or parsed.path.endswith(".css")
                 supplied = (parse_qs(parsed.query).get("k") or [None])[0]
@@ -4414,6 +4418,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     return
                 if app.guest_token and parsed.path in _GM_PATHS and role != "host":
                     self._send(403, b"Open this page with the host credential.", "text/plain; charset=utf-8")
+                    return
+                if missing:
+                    self._send(404, page.encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 extra = {}
                 cookies = []
@@ -4681,6 +4688,9 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             path = urlparse(self.path).path
             # Studio's browser build: host tools and the platform relay run
             # outside the engine lock, like uploads.
+            if path == "/api/studio/asset":
+                self._studio_upload((parse_qs(urlparse(self.path).query).get("path") or [""])[0])
+                return
             if path == "/api/platform" or path.startswith("/api/studio/"):
                 self._studio_post(path.removeprefix("/api/studio/").removeprefix("/api/"))
                 return

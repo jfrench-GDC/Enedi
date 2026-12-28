@@ -928,11 +928,13 @@ fn write_http(
 fn write_desk(stream: &mut TcpStream, reply: crate::native_desk::DeskReply) -> Result<(), String> {
     let reason = match reply.status {
         200 => "OK",
+        206 => "Partial Content",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
         409 => "Conflict",
         413 => "Content Too Large",
+        416 => "Range Not Satisfiable",
         502 => "Bad Gateway",
         _ => "Error",
     };

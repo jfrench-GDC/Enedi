@@ -3,11 +3,11 @@
 **Retired palette.** New web and Studio paint follows `design/DESIGN.md`: the marketing light press (bone `#F5E8D0`, ink `#181511`, oxblood `#851F1B`) and the standing-stone assets in `site/assets/enedi/`. The tokens below are the previous navy, brass, Fraunces, and Outfit theme. Do not extend them.
 
 Carbon-style **role tokens** from that previous theme: ink, bone, brass, Fraunces, and Outfit.
-Applies to the player controller (`index.html`, `tokens.css`, `ui.css`), Library (`app.html`), Join (`join.html`), and GM (`gm.html`). Rules (`rules.html`) and the scenario editor (`editor.html`) use the same palette in their own sheets.
+Applies to the player controller (`index.html`, `tokens.css`, `ui.css`), Join (`join.html`), and GM (`gm.html`).
 
 Character portraits: PC/NPC `portrait` (filename under `scenario.portraits` or an `http(s)` URL), served at `/portrait/…`, editable in the scenario editor Characters page and NPC inspector. Create and You sheet reserve a portrait frame (image or monogram).
 
-Rules editor chrome and `shell.css` are out of scope until a later pass.
+
 
 ## Theme terms (Carbon)
 
