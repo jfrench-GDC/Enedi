@@ -107,6 +107,12 @@ Use [the family inventory](native-dependencies.md). Migrate one complete player 
 - [ ] For each supported profile prove actual Rust routing, seeded success, miss, refusal, interruption, retry and reload with Python evaluation disabled. Compare legal actions, visible and hidden state, effects and history. Classify non-runnable books explicitly. Add a CI failure for an unclassified profile or fallback.
 - [ ] Run CP-01 through CP-09 on the installed runtime. Verify original dice, deckbuilding and cooperative projects alongside Dicebound.
 
+### After the current M2 routes land
+
+Keep the [blank-book playable games queue](blank-book-playable-games.md) blocked while any current M2 route remains open. M2.1 combat is already queued. The linked plan sequences the remaining Studio procedures, separates named travel from eight forms of board movement, and defines the seated proof for each. The [additional procedure catalogue](blank-book-procedures.md) covers setup through campaign carryover, including hidden decisions, alternative turn structures and author-defined endings. The [32-game stress test](blank-book-stress-test.md) adds decision-level cases and eight workstreams. The [boss campaigns](blank-book-boss-campaigns.md) and [ten further campaign tests](blank-book-campaign-tests.md) extend the review to 44 titles and rulesets. [Solitaire and programmed movement](blank-book-solitaire-and-programs.md) add five comparisons, bringing the total to 49.
+
+The [BGG Top 100 register](blank-book-bgg-top-100.md) adds a dated comparison with overlapping titles and six extensions. The [RPGGeek Top 100 register](blank-book-rpggeek-top-100.md) adds eight extensions and three RPG playthroughs. The [BGG Card Game review](blank-book-card-games.md) adds a separate ranked 100, trading and living card game tests and eight extensions. The [wargames and miniatures review](blank-book-wargames.md) adds 100 ranked decisions, eleven extensions and playable briefs for three miniature systems and a linked campaign. These plans leave milestone sign-offs and locked requirements unchanged.
+
 ## M3 — Native persistence and compatibility
 
 - [x] Transfer StateStore, Archive, SQLite migrations, content versions, campaign snapshots, command identities, pending prompts, event logs and replay traversal to Rust. Keep the current database readable. Give each campaign one writer during transition.
