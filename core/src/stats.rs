@@ -358,6 +358,8 @@ pub fn query(db: &str, root: &str, args: &[String]) -> Result<Option<Value>, Str
     ) {
         return Ok(None);
     }
+    let catalog = catalog_games(db, args, root);
+    let db = catalog.as_deref().unwrap_or(db);
     let path = if Path::new(db).is_file() || cmd == "batch" {
         db
     } else {
@@ -365,11 +367,11 @@ pub fn query(db: &str, root: &str, args: &[String]) -> Result<Option<Value>, Str
     };
     let mut store = Store::open(path)?;
     if cmd == "batch" {
-        return batch_playtests(&mut store, root, args).map(Some);
+        return batch_playtests(store, db, root, args).map(Some);
     }
     store.begin_read()?;
     let result = if cmd == "replay" {
-        replay_campaign(&store, args)
+        replay_campaign(&store, db, args)
     } else {
         run_query(&store, root, args, cmd)
     };
@@ -377,11 +379,57 @@ pub fn query(db: &str, root: &str, args: &[String]) -> Result<Option<Value>, Str
     result.map(Some)
 }
 
-fn run_query(store: &Store, root: &str, args: &[String], cmd: &str) -> Result<Value, String> {
-    let scenario_path = flag(args, "--scenario").map(str::to_string).or_else(|| {
-        let id = flag(args, "--scenario-id")?;
-        find_scenario(root, id)
+/// The file that holds catalogue games, when it has the game or the scenario
+/// that is asked for. The native host keeps those games beside its own file.
+fn catalog_games(db: &str, args: &[String], root: &str) -> Option<String> {
+    let beside = crate::catalog_worker::catalog_database(db);
+    if !Path::new(&beside).is_file() {
+        return None;
+    }
+    let store = Store::open(&beside).ok()?;
+    let held = |column: &str, id: &str| {
+        let sql = format!("SELECT COUNT(*) FROM campaigns WHERE {column} = ?1");
+        let count = store.conn.query_row(&sql, [id], |row| row.get::<_, i64>(0));
+        count.is_ok_and(|count| count > 0)
+    };
+    let scenario = flag(args, "--scenario-id").map(str::to_string).or_else(|| {
+        let doc = scenario_document(flag(args, "--scenario")?).ok()?;
+        doc["id"].as_str().map(str::to_string)
     });
+    let found = match (flag(args, "--campaign"), scenario) {
+        (Some(campaign), _) => held("id", campaign),
+        (None, Some(id)) => {
+            held("scenario_id", &id)
+                || scenario_path(args, root)
+                    .is_some_and(|path| play_document(&path, &Value::Null).is_none())
+        }
+        (None, None) => false,
+    };
+    found.then_some(beside)
+}
+
+fn scenario_path(args: &[String], root: &str) -> Option<String> {
+    flag(args, "--scenario")
+        .map(str::to_string)
+        .or_else(|| find_scenario(root, flag(args, "--scenario-id")?))
+}
+
+/// The procedures a scenario plays: its own, or the ones its ruleset holds.
+fn play_document(path: &str, doc: &Value) -> Option<Value> {
+    let runs = |document: &Value| {
+        document["procedures"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    };
+    if runs(&doc["procedures"]) {
+        return Some(doc["procedures"].clone());
+    }
+    let campaign = crate::scenario_seed::campaign_from_scenario(Path::new(path), "table").ok()?;
+    Some(campaign["document"].clone()).filter(runs)
+}
+
+fn run_query(store: &Store, root: &str, args: &[String], cmd: &str) -> Result<Value, String> {
+    let scenario_path = scenario_path(args, root);
     let doc = scenario_path
         .as_deref()
         .and_then(|path| scenario_document(path).ok())
@@ -1362,7 +1410,7 @@ fn sql_to_json(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Value>
     }
 }
 
-fn replay_campaign(store: &Store, args: &[String]) -> Result<Value, String> {
+fn replay_campaign(store: &Store, db: &str, args: &[String]) -> Result<Value, String> {
     let campaign_id = flag(args, "--campaign").ok_or("--campaign required")?;
     let meta = campaign_metadata(&store.conn, campaign_id)?;
     let campaign = store.load_campaign(campaign_id)?;
@@ -1408,10 +1456,22 @@ fn replay_campaign(store: &Store, args: &[String]) -> Result<Value, String> {
     if let Some(document) = procedure {
         return replay_procedure(&campaign, &meta, &document, &actions, seed.as_i64());
     }
-    Ok(json!({
-        "ok": false,
-        "reason": "catalog_engine_unavailable",
-        "message": "Catalog campaigns cannot be replayed until the catalog engine runs in Rust",
+    let scenario = meta["scenario_id"].as_str().unwrap_or("");
+    let command = [
+        "--cmd",
+        "replay",
+        "--scenario-id",
+        scenario,
+        "--campaign",
+        campaign_id,
+    ];
+    let played = crate::catalog_worker::stats(db, &command.map(String::from));
+    Ok(played.unwrap_or_else(|message| {
+        json!({
+            "ok": false,
+            "reason": "catalog_engine_unavailable",
+            "message": message,
+        })
     }))
 }
 
@@ -1529,11 +1589,13 @@ fn procedure_spec(spec: &Value) -> Value {
     spec.clone()
 }
 
-fn batch_playtests(store: &mut Store, root: &str, args: &[String]) -> Result<Value, String> {
-    let scenario_path = flag(args, "--scenario").map(str::to_string).or_else(|| {
-        let id = flag(args, "--scenario-id")?;
-        find_scenario(root, id)
-    });
+fn batch_playtests(
+    mut store: Store,
+    db: &str,
+    root: &str,
+    args: &[String],
+) -> Result<Value, String> {
+    let scenario_path = scenario_path(args, root);
     let doc = scenario_path
         .as_deref()
         .and_then(|path| scenario_document(path).ok())
@@ -1544,15 +1606,20 @@ fn batch_playtests(store: &mut Store, root: &str, args: &[String]) -> Result<Val
         .or_else(|| flag(args, "--scenario-id"))
         .unwrap_or("")
         .to_string();
-    if doc
-        .get("procedures")
-        .and_then(|document| document.get("procedures"))
-        .is_none()
-    {
-        return Err(
-            "Catalog scenarios cannot be batch-played until the catalog engine runs in Rust".into(),
-        );
-    }
+    let path = scenario_path.ok_or("The scenario file was not found.")?;
+    let path = crate::catalog_worker::absolute(&path);
+    let path = path.to_string_lossy().into_owned();
+    let Some(document) = play_document(&path, &doc) else {
+        drop(store);
+        let mut command = vec!["--scenario".into(), path, "--no-llm".into()];
+        for name in ["--cmd", "--n-det", "--n-live", "--step-cap"] {
+            if let Some(value) = flag(args, name) {
+                command.extend([name.to_string(), value.to_string()]);
+            }
+        }
+        return crate::catalog_worker::stats(db, &command);
+    };
+    let store = &mut store;
     let n_det = flag(args, "--n-det")
         .and_then(|text| text.parse::<i64>().ok())
         .unwrap_or(5)
@@ -1572,10 +1639,10 @@ fn batch_playtests(store: &mut Store, root: &str, args: &[String]) -> Result<Val
         runs.push(run_one(
             store,
             &doc,
+            &document,
             &scenario_id,
             &revision,
             Some(10_000 + index),
-            true,
             step_cap,
         )?);
     }
@@ -1583,10 +1650,10 @@ fn batch_playtests(store: &mut Store, root: &str, args: &[String]) -> Result<Val
         runs.push(run_one(
             store,
             &doc,
+            &document,
             &scenario_id,
             &revision,
             None,
-            false,
             step_cap,
         )?);
     }
@@ -1603,12 +1670,13 @@ fn batch_playtests(store: &mut Store, root: &str, args: &[String]) -> Result<Val
 fn run_one(
     store: &mut Store,
     doc: &Value,
+    document: &Value,
     scenario_id: &str,
     revision: &str,
     seed: Option<i64>,
-    deterministic: bool,
     step_cap: i64,
 ) -> Result<Value, String> {
+    let deterministic = seed.is_some();
     let campaign_id = format!(
         "camp-{}",
         std::time::SystemTime::now()
@@ -1621,16 +1689,9 @@ fn run_one(
         .and_then(Value::as_str)
         .unwrap_or("");
     let ruleset = doc.get("ruleset").and_then(Value::as_str).unwrap_or("");
-    let document = doc.get("procedures").cloned();
-    let catalog = document
-        .as_ref()
-        .and_then(|document| document.get("procedures"))
-        .is_none();
-    let runtime = document
-        .as_ref()
-        .map(|document| json!({"kind": "procedures", "document": document}));
+    let runtime = json!({"kind": "procedures", "document": document});
     let mut session = json!({
-        "document": document.clone().unwrap_or(json!({"procedures": []})),
+        "document": document,
         "seed": seed,
         "location": start,
         "status": "active",
@@ -1649,13 +1710,9 @@ fn run_one(
         "procedure_state": {},
     }))?;
     let mut steps = 0;
-    let mut stop_reason = if catalog {
-        "catalog_engine_unavailable"
-    } else {
-        "step_cap"
-    };
+    let mut stop_reason = "step_cap";
     let mut chooser = json!({"heuristic": 0, "llm": 0});
-    while !catalog && steps < step_cap {
+    while steps < step_cap {
         steps += 1;
         let status = session
             .get("status")
@@ -1716,7 +1773,7 @@ fn run_one(
         "scenario_revision": revision,
         "play_source": "scripted",
         "chooser": chooser,
-        "replayable": deterministic && seed.is_some(),
+        "replayable": deterministic,
     }))
 }
 
@@ -2009,7 +2066,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_replay_and_batch_refuse_until_the_catalog_engine_runs_in_rust() {
+    fn catalog_replay_and_batch_say_when_their_engine_cannot_run() {
         let db = temp_db("catalog-replay");
         let mut store = Store::open(&db).unwrap();
         let document = json!({
