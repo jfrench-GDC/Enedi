@@ -303,3 +303,135 @@ fn requirement_28_a_scenario_keeps_itself_from_import_to_a_reopened_table() {
     assert_eq!(saved["scenario"]["npcs"][0]["portrait"], "mara.png");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// One request to a running host, as the status and the JSON it answered.
+fn ask_desk(
+    port: u16,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> (u16, Value) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let body = body.map(Value::to_string).unwrap_or_default();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nCookie: dm_token={token}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, serde_json::from_str(body).unwrap_or(Value::Null))
+}
+
+#[test]
+fn requirement_28_a_design_edit_saves_the_file_and_the_game_goes_on_with_it() {
+    let root = std::env::temp_dir().join(format!("enedi-design-28-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let path = root.join("scenarios/harbour.yaml");
+    let journal = root.join("scenarios/harbour_journal.yaml");
+    let (main, entries) = HARBOUR.split_once("journal:\n").unwrap();
+    let (entries, party) = entries.split_once("party:\n").unwrap();
+    let procedures = "procedures:\n- id: ask\n  steps:\n  - {op: emit, event: learn, for: scenario, payload: {fact: tide-table}}\n";
+    put(
+        &path,
+        &format!("{main}journal_file: harbour_journal.yaml\nparty:\n{party}{procedures}"),
+    );
+    put(&journal, &format!("journal:\n{entries}"));
+
+    let database = root.join("table.sqlite");
+    let database = database.to_str().unwrap();
+    let seed = campaign_from_scenario(&path, "harbour").unwrap();
+    let mut table = Table::open(database, "harbour", seed);
+    table.host = table.host.with_scenario(path.to_str().unwrap(), false);
+    table.does("ada", json!({"type": "examine", "feature": "crate"}));
+    table.does("ada", json!({"type": "take", "item": "ledger"}));
+    let host = std::sync::Arc::new(table.host);
+    let listener = enedi_core::native_host::serve(host.clone(), "127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn({
+        let host = host.clone();
+        move || enedi_core::native_host::serve_forever(host, listener)
+    });
+    let files = || {
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+        (read(&path), read(&journal))
+    };
+    let campaign = || host.snapshot()["campaigns"]["harbour"].clone();
+    let save = |body: Value| ask_desk(port, "host", "POST", "/api/scenario", Some(&body));
+
+    for method in ["GET", "POST"] {
+        let (status, body) = ask_desk(port, "guest", method, "/api/scenario", None);
+        assert_eq!(status, 403, "{body}");
+        assert!(!body.to_string().contains("SMUGGLER"), "{body}");
+    }
+    let (status, page) = ask_desk(port, "host", "GET", "/api/scenario", None);
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["document"]["journal"].as_array().unwrap().len(), 3);
+    let (before, playing) = (files(), campaign());
+
+    // Each of these is refused, and neither the files nor the game move.
+    let mut edit = page["document"].clone();
+    edit["title"] = json!("The Drowned Harbour");
+    edit["genre"] = json!("gothic");
+    edit["locations"][0]["description"] = json!("The boards are under water.");
+    edit["journal"][1]["text"] = json!("ENTRY-REWRITTEN");
+    let mut broken = edit.clone();
+    broken["locations"][0]["exits"] = json!(["nowhere"]);
+    let mut nameless = edit.clone();
+    nameless["genre"] = json!("cyberpunk");
+    let mut taken = edit.clone();
+    taken["items"] = json!([]);
+    let mut other_rules = edit.clone();
+    other_rules["ruleset"] = json!("fate");
+    for (document, says) in [
+        (&broken, "nowhere"),
+        (&nameless, "genre"),
+        (&taken, "ledger"),
+        (&other_rules, "rule set"),
+    ] {
+        let (status, body) = save(json!({"document": document, "revision": page["revision"]}));
+        assert_eq!(status, 400, "{says}: {body}");
+        assert!(body["error"].as_str().unwrap().contains(says), "{body}");
+    }
+    let (status, stale) = save(json!({"document": edit, "revision": "stale"}));
+    assert_eq!(status, 409, "{stale}");
+    let dry = json!({"document": broken, "revision": page["revision"], "dry": true});
+    let (status, checked) = save(dry);
+    assert_eq!((status, &checked["ok"]), (200, &json!(false)), "{checked}");
+    assert_eq!(files(), before);
+    assert_eq!(campaign(), playing);
+
+    // A good edit is in both files, and in the game that is being played.
+    let (status, saved) = save(json!({"document": edit, "revision": page["revision"]}));
+    assert_eq!(status, 200, "{saved}");
+    let (main, words) = files();
+    assert!(
+        main.contains("Drowned") && main.contains("procedures:"),
+        "{main}"
+    );
+    assert!(!main.contains("ENTRY-REWRITTEN") && words.contains("ENTRY-REWRITTEN"));
+    let (_, again) = ask_desk(port, "host", "GET", "/api/scenario", None);
+    assert_eq!(again["revision"], saved["revision"]);
+    assert_eq!(again["document"], saved["document"]);
+    let live = campaign();
+    assert_eq!(live["title"], "The Drowned Harbour");
+    assert_eq!(live["progress"], playing["progress"]);
+    assert_eq!(live["document"], playing["document"]);
+    let (_, state) = ask_desk(port, "host", "GET", "/api/state", None);
+    assert!(state.to_string().contains("under water"), "{state}");
+
+    // The table opens again on the edited scenario.
+    let kept = campaign_from_scenario(&path, "harbour").unwrap();
+    assert_eq!(kept["scenario_revision"], live["scenario_revision"]);
+    assert_eq!(
+        saved_campaign(database, "harbour").unwrap()["scenario"],
+        live["scenario"]
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}

@@ -1502,6 +1502,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_scenario_may_name_every_genre_the_desk_has_words_for() {
+        let named: Vec<&str> = GENRES.iter().map(|words| words.genre).collect();
+        assert_eq!(named, crate::content::GENRES);
+    }
+
+    #[test]
     fn a_formula_reads_as_the_table_reads_it() {
         let top = |formula| roll(formula, Ok).map(|rolled| rolled["total"].clone());
         assert_eq!(top("d12"), Ok(json!(12)));

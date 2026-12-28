@@ -61,6 +61,7 @@ pub mod resolution;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod rules_file;
 pub mod scenario_check;
+pub mod scenario_edit;
 pub mod scenario_file;
 pub mod scenario_play;
 #[cfg(not(target_arch = "wasm32"))]
