@@ -298,7 +298,7 @@ fn the_other_seat_plays_on_while_the_model_writes() {
 }
 
 #[test]
-fn requirement_24_a_reply_can_be_stopped_and_arrives_to_nobody() {
+fn a_reply_can_be_stopped_and_arrives_to_nobody() {
     let model = model();
     let table = table("stopped", ai(&model.url));
     let mut ada = Browser::seated(&table, "ada");

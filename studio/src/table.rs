@@ -372,6 +372,8 @@ pub struct DeskNote {
     pub message: Option<String>,
     /// True when this note is the reply to a desk action, not a plain refresh.
     pub acted: bool,
+    /// The line that got no reply, for the box it was typed in.
+    pub unsaid: Option<String>,
 }
 
 /// A scenario document fetched or saved for the in-play editor.
@@ -624,6 +626,12 @@ async fn drain() {
         }
         let mut note = run_job(&job).await;
         note.acted = job.action.is_some();
+        note.unsaid = job
+            .action
+            .as_ref()
+            .filter(|(path, _)| path == "/api/turn" && note.error.is_some())
+            .and_then(|(_, body)| serde_json::from_str::<Value>(body).ok())
+            .and_then(|body| body["text"].as_str().map(str::to_owned));
         *inbox()
             .inflight
             .lock()
