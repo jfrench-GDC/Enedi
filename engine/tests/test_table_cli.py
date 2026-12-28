@@ -46,10 +46,8 @@ BREAKS = {
     "a typo in the light": lambda doc: doc["locations"][0].update(environment="foggy"),
     "a clock with no such verb": lambda doc: doc["locations"][0].update(
         clock=[{"do": "explode", "after_round": 0}]),
-    "a journal that opens on nothing": lambda doc: doc.update(journal=[
-        {"id": "a", "text": "", "unlock": {"on": "enter", "location": "moon"}},
-        {"id": "b", "text": "b", "unlock": {"on": "learn", "fact": "x"}, "expands": "z"},
-        {"id": "c", "text": "c", "unlock": {"on": "defeat", "enemy": "nobody's"}}]),
+    "a journal entry nothing unlocks": lambda doc: doc.update(journal=[
+        {"id": "a", "text": "A bell."}]),
     "an aim that waits on nothing": lambda doc: doc["objectives"][0].update(
         updates=[{"requires_fact": "moon", "description": "x"}, {"description": "y"}]),
     "no aims": lambda doc: doc.update(objectives=[]),

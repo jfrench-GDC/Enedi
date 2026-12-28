@@ -109,128 +109,11 @@ fn lessons(value: &Value, taught: &mut BTreeSet<String>) {
 }
 
 fn journal(document: &Value, out: &mut Vec<String>) {
-    let mut seen = BTreeSet::new();
-    for entry in rows(document, "journal").filter(|row| row.is_object()) {
-        let id = text(entry, "id").trim();
-        if id.is_empty() {
-            out.push("journal entry without an id".into());
-            continue;
-        }
-        let name = quoted(id);
-        seen.insert(id);
-        if text(entry, "text").trim().is_empty() {
-            out.push(format!("journal entry {name} has no text"));
-        }
-        let Some(unlock) = entry
-            .get("unlock")
-            .filter(|unlock| unlock.as_object().is_some_and(|map| !map.is_empty()))
-        else {
-            out.push(format!("journal entry {name} has no unlock trigger"));
-            continue;
-        };
-        if let Some(problem) = trigger(document, unlock) {
-            match problem.strip_prefix("warning: ") {
-                Some(rest) => out.push(format!("warning: journal entry {name} {rest}")),
-                None => out.push(format!("journal entry {name} {problem}")),
-            }
-        }
-    }
-    for entry in rows(document, "journal") {
-        let parent = text(entry, "expands").trim();
-        if !parent.is_empty() && !seen.contains(parent) {
-            out.push(format!(
-                "journal entry {} expands unknown entry {}",
-                quoted(text(entry, "id")),
-                quoted(parent)
-            ));
-        }
-    }
-}
-
-fn trigger(document: &Value, unlock: &Value) -> Option<String> {
-    let on = text(unlock, "on").trim();
-    let names = |field: &str| text(unlock, field).trim().to_string();
-    let (field, known, found) = match on {
-        "start" => return None,
-        "enter" => {
-            let place = names("location");
-            let found = find(document, "locations", &place).is_some();
-            ("location", place, found)
-        }
-        "read" => {
-            let item = names("item");
-            let found = find(document, "items", &item).is_some();
-            ("item", item, found)
-        }
-        "talk" => {
-            let person = names("npc");
-            let found = find(document, "npcs", &person).is_some();
-            ("npc", person, found)
-        }
-        "examine" | "recall" => {
-            let feature = names("feature");
-            let found = rows(document, "locations")
-                .flat_map(|place| rows(place, "features"))
-                .any(|row| text(row, "id") == feature);
-            ("feature", feature, found)
-        }
-        "learn" => {
-            let fact = names("fact");
-            let found = rows(document, "facts").any(|row| text(row, "id") == fact);
-            ("fact", fact, found)
-        }
-        "see_enemy" | "defeat" => {
-            let enemy = names("enemy");
-            if enemy.is_empty() {
-                return Some(format!("{on} trigger names no enemy"));
-            }
-            return (!fights(document, &enemy)).then(|| {
-                format!(
-                    "warning: {on} trigger names enemy {}, which no encounter holds",
-                    quoted(&enemy)
-                )
-            });
-        }
-        // The importer refuses any other trigger.
-        _ => return None,
-    };
-    (known.is_empty() || !found)
-        .then(|| format!("{on} trigger names unknown {field} {}", quoted(&known)))
-}
-
-/// Whether an encounter, or an enemy in one, goes by this name.
-fn fights(document: &Value, enemy: &str) -> bool {
-    rows(document, "encounters").any(|fight| {
-        key(fight) == enemy
-            || rows(fight, "enemies").any(|foe| {
-                ["id", "name", "template_id"].iter().any(|field| {
-                    let name = text(foe, field);
-                    !name.is_empty()
-                        && (name == enemy || name.to_lowercase().replace(' ', "-") == enemy)
-                })
-            })
-    })
-}
-
-/// A row by its id, or by its name in any case.
-fn find<'a>(document: &'a Value, table: &str, wanted: &str) -> Option<&'a Value> {
-    if wanted.is_empty() {
-        return None;
-    }
-    let lower = wanted.to_lowercase();
-    rows(document, table)
-        .find(|row| key(row) == wanted)
-        .or_else(|| {
-            rows(document, table).find(|row| {
-                key(row).to_lowercase() == lower || text(row, "name").to_lowercase() == lower
-            })
-        })
-}
-
-fn key(row: &Value) -> &str {
-    match text(row, "id") {
-        "" => text(row, "name"),
-        id => id,
+    for entry in rows(document, "journal").filter(|entry| !truthy(entry.get("unlock"))) {
+        out.push(format!(
+            "journal entry {} has no unlock trigger",
+            quoted(text(entry, "id"))
+        ));
     }
 }
 
@@ -272,22 +155,12 @@ mod tests {
 
     fn harbour() -> Value {
         json!({
-            "starting_location": "quay",
-            "locations": [
-                {"id": "quay", "name": "The Quay", "exits": ["The Loft"],
-                 "features": [{"id": "crate", "learn": ["tide"]}]},
-                {"id": "loft", "name": "The Loft", "exits": []}
-            ],
+            "locations": [{"id": "quay", "features": [{"id": "crate", "learn": ["tide"]}]}],
             "facts": [{"id": "tide", "text": "The tide turns at nine."}],
-            "encounters": [{"id": "rats", "name": "Rats", "location": "loft",
-                            "enemies": [{"name": "Big Rat"}]}],
+            "encounters": [{"id": "rats", "name": "Rats", "enemies": [{"name": "Big Rat"}]}],
             "objectives": [{"name": "Leave", "updates": [
                 {"requires_fact": "tide", "description": "Leave by nine."}]}],
-            "journal": [
-                {"id": "a", "text": "It began.", "unlock": {"on": "start"}},
-                {"id": "b", "text": "Rope.", "expands": "a", "unlock": {"on": "examine", "feature": "crate"}},
-                {"id": "c", "text": "A rat.", "unlock": {"on": "defeat", "enemy": "big-rat"}}
-            ]
+            "journal": [{"id": "a", "text": "It began.", "unlock": {"on": "start"}}]
         })
     }
 
@@ -297,22 +170,24 @@ mod tests {
     }
 
     #[test]
-    fn each_broken_reference_is_named() {
+    fn what_would_never_happen_is_named() {
         let mut document = harbour();
         document["encounters"][0]["enemies"] = json!([]);
-        document["objectives"][0]["updates"][0]["requires_fact"] = json!("moon");
-        document["journal"][1]["expands"] = json!("z");
-        document["journal"][1]["unlock"]["feature"] = json!("chest");
-        document["journal"][2]["unlock"]["enemy"] = json!("shark");
+        document["locations"][0]["features"] = json!([]);
+        document["facts"][0]["text"] = json!("");
+        document["journal"][0]["unlock"] = json!({});
         assert_eq!(
             issues(&document),
             [
                 "encounter 'Rats' has no enemies and no trigger",
-                "aim 'Leave' update waits on unknown fact 'moon'",
-                "journal entry 'b' examine trigger names unknown feature 'chest'",
-                "warning: journal entry 'c' defeat trigger names enemy 'shark', which no encounter holds",
-                "journal entry 'b' expands unknown entry 'z'",
+                "a fact has no text",
+                "warning: aim 'Leave' update waits on fact 'tide', which no item teaches; the wording never changes",
+                "journal entry 'a' has no unlock trigger",
             ]
+        );
+        document["objectives"][0]["updates"][0]["requires_fact"] = json!("moon");
+        assert!(
+            issues(&document).contains(&"aim 'Leave' update waits on unknown fact 'moon'".into())
         );
     }
 }
