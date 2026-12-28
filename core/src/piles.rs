@@ -128,8 +128,20 @@ pub fn seed_personal(doc: &Value, zones: &mut serde_json::Map<String, Value>, ac
         let key = format!("{actor}/{id}");
         zones
             .entry(key)
-            .or_insert_with(|| zone.get("initial").cloned().unwrap_or_else(|| json!([])));
+            .or_insert_with(|| opening_cards(zone, actor));
     }
+}
+
+/// Cards this actor starts with. A `starts` map wins over the shared `initial`.
+pub fn opening_cards(zone: &Value, actor: &str) -> Value {
+    if let Some(cards) = zone
+        .get("starts")
+        .and_then(Value::as_object)
+        .and_then(|starts| starts.get(actor))
+    {
+        return cards.clone();
+    }
+    zone.get("initial").cloned().unwrap_or_else(|| json!([]))
 }
 
 /// Player offer view: shared public piles keep their ids. A personal pile is
@@ -262,6 +274,38 @@ pub fn read_ref(
         };
     }
     Err(format!("missing reference {refer}"))
+}
+
+/// Passive defence is a numeric reading, not access to the owner's cards.
+/// Only an explicit personal pile, icon grant, and selected owner are accepted.
+pub(crate) fn opposing_icons(
+    doc: &Value,
+    zones: &serde_json::Map<String, Value>,
+    aim: &str,
+    zone: &str,
+    icon: &str,
+) -> Result<i64, String> {
+    let denied = || "No available target".to_string();
+    let meta = zone_meta(doc, zone).ok_or_else(denied)?;
+    if aim.is_empty()
+        || !personal(meta)
+        || meta["visibility"] != "owner"
+        || !meta["opposed_icons"]
+            .as_array()
+            .is_some_and(|icons| icons.iter().any(|id| id == icon))
+    {
+        return Err(denied());
+    }
+    // Never fall back to a shared pile (including one in an old save).
+    let cards = zones
+        .get(&pile_key(doc, zone, aim))
+        .and_then(Value::as_array)
+        .ok_or_else(denied)?;
+    cards.iter().try_fold(0i64, |total, card| {
+        total
+            .checked_add(icon_count(doc, &card_id(card), icon))
+            .ok_or_else(denied)
+    })
 }
 
 fn digest_of(doc: &Value, cards: &[String]) -> i64 {

@@ -51,7 +51,7 @@ fn kit_records(s: &Studio, k: &Kit, kind: Option<&str>, id: Option<&str>) -> El 
             true,
             move |studio| {
                 studio.show_engine_procedures();
-                crate::procedure_ui::add_check(studio);
+                crate::procedure_ui::add_procedure(studio);
                 if test_kind == "cards" {
                     crate::procedure_ui::add_draw(studio);
                 } else if test_kind == "tokens" {

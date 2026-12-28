@@ -1202,6 +1202,8 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
             base["characters"] = [dict(row) for row in overlay["characters"] if isinstance(row, dict)]
         if isinstance(overlay.get("character"), dict):
             base["character"] = overlay["character"]
+        if isinstance(overlay.get("pinned_check"), dict):
+            base["pinned_check"] = overlay["pinned_check"]
         if "credit" in overlay:
             base["credit"] = _normalize_credit(
                 overlay.get("credit"),
@@ -1305,6 +1307,26 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     if isinstance(stored_groups, list) and stored_groups:
         merged["ruling_sections"] = stored_groups
     _attach_procedures(merged, overlay)
+    pinned = (overlay or {}).get("pinned_check")
+    if (
+        merged.get("runtime_status") == "book_only"
+        and isinstance(pinned, dict)
+        and pinned.get("version") == 1
+    ):
+        # A written check is enough to open a table. Procedures still win when
+        # the book already runs a procedure document.
+        merged["engine"] = True
+        merged["runtime_status"] = "authored"
+    # A pool-spend host with a generated procedure document plays that document.
+    # The kernels spec stays on the profile so an old pin can still resolve.
+    if (
+        merged.get("runtime_status") == "declarative"
+        and isinstance(merged.get("kernels"), dict)
+        and merged["kernels"].get("host") == kernels.HOST
+        and isinstance(merged.get("procedures"), dict)
+        and merged["procedures"].get("procedures")
+    ):
+        merged["runtime_status"] = "procedures"
     if isinstance((overlay or {}).get("procedures_history"), list):
         merged["procedures_history"] = list(overlay["procedures_history"])
     stored_doc = (overlay or {}).get("procedures")
@@ -1354,6 +1376,14 @@ def check_snapshot(ruleset: str) -> dict | None:
     from .state import _spec_digest
 
     base = PROFILES.get(ruleset) or _read_overlay(ruleset) or {}
+    authored = None if ruleset in PROFILES else (base.get("pinned_check") if isinstance(base.get("pinned_check"), dict) else None)
+    if authored is not None:
+        if authored.get("version") != 1:
+            raise ValueError("The pinned check must be a version 1 program.")
+        settings = profile_for(ruleset).get("rules", {})
+        spec = {"ruleset": ruleset, "family": base.get("family") or "blank", "program": authored,
+                "receipt": "outcome", "rules": settings}
+        return {"kind": "checks", "executor": "rust", "spec": spec, "digest": _spec_digest(spec)}
     binding = base.get("check_program")
     if binding is None:
         return None
@@ -1588,6 +1618,13 @@ def _save_profile(posted: dict) -> dict:
     }
     if saved.get("check_program") and family == saved.get("family"):
         out["check_program"] = saved["check_program"]
+    pinned = posted.get("pinned_check", saved.get("pinned_check"))
+    if pinned is None:
+        pass
+    elif isinstance(pinned, dict) and pinned.get("version") == 1:
+        out["pinned_check"] = pinned
+    else:
+        raise ValueError("The pinned check must be a version 1 program.")
     for flag in _BOOL_KEYS:
         out[flag] = bool(posted[flag]) if flag in posted else bool(current.get(flag))
     if protocol:
@@ -1717,6 +1754,14 @@ def _save_profile(posted: dict) -> dict:
         generated = procedure_sets.for_profile(probe)
         echoed = current.get("procedures") if isinstance(current.get("procedures"), dict) else None
         document = posted["procedures"]
+        if fresh and stored_rules is None:
+            # A new copy has no profile of its own yet. The preview it posts is
+            # the source ruleset's generated document, not the blank fallback.
+            source_id = posted.get("forked_from")
+            if isinstance(source_id, str) and source_id and source_id != ruleset_id:
+                source = profile_for(source_id, book=True)
+                if isinstance(source.get("procedures"), dict):
+                    echoed = source["procedures"]
         if stored_rules is not None and document == stored_rules:
             # The same authored document posted again is not an echo of generated
             # rules. Saving a chapter or a label must never clear it.

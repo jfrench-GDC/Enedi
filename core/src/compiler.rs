@@ -83,9 +83,13 @@ impl Checks {
         }
     }
     fn amount(&mut self, src: &str, path: &str, a: &Amount) {
-        let Some(k) = a.read_key() else {
+        let Some(raw) = a.read_key() else {
             return;
         };
+        let opposed = raw
+            .strip_prefix("aim.zone.")
+            .map(|id| format!("actor.zone.{id}"));
+        let k = opposed.as_deref().unwrap_or(raw);
         let accepted = &["value", "field", "resource", "track", "zone", "card"];
         if !self.kinds.contains_key(k) {
             self.link(src, path, k, accepted);
@@ -133,14 +137,19 @@ impl Checks {
                 self.amount(src, &format!("{path}/value"), value);
             }
             Effect::AdjustOther { account, .. } => {
-                self.link(src, &format!("{path}/account"), account, &["resource"]);
+                self.link(
+                    src,
+                    &format!("{path}/account"),
+                    account,
+                    &["resource", "track"],
+                );
                 if !self.other_writes.contains(account)
                     || src.split('.').next() != account.split('.').next()
                 {
                     self.error(
                         &format!("{path}/account"),
                         "OTHER_WRITE_DENIED",
-                        "Enable other-seat changes on a personal resource",
+                        "Enable other-seat changes on a personal resource or track",
                     );
                 }
             }
@@ -282,6 +291,7 @@ pub fn compile(doc: &Ruleset) -> Report {
         resources => "resource",
         dice => "die",
         zones => "zone",
+        cards => "card",
         decks => "deck",
         object_types => "type",
         templates => "template",
@@ -317,19 +327,49 @@ pub fn compile(doc: &Ruleset) -> Report {
             );
         }
     }
+    for x in &r.values {
+        if x.owner == "actor" {
+            let key = format!("actor.card.{}", x.id);
+            if !c.kinds.contains_key(&key) {
+                c.numeric.insert(key.clone());
+                c.register(key, "card", format!("/rules/values/{}", x.id));
+            }
+        }
+    }
+    for (i, x) in r.cards.iter().enumerate() {
+        let key = format!("{}.card.{}", x.owner, x.id);
+        c.numeric.insert(key);
+        for icon in x.icons.keys() {
+            if !atom(icon) {
+                c.error(
+                    &format!("/rules/cards/{i}/icons"),
+                    "INVALID_BINDING",
+                    "Choose a short icon name",
+                );
+            }
+        }
+    }
     for (rows, kind) in [(&r.tracks, "track"), (&r.resources, "resource")] {
         for x in rows {
             let key = format!("{}.{kind}.{}", x.owner, x.id);
+            let character = r
+                .owners
+                .iter()
+                .any(|o| o.id == x.owner && o.scope == Scope::Character);
+            if x.per_character.is_some() && (kind != "track" || !character) {
+                c.error(
+                    &format!("{}/per_character", c.report.index[&key]),
+                    "INVALID_BINDING",
+                    "Only a character-owned track can be stored per character",
+                );
+            }
             if let Some(allowed) = x.other_write {
-                let personal = kind == "resource"
-                    && r.owners
-                        .iter()
-                        .any(|o| o.id == x.owner && o.scope == Scope::Character);
+                let personal = character && (kind == "resource" || x.per_character == Some(true));
                 if allowed && !personal {
                     c.error(
                         &format!("{}/other_write", c.report.index[&key]),
                         "INVALID_BINDING",
-                        "Only a personal resource can allow other-seat changes",
+                        "Only a personal resource or track can allow other-seat changes",
                     );
                 } else if allowed {
                     c.other_writes.insert(key.clone());
@@ -379,6 +419,22 @@ pub fn compile(doc: &Ruleset) -> Report {
         if x.faces.is_empty() || x.faces.iter().any(|f| f.weight == 0) {
             c.error(&format!("{path}/faces"), "INVALID_FACES", key)
         }
+        for (index, face) in x.faces.iter().enumerate() {
+            if let FaceValue::Pips(pips) = &face.value {
+                if pips.is_empty()
+                    || pips
+                        .iter()
+                        .any(|(symbol, &count)| !atom(symbol) || count <= 0)
+                    || crate::symbol_dice::checked_total(pips).is_err()
+                {
+                    c.error(
+                        &format!("{path}/faces/{index}/value/pips"),
+                        "INVALID_PIPS",
+                        "Use a blank face or give each named symbol a positive pip count",
+                    );
+                }
+            }
+        }
     });
     each!(object_types, "type", |x, key, path| {
         for (i, id) in x.fields.iter().enumerate() {
@@ -416,6 +472,21 @@ pub fn compile(doc: &Ruleset) -> Report {
     });
     each!(zones, "zone", |x, key, path| {
         c.numeric.insert(key.to_string());
+        if !x.opposed_icons.is_empty()
+            && (x.visibility != Visibility::Owner
+                || !r
+                    .owners
+                    .iter()
+                    .any(|o| o.id == x.owner && o.scope == Scope::Character)
+                || x.opposed_icons.iter().any(|icon| !atom(icon))
+                || x.opposed_icons.iter().collect::<BTreeSet<_>>().len() != x.opposed_icons.len())
+        {
+            c.error(
+                &format!("{path}/opposed_icons"),
+                "INVALID_BINDING",
+                "Choose distinct icons on an owner-visible personal pile",
+            );
+        }
         c.register(
             format!("{key}.visibility.{}", visibility_name(x.visibility)),
             "visibility",
@@ -423,6 +494,15 @@ pub fn compile(doc: &Ruleset) -> Report {
         );
         if usage.get(key.as_str()).copied().unwrap_or(0) > x.capacity as usize {
             c.error(path, "ZONE_FULL", key)
+        }
+        for (actor, cards) in &x.starts {
+            if !atom(actor) || cards.iter().any(|card| !atom(card)) {
+                c.error(
+                    &format!("{path}/starts"),
+                    "INVALID_BINDING",
+                    "Choose starting cards for each actor on this pile",
+                );
+            }
         }
     });
     each!(places, "place", |x, key, path| {
@@ -468,6 +548,13 @@ pub fn compile(doc: &Ruleset) -> Report {
         if x.steps.is_empty() {
             c.error(path, "EMPTY_PROCEDURE", key)
         }
+        if x.target.is_some() && x.access != Access::Player {
+            c.error(
+                &format!("{path}/target"),
+                "INVALID_BINDING",
+                "Only a player action selects a scene target",
+            );
+        }
         for (k, cost) in x.costs.iter().enumerate() {
             c.cost(key, &format!("{path}/costs/{k}"), cost);
         }
@@ -485,8 +572,45 @@ pub fn compile(doc: &Ruleset) -> Report {
                     seat,
                     prompt,
                     options,
+                    participants,
                 } => {
                     c.link(key, &format!("{p}/seat"), seat, &["seat"]);
+                    if !participants.is_empty() {
+                        if participants.len() < 2 {
+                            c.error(
+                                &format!("{p}/participants"),
+                                "MISSING_PARTICIPANT",
+                                "a simultaneous choice names at least two seats",
+                            );
+                        }
+                        if !participants.iter().any(|who| who == seat) {
+                            c.error(
+                                &format!("{p}/seat"),
+                                "INVALID_SEAT",
+                                "the opening seat is one of the participants",
+                            );
+                        }
+                        let mut seen = BTreeSet::new();
+                        for (i, who) in participants.iter().enumerate() {
+                            c.link(key, &format!("{p}/participants/{i}"), who, &["seat"]);
+                            if !seen.insert(who) {
+                                c.error(
+                                    &format!("{p}/participants/{i}"),
+                                    "DUPLICATE_PARTICIPANT",
+                                    who,
+                                );
+                            }
+                        }
+                        for (i, option) in options.iter().enumerate() {
+                            if !option.effects.is_empty() {
+                                c.error(
+                                    &format!("{p}/options/{i}/effects"),
+                                    "SIMULTANEOUS_EFFECT",
+                                    "a simultaneous choice continues after every seat answers",
+                                );
+                            }
+                        }
+                    }
                     if prompt.trim().is_empty() {
                         c.error(&format!("{p}/prompt"), "EMPTY_PROMPT", key);
                     }
@@ -615,7 +739,9 @@ pub fn compile(doc: &Ruleset) -> Report {
                 Step::Travel { connection } => {
                     c.link(key, &format!("{p}/connection"), connection, &["connection"])
                 }
-                Step::Invoke { ability, window } => {
+                Step::Invoke {
+                    ability, window, ..
+                } => {
                     c.link(key, &format!("{p}/ability"), ability, &["ability"]);
                     if windows.get(ability) != Some(window) {
                         c.error(&format!("{p}/window"), "WINDOW_MISMATCH", ability)
@@ -641,16 +767,32 @@ pub fn compile(doc: &Ruleset) -> Report {
                     c.effects(key, &format!("{p}/fail"), fail);
                 }
                 Step::When { output, pass, fail } => {
-                    let ready = x.steps[..j].iter().any(|earlier| {
-                        matches!(
-                            earlier,
-                            Step::Check { output: name, .. } | Step::Pass { output: name, .. }
-                                if name == output
-                        )
+                    let ready = x.steps[..j].iter().any(|earlier| match earlier {
+                        Step::Check { output: name, .. } | Step::Pass { output: name, .. } => {
+                            name == output
+                        }
+                        Step::Hold { name, kind, .. } => name == output && kind == "boolean",
+                        _ => false,
                     });
                     if !ready {
                         c.error(&format!("{p}/output"), "MISSING_RESULT", output);
                     }
+                    c.effects(key, &format!("{p}/pass"), pass);
+                    c.effects(key, &format!("{p}/fail"), fail);
+                }
+                Step::Diff { name, left, right } => {
+                    if !atom(name) {
+                        c.error(&format!("{p}/name"), "INVALID_RESULT", name);
+                    }
+                    c.amount(key, &format!("{p}/left"), left);
+                    c.amount(key, &format!("{p}/right"), right);
+                }
+                Step::Hold { name, kind, .. } => {
+                    if !atom(name) || (kind != "number" && kind != "boolean") {
+                        c.error(&format!("{p}/name"), "INVALID_RESULT", name);
+                    }
+                }
+                Step::WhenCalc { pass, fail, .. } => {
                     c.effects(key, &format!("{p}/pass"), pass);
                     c.effects(key, &format!("{p}/fail"), fail);
                 }

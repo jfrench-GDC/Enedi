@@ -132,6 +132,22 @@ async function clickMatch(page, pattern) {
   await button.first().click({ force: true });
 }
 
+/** Press Continue for each roll the table stops on, and return the settled state. */
+async function continued(page) {
+  let state = await pageState(page);
+  while (state.body.roll_continue) {
+    const settled = page.waitForResponse(
+      (response) => response.url().includes("/api/act") && response.request().method() === "POST",
+      { timeout: 15000 },
+    );
+    await clickNamed(page, "Continue");
+    const reply = await settled;
+    if (!reply.ok()) throw new Error(`continue refused ${reply.status()}`);
+    state = await pageState(page);
+  }
+  return state;
+}
+
 function townsman(state) {
   return (state.enemies || []).find((row) => row && row.name === "Red Townsman");
 }
@@ -185,7 +201,7 @@ try {
     await clickMatch(player, /Roll|Next round/);
     const reply = await rolled;
     if (!reply.ok()) throw new Error(`round refused ${reply.status()}`);
-    const state = await pageState(player);
+    const state = await continued(player);
     foe = townsman(state.body);
     if (foe) break;
   }
@@ -200,7 +216,7 @@ try {
   await clickMatch(player, /Strike Red Townsman/);
   const strikeReply = await struck;
   if (!strikeReply.ok()) throw new Error(`strike refused ${strikeReply.status()}`);
-  const afterStrike = await pageState(player);
+  const afterStrike = await continued(player);
   const wounded = townsman(afterStrike.body);
   const woundedHp = hp(wounded);
   if (woundedHp == null || !(woundedHp < before)) {

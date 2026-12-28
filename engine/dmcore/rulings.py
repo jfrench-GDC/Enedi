@@ -127,6 +127,18 @@ _DICE = {
     "failed_counter_resolves": True,
     "fist_cost": 1,
     "fist_attributes": ["Brawn", "Finesse"],
+    "recall_cost": {"Insight": 1},
+    "bargain_npc": "the-curio-shop-keeper",
+    "bargain_item": "red-seal-scrap",
+    "bargain_die": "ember",
+    "bargain_seed": 3,
+    "bargain_facts": ["quilp-bargain", "quilp-third-die"],
+    "bargain_objective": "Quilp's Bargain",
+    "bargain_text": (
+        "Quilp takes the wax scrap with both hands and laughs too long. "
+        "Another die settles into your palm — blank faces waiting. "
+        "He presses a few points of fate into the grain. Spend them wisely."
+    ),
     "fist_damage": 1,
     "fist_to_hit": 0,
     "fist_crit": False,
@@ -420,6 +432,14 @@ CATALOG = [
             {"key": "fist_to_hit", "label": "To hit", "kind": "int"},
             {"key": "fist_damage", "label": "Damage", "kind": "int"},
             {"key": "fist_crit", "label": "Critical", "kind": "bool"},
+            {"key": "recall_cost", "label": "Recall cost", "kind": "map"},
+            {"key": "bargain_npc", "label": "Bargain keeper", "kind": "text"},
+            {"key": "bargain_item", "label": "Bargain offering", "kind": "text"},
+            {"key": "bargain_die", "label": "Bargain die", "kind": "text"},
+            {"key": "bargain_seed", "label": "Bargain seed", "kind": "int"},
+            {"key": "bargain_facts", "label": "Bargain facts", "kind": "lines"},
+            {"key": "bargain_objective", "label": "Bargain aim", "kind": "text"},
+            {"key": "bargain_text", "label": "Bargain line", "kind": "text"},
         ],
     },
     {
@@ -911,7 +931,7 @@ def _coerce(sample, value):
         except (TypeError, ValueError):
             return sample
     if isinstance(sample, str):
-        return str(value if value is not None else "")[:80]
+        return str(value if value is not None else "")[:500]
     if isinstance(sample, list) and sample and isinstance(sample[0], list):
         rows = []
         for row in value if isinstance(value, list) else []:

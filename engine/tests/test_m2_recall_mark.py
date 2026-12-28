@@ -19,7 +19,6 @@ from dmcore.contract import compile_profile
 from dmcore.engine import Engine, EngineError, UnaffordableError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.procedure_play import panel
-from dmcore.procedures import ProcedureError
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
 from dmcore.state import StateStore
@@ -169,8 +168,8 @@ class RustRecallMark(unittest.TestCase):
         self.addCleanup(overlay.stop)
         self.store = StateStore(enable_mirror=False)
 
-    def _open(self, *, insight, campaign, sigil=0):
-        doc = recall_mark_document(insight=insight, sigil=sigil)
+    def _open(self, *, insight, campaign, sigil=0, doc=None):
+        doc = recall_mark_document(insight=insight, sigil=sigil) if doc is None else doc
         systems.save_profile({
             "id": "mark-recall", "name": "Recall the mark", "family": "blank",
             "procedures": doc, "procedures_intent": "replace",
@@ -201,7 +200,7 @@ class RustRecallMark(unittest.TestCase):
         self.store.create_campaign(built)
         return Engine(built, store=self.store, roller=FakeRoller())
 
-    def test_the_compiler_grants_the_declared_fact_and_a_branch_cannot(self):
+    def test_the_compiler_grants_the_declared_fact_and_the_pin_keeps_a_branch(self):
         doc = recall_mark_document(insight=1)
         self.assertEqual(procedures.diagnose(doc), [])
         profile = {
@@ -244,6 +243,43 @@ class RustRecallMark(unittest.TestCase):
         branched = recall_mark_document(insight=1)
         branched["procedures"][0]["steps"] = [{
             "op": "branch",
+            "when": {"calc": "eq", "of": [{"lit": 0}, {"lit": 1}]},
+            "then": [{"op": "commit"}],
+            "else": [{
+                "op": "emit", "for": "scenario", "event": "learn",
+                "payload": {"fact": "dock-barrel"},
+            }],
+        }]
+        profile["procedures"] = branched
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["else"][0]["op"], "emit")
+        seen = recall_mark_document(insight=1, sigil=1)
+        seen["procedures"][0]["steps"] = branched["procedures"][0]["steps"]
+        engine = self._open(insight=1, sigil=1, campaign="recall-branched", doc=seen)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                granted = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "recall_mark",
+                     "command_id": "recall-branched"},
+                    engine,
+                )
+                self.assertEqual(granted["outcome"]["id"], "resolved")
+                self.assertTrue(_knows(engine, "ada"))
+                self.assertFalse(_knows(engine, "bo"))
+                self.assertEqual(_pages(engine, "ada"), ["dock-barrel"])
+
+    def test_the_pin_keeps_a_branch_that_takes_its_first_arm(self):
+        doc = recall_mark_document(insight=1)
+        profile = {
+            "id": "mark-recall", "name": "Recall the mark", "family": "blank",
+            "sheet": "written", "runtime_status": "procedures", "built_in": False,
+            "procedures": doc,
+        }
+        branched = recall_mark_document(insight=1)
+        branched["procedures"][0]["steps"] = [{
+            "op": "branch",
             "when": {"lit": True, "type": "boolean"},
             "then": [{
                 "op": "emit", "for": "scenario", "event": "learn",
@@ -251,9 +287,24 @@ class RustRecallMark(unittest.TestCase):
             }],
         }]
         profile["procedures"] = branched
-        with self.assertRaises(ProcedureError) as refused:
-            core_bridge.import_checks(profile)
-        self.assertIn("unsupported effect", str(refused.exception).lower())
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "emit")
+        seen = recall_mark_document(insight=1, sigil=1)
+        seen["procedures"][0]["steps"] = branched["procedures"][0]["steps"]
+        engine = self._open(insight=1, sigil=1, campaign="recall-branched", doc=seen)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                granted = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "recall_mark",
+                     "command_id": "recall-branched"},
+                    engine,
+                )
+                self.assertEqual(granted["outcome"]["id"], "resolved")
+                self.assertTrue(_knows(engine, "ada"))
+                self.assertFalse(_knows(engine, "bo"))
+                self.assertEqual(_pages(engine, "ada"), ["dock-barrel"])
 
     def test_an_unseen_mark_is_refused_before_it_spends(self):
         engine = self._open(insight=1, sigil=0, campaign="recall-unseen")

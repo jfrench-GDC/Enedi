@@ -339,6 +339,11 @@ def _waiting(pending, actor):
         return "Waiting for the GM"
     if pending["actor"] == actor:
         return pause.get("prompt") or "Choose how to continue"
+    seats = pause.get("participants") or []
+    if actor in seats:
+        if actor in (pause.get("answers") or {}):
+            return "Waiting for the other seats"
+        return pause.get("prompt") or "Choose at the same time."
     return "Waiting for the acting player"
 
 
@@ -399,10 +404,14 @@ def _reaction_rows(pending, actor):
 
 
 def _options(pending, actor):
-    if not pending or pending["actor"] != actor:
+    if not pending:
         return {}
     pause = pending["session"]["pause"]
-    if pause.get("participant"):
+    seats = pause.get("participants") or []
+    outstanding = actor in seats and actor not in (pause.get("answers") or {})
+    if pending["actor"] != actor and not outstanding:
+        return {}
+    if pause.get("participant") and not outstanding:
         return {}
     return {f'answer-{pending["decision"]}-{i}': item for i, item in enumerate(pause.get("options") or [])}
 
@@ -469,10 +478,10 @@ def _walk_names_another(doc, node, seen) -> bool:
         op = node.get("op")
         if op == "strike":
             return True
-        if op == "adjust" and node.get("target") == "other":
+        if op in ("adjust", "advance") and node.get("target") == "other":
             return True
         ref = node.get("ref")
-        if isinstance(ref, str) and ref.startswith("aim.resource."):
+        if isinstance(ref, str) and ref.startswith(("aim.resource.", "aim.zone.")):
             return True
         if op == "call":
             helper_id = node.get("procedure")
@@ -495,16 +504,28 @@ def _names_another(doc, proc_id) -> bool:
         return False
     for row in doc.get("procedures") or []:
         if isinstance(row, dict) and row.get("id") == proc_id:
-            return _walk_names_another(doc, row.get("steps"), {proc_id})
+            return (row.get("target") == "other_actor"
+                    or _walk_names_another(doc, row.get("steps"), {proc_id}))
     return False
+
+
+def _seeds_scene_piles(doc) -> bool:
+    if any(isinstance(zone, dict) and zone.get("opposed_icons")
+           for zone in (doc or {}).get("zones") or []):
+        return True
+    return any(isinstance(row, dict) and row.get("target") == "other_actor"
+               for row in (doc or {}).get("procedures") or [])
 
 
 def _seed_party_piles(engine, runner) -> None:
     """Seed each seat's personal piles without reading another seat's sheet."""
     seats = []
+    scene = _seeds_scene_piles(runner.doc)
     for seat in engine.campaign.entities.values():
         if seat.kind == "pc":
             seats.append(seat.id)
+            procedures._seed_personal_zones(runner.doc, runner.zones, seat.id)
+        elif scene and seat.kind in ("npc", "enemy"):
             procedures._seed_personal_zones(runner.doc, runner.zones, seat.id)
     runner.seats = seats
 
@@ -580,7 +601,14 @@ def _offer_view(engine, runner, actor, pending) -> dict:
         "seats": [
             {"id": seat.id, "name": seat.name, "kind": seat.kind, "alive": bool(seat.alive()),
              "location": Engine._actor_here(engine, seat), "hidden": bool(seat.data.get("hidden"))}
-            for seat in engine.campaign.entities.values() if seat.kind == "pc"
+            for seat in engine.campaign.entities.values() if seat.kind in ("pc", "enemy")
+        ],
+        "scene_actors": [
+            {"id": other.id, "name": other.name, "kind": other.kind, "alive": other.alive(),
+             "location": (Engine._actor_here(engine, other) if other.kind == "pc"
+                          else other.data.get("location") or ""),
+             "hidden": bool(other.data.get("hidden"))}
+            for other in engine.campaign.entities.values() if other.kind in ("pc", "npc", "enemy")
         ],
         "present": entity is not None,
         "alive": bool(entity and entity.alive()),
@@ -797,26 +825,26 @@ def _state_patch(session, receipt, executor) -> dict:
         if session.get("cards") is not None:
             state["cards"] = session["cards"]
         state["done_procs"] = list(dict.fromkeys(session["done_procs"]))
-        if session.get("dice"):
+        if session.get("dice") is not None:
             state["dice"] = session["dice"]
-        if session.get("pool"):
+        if session.get("pool") is not None:
             state["pool"] = session["pool"]
-        if session.get("blows"):
+        if session.get("blows") is not None:
             state["blows"] = session["blows"]
-        if session.get("wounds"):
+        if session.get("wounds") is not None:
             state["wounds"] = session["wounds"]
     else:
         state = {key: patch.get(key) for key in _STATE_KEYS if key != "cards"}
         if patch.get("cards") is not None:
             state["cards"] = patch["cards"]
         state["done_procs"] = list(patch.get("done_procs") or [])
-        if patch.get("dice"):
+        if patch.get("dice") is not None:
             state["dice"] = patch["dice"]
-        if patch.get("pool"):
+        if patch.get("pool") is not None:
             state["pool"] = patch["pool"]
-        if patch.get("blows"):
+        if patch.get("blows") is not None:
             state["blows"] = patch["blows"]
-        if patch.get("wounds"):
+        if patch.get("wounds") is not None:
             state["wounds"] = patch["wounds"]
     state["executor"] = executor
     return state
@@ -929,7 +957,11 @@ def perform(engine, actor, name, command_id=None, target=None):
         item = _options(pending, actor).get(name) if isinstance(name, str) else None
         if not item:
             raise EngineError(_waiting(pending, actor))
-        return _resume(engine, pending, {"option": item["id"]}, command_id=command_id)
+        choice = {"option": item["id"]}
+        pause = (pending.get("session") or {}).get("pause") or {}
+        if pause.get("participants"):
+            choice["actor"] = actor
+        return _resume(engine, pending, choice, command_id=command_id)
     runner = TableRunner(engine)
     row = runner.procedures.get(name) if isinstance(name, str) else None
     if executor == core_bridge.RUST:
@@ -964,19 +996,26 @@ def perform(engine, actor, name, command_id=None, target=None):
     return _settle(engine, runner, row, actor, result, executor)
 
 
-def _play_rust(engine, runner, actor, name, row, command_id, target=None):
+def _play_rust(engine, runner, actor, name, row, command_id, target=None, keep_seat=False):
     """Submit the action. Rust accepts or refuses it; Python does not decide."""
     from .engine import EngineError
 
     pending = engine.campaign.procedure_state.get("pending")
     runner.ensure_actor(actor)
     _seed_party_piles(engine, runner)
+    view = _offer_view(engine, runner, actor, pending)
+    if keep_seat:
+        # A round that started while the actor lived still finishes its clock
+        # after a lethal toll. Catalog `_tick_clock` does not re-check life.
+        view["present"] = True
+        view["alive"] = True
+        view["ended"] = False
     command = {
         "schema": core_bridge.COMMAND_SCHEMA,
         "type": "play",
         "procedure": name if isinstance(name, str) else "",
         "actor": actor,
-        "view": _offer_view(engine, runner, actor, pending),
+        "view": view,
         "inputs": _bound_inputs(runner, row, actor),
         "listeners": runner.listeners,
         "break_after_pay": bool(runner.break_after_pay),
@@ -987,7 +1026,10 @@ def _play_rust(engine, runner, actor, name, row, command_id, target=None):
     if target not in (None, "", actor):
         # Do not inspect a private sheet until Rust offers that seat. The
         # executor still checks the target again on submission and resume.
-        actions = core_bridge.offers(dict(command["view"], include_sheet_request=True))["actions"]
+        try:
+            actions = core_bridge.offers(dict(command["view"], include_sheet_request=True))["actions"]
+        except ProcedureError as exc:
+            raise EngineError(str(exc)) from exc
         offered = next((item for item in actions if item["id"] == name), None)
         if (offered and offered.get("target_sheet") and not offered["blocked"]
                 and any(t["id"] == target for t in offered["targets"])):
@@ -1125,7 +1167,7 @@ def cancel(engine, decision, command_id=None, *, record=True):
         raise
 
 
-def answer(engine, decision, value, command_id=None, *, record=True):
+def answer(engine, decision, value, command_id=None, *, record=True, actor=None):
     """Called by the GM action handler, under the table mutation lock.
 
     ``record`` is false when ``execute_action`` already owns the command id, so
@@ -1155,8 +1197,12 @@ def answer(engine, decision, value, command_id=None, *, record=True):
         pause = pending["session"]["pause"]
         executor = ensure_executor(engine)
         with atomic_play(engine):
+            choice = {"value": value}
+            pause = pending["session"]["pause"]
+            if actor and pause.get("participants"):
+                choice = {"option": value, "actor": actor}
             if executor == core_bridge.RUST:
-                result = _resume(engine, pending, {"value": value}, command_id=command_id)
+                result = _resume(engine, pending, choice, command_id=command_id)
             elif pause.get("automation"):
                 if pause.get("participant") != "gm":
                     raise EngineError("The acting player resolves this")
@@ -1227,10 +1273,12 @@ def _resume(engine, pending, choice, command_id=None):
             "choice": choice,
             "facts": _fact_ids(engine),
         }
-        if session.get("aim") and kind == "answer":
-            command["view"] = _offer_view(engine, runner, pending["actor"], pending)
+        view_actor = pending["actor"]
         if isinstance(choice, dict) and choice.get("actor"):
+            view_actor = choice["actor"]
             command["actor"] = choice["actor"]
+        if session.get("aim") and kind == "answer":
+            command["view"] = _offer_view(engine, runner, view_actor, pending)
         if command_id:
             command["id"] = str(command_id)
         try:
@@ -1276,7 +1324,19 @@ def _settle(engine, runner, row, actor, result, executor, command=None):
     state = _state_patch(session, receipt, executor)
     _keep_command_log(state, session, result)
     if result["status"] in ("waiting_choice", "waiting_participant", "waiting_reaction", "waiting_roll"):
-        state["pending"] = {"decision": new_id("decision"), "actor": actor, "name": name,
+        previous_pending = (campaign.procedure_state or {}).get("pending") if isinstance(
+            campaign.procedure_state, dict) else None
+        decision = new_id("decision")
+        pause = session.get("pause") if isinstance(session.get("pause"), dict) else {}
+        if (
+            isinstance(previous_pending, dict)
+            and previous_pending.get("decision")
+            and (pause.get("participants") or [])
+            and ((previous_pending.get("session") or {}).get("pause") or {}).get("key") == pause.get("key")
+        ):
+            decision = previous_pending["decision"]
+            actor = previous_pending.get("actor") or actor
+        state["pending"] = {"decision": decision, "actor": actor, "name": name,
                             "draws": drawn,
                             "session": {k: v for k, v in session.items() if k != "document"}}
         if result["status"] == "waiting_roll":
@@ -1327,9 +1387,14 @@ def _settle(engine, runner, row, actor, result, executor, command=None):
                   if e.get("for") == "scenario" and e.get("id") == "learn"}
         if grants - {f.id for f in campaign.facts}:
             raise EngineError("Missing scenario fact")
-    success = result["outputs"].get("success")
+    outputs = result.get("outputs") if isinstance(result.get("outputs"), dict) else {}
+    success = outputs.get("success")
     public = {"kind": "kernel_action", "action": name, "actor": actor, "label": row["label"],
-              "roll": receipt.get("exploded_total", _numeric_total(drawn[0][1])) if drawn else None}
+              "roll": receipt.get("exploded_total", _numeric_total(drawn[0][1])) if drawn else None,
+              "outputs": dict(outputs)}
+    margin = outputs.get("margin")
+    if isinstance(margin, (int, float)) and not isinstance(margin, bool):
+        public["margin"] = margin
     if resolution.get("id") in ("success", "failure", "resolved"):
         public["outcome"] = {"id": resolution["id"], "label": resolution.get("label") or "Resolved"}
         if "hit" in resolution:

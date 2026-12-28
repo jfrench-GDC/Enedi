@@ -239,6 +239,14 @@ def test_catalog_worker_gm_act_keeps_a_secret_across_restart(tmp_path):
         _stop(resumed)
 
 
+def _continue(process: subprocess.Popen, reply: dict) -> dict:
+    """Press Continue for each roll the command stops on."""
+    while reply["status"] == 200 and reply["body"].get("roll_continue"):
+        reply = _ask(process, {"method": "POST", "path": "/api/act", "seat": "pc", "gm": True,
+                               "body": {"type": "continue_roll"}})
+    return reply
+
+
 def test_catalog_worker_strikes_a_real_foe_and_keeps_it_across_restart(tmp_path):
     worker = _worker(tmp_path)
     try:
@@ -274,17 +282,17 @@ def test_catalog_worker_strikes_a_real_foe_and_keeps_it_across_restart(tmp_path)
         assert "lantern" in _held(taken["body"]), taken
         foe = None
         for _ in range(8):
-            rounded = _ask(
+            rounded = _continue(worker, _ask(
                 worker,
                 {"method": "POST", "path": "/api/round", "seat": "pc", "gm": True, "body": {}},
-            )
+            ))
             assert rounded["status"] == 200, rounded
             foe = _townsman(rounded["body"])
             if foe:
                 break
         assert foe is not None, "Red Townsman did not appear after eight rounds"
         before = foe.get("hp", foe.get("hit_points"))
-        struck = _ask(
+        struck = _continue(worker, _ask(
             worker,
             {
                 "method": "POST",
@@ -293,7 +301,7 @@ def test_catalog_worker_strikes_a_real_foe_and_keeps_it_across_restart(tmp_path)
                 "gm": True,
                 "body": {"target": foe["id"], "attribute": "Brawn"},
             },
-        )
+        ))
         assert struck["status"] == 200, struck
         after_state = _ask(
             worker,
