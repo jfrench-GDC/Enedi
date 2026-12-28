@@ -688,11 +688,19 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                         "a requirement must be boolean",
                     ));
                 }
-                if mentions_opposed(guard) {
-                    diags.push(diag(
-                        &format!("{path}.available"),
+                for (kind, message) in [
+                    (
+                        "aim.zone.",
                         "an opposed pile is read when the action resolves",
-                    ));
+                    ),
+                    (
+                        "aim.resource.",
+                        "another seat's number is read when the action resolves",
+                    ),
+                ] {
+                    if mentions_opposed(guard, kind) {
+                        diags.push(diag(&format!("{path}.available"), message));
+                    }
                 }
             }
         }
@@ -1832,18 +1840,18 @@ fn distinct<'a>(
     }
 }
 
-/// An offer is shown before the target is chosen, so a guard cannot read its pile.
-fn mentions_opposed(node: &Value) -> bool {
+/// An offer is shown before the target is chosen, so a guard cannot read its piles or numbers.
+fn mentions_opposed(node: &Value, kind: &str) -> bool {
     match node {
         Value::Object(map) => {
             !map.contains_key("lit")
                 && (map
                     .get("ref")
                     .and_then(Value::as_str)
-                    .is_some_and(|name| name.starts_with("aim.zone."))
-                    || map.values().any(mentions_opposed))
+                    .is_some_and(|name| name.starts_with(kind))
+                    || map.values().any(|value| mentions_opposed(value, kind)))
         }
-        Value::Array(rows) => rows.iter().any(mentions_opposed),
+        Value::Array(rows) => rows.iter().any(|row| mentions_opposed(row, kind)),
         _ => false,
     }
 }
