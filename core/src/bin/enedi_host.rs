@@ -74,7 +74,12 @@ fn main() {
             std::process::exit(1);
         })
         .with_ai(TableAi::from_env())
+        .with_scenario(&scenario, !seed.is_empty())
         .with_invites(&public_url, !on_this_computer(&bind));
+    host.follow_scenario().unwrap_or_else(|err| {
+        eprintln!("{err}");
+        std::process::exit(1);
+    });
     if !scenario.is_empty()
         && enedi_core::scenario_seed::scenario_is_catalog(std::path::Path::new(&scenario))
             .unwrap_or(true)
