@@ -8,8 +8,20 @@ cannot leave that folder.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
+
+
+def _media(op: str, **fields):
+    try:
+        import enedi_core
+    except ImportError:
+        return None
+    call = getattr(enedi_core, "media_call", None)
+    if not callable(call):
+        return None
+    return json.loads(call(json.dumps({"op": op, **fields})))
 
 MAX_LOOP_BYTES = 24 * 1024 * 1024
 _EXT = {
@@ -29,6 +41,10 @@ def audio_dir(scenario_path: str) -> Path:
 
 def safe_name(name: str) -> str | None:
     """A single filename with an audio extension, or nothing."""
+    report = _media("audio_safe_name", name=str(name or ""))
+    if report is not None:
+        found = report.get("name")
+        return str(found) if found else None
     raw = str(name or "").replace("\\", "/").split("/")[-1].strip()
     ext = Path(raw).suffix.lower()
     if ext not in _EXT:
@@ -40,10 +56,24 @@ def safe_name(name: str) -> str | None:
 
 
 def content_type(name: str) -> str:
+    report = _media("audio_content_type", name=str(name or ""))
+    if report is not None:
+        return str(report.get("content_type") or "application/octet-stream")
     return _EXT.get(Path(name).suffix.lower(), "application/octet-stream")
 
 
 def store_loop(scenario_path: str, name: str, data: bytes) -> dict:
+    import base64
+    report = _media(
+        "store_loop",
+        path=scenario_path,
+        name=name,
+        data_b64=base64.b64encode(data or b"").decode("ascii"),
+    )
+    if report is not None:
+        if not report.get("ok"):
+            raise ValueError(str(report.get("error") or "audio store refused"))
+        return report
     safe = safe_name(name)
     if not safe:
         raise ValueError("use an audio file: ogg, mp3, wav, m4a, aac, flac, or webm")
@@ -58,6 +88,10 @@ def store_loop(scenario_path: str, name: str, data: bytes) -> dict:
 
 
 def resolve_loop(scenario_path: str, name: str) -> Path | None:
+    report = _media("resolve_loop", path=scenario_path or "", name=name or "")
+    if report is not None:
+        found = report.get("path")
+        return Path(found) if found else None
     safe = safe_name(name)
     if not safe or not scenario_path or not Path(scenario_path).name:
         return None
@@ -73,6 +107,9 @@ def resolve_loop(scenario_path: str, name: str) -> Path | None:
 
 
 def list_loops(scenario_path: str) -> list[dict]:
+    report = _media("list_loops", path=scenario_path or "")
+    if report is not None:
+        return list(report.get("files") or [])
     if not scenario_path or not Path(scenario_path).name:
         return []
     folder = audio_dir(scenario_path)

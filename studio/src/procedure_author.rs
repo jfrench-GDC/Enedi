@@ -3,7 +3,7 @@
 use super::*;
 use crate::{paper, pickers};
 
-const VALUE: &str = "@engine.definition";
+pub(super) const VALUE: &str = "@engine.definition";
 const KIND: &str = "@engine.definition_kind";
 const SECTION: &str = "@engine.value_section";
 
@@ -617,7 +617,7 @@ pub(crate) fn binding_report(s: &Studio, k: &Kit, page: &str) -> El {
     }
     if let Some(book) = s.open_book_doc() {
         for key in book.mechanics.keys() {
-            if key == "procedures" {
+            if key == "procedures" || key == "pinned_check" {
                 continue;
             }
             let readers: Vec<String> = procedures(s)
@@ -944,6 +944,8 @@ pub(crate) fn value_tabs(s: &Studio, k: &Kit) -> El {
         "tracks" | "resources" => "tracks",
         "piles" | "zones" => "piles",
         "cards" => "cards",
+        "dice" => "dice",
+        "check" => "check",
         _ => "rules",
     };
     paper::underline_tabs(
@@ -955,6 +957,8 @@ pub(crate) fn value_tabs(s: &Studio, k: &Kit) -> El {
             ("piles", "Piles"),
             ("cards", "Cards"),
             ("rules", "Rules"),
+            ("dice", "Dice"),
+            ("check", "Check"),
         ],
         section,
         |studio, kind| {
@@ -970,11 +974,17 @@ pub(crate) fn value_tabs(s: &Studio, k: &Kit) -> El {
 
 pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
     let section = focus(s, SECTION);
+    if section == "piles" || section == "zones" {
+        return Some(piles::page(s, k));
+    }
+    if section == "dice" {
+        return Some(dice::page(s, k));
+    }
+    if section == "check" {
+        return Some(crate::pinned_checks::page(s, k));
+    }
     if section == "book" {
         return Some(book_values(s, k));
-    }
-    if section == "piles" || section == "zones" {
-        return Some(pile_values(s, k));
     }
     if section == "cards" {
         return Some(card_values(s, k));
@@ -1532,6 +1542,18 @@ fn uses(value: &Value, id: &str, kind: &str) -> bool {
 
 pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
     let section = focus(s, SECTION);
+    if section == "piles" || section == "zones" {
+        return Some(piles::inspector(s, k));
+    }
+    if section == "cards" {
+        return Some(piles::card_inspector(s, k, &selected_card(s)));
+    }
+    if section == "dice" {
+        return Some(dice::inspector(s, k));
+    }
+    if section == "check" {
+        return Some(crate::pinned_checks::inspector(s, k));
+    }
     if section == "book" {
         let id = focus(s, VALUE);
         let chapter = focus(s, "@engine.book_chapter");
@@ -2790,6 +2812,8 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                         ));
                     }
                 }
+            } else {
+                body = body.child(super::choice_seats(s, k, at, step));
             }
         }
         "roll" => {
@@ -2928,6 +2952,9 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                     },
                 ));
             }
+        }
+        "wait" => {
+            body = body.child(super::window_controls(s, k, step));
         }
         "adjust" | "advance" => {
             body = body.child(adjustment_target(s, k, &prefix, at, None, step));
@@ -3591,68 +3618,19 @@ fn character_ids(s: &Studio) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-fn pile_values(s: &Studio, k: &Kit) -> El {
-    let rows = pile_rows(s);
+/// The card the Cards tab edits: the chosen one, or the first.
+fn selected_card(s: &Studio) -> String {
+    let rows = card_rows(s);
     let remembered = focus(s, VALUE);
-    let selected = if rows.iter().any(|row| pid(row) == remembered) {
+    if rows.iter().any(|row| pid(row) == remembered) {
         remembered
     } else {
         rows.first().map(pid).unwrap_or_default()
-    };
-    let mut body = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(10.0)
-        .child(value_tabs(s, k))
-        .child(
-            paper::lead(k, "A pile holds cards for the table or each character.")
-                .key("engine-piles-lead"),
-        );
-    if s.book_editable() {
-        body = body.child(press(k, "+ Pile", "value-create-pile", true, |studio| {
-            create_pile(studio);
-        }));
     }
-    if rows.is_empty() {
-        body = body.child(shell::prose(
-            k,
-            "Add a pile before a card can start in one.",
-        ));
-    }
-    for (index, item) in rows.iter().enumerate() {
-        let id = pid(item);
-        let picked = id.clone();
-        body = body.child(paper::entry(
-            k,
-            format!("definition-zones-{id}"),
-            &(index + 1).to_string(),
-            &label_of(item),
-            "Pile",
-            if selected == id { "Editing" } else { "" },
-            selected == id,
-            move |studio| select_value(studio, "zones", &picked),
-        ));
-    }
-    if !selected.is_empty() && rows.iter().any(|row| pid(row) == selected) {
-        body = body.child(pile_form(s, k, &selected));
-    }
-    paper::page(
-        k,
-        "engine-piles",
-        "Ruleset / Shared inputs",
-        "Engine values",
-        body,
-    )
 }
 
 fn card_values(s: &Studio, k: &Kit) -> El {
-    let rows = card_rows(s);
-    let remembered = focus(s, VALUE);
-    let selected = if rows.iter().any(|row| pid(row) == remembered) {
-        remembered
-    } else {
-        rows.first().map(pid).unwrap_or_default()
-    };
+    let selected = selected_card(s);
     let mut body = col()
         .w_full()
         .min_w(0.0)
@@ -3717,7 +3695,8 @@ pub(crate) fn create_pile(s: &mut Studio) {
         }));
     }
     save_document(s, doc);
-    select_value(s, "zones", &id);
+    remember(s, SECTION, "piles");
+    piles::select(s, "zones", &id);
 }
 
 pub(crate) fn create_card(s: &mut Studio) {
@@ -3751,56 +3730,14 @@ fn seed_card_name(s: &mut Studio, id: &str) {
     }
 }
 
-fn pile_form(s: &Studio, k: &Kit, id: &str) -> El {
+/// Starting hands and opposed icons for the pile the inspector names. The
+/// inspector holds its name, its owner, who sees it and the starting order.
+pub(super) fn pile_form(s: &Studio, k: &Kit, id: &str) -> El {
     let Some(zone) = pile_rows(s).into_iter().find(|row| pid(row) == id) else {
         return col();
     };
     let prefix = format!("definition-pile-{id}");
-    let mut form = col().w_full().gap(8.0).child(paper::label(k, "Edit pile"));
-    let personal = id.to_string();
-    let shared = id.to_string();
-    form = form.child(press(
-        k,
-        "Each character",
-        format!("{prefix}-personal"),
-        zone["owner"].as_str() != Some("shared"),
-        move |studio| patch_value(studio, "zones", &personal, "owner", json!("personal")),
-    ));
-    form = form.child(press(
-        k,
-        "The table",
-        format!("{prefix}-shared"),
-        zone["owner"] == "shared",
-        move |studio| {
-            patch_doc(studio, |doc| {
-                if let Some(row) = doc
-                    .get_mut("zones")
-                    .and_then(Value::as_array_mut)
-                    .and_then(|rows| rows.iter_mut().find(|row| pid(row) == shared))
-                {
-                    row["owner"] = json!("shared");
-                    if let Some(map) = row.as_object_mut() {
-                        map.remove("opposed_icons");
-                        map.remove("starts");
-                    }
-                }
-            });
-        },
-    ));
-    for (value, caption) in [
-        ("owner", "This character sees this"),
-        ("public", "Everyone sees this"),
-        ("gm", "Only the GM sees this"),
-    ] {
-        let vis_id = id.to_string();
-        form = form.child(press(
-            k,
-            caption,
-            format!("{prefix}-visibility-{value}"),
-            zone["visibility"].as_str().unwrap_or("owner") == value,
-            move |studio| patch_value(studio, "zones", &vis_id, "visibility", json!(value)),
-        ));
-    }
+    let mut form = col().w_full().gap(8.0);
     form = form.child(paper::label(k, "Starting cards"));
     let cards = card_rows(s);
     if cards.is_empty() {
@@ -3832,7 +3769,7 @@ fn pile_form(s: &Studio, k: &Kit, id: &str) -> El {
             move |studio| toggle_zone_card(studio, &zone_id, &pick, None),
         ));
     }
-    if zone["owner"].as_str() != Some("shared") {
+    if matches!(zone["owner"].as_str(), None | Some("personal")) {
         form = form.child(paper::label(k, "Opposed icons"));
         if zone["visibility"].as_str().unwrap_or("owner") != "owner" {
             form = form.child(shell::prose(

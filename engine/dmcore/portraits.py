@@ -8,8 +8,20 @@ and are never written into that folder.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
+
+
+def _media(op: str, **fields):
+    try:
+        import enedi_core
+    except ImportError:
+        return None
+    call = getattr(enedi_core, "media_call", None)
+    if not callable(call):
+        return None
+    return json.loads(call(json.dumps({"op": op, **fields})))
 
 MAX_PORTRAIT_BYTES = 8 * 1024 * 1024
 _EXT = {
@@ -27,6 +39,10 @@ def portraits_dir(scenario_path: str) -> Path:
 
 def safe_name(name: str) -> str | None:
     """A single filename with an image extension, or nothing."""
+    report = _media("portrait_safe_name", name=str(name or ""))
+    if report is not None:
+        found = report.get("name")
+        return str(found) if found else None
     raw = str(name or "").replace("\\", "/").split("/")[-1].strip()
     ext = Path(raw).suffix.lower()
     if ext not in _EXT:
@@ -58,6 +74,17 @@ def public_url(ref: str) -> str:
 
 
 def store_portrait(scenario_path: str, name: str, data: bytes) -> dict:
+    import base64
+    report = _media(
+        "store_portrait",
+        path=scenario_path,
+        name=name,
+        data_b64=base64.b64encode(data or b"").decode("ascii"),
+    )
+    if report is not None:
+        if not report.get("ok"):
+            raise ValueError(str(report.get("error") or "portrait store refused"))
+        return report
     safe = safe_name(name)
     if not safe:
         raise ValueError("use an image file: png, jpg, jpeg, webp, or gif")
@@ -72,6 +99,10 @@ def store_portrait(scenario_path: str, name: str, data: bytes) -> dict:
 
 
 def resolve_portrait(scenario_path: str, name: str) -> Path | None:
+    report = _media("resolve_portrait", path=scenario_path or "", name=name or "")
+    if report is not None:
+        found = report.get("path")
+        return Path(found) if found else None
     safe = safe_name(name)
     if not safe:
         return None
@@ -87,6 +118,9 @@ def resolve_portrait(scenario_path: str, name: str) -> Path | None:
 
 
 def list_portraits(scenario_path: str) -> list[dict]:
+    report = _media("list_portraits", path=scenario_path or "")
+    if report is not None:
+        return list(report.get("files") or [])
     folder = portraits_dir(scenario_path)
     if not folder.is_dir():
         return []

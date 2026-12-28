@@ -1,0 +1,408 @@
+{
+  "version": 1,
+  "revision": "m2-tiny-wave3",
+  "procedures": [
+    {
+      "id": "advantage",
+      "label": "Advantage",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 3
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "highest"
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "lit": 5
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "disadvantage",
+      "label": "Disadvantage",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 1
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "highest"
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "lit": 5
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "evade",
+      "label": "Evade",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "lit": 2
+          },
+          "sides": 6,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "total",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "highest"
+          }
+        },
+        {
+          "op": "compare",
+          "as": "margin",
+          "left": {
+            "ref": "total"
+          },
+          "right": {
+            "lit": 5
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "margin"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "total",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "wound",
+      "label": "Take a wound",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "adjust",
+          "resource": "hp",
+          "amount": {
+            "lit": -1
+          }
+        },
+        {
+          "op": "set",
+          "name": "hp",
+          "type": "number",
+          "value": {
+            "ref": "resource.hp"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "hp",
+          "type": "number"
+        }
+      ],
+      "available": {
+        "calc": "gte",
+        "of": [
+          {
+            "ref": "resource.hp"
+          },
+          {
+            "lit": 1
+          }
+        ]
+      },
+      "player_action": true
+    },
+    {
+      "id": "fallen",
+      "label": "Fallen",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "resource.hp"
+              },
+              {
+                "lit": 0
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    }
+  ],
+  "resources": [
+    {
+      "id": "mark",
+      "label": "Mark",
+      "min": 0,
+      "max": 9,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "hp",
+      "label": "Hit points",
+      "min": 0,
+      "max": 99,
+      "initial": 2,
+      "owner": "personal"
+    }
+  ]
+}

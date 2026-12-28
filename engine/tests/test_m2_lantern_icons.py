@@ -21,7 +21,7 @@ from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError
 from dmcore.playtest_stats import replay_playthrough
 from dmcore.procedure_play import panel
-from dmcore.procedures import ProcedureError, run
+from dmcore.procedures import run
 from dmcore.scenario import Scenario, load_scenario
 from dmcore.session import execute_action
 from dmcore.state import StateStore, pin_declarative_runtime
@@ -299,7 +299,7 @@ class RustLanternIcons(unittest.TestCase):
         self.store.create_campaign(built)
         return Engine(built, store=self.store, roller=FakeRoller())
 
-    def test_the_compiler_keeps_move_then_compare_and_a_branch_cannot_move(self):
+    def test_the_compiler_keeps_move_then_compare_and_the_pin_keeps_a_branch(self):
         doc = lantern_icons_document()
         self.assertEqual(procedures.diagnose(doc), [])
         profile = {
@@ -343,18 +343,62 @@ class RustLanternIcons(unittest.TestCase):
             "calc": "gt", "of": [{"ref": "margin"}, {"lit": 0}],
         })
         branched = lantern_icons_document()
-        branched["procedures"][0]["steps"] = [{
+        moved = branched["procedures"][0]["steps"][0]
+        branched["procedures"][0]["steps"][0] = {
+            "op": "branch",
+            "when": {"calc": "eq", "of": [{"lit": 0}, {"lit": 1}]},
+            "then": [{"op": "commit"}],
+            "else": [moved],
+        }
+        profile["procedures"] = branched
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["else"][0]["op"], "move")
+        engine = self._open("lantern-icons-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                held = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "interpret",
+                     "command_id": "lantern-icons-branched"},
+                    engine,
+                )
+                self.assertEqual(held["outcome"]["id"], "success")
+                self.assertEqual(_pile(engine, "ada", "spent"), ["lantern_notes"])
+                self.assertEqual(_current(engine, "ada", "mark"), 1)
+                self.assertEqual(_current(engine, "bo", "mark"), 0)
+
+    def test_the_pin_keeps_a_branch_that_takes_its_first_arm(self):
+        doc = lantern_icons_document()
+        profile = {
+            "id": "lantern-icons", "name": "Lantern icons", "family": "blank",
+            "sheet": "written", "runtime_status": "procedures", "built_in": False,
+            "procedures": doc,
+        }
+        branched = lantern_icons_document()
+        moved = branched["procedures"][0]["steps"][0]
+        branched["procedures"][0]["steps"][0] = {
             "op": "branch",
             "when": {"lit": True, "type": "boolean"},
-            "then": [{
-                "op": "move", "card": "lantern_notes",
-                "from": "hand", "to": "spent",
-            }],
-        }]
+            "then": [moved],
+        }
         profile["procedures"] = branched
-        with self.assertRaises(ProcedureError) as refused:
-            core_bridge.import_checks(profile)
-        self.assertIn("unsupported effect", str(refused.exception).lower())
+        imported = core_bridge.import_checks(profile)
+        self.assertEqual(imported["scope"], "procedure_document")
+        self.assertEqual(procedures.diagnose(branched), [])
+        self.assertEqual(imported["document"]["procedures"][0]["steps"][0]["then"][0]["op"], "move")
+        engine = self._open("lantern-icons-branched", branched)
+        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
+            with core_bridge.python_gameplay_disabled():
+                held = execute_action(
+                    {"type": "kernel_action", "actor": "ada", "action": "interpret",
+                     "command_id": "lantern-icons-branched"},
+                    engine,
+                )
+                self.assertEqual(held["outcome"]["id"], "success")
+                self.assertEqual(_pile(engine, "ada", "spent"), ["lantern_notes"])
+                self.assertEqual(_current(engine, "ada", "mark"), 1)
+                self.assertEqual(_current(engine, "bo", "mark"), 0)
 
     def test_a_new_campaign_cancels_icons_and_refuses_a_missing_card(self):
         engine = self._open("lantern-icons-rust")

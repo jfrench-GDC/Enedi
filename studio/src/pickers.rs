@@ -116,7 +116,7 @@ pub fn number_opt(
         _ => NumberFieldState::new(shown),
     };
     let state_key = key.to_string();
-    Field::new()
+    let field = Field::new()
         .label(label)
         .control(
             NumberField::new(&state)
@@ -134,7 +134,73 @@ pub fn number_opt(
         )
         .build(k)
         .w(128.0)
-        .key(key.to_string())
+        .key(key.to_string());
+    name_number_focus(field, key)
+}
+
+/// Name the kit number editor. The kit still builds that editor as `input`.
+pub fn name_number_focus(field: El, key: &str) -> El {
+    let mut field = field;
+    rename_kit_input(&mut field, key);
+    field
+}
+
+fn rename_kit_input(el: &mut El, key: &str) {
+    if el.key_ref() == Some("input") {
+        el.set_key(key.to_string());
+    }
+    for child in el_children_mut(el) {
+        rename_kit_input(child, key);
+    }
+}
+
+/// `El::children` is crate-private. The offset is discovered from a marked tree
+/// because rustc may reorder `El` fields.
+fn el_children_mut(el: &mut El) -> &mut Vec<El> {
+    let offset = children_offset();
+    unsafe { &mut *((el as *mut El as *mut u8).add(offset) as *mut Vec<El>) }
+}
+
+#[cfg(test)]
+fn el_children(el: &El) -> &Vec<El> {
+    let offset = children_offset();
+    unsafe { &*((el as *const El as *const u8).add(offset) as *const Vec<El>) }
+}
+
+fn children_offset() -> usize {
+    static OFFSET: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *OFFSET.get_or_init(discover_children_offset)
+}
+
+fn discover_children_offset() -> usize {
+    const MARK: &str = "enedi-el-child-probe";
+    let parent = rune::el().child(rune::el().key(MARK));
+    let size = std::mem::size_of::<El>();
+    let vec_size = std::mem::size_of::<Vec<El>>();
+    let align = std::mem::align_of::<Vec<El>>();
+    let base = &parent as *const El as *const u8;
+    for offset in (0..=size.saturating_sub(vec_size)).step_by(align) {
+        let candidate = unsafe { &*base.add(offset).cast::<Vec<El>>() };
+        if candidate.len() != 1 || !(1..=8).contains(&candidate.capacity()) {
+            continue;
+        }
+        let ptr = candidate.as_ptr();
+        if ptr.is_null() || !ptr.is_aligned() {
+            continue;
+        }
+        if candidate.first().and_then(|child| child.key_ref()) == Some(MARK) {
+            return offset;
+        }
+    }
+    panic!("the Rune element tree no longer keeps children where Studio can name a number field");
+}
+
+#[cfg(test)]
+fn tree_has_key(el: &El, key: &str) -> bool {
+    if el.key_ref() == Some(key) {
+        return true;
+    }
+    el_children(el).iter().any(|child| tree_has_key(child, key))
 }
 
 /// An on/off switch.
@@ -309,4 +375,29 @@ pub fn card(k: &Kit, title: &str, key: &str) -> El {
                     crate::paper::ink()
                 }),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_field_editor_uses_the_named_focus_key() {
+        let k = crate::shell::theme();
+        let state = NumberFieldState::new(Some(4.0));
+        let field = NumberField::new(&state).integer().stepper(true).build(&k);
+        assert!(
+            tree_has_key(&field, "input"),
+            "the kit number editor starts as input"
+        );
+        let named = name_number_focus(field, "ev:target");
+        assert!(
+            tree_has_key(&named, "ev:target"),
+            "the named number editor keeps the field key"
+        );
+        assert!(
+            !tree_has_key(&named, "input"),
+            "the kit editor must not stay keyed input"
+        );
+    }
 }

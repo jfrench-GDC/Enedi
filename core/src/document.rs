@@ -197,7 +197,23 @@ fn push_import_error(faults: &mut Vec<Fault>, message: String) {
             return;
         }
     }
-    faults.push(fault("/procedures", "INVALID", message));
+    let (path, text) = import_fault_parts(&message);
+    faults.push(fault(path, "INVALID", text));
+}
+
+/// Keep the path the importer named. A message that names no path is about the
+/// book, so it is not blamed on the procedures.
+fn import_fault_parts(message: &str) -> (&str, &str) {
+    if let Some((path, text)) = message.split_once(": ") {
+        if path.starts_with('/') || path == "procedures" || path.starts_with("procedures.") {
+            return (path, text);
+        }
+    }
+    if message.starts_with('/') {
+        ("/procedures", message)
+    } else {
+        ("", message)
+    }
 }
 
 fn fold_values(source: &Value, rules: &mut Rules) {
@@ -1117,8 +1133,14 @@ fn action_list(ruleset: &Ruleset, report: &Report) -> Vec<Value> {
 pub fn compile_bundle(source: &Value) -> Value {
     let mut faults = Vec::new();
     let mut ruleset = blank(source);
+    let mut procedure_document = None;
     if has_procedures(source) {
         match migration::import_checks(source) {
+            Ok(imported)
+                if imported.get("scope").and_then(Value::as_str) == Some("procedure_document") =>
+            {
+                procedure_document = imported.get("document").cloned();
+            }
             Ok(imported) => match serde_json::from_value(imported["draft"].clone()) {
                 Ok(draft) => ruleset = draft,
                 Err(error) => faults.push(fault("/procedures", "INVALID", error.to_string())),
@@ -1143,6 +1165,24 @@ pub fn compile_bundle(source: &Value) -> Value {
             "counts": {"procedures": 0, "values": 0},
         });
     }
+    if let Some(document) = procedure_document {
+        let diagnosed = crate::procedure_diagnose::diagnose(&document);
+        if !diagnosed.is_empty() {
+            return json!({
+                "ok": false,
+                "diagnostics": diagnosed.iter().map(|row| json!({
+                    "path": row.path,
+                    "code": "INVALID",
+                    "message": row.message,
+                })).collect::<Vec<_>>(),
+                "draft": ruleset,
+                "report": Value::Null,
+                "actions": [],
+                "counts": {"procedures": 0, "values": 0},
+            });
+        }
+        return procedure_bundle(source, &document, ruleset);
+    }
     let report = compile(&ruleset);
     let ok = report.diagnostics.is_empty();
     let procedures = report
@@ -1163,6 +1203,61 @@ pub fn compile_bundle(source: &Value) -> Value {
         "report": report,
         "actions": actions,
         "counts": {"procedures": procedures, "values": values},
+    })
+}
+
+/// A procedure document the pin runs is the plan. The narrow importer is not
+/// asked to translate fields that executor already reads.
+fn procedure_bundle(_source: &Value, document: &Value, ruleset: Ruleset) -> Value {
+    let procedures = document
+        .get("procedures")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    let mut values = 0;
+    for key in [
+        "values",
+        "resources",
+        "tracks",
+        "conditions",
+        "instruments",
+        "facts",
+        "zones",
+        "cards",
+        "dice",
+    ] {
+        values += document
+            .get(key)
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+    }
+    let actions: Vec<Value> = document
+        .get("procedures")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("player_action").and_then(Value::as_bool) != Some(false))
+        .filter_map(|row| {
+            let id = row.get("id").and_then(Value::as_str)?.to_string();
+            let label = row
+                .get("label")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .unwrap_or(id.as_str())
+                .to_string();
+            Some(json!({"id": id, "label": label}))
+        })
+        .collect();
+    json!({
+        "ok": true,
+        "diagnostics": [],
+        "draft": ruleset,
+        "report": Value::Null,
+        "actions": actions,
+        "counts": {"procedures": procedures, "values": values},
+        "scope": "procedure_document",
+        "document": document,
     })
 }
 
@@ -1362,6 +1457,244 @@ fn lower_effect(path: &str, effect: &Effect) -> Result<Value, Fault> {
     }
 }
 
+/// Live play names a seat by the character the table seated. Authoring names
+/// the same person as `owner.seat.player`.
+fn seat_actor(path: &str, seat: &str) -> Result<String, Fault> {
+    seat.split_once(".seat.")
+        .map(|(owner, _)| owner.to_string())
+        .filter(|owner| !owner.is_empty())
+        .ok_or_else(|| fault(path, "INVALID_REFERENCE", seat.to_string()))
+}
+
+fn lower_choice(
+    path: &str,
+    index: usize,
+    seat: &str,
+    prompt: &str,
+    options: &[ChoiceOption],
+    participants: &[String],
+) -> Result<Vec<Value>, Fault> {
+    let capture = format!("choice_{index}");
+    seat_actor(path, seat)?;
+    let mut row = json!({
+        "op": "choice",
+        "as": capture,
+        "prompt": prompt,
+        "options": options
+            .iter()
+            .map(|option| json!({"id": option.id, "label": option.label}))
+            .collect::<Vec<_>>(),
+    });
+    if participants.len() >= 2 {
+        let seats = participants
+            .iter()
+            .map(|who| seat_actor(path, who))
+            .collect::<Result<Vec<_>, _>>()?;
+        row["participants"] = json!(seats);
+        return Ok(vec![row]);
+    }
+    let mut steps = vec![row];
+    let mut applied = false;
+    for option in options {
+        if option.effects.is_empty() {
+            continue;
+        }
+        let then = option
+            .effects
+            .iter()
+            .map(|effect| lower_effect(path, effect))
+            .collect::<Result<Vec<_>, _>>()?;
+        steps.push(json!({
+            "op": "branch",
+            "when": {"calc": "eq", "of": [{"ref": capture}, {"lit": option.id}]},
+            "then": then,
+            "else": [],
+        }));
+        applied = true;
+    }
+    if applied {
+        steps.push(json!({"op": "commit"}));
+    }
+    Ok(steps)
+}
+
+fn window_kind(window: Window) -> Option<&'static str> {
+    match window {
+        Window::Before => Some("before"),
+        Window::After => Some("after"),
+        Window::Reaction => Some("reaction"),
+        Window::Action => None,
+    }
+}
+
+fn window_prompt(kind: &str, optional: bool) -> &'static str {
+    match kind {
+        "before" => "Play before this step or pass.",
+        "after" => "Play after this step or pass.",
+        "reaction" if optional => "Play a reaction or pass.",
+        "reaction" => "Play a reaction.",
+        _ => "Play or pass.",
+    }
+}
+
+fn ability_id(ability: &str) -> Option<&str> {
+    ability.rsplit_once(".ability.").map(|(_, id)| id)
+}
+
+fn find_ability<'a>(rules: &'a Rules, key: &str) -> Option<&'a Ability> {
+    let (template, name) = key.rsplit_once(".ability.")?;
+    rules
+        .templates
+        .iter()
+        .find(|row| format!("{}.template.{}", row.owner, row.id) == template)
+        .and_then(|row| row.abilities.iter().find(|ability| ability.id == name))
+}
+
+fn lower_window(path: &str, ability: &str, window: Window, optional: bool) -> Result<Value, Fault> {
+    let Some(kind) = window_kind(window) else {
+        return Err(fault(
+            path,
+            "NOT_EXECUTABLE",
+            "this step is not on the host plan",
+        ));
+    };
+    let procedure = ability_id(ability).ok_or_else(|| {
+        fault(
+            path,
+            "INVALID_REFERENCE",
+            "a window names the procedure it plays",
+        )
+    })?;
+    let optional = if matches!(kind, "before" | "after") {
+        true
+    } else {
+        optional
+    };
+    Ok(json!({
+        "op": "wait",
+        "kind": kind,
+        "procedure": procedure,
+        "optional": optional,
+        "prompt": window_prompt(kind, optional),
+    }))
+}
+
+fn lower_ability_cost(path: &str, cost: &Cost) -> Result<Value, Fault> {
+    let Amount::Literal(amount) = cost.amount else {
+        return Err(fault(
+            path,
+            "NOT_EXECUTABLE",
+            "a host cost reads a stored amount",
+        ));
+    };
+    if amount < 1 {
+        return Err(fault(path, "NOT_EXECUTABLE", "a cost is a positive amount"));
+    }
+    let Some((kind, id)) = hosted_balance(&cost.account) else {
+        return Err(fault(
+            path,
+            "NOT_EXECUTABLE",
+            format!("unknown account {}", cost.account),
+        ));
+    };
+    if kind != "resource" {
+        return Err(fault(
+            path,
+            "NOT_EXECUTABLE",
+            "a host cost spends a resource",
+        ));
+    }
+    Ok(json!({"resource": id, "amount": amount}))
+}
+
+fn publish_window_procedures(
+    ruleset: &Ruleset,
+    procedures: &mut Vec<Value>,
+) -> Result<(), Vec<Fault>> {
+    let mut needed = BTreeMap::new();
+    for procedure in &ruleset.rules.procedures {
+        for (index, step) in procedure.steps.iter().enumerate() {
+            let Step::Invoke {
+                ability, window, ..
+            } = step
+            else {
+                continue;
+            };
+            if window_kind(*window).is_none() {
+                continue;
+            }
+            let path = format!("/rules/procedures/{}/steps/{index}", procedure.id);
+            let Some(id) = ability_id(ability) else {
+                return Err(vec![fault(
+                    &path,
+                    "INVALID_REFERENCE",
+                    "a window names the procedure it plays",
+                )]);
+            };
+            needed
+                .entry(id.to_string())
+                .or_insert((ability.clone(), path));
+        }
+    }
+    let mut faults = Vec::new();
+    for (id, (ability, path)) in needed {
+        if procedures
+            .iter()
+            .any(|row| row.get("id").and_then(Value::as_str) == Some(id.as_str()))
+        {
+            continue;
+        }
+        let Some(found) = find_ability(&ruleset.rules, &ability) else {
+            faults.push(fault(
+                &path,
+                "INVALID_REFERENCE",
+                format!("missing ability {ability}"),
+            ));
+            continue;
+        };
+        let mut steps = Vec::new();
+        for effect in &found.effects {
+            match lower_effect(&path, effect) {
+                Ok(step) => steps.push(step),
+                Err(error) => faults.push(error),
+            }
+        }
+        if steps.is_empty() {
+            steps.push(json!({"op": "commit"}));
+        }
+        let mut costs = Vec::new();
+        for cost in &found.costs {
+            match lower_ability_cost(&path, cost) {
+                Ok(row) => costs.push(row),
+                Err(error) => faults.push(error),
+            }
+        }
+        let label = ruleset
+            .presentation
+            .labels
+            .get(&ability)
+            .cloned()
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| id.clone());
+        let mut row = json!({
+            "id": id,
+            "label": label,
+            "player_action": false,
+            "automation_level": "automated",
+            "steps": steps,
+        });
+        if !costs.is_empty() {
+            row["cost"] = Value::Array(costs);
+        }
+        procedures.push(row);
+    }
+    if faults.is_empty() {
+        Ok(())
+    } else {
+        Err(faults)
+    }
+}
+
 fn lower_step(procedure: &Procedure, index: usize, step: &Step) -> Result<Value, Fault> {
     let path = format!("/rules/procedures/{}/steps/{index}", procedure.id);
     match step {
@@ -1436,6 +1769,28 @@ fn lower_procedure(ruleset: &Ruleset, procedure: &Procedure) -> Result<Value, Fa
                         .collect::<Result<Vec<_>, _>>()
                 };
                 steps.push(json!({"op":"branch","when":{"ref":output},"then":lower(pass)?,"else":lower(fail)?}));
+            }
+            Step::Choice {
+                seat,
+                prompt,
+                options,
+                participants,
+            } => {
+                steps.extend(lower_choice(
+                    &path,
+                    index,
+                    seat,
+                    prompt,
+                    options,
+                    participants,
+                )?);
+            }
+            Step::Invoke {
+                ability,
+                window,
+                optional,
+            } => {
+                steps.push(lower_window(&path, ability, *window, *optional)?);
             }
             Step::Diff { name, left, right } => {
                 steps.push(json!({
@@ -1831,6 +2186,7 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
     if !faults.is_empty() {
         return Err(faults);
     }
+    publish_window_procedures(ruleset, &mut procedures)?;
     let mut plan = json!({
         "version": 1,
         "revision": "authoring",
@@ -1873,12 +2229,123 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
     Ok(plan)
 }
 
+fn procedure_document(source: &Value) -> bool {
+    source.get("format").is_none()
+        && source.get("version").and_then(Value::as_i64) == Some(1)
+        && source.get("procedures").and_then(Value::as_array).is_some()
+}
+
+fn host_ops() -> &'static [&'static str] {
+    &[
+        "roll",
+        "read",
+        "compare",
+        "set",
+        "adjust",
+        "condition",
+        "choice",
+        "wait",
+        "call",
+        "repeat",
+        "branch",
+        "commit",
+        "cancel",
+        "draw",
+        "shuffle",
+        "move",
+        "place",
+        "amend",
+        "face",
+        "pool",
+        "react",
+        "strike",
+        "reveal",
+        "search",
+        "exchange",
+        "exhaust",
+        "ready",
+        "token_draw",
+        "token_transfer",
+        "token_face",
+        "token_return",
+        "effect",
+        "emit",
+        "end",
+        "advance",
+        "unlock",
+        "target",
+        "reroll",
+    ]
+}
+
+fn walk_host_ops(node: &Value, path: &str, faults: &mut Vec<Fault>) {
+    match node {
+        Value::Object(map) if !map.contains_key("lit") => {
+            if let Some(op) = map.get("op").and_then(Value::as_str) {
+                if !host_ops().contains(&op) {
+                    faults.push(fault(
+                        path,
+                        "NOT_EXECUTABLE",
+                        format!("this step is not on the host plan: {op}"),
+                    ));
+                }
+            }
+            for (key, child) in map {
+                walk_host_ops(child, &format!("{path}/{key}"), faults);
+            }
+        }
+        Value::Array(rows) => {
+            for (index, child) in rows.iter().enumerate() {
+                walk_host_ops(child, &format!("{path}/{index}"), faults);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn lower_procedure_document(source: &Value) -> Value {
+    let mut faults = Vec::new();
+    let procedures = source
+        .get("procedures")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if procedures.is_empty() {
+        faults.push(fault(
+            "/procedures",
+            "INVALID",
+            "a ruleset needs a procedure",
+        ));
+    }
+    for (index, procedure) in procedures.iter().enumerate() {
+        walk_host_ops(procedure, &format!("/procedures/{index}"), &mut faults);
+    }
+    if !faults.is_empty() {
+        return json!({
+            "ok": false,
+            "plan": Value::Null,
+            "ruleset": source,
+            "diagnostics": faults,
+        });
+    }
+    json!({
+        "ok": true,
+        "diagnostics": [],
+        "ruleset": source,
+        "plan": source,
+    })
+}
+
 /// The plan the installed host stores and plays.
 ///
 /// Identities stay qualified by their authoring owner. A missing or unknown
 /// format is refused before a plan is published. `migration::import_checks`
-/// is not called.
+/// is not called. A version-1 procedure document, including pool, face, and
+/// strike steps, lowers onto the same host plan the executor already runs.
 pub fn host_plan(source: &Value) -> Value {
+    if procedure_document(source) {
+        return lower_procedure_document(source);
+    }
     let format_message = match source.get("format") {
         Some(value) if value.as_str() == Some(AUTHORING_FORMAT) => None,
         None => Some(format!("missing format; expected {AUTHORING_FORMAT}")),
@@ -2313,6 +2780,37 @@ mod tests {
             .as_array()
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn face_procedures_lower_onto_the_host_plan() {
+        let saved = json!({
+            "version": 1,
+            "revision": "routes-4",
+            "resources": [{"id": "face_points", "min": 0, "max": 9, "initial": 1, "owner": "personal"}],
+            "procedures": [
+                {"id": "open_pool", "label": "Open the pool", "player_action": true,
+                 "steps": [{"op": "pool"}]},
+                {"id": "change_face", "label": "Change a face", "player_action": true,
+                 "steps": [{"op": "face", "resource": "face_points", "die": "iron",
+                            "index": 0, "attribute": "Might"}]},
+                {"id": "strike_might", "label": "Strike with Might", "player_action": true,
+                 "steps": [{"op": "strike", "attribute": "Might", "damage": 1, "ac": 10,
+                            "cost": 1, "sides": 20, "auto_hit": 20, "auto_miss": 1}]}
+            ],
+            "dice": [{"id": "iron", "cap": 1, "faces": [{}, {}, {}, {}]}]
+        });
+        let lowered = host_plan(&saved);
+        assert_eq!(lowered["ok"], json!(true), "{lowered}");
+        let ops: Vec<&str> = lowered["plan"]["procedures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|row| row["steps"].as_array().unwrap())
+            .filter_map(|step| step["op"].as_str())
+            .collect();
+        assert_eq!(ops, vec!["pool", "face", "strike"]);
+        assert_eq!(lowered["plan"]["dice"][0]["id"], "iron");
     }
 
     #[test]

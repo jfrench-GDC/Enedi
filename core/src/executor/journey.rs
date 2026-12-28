@@ -351,7 +351,7 @@ impl Runner {
             "equip" => return self.equip(&book, step, &actor),
             "stow" => {
                 let item = text("item");
-                let copies = self.copies(&actor, &item, |row| state::worn(row));
+                let copies = self.copies(&actor, &item, state::worn);
                 let Some(copy) = self.which(step, &book, &copies)? else {
                     return Ok("wait");
                 };
@@ -992,7 +992,9 @@ impl Runner {
         let options: Vec<(String, String)> = state::affordable(book, self, actor, id, floor)
             .into_iter()
             .map(|card| {
-                let label = format!("{}, {}", self.card_label(&card), market.prices[&card]);
+                let price = market.prices[&card];
+                let paid = crate::journeys::label(&self.live_doc(), "resources", &market.pays);
+                let label = format!("{} for {price} {paid}", self.card_label(&card));
                 (card, label)
             })
             .collect();

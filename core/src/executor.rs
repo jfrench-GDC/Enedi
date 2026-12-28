@@ -614,6 +614,9 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
     if session_owned["document"].get("journeys").is_some() {
         session_owned["document"] = crate::journeys::expand(&session_owned["document"])?;
     }
+    if session_owned.get("pause").is_some_and(Value::is_object) {
+        return Err("Resolve the open choice before another action".into());
+    }
     if let Some(seats) = command
         .get("view")
         .and_then(|view| view.get("seats"))
@@ -639,7 +642,7 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
             return Err("Choose another actor".into());
         }
         let view = command.get("view").ok_or("No available target")?;
-        crate::offers::require_target(view, actor, aim, target_use.scene_actor)?;
+        crate::offers::require_target(view, actor, aim, target_use.audience)?;
         require_aim(view, &session_owned, procedure, aim)?;
         session_owned["aim"] = json!(aim);
     } else if let Some(target) = command.get("target") {
@@ -687,6 +690,7 @@ fn require_aim(view: &Value, session: &Value, procedure: &str, aim: &str) -> Res
 }
 
 fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, String> {
+    let session_value: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
     let mut choice = if kind == "cancel" {
         let mut choice = json!({"option": "cancel"});
         if let Some(actor) = command
@@ -701,8 +705,8 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
     } else {
         command.get("choice").cloned().unwrap_or(Value::Null)
     };
+    check_live_pause(&session_value["pause"], command, &choice, kind)?;
     if kind == "answer" {
-        let session_value: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
         if let Some(aim) = session_value
             .get("aim")
             .and_then(Value::as_str)
@@ -716,14 +720,14 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
             let procedure = session_value
                 .pointer("/frames/0/id")
                 .and_then(Value::as_str);
-            let scene_actor = session_value["document"]["procedures"]
+            let audience = session_value["document"]["procedures"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .find(|row| row.get("id").and_then(Value::as_str) == procedure)
-                .map(|row| crate::offers::target_use(&session_value["document"], row).scene_actor)
-                .unwrap_or(false);
-            crate::offers::require_target(view, actor, aim, scene_actor)?;
+                .map(|row| crate::offers::target_use(&session_value["document"], row).audience)
+                .unwrap_or_default();
+            crate::offers::require_target(view, actor, aim, audience)?;
             require_aim(view, &session_value, procedure.unwrap_or(""), aim)?;
         }
         choice = accept_answer(&session_value, choice)?;
@@ -734,6 +738,60 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
         .unwrap_or(false);
     let resumed = resume(session, &choice.to_string(), break_after_pay)?;
     serde_json::from_str(&resumed).map_err(|e| e.to_string())
+}
+
+fn check_live_pause(
+    pause: &Value,
+    command: &Value,
+    choice: &Value,
+    kind: &str,
+) -> Result<(), String> {
+    for field in ["decision_id", "prompt_epoch"] {
+        if command
+            .get(field)
+            .is_some_and(|asked| pause.get(field) != Some(asked))
+        {
+            return Err("That decision is no longer open".into());
+        }
+    }
+    if pause["kind"] == "waiting_roll" {
+        return Err("Waiting for the roll".into());
+    }
+    if pause
+        .get("participants")
+        .and_then(Value::as_array)
+        .is_some_and(|seats| seats.len() >= 2)
+    {
+        return check_simultaneous_pause(pause, command, choice, kind);
+    }
+    if pause["kind"] != "waiting_reaction" {
+        return Ok(());
+    }
+    let recipient = pause["recipient"].as_str().unwrap_or("");
+    for supplied in [command, choice] {
+        for field in ["actor", "seat"] {
+            if supplied[field]
+                .as_str()
+                .is_some_and(|seat| !seat.is_empty() && !recipient.is_empty() && seat != recipient)
+            {
+                return Err("Wrong seat".into());
+            }
+        }
+    }
+    if kind == "answer" {
+        let name = reaction_name(choice);
+        let allowed = if is_timing_window(pause["window"].as_str()) {
+            matches!(name.as_str(), "play" | "pass")
+        } else if name == "pass" {
+            pause["optional"] == true
+        } else {
+            !name.is_empty() && pause["procedure"].as_str() == Some(name.as_str())
+        };
+        if !allowed {
+            return Err("Unknown option".into());
+        }
+    }
+    Ok(())
 }
 
 /// A rust-pinned answer is accepted or refused here. A player option is already
@@ -1052,7 +1110,7 @@ pub fn resume_value(
         session
     };
     let pause = data.get("pause").cloned().unwrap_or(Value::Null);
-    let token = format!(
+    let mut token = format!(
         "{}:{}:{}",
         json_str(data.get("revision").unwrap_or(&Value::Null)),
         json_str(pause.get("key").unwrap_or(&Value::Null)),
@@ -1061,6 +1119,23 @@ pub fn resume_value(
             .map(Vec::len)
             .unwrap_or(0)
     );
+    if pause
+        .get("participants")
+        .and_then(Value::as_array)
+        .is_some_and(|seats| seats.len() >= 2)
+    {
+        let answered = pause
+            .get("answers")
+            .and_then(Value::as_object)
+            .map(|rows| rows.len())
+            .unwrap_or(0);
+        let seat = choice
+            .get("actor")
+            .or_else(|| choice.get("seat"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        token = format!("{token}:{answered}:{seat}");
+    }
     if let Some(prior) = data
         .get("applied")
         .and_then(Value::as_object)
@@ -1078,6 +1153,14 @@ pub fn resume_value(
         return runner.cancel_window(choice);
     }
     if !runner.stack.is_empty() && !choice.is_null() {
+        if runner
+            .pause
+            .get("participants")
+            .and_then(Value::as_array)
+            .is_some_and(|seats| seats.len() >= 2)
+        {
+            return runner.resume_simultaneous(choice.clone());
+        }
         // A before or after window accepts play or pass from its one seat.
         // Anything else is refused before the choice is stored.
         accept_timing_answer(&runner.pause, choice)?;
@@ -2520,6 +2603,15 @@ impl Runner {
                 return Ok("wait");
             }
         }
+        if simultaneous_seats(step).len() >= 2 {
+            let raw = self.mem_get(&key, "value").cloned().unwrap_or(Value::Null);
+            let answers = raw.get("answers").cloned().unwrap_or(raw);
+            if let Some(name) = step.get("as").and_then(Value::as_str) {
+                self.bind(name, answers, "text", "procedure", "temporary", "public");
+            }
+            self.mem_set(&key, "phase", json!("done"));
+            return Ok("next");
+        }
         let raw = self.mem_get(&key, "value").cloned().unwrap_or(Value::Null);
         let value = if step.get("external").is_some() {
             match external_value(step, &raw) {
@@ -3039,7 +3131,11 @@ impl Runner {
         }
     }
 
-    fn face_room(&self, actor: &str, step: &Value) -> Result<(), String> {
+    fn face_room(
+        &self,
+        actor: &str,
+        step: &Value,
+    ) -> Result<crate::symbol_dice::FaceChange, String> {
         let resource = step
             .get("resource")
             .and_then(Value::as_str)
@@ -3048,37 +3144,9 @@ impl Runner {
             return Err("Bind a personal resource in Studio".into());
         }
         let id = step.get("die").and_then(Value::as_str).unwrap_or("");
-        let index = as_i64(step.get("index")).unwrap_or(-1);
-        let dice = self
-            .dice
-            .get(actor)
-            .and_then(Value::as_array)
-            .ok_or_else(|| format!("no such die {id}"))?;
-        let die = dice
-            .iter()
-            .find(|die| die.get("id").and_then(Value::as_str) == Some(id))
-            .ok_or_else(|| format!("no such die {id}"))?;
-        let faces = die
-            .get("faces")
-            .and_then(Value::as_array)
-            .ok_or_else(|| "no such face".to_string())?;
-        if index < 0 || index as usize >= faces.len() {
-            return Err("no such face".into());
-        }
-        let face = &faces[index as usize];
-        let sum = face
-            .as_object()
-            .map(|pips| {
-                pips.values()
-                    .filter_map(|value| as_i64(Some(value)))
-                    .sum::<i64>()
-            })
-            .unwrap_or(0);
-        let cap = as_i64(die.get("cap")).unwrap_or(1);
-        if sum + 1 > cap {
-            return Err(format!("a face may hold at most {cap} points"));
-        }
-        Ok(())
+        let index = as_i64(step.get("index")).and_then(|n| usize::try_from(n).ok());
+        let attribute = step.get("attribute").and_then(Value::as_str).unwrap_or("");
+        crate::symbol_dice::saved_raise(self.dice.get(actor), id, index, attribute)
     }
 
     fn op_pool(&mut self) -> Result<&'static str, String> {
@@ -3093,44 +3161,21 @@ impl Runner {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        if dice.is_empty() {
-            return Err("no such die".into());
-        }
-        let width = dice
-            .first()
-            .and_then(|die| die.get("faces"))
-            .and_then(Value::as_array)
-            .map(Vec::len)
-            .unwrap_or(0);
-        let same = dice
-            .iter()
-            .all(|die| die.get("faces").and_then(Value::as_array).map(Vec::len) == Some(width));
-        if width < 2 || !same {
-            return Err("dice must share a face count".into());
-        }
-        let Some(drawn) = self.draw_faces("pool", dice.len() as i64, width as i64)? else {
+        let (count, sides) =
+            crate::symbol_dice::pool_draw(dice.iter().map(crate::symbol_dice::saved_die_width))?;
+        let Some(drawn) = self.draw_faces("pool", count, sides)? else {
             return Ok("wait");
         };
-        let mut gathered = Obj::new();
+        let mut gathered = crate::symbol_dice::Pips::new();
         for (die, face_no) in dice.iter().zip(drawn) {
-            let Some(face) = die
-                .get("faces")
-                .and_then(Value::as_array)
-                .and_then(|faces| faces.get((face_no - 1) as usize))
-                .and_then(Value::as_object)
-            else {
-                continue;
-            };
-            for (attr, pips) in face {
-                let count = as_i64(Some(pips)).unwrap_or(0);
-                if count == 0 {
-                    continue;
-                }
-                let sofar = as_i64(gathered.get(attr)).unwrap_or(0);
-                gathered.insert(attr.clone(), json!(sofar + count));
-            }
+            let index = usize::try_from(face_no)
+                .ok()
+                .and_then(|position| position.checked_sub(1))
+                .ok_or("roll face count")?;
+            let face = die["faces"].get(index).ok_or("roll face count")?;
+            crate::symbol_dice::gather(&mut gathered, crate::symbol_dice::saved_pips(face))?;
         }
-        self.pool.insert(actor, Value::Object(gathered));
+        self.pool.insert(actor, json!(gathered));
         Ok("next")
     }
 
@@ -3215,7 +3260,9 @@ impl Runner {
         let Some(drawn) = self.draw_faces("strike", 1, i64::from(rule.sides))? else {
             return Ok("wait");
         };
-        let hit = rule.hits(drawn.first().copied().unwrap_or(0), ac)?;
+        let natural = drawn.first().copied().unwrap_or(0);
+        let penalty = self.amount("omen", &actor);
+        let hit = rule.hits_after_penalty(natural, ac, penalty)?;
         let pool = self
             .pool
             .get_mut(&actor)
@@ -3246,41 +3293,10 @@ impl Runner {
             .unwrap_or("table")
             .to_string();
         self.ensure_actor(&actor);
-        self.face_room(&actor, step)?;
-        let id = step
-            .get("die")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let attribute = step
-            .get("attribute")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let index = as_i64(step.get("index")).unwrap_or(-1) as usize;
-        let dice = self
-            .dice
-            .get_mut(&actor)
-            .and_then(Value::as_array_mut)
-            .ok_or_else(|| format!("no such die {id}"))?;
-        let die = dice
-            .iter_mut()
-            .find(|die| die.get("id").and_then(Value::as_str) == Some(id.as_str()))
-            .ok_or_else(|| format!("no such die {id}"))?;
-        let face = die
-            .get_mut("faces")
-            .and_then(Value::as_array_mut)
-            .and_then(|faces| faces.get_mut(index))
-            .ok_or_else(|| "no such face".to_string())?;
-        let shown = as_i64(face.get(&attribute)).unwrap_or(0) > 0;
-        let next = as_i64(face.get(&attribute)).unwrap_or(0) + 1;
-        if !face.is_object() {
-            *face = json!({});
-        }
-        face.as_object_mut()
-            .ok_or_else(|| "no such face".to_string())?
-            .insert(attribute.clone(), json!(next));
-        if !shown {
+        let change = self.face_room(&actor, step)?;
+        let dice = self.dice.get_mut(&actor).ok_or("no such die")?;
+        dice[change.die]["faces"][change.index] = json!(change.pips);
+        if change.new_symbol {
             self.adjust_top(
                 step["resource"].as_str().ok_or("Missing resource")?,
                 &actor,
@@ -5290,7 +5306,8 @@ impl Runner {
     }
 
     fn pause_choice(&mut self, step: &Value, key: &str) {
-        let kind = if step.get("participant").is_some() {
+        let seats = simultaneous_seats(step);
+        let kind = if step.get("participant").is_some() && seats.len() < 2 {
             "waiting_participant"
         } else {
             "waiting_choice"
@@ -5302,12 +5319,87 @@ impl Runner {
             "participant": step.get("participant").cloned().unwrap_or(Value::Null),
             "key": key
         });
+        if seats.len() >= 2 {
+            pause["participants"] = json!(seats);
+            pause["answers"] = json!({});
+            pause["prompt"] = step
+                .get("prompt")
+                .cloned()
+                .filter(|value| value.as_str().is_some_and(|text| !text.is_empty()))
+                .unwrap_or_else(|| json!("Choose at the same time."));
+        }
         if step.get("external").map(|v| v.is_object()).unwrap_or(false) {
             pause["external"] = step["external"].clone();
             pause["type"] = step.get("type").cloned().unwrap_or(Value::Null);
         }
         self.pause = self.offer(step, pause);
         self.top_mut().map.insert("waiting_key".into(), json!(key));
+    }
+
+    fn resume_simultaneous(&mut self, choice: Value) -> Result<Value, String> {
+        let pause = self.pause.clone();
+        let seats = pause
+            .get("participants")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let seat = choice
+            .get("actor")
+            .or_else(|| choice.get("seat"))
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| "Wrong seat".to_string())?
+            .to_string();
+        if !seats.iter().any(|row| row.as_str() == Some(seat.as_str())) {
+            return Err("Wrong seat".into());
+        }
+        let mut answers = pause
+            .get("answers")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if answers.contains_key(&seat) {
+            return Err("That seat already answered".into());
+        }
+        let picked = choice_value(
+            &json!({"options": pause.get("options").cloned().unwrap_or(json!([]))}),
+            &choice,
+        );
+        if picked.is_null() {
+            return Err("Unknown option".into());
+        }
+        answers.insert(seat, picked);
+        let key = self
+            .stack
+            .last()
+            .and_then(|frame| frame.map.get("waiting_key"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if answers.len() < seats.len() {
+            let mut held = pause;
+            held["answers"] = Value::Object(answers);
+            self.pause = held;
+            let frame = self.stack.last().unwrap().clone_frame();
+            return Ok(self.result(&frame));
+        }
+        if !key.is_empty() {
+            let mem = self
+                .stack
+                .last_mut()
+                .unwrap()
+                .map
+                .entry("mem")
+                .or_insert_with(|| json!({}));
+            let slot = mem
+                .as_object_mut()
+                .unwrap()
+                .entry(key)
+                .or_insert_with(|| json!({"phase": "ready"}));
+            slot["value"] = json!({"answers": answers});
+        }
+        self.pause = Value::Null;
+        self.drive()
     }
 
     fn offer(&mut self, step: &Value, mut pause: Value) -> Value {
@@ -6381,6 +6473,61 @@ fn is_timing_window(kind: Option<&str>) -> bool {
 
 /// Play or pass, from the seat the window is waiting on.
 /// A reaction pause is left to the existing procedure-name answer.
+fn simultaneous_seats(step: &Value) -> Vec<String> {
+    step.get("participants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|seat| !seat.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn check_simultaneous_pause(
+    pause: &Value,
+    command: &Value,
+    choice: &Value,
+    kind: &str,
+) -> Result<(), String> {
+    if kind != "answer" {
+        return Ok(());
+    }
+    let seats: Vec<&str> = pause
+        .get("participants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut seat = "";
+    for supplied in [command, choice] {
+        for field in ["actor", "seat"] {
+            if let Some(name) = supplied[field].as_str().filter(|name| !name.is_empty()) {
+                seat = name;
+            }
+        }
+    }
+    if seat.is_empty() || !seats.contains(&seat) {
+        return Err("Wrong seat".into());
+    }
+    if pause
+        .get("answers")
+        .and_then(Value::as_object)
+        .is_some_and(|rows| rows.contains_key(seat))
+    {
+        return Err("That seat already answered".into());
+    }
+    let picked = choice_value(
+        &json!({"options": pause.get("options").cloned().unwrap_or(json!([]))}),
+        choice,
+    );
+    if picked.is_null() {
+        return Err("Unknown option".into());
+    }
+    Ok(())
+}
+
 fn accept_timing_answer(pause: &Value, choice: &Value) -> Result<(), String> {
     if !is_timing_window(pause.get("window").and_then(Value::as_str)) {
         return Ok(());

@@ -778,6 +778,12 @@ class Scenario:
                         f"from the starting location {self.locations[start_id].name!r}"]
         return []
 
+    def _foe_in_book(self, template) -> bool:
+        from .systems import profile_for
+        document = profile_for(getattr(self, "ruleset", "") or "").get("procedures") or {}
+        fight = (document.get("journeys") or {}).get("fight") or {}
+        return any(row.get("id") == template for row in fight.get("foes") or [])
+
     def _validate_encounter(self, enc: Encounter) -> list[str]:
         issues: list[str] = []
         if enc.location and self.location(enc.location) is None:
@@ -787,6 +793,11 @@ class Scenario:
         from .engines import family_for
         storyteller = family_for(getattr(self, "ruleset", "") or "") == "storyteller"
         for e in enc.enemies:
+            if "ac" not in e and self._foe_in_book(e.get("template_id") or e.get("template")):
+                # The book's own fight rules give this foe its health and moves.
+                if "name" not in e:
+                    issues.append(f"enemy in {enc.name!r} missing 'name'")
+                continue
             required = ("name", "hp") if storyteller else ("name", "hp", "ac")
             for req in required:
                 if req not in e:
@@ -844,6 +855,22 @@ class Scenario:
                     check=None if pool_host else check_snapshot(self.ruleset))
             elif runtime["kind"] in ("builtin", "authored"):
                 check_pin = check_snapshot(self.ruleset)
+                if check_pin is not None:
+                    from .wave3_play import catalog_procedure_pin
+                    seated = catalog_procedure_pin(self.ruleset)
+                    if seated is None and runtime["kind"] == "authored":
+                        from .systems import profile_for
+                        profile = profile_for(self.ruleset)
+                        document = profile.get("procedures")
+                        if (
+                            profile.get("procedures_origin") == "authored"
+                            and isinstance(document, dict)
+                            and document.get("procedures")
+                        ):
+                            from .procedure_play import pin
+                            seated = pin(document, profile.get("revision") or document.get("revision"))
+                    if seated is not None:
+                        check_pin = dict(check_pin, procedures=seated)
         protocol = kernels.quorum_protocol_for(self.ruleset, snapshot["spec"] if snapshot else None)
         if runtime.get("kind") == "procedures":
             if pinned_runtime is not None:
@@ -851,13 +878,40 @@ class Scenario:
             else:
                 from .procedure_play import pin
                 snapshot = pin(runtime["document"], runtime["revision"])
+                check_pin = check_snapshot(self.ruleset)
+                if check_pin is not None:
+                    check_pin = dict(check_pin, procedures=snapshot)
+                    snapshot = None
 
+        runtime_pin = check_pin or snapshot
+        # New Dicebound tables keep the check pin and add the procedure
+        # document for the pool, faces, marks, hands, clock, and blows.
+        # A replay supplies the saved runtime, so an older save without
+        # that document is not rewritten.
+        if (
+            pinned_runtime is None
+            and self.ruleset == "dicebound"
+            and isinstance(runtime_pin, dict)
+            and runtime_pin.get("kind") == "checks"
+            and "dicebound" not in runtime_pin
+        ):
+            from .dicebound_play import catalog_pin
+            from .systems import profile_for
+            runtime_pin = dict(runtime_pin)
+            profile = profile_for(self.ruleset)
+            held = catalog_pin(profile)
+            from .dicebound_play import bargain_from_rules
+            bargain = bargain_from_rules(profile.get("rules") or {})
+            if bargain:
+                held = dict(held)
+                held["bargain"] = bargain
+            runtime_pin["dicebound"] = held
         c = Campaign(
             id=campaign_id,
             scenario_id=self.id,
             ruleset=self.ruleset,
             current_location=self.starting_location or None,
-            runtime=check_pin or snapshot,
+            runtime=runtime_pin,
         )
         if snapshot is not None:
             hard = [issue for issue in self.validate(campaign=c) if not issue.startswith("warning:")]

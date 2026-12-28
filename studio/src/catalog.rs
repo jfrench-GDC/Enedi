@@ -96,6 +96,39 @@ pub fn rules() -> (Vec<Family>, Vec<Book>, KernelCatalog) {
     (file.families, file.books, file.kernel_catalog)
 }
 
+/// Books saved into an isolated overlay directory. Tests reopen a fresh window from this.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub fn books_in_overlay(dir: &std::path::Path) -> Vec<Book> {
+    let file: RulesFile =
+        studio_catalog_with(overlay_catalog_command(dir), None::<(&str, &Book)>).expect("catalog");
+    file.books
+}
+
+/// Write a book into an isolated overlay directory and return the saved book.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub fn save_book_in_overlay(dir: &std::path::Path, book: &Book) -> Book {
+    studio_catalog_with(overlay_catalog_command(dir), Some(("--save", book))).expect("save")
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn overlay_catalog_command(dir: &std::path::Path) -> Command {
+    let mut command = crate::hold::python_command();
+    command.args([
+        "-c",
+        r#"
+import runpy, sys
+from pathlib import Path
+from dmcore import systems
+systems.OVERLAY_DIR = Path(sys.argv.pop(1))
+runpy.run_path(sys.argv.pop(1), run_name="__main__")
+"#,
+    ]);
+    command
+        .arg(dir)
+        .arg(crate::hold::source_tree().join("build_catalog.py"));
+    command
+}
+
 pub fn save_rules(book: &Book, as_owner: bool) -> Result<Book, String> {
     if !as_owner {
         return studio_catalog(Some(("--save", book)));

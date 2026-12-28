@@ -1,0 +1,569 @@
+{
+  "version": 1,
+  "revision": "m2-ore-wave3",
+  "procedures": [
+    {
+      "id": "strike",
+      "label": "Strike",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "set",
+          "name": "dice",
+          "type": "number",
+          "value": {
+            "calc": "max",
+            "of": [
+              {
+                "lit": 0
+              },
+              {
+                "calc": "sub",
+                "of": [
+                  {
+                    "ref": "resource.pool"
+                  },
+                  {
+                    "ref": "value.penalty"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "roll",
+          "as": "die",
+          "count": {
+            "ref": "dice"
+          },
+          "sides": 10,
+          "mode": "sum"
+        },
+        {
+          "op": "set",
+          "name": "width",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "width",
+            "at": {
+              "ref": "value.difficulty"
+            }
+          }
+        },
+        {
+          "op": "set",
+          "name": "height",
+          "type": "number",
+          "value": {
+            "read": "die",
+            "reading": "height",
+            "at": {
+              "ref": "value.difficulty"
+            }
+          }
+        },
+        {
+          "op": "set",
+          "name": "location",
+          "type": "number",
+          "value": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "height"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "location",
+              "type": "number",
+              "value": {
+                "ref": "height"
+              }
+            }
+          ]
+        },
+        {
+          "op": "adjust",
+          "resource": "location",
+          "set": {
+            "ref": "location"
+          }
+        },
+        {
+          "op": "set",
+          "name": "success",
+          "type": "boolean",
+          "value": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "width"
+              },
+              {
+                "lit": 2
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "name": "dealt",
+          "type": "number",
+          "value": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "dealt",
+              "type": "number",
+              "value": {
+                "ref": "width"
+              }
+            },
+            {
+              "op": "adjust",
+              "resource": "mark",
+              "amount": {
+                "lit": 1
+              }
+            },
+            {
+              "op": "set",
+              "name": "loss",
+              "type": "number",
+              "value": {
+                "calc": "sub",
+                "of": [
+                  {
+                    "lit": 0
+                  },
+                  {
+                    "ref": "dealt"
+                  }
+                ]
+              }
+            },
+            {
+              "op": "adjust",
+              "resource": "hp",
+              "target": "other",
+              "amount": {
+                "ref": "loss"
+              }
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "mark",
+          "type": "number",
+          "value": {
+            "ref": "resource.mark"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "width",
+          "type": "number"
+        },
+        {
+          "name": "height",
+          "type": "number"
+        },
+        {
+          "name": "location",
+          "type": "number"
+        },
+        {
+          "name": "success",
+          "type": "boolean"
+        },
+        {
+          "name": "dealt",
+          "type": "number"
+        },
+        {
+          "name": "mark",
+          "type": "number"
+        }
+      ],
+      "available": {
+        "calc": "gte",
+        "of": [
+          {
+            "calc": "sub",
+            "of": [
+              {
+                "ref": "resource.pool"
+              },
+              {
+                "ref": "value.penalty"
+              }
+            ]
+          },
+          {
+            "lit": 1
+          }
+        ]
+      },
+      "player_action": true
+    },
+    {
+      "id": "shock",
+      "label": "Shock",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "set",
+          "name": "filled",
+          "type": "number",
+          "value": {
+            "calc": "add",
+            "of": [
+              {
+                "ref": "resource.shock"
+              },
+              {
+                "ref": "resource.killing"
+              }
+            ]
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "lt",
+            "of": [
+              {
+                "ref": "filled"
+              },
+              {
+                "ref": "value.boxes"
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "shock",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ],
+          "else": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "gte",
+                "of": [
+                  {
+                    "ref": "resource.shock"
+                  },
+                  {
+                    "lit": 1
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "adjust",
+                  "resource": "shock",
+                  "amount": {
+                    "lit": -1
+                  }
+                },
+                {
+                  "op": "adjust",
+                  "resource": "killing",
+                  "amount": {
+                    "lit": 1
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "shock",
+          "type": "number",
+          "value": {
+            "ref": "resource.shock"
+          }
+        },
+        {
+          "op": "set",
+          "name": "killing",
+          "type": "number",
+          "value": {
+            "ref": "resource.killing"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "shock",
+          "type": "number"
+        },
+        {
+          "name": "killing",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "killing",
+      "label": "Killing",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "branch",
+          "when": {
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "resource.shock"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "adjust",
+              "resource": "shock",
+              "amount": {
+                "lit": -1
+              }
+            },
+            {
+              "op": "adjust",
+              "resource": "killing",
+              "amount": {
+                "lit": 1
+              }
+            }
+          ],
+          "else": [
+            {
+              "op": "branch",
+              "when": {
+                "calc": "lt",
+                "of": [
+                  {
+                    "ref": "resource.killing"
+                  },
+                  {
+                    "ref": "value.boxes"
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "op": "adjust",
+                  "resource": "killing",
+                  "amount": {
+                    "lit": 1
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "name": "shock",
+          "type": "number",
+          "value": {
+            "ref": "resource.shock"
+          }
+        },
+        {
+          "op": "set",
+          "name": "killing",
+          "type": "number",
+          "value": {
+            "ref": "resource.killing"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "shock",
+          "type": "number"
+        },
+        {
+          "name": "killing",
+          "type": "number"
+        }
+      ],
+      "player_action": true
+    },
+    {
+      "id": "buy_die",
+      "label": "Buy a die",
+      "actor": "self",
+      "steps": [
+        {
+          "op": "adjust",
+          "resource": "pool",
+          "amount": {
+            "lit": 1
+          }
+        },
+        {
+          "op": "set",
+          "name": "pool",
+          "type": "number",
+          "value": {
+            "ref": "resource.pool"
+          }
+        },
+        {
+          "op": "commit"
+        }
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "pool",
+          "type": "number"
+        }
+      ],
+      "cost": [
+        {
+          "resource": "xp",
+          "amount": 1
+        }
+      ],
+      "available": {
+        "calc": "gte",
+        "of": [
+          {
+            "ref": "resource.xp"
+          },
+          {
+            "lit": 1
+          }
+        ]
+      },
+      "player_action": true
+    }
+  ],
+  "resources": [
+    {
+      "id": "pool",
+      "label": "Pool",
+      "min": 1,
+      "max": 10,
+      "initial": 4,
+      "owner": "personal"
+    },
+    {
+      "id": "mark",
+      "label": "Mark",
+      "min": 0,
+      "max": 9,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "shock",
+      "label": "Shock",
+      "min": 0,
+      "max": 10,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "killing",
+      "label": "Killing",
+      "min": 0,
+      "max": 10,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "xp",
+      "label": "Experience",
+      "min": 0,
+      "max": 20,
+      "initial": 1,
+      "owner": "personal"
+    },
+    {
+      "id": "location",
+      "label": "Hit location",
+      "min": 0,
+      "max": 10,
+      "initial": 0,
+      "owner": "personal"
+    },
+    {
+      "id": "hp",
+      "label": "Hit points",
+      "min": 0,
+      "max": 99,
+      "initial": 10,
+      "owner": "personal",
+      "other_write": true
+    }
+  ],
+  "values": [
+    {
+      "id": "difficulty",
+      "label": "Difficulty",
+      "type": "number",
+      "initial": 5
+    },
+    {
+      "id": "penalty",
+      "label": "Penalty dice",
+      "type": "number",
+      "initial": 0
+    },
+    {
+      "id": "boxes",
+      "label": "Location boxes",
+      "type": "number",
+      "initial": 2
+    }
+  ]
+}
