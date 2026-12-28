@@ -448,7 +448,7 @@ fn set(
         Convert::Secret => json!(if value.as_bool() == Some(true) {
             "gm_secret"
         } else {
-            "fact"
+            "world"
         }),
     };
     row.insert(key.into(), converted);
@@ -599,6 +599,12 @@ fn index_rows(rows: &[Value], key: &str) -> Result<Map<String, Value>, String> {
     Ok(out)
 }
 
+/// A row that is new has no lists yet, which is the same as empty ones.
+fn list_changed(before: &Value, after: &Value, key: &str) -> bool {
+    let list = |row: &Value| row.get(key).filter(|rows| !rows.is_null()).cloned();
+    list(before).unwrap_or(json!([])) != list(after).unwrap_or(json!([]))
+}
+
 fn place(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
     let mut row = row.as_object().cloned().unwrap_or_default();
     let special = [
@@ -627,15 +633,16 @@ fn place(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
             ("environment", "modifies", Convert::Json),
         ],
     )?;
-    if before.get("ambience_triggers") != after.get("ambience_triggers")
-        && before.get("ambience_triggers") != Some(&json!([]))
-    {
-        return Err("Ambience triggers are a Studio preview.".into());
+    if list_changed(before, after, "ambience_triggers") {
+        return Err(format!(
+            "The table does not play ambience triggers yet. Remove them from {} to save.",
+            after["name"].as_str().unwrap_or("the place"),
+        ));
     }
-    if before.get("exits") != after.get("exits") {
+    if list_changed(before, after, "exits") {
         row.insert("exits".into(), exits(row.get("exits"), before, after)?);
     }
-    if before.get("features") != after.get("features") {
+    if list_changed(before, after, "features") {
         row.insert(
             "features".into(),
             rows(
@@ -647,7 +654,7 @@ fn place(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
             )?,
         );
     }
-    if before.get("doors") != after.get("doors") {
+    if list_changed(before, after, "doors") {
         row.insert(
             "doors".into(),
             rows(
@@ -660,7 +667,7 @@ fn place(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
         );
         sync_exit_locks(&mut row, after.get("doors"));
     }
-    if before.get("clock") != after.get("clock") {
+    if list_changed(before, after, "clock") {
         row.insert(
             "clock".into(),
             sequence(
@@ -679,7 +686,7 @@ fn place(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
             row.insert("clocks".into(), clocks);
         }
     }
-    if before.get("layers") != after.get("layers") {
+    if list_changed(before, after, "layers") {
         row.insert(
             "ambience_layers".into(),
             sequence(
@@ -1055,9 +1062,8 @@ fn clock_beat(row: Value, before: &Value, after: &Value) -> Result<Value, String
 }
 
 fn layer(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
-    if before.get("triggers") != after.get("triggers") && before.get("triggers") != Some(&json!([]))
-    {
-        return Err("Layer triggers are a Studio preview.".into());
+    if list_changed(before, after, "triggers") {
+        return Err("The table does not play layer triggers yet. Remove them to save.".into());
     }
     let mut existing = if let Some(file) = row.as_str() {
         json!({"file": file})

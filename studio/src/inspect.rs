@@ -790,6 +790,12 @@ fn bed_triggers(s: &Studio, k: &Kit, overlay: &mut Vec<El>, bed: &str) -> El {
                 ))),
         );
     }
+    if count > 0 {
+        column = column.child(shell::prose(
+            k,
+            "The table does not play triggers yet. Remove them before you save.",
+        ));
+    }
     column
 }
 

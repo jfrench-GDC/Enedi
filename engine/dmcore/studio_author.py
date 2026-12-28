@@ -493,7 +493,7 @@ def board_changes(current, before, after):
     posted = {}
     sections = {
         "places": ("locations", _place), "items": ("items", _item), "people": ("npcs", _person),
-        "facts": ("facts", _plain(_spec("id", "text", gm_only=("kind", lambda on: "gm_secret" if on else "fact"),
+        "facts": ("facts", _plain(_spec("id", "text", gm_only=("kind", lambda on: "gm_secret" if on else "world"),
                                         known_by=("known_by", _csv)))),
         "threats": ("encounters", _plain(_spec("id", "name", "trigger", "note", place=("location", None),
                                               enemies=("enemies", json.loads), reward=("reward", json.loads)))),
