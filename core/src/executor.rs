@@ -6,6 +6,10 @@
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+use std::rc::Rc;
+
+mod journey;
+pub(crate) use journey::FOE_WAITS;
 
 type Obj = Map<String, Value>;
 
@@ -110,6 +114,12 @@ struct Runner {
     procedures: Obj,
     in_listen: bool,
     revision: Value,
+    /// Authored journeys and what this table remembers of them.
+    book: Option<Rc<crate::journeys::Journeys>>,
+    journey: Obj,
+    /// Pile, card and seat for each card that moved since the last settle.
+    entered: Vec<(String, String, String)>,
+    settling: bool,
 }
 
 pub fn start(
@@ -601,6 +611,9 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
         .filter(|name| !name.is_empty())
         .unwrap_or("table");
     let mut session_owned: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+    if session_owned["document"].get("journeys").is_some() {
+        session_owned["document"] = crate::journeys::expand(&session_owned["document"])?;
+    }
     if let Some(seats) = command
         .get("view")
         .and_then(|view| view.get("seats"))
@@ -627,6 +640,7 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
         }
         let view = command.get("view").ok_or("No available target")?;
         crate::offers::require_target(view, actor, aim, target_use.scene_actor)?;
+        require_aim(view, &session_owned, procedure, aim)?;
         session_owned["aim"] = json!(aim);
     } else if let Some(target) = command.get("target") {
         if !target.is_null() {
@@ -655,6 +669,21 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
         break_after_pay,
     )?;
     serde_json::from_str(&started).map_err(|e| e.to_string())
+}
+
+fn require_aim(view: &Value, session: &Value, procedure: &str, aim: &str) -> Result<(), String> {
+    let row = session["document"]["procedures"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["id"] == procedure)
+        .unwrap_or(&Value::Null);
+    let view = crate::journeys::offer::seat(view)?;
+    if crate::journeys::offer::may_aim(&view, row, aim) {
+        Ok(())
+    } else {
+        Err("No available target".into())
+    }
 }
 
 fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, String> {
@@ -695,6 +724,7 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
                 .map(|row| crate::offers::target_use(&session_value["document"], row).scene_actor)
                 .unwrap_or(false);
             crate::offers::require_target(view, actor, aim, scene_actor)?;
+            require_aim(view, &session_value, procedure.unwrap_or(""), aim)?;
         }
         choice = accept_answer(&session_value, choice)?;
     }
@@ -942,6 +972,17 @@ fn state_patch(body: &Value) -> Value {
     {
         patch["cards"] = cards.clone();
     }
+    if let Some(journey) = session
+        .and_then(|row| row.get("journey"))
+        .filter(|journey| journey.is_object())
+    {
+        let mut kept = journey.clone();
+        // The host supplies who is present for every command.
+        if let Some(map) = kept.as_object_mut() {
+            map.remove("cast");
+        }
+        patch["journey"] = kept;
+    }
     patch
 }
 
@@ -988,6 +1029,7 @@ fn with_receipt(mut body: Value, command: &Value) -> Value {
 
 fn completed_tick(session: Value) -> Result<Value, String> {
     let mut runner = Runner::from_session(session)?;
+    runner.journey_turn()?;
     runner.tick();
     let frame = Frame {
         map: json!({"status": "completed", "outputs": {}, "id": ""})
@@ -1247,6 +1289,7 @@ impl Runner {
             .unwrap_or_default();
         runner.prompt_epoch = data.get("prompt_epoch").and_then(i64_of).unwrap_or(0);
         runner.revision = data.get("revision").cloned().unwrap_or(Value::Null);
+        runner.restore_journey(&data);
         let frames = data
             .get("frames")
             .and_then(Value::as_array)
@@ -1273,6 +1316,12 @@ impl Runner {
     }
 
     fn new(doc: Value, seed: i64) -> Result<Self, String> {
+        let book = crate::journeys::Journeys::of(&doc)?.map(Rc::new);
+        let doc = if book.is_some() {
+            crate::journeys::expand(&doc)?
+        } else {
+            doc
+        };
         let mut resources = Obj::new();
         for row in arr(&doc, "resources") {
             if let Some(id) = row.get("id").and_then(Value::as_str) {
@@ -1360,6 +1409,10 @@ impl Runner {
             procedures,
             in_listen: false,
             revision: Value::Null,
+            book,
+            journey: Obj::new(),
+            entered: vec![],
+            settling: false,
         };
         runner.facts = fact_ids(arr(&runner.doc, "facts").into_iter().cloned());
         runner.revision = runner.doc.get("revision").cloned().unwrap_or(Value::Null);
@@ -1480,13 +1533,21 @@ impl Runner {
                 }
             }
         }
-        let mut totals: Obj = Obj::new();
+        let mut due: Vec<Value> = Vec::new();
         for cost in proc
             .get("cost")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
         {
+            // A cost with a condition is owed only while the condition holds.
+            match cost.get("when") {
+                Some(when) if !self.truth(frame, when)? => {}
+                _ => due.push(cost.clone()),
+            }
+        }
+        let mut totals: Obj = Obj::new();
+        for cost in &due {
             let rid = cost
                 .get("resource")
                 .and_then(Value::as_str)
@@ -1509,12 +1570,7 @@ impl Runner {
         }
         let mut paid = 0;
         let actor_name = frame.map["actor"].as_str().unwrap_or("table").to_string();
-        for cost in proc
-            .get("cost")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-        {
+        for cost in due {
             let need = as_i64(cost.get("amount")).unwrap_or(1);
             let rid = cost.get("resource").and_then(Value::as_str).unwrap_or("");
             self.adjust(frame, rid, &actor_name, -need, "cost", true, None)?;
@@ -1820,7 +1876,7 @@ impl Runner {
             .map
             .insert("status".into(), json!("completed"));
         self.check_events();
-        Ok(())
+        self.settle_journey()
     }
 
     fn exec(&mut self, step: Value) -> Result<&'static str, String> {
@@ -1874,6 +1930,7 @@ impl Runner {
             "unlock" => self.op_unlock(&step),
             "target" => self.op_target(&step),
             "reroll" => self.op_reroll(&step),
+            "journey" => self.op_journey(&step),
             _ => Err(format!("unknown operation {op}")),
         }
     }
@@ -2476,6 +2533,12 @@ impl Runner {
         } else {
             choice_value(step, &raw)
         };
+        if self.top().map["procedure"].get("journey").is_some() {
+            let offered = step.get("options").and_then(Value::as_array);
+            if !offered.into_iter().flatten().any(|row| row["id"] == value) {
+                return Err("Unknown option".into());
+            }
+        }
         if let Some(name) = step.get("as").and_then(Value::as_str) {
             let visibility = step.get("visibility").and_then(Value::as_str).unwrap_or(
                 if step.get("participant").is_some() {
@@ -2789,7 +2852,15 @@ impl Runner {
         let mut count = self.draw_bonus(as_i64(step.get("count")).unwrap_or(1));
         count = count.max(0);
         let mut drawn = vec![];
+        let refill = step
+            .get("reshuffle_from")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| self.reshuffles(&source));
         for _ in 0..count {
+            if self.pile_full(&dest, &actor) {
+                break;
+            }
             if self
                 .zones
                 .get(&source_key)
@@ -2797,7 +2868,7 @@ impl Runner {
                 .map(|a| a.is_empty())
                 .unwrap_or(true)
             {
-                if let Some(reshuffle) = step.get("reshuffle_from").and_then(Value::as_str) {
+                if let Some(reshuffle) = refill.as_deref() {
                     let reshuffle_key =
                         crate::piles::stored_key(&self.doc, &self.zones, reshuffle, &actor);
                     if self
@@ -3265,6 +3336,12 @@ impl Runner {
         let source_key =
             source.map(|name| crate::piles::stored_key(&self.doc, &self.zones, name, &actor));
         let dest_key = crate::piles::stored_key(&self.doc, &self.zones, &dest, &actor);
+        if self.pile_full(&dest, &actor) {
+            return Err(format!(
+                "{} is full",
+                crate::journeys::label(&self.doc, "zones", &dest)
+            ));
+        }
         let moved = take_card(&mut self.zones, &card, source_key.as_deref());
         if moved.is_none() {
             self.events
@@ -3678,6 +3755,12 @@ impl Runner {
     }
 
     fn condition_bonus(&self) -> Vec<(String, i64, String)> {
+        let mut parts = self.journey_bonus();
+        parts.extend(self.catalog_bonus());
+        parts
+    }
+
+    fn catalog_bonus(&self) -> Vec<(String, i64, String)> {
         let Some(frame) = self.stack.last() else {
             return Vec::new();
         };
@@ -4542,6 +4625,9 @@ impl Runner {
                 };
                 return Ok(self.event_track(&track) < than);
             }
+            if let Some(guard) = object.get("journey") {
+                return self.journey_guard(guard);
+            }
             if object.contains_key("fact")
                 && !object.contains_key("lit")
                 && !object.contains_key("ref")
@@ -5340,6 +5426,10 @@ impl Runner {
             "key": ["zone", source, dest], "before": card_id(card), "after": dest,
             "refunded": false, "card": card, "zone_from": source
         }));
+        if self.book.is_some() {
+            let actor = self.top().map["actor"].as_str().unwrap_or("").to_string();
+            self.entered.push((dest.into(), card_id(card), actor));
+        }
     }
 
     fn line(&mut self, frame: &Frame, kind: &str, text: &str) {
@@ -5597,6 +5687,9 @@ impl Runner {
         }
         if json!(self.cards) != crate::piles::seed_cards(&self.doc) {
             session["cards"] = json!(self.cards);
+        }
+        if self.book.is_some() {
+            session["journey"] = self.journey_value();
         }
         session
     }

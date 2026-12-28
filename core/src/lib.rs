@@ -14,6 +14,7 @@ pub mod graph_mirror;
 pub mod host_http;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_store;
+pub mod journeys;
 pub mod kernel;
 pub mod migration;
 #[cfg(not(target_arch = "wasm32"))]
@@ -272,6 +273,22 @@ mod python {
     #[pyfunction]
     fn resolve_check(request: &str) -> PyResult<String> {
         checks::evaluate(request).map_err(PyValueError::new_err)
+    }
+    /// The authored journeys with the World and Kit pages read in, the checks
+    /// on them, or the document a table plays.
+    #[pyfunction]
+    fn author_journeys(step: &str, document: &str, world: &str, kit: &str) -> PyResult<String> {
+        let read = |raw: &str| decode::<Value>(raw);
+        let document = read(document)?;
+        let out = match step {
+            "gather" => crate::journeys::gather(&document, &read(world)?, &read(kit)?),
+            "diagnose" => serde_json::to_value(crate::journeys::diagnose(&document))
+                .map_err(|err| err.to_string()),
+            "expand" => crate::journeys::expand(&document),
+            other => Err(format!("unknown journeys step {other}")),
+        };
+        out.map(|value| value.to_string())
+            .map_err(PyValueError::new_err)
     }
     #[pyfunction]
     fn seat_offers(view: &str) -> PyResult<String> {
@@ -617,6 +634,7 @@ mod python {
         m.add_function(wrap_pyfunction!(resolve_kernel, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_check, m)?)?;
         m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
+        m.add_function(wrap_pyfunction!(author_journeys, m)?)?;
         m.add_function(wrap_pyfunction!(compare_state, m)?)?;
         m.add_function(wrap_pyfunction!(fingerprint, m)?)?;
         m.add_function(wrap_pyfunction!(replay_step, m)?)?;

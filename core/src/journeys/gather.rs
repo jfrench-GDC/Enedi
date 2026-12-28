@@ -1,0 +1,162 @@
+//! Places, climates, items and foes keep one home each: the World page and the
+//! Kit. This copies what play needs from there into the journeys section.
+use super::{Climate, Deed, Journeys, Place, Way};
+use serde_json::{json, Value};
+
+fn text(value: Option<&Value>) -> String {
+    value
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+fn way(from: &str, edge: &Value, to: &str, name: &str) -> Result<Way, String> {
+    let mut deed: Deed = match edge {
+        Value::Object(map) => {
+            let mut own = map.clone();
+            own.remove("to");
+            own.remove("directed");
+            serde_json::from_value(Value::Object(own))
+                .map_err(|err| format!("the way from {from} to {to}: {err}"))?
+        }
+        _ => Deed::default(),
+    };
+    deed.id = format!("{from}-{to}");
+    if deed.label.trim().is_empty() {
+        deed.label = format!("Go to {name}");
+    }
+    Ok(Way {
+        deed,
+        to: to.into(),
+    })
+}
+
+fn places(world: &Value) -> Result<Vec<Place>, String> {
+    let Some(rows) = world.get("places").and_then(Value::as_object) else {
+        return Ok(Vec::new());
+    };
+    let mut ids: Vec<&String> = rows.keys().collect();
+    ids.sort();
+    let name = |id: &str| {
+        let given = text(rows.get(id).and_then(|row| row.get("name")));
+        if given.is_empty() {
+            id.to_string()
+        } else {
+            given
+        }
+    };
+    let mut out: Vec<Place> = Vec::new();
+    for id in &ids {
+        let row = &rows[*id];
+        let enter = match row.get("enter") {
+            Some(list) => serde_json::from_value(list.clone())
+                .map_err(|err| format!("arriving in {id}: {err}"))?,
+            None => Vec::new(),
+        };
+        out.push(Place {
+            id: (*id).clone(),
+            name: name(id),
+            climate: text(row.get("climate")),
+            ways: Vec::new(),
+            enter,
+        });
+    }
+    let mut back: Vec<(String, Value, String)> = Vec::new();
+    for id in &ids {
+        for edge in rows[*id]
+            .get("connections")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let to = edge
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| text(edge.get("to")));
+            if to.is_empty() {
+                continue;
+            }
+            let made = way(id, edge, &to, &name(&to))?;
+            if let Some(place) = out.iter_mut().find(|place| &place.id == *id) {
+                place.ways.push(made);
+            }
+            if edge.get("directed") != Some(&json!(true)) {
+                // The way back costs and needs the same, under the other name.
+                let mut home = edge.clone();
+                if let Some(map) = home.as_object_mut() {
+                    map.remove("label");
+                }
+                back.push((to, home, (*id).clone()));
+            }
+        }
+    }
+    for (from, edge, to) in back {
+        let Some(place) = out.iter_mut().find(|place| place.id == from) else {
+            continue;
+        };
+        if !place.ways.iter().any(|way| way.to == to) {
+            place.ways.push(way(&from, &edge, &to, &name(&to))?);
+        }
+    }
+    Ok(out)
+}
+
+/// The document with its journeys section completed from the World and the Kit.
+/// A document with no journeys section comes back as it was.
+pub fn gather(doc: &Value, world: &Value, kit: &Value) -> Result<Value, String> {
+    let Some(mut section) = Journeys::of(doc)? else {
+        return Ok(doc.clone());
+    };
+    section.places = if section.travel.is_some() {
+        places(world)?
+    } else {
+        Vec::new()
+    };
+    if let Some(rows) = world.get("climates").and_then(Value::as_object) {
+        for climate in &mut section.climates {
+            if let Some(row) = rows.get(&climate.id) {
+                let label = text(row.get("label"));
+                if !label.is_empty() {
+                    climate.label = label;
+                }
+            }
+        }
+        for place in &section.places {
+            if place.climate.is_empty()
+                || section.climates.iter().any(|row| row.id == place.climate)
+            {
+                continue;
+            }
+            if let Some(row) = rows.get(&place.climate) {
+                let label = text(row.get("label"));
+                section.climates.push(Climate {
+                    id: place.climate.clone(),
+                    label: if label.is_empty() {
+                        place.climate.clone()
+                    } else {
+                        label
+                    },
+                    ..Climate::default()
+                });
+            }
+        }
+    }
+    let named = |table: &str, id: &str| {
+        let label = text(kit.pointer(&format!("/{table}/{id}/name")));
+        (!label.is_empty()).then_some(label)
+    };
+    for item in &mut section.items {
+        if let Some(label) = named("items", &item.id) {
+            item.label = label;
+        }
+    }
+    for foe in section.fight.iter_mut().flat_map(|fight| &mut fight.foes) {
+        if let Some(label) = named("enemies", &foe.id) {
+            foe.label = label;
+        }
+    }
+    let mut out = doc.clone();
+    out["journeys"] = serde_json::to_value(&section).map_err(|err| err.to_string())?;
+    Ok(out)
+}

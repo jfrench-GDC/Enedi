@@ -31,10 +31,17 @@ class TableRunner(procedures.Runner):
         super().__init__(engine.procedure_doc)
         self.engine = engine
         self.restore_campaign(engine.campaign.procedure_state)
+        self.journey = _journey(engine, self.doc)
         self.done_procs = list(engine.campaign.procedure_state.get("done_procs", []))
         self.scenario_facts = {f.id for f in engine.campaign.facts}
         self.roller = engine.roller
         self.draws = []
+
+    def to_dict(self) -> dict:
+        body = super().to_dict()
+        if self.journey is not None:
+            body["journey"] = self.journey
+        return body
 
     def ensure_actor(self, actor: str) -> None:
         """Seed each personal balance once, preserving stored values on reload."""
@@ -74,6 +81,52 @@ class TableRunner(procedures.Runner):
         faces = [self.roller.roll(f"1d{sides}").total for _ in range(count)]
         self.draws.append((sides, faces))
         return faces
+
+
+def _journey(engine, doc):
+    """The saved journey and who is here. Rust opens it, reads it and moves it on."""
+    if not isinstance(doc, dict) or not doc.get("journeys"):
+        return None
+    from .engine import Engine
+
+    journey = deepcopy((engine.campaign.procedure_state or {}).get("journey") or {})
+    journey.setdefault("seed", str(engine.campaign.seed if engine.campaign.seed is not None
+                                   else engine.campaign.id))
+    journey["cast"] = {
+        row.id: {
+            "kind": row.kind, "name": row.name, "alive": bool(row.alive()),
+            "location": (Engine._actor_here(engine, row) if row.kind == "pc"
+                         else row.data.get("location") or ""),
+            "template": str(row.data.get("template") or ""),
+            "hidden": bool(row.data.get("hidden")),
+        }
+        for row in engine.campaign.entities.values() if row.kind in ("pc", "npc", "enemy")
+    }
+    return journey
+
+
+def _keep_journey(engine, state, receipt) -> None:
+    """Store the journey, and stand each traveller in the place it names."""
+    body = receipt.get("state") if isinstance(receipt.get("state"), dict) else {}
+    journey = body.get("journey")
+    if not isinstance(journey, dict):
+        return
+    state["journey"] = deepcopy(journey)
+    entities = engine.campaign.entities
+    for actor, place in (journey.get("at") or {}).items():
+        stands = entities.get(place)
+        if actor in entities and stands is not None and stands.kind == "location":
+            entities[actor].data["location"] = place
+            engine.learn_places(actor, [place])
+    here = {str(row.data.get("location") or "") for row in entities.values() if row.kind == "pc"}
+    if len(here) == 1 and "" not in here:
+        engine.campaign.current_location = here.pop()
+
+
+def _said(events) -> list:
+    """The author's own lines, in the order the rule said them."""
+    return [str(row["payload"]["text"]) for row in events or []
+            if isinstance(row, dict) and row.get("id") == "say"]
 
 
 def _resolve_sheet(entity, binding):
@@ -472,6 +525,7 @@ def _seat_projection(engine, runner, pc, pending, cancel, executor=None) -> dict
             "actions": projected["actions"],
             "resources": projected["resources"],
             "tracks": projected["tracks"],
+            **({"journey": projected["journey"]} if "journey" in projected else {}),
         }
     return {
         "waiting": _waiting(pending, pc.id),
@@ -533,7 +587,8 @@ def _offer_view(engine, runner, actor, pending) -> dict:
             {"id": other.id, "name": other.name, "kind": other.kind, "alive": other.alive(),
              "location": (Engine._actor_here(engine, other) if other.kind == "pc"
                           else other.data.get("location") or ""),
-             "hidden": bool(other.data.get("hidden"))}
+             "hidden": bool(other.data.get("hidden")),
+             "template": str(other.data.get("template") or "")}
             for other in engine.campaign.entities.values() if other.kind in ("pc", "npc", "enemy")
         ],
         "present": entity is not None,
@@ -566,6 +621,11 @@ def _offer_view(engine, runner, actor, pending) -> dict:
     zones = _seat_zones(engine, actor)
     if zones is not None:
         view["layout"] = zones
+    if runner.journey is not None:
+        view.update(
+            journeys=runner.doc["journeys"], journey=runner.journey,
+            conditions=runner.conditions, condition_meta=list(runner.doc.get("conditions") or []),
+        )
     return view
 
 
@@ -676,6 +736,10 @@ def _rust_apply(engine, session, command, *, roller=None, drawn=None, hold=False
 
 def _command_session(engine, runner) -> dict:
     """The runner snapshot plus the command identities already applied."""
+    if runner.journey is not None:
+        for seat in engine.campaign.entities.values():
+            if seat.kind == "pc":
+                runner.ensure_actor(seat.id)
     session = runner.to_dict()
     session["seats"] = [
         seat.id for seat in engine.campaign.entities.values() if seat.kind == "pc"
@@ -755,6 +819,8 @@ def _state_patch(session, receipt, executor) -> dict:
             state["blows"] = patch["blows"]
         if patch.get("wounds"):
             state["wounds"] = patch["wounds"]
+        if isinstance(patch.get("journey"), dict):
+            state["journey"] = patch["journey"]
     state["executor"] = executor
     return state
 
@@ -806,18 +872,36 @@ def _apply_turn(engine, command_id=None) -> dict:
         }
     session = ticked.get("session") if isinstance(ticked.get("session"), dict) else {}
     state = dict(engine.campaign.procedure_state or {})
+    receipt = ticked.get("receipt") if isinstance(ticked.get("receipt"), dict) else {}
+    if runner.journey is not None:
+        # The end of a turn moves clocks, balances and piles in a journey.
+        state.update(_state_patch(session, receipt, executor))
     for key in ("conditions", "effects"):
         state[key] = deepcopy(session.get(key) if key in session else ticked.get(key) or [])
     state["executor"] = executor
     _keep_command_log(state, session_in, ticked)
-    previous = engine.campaign.procedure_state
-    engine.campaign.procedure_state = state
+    previous = deepcopy(engine.campaign.__dict__)
+    persist = engine.persist
     try:
+        engine.persist = False
+        engine.campaign.procedure_state = state
+        if runner.journey is not None:
+            _keep_journey(engine, state, receipt)
+            for seat in [row for row in engine.campaign.entities.values() if row.kind == "pc"]:
+                learned = [fact for fact in receipt.get("grants") or []
+                           if engine._impart_fact_id(seat, fact)]
+                if learned:
+                    engine._on_facts_learned(seat, learned)
+        engine.persist = persist
         engine._save()
     except Exception:
-        engine.campaign.procedure_state = previous
+        engine.campaign.__dict__.update(previous)
         raise
+    finally:
+        engine.persist = persist
+    says = _said(ticked.get("events"))
     return {
+        **({"says": says} if says else {}),
         "kind": "advance_turn",
         "label": "End turn",
         "outcome": {"id": "turn", "label": "Turn ended"},
@@ -1146,6 +1230,9 @@ def _play_receipt(engine, result) -> dict:
 def _resume(engine, pending, choice, command_id=None):
     session = deepcopy(pending["session"])
     session["document"] = engine.procedure_doc
+    present = _journey(engine, engine.procedure_doc)
+    if present is not None and isinstance(session.get("journey"), dict):
+        session["journey"]["cast"] = present["cast"]
     state = engine.campaign.procedure_state if isinstance(engine.campaign.procedure_state, dict) else {}
     if isinstance(state.get("command_log"), dict):
         session["command_log"] = state["command_log"]
@@ -1281,12 +1368,16 @@ def _settle(engine, runner, row, actor, result, executor, command=None):
                                            "label": "Success" if success else "Failure"})
     if not public.get("outcome"):
         public["outcome"] = {"id": "resolved", "label": "Resolved"}
+    says = _said(result.get("events"))
+    if says:
+        public["says"] = says
     # Apply the rule, knowledge edges, objectives and logs in one store write.
     previous = deepcopy(campaign.__dict__)
     persist = engine.persist
     try:
         engine.persist = False
         campaign.procedure_state = state
+        _keep_journey(engine, state, receipt)
         member = campaign.entities[actor]
         learned = [fid for fid in sorted(grants) if engine._impart_fact_id(member, fid)]
         if learned:

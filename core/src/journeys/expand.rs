@@ -1,0 +1,693 @@
+//! Each authored definition becomes one player procedure. The steps are the
+//! ones procedures already have, plus `journey` for state only a journey keeps.
+use super::state::{Guard, Scope};
+use super::{Check, Cost, Deed, Effect, Harm, Item, Journeys, Move, Need, Who};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
+/// Names the rolls inside one procedure, so two effects never share a capture.
+#[derive(Default)]
+struct Names(usize);
+
+impl Names {
+    fn next(&mut self) -> String {
+        self.0 += 1;
+        format!("rolled-{}", self.0)
+    }
+}
+
+fn roll(name: &str, count: i64, sides: i64) -> Value {
+    json!({"op": "roll", "as": name, "count": {"lit": count}, "sides": sides, "mode": "sum"})
+}
+
+fn same(name: &str, value: &str) -> Value {
+    json!({"calc": "eq", "of": [{"ref": name}, {"lit": value}]})
+}
+
+fn effects(book: &Journeys, list: &[Effect], names: &mut Names) -> Vec<Value> {
+    let mut steps = Vec::new();
+    let mut plain: Vec<&Effect> = Vec::new();
+    let flush = |plain: &mut Vec<&Effect>, steps: &mut Vec<Value>| {
+        if !plain.is_empty() {
+            steps.push(json!({"op": "journey", "do": "apply", "effects": plain}));
+            plain.clear();
+        }
+    };
+    for effect in list {
+        match effect {
+            Effect::Change {
+                dice: Some(dice), ..
+            } => {
+                flush(&mut plain, &mut steps);
+                let name = names.next();
+                steps.push(roll(&name, dice.count, dice.sides));
+                steps.push(
+                    json!({"op": "journey", "do": "apply", "effects": [effect], "roll": name}),
+                );
+            }
+            Effect::Table { table } => {
+                flush(&mut plain, &mut steps);
+                let Some(table) = book.table(table) else {
+                    continue;
+                };
+                let name = names.next();
+                steps.push(roll(&name, table.dice.count, table.dice.sides));
+                steps.push(json!({"op": "journey", "do": "row", "table": table.id, "roll": name}));
+            }
+            _ => plain.push(effect),
+        }
+    }
+    flush(&mut plain, &mut steps);
+    steps
+}
+
+fn check_steps(check: &Check) -> Vec<Value> {
+    let mut steps =
+        vec![json!({"op": "set", "name": "success", "type": "boolean", "value": {"lit": false}})];
+    if let Some(uses) = &check.uses {
+        steps.push(json!({"op": "call", "procedure": uses, "as": "check"}));
+        return steps;
+    }
+    let dice = check
+        .dice
+        .clone()
+        .unwrap_or(super::Dice { count: 0, sides: 6 });
+    let mut test = roll("check", dice.count, dice.sides);
+    test["modifiers"] = check
+        .plus
+        .iter()
+        .map(|id| json!({"label": id, "value": {"ref": format!("resource.{id}")}, "source": id}))
+        .collect();
+    test["against"] = match &check.opposed {
+        Some(id) => {
+            json!({"calc": "add", "of": [{"lit": check.against}, {"ref": format!("aim.resource.{id}")}]})
+        }
+        None => json!({"lit": check.against}),
+    };
+    steps.push(test);
+    steps.push(json!({
+        "op": "set", "name": "success", "type": "boolean",
+        "value": {"calc": "gte", "of": [{"read": "check", "reading": "margin"}, {"lit": 0}]}
+    }));
+    steps
+}
+
+/// The parts of a deed after its cost. `hit` runs with the success effects.
+/// `judged` means an earlier step has already set `success`.
+fn body(
+    book: &Journeys,
+    deed: &Deed,
+    judged: bool,
+    hit: Vec<Value>,
+    names: &mut Names,
+) -> Vec<Value> {
+    let mut steps = Vec::new();
+    if let Some(boost) = &deed.boost {
+        steps.push(json!({
+            "op": "journey", "do": "boost", "resource": boost.resource,
+            "max": boost.max, "adds": boost.adds, "prompt": deed.label
+        }));
+    }
+    if let Some(check) = &deed.check {
+        steps.extend(check_steps(check));
+    }
+    steps.extend(effects(book, &deed.gives, names));
+    let mut won = hit;
+    won.extend(effects(book, &deed.success, names));
+    if !deed.says.trim().is_empty() {
+        won.push(json!({"op": "journey", "do": "say", "text": deed.says}));
+    }
+    if deed.check.is_some() || judged {
+        let mut lost: Vec<Value> = Vec::new();
+        let back: Vec<&str> = deed
+            .cost
+            .iter()
+            .filter(|cost| cost.refund)
+            .map(|cost| cost.resource.as_str())
+            .collect();
+        if !back.is_empty() {
+            lost.push(json!({"op": "journey", "do": "refund", "resources": back}));
+        }
+        lost.extend(effects(book, &deed.failure, names));
+        if !won.is_empty() || !lost.is_empty() {
+            steps.push(
+                json!({"op": "branch", "when": {"ref": "success"}, "then": won, "else": lost}),
+            );
+        }
+    } else {
+        steps.extend(won);
+    }
+    if !deed.choose.is_empty() {
+        let options: Vec<Value> = deed
+            .choose
+            .iter()
+            .map(|pick| json!({"id": pick.id, "label": pick.label}))
+            .collect();
+        steps.push(json!({"op": "choice", "as": "pick", "type": "text",
+                          "prompt": deed.label, "options": options}));
+        for pick in &deed.choose {
+            steps.push(json!({
+                "op": "branch", "when": same("pick", &pick.id),
+                "then": effects(book, &pick.gives, names), "else": []
+            }));
+        }
+    }
+    steps
+}
+
+fn costs(rows: &[Cost]) -> Vec<Value> {
+    rows.iter()
+        .map(|row| {
+            let mut cost = json!({"resource": row.resource, "amount": row.amount});
+            if let Some(when) = &row.when {
+                cost["when"] = json!({"journey": Guard {
+                    needs: vec![when.clone()], ..Guard::default()
+                }});
+            }
+            cost
+        })
+        .collect()
+}
+
+/// Who a derived action may be aimed at.
+#[derive(Clone, Copy, PartialEq)]
+enum Aim {
+    Nobody,
+    Foe,
+    Seat,
+}
+
+struct Made<'a> {
+    kind: &'a str,
+    deed: &'a Deed,
+    guard: Guard,
+    aim: Aim,
+    steps: Vec<Value>,
+}
+
+fn row(made: Made) -> Value {
+    let Made {
+        kind,
+        deed,
+        mut guard,
+        aim,
+        mut steps,
+    } = made;
+    guard.needs.extend(deed.needs.iter().cloned());
+    if deed.limit > 0 {
+        guard.scope.limit = Some((deed.id.clone(), deed.limit));
+    }
+    if deed.limit > 0 || kind == "reward" {
+        steps.push(json!({"op": "journey", "do": "count", "deed": deed.id}));
+    }
+    if steps.is_empty() {
+        // The cost alone is a complete action.
+        steps.push(json!({"op": "journey", "do": "apply", "effects": []}));
+    }
+    let mut out = json!({
+        "id": format!("{kind}-{}", deed.id),
+        "label": deed.label,
+        "actor": "self",
+        "player_action": true,
+        "automation_level": "automated",
+        "inputs": [],
+        "outputs": if deed.check.is_some() || kind == "commit" {
+            json!([{"name": "success", "type": "boolean"}])
+        } else {
+            json!([])
+        },
+        "available": {"journey": guard},
+        "steps": steps,
+        "journey": {"kind": kind, "from": deed.id},
+    });
+    if !deed.cost.is_empty() {
+        out["cost"] = json!(costs(&deed.cost));
+    }
+    if aim != Aim::Nobody {
+        out["target"] = json!("other_actor");
+        out["journey"]["aims"] = json!(if aim == Aim::Foe { "foe" } else { "seat" });
+    }
+    out
+}
+
+fn scoped(scope: Scope) -> Guard {
+    Guard {
+        scope,
+        ..Guard::default()
+    }
+}
+
+fn harm_steps(harm: &Harm, to: &str, names: &mut Names) -> Vec<Value> {
+    if harm.resource.is_empty() {
+        return Vec::new();
+    }
+    let mut steps = Vec::new();
+    let mut land = json!({"op": "journey", "do": "harm", "resource": harm.resource,
+                          "amount": harm.amount, "to": to});
+    if let Some(dice) = &harm.dice {
+        let name = names.next();
+        steps.push(roll(&name, dice.count, dice.sides));
+        land["roll"] = json!(name);
+    }
+    steps.push(land);
+    steps
+}
+
+fn travel(book: &Journeys, out: &mut Vec<Value>) {
+    if book.travel.is_none() {
+        return;
+    }
+    for place in &book.places {
+        for way in &place.ways {
+            let arrive = vec![json!({"op": "journey", "do": "apply",
+                                     "effects": [Effect::Go { place: way.to.clone() }]})];
+            out.push(row(Made {
+                kind: "travel",
+                deed: &way.deed,
+                guard: scoped(Scope {
+                    at: Some(place.id.clone()),
+                    ..Scope::default()
+                }),
+                aim: Aim::Nobody,
+                steps: body(book, &way.deed, false, arrive, &mut Names::default()),
+            }));
+        }
+    }
+}
+
+fn plain(id: &str, label: String) -> Deed {
+    Deed {
+        id: id.into(),
+        label,
+        ..Deed::default()
+    }
+}
+
+fn kit(book: &Journeys, out: &mut Vec<Value>) {
+    for item in &book.items {
+        if !item.slot.is_empty() {
+            out.push(row(Made {
+                kind: "equip",
+                deed: &plain(&item.id, format!("Equip {}", item.label)),
+                guard: Guard {
+                    scope: Scope {
+                        stowed: Some(item.id.clone()),
+                        ..Scope::default()
+                    },
+                    fits: Some(item.id.clone()),
+                    ..Guard::default()
+                },
+                aim: Aim::Nobody,
+                steps: vec![json!({"op": "journey", "do": "equip", "item": item.id})],
+            }));
+            out.push(row(Made {
+                kind: "stow",
+                deed: &plain(&item.id, format!("Stow {}", item.label)),
+                guard: scoped(Scope {
+                    worn: Some(item.id.clone()),
+                    ..Scope::default()
+                }),
+                aim: Aim::Nobody,
+                steps: vec![json!({"op": "journey", "do": "stow", "item": item.id})],
+            }));
+        }
+        if item.gift {
+            out.push(row(Made {
+                kind: "give",
+                deed: &plain(&item.id, format!("Give {}", item.label)),
+                guard: scoped(Scope {
+                    stowed: Some(item.id.clone()),
+                    ..Scope::default()
+                }),
+                aim: Aim::Seat,
+                steps: vec![json!({"op": "journey", "do": "give", "item": item.id})],
+            }));
+        }
+        if let Some(used) = &item.used {
+            out.push(use_row(book, item, used));
+        }
+    }
+}
+
+fn use_row(book: &Journeys, item: &Item, used: &Deed) -> Value {
+    let mut deed = used.clone();
+    deed.id = item.id.clone();
+    if deed.label.trim().is_empty() {
+        deed.label = format!("Use {}", item.label);
+    }
+    let mut steps = Vec::new();
+    if item.charges > 0 {
+        steps.push(json!({"op": "journey", "do": "charge", "item": item.id}));
+    }
+    steps.extend(body(book, &deed, false, Vec::new(), &mut Names::default()));
+    row(Made {
+        kind: "use",
+        deed: &deed,
+        guard: scoped(Scope {
+            worn: (!item.slot.is_empty()).then(|| item.id.clone()),
+            charged: Some(item.id.clone()),
+            ..Scope::default()
+        }),
+        aim: if aims_at_target(&deed) {
+            Aim::Foe
+        } else {
+            Aim::Nobody
+        },
+        steps,
+    })
+}
+
+/// True when a deed does something to, or asks something of, a chosen target.
+pub(super) fn aims_at_target(deed: &Deed) -> bool {
+    let hits = |list: &[Effect]| {
+        list.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Change {
+                    who: Who::Target,
+                    ..
+                } | Effect::Status {
+                    who: Who::Target,
+                    ..
+                } | Effect::Gain {
+                    who: Who::Target,
+                    ..
+                } | Effect::Lose {
+                    who: Who::Target,
+                    ..
+                } | Effect::Token {
+                    who: Who::Target,
+                    ..
+                }
+            )
+        })
+    };
+    let asks = |need: &Need| {
+        matches!(
+            need,
+            Need::Resource {
+                who: Who::Target,
+                ..
+            } | Need::Status {
+                who: Who::Target,
+                ..
+            }
+        )
+    };
+    hits(&deed.gives)
+        || hits(&deed.success)
+        || hits(&deed.failure)
+        || deed.choose.iter().any(|pick| hits(&pick.gives))
+        || deed.needs.iter().any(asks)
+        || deed
+            .check
+            .as_ref()
+            .is_some_and(|check| check.opposed.is_some())
+}
+
+fn foe_move(book: &Journeys, foe: &str, row: &Move, names: &mut Names) -> Value {
+    let fight = book.fight.as_ref().expect("a move belongs to a fight");
+    let answers: Vec<_> = fight
+        .defences
+        .iter()
+        .filter(|d| row.answers.is_empty() || row.answers.contains(&d.deed.id))
+        .collect();
+    let mut steps = Vec::new();
+    if !answers.is_empty() {
+        let ids: Vec<&str> = answers.iter().map(|d| d.deed.id.as_str()).collect();
+        steps.push(json!({"op": "journey", "do": "defend", "answers": ids, "prompt": row.label}));
+        for defence in &answers {
+            let held = body(book, &defence.deed, false, Vec::new(), names);
+            if !held.is_empty() {
+                steps.push(
+                    json!({"op": "branch", "when": same("guard", &defence.deed.id),
+                                  "then": held, "else": []}),
+                );
+            }
+        }
+    }
+    steps.push(json!({"op": "journey", "do": "shield"}));
+    let mut lands = Vec::new();
+    if let Some(harm) = &row.harm {
+        lands.extend(harm_steps(harm, "self", names));
+    }
+    lands.extend(effects(book, &row.gives, names));
+    steps.push(json!({"op": "branch", "when": {"ref": "avoided"}, "then": [], "else": lands}));
+    json!({"op": "branch", "when": same("move", &format!("{foe}/{}", row.id)),
+           "then": steps, "else": []})
+}
+
+fn fight(book: &Journeys, out: &mut Vec<Value>) {
+    let Some(fight) = &book.fight else {
+        return;
+    };
+    for attack in &fight.attacks {
+        let mut names = Names::default();
+        let mut steps = Vec::new();
+        if attack.aims {
+            steps.push(json!({"op": "journey", "do": "part", "prompt": attack.deed.label}));
+        }
+        let hit = harm_steps(&attack.harm, "target", &mut names);
+        steps.extend(body(book, &attack.deed, false, hit, &mut names));
+        out.push(row(Made {
+            kind: "attack",
+            deed: &attack.deed,
+            guard: scoped(Scope {
+                worn: (!attack.weapon.is_empty()).then(|| attack.weapon.clone()),
+                ..Scope::default()
+            }),
+            aim: Aim::Foe,
+            steps,
+        }));
+    }
+    if fight.foes.iter().any(|foe| !foe.moves.is_empty()) {
+        let mut names = Names::default();
+        let mut steps = vec![json!({"op": "journey", "do": "foe"})];
+        for foe in &fight.foes {
+            for one in &foe.moves {
+                steps.push(foe_move(book, &foe.id, one, &mut names));
+            }
+        }
+        let label = if fight.turn_label.trim().is_empty() {
+            "Let a foe act".to_string()
+        } else {
+            fight.turn_label.clone()
+        };
+        out.push(row(Made {
+            kind: "foe",
+            deed: &plain("turn", label),
+            guard: scoped(Scope {
+                foe: true,
+                ..Scope::default()
+            }),
+            aim: Aim::Nobody,
+            steps,
+        }));
+    }
+}
+
+fn cards(book: &Journeys, out: &mut Vec<Value>) {
+    let Some(cards) = &book.cards else {
+        return;
+    };
+    for draw in &cards.draws {
+        let mut steps =
+            vec![json!({"op": "draw", "from": draw.from, "to": draw.to, "count": draw.count})];
+        steps.extend(body(
+            book,
+            &draw.deed,
+            false,
+            Vec::new(),
+            &mut Names::default(),
+        ));
+        out.push(row(Made {
+            kind: "draw",
+            deed: &draw.deed,
+            guard: Guard {
+                space: Some(draw.to.clone()),
+                ..Guard::default()
+            },
+            aim: Aim::Nobody,
+            steps,
+        }));
+    }
+    for play in &cards.plays {
+        let mut steps =
+            vec![json!({"op": "move", "card": play.card, "from": play.from, "to": play.to})];
+        steps.extend(body(
+            book,
+            &play.deed,
+            false,
+            Vec::new(),
+            &mut Names::default(),
+        ));
+        out.push(row(Made {
+            kind: "play",
+            deed: &play.deed,
+            guard: Guard {
+                scope: Scope {
+                    pile: Some((play.from.clone(), play.card.clone())),
+                    ..Scope::default()
+                },
+                space: Some(play.to.clone()),
+                ..Guard::default()
+            },
+            aim: if aims_at_target(&play.deed) {
+                Aim::Foe
+            } else {
+                Aim::Nobody
+            },
+            steps,
+        }));
+    }
+    for market in &cards.markets {
+        let mut steps = vec![
+            json!({"op": "journey", "do": "buy", "market": market.deed.id, "prompt": market.deed.label}),
+        ];
+        steps.extend(body(
+            book,
+            &market.deed,
+            false,
+            Vec::new(),
+            &mut Names::default(),
+        ));
+        out.push(row(Made {
+            kind: "buy",
+            deed: &market.deed,
+            guard: Guard {
+                market: Some(market.deed.id.clone()),
+                space: Some(market.to.clone()),
+                ..Guard::default()
+            },
+            aim: Aim::Nobody,
+            steps,
+        }));
+    }
+    for commit in &cards.commits {
+        let mut steps = vec![
+            json!({"op": "journey", "do": "commit", "commit": commit.deed.id, "prompt": commit.deed.label}),
+        ];
+        steps.extend(body(
+            book,
+            &commit.deed,
+            true,
+            Vec::new(),
+            &mut Names::default(),
+        ));
+        out.push(row(Made {
+            kind: "commit",
+            deed: &commit.deed,
+            guard: scoped(Scope {
+                pile: Some((commit.from.clone(), String::new())),
+                ..Scope::default()
+            }),
+            aim: if commit.opposes.is_empty() && !aims_at_target(&commit.deed) {
+                Aim::Nobody
+            } else {
+                Aim::Foe
+            },
+            steps,
+        }));
+    }
+    for pass in &cards.passes {
+        let mut steps = vec![
+            json!({"op": "journey", "do": "pass", "pass": pass.deed.id, "prompt": pass.deed.label}),
+        ];
+        steps.extend(body(
+            book,
+            &pass.deed,
+            false,
+            Vec::new(),
+            &mut Names::default(),
+        ));
+        out.push(row(Made {
+            kind: "pass",
+            deed: &pass.deed,
+            guard: scoped(Scope {
+                pile: Some((pass.from.clone(), String::new())),
+                ..Scope::default()
+            }),
+            aim: Aim::Seat,
+            steps,
+        }));
+    }
+}
+
+/// Procedures that only someone who was granted them may use.
+pub fn granted_procedures(book: &Journeys) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = book
+        .items
+        .iter()
+        .flat_map(|item| item.grants.iter().cloned())
+        .collect();
+    super::check::each_effect(book, &mut |_, effect| {
+        if let Effect::Grant { ability } = effect {
+            out.insert(ability.clone());
+        }
+    });
+    out
+}
+
+/// The document the table runs. A document with no journeys is unchanged, and
+/// expanding twice changes nothing more.
+pub fn expand(doc: &Value) -> Result<Value, String> {
+    let Some(book) = Journeys::of(doc)? else {
+        return Ok(doc.clone());
+    };
+    if doc.get("expanded") == Some(&Value::Bool(true)) {
+        return Ok(doc.clone());
+    }
+    let mut rows = Vec::new();
+    travel(&book, &mut rows);
+    for topic in &book.topics {
+        let mut said = row(Made {
+            kind: "talk",
+            deed: &topic.deed,
+            guard: scoped(Scope {
+                person: Some(topic.person.clone()),
+                ..Scope::default()
+            }),
+            aim: Aim::Nobody,
+            steps: body(&book, &topic.deed, false, Vec::new(), &mut Names::default()),
+        });
+        said["journey"]["with"] = json!(topic.person);
+        rows.push(said);
+    }
+    for reward in &book.rewards {
+        rows.push(row(Made {
+            kind: "reward",
+            deed: reward,
+            guard: Guard::default(),
+            aim: Aim::Nobody,
+            steps: body(&book, reward, false, Vec::new(), &mut Names::default()),
+        }));
+    }
+    kit(&book, &mut rows);
+    fight(&book, &mut rows);
+    cards(&book, &mut rows);
+
+    let gated = granted_procedures(&book);
+    let mut out = doc.clone();
+    out["expanded"] = json!(true);
+    let mut all = out
+        .get("procedures")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for authored in &mut all {
+        let id = authored.get("id").and_then(Value::as_str).unwrap_or("");
+        if !gated.contains(id) {
+            continue;
+        }
+        let gate = json!({"journey": scoped(Scope {
+            granted: Some(id.to_string()), ..Scope::default()
+        })});
+        authored["available"] = match authored.get("available").filter(|node| !node.is_null()) {
+            Some(own) => json!({"all": [gate, own]}),
+            None => gate,
+        };
+    }
+    all.extend(rows);
+    out["procedures"] = Value::Array(all);
+    Ok(out)
+}

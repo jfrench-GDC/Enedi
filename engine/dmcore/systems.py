@@ -1106,8 +1106,12 @@ def _attach_procedures(merged: dict, overlay: dict | None) -> None:
     posted = (overlay or {}).get("procedures")
     if isinstance(posted, dict):
         try:
+            if posted.get("journeys") is not None:
+                from . import core_bridge
+                posted = core_bridge.journeys(
+                    "gather", posted, merged.get("world"), merged.get("kit"))
             merged["procedures"] = _studio_document(posted)
-            if not merged["procedures"]["procedures"]:
+            if not merged["procedures"]["procedures"] and not merged["procedures"].get("journeys"):
                 return
         except procedures.ProcedureError as exc:
             merged["runtime_status"] = "invalid"

@@ -505,6 +505,10 @@ class Engine:
         self._kernel_executor = runtime.get("executor") if runtime.get("kind") == "declarative" else None
         self.procedure_doc = ((campaign.runtime or {}).get("document")
                               if (campaign.runtime or {}).get("kind") == "procedures" else None)
+        if isinstance(self.procedure_doc, dict) and self.procedure_doc.get("journeys"):
+            # The pin keeps what the author wrote. The table plays it expanded.
+            from . import core_bridge
+            self.procedure_doc = core_bridge.journeys("expand", self.procedure_doc)
         self._quorum_protocol = kernels.quorum_protocol_for(campaign.ruleset, self._runtime_spec)
         self._kernel_spec = self._runtime_spec if self.runtime_host == kernels.HOST else None
         self.store = store
