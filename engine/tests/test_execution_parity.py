@@ -658,7 +658,8 @@ class TestLiveParity(unittest.TestCase):
                 row["id"]: row["blocked"]
                 for row in panel(engine, engine.campaign.entities["ada"])["actions"]
             }
-            self.assertEqual(offered["play"], "")
+            # A reaction the seat cannot pay for is shown with the reason.
+            self.assertEqual(offered["play"], "" if oil else "Insufficient Oil")
             self.assertEqual(offered["pass"], "")
             self.assertIn("Resolve the open choice", offered["end-turn"])
             other = [
