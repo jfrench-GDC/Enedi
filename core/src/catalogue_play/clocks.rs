@@ -286,7 +286,9 @@ impl Table {
             }
             return Ok(());
         }
-        let due = decide(json!({"type": "schedule", "clock": clock, "runtime": held, "delay": 0}))?;
+        let delay = whole(&self.scene(who)["captain_delay"]);
+        let due =
+            decide(json!({"type": "schedule", "clock": clock, "runtime": held, "delay": delay}))?;
         self.clock_state(owner, &id)["token"] = due["token"].clone();
         let mut fired = Vec::new();
         for row in rows(&due["due"]) {
@@ -380,6 +382,16 @@ impl Table {
         let authored = text(&beat["text"]);
         let owner_kind = raw_text(&self.campaign["entities"][owner]["kind"]);
         match op {
+            "cast_off" => {
+                if !self.casts_off(who) {
+                    return Ok(authored);
+                }
+                Ok(either(
+                    authored,
+                    "The skiffman casts off without you. The fog closes over the gap he left.",
+                ))
+            }
+            "close_in" if self.captain_state(who).as_deref() == Some("escaped") => Ok(authored),
             "draw" | "close_in" => {
                 self.raise_threat(who);
                 let named = if op == "draw" {
@@ -494,7 +506,7 @@ impl Table {
     }
 
     /// Foes held back for this place step into it.
-    fn bring_foes(&mut self, encounter: &str) {
+    pub(super) fn bring_foes(&mut self, encounter: &str) {
         let here = self.here();
         let encounter = either(encounter.into(), raw_text(&self.data(&here)["draws"]));
         if encounter.is_empty() {
@@ -599,7 +611,7 @@ impl Table {
     }
 
     /// What the dark or the weather costs, once a round.
-    fn place_toll(&mut self, who: &str, round: i64) -> Play<()> {
+    pub(super) fn place_toll(&mut self, who: &str, round: i64) -> Play<()> {
         let here = self.here();
         let status = self.environment(&here);
         let light = super::light::added(&self.light_sources(who));

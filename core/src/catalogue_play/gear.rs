@@ -182,12 +182,8 @@ impl Table {
             return refuse(format!("{} is already in hand", quoted(item)));
         }
         let data = self.data(&who);
-        let locked: i64 = rows(&data["ailments"])
-            .iter()
-            .map(|row| whole(&row["slots"]))
-            .sum();
         let rules = &self.profile["rules"];
-        let slots = rules.get("hand_slots").map_or(2, whole) - locked;
+        let slots = self.hand_slots(&who);
         let wait = rules.get("ready_after_rounds").map_or(1, whole);
         let round = whole(&data["round_token"]);
         let mut replaced = Value::Null;
@@ -221,6 +217,38 @@ impl Table {
                 "ready_at": round + wait,
             }),
         ))
+    }
+
+    /// A thing picked up with a free hand is held at once.
+    pub(super) fn grip(&mut self, who: &str, id: &str) -> bool {
+        if !self.pooled() {
+            return false;
+        }
+        let mut hands = self.hands(who);
+        let free = self.hand_slots(who) - hands.len() as i64;
+        let fits = self.carried(who, id).is_some_and(fits_a_hand);
+        if free <= 0 || has(&hands, id) || !fits {
+            return false;
+        }
+        hands.push(id.into());
+        let round = whole(&self.data(who)["round_token"]);
+        let data = self.data_mut(who);
+        data["hands"] = json!(hands);
+        object_at(data, "hand_ready")[id] = json!(round);
+        let told = json!({"actor": who, "item": id, "replaced": null, "round": round,
+                          "ready_at": round, "from_take": true});
+        self.done("equip", told);
+        true
+    }
+
+    /// The hands an actor can use.
+    fn hand_slots(&self, who: &str) -> i64 {
+        let locked: i64 = rows(&self.data(who)["ailments"])
+            .iter()
+            .map(|row| whole(&row["slots"]))
+            .sum();
+        let rules = &self.profile["rules"];
+        rules.get("hand_slots").map_or(2, whole) - locked
     }
 
     fn put_away(&mut self, who: &str, hands: &mut Vec<String>, id: &str) {

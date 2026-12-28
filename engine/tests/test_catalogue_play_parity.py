@@ -655,6 +655,89 @@ def test_a_fight_with_a_pool_of_dice_plays_the_same(seed, plays):
     assert {"roll_round", "use_ability", *plays} <= kinds
 
 
+def _tale(seed: int, pick: random.Random, place: str):
+    """A character somewhere in the town, with what it takes to look, ask and force."""
+    app = build_app(str(SCENARIOS / "nightmare_dicebound.yaml"), seed=seed, manual=True, reset=True)
+    engine = app.engine
+    folk = engine.campaign.entities
+    engine.campaign.current_location = place
+    data = folk["pc"].data
+    data.update(face_points=1, hp=20, max_hp=40, max_sanity=30, sanity=pick.choice((2, 10, 30)),
+                round_token=pick.choice((1, 3, 6)), proficiency={"Brawn": 1, "Vision": 2, "Insight": 2},
+                ailments=pick.choice(([], [], [{"id": "omen-1", "name": "Shake", "does": pick.choice(
+                    ("d20-1", "d20-lowest", "")), "cost": {"Brawn": 1}, "slots": pick.choice((0, 1))}])),
+                pool={face: pick.choice((0, 2, 4, 4)) for face in ("Brawn", "Finesse", "Vision", "Insight")})
+    for item in pick.sample([ent.id for ent in folk.values() if ent.kind == "object"], 5):
+        if item in folk and pick.random() < 0.6 and item != "knife":
+            folk[item].data.update(at=None, held_by="pc")
+            engine.add_item("pc", item)
+    scene = engine._scene(folk["pc"], create=True)
+    scene["features"] = [row["id"] for row in folk[place].data.get("features") or []
+                         if pick.random() < 0.6]
+    scene["threat"] = pick.random() < 0.3
+    if pick.random() < 0.5:
+        scene["knife_mentioned"] = True
+        scene["knife_refused"] = pick.random() < 0.5
+    here = [ent.id for ent in folk.values() if ent.kind == "object" and ent.data.get("at") == place]
+    scene["revealed"] = [item for item in here if pick.random() < 0.5]
+    for fact in ("jamerson-found", "abomata-fallen", "summoning-begun"):
+        if pick.random() < 0.25:
+            engine._impart_fact_id(folk["pc"], fact)
+    if pick.random() < 0.3:
+        for foe in pick.sample([ent for ent in folk.values() if ent.kind == "enemy"], 1):
+            foe.data["location"] = place
+    if pick.random() < 0.2:
+        engine._captain_leaves(scene, status=pick.choice(("left", "overboard")))
+    return app, engine
+
+
+def _tale_moves(engine, pick: random.Random) -> list[dict]:
+    folk = engine.campaign.entities
+    here = folk[engine.campaign.current_location]
+    features = [row["id"] for row in here.data.get("features") or []]
+    objects = [ent.id for ent in folk.values() if ent.kind == "object"]
+    near = [ent.id for ent in folk.values() if ent.kind == "object" and ent.data.get("at") == here.id]
+    exits = here.data.get("exits") or []
+    places = [ent.id for ent in folk.values() if ent.kind == "location"]
+    moves = [
+        {"type": "glance"}, {"type": "look"}, {"type": "look"}, {"type": "depart"}, {"type": "remain"},
+        *({"type": "examine", "feature": feature} for feature in [*features, "nothing"]),
+        *({"type": "talk", "topic": topic} for topic in ("ask", "plea", "stay", "wait", "", "bargain", "sing")),
+        *({"type": "talk", "topic": "knife", "ability": word}
+          for word in ("", "ask", "Insight", "force", "Finesse", "luck")),
+        *({"type": "take", "item": item} for item in [*near, pick.choice(objects), "nothing"]),
+        *({"type": "read", "item": item} for item in pick.sample(objects, 4)),
+        *({"type": "move", "location": place} for place in [*exits, pick.choice(places), "nowhere"]),
+        *({"type": "force_exit", "location": place, "spend": pick.choice(
+            [None, None, {"Brawn": 3}, {"Brawn": 0}, {"Finesse": 2}])}
+          for place in [*exits, pick.choice(places), "nowhere"]),
+        {"type": "roll_round"}, {"type": "roll_round", "tick_clock": True},
+    ]
+    return [{"actor": "pc", **move} for move in moves]
+
+
+TALE = {"the-dock": {"look", "examine", "talk", "depart", "remain", "move", "take"},
+        "the-causeway": {"look", "force_exit", "move"}, "the-garden": {"look", "move"},
+        "the-town-square": {"look", "talk"}, "the-crypt": {"move", "read"}}
+
+
+@pytest.mark.parametrize("place", TALE)
+def test_a_town_with_a_pool_of_dice_plays_the_same(place):
+    pick, missing, kinds = random.Random(place), set(), set()
+    for _ in range(3):
+        _app, engine = _tale(pick.randrange(1000), pick, place)
+        for _ in range(2):
+            played = []
+            for spec in _tale_moves(engine, pick):
+                trial, ok = _compare(engine, spec, missing)
+                if ok:
+                    kinds.add(spec["type"])
+                    played.append(trial)
+            engine = pick.choice(played)
+    assert not missing
+    assert TALE[place] <= kinds
+
+
 WRITTEN = [ruleset for ruleset in CHECKED if catalog_procedure_pin(ruleset)]
 
 

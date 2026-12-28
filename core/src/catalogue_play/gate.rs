@@ -3,7 +3,8 @@
 
 use serde_json::{json, Map, Value};
 
-use super::table::Table;
+use super::pool::short_of;
+use super::table::{Play, Table};
 use super::value::*;
 
 /// Points past what an ability asks for add this much at most.
@@ -21,6 +22,7 @@ pub(super) struct Gate {
     choice: i64,
     poured: i64,
     partial: i64,
+    omen: i64,
     pub proficiency: i64,
     pub excess: i64,
 }
@@ -48,7 +50,7 @@ impl Gate {
             }
         };
         let dc = self.difficulty();
-        let total = natural + self.proficiency + self.excess;
+        let total = natural + self.proficiency + self.excess - self.omen;
         let outcome = if natural == CRITICAL || total >= CRITICAL {
             "crit"
         } else if total >= dc {
@@ -62,10 +64,69 @@ impl Gate {
             "tag": word(&self.tag), "ability": word(&self.ability), "base_dc": self.base,
             "env_mod": self.place, "target_mod": self.target, "choice": self.choice,
             "spent_mod": -self.poured, "effective_dc": dc, "d20": natural,
-            "proficiency": self.proficiency, "excess": self.excess, "omen": 0,
+            "proficiency": self.proficiency, "excess": self.excess, "omen": self.omen,
             "partial": self.partial, "total": total, "crit_at": CRITICAL, "outcome": outcome,
         })
     }
+}
+
+/// The words and sounds a check is shown with.
+#[derive(Default)]
+pub(super) struct Bands {
+    pub action: String,
+    pub success: String,
+    pub partial: String,
+    pub fail: String,
+    /// For a success, a near miss and a failure.
+    pub sounds: [Option<Value>; 3],
+}
+
+impl Bands {
+    pub fn on(self, mut gate: Value) -> Value {
+        if !self.action.trim().is_empty() {
+            gate["action"] = json!(self.action.trim());
+        }
+        let near = whole(&gate["partial"]) > 0;
+        let partial = either(self.partial, "A near miss — not quite enough this time.");
+        let (mut bands, mut sounds) = (Map::new(), Map::new());
+        let words = [self.success, partial, self.fail];
+        for ((band, words), sound) in ["success", "partial", "fail"]
+            .into_iter()
+            .zip(words)
+            .zip(self.sounds)
+        {
+            if band == "partial" && !near {
+                continue;
+            }
+            if !words.is_empty() {
+                bands.insert(band.into(), json!(words.trim()));
+            }
+            if let Some(sound) = sound {
+                sounds.insert(band.into(), sound);
+            }
+        }
+        if !bands.is_empty() {
+            gate["bands"] = Value::Object(bands);
+        }
+        if !sounds.is_empty() {
+            gate["band_sfx"] = Value::Object(sounds);
+        }
+        gate
+    }
+}
+
+pub(super) fn won(gate: &Value) -> bool {
+    matches!(gate["outcome"].as_str(), Some("success" | "crit"))
+}
+
+/// The sound for how a check came out.
+pub(super) fn heard(gate: &Value) -> Option<Value> {
+    let band = match gate["outcome"].as_str() {
+        Some("success" | "crit") => "success",
+        Some("partial") => "partial",
+        _ => "fail",
+    };
+    Some(gate["band_sfx"][band].clone()).filter(|sound| !sound.is_null())
 }
 
 fn add(table: &mut Map<String, Value>, key: &str, by: i64) {
@@ -74,6 +135,58 @@ fn add(table: &mut Map<String, Value>, key: &str, by: i64) {
 }
 
 impl Table {
+    /// Throw the actor's die against a check of the scene, and show how it came out.
+    pub(super) fn checked(
+        &mut self,
+        who: &str,
+        check: &Value,
+        cost: &[(String, i64)],
+        excess: i64,
+        purpose: &str,
+    ) -> Play<Value> {
+        let mut gate = self.gate(who, None, check, cost, excess, None);
+        let first = self.roll("1d20", who, purpose)?;
+        let mut kept = (first.dice.first().copied().unwrap_or(0), first.at);
+        if self.keeps_lowest(who) {
+            let second = self.roll("1d20", who, purpose)?;
+            let natural = second.dice.first().copied().unwrap_or(0);
+            if natural < kept.0 {
+                kept = (natural, second.at);
+            }
+        }
+        gate.omen = self.omen_penalty(who);
+        let shown = gate.shown(kept.0);
+        self.log_outcome(kept.1, &raw_text(&shown["outcome"]));
+        Ok(shown)
+    }
+
+    /// Take a cost out of the actor's rolled faces.
+    pub(super) fn pay(
+        &mut self,
+        who: &str,
+        item: &str,
+        ability: &str,
+        cost: &[(String, i64)],
+    ) -> Play<()> {
+        if cost.is_empty() {
+            return Ok(());
+        }
+        let mut pool = json!(fields(&self.data(who)["pool"]));
+        let short = short_of(&pool, cost);
+        if !short.is_empty() {
+            return Self::cannot_afford(who, item, ability, &short);
+        }
+        for (name, points) in cost {
+            let left = whole(&pool[name.as_str()]) - points;
+            pool[name.as_str()] = json!(left);
+            if left <= 0 {
+                drop_key(&mut pool, name);
+            }
+        }
+        self.data_mut(who)["pool"] = pool;
+        Ok(())
+    }
+
     /// Build a check. `mark` is the weak point it aims at.
     pub(super) fn gate(
         &mut self,
@@ -134,6 +247,7 @@ impl Table {
             choice,
             poured: whole(&check["per_point"]) * spent,
             partial: partial_band(check),
+            omen: 0,
             proficiency,
             excess,
             ability,

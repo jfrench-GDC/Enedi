@@ -13,7 +13,7 @@ use super::table::{refuse, Play, Table};
 use super::value::*;
 
 /// Dice a character may hold at most, unless the book deals more.
-const MOST_DICE: i64 = 3;
+pub(super) const MOST_DICE: i64 = 3;
 
 /// A card in play.
 struct Card<'a> {
@@ -39,7 +39,10 @@ fn ability_named<'a>(card: &'a Value, wanted: &str) -> Option<&'a Value> {
 }
 
 /// What is paid: the price, or more of the same when the player pours it in.
-fn poured(price: &[(String, i64)], spend: &Value) -> Result<Vec<(String, i64)>, Vec<String>> {
+pub(super) fn poured(
+    price: &[(String, i64)],
+    spend: &Value,
+) -> Result<Vec<(String, i64)>, Vec<String>> {
     if !truthy(spend) {
         return Ok(price.to_vec());
     }

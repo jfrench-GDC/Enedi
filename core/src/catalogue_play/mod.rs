@@ -3,6 +3,7 @@
 //! `missing`, with nothing changed, so the caller can leave the game where it is.
 
 mod argue;
+mod captain;
 mod check;
 mod clocks;
 mod debate;
@@ -49,22 +50,16 @@ const LATER: &[&str] = &[
     "level_up",
     "spend_face",
     "quilp_bargain",
-    "force_exit",
     "roll_round",
     "use_ability",
     "strike",
     "improvise",
-    "depart",
-    "remain",
-    "look",
     "study",
     "recall",
 ];
 
 /// What a pool of dice changes about the shared scene, and is not here yet.
-const POOL_LATER: &[&str] = &[
-    "move", "talk", "glance", "examine", "take", "read", "screen", "attack",
-];
+const POOL_LATER: &[&str] = &["screen", "attack"];
 
 pub use table::Refusal;
 
@@ -163,7 +158,14 @@ fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
         "examine" => table.examine(actor, &word("feature")),
         "take" => table.take(actor, &word("item")),
         "read" => table.read(actor, &word("item")),
-        "talk" => table.talk(actor, spec["topic"].as_str().unwrap_or("ask")),
+        "talk" => {
+            let topic = spec["topic"].as_str().unwrap_or("ask");
+            table.talk(actor, topic, &word("ability"))
+        }
+        "look" => table.look(actor),
+        "force_exit" => table.force_exit(actor, &word("location"), &spec["spend"]),
+        "depart" => table.depart(actor),
+        "remain" => table.remain(actor),
         "move" => table.travel(actor, &word("location")),
         "review_journal" => table
             .review_journal(actor, &word("item"))

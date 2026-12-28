@@ -387,7 +387,7 @@ impl Table {
     pub fn features_at(&self, place: &str) -> Vec<Value> {
         rows(&self.data(place)["features"])
             .iter()
-            .filter(|row| row.is_object())
+            .filter(|row| row.is_object() && !self.sailed(place, row))
             .cloned()
             .collect()
     }

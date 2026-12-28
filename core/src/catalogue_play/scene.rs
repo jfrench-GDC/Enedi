@@ -2,8 +2,12 @@
 
 use serde_json::{json, Value};
 
+use super::gate::{heard, won, Bands, EXCESS_CAP};
 use super::journal::Moment;
-use super::table::{missing, refuse, Play, Table};
+use super::pool::{cost_of, cost_shown};
+use super::pool_cards::poured;
+use super::rolls::add_word;
+use super::table::{refuse, Play, Table};
 use super::value::*;
 
 fn aliased(verb: &str) -> &str {
@@ -59,7 +63,7 @@ pub(crate) fn sound_ref(raw: &Value) -> Option<Value> {
     Some(out)
 }
 
-fn line(feature: &Value, key: &str, fallback: String) -> String {
+pub(super) fn line(feature: &Value, key: &str, fallback: String) -> String {
     either(text(&feature["prose"][key]), fallback)
 }
 
@@ -427,7 +431,7 @@ impl Table {
                 || ids(&point["words"])
                     .iter()
                     .any(|word| !word.trim().is_empty() && word.trim().to_lowercase() == key)
-                || (!name.is_empty() && (key.ends_with(&name) || name.contains(key)))
+                || (!name.is_empty() && key.contains(&name))
         })
     }
 
@@ -600,8 +604,18 @@ impl Table {
         let name = either(raw_text(&feature["name"]), "it");
         if !opened {
             self.require_open(&who, &feature, &name)?;
-            if truthy(&feature["check"]) || truthy(&feature["cost"]) {
-                return missing("a place that has to be forced open");
+        }
+        let (check, cost) = (&feature["check"], cost_of(&feature["cost"]));
+        let mut gate = Value::Null;
+        if !opened {
+            let named = either(id.clone(), name.as_str());
+            self.pay(&who, &named, "examine", &cost)?;
+            if truthy(check) && check.is_object() {
+                gate = self.forced(&who, &feature, &name, &cost)?;
+                if !won(&gate) {
+                    return Ok(self.stayed_shut(&who, &feature, &name, &cost, gate));
+                }
+                self.award_faces(&who, 1, "examine");
             }
         }
         let mut found = Vec::new();
@@ -634,6 +648,7 @@ impl Table {
         } else {
             line(&feature, "open", nothing)
         };
+        self.place_teaches(&who, &id, &mut note);
         let beat = &feature["on_examine"];
         let mut sanity = 0;
         let mut woke = String::new();
@@ -677,8 +692,14 @@ impl Table {
         let found: Vec<&Value> = found.iter().map(|object| &object["id"]).collect();
         let mut payload = json!({"actor": who, "feature": id, "note": note, "found": found,
                                  "revealed": revealed, "opened": true});
+        if !opened && !cost.is_empty() {
+            payload["cost"] = cost_shown(&cost);
+        }
         if let Some(sound) = sound(&feature["sounds"], "open").filter(|_| !opened) {
             payload["sfx"] = sound;
+        }
+        if !gate.is_null() {
+            payload["gate"] = gate;
         }
         if sanity != 0 {
             payload["sanity"] = json!(sanity);
@@ -689,6 +710,243 @@ impl Table {
         }
         self.unlock(&who, &Moment::new("examine", &id));
         Ok(self.done("examine", payload))
+    }
+
+    /// Throw for a place that does not open by itself.
+    fn forced(
+        &mut self,
+        who: &str,
+        feature: &Value,
+        name: &str,
+        cost: &[(String, i64)],
+    ) -> Play<Value> {
+        let (id, called) = (raw_text(&feature["id"]), raw_text(&feature["name"]));
+        let purpose = format!("open {}", either(called, id.as_str()));
+        let gate = self.checked(who, &feature["check"], cost, 0, &purpose)?;
+        let word = rows(&feature["words"])
+            .first()
+            .map_or(String::new(), raw_text);
+        let word = either(either(word, id), name);
+        let sounds = &feature["sounds"];
+        Ok(Bands {
+            action: format!("Opening the {word}"),
+            success: line(feature, "open", format!("You get the {name} open.")),
+            partial: line(
+                feature,
+                "partial",
+                format!("The {name} shifts, but it does not open."),
+            ),
+            fail: line(feature, "fail", format!("You cannot get the {name} open.")),
+            sounds: ["open", "partial", "fail"].map(|key| sound(sounds, key)),
+        }
+        .on(gate))
+    }
+
+    fn stayed_shut(
+        &mut self,
+        who: &str,
+        feature: &Value,
+        name: &str,
+        cost: &[(String, i64)],
+        gate: Value,
+    ) -> Value {
+        let note = if gate["outcome"] == "partial" {
+            let near = format!("The {name} shifts, but it does not open. You can try again.");
+            line(feature, "partial", near)
+        } else {
+            line(feature, "fail", format!("You cannot get the {name} open."))
+        };
+        self.fact("character", &note, &[who]);
+        let mut told = json!({
+            "actor": who, "feature": feature["id"], "note": note, "found": [],
+            "revealed": ids(&self.scene(who)["revealed"]), "opened": false,
+        });
+        if !cost.is_empty() {
+            told["cost"] = cost_shown(cost);
+        }
+        if let Some(sound) = heard(&gate) {
+            told["sfx"] = sound;
+        }
+        told["gate"] = gate;
+        self.done("examine", told)
+    }
+
+    /// Spend a face to find what a place, or a foe in it, is hiding.
+    pub fn look(&mut self, actor: &str) -> Play<Value> {
+        self.require_quiet(actor, "look")?;
+        let who = &self.resolve(actor)?;
+        self.require_alive(who)?;
+        self.scene_mut(who);
+        if self.captain_state(who).as_deref() == Some("escaped") {
+            return refuse("the boat has already left the dock");
+        }
+        let here = self.here();
+        let place = self
+            .by_id(&here)
+            .map_or("here".into(), |place| raw_text(&place["name"]));
+        let cost = [("Vision".to_string(), 1)];
+        if whole(&self.data(who)["pool"]["Vision"]) < 1 {
+            return Self::cannot_afford(actor, &place, "look", &["Vision".into()]);
+        }
+        self.pay(who, &place, "look", &cost)?;
+        let check = json!({"ability": "Vision", "dc": 12, "tag": "perception", "partial": 3});
+        let gate = self.checked(who, &check, &cost, 0, &format!("look around {place}"))?;
+        let outcome = raw_text(&gate["outcome"]);
+        // What lies in the open is seen now, whatever else is not.
+        let mut revealed = ids(&self.scene(who)["revealed"]);
+        revealed.extend(self.in_the_open(who).iter().map(|row| raw_text(&row["id"])));
+        let mut seen = ids(&self.scene(who)["features"]);
+        let features = self.features_at(&here);
+        let mut places: Vec<&Value> = features
+            .iter()
+            .filter(|feature| !has(&seen, &raw_text(&feature["id"])))
+            .collect();
+        let hidden = places.len();
+        let most = match outcome.as_str() {
+            "success" | "crit" => usize::MAX,
+            "partial" => 1,
+            _ => 0,
+        };
+        places.truncate(most);
+        seen.extend(places.iter().map(|feature| raw_text(&feature["id"])));
+        let found: Vec<String> = self
+            .objects_here()
+            .filter(|object| {
+                let feature = raw_text(&object["data"]["feature"]);
+                !truthy(&object["data"]["tucked"])
+                    && !has(&revealed, &raw_text(&object["id"]))
+                    && !feature.is_empty()
+                    && has(&seen, &feature)
+            })
+            .map(|object| raw_text(&object["id"]))
+            .collect();
+        revealed.extend(found.iter().cloned());
+        let scene = self.scene_mut(who);
+        scene["glanced"] = json!(true);
+        scene["features"] = json!(seen);
+        scene["revealed"] = json!(revealed);
+        scene["look"] = json!(outcome);
+        scene["sight"] = json!(if hidden == places.len() {
+            "all"
+        } else if seen.is_empty() {
+            "none"
+        } else {
+            "partial"
+        });
+        let mut marks: Vec<Value> = Vec::new();
+        for foe in self
+            .foes_near(who)
+            .iter()
+            .map(|foe| raw_text(&foe["id"]))
+            .collect::<Vec<_>>()
+        {
+            let left = most.saturating_sub(marks.len());
+            marks.extend(self.find_marks(who, &foe, left));
+        }
+        let label = |point: &Value| {
+            either(raw_text(&point["name"]), raw_text(&point["id"]))
+                .trim()
+                .to_string()
+        };
+        let nothing = "You look harder, but see nothing you had not already made out.";
+        let note = if most == 0 {
+            "You search the fog and it stays shut. What it hides stays hidden, but what is \
+             plainly here is still here."
+                .to_string()
+        } else if places.is_empty() && marks.is_empty() {
+            nothing.to_string()
+        } else if outcome == "partial" {
+            match places.first() {
+                None => format!(
+                    "You catch one soft mark on the thing before you: the {}. The rest of its \
+                     armour stays sealed.",
+                    either(raw_text(&marks[0]["name"]), "a weak point")
+                ),
+                Some(place) => format!(
+                    "The fog thins in one place. You can just make out {}. The rest stays hidden.",
+                    either(raw_text(&place["name"]), "something")
+                ),
+            }
+        } else {
+            let names: Vec<String> = features
+                .iter()
+                .filter(|feature| has(&seen, &raw_text(&feature["id"])))
+                .map(|feature| raw_text(&feature["name"]))
+                .collect();
+            let mut said = Vec::new();
+            if !names.is_empty() {
+                said.push(format!(
+                    "You can see {}. Only what is out in the open is within reach.",
+                    names.join(", ")
+                ));
+            }
+            if !marks.is_empty() {
+                let marks: Vec<String> = marks.iter().map(label).collect();
+                said.push(format!("On the beast you mark: {}.", marks.join(", ")));
+            }
+            either(said.join(" "), nothing)
+        };
+        self.fact("character", &note, &[who]);
+        if won(&gate) {
+            self.award_faces(who, 1, "look");
+        }
+        let gate = Bands {
+            action: "Looking harder".into(),
+            success: "You pierce the fog and make out what was hidden.".into(),
+            partial: "The fog thins in one place; the rest stays hidden.".into(),
+            fail: "You search the fog and it stays shut. What it hides stays hidden.".into(),
+            ..Bands::default()
+        }
+        .on(gate);
+        let marks: Vec<String> = marks
+            .iter()
+            .map(|point| either(raw_text(&point["id"]), raw_text(&point["name"])))
+            .collect();
+        let places: Vec<&Value> = places.iter().map(|feature| &feature["id"]).collect();
+        let told = json!({
+            "actor": who, "result": outcome, "note": note, "found": found,
+            "revealed": revealed, "places": seen, "found_places": places, "weak_points": marks,
+            "gate": gate, "face_points": whole(&self.data(who)["face_points"]),
+        });
+        Ok(self.done("look", told))
+    }
+
+    /// Learn up to `most` marks of a foe. Returns the new ones.
+    fn find_marks(&mut self, who: &str, foe: &str, most: usize) -> Vec<Value> {
+        let known = self.known_marks(who, foe);
+        let id = |point: &Value| {
+            either(raw_text(&point["id"]), raw_text(&point["name"]))
+                .trim()
+                .to_string()
+        };
+        let mut fresh = self.weak_points(foe);
+        if fresh.is_empty() || most == 0 {
+            return Vec::new();
+        }
+        object_at(self.data_mut(who), "known_weak_points");
+        fresh.retain(|point| !id(point).is_empty() && !has(&known, &id(point)));
+        fresh.truncate(most);
+        if fresh.is_empty() {
+            return fresh;
+        }
+        let found: Vec<String> = fresh.iter().map(id).collect();
+        self.learn_marks(who, foe, &found);
+        let names: Vec<String> = fresh
+            .iter()
+            .map(|point| either(raw_text(&point["name"]), raw_text(&point["id"])))
+            .collect();
+        let mut line = format!("{} — you mark the {}.", self.name(foe), names.join(", "));
+        for point in &fresh {
+            let hint = either(raw_text(&point["hint"]), raw_text(&point["name"]));
+            if !hint.trim().is_empty() {
+                line = format!("{line} {}", hint.trim());
+            }
+        }
+        self.fact("character", &line, &[who]);
+        self.results.push(json!({
+            "kind": "intel", "actor": who, "foe": foe, "line": line, "weak_points": found,
+        }));
+        fresh
     }
 
     fn require_open(&mut self, who: &str, feature: &Value, name: &str) -> Play<()> {
@@ -802,10 +1060,24 @@ impl Table {
             return refuse("you cannot read that yet");
         }
         let data = &object["data"];
-        if truthy(&data["check"]) && data["check"].is_object() {
-            return missing("writing that has to be worked out");
-        }
         let id = raw_text(&object["id"]);
+        let mut gate = Value::Null;
+        if truthy(&data["check"]) && data["check"].is_object() {
+            let purpose = format!("read {}", raw_text(&object["name"]));
+            gate = self.checked(&who, &data["check"], &[], 0, &purpose)?;
+            if !won(&gate) {
+                let note = if gate["outcome"] == "partial" {
+                    "The writing will not settle. You can try again."
+                } else {
+                    "You cannot make the writing out."
+                };
+                self.fact("character", note, &[&who]);
+                let told = json!({"actor": who, "item": id, "name": object["name"], "note": note,
+                                  "learned": [], "places": [], "gate": gate});
+                return Ok(self.done("read", told));
+            }
+            self.award_faces(&who, 1, "read");
+        }
         let page = Self::page(&object);
         let fact = format!("clue-{id}");
         let mut learned: Vec<String> = Vec::new();
@@ -843,6 +1115,9 @@ impl Table {
             "actor": who, "item": id, "name": object["name"], "note": page, "text": page,
             "journal": text(&data["journal"]), "learned": learned, "places": places,
         });
+        if !gate.is_null() {
+            payload["gate"] = gate;
+        }
         if let Some(sound) = sound(&data["sounds"], "read") {
             payload["sfx"] = sound;
         }
@@ -880,7 +1155,9 @@ impl Table {
                 quoted(&name)
             ));
         }
-        if truthy(&data["tucked"]) && !has(&ids(&self.scene(&who)["revealed"]), &id) {
+        if (truthy(&data["tucked"]) || self.pooled())
+            && !has(&ids(&self.scene(&who)["revealed"]), &id)
+        {
             return not_here();
         }
         let card = json!({
@@ -899,53 +1176,22 @@ impl Table {
         world["held_by"] = json!(who);
         self.relink_object(&id);
         self.note_item(&who, &id);
+        let equipped = self.grip(&who, &id);
         let mut row = json!({"kind": "take", "actor": actor, "item": id, "name": name,
-                             "rejected": false, "equipped": false});
+                             "rejected": false, "equipped": equipped});
         if let Some(sound) = sound(&data["sounds"], "take") {
             row["sfx"] = sound;
         }
-        self.event("take", json!({"actor": who, "item": id, "equipped": false}));
+        self.event(
+            "take",
+            json!({"actor": who, "item": id, "equipped": equipped}),
+        );
         self.results.push(row);
         self.settle();
         Ok(
             json!({"kind": "take", "actor": actor, "item": id, "name": name,
                   "found": text(&data["found"])}),
         )
-    }
-
-    pub fn talk(&mut self, who: &str, topic: &str) -> Play<Value> {
-        self.require_quiet(who, "talk")?;
-        let who = self.resolve(who)?;
-        self.require_alive(&who)?;
-        self.scene_mut(&who);
-        let here = self.here();
-        let Some(npc) = self
-            .of_kind("npc")
-            .find(|npc| npc["data"]["location"] == here.as_str())
-        else {
-            return refuse("no one here will speak with you");
-        };
-        let (npc, name) = (raw_text(&npc["id"]), raw_text(&npc["name"]));
-        let topic = either(topic.trim().to_lowercase(), "ask");
-        if !matches!(topic.as_str(), "ask" | "talk" | "speak" | "press") {
-            return refuse(format!("no such conversation: {}", quoted(&topic)));
-        }
-        let talks = object_at(self.data_mut(&who), "journal_talk");
-        let stage = whole(&talks[npc.as_str()]) + 1;
-        talks[npc.as_str()] = json!(stage);
-        self.unlock(
-            &who,
-            &Moment {
-                stage,
-                ..Moment::new("talk", &npc)
-            },
-        );
-        // The reply itself is performed at the table.
-        Ok(self.done(
-            "talk",
-            json!({"actor": who, "topic": topic, "text": "", "who": name, "npc": npc,
-                   "stage": stage, "learned": [], "perform": true}),
-        ))
     }
 
     // -- ways out ------------------------------------------------------------------
@@ -1109,6 +1355,11 @@ impl Table {
                     "a foe has seen you; you cannot leave while they still stand here".to_string();
                 return self.blocked("foes_block_exit", &from, &to, reason);
             }
+            let data = self.data(pc);
+            let moved = &data["moved_round"];
+            if self.pooled() && moved.is_i64() && whole(moved) == whole(&data["round_token"]) {
+                return refuse("you already moved this round");
+            }
         }
         if !from.is_empty() {
             let exits = ids(&self.data(&from)["exits"]);
@@ -1160,9 +1411,125 @@ impl Table {
             arrive[key] = value;
         }
         self.event("arrive", arrive);
+        self.arrived(&pc, &to);
         self.unlock(&pc, &Moment::new("enter", &to));
         self.see_foes(&pc);
+        self.out_of_town(&pc, &to);
+        if self.pooled() {
+            // The walk takes a round, and the clocks of a place wait for the next throw.
+            let round = self.begin_round(&pc);
+            self.place_toll(&pc, round)?;
+            self.data_mut(&pc)["moved_round"] = json!(round);
+            self.settle();
+        }
         Ok(to)
+    }
+
+    /// Spend faces to break a way open, and go through it.
+    pub fn force_exit(&mut self, actor: &str, wanted: &str, spend: &Value) -> Play<Value> {
+        let who = &self.resolve(actor)?;
+        self.require_alive(who)?;
+        self.no_blow_waiting(actor, who)?;
+        if self.foes_block_exit(who) {
+            return refuse(
+                "a foe has seen you; you cannot force a way out while they still stand here",
+            );
+        }
+        let Some(place) = self.place(wanted) else {
+            return refuse(format!("there is no place called {}", quoted(wanted)));
+        };
+        let (to, name) = (raw_text(&place["id"]), raw_text(&place["name"]));
+        let from = self.here();
+        if self.by_id(&from).is_none() {
+            return refuse("there is nowhere to force a door from");
+        }
+        if !has(&ids(&self.data(&from)["exits"]), &to) {
+            return refuse(format!("there is no door from here to {name}"));
+        }
+        let lock = self.lock(&from, &to).cloned().unwrap_or_default();
+        let force = &lock["force"];
+        if !truthy(force) || !force.is_object() {
+            return refuse("that door cannot be forced");
+        }
+        if self.unlocked(&lock, &to, who) {
+            self.set_place(&to)?;
+            let told = json!({"kind": "force_exit", "actor": who, "location": to, "name": name,
+                              "result": "open", "already_open": true});
+            self.results.push(told.clone());
+            self.settle();
+            return Ok(told);
+        }
+        let cost = cost_of(&force["cost"]);
+        let poured = match poured(&cost, spend) {
+            Ok(poured) => poured,
+            Err(short) => return Self::cannot_afford(actor, &to, "force", &short),
+        };
+        self.pay(actor, &to, "force", &poured)?;
+        let (check, prose) = (&force["check"], &force["prose"]);
+        let mut gate = Value::Null;
+        let mut result = "done".to_string();
+        let mut note = String::new();
+        let mut effect = &force["effect"];
+        if truthy(check) && check.is_object() {
+            let ability = raw_text(&check["ability"]);
+            let points = |cost: &[(String, i64)]| {
+                cost.iter()
+                    .find(|(name, _)| *name == ability)
+                    .map_or(0, |(_, points)| *points)
+            };
+            let more = (points(&poured) - points(&cost)).clamp(0, EXCESS_CAP);
+            let mut shown = self.checked(who, check, &cost, more, &format!("force {name}"))?;
+            shown["force"] = json!(points(&poured));
+            result = raw_text(&shown["outcome"]);
+            let (open, near, shut) = (
+                either(raw_text(&prose["success"]), raw_text(&prose["open"])),
+                raw_text(&prose["partial"]),
+                raw_text(&prose["fail"]),
+            );
+            (note, effect) = match result.as_str() {
+                "success" | "crit" => (open.trim().into(), effect),
+                "partial" => (near.trim().into(), &force["partial_effect"]),
+                _ => (shut.trim().into(), &force["fail_effect"]),
+            };
+            gate = Bands {
+                action: format!("Forcing the way to {name}"),
+                success: either(open, format!("You force the way into {name}.")),
+                partial: either(
+                    near,
+                    format!("You crash through into {name} — it costs you."),
+                ),
+                fail: either(shut, format!("You bounce off the way into {name}.")),
+                ..Bands::default()
+            }
+            .on(shown);
+        }
+        let effect = json!(fields(effect));
+        let applied = self.apply_effect(who, Some(who), &effect)?;
+        let opened = result != "fail";
+        let mut told = json!({
+            "kind": "force_exit", "actor": who, "location": to, "name": name, "result": result,
+            "cost": cost_shown(&poured), "opened": opened, "effect": effect,
+        });
+        if opened {
+            add_word(self.scene_mut(who), "forced_exits", &to);
+            self.set_place(&to)?;
+            told["description"] = json!(text(&self.data(&to)["description"]));
+            told["woke"] = json!(self.wake_here(actor));
+        }
+        for (key, value) in fields(&applied) {
+            told[key] = value;
+        }
+        if !note.is_empty() {
+            told["note"] = json!(note);
+            self.fact("character", &note, &[who]);
+        }
+        if !gate.is_null() {
+            told["gate"] = gate;
+        }
+        self.event("force_exit", told.clone());
+        self.results.push(told.clone());
+        self.settle();
+        Ok(told)
     }
 
     fn blocked<T>(&mut self, kind: &str, place: &str, to: &str, reason: String) -> Play<T> {
