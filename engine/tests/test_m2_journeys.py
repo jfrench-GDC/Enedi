@@ -346,6 +346,14 @@ class Journeys(Seated):
         self.assertEqual(table.value("bo", "store"), 6)
         self.replayed(table)
 
+    def test_a_blank_book_saves_no_numbers_its_author_did_not_write(self):
+        self.publish(_document({}), name="bare")
+        bare = systems.profile_for("bare")
+        self.assertEqual((bare["attributes"], bare["rules"], bare["sanity"]), ([], {}, False))
+        self.publish(_document({}), name="named", rules={"abilities": ["Nerve"], "calm": 4})
+        self.assertEqual(systems.profile_for("named")["attributes"], ["Nerve"])
+        self.assertEqual(systems.profile_for("named")["rules"]["calm"], 4)
+
     def test_a_broken_journey_names_its_control(self):
         document = self.travelling()
         document["journeys"]["topics"][0]["gives"][0]["fact"] = "gone"
