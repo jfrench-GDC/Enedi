@@ -582,9 +582,17 @@ def _supply_faces(result: dict, roller, command: dict, draws: list) -> dict:
     raise ProcedureError("Invalid action dice")
 
 
+_LAST_ACTION = frozenset({
+    "events", "trace", "mutations", "explanation", "projection", "snapshots", "tape", "spent",
+})
+
+
 def _python_command(session: dict, command: dict, kind: str) -> dict:
     """The legacy executor, behind the same four commands."""
     require_python_gameplay(kind)
+    if not isinstance(session.get("pause"), dict):
+        # As in Rust: what the last action did is not carried into the next one.
+        session = {key: row for key, row in session.items() if key not in _LAST_ACTION}
     if kind == "end_turn":
         if isinstance(session.get("pause"), dict):
             raise ProcedureError("Resolve the open choice before the turn ends")

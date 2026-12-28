@@ -60,6 +60,19 @@ class SessionHost:
         self.store = store
         self.path = path if path is not None else getattr(store, "path", None)
         self.campaign_id = campaign_id
+        self._restored = True
+
+    def hold(self) -> dict:
+        """This state, to put back if the command does not finish.
+
+        Every request replaces the state. Only roles and receipts are written in
+        place, so those are the parts that need their own copy.
+        """
+        held = dict(self.state)
+        for part in ("roles", "receipts"):
+            if isinstance(held.get(part), dict):
+                held[part] = dict(held[part])
+        return held
 
     def save(self, campaign_id: str, campaign: dict, *, write: bool = True) -> dict:
         self.campaign_id = campaign_id
@@ -69,19 +82,21 @@ class SessionHost:
         return body
 
     def attach(self, connection_id: str, campaign_id: str) -> dict:
+        before = self.state
         body = self._op("attach", connection_id=connection_id, campaign_id=campaign_id)
-        self.persist()
+        self._persist_change(before)
         return body
 
     def claim(self, connection_id: str, seat: str, claim_id: str) -> dict:
         """Record the party seat this connection already proved on the live table."""
+        before = self.state
         body = self._op(
             "claim",
             connection_id=connection_id,
             seat=seat,
             claim_id=claim_id,
         )
-        self.persist()
+        self._persist_change(before)
         return body
 
     def detach(self, connection_id: str) -> dict:
@@ -131,7 +146,7 @@ class SessionHost:
         if not campaign_id:
             return self.submit(connection_id, command)
         self.mark_role(connection_id, role)
-        held = json.loads(json.dumps(self.state))
+        held = self.hold()
         if self._receipt_for(command) is not None:
             applied = self.apply(connection_id, command, write=False)
             if applied.get("duplicate"):
@@ -205,6 +220,11 @@ class SessionHost:
             role=role,
         )
 
+    def _persist_change(self, before: dict) -> None:
+        """Write only when the request changed something. A seat asks again with every request."""
+        if self.state != before:
+            self.persist()
+
     def persist(self) -> dict | None:
         """Write presence through the live store when a campaign file is open."""
         campaign_id = self.campaign_id
@@ -234,6 +254,7 @@ class SessionHost:
                 if not isinstance(state, dict):
                     raise ProcedureError("session host state must be an object")
                 self.state = state
+                self._restored = True
                 return {"ok": True, "code": "RESTORED", "state": self.state}
             return {"ok": True, "code": "RESTORED", "state": self.state}
         path = self.path
@@ -298,7 +319,20 @@ class SessionHost:
         return delivered
 
     def _op(self, op: str, **fields) -> dict:
-        body = _call({"op": op, "state": self.state, **fields})
+        """Send one request. Only the receipt it could name goes with it.
+
+        Receipts are most of a long game's save. The first request after a
+        restore sends them all, so the host can trim any an older version wrote.
+        """
+        receipts = self.state.get("receipts")
+        if self._restored or not isinstance(receipts, dict) or op == "persist":
+            body = _call({"op": op, "state": self.state, **fields})
+            self._restored = False
+        else:
+            stored = self._receipt_for(fields.get("command"))
+            sent = {fields["command"]["id"]: stored} if stored is not None else {}
+            body = _call({"op": op, "state": {**self.state, "receipts": sent}, **fields})
+            body["state"]["receipts"] = {**receipts, **(body["state"].get("receipts") or {})}
         self.state = body["state"]
         return body
 

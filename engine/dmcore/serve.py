@@ -3508,7 +3508,7 @@ class App:
         refusal = self._refusal_for_command()
         if refusal is not None:
             raise NoSession(refusal)
-        held_presence = json.loads(json.dumps(self.presence.state))
+        held_presence = self.presence.hold()
         view = copy(self)
         view.lock = threading.RLock()
         view._write_enabled = False

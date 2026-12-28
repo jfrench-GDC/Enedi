@@ -948,10 +948,9 @@ def _settled_request(engine: Engine, spec: dict) -> dict:
 def _hold_host_state(engine: Engine):
     """Copy presence before a command writes a receipt the campaign has not committed."""
     host = getattr(engine, "session_host", None)
-    state = getattr(host, "state", None)
-    if host is None or not isinstance(state, dict):
+    if host is None or not isinstance(getattr(host, "state", None), dict):
         return None
-    return deepcopy(state)
+    return host.hold()
 
 
 def _restore_host_state(engine: Engine, held) -> None:

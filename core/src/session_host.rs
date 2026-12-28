@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::executor::apply_command;
+use crate::executor::{apply_command, between_actions};
 
 #[derive(Clone, Debug, PartialEq)]
 struct HostState {
@@ -92,9 +92,15 @@ struct Request {
 }
 
 pub fn session_host(request: &str) -> Result<String, String> {
-    let request: Request = serde_json::from_str(request).map_err(|err| err.to_string())?;
+    let request: Value = serde_json::from_str(request).map_err(|err| err.to_string())?;
+    session_host_value(request).map(|body| body.to_string())
+}
+
+/// The same request inside this process, without writing it out as text.
+pub(crate) fn session_host_value(request: Value) -> Result<Value, String> {
+    let request: Request = serde_json::from_value(request).map_err(|err| err.to_string())?;
     let state = parse_state(&request.state)?;
-    let body = match request.op.as_str() {
+    Ok(match request.op.as_str() {
         "save" => save(&state, &request.campaign_id, &request.campaign),
         "attach" => attach(&state, &request.connection_id, &request.campaign_id),
         "detach" => detach(&state, &request.connection_id),
@@ -153,8 +159,7 @@ pub fn session_host(request: &str) -> Result<String, String> {
         "persist" => persist(&state, &request.path, &request.campaign_id),
         "restore" => restore(&request.path, &request.campaign_id),
         other => return Err(format!("unknown session host op {other}")),
-    };
-    serde_json::to_string(&body).map_err(|err| err.to_string())
+    })
 }
 
 fn parse_state(value: &Value) -> Result<HostState, String> {
@@ -550,7 +555,8 @@ fn apply_attached(
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
     {
-        stamp_traffic_actor(&mut applied, session, actor);
+        let before = between_actions(session.clone());
+        stamp_traffic_actor(&mut applied, &before, actor);
     }
     let mut next = state.clone();
     next.previous = Some(next.campaigns.clone());
@@ -2622,6 +2628,16 @@ fn slim_receipt(receipt: &mut Value) {
     {
         session.remove("document");
     }
+    if let Some(applied) = receipt.get_mut("applied").and_then(Value::as_object_mut) {
+        for told in TOLD_TWICE {
+            let row = applied.get(*told).cloned();
+            if let Some(session) = applied.get_mut("session").and_then(Value::as_object_mut) {
+                if row.is_some() && session.get(*told) == row.as_ref() {
+                    session.remove(*told);
+                }
+            }
+        }
+    }
     let log = receipt.pointer_mut("/applied/command_log");
     for row in log
         .and_then(Value::as_object_mut)
@@ -2634,9 +2650,28 @@ fn slim_receipt(receipt: &mut Value) {
     }
 }
 
+/// What a result says both for itself and in its session. A receipt keeps one.
+const TOLD_TWICE: &[&str] = &[
+    "events",
+    "trace",
+    "mutations",
+    "explanation",
+    "values",
+    "zones",
+    "conditions",
+];
+
 /// What a command did, with the document its receipt leaves to the campaign.
 fn applied_in_full(applied: &Value, campaign: &Value) -> Value {
     let mut applied = applied.clone();
+    for told in TOLD_TWICE {
+        let Some(row) = applied.get(*told).cloned() else {
+            continue;
+        };
+        if let Some(session) = applied.get_mut("session").and_then(Value::as_object_mut) {
+            session.entry(*told).or_insert(row);
+        }
+    }
     let document = campaign
         .pointer("/session/document")
         .or_else(|| campaign.get("document"));
@@ -6355,14 +6390,14 @@ mod tests {
             .as_array()
             .cloned()
             .unwrap_or_default();
-        assert!(
-            saved_trace.len() >= 4,
-            "play should append the repeated trace: {saved_trace:?}"
+        assert_eq!(
+            saved_trace.len(),
+            2,
+            "the session keeps this play's trace and not the one before: {saved_trace:?}"
         );
         assert!(
             saved_trace
                 .iter()
-                .skip(2)
                 .all(|row| row.get("actor").and_then(Value::as_str) == Some("ada")),
             "repeated trace rows must record the acting seat: {saved_trace:?}"
         );
