@@ -2026,6 +2026,9 @@ fn rail(s: &Studio, k: &Kit) -> El {
         if let Some(cue) = state.and_then(|state| quorum_protocol_cue(k, state)) {
             body = body.child(cue);
         }
+        if let Some(wait) = state.and_then(|state| roll_wait(k, state)) {
+            body = body.child(wait);
+        }
     }
     let zone = if current == "you" {
         "hero"
@@ -3500,10 +3503,41 @@ fn authored_roll(action: &Value) -> Option<String> {
     (!bands.is_empty()).then(|| format!("d{} · {}", int_of(roll, "sides"), bands.join(" · ")))
 }
 
+/// A roll holds the table until its seat presses Continue. Every family says so
+/// here, above the page, because most panels have no wait line of their own.
+fn roll_wait(k: &Kit, state: &Value) -> Option<El> {
+    let mine = truth(state, "roll_continue");
+    let waiting = string(state, "waiting");
+    if waiting.is_empty() || (!mine && authored_panel(state).is_some()) {
+        return None;
+    }
+    let mut strip = col()
+        .key("roll-wait")
+        .w_full()
+        .gap(6.0)
+        .child(shell::prose(k, &waiting));
+    if mine {
+        strip = strip.child(
+            Button::new("Continue")
+                .variant(ButtonVariant::Submit)
+                .disabled(crate::table::busy() || truth(state, "turn_pending"))
+                .on_press(|s: &mut Studio| {
+                    s.desk_act("/api/act", serde_json::json!({"type": "continue_roll"}));
+                })
+                .build(k)
+                .key("roll-continue"),
+        );
+    }
+    Some(strip)
+}
+
 fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> El {
     let mut column = col().w_full().gap(8.0).key("authored-actions");
     let pending = preview || crate::table::busy() || truth(state, "turn_pending");
-    if let Some(waiting) = authored["waiting"].as_str().filter(|v| !v.is_empty()) {
+    if let Some(waiting) = authored["waiting"]
+        .as_str()
+        .filter(|v| !v.is_empty() && !truth(state, "roll_continue"))
+    {
         column = column.child(shell::prose(k, waiting));
     }
     for zone in array(authored, "zones") {
@@ -8640,6 +8674,30 @@ fn authored_desk_uses_kernel_ids_and_optional_target() {
     ] {
         assert!(rt.find(key).is_none(), "unexpected {key}");
     }
+}
+
+#[test]
+fn a_waiting_roll_offers_continue_to_the_rolling_seat_only() {
+    let desk = |mine: bool| {
+        let mut studio = Studio::sample();
+        studio.surface = crate::model::Surface::Desk;
+        studio.desk_face = DeskFace::Player;
+        studio.table_state = Some(serde_json::json!({
+            "seated": true,
+            "pc": {"id": "pc", "name": "Elspeth"},
+            "present": [],
+            "waiting": "Waiting for the roll",
+            "roll_continue": mine,
+        }));
+        let mut rt = rune::Runtime::new(studio, crate::view, (1200.0, 760.0), rune::Env::default());
+        rt.frame(0.0);
+        rt
+    };
+    let rolling = desk(true);
+    assert!(rolling.find("roll-continue").is_some());
+    let watching = desk(false);
+    assert!(watching.find("roll-wait").is_some());
+    assert!(watching.find("roll-continue").is_none());
 }
 
 #[test]

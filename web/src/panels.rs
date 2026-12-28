@@ -287,6 +287,15 @@ fn quorum_warrant_line(warrant: &Value) -> String {
 }
 
 pub fn play(state: &Value, actions: &str) -> String {
+    // An authored panel carries its own wait line. Every other family gets it here,
+    // so a parked roll always shows the seat how to go on.
+    if state.get("authored").is_some_and(Value::is_object) {
+        return family_strip(state, actions);
+    }
+    format!("{}{}", ui::roll_wait(state), family_strip(state, actions))
+}
+
+fn family_strip(state: &Value, actions: &str) -> String {
     let system = system_of(state);
     let Some(family) = resolve(&system) else {
         return actions.to_string();
@@ -467,19 +476,7 @@ fn dicebound_play(state: &Value) -> String {
         &serde_json::json!({"type": "kernel_action", "action": "strike"}),
         held,
     ));
-    let wait_line = if waiting.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<p class=\"wait-line\" role=\"status\" aria-live=\"polite\">{}</p>",
-            esc(waiting)
-        )
-    };
-    format!(
-        "{}{wait_line}{}",
-        ui::continue_roll(state, waiting),
-        plays_block(&chips)
-    )
+    plays_block(&chips)
 }
 
 fn brp_you(pc: &Value) -> String {
@@ -1483,6 +1480,27 @@ mod tests {
             !quorum_you_sheet.contains(">composer<"),
             "You must print the authored role label: {quorum_you_sheet}"
         );
+    }
+
+    #[test]
+    fn every_family_shows_one_wait_line_and_continue_to_the_rolling_seat() {
+        for family in FAMILIES.into_iter().chain(["house-rules"]) {
+            let mut state = json!({
+                "system": {"family": family},
+                "pc": {"pool": {"Vision": 1}},
+                "waiting": "Waiting for the roll",
+                "roll_continue": true
+            });
+            let mine = play(&state, "<button>Act</button>");
+            assert_eq!(mine.matches("wait-line").count(), 1, "{family}: {mine}");
+            assert_eq!(mine.matches("continue_roll").count(), 1, "{family}: {mine}");
+            assert!(mine.contains("Act"), "{family} dropped the play actions");
+            state["roll_continue"] = json!(false);
+            state["waiting"] = json!("Waiting for the acting player");
+            let other = play(&state, "");
+            assert_eq!(other.matches("wait-line").count(), 1, "{family}: {other}");
+            assert!(!other.contains("continue_roll"), "{family}: {other}");
+        }
     }
 
     #[test]

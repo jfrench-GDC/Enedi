@@ -6283,6 +6283,7 @@ fn round_mode(value: f64, mode: &str) -> i64 {
     match mode {
         "ceil" => value.ceil() as i64,
         "zero" => value as i64,
+        "even" => value.round_ties_even() as i64,
         "nearest" => {
             if value >= 0.0 {
                 (value + 0.5).floor() as i64
