@@ -101,6 +101,6 @@ impl Recording {
         if samples.is_empty() {
             return Err("No audio was captured. Check microphone permission and try again.".into());
         }
-        Ok(crate::wav::encode(self.rate, &samples))
+        Ok(enedi_core::wav::encode(self.rate, &samples))
     }
 }

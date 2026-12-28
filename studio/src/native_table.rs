@@ -136,7 +136,7 @@ pub fn host_binary() -> Result<PathBuf, String> {
 /// The interpreter for the catalogue worker: an explicit `DM_PYTHON`, the
 /// runtime bundled beside the engine, the usual install locations (a Finder
 /// launch does not see the shell `PATH`), then `PATH`.
-fn worker_python() -> String {
+pub(crate) fn worker_python() -> String {
     static PROGRAM: OnceLock<String> = OnceLock::new();
     PROGRAM.get_or_init(find_python).clone()
 }
@@ -2072,6 +2072,12 @@ pub mod tests {
         drop(bram);
         drop(desk);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    pub fn start_pier(scenario: &Path, database: &Path) -> Desk {
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        let file = scenario.to_str().unwrap();
+        start(file, "pier", &launch(), true, database.to_str().unwrap()).expect("native host")
     }
 
     pub fn studio_procedure_tables_reconnect_across_a_restart() {

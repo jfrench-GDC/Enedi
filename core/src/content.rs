@@ -703,6 +703,7 @@ const SCENARIO_FIELDS: &[&str] = &[
     "title",
     "ruleset",
     "description",
+    "genre",
     "setup",
     "voice",
     "starting_location",
@@ -889,8 +890,11 @@ const FEATURE_FIELDS: &[&str] = &[
     "pool",
 ];
 const CHECK_FIELDS: &[&str] = &["ability", "dc", "partial", "tag"];
+/// The kinds of story the GM desk has names, weather and shops for.
+pub const GENRES: &[&str] = &["fantasy", "gothic", "1920s", "modern", "wasteland", "scifi"];
 const SCENARIO_PROSE: &[&str] = &[
     "description",
+    "genre",
     "setup",
     "voice",
     "ending_location",
@@ -1181,9 +1185,17 @@ pub fn import_scenario_parts(text: &str, journal: Option<&str>) -> String {
     }
 }
 
+/// A table file from text already in hand: its scenario, and what it carries beside it.
+pub fn table_text(
+    text: &str,
+    journal: Option<&str>,
+) -> Result<(Option<Value>, Map<String, Value>), String> {
+    table_parts(text, TABLE_KEYS, |_| missing_journal(journal))
+}
+
 /// Check text that is about to become a table file. A refusal says what to repair.
 pub fn check_table_text(text: &str, journal: Option<&str>) -> Result<(), String> {
-    table_parts(text, TABLE_KEYS, |_| missing_journal(journal)).map(|_| ())
+    table_text(text, journal).map(|_| ())
 }
 
 fn missing_journal(journal: Option<&str>) -> Result<String, String> {
@@ -1411,6 +1423,18 @@ fn scenario_shape(value: &mut Value) -> Option<Diagnostic> {
             return Some(problem);
         }
         drop_if_blank(object, key);
+    }
+    if let Some(genre) = object.get("genre").and_then(Value::as_str) {
+        if !GENRES.contains(&genre) {
+            return Some(diagnostic(
+                "/genre",
+                "UNSUPPORTED_GENRE",
+                format!(
+                    "unknown genre \"{genre}\". Use {}. This file was not imported.",
+                    GENRES.join(", ")
+                ),
+            ));
+        }
     }
     drop_if_null(object, "built_in");
     if let Some(problem) = optional_bool(object, "built_in") {

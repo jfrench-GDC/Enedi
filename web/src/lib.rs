@@ -26,9 +26,13 @@ mod design;
 #[cfg(target_arch = "wasm32")]
 mod desk;
 #[cfg(target_arch = "wasm32")]
+mod mic;
+#[cfg(target_arch = "wasm32")]
 mod minster;
 #[cfg(target_arch = "wasm32")]
 mod qr;
+#[cfg(target_arch = "wasm32")]
+mod recording;
 #[cfg(target_arch = "wasm32")]
 mod site;
 #[cfg(target_arch = "wasm32")]

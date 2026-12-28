@@ -61,6 +61,7 @@ pub mod resolution;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod rules_file;
 pub mod scenario_check;
+pub mod scenario_edit;
 pub mod scenario_file;
 pub mod scenario_play;
 #[cfg(not(target_arch = "wasm32"))]
@@ -81,6 +82,7 @@ pub mod table_cli;
 pub mod table_host;
 pub mod try_it;
 pub mod voice;
+pub mod wav;
 pub mod wave3;
 pub use compiler::{compile, Report};
 use model::Ruleset;
