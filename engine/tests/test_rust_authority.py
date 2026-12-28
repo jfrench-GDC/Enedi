@@ -5,7 +5,6 @@ decide eligibility, affordability, or whether a repeated command ticks again.
 """
 import json
 import os
-import resource
 import sqlite3
 import sys
 import tempfile
@@ -25,10 +24,37 @@ from dmcore.scenario import Scenario
 from dmcore.session import execute_action
 from dmcore.state import Entity, StateStore
 
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import resource
+
+
+@contextmanager
+def _locked_file_growth(path: str):
+    """Windows has no file size limit. Lock every byte past the end of the file
+    from a second handle, so the system refuses the write that would grow it."""
+    wal = path + "-wal"
+    target = wal if os.path.exists(wal) else path
+    span = 0x7FFFFFFF
+    with open(target, "r+b") as held:
+        end = os.path.getsize(target)
+        held.seek(end)
+        msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, span)
+        try:
+            yield
+        finally:
+            held.seek(end)
+            msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, span)
+
 
 @contextmanager
 def _disk_write_limit(path: str):
     """Refuse further file growth so the next SQLite write fails for real."""
+    if sys.platform == "win32":
+        with _locked_file_growth(path):
+            yield
+        return
     soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
     wal = path + "-wal"
     limit = os.path.getsize(wal) if os.path.exists(wal) else os.path.getsize(path)
