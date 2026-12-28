@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::catalog_worker::CatalogWorker;
 use crate::scenario_seed::{campaign_from_scenario, scenario_is_catalog};
@@ -239,6 +240,14 @@ impl NativeHost {
     /// The scenario file on the table, when the table has one.
     pub fn scenario(&self) -> Option<PathBuf> {
         self.running.lock().ok()?.scenario.clone()
+    }
+
+    /// Where this table's session log goes: beside its save file.
+    pub fn session_log_path(&self) -> PathBuf {
+        let scope = format!("{:x}", Sha256::digest(self.campaign_id.as_bytes()));
+        PathBuf::from(format!("{}.campaigns", self.path))
+            .join(scope)
+            .join("session-log.md")
     }
 
     /// A table started with another scenario than the one it saved goes to the

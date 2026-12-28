@@ -363,6 +363,8 @@ fn live(campaign: &str, a: &Author) {
     let studio = env!("CARGO_MANIFEST_DIR");
     let mut child = std::process::Command::new(crate::native_table::worker_python())
         .args(["-m", "tests.test_m2_studio_journeys", campaign])
+        .env("DM_CONTENT", crate::hold::content_root())
+        .env("DM_DATA", crate::hold::data_root())
         .current_dir(&engine)
         .env("PYTHONPATH", format!("{}:{studio}", engine.display()))
         .stdin(std::process::Stdio::piped())

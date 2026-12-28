@@ -6,6 +6,7 @@ engine is the expected value.
 
 import copy
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, dicebound_play, systems
@@ -15,6 +16,9 @@ from dmcore.session import execute_action
 from dmcore.state import StateStore
 from tests._util import FakeRoller
 from tests.test_dicebound import DOCK, dock, townsman_here, warp
+
+# The rules check runs from the repository root, the engine suite from here.
+DOCK_FILE = str(Path(__file__).resolve().parents[1] / DOCK)
 
 
 def table(pinned, **rules):
@@ -29,7 +33,7 @@ def table(pinned, **rules):
     patcher = patch.object(systems, "profile_for", tuned)
     patcher.start()
     try:
-        campaign = load_scenario(DOCK).build_campaign("parity")
+        campaign = load_scenario(DOCK_FILE).build_campaign("parity")
         campaign.runtime = {
             key: value for key, value in campaign.runtime.items() if key != "dicebound"
         }
