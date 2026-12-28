@@ -522,7 +522,12 @@ fn requirement_26_the_gm_desk_is_saved_here_and_players_see_only_what_is_shown()
     let _ = std::fs::remove_dir_all(&dir);
     let (host, addr) = harbour_desk(&dir);
     let (_, _, gm) = call(addr, "dm_token=host-token", "GET", "/api/state", json!({}));
-    let (_, _, guest) = call(addr, "dm_token=guest-token", "GET", "/api/state", json!({}));
+    let (_, lobby, guest) = call(addr, "dm_token=guest-token", "GET", "/api/state", json!({}));
+    assert_eq!(lobby["seats"][0]["id"], "ada");
+    assert_eq!(
+        lobby["seats"][0]["name"], "Ada",
+        "a seat goes by its author's name"
+    );
     let (status, seen, ada) = call(
         addr,
         &guest,

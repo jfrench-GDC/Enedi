@@ -174,7 +174,7 @@ fn chapters_page(s: &Studio, k: &Kit) -> El {
             format!("chapter-{id}"),
             &format!("{}", at + 1),
             &chapter.title,
-            &format!("{count} entries"),
+            &format!("{count} {}", if count == 1 { "entry" } else { "entries" }),
             if chapter.audience == "gm" { "GM" } else { "" },
             on,
             move |studio| studio.open_chapter(&id),

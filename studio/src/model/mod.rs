@@ -347,6 +347,8 @@ pub struct Studio {
     pub display_fit: bool,
     /// The window is phone-narrow: one pane at a time, set each frame.
     pub phone: std::cell::Cell<bool>,
+    /// The navigation was folded for the phone-narrow window now shown.
+    pub phone_folded: bool,
     /// On a phone, the side panel fills the screen in place of the main pane.
     pub phone_side: bool,
     pub sidebar: PaneState,
@@ -673,6 +675,7 @@ impl Studio {
             cover_shelf_w: std::cell::Cell::new(560.0),
             display_fit: false,
             phone: std::cell::Cell::new(false),
+            phone_folded: false,
             phone_side: false,
             sidebar: PaneState::new(220.0).range(200.0, 480.0),
             // The player and GM rail starts at the wide end of its range.
