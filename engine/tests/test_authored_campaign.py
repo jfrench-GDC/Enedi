@@ -65,6 +65,11 @@ def test_host_uses_pinned_actions_after_restart_and_binds_the_actor(authored, tm
             player_only=True,
         )
         assert ok, err
+        if state.get("waiting") == "Waiting for the roll":
+            ok, err, state = app.commit_action(
+                App.run_act, {"type": "continue_roll"}, player_only=True,
+            )
+            assert ok, err
         assert state["authored"]["resources"][0]["current"] == 1
         assert app.engine.campaign.entities["ally"].data["kernel_resources"]["effort"] == 2
         assert "balances" not in app.transcript[-1]["meta"]
@@ -294,6 +299,8 @@ def test_expanded_host_routes_preview_and_authenticated_card_actions(authored, t
             ]
 
             code, state = post(guest, "/api/act", request)
+            if code == 200 and state.get("waiting") == "Waiting for the roll":
+                code, state = post(guest, "/api/act", {"type": "continue_roll"})
             assert code == 200 and state["authored"]["hand"] == []
             assert state["authored"]["resources"][0]["current"] == 1
             assert state["authored"]["actions"][-1]["blocked"] == "Card is not in hand"
@@ -315,6 +322,8 @@ def test_expanded_host_routes_preview_and_authenticated_card_actions(authored, t
             assert app.engine.campaign.to_dict() == before
             for _ in range(8):
                 code, state = post(guest, "/api/act", {"type": "kernel_action", "action": "survey"})
+                if code == 200 and state.get("waiting") == "Waiting for the roll":
+                    code, state = post(guest, "/api/act", {"type": "continue_roll"})
                 assert code == 200
             assert state["authored"]["tracks"][1]["current"] == 4
             assert state["authored"]["tracks"][1]["filled"] is True

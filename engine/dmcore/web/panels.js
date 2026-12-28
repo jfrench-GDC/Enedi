@@ -255,6 +255,9 @@
     const waitLine = waiting
       ? `<p class="wait-line" role="status" aria-live="polite">${esc(waiting)}</p>`
       : "";
+    const proceed = waiting === "Waiting for the roll"
+      ? chip("Continue", "", { act: { type: "continue_roll" } })
+      : "";
 
     const hand = new Map((authored.hand || []).map((card) => [card.id, card.label || card.id]));
     const actionLabels = new Map((authored.actions || []).map((a) => [a.id, a.label || a.id]));
@@ -277,19 +280,20 @@
       const targeted = a.target === "actor";
       const targets = (a.targets || []).filter((t) => t.id);
       const blocked = a.blocked || waiting || (targeted && !targets.length ? "No available target" : "");
+      const hint = blocked && blocked !== waiting ? blocked : "";
       const buttons = targeted ? targets.map((t) => chip(`${label} · ${t.name || t.id}`, "", {
         act: { ...spec, target: t.id }, hint: t.kind, disabled: !!blocked,
       })).join("") : a.target === "self" ? chip(label, "", { act: spec, disabled: !!blocked }) : "";
       const card = a.card ? `Card: ${hand.get(a.card) || a.card} · ${a.icon_cost} ${iconLabel(a.icon)}` : "";
       const bands = (a.roll?.outcomes || []).map((b) =>
         `${b.min === b.max ? b.min : `${b.min}–${b.max}`} ${b.label || b.id}`);
-      const details = [cost || "Free", card, bands.length ? `d${a.roll.sides} · ${bands.join(" · ")}` : "", blocked];
+      const details = [cost || "Free", card, bands.length ? `d${a.roll.sides} · ${bands.join(" · ")}` : "", hint];
       return `<div class="seen"><div class="skill-name">${esc(label)}</div>
         ${details.filter(Boolean).map((line) => `<div class="hint">${esc(line)}</div>`).join("")}${buttons}</div>`;
     }).join("");
     return {
       authored_resources: readouts,
-      authored_actions: waitLine + vocabulary + cards + section("Actions", actions ? `<div class="hand">${actions}</div>` : ""),
+      authored_actions: proceed + waitLine + vocabulary + cards + section("Actions", actions ? `<div class="hand">${actions}</div>` : ""),
     };
   }
 

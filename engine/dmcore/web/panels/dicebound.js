@@ -47,6 +47,7 @@
       const held = !!waiting;
       // Look harder is an engine spend + Vision check — not a free prompt.
       const chips = [
+        held ? null : P.chip("Roll", "", { act: { type: "roll_round" } }),
         vision < 1
           ? P.chip(`${look} · needs Vision 1`, "", { disabled: true, hint: "Spend Vision from the pool" })
           : P.chip(look, "", { act: { type: "look" }, hint: "Vision 1", disabled: held }),
@@ -73,7 +74,10 @@
       const waitLine = waiting
         ? `<p class="wait-line" role="status" aria-live="polite">${P.esc(waiting)}</p>`
         : "";
-      return P.appendPlays(parts, waitLine + P.playsBlock(chips));
+      const proceed = waiting === "Waiting for the roll"
+        ? P.chip("Continue", "", { act: { type: "continue_roll" } })
+        : "";
+      return P.appendPlays(parts, proceed + waitLine + P.playsBlock(chips.filter(Boolean)));
     },
   });
 })();

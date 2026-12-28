@@ -334,6 +334,11 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
                 .and_then(Value::as_str)
                 .filter(|reason| !reason.is_empty())
                 .unwrap_or(waiting);
+            let hint = if blocked.is_empty() || blocked == waiting {
+                String::new()
+            } else {
+                format!("<div class=\"hint\">{}</div>", esc(blocked))
+            };
             let spec = serde_json::json!({"type": "kernel_action", "action": id});
             let button = if action.get("target").and_then(Value::as_str) == Some("actor") {
                 action
@@ -357,19 +362,31 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
                 chip(label, &spec, !blocked.is_empty())
             };
             format!(
-                "<div class=\"seen\"><div class=\"skill-name\">{}</div>{}{button}</div>",
+                "<div class=\"seen\"><div class=\"skill-name\">{}</div>{hint}{button}</div>",
                 esc(label),
-                if blocked.is_empty() {
-                    String::new()
-                } else {
-                    format!("<div class=\"hint\">{}</div>", esc(blocked))
-                }
             )
         })
         .collect::<String>();
     (
         readouts,
-        format!("{wait_line}<div class=\"seen\"><div class=\"who\">Actions</div><div class=\"hand\">{actions}</div></div>"),
+        format!(
+            "{}{wait_line}<div class=\"seen\"><div class=\"who\">Actions</div><div class=\"hand\">{actions}</div></div>",
+            continue_roll(state, waiting),
+        ),
+    )
+}
+
+pub fn continue_roll(state: &Value, waiting: &str) -> String {
+    if waiting != "Waiting for the roll" {
+        return String::new();
+    }
+    if state.get("roll_continue") == Some(&Value::Bool(false)) {
+        return String::new();
+    }
+    chip(
+        "Continue",
+        &serde_json::json!({"type": "continue_roll"}),
+        false,
     )
 }
 
@@ -438,6 +455,8 @@ mod tests {
         assert!(actions.contains("Waiting for the roll"));
         assert!(actions.contains("wait-line"));
         assert!(actions.contains("disabled"));
+        assert_eq!(actions.matches("Waiting for the roll").count(), 1);
+        assert!(actions.contains("continue_roll"));
     }
 
     #[test]

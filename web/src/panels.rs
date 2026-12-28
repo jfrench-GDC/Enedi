@@ -348,7 +348,12 @@ fn dicebound_play(state: &Value) -> String {
         .unwrap_or("")
         .trim();
     let held = !waiting.is_empty();
-    let mut chips = if vision < 1 {
+    let mut chips = if held {
+        String::new()
+    } else {
+        chip("Roll", &serde_json::json!({"type": "roll_round"}), false)
+    };
+    chips.push_str(&if vision < 1 {
         chip(
             &format!("{look} · needs Vision 1"),
             &serde_json::json!({}),
@@ -356,7 +361,7 @@ fn dicebound_play(state: &Value) -> String {
         )
     } else {
         chip(look, &serde_json::json!({"type": "look"}), held)
-    };
+    });
     if let Some(places) = state.get("places").and_then(Value::as_array) {
         for place in places {
             if place.get("closer") != Some(&Value::Bool(true)) {
@@ -389,7 +394,11 @@ fn dicebound_play(state: &Value) -> String {
             esc(waiting)
         )
     };
-    format!("{wait_line}{}", plays_block(&chips))
+    format!(
+        "{}{wait_line}{}",
+        ui::continue_roll(state, waiting),
+        plays_block(&chips)
+    )
 }
 
 fn brp_you(pc: &Value) -> String {

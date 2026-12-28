@@ -55,9 +55,13 @@ pub fn face_key(gate: &Value) -> String {
     .to_string()
 }
 
+fn theater_object(value: Option<&Value>) -> Option<Value> {
+    value.filter(|item| item.is_object()).cloned()
+}
+
 pub fn pick_theater(state: &Value) -> Option<Value> {
-    let theater = state.get("last_theater").cloned();
-    let gate = state.get("last_gate").cloned();
+    let theater = theater_object(state.get("last_theater"));
+    let gate = theater_object(state.get("last_gate"));
     match (theater, gate) {
         (None, gate) => gate,
         (theater, None) => theater,
@@ -312,6 +316,15 @@ pub fn omen_brief(omen: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_null_theater_does_not_open_an_empty_roll() {
+        let state = json!({
+            "last_theater": null,
+            "last_gate": null
+        });
+        assert!(pick_theater(&state).is_none());
+    }
 
     #[test]
     fn a_fresh_gate_wins_over_a_stale_theater() {
