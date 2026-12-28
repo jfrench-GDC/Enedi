@@ -351,7 +351,7 @@ mod disk {
         let name = format!("{id}.yaml");
         let mut made = open(root, &name)?;
         let document: serde_yaml::Value =
-            serde_yaml::from_str(made["text"].as_str().unwrap_or("")).unwrap_or_default();
+            crate::yaml_out::read(made["text"].as_str().unwrap_or("")).unwrap_or_default();
         let mut named = Vec::new();
         assets_named(&document, &format!("{name}|"), &mut named);
         named.retain(|file| {
@@ -375,7 +375,7 @@ mod disk {
         source: Source,
         edit: impl FnOnce(&mut serde_yaml::Mapping),
     ) -> Result<String, String> {
-        let mut document: serde_yaml::Value = serde_yaml::from_str(&source.text)
+        let mut document: serde_yaml::Value = crate::yaml_out::read(&source.text)
             .map_err(|err| format!("The scenario could not be read: {err}"))?;
         let map = document
             .as_mapping_mut()
@@ -498,7 +498,7 @@ mod disk {
     }
 
     fn journal_name(text: &str) -> Option<String> {
-        let value: serde_yaml::Value = serde_yaml::from_str(text).ok()?;
+        let value: serde_yaml::Value = crate::yaml_out::read(text).ok()?;
         let name = value.get("journal_file")?.as_str()?.trim();
         (!name.is_empty()).then(|| name.to_string())
     }

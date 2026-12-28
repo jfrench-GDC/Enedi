@@ -161,7 +161,7 @@ M4 is not signed off. Presence now persists with the campaign file. The native h
 
 ## M5 — Integrations, content and clients
 
-M5 is not signed off. The work is in place. An independent review of `b679ccd` found eleven problems, which are fixed with a test for each behaviour. The commit to sign off is a later one, so the reviewer checks that one again. Requirements 21, 23, 27 and 28 each bind one test in `engine/tests/test_m5_requirements.py`, which runs the Rust proofs that name the requirement.
+M5 is not signed off. The work is in place. An independent review of `b679ccd` and a second look at the fixes found thirteen problems, which are fixed with a test for each behaviour. The commit to sign off is a later one, so the reviewer checks that one again. Requirements 21, 23, 27 and 28 each bind one test in `engine/tests/test_m5_requirements.py`, which runs the Rust proofs that name the requirement.
 
 - **AI, voice and media.** Rust builds the GM prompt, applies what a model proposes through the same checks as a person, and transcribes speech. A table with no model plays to its ending. A scenario's ending place now closes the story once no aim that a seat can see is open. The story is lost when none of those aims was met, and an ending that is reached stays. The player who spoke, or the GM, can stop a model's reply: the line stays, and a late reply is dropped. The browser microphone asks for permission, and it can be cancelled, refused and tried again.
 - **Content.** One reader and one writer serve the desktop, the browser and `enedi_content` in a terminal. A stale or failed save changes nothing. A PDF import names the text that it could not place.

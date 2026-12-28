@@ -378,11 +378,42 @@ fn leave_prose(entry: &mut Value) {
         Some("stats") => &["fields"],
         _ => return leave_plays(entry),
     };
+    if entry["kind"] == "table" {
+        keep_row_words(entry);
+    }
     for key in numbers {
         entry.remove(*key);
     }
     entry.insert("kind".into(), json!("rule"));
     leave_plays(entry);
+}
+
+/// A table's rows go to the document as ranges and outputs. What the author
+/// called each result, and wrote about it, stays with the entry as text.
+fn keep_row_words(entry: &mut Map<String, Value>) {
+    let mut lines = vec![entry.get("text").map(text).unwrap_or_default()];
+    for row in entry
+        .get("rows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let name = or(&text(&row["result"]), &text(&row["name"]));
+        let said: Vec<&str> = row
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(key, _)| !matches!(key.as_str(), "result" | "output" | "min" | "max"))
+            .filter_map(|(_, value)| value.as_str().map(str::trim))
+            .filter(|words| !words.is_empty() && *words != name)
+            .collect();
+        lines.push(match said.as_slice() {
+            [] => name,
+            said => format!("{name}: {}", said.join(" ")),
+        });
+    }
+    lines.retain(|line| !line.is_empty());
+    entry.insert("text".into(), json!(lines.join("\n")));
 }
 
 fn leave_plays(entry: &mut Map<String, Value>) {
@@ -1945,7 +1976,7 @@ mod tests {
             "tables": [
                 {"id": "omen", "kind": "table", "title": "Omen", "text": "Roll for a sign.",
                  "input": {"type": "number", "min": 1, "max": 6}, "rows": [
-                    {"result": "bad", "min": 1, "max": 3, "output": "mark"},
+                    {"result": "bad", "min": 1, "max": 3, "output": "mark", "effect": "The bell cracks."},
                     {"result": "good", "min": 4, "max": 6, "output": "mark"}]},
             ],
         });
@@ -1963,7 +1994,10 @@ mod tests {
         for (at, words) in [
             (&prose["price"][0], "It rises."),
             (&prose["price"][1], "It ticks."),
-            (&prose["tables"][0], "Roll for a sign."),
+            (
+                &prose["tables"][0],
+                "Roll for a sign.\nbad: The bell cracks.\ngood",
+            ),
         ] {
             let mut keys: Vec<&String> = at.as_object().unwrap().keys().collect();
             keys.sort();
