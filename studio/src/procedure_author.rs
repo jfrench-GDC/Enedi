@@ -3,7 +3,7 @@
 use super::*;
 use crate::{paper, pickers};
 
-const VALUE: &str = "@engine.definition";
+pub(super) const VALUE: &str = "@engine.definition";
 const KIND: &str = "@engine.definition_kind";
 const SECTION: &str = "@engine.value_section";
 
@@ -617,7 +617,7 @@ pub(crate) fn binding_report(s: &Studio, k: &Kit, page: &str) -> El {
     }
     if let Some(book) = s.open_book_doc() {
         for key in book.mechanics.keys() {
-            if key == "procedures" {
+            if key == "procedures" || key == "pinned_check" {
                 continue;
             }
             let readers: Vec<String> = procedures(s)
@@ -694,6 +694,9 @@ fn select_value(s: &mut Studio, kind: &str, id: &str) {
     remember(s, SECTION, if kind == "facts" { "tracks" } else { kind });
     remember(s, KIND, kind);
     remember(s, VALUE, id);
+    if kind == "cards" {
+        seed_card_name(s, id);
+    }
     s.inspector.set_open(true);
 }
 
@@ -848,7 +851,7 @@ pub(crate) fn overview(s: &Studio, k: &Kit) -> El {
             "+ Procedure",
             "overview-new-action",
             true,
-            new_action,
+            add_procedure_from_overview,
         ));
     }
     let rows = procedures(s);
@@ -939,21 +942,57 @@ pub(crate) fn value_tabs(s: &Studio, k: &Kit) -> El {
     let section = match raw.as_str() {
         "book" => "book",
         "tracks" | "resources" => "tracks",
+        "piles" | "zones" => "piles",
+        "cards" => "cards",
+        "dice" => "dice",
+        "check" => "check",
+        "play" => "play",
         _ => "rules",
     };
     paper::underline_tabs(
         k,
         "values-tab",
-        &[("book", "Book"), ("tracks", "Tracks"), ("rules", "Rules")],
+        &[
+            ("book", "Book"),
+            ("tracks", "Tracks"),
+            ("piles", "Piles"),
+            ("cards", "Cards"),
+            ("rules", "Rules"),
+            ("dice", "Dice"),
+            ("check", "Check"),
+            ("play", "Play"),
+        ],
         section,
-        |studio, kind| remember(studio, SECTION, kind),
+        |studio, kind| {
+            remember(studio, SECTION, kind);
+            if kind == "cards" {
+                if let Some(id) = card_rows(studio).first().map(pid) {
+                    seed_card_name(studio, &id);
+                }
+            }
+        },
     )
 }
 
 pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
     let section = focus(s, SECTION);
+    if section == "piles" || section == "zones" {
+        return Some(piles::page(s, k));
+    }
+    if section == "play" {
+        return Some(journeys_page::page(s, k));
+    }
+    if section == "dice" {
+        return Some(dice::page(s, k));
+    }
+    if section == "check" {
+        return Some(crate::pinned_checks::page(s, k));
+    }
     if section == "book" {
         return Some(book_values(s, k));
+    }
+    if section == "cards" {
+        return Some(card_values(s, k));
     }
     let (kind, title) = match section.as_str() {
         "index" => return settings_index(s, k),
@@ -1145,44 +1184,32 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                 k,
                 "Each character",
                 format!("{prefix}-personal"),
-                v["owner"].as_str() != Some("shared"),
+                matches!(v["owner"].as_str(), None | Some("personal")),
                 move |studio| {
                     patch_value(studio, "resources", &personal, "owner", json!("personal"));
                 },
+            ));
+            let located = id.to_string();
+            form = form.child(press(
+                k,
+                "Each place",
+                format!("{prefix}-place"),
+                v["owner"] == "location",
+                move |studio| keep_elsewhere(studio, &located, "location"),
             ));
             form = form.child(press(
                 k,
                 "The table",
                 format!("{prefix}-shared"),
                 v["owner"] == "shared",
-                move |studio| {
-                    if sheet_caption_of(
-                        &definitions(studio, "resources")
-                            .into_iter()
-                            .find(|row| pid(row) == shared)
-                            .unwrap_or(json!({})),
-                    )
-                    .is_some()
-                    {
-                        studio.status =
-                            "Clear the sheet source before sharing this value with the table."
-                                .into();
-                        return;
-                    }
-                    patch_doc(studio, |doc| {
-                        if let Some(row) = doc
-                            .get_mut("resources")
-                            .and_then(Value::as_array_mut)
-                            .and_then(|rows| rows.iter_mut().find(|row| pid(row) == shared))
-                        {
-                            row["owner"] = json!("shared");
-                            if let Some(map) = row.as_object_mut() {
-                                map.remove("other_write");
-                            }
-                        }
-                    });
-                },
+                move |studio| keep_elsewhere(studio, &shared, "shared"),
             ));
+            if v["owner"] == "location" {
+                form = form.child(shell::prose(
+                    k,
+                    "Each place on the Play tab's Travel page keeps its own balance. Set what a place opens with there.",
+                ));
+            }
             if v["owner"] == "shared" {
                 form = form.child(shell::prose(
                     k,
@@ -1257,8 +1284,11 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                     ));
                 }
                 form = form.child(paper::label(k, "When the sheet is read"));
-                for (value, caption) in [("seed", "Seed once"), ("execution", "Read at execution")]
-                {
+                for (value, caption) in [
+                    ("seed", "Seed once"),
+                    ("execution", "Read at execution"),
+                    ("linked", "Keep it on the sheet"),
+                ] {
                     let read_id = id.to_string();
                     form = form.child(press(
                         k,
@@ -1272,7 +1302,7 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                 }
                 form = form.child(shell::prose(
                     k,
-                    "Seed once fills the balance the first time. Read at execution uses the current sheet on each action.",
+                    "Seed once fills the balance the first time. Read at execution uses the current sheet on each action. Keep it on the sheet also writes the number back when an action changes it.",
                 ));
             }
         }
@@ -1314,9 +1344,46 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                 move |studio, next| patch_value(studio, &value_kind, &value_id, key, json!(next)),
             ));
         }
-        if kind == "resources" && v["owner"].as_str() != Some("shared") {
+        if kind == "tracks" {
+            let personal = id.to_string();
+            let table = id.to_string();
+            form = form.child(paper::label(k, "Scope"));
+            form = form.child(press(
+                k,
+                "Each character",
+                format!("{prefix}-personal"),
+                v["owner"].as_str() == Some("personal"),
+                move |studio| {
+                    patch_value(studio, "tracks", &personal, "owner", json!("personal"));
+                },
+            ));
+            form = form.child(press(
+                k,
+                "The table",
+                format!("{prefix}-shared"),
+                v["owner"].as_str() != Some("personal"),
+                move |studio| {
+                    patch_doc(studio, |doc| {
+                        if let Some(row) = doc
+                            .get_mut("tracks")
+                            .and_then(Value::as_array_mut)
+                            .and_then(|rows| rows.iter_mut().find(|row| pid(row) == table))
+                        {
+                            if let Some(map) = row.as_object_mut() {
+                                map.remove("owner");
+                                map.remove("other_write");
+                            }
+                        }
+                    });
+                },
+            ));
+        }
+        if (kind == "resources" && v["owner"].as_str() != Some("shared"))
+            || (kind == "tracks" && v["owner"].as_str() == Some("personal"))
+        {
             let permitted = v["other_write"] == true;
             let permit_id = id.to_string();
+            let permit_kind = kind.to_string();
             form = form.child(press(
                 k,
                 if permitted {
@@ -1328,11 +1395,11 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                 permitted,
                 move |studio| {
                     if !permitted {
-                        patch_value(studio, "resources", &permit_id, "owner", json!("personal"));
+                        patch_value(studio, &permit_kind, &permit_id, "owner", json!("personal"));
                     }
                     patch_value(
                         studio,
-                        "resources",
+                        &permit_kind,
                         &permit_id,
                         "other_write",
                         json!(!permitted),
@@ -1471,6 +1538,21 @@ fn uses(value: &Value, id: &str, kind: &str) -> bool {
 
 pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
     let section = focus(s, SECTION);
+    if section == "piles" || section == "zones" {
+        return Some(piles::inspector(s, k));
+    }
+    if section == "play" {
+        return Some(journeys_page::inspector(s, k));
+    }
+    if section == "cards" {
+        return Some(piles::card_inspector(s, k, &selected_card(s)));
+    }
+    if section == "dice" {
+        return Some(dice::inspector(s, k));
+    }
+    if section == "check" {
+        return Some(crate::pinned_checks::inspector(s, k));
+    }
     if section == "book" {
         let id = focus(s, VALUE);
         let chapter = focus(s, "@engine.book_chapter");
@@ -1635,6 +1717,141 @@ pub(crate) fn new_action(s: &mut Studio) {
     remember(s, TAB, "details");
 }
 
+fn add_procedure_from_overview(s: &mut Studio) {
+    s.show_engine_procedures();
+    crate::procedure_ui::add_procedure(s);
+    remember(s, TAB, "details");
+}
+
+/// The place and name of each number this procedure takes.
+fn number_inputs(p: &Value) -> Vec<(usize, String)> {
+    p["inputs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter(|(_, slot)| slot["type"] == "number" && slot["name"] != "actor")
+        .filter_map(|(at, slot)| Some((at, slot["name"].as_str()?.to_string())))
+        .collect()
+}
+
+fn clear_source(p: &mut Value, at: usize) {
+    if let Some(slot) = p["inputs"][at].as_object_mut() {
+        slot.remove("source");
+    }
+}
+
+/// Every number a player action can read, as the reference it stores.
+fn number_sources(s: &Studio) -> Vec<(String, String)> {
+    let switches: Vec<String> = definitions(s, "values")
+        .iter()
+        .filter(|row| row["type"].as_str().unwrap_or("number") != "number")
+        .map(pid)
+        .collect();
+    let balances = definitions(s, "resources")
+        .into_iter()
+        .map(|row| (format!("resource.{}", pid(&row)), label_of(&row)));
+    let settings = number_values(s)
+        .into_iter()
+        .filter(|(id, _)| !switches.contains(id))
+        .map(|(id, label)| (format!("value.{id}"), format!("Setting · {label}")));
+    balances.chain(settings).collect()
+}
+
+/// Store the definition a source names. Studio lists some before they are saved.
+fn store_source(s: &mut Studio, reference: &str) {
+    if let Some(id) = reference.strip_prefix("resource.") {
+        ensure_sheet_row(s, id);
+    } else if let Some(id) = reference.strip_prefix("value.") {
+        if let Some(amount) = s.mechanic(id).and_then(|value| value.as_i64()) {
+            bind_number_value(s, id, amount);
+        }
+    }
+}
+
+fn source_choices(s: &Studio, k: &Kit, p: &Value) -> El {
+    let mut body = col().w_full().gap(8.0);
+    let sources = number_sources(s);
+    for (at, name) in number_inputs(p) {
+        if p["player_action"] != true {
+            body = body.child(paper::support(
+                k,
+                &format!(
+                    "{} comes from the procedure that calls this one.",
+                    pretty(&name)
+                ),
+            ));
+            continue;
+        }
+        let stored = p["inputs"][at]["source"]["ref"].as_str().unwrap_or("");
+        let mut choices = row().w_full().gap(8.0).flex_wrap().child(press(
+            k,
+            "Not chosen",
+            format!("unbind-input-{name}"),
+            stored.is_empty(),
+            move |s| change(s, |p| clear_source(p, at)),
+        ));
+        for (reference, label) in &sources {
+            let picked = reference.clone();
+            choices = choices.child(press(
+                k,
+                label,
+                format!("bind-input-{name}-{reference}"),
+                stored == reference,
+                move |s| {
+                    store_source(s, &picked);
+                    change(s, |p| {
+                        p["inputs"][at]["source"] = json!({"ref": picked});
+                    });
+                },
+            ));
+        }
+        let note = if sources.iter().any(|(reference, _)| reference == stored) {
+            "This number is read when the action starts, before any cost is paid."
+        } else {
+            "Choose a source before you publish."
+        };
+        body = body
+            .child(paper::label(k, &format!("Source for {}", pretty(&name))))
+            .child(choices)
+            .child(paper::support(k, note));
+    }
+    body
+}
+
+/// Turn an older document's shared names into chosen sources the author can see.
+/// A number with no match stays open, and publishing asks for it.
+fn choose_sources(s: &mut Studio) {
+    if !s.book_editable() {
+        return;
+    }
+    let known: Vec<String> = number_sources(s).into_iter().map(|(id, _)| id).collect();
+    let mut used = Vec::new();
+    let mut doc = document_map(s);
+    for p in doc
+        .get_mut("procedures")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter(|p| p["player_action"] == true)
+    {
+        for (at, name) in number_inputs(p) {
+            let found = [format!("resource.{name}"), format!("value.{name}")]
+                .into_iter()
+                .find(|reference| known.contains(reference));
+            if let Some(reference) = found {
+                p["inputs"][at]["source"] = json!({"ref": reference});
+                used.push(reference);
+            }
+        }
+    }
+    doc.insert("binding_version".into(), json!(2));
+    save_document(s, doc);
+    for reference in &used {
+        store_source(s, reference);
+    }
+}
+
 pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
     let mut body = col()
         .w_full()
@@ -1649,13 +1866,19 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
                 "Make a working copy to change this procedure.",
             ));
     }
-    for input in p["inputs"].as_array().into_iter().flatten() {
-        if input["type"] != "number" {
-            continue;
-        }
-        let Some(key) = input["name"].as_str() else {
-            continue;
-        };
+    let chosen = document_map(s).get("binding_version") == Some(&json!(2));
+    let numbers = number_inputs(p);
+    if !chosen && p["player_action"] == true && !numbers.is_empty() {
+        body = body.child(press(
+            k,
+            "Choose where numbers come from",
+            "choose-input-sources",
+            false,
+            choose_sources,
+        ));
+    }
+    for (_, key) in numbers.iter().filter(|_| !chosen) {
+        let key = key.as_str();
         if let Some(resource) = definitions(s, "resources").iter().find(|v| pid(v) == key) {
             body = body.child(paper::support(
                 k,
@@ -1715,12 +1938,23 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
             title,
             format!("role-{flag}"),
             p["player_action"] == flag,
-            move |s| change(s, |p| p["player_action"] = json!(flag)),
+            move |s| {
+                change(s, |p| {
+                    p["player_action"] = json!(flag);
+                    // An internal call takes its numbers from its caller.
+                    for (at, _) in number_inputs(p).into_iter().filter(|_| !flag) {
+                        clear_source(p, at);
+                    }
+                })
+            },
         ));
     }
     body = body.child(roles).child(paper::support(k,
-        "Player actions appear on procedure-backed tables. Internal procedures run through a call. Existing native rulesets keep their own dispatcher."))
-        .child(paper::label(k, "Cost before resolution"));
+        "Player actions appear on procedure-backed tables. Internal procedures run through a call. Existing native rulesets keep their own dispatcher."));
+    if chosen {
+        body = body.child(source_choices(s, k, p));
+    }
+    body = body.child(paper::label(k, "Cost before resolution"));
     for (i, cost) in p["cost"].as_array().into_iter().flatten().enumerate() {
         let label = definitions(s, "resources")
             .iter()
@@ -2723,6 +2957,8 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                         ));
                     }
                 }
+            } else {
+                body = body.child(super::choice_seats(s, k, at, step));
             }
         }
         "roll" => {
@@ -2861,6 +3097,9 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                     },
                 ));
             }
+        }
+        "wait" => {
+            body = body.child(super::window_controls(s, k, step));
         }
         "adjust" | "advance" => {
             body = body.child(adjustment_target(s, k, &prefix, at, None, step));
@@ -3495,4 +3734,506 @@ fn setting_editor(s: &Studio, k: &Kit) -> Option<El> {
         panel = panel.child(shell::prose(k, "Choose a setting from the index."));
     }
     Some(shell::scrolling(panel))
+}
+
+fn pile_rows(s: &Studio) -> Vec<Value> {
+    definitions(s, "zones")
+}
+
+fn card_rows(s: &Studio) -> Vec<Value> {
+    definitions(s, "cards")
+}
+
+fn character_ids(s: &Studio) -> Vec<(String, String)> {
+    s.open_book_doc()
+        .map(|book| {
+            book.characters
+                .iter()
+                .filter_map(|person| {
+                    let id = person.get("id").and_then(Value::as_str)?.to_string();
+                    let name = person
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&id)
+                        .to_string();
+                    Some((id, name))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The card the Cards tab edits: the chosen one, or the first.
+fn selected_card(s: &Studio) -> String {
+    let rows = card_rows(s);
+    let remembered = focus(s, VALUE);
+    if rows.iter().any(|row| pid(row) == remembered) {
+        remembered
+    } else {
+        rows.first().map(pid).unwrap_or_default()
+    }
+}
+
+fn card_values(s: &Studio, k: &Kit) -> El {
+    let selected = selected_card(s);
+    let mut body = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(10.0)
+        .child(value_tabs(s, k))
+        .child(
+            paper::lead(k, "A card keeps a name and the icons a pile counts.")
+                .key("engine-cards-lead"),
+        );
+    if s.book_editable() {
+        body = body.child(press(k, "+ Card", "value-create-card", true, |studio| {
+            create_card(studio);
+        }));
+    }
+    let rows = card_rows(s);
+    if rows.is_empty() {
+        body = body.child(shell::prose(
+            k,
+            "Add a card before a pile can start with one.",
+        ));
+    }
+    for (index, item) in rows.iter().enumerate() {
+        let id = pid(item);
+        let picked = id.clone();
+        body = body.child(paper::entry(
+            k,
+            format!("definition-cards-{id}"),
+            &(index + 1).to_string(),
+            &label_of(item),
+            "Card",
+            if selected == id { "Editing" } else { "" },
+            selected == id,
+            move |studio| select_value(studio, "cards", &picked),
+        ));
+    }
+    if !selected.is_empty() && rows.iter().any(|row| pid(row) == selected) {
+        body = body.child(card_form(s, k, &selected));
+    }
+    paper::page(
+        k,
+        "engine-cards",
+        "Ruleset / Shared inputs",
+        "Engine values",
+        body,
+    )
+}
+
+pub(crate) fn create_pile(s: &mut Studio) {
+    if !s.book_editable() {
+        return;
+    }
+    let taken = pile_rows(s);
+    let id = unique(&taken, "pile");
+    let mut doc = document_map(s);
+    let rows = doc.entry("zones").or_insert_with(|| json!([]));
+    if let Some(list) = rows.as_array_mut() {
+        list.push(json!({
+            "id": id,
+            "initial": [],
+            "owner": "personal",
+            "visibility": "owner"
+        }));
+    }
+    save_document(s, doc);
+    remember(s, SECTION, "piles");
+    piles::select(s, "zones", &id);
+}
+
+pub(crate) fn create_card(s: &mut Studio) {
+    if !s.book_editable() {
+        return;
+    }
+    let taken = card_rows(s);
+    let id = unique(&taken, "card");
+    let mut doc = document_map(s);
+    let rows = doc.entry("cards").or_insert_with(|| json!([]));
+    if let Some(list) = rows.as_array_mut() {
+        list.push(json!({"id": id, "label": pretty(&id), "icons": {}}));
+    }
+    save_document(s, doc);
+    select_value(s, "cards", &id);
+    seed_card_name(s, &id);
+}
+
+fn seed_card_name(s: &mut Studio, id: &str) {
+    let key = format!("definition-card-{id}-name");
+    if s.drafts.contains_key(&key) {
+        return;
+    }
+    let label = card_rows(s)
+        .into_iter()
+        .find(|row| pid(row) == id)
+        .map(|row| label_of(&row))
+        .unwrap_or_default();
+    if !label.is_empty() {
+        s.set_draft(&key, &label);
+    }
+}
+
+/// Starting hands and opposed icons for the pile the inspector names. The
+/// inspector holds its name, its owner, who sees it and the starting order.
+pub(super) fn pile_form(s: &Studio, k: &Kit, id: &str) -> El {
+    let Some(zone) = pile_rows(s).into_iter().find(|row| pid(row) == id) else {
+        return col();
+    };
+    let prefix = format!("definition-pile-{id}");
+    let mut form = col().w_full().gap(8.0);
+    form = form.child(paper::label(k, "Starting cards"));
+    let cards = card_rows(s);
+    if cards.is_empty() {
+        form = form.child(shell::prose(
+            k,
+            "Add a card before this pile can start with one.",
+        ));
+    }
+    let held: Vec<String> = zone["initial"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|card| {
+            card.as_str()
+                .map(str::to_string)
+                .or_else(|| card.get("id").and_then(Value::as_str).map(str::to_string))
+        })
+        .collect();
+    for card in &cards {
+        let card_id = pid(card);
+        let on = held.iter().any(|have| have == &card_id);
+        let zone_id = id.to_string();
+        let pick = card_id.clone();
+        form = form.child(press(
+            k,
+            &label_of(card),
+            format!("{prefix}-start-{card_id}"),
+            on,
+            move |studio| toggle_zone_card(studio, &zone_id, &pick, None),
+        ));
+        if on {
+            form = form.child(copies(
+                s,
+                k,
+                &format!("{prefix}-start-{card_id}-copies"),
+                id,
+                &card_id,
+                None,
+                held.iter().filter(|have| *have == &card_id).count(),
+            ));
+        }
+    }
+    if matches!(zone["owner"].as_str(), None | Some("personal")) {
+        form = form.child(paper::label(k, "Opposed icons"));
+        if zone["visibility"].as_str().unwrap_or("owner") != "owner" {
+            form = form.child(shell::prose(
+                k,
+                "Opposed icons need a pile only this character sees.",
+            ));
+        }
+        let icons = card_icons(s);
+        if icons.is_empty() {
+            form = form.child(shell::prose(
+                k,
+                "Add an icon on a card before this pile can oppose one.",
+            ));
+        }
+        let chosen: Vec<String> = zone["opposed_icons"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|icon| icon.as_str().map(str::to_string))
+            .collect();
+        for icon in icons {
+            let on = chosen.iter().any(|have| have == &icon);
+            let zone_id = id.to_string();
+            let pick = icon.clone();
+            form = form.child(press(
+                k,
+                &pretty(&icon),
+                format!("{prefix}-icon-{icon}"),
+                on,
+                move |studio| toggle_opposed_icon(studio, &zone_id, &pick),
+            ));
+        }
+        form = form.child(paper::label(k, "Starting cards for each character"));
+        let people = character_ids(s);
+        if people.is_empty() {
+            form = form.child(shell::prose(
+                k,
+                "Add a character before this pile can start a hand for them.",
+            ));
+        }
+        for (actor, name) in people {
+            form = form.child(shell::kicker(k, &name));
+            let started: Vec<String> = zone["starts"][&actor]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|card| card.as_str().map(str::to_string))
+                .collect();
+            for card in &cards {
+                let card_id = pid(card);
+                let on = started.iter().any(|have| have == &card_id);
+                let zone_id = id.to_string();
+                let pick = card_id.clone();
+                let who = actor.clone();
+                form = form.child(press(
+                    k,
+                    &label_of(card),
+                    format!("{prefix}-starts-{actor}-{card_id}"),
+                    on,
+                    move |studio| toggle_zone_card(studio, &zone_id, &pick, Some(&who)),
+                ));
+                if on {
+                    form = form.child(copies(
+                        s,
+                        k,
+                        &format!("{prefix}-starts-{actor}-{card_id}-copies"),
+                        id,
+                        &card_id,
+                        Some(&actor),
+                        started.iter().filter(|have| *have == &card_id).count(),
+                    ));
+                }
+            }
+        }
+    }
+    form
+}
+
+fn card_form(s: &Studio, k: &Kit, id: &str) -> El {
+    let Some(card) = card_rows(s).into_iter().find(|row| pid(row) == id) else {
+        return col();
+    };
+    let prefix = format!("definition-card-{id}");
+    let mut form = col().w_full().gap(8.0).child(paper::label(k, "Edit card"));
+    let rename = id.to_string();
+    form = form.child(pickers::text_line(
+        k,
+        s,
+        &format!("{prefix}-name"),
+        "Name",
+        move |studio, name| {
+            if !name.trim().is_empty() {
+                patch_value(studio, "cards", &rename, "label", json!(name.trim()));
+            }
+        },
+    ));
+    form = form.child(paper::label(k, "Icons"));
+    let icons = card
+        .get("icons")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if icons.is_empty() {
+        form = form.child(shell::prose(k, "Add an icon this card carries."));
+    }
+    for (icon, count) in &icons {
+        let card_id = id.to_string();
+        let icon_id = icon.clone();
+        form = form.child(pickers::number(
+            k,
+            s,
+            &format!("{prefix}-icon-{icon}"),
+            &pretty(icon),
+            count.as_i64().unwrap_or(0),
+            0..=12,
+            move |studio, next| set_card_icon(studio, &card_id, &icon_id, next),
+        ));
+    }
+    let add_id = id.to_string();
+    form = form.child(pickers::add_row(
+        k,
+        s,
+        &format!("{prefix}-new-icon"),
+        "New icon",
+        move |studio, name| {
+            let icon = crate::model::slug(name.trim());
+            if icon.is_empty() {
+                studio.status = "Choose a short icon name.".into();
+                return;
+            }
+            set_card_icon(studio, &add_id, &icon, 1);
+        },
+    ));
+    form
+}
+
+fn card_icons(s: &Studio) -> Vec<String> {
+    let mut icons = Vec::new();
+    for card in card_rows(s) {
+        if let Some(map) = card.get("icons").and_then(Value::as_object) {
+            for icon in map.keys() {
+                if !icons.iter().any(|have| have == icon) {
+                    icons.push(icon.clone());
+                }
+            }
+        }
+    }
+    icons
+}
+
+/// Let the table or each place keep a number instead of each character.
+fn keep_elsewhere(s: &mut Studio, id: &str, owner: &str) {
+    let row = definitions(s, "resources")
+        .into_iter()
+        .find(|row| pid(row) == id)
+        .unwrap_or(json!({}));
+    if sheet_caption_of(&row).is_some() {
+        s.status = "Clear the sheet source before sharing this value with the table.".into();
+        return;
+    }
+    patch_doc(s, |doc| {
+        if let Some(row) = doc
+            .get_mut("resources")
+            .and_then(Value::as_array_mut)
+            .and_then(|rows| rows.iter_mut().find(|row| pid(row) == id))
+        {
+            row["owner"] = json!(owner);
+            if let Some(map) = row.as_object_mut() {
+                map.remove("other_write");
+            }
+        }
+    });
+}
+
+/// How many of one card a pile starts with.
+fn copies(
+    s: &Studio,
+    k: &Kit,
+    key: &str,
+    zone: &str,
+    card: &str,
+    actor: Option<&str>,
+    now: usize,
+) -> El {
+    let (zone, card) = (zone.to_string(), card.to_string());
+    let actor = actor.map(str::to_string);
+    pickers::number(k, s, key, "Copies", now as i64, 1..=99, move |s, count| {
+        patch_doc(s, |doc| {
+            let held = doc["zones"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .find(|row| pid(row) == zone)
+                .and_then(|row| match &actor {
+                    Some(actor) => row.pointer_mut(&format!("/starts/{actor}")),
+                    None => row.get_mut("initial"),
+                })
+                .and_then(Value::as_array_mut);
+            if let Some(held) = held {
+                set_copies(held, &card, count.max(1) as usize);
+            }
+        });
+    })
+}
+
+/// Extra copies go beside the last one, and the first copies stay where they are.
+fn set_copies(rows: &mut Vec<Value>, card: &str, count: usize) {
+    let is = |row: &Value| row.as_str() == Some(card) || row["id"] == card;
+    let places: Vec<usize> = (0..rows.len()).filter(|at| is(&rows[*at])).collect();
+    let Some(last) = places.last().copied() else {
+        return;
+    };
+    for _ in places.len()..count {
+        rows.insert(last + 1, rows[last].clone());
+    }
+    for at in places.iter().skip(count).rev() {
+        rows.remove(*at);
+    }
+}
+
+fn toggle_zone_card(s: &mut Studio, zone: &str, card: &str, actor: Option<&str>) {
+    patch_doc(s, |doc| {
+        let Some(row) = doc
+            .get_mut("zones")
+            .and_then(Value::as_array_mut)
+            .and_then(|rows| rows.iter_mut().find(|row| pid(row) == zone))
+        else {
+            return;
+        };
+        if let Some(actor) = actor {
+            let starts = row
+                .as_object_mut()
+                .map(|map| map.entry("starts").or_insert_with(|| json!({})));
+            let Some(starts) = starts.and_then(Value::as_object_mut) else {
+                return;
+            };
+            let held = starts.entry(actor.to_string()).or_insert_with(|| json!([]));
+            toggle_card_list(held, card);
+        } else {
+            let initial = row
+                .as_object_mut()
+                .map(|map| map.entry("initial").or_insert_with(|| json!([])));
+            if let Some(initial) = initial {
+                toggle_card_list(initial, card);
+            }
+        }
+    });
+}
+
+fn toggle_card_list(list: &mut Value, card: &str) {
+    let Some(rows) = list.as_array_mut() else {
+        *list = json!([]);
+        toggle_card_list(list, card);
+        return;
+    };
+    let before = rows.len();
+    rows.retain(|item| {
+        item.as_str() != Some(card) && item.get("id").and_then(Value::as_str) != Some(card)
+    });
+    if rows.len() == before {
+        rows.push(json!(card));
+    }
+}
+
+fn toggle_opposed_icon(s: &mut Studio, zone: &str, icon: &str) {
+    patch_doc(s, |doc| {
+        let Some(row) = doc
+            .get_mut("zones")
+            .and_then(Value::as_array_mut)
+            .and_then(|rows| rows.iter_mut().find(|row| pid(row) == zone))
+        else {
+            return;
+        };
+        if row["owner"] == "shared" || row["visibility"].as_str().unwrap_or("owner") != "owner" {
+            return;
+        }
+        let icons = row
+            .as_object_mut()
+            .map(|map| map.entry("opposed_icons").or_insert_with(|| json!([])));
+        let Some(list) = icons.and_then(Value::as_array_mut) else {
+            return;
+        };
+        if let Some(index) = list.iter().position(|item| item.as_str() == Some(icon)) {
+            list.remove(index);
+        } else {
+            list.push(json!(icon));
+        }
+    });
+}
+
+pub(crate) fn set_card_icon(s: &mut Studio, card: &str, icon: &str, count: i64) {
+    patch_doc(s, |doc| {
+        let Some(row) = doc
+            .get_mut("cards")
+            .and_then(Value::as_array_mut)
+            .and_then(|rows| rows.iter_mut().find(|row| pid(row) == card))
+        else {
+            return;
+        };
+        let icons = row
+            .as_object_mut()
+            .map(|map| map.entry("icons").or_insert_with(|| json!({})));
+        if let Some(map) = icons.and_then(Value::as_object_mut) {
+            if count <= 0 {
+                map.remove(icon);
+            } else {
+                map.insert(icon.to_string(), json!(count));
+            }
+        }
+    });
 }

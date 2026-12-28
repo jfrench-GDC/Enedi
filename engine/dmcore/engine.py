@@ -76,6 +76,11 @@ def _storyteller_spec(tuned: dict) -> dict:
     }
 
 
+def _refusal(exc, ent) -> str:
+    """Name the actor in a check program's own refusal, without its step name."""
+    return re.sub(r"^\w+: Actor ", f"{ent.name} ", str(exc))
+
+
 def _storyteller_faces(engine, pool_n: int, again) -> list[int]:
     """Roll a d10 pool, exploding each face at or over ``again``."""
     faces: list[int] = []
@@ -502,9 +507,15 @@ class Engine:
         runtime = campaign.runtime or {}
         checks = runtime if runtime.get("kind") == "checks" else runtime.get("check")
         self._check_spec = deepcopy(checks["spec"]) if checks else None
+        self._frame_pinned = self._check_spec is not None and "frame" in self._check_spec
+        self._frame_program = self._check_spec.get("frame") if self._frame_pinned else None
         self._kernel_executor = runtime.get("executor") if runtime.get("kind") == "declarative" else None
         from .wave3_play import procedure_document
         self.procedure_doc = procedure_document(campaign.runtime)
+        if isinstance(self.procedure_doc, dict) and self.procedure_doc.get("journeys"):
+            # The pin keeps what the author wrote. The table plays it expanded.
+            from . import core_bridge
+            self.procedure_doc = core_bridge.journeys("expand", self.procedure_doc)
         self._quorum_protocol = kernels.quorum_protocol_for(campaign.ruleset, self._runtime_spec)
         self._kernel_spec = self._runtime_spec if self.runtime_host == kernels.HOST else None
         self.store = store
@@ -512,6 +523,8 @@ class Engine:
         self.persist = persist and store is not None
         self.hold_roll_pause = False
         self.stop_at_roll_pause = False
+        self._in_seated_command = False
+        self._direct_native = None
         self._resume_check = None
         self._results: list[dict] = []  # most recent action results, for the GM
         # One-off migration: older saves kept a single flat scene on the character.
@@ -571,7 +584,9 @@ class Engine:
         route = pending.get("route")
         resume = pending.get("resume") if isinstance(pending.get("resume"), dict) else {}
         held = self.hold_roll_pause
+        previous = getattr(self, "_in_seated_command", False)
         self.hold_roll_pause = False
+        self._in_seated_command = True
         try:
             if route == "check":
                 return self._finish_parked_check(pending, resume)
@@ -581,11 +596,15 @@ class Engine:
                 return self._finish_parked_retrieve(pending, resume)
             if route == "procedure":
                 return self._finish_parked_procedure(pending)
-            if route == "pinned":
+            if route in (
+                "pinned", "attack", "react", "roll_round", "strike",
+                "use_ability", "look", "improvise", "study",
+            ):
                 return self._finish_parked_pinned(pending, resume)
             raise EngineError("That roll is no longer waiting")
         finally:
             self.hold_roll_pause = held
+            self._in_seated_command = previous
 
     def _clear_parked_roll(self) -> None:
         state = dict(self.campaign.procedure_state or {})
@@ -649,10 +668,14 @@ class Engine:
     def _finish_parked_retrieve(self, pending, resume) -> dict:
         actor = resume.get("actor") or pending.get("actor")
         self._resume_check = resume
+        previous = getattr(self, "_in_seated_command", False)
+        self._in_seated_command = True
         try:
-            result = self.quorum_move(actor, "retrieve")
+            result = self.quorum_move(actor, resume.get("frame_move", "retrieve"),
+                                      **resume.get("move_inputs", {}))
         finally:
             self._resume_check = None
+            self._in_seated_command = previous
         self._clear_parked_roll()
         self._save()
         return {"ok": True, **result}
@@ -697,14 +720,115 @@ class Engine:
         spec = pending.get("spec") if isinstance(pending.get("spec"), dict) else None
         if not isinstance(spec, dict):
             raise EngineError("That roll is no longer waiting")
+        from .dicebound_play import owns
+        if owns(spec, self):
+            # Rust refuses a new play while a pause is open. The caller puts this
+            # pause back if the finish fails.
+            self._clear_parked_roll()
         self._resume_check = resume
+        previous = getattr(self, "_in_seated_command", False)
+        self._in_seated_command = True
         try:
             result = _execute_action_body(spec, self)
         finally:
             self._resume_check = None
+            self._in_seated_command = previous
         self._clear_parked_roll()
         self._save()
         return result
+
+    def _open_pause(self):
+        state = self.campaign.procedure_state if isinstance(self.campaign.procedure_state, dict) else {}
+        pending = state.get("pending")
+        return pending if isinstance(pending, dict) else None
+
+    def _direct_seated(self, spec: dict, restore):
+        """Run a direct engine call through the seated command path."""
+        from .session import execute_action
+
+        held = getattr(self, "_direct_native", None)
+        self._direct_native = None
+        try:
+            result = execute_action(spec, self)
+            if self._direct_native is not None:
+                return self._direct_native
+            return restore(result)
+        finally:
+            self._direct_native = held
+
+    def _outcome_from_check(self, result: dict):
+        from .engines.common import Outcome
+
+        payload = dict(result.get("result") or {})
+        payload.pop("ability", None)
+        core = {}
+        for key in ("success", "natural", "total", "modifier", "difficulty", "level", "margin"):
+            if key in payload:
+                core[key] = payload.pop(key)
+        payload.pop("dc", None)
+        return Outcome(detail=payload, **core)
+
+    def _attack_from_result(self, result: dict):
+        row = result.get("result") if isinstance(result.get("result"), dict) else result
+        natural = int(row.get("natural") or row.get("roll") or 0)
+        hit = bool(row.get("hit"))
+        damage = row.get("damage")
+        if damage is None:
+            damage = 1 if hit else 0
+        return rules.AttackOutcome(
+            natural=natural,
+            to_hit=int(row.get("to_hit") or 0),
+            ac=int(row.get("ac") or 0),
+            hit=hit,
+            critical=bool(row.get("critical")),
+            fumble=bool(row.get("fumble")) or natural == 1,
+            damage=int(damage or 0),
+            damage_formula=row.get("damage_formula"),
+        )
+
+    def _react_from_result(self, result: dict):
+        if result.get("resolved"):
+            landed = dict(result.get("resolution") or result)
+            landed["resolved"] = True
+            if result.get("auto_resolved"):
+                landed["auto_resolved"] = True
+            return landed
+        return result.get("pending_attack") or result
+
+    def _pool_from_result(self, result: dict):
+        return dict(result.get("pool") or {})
+
+    def _strike_from_result(self, result: dict):
+        return {key: value for key, value in result.items() if key != "ok"}
+
+    def _face_from_result(self, result: dict):
+        return {key: value for key, value in result.items() if key != "ok"}
+
+    def _card_from_result(self, result: dict):
+        return {key: value for key, value in result.items() if key != "ok"}
+
+    def _procedure_action_ids(self) -> set[str]:
+        procedures = (self.procedure_doc or {}).get("procedures") or []
+        return {
+            str(row.get("id"))
+            for row in procedures
+            if isinstance(row, dict) and row.get("id")
+        }
+
+    def _procedure_attack_outcome(self, played: dict, target) -> "rules.AttackOutcome":
+        natural = int(played.get("roll") or 0)
+        hit = bool(played.get("hit"))
+        damage = int(played.get("damage") or (1 if hit else 0))
+        return rules.AttackOutcome(
+            natural=natural,
+            to_hit=0,
+            ac=int(getattr(target, "ac", 0) or 0),
+            hit=hit,
+            critical=False,
+            fumble=natural == 1,
+            damage=damage,
+            damage_formula=None,
+        )
 
     def _save(self) -> None:
         # A successful change records what the actor can now reach, as edges.
@@ -1033,6 +1157,16 @@ class Engine:
     def supports_quorum(self) -> bool:
         return self._quorum_protocol is not None
 
+    def quorum_move_ids(self) -> tuple[str, ...]:
+        from .frame_play import move_bindings
+
+        return tuple(move for move, _ in move_bindings(self))
+
+    def quorum_move_ops(self) -> dict[str, str]:
+        from .frame_play import move_bindings
+
+        return dict(move_bindings(self))
+
     def _kernel_actor(self, actor: str) -> Entity:
         ent = self.campaign.entities.get(actor) if isinstance(actor, str) else None
         if (ent is None or ent.kind != "pc" or self._kernel_spec is None
@@ -1076,6 +1210,23 @@ class Engine:
     def kernel_action(self, actor: str, action_id: str | None, target: str | None = None, *,
                       command_id: str | None = None) -> dict:
         """Resolve a player action against pinned rules and the authoritative scene."""
+        if (
+            not getattr(self, "_in_seated_command", False)
+            and not self.hold_roll_pause
+            and (
+                self.procedure_doc is not None
+                or self._kernel_executor == "rust"
+            )
+        ):
+            from .session import execute_action
+
+            request = {"type": "kernel_action", "actor": actor, "action": action_id}
+            if target is not None:
+                request["target"] = target
+            if command_id is not None:
+                request["command_id"] = command_id
+            result = execute_action(request, self)
+            return {key: value for key, value in result.items() if key != "ok"}
         if self.procedure_doc is not None:
             from . import core_bridge
             from .procedure_play import _names_another, ensure_executor, perform
@@ -1390,12 +1541,41 @@ class Engine:
         self._save()
         return replace(ours, resolved_success=(winner == "a"))
 
+    def _runs_on_rust(self) -> bool:
+        """Whether this table is pinned. Only a save from before pins decides in Python."""
+        return (self._check_spec is not None or self.procedure_doc is not None
+                or self._kernel_executor is not None)
+
+    def _shared_program(self, binding: str, actor, inputs: dict) -> dict:
+        """Run a decision every table shares, with this table's own numbers."""
+        from . import core_bridge
+        from .procedures import ProcedureError
+        from .systems import action_program
+
+        try:
+            return core_bridge.resolve_check(
+                action_program("attack", binding, self._rules()), actor, inputs, self.roller)
+        except ProcedureError as exc:
+            raise EngineError(_refusal(exc, actor)) from exc
+
+    def _blow_lands(self, foe, natural: int, to_hit: int, ac: int) -> bool:
+        """Whether a die already on the table hits this armour."""
+        if self._runs_on_rust():
+            return bool(self._shared_program(
+                "standing_blow", foe, {"natural": natural, "to_hit": to_hit, "ac": ac})["success"])
+        crit, fumble, _mult = self._hit_bounds()
+        return attack_hits(natural, to_hit, ac, crit=crit, fumble=fumble)
+
     def _pin_runs_action(self, name: str) -> bool:
         action = ((self._check_spec or {}).get("actions") or {}).get(name)
         return isinstance(action, dict) and isinstance(action.get("program"), dict)
 
     def _pinned_action(self, name: str) -> dict:
         action = ((self._check_spec or {}).get("actions") or {}).get(name)
+        if name == "attack" and not self._pin_runs_action(name):
+            from .systems import SHEET_ATTACK, action_program
+
+            return action_program(name, SHEET_ATTACK, self._rules())
         if not isinstance(action, dict) or not isinstance(action.get("program"), dict):
             raise EngineError("this pin does not run that action")
         return action
@@ -1731,12 +1911,25 @@ class Engine:
                      position: str = "risky", effect: str = "standard",
                      focus: bool = False, footing_changed: bool = False,
                      target_rank: int | None = None, purpose: str | None = None,
-                     versus: str | None = None, aspect: str | None = None):
+                     versus: str | None = None, aspect: str | None = None,
+                     command_id: str | None = None):
         """Resolve a check using the campaign ruleset's engine family.
 
         Dicebound still uses the pool economy; Call of Cthulhu keeps
         :meth:`coc_check`. Every other built-in profile rolls here.
         """
+        if self._check_spec is not None and not getattr(self, "_in_seated_command", False):
+            spec = {
+                "type": "system_check", "actor": actor, "ability": ability,
+                "difficulty": difficulty, "dc": dc, "bonus": bonus, "penalty": penalty,
+                "spend": spend, "invokes": invokes, "pool": pool, "position": position,
+                "effect": effect, "focus": focus, "footing_changed": footing_changed,
+                "target_rank": target_rank, "purpose": purpose, "versus": versus,
+                "aspect": aspect,
+            }
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._outcome_from_check)
         from . import engines
 
         ruleset = self.campaign.ruleset
@@ -1784,7 +1977,7 @@ class Engine:
                         hold=bool(self.hold_roll_pause),
                     )
             except ProcedureError as exc:
-                raise EngineError(str(exc)) from exc
+                raise EngineError(_refusal(exc, ent)) from exc
             if report.get("status") == "waiting_roll":
                 self._park_roll({
                     "kind": "waiting_roll", "route": "check", "actor": ent.id,
@@ -2318,21 +2511,29 @@ class Engine:
             return max(0, raw)
         return max(0, int(_rating(ent, spec["soak"]) or 0))
 
-    def _storyteller_blow(self, atk, tgt, purpose: str | None, spec: dict):
-        """One Storyteller blow: attack pool, soak pool, remaining successes as damage."""
+    def _storyteller_pool(self, ent, size: int, spec: dict, *, soak: bool = False) -> list[int]:
+        """Draw a wounded pool with its rerolls. Soak ignores the wound penalty."""
+        if self._runs_on_rust():
+            return list(self._shared_program(
+                "storyteller_pool", ent, {"pool": size, "soak": soak})["dice"])
         from . import engines
-        pool_n = self._storyteller_pool_size(atk, spec)
-        marked = atk.data.get("health_marked")
+        from .core_bridge import require_python_gameplay
+        require_python_gameplay("attack")
+        marked = None if soak else ent.data.get("health_marked")
         if marked is not None and str(marked).strip() != "":
             pen = engines.storyteller.health_penalty(int(marked), spec["health"])
             if pen is None:
-                raise EngineError(f"{atk.name} is incapacitated and cannot act")
-            pool_n = max(0, pool_n + int(pen))
-        if pool_n <= 0:
-            raise EngineError(f"{atk.name} has an empty dice pool")
-        faces = _storyteller_faces(self, pool_n, spec["again"])
+                raise EngineError(f"{ent.name} is incapacitated and cannot act")
+            size = max(0, size + int(pen))
+        if size <= 0 and not soak:
+            raise EngineError(f"{ent.name} has an empty dice pool")
+        return _storyteller_faces(self, size, spec["again"])
+
+    def _storyteller_blow(self, atk, tgt, purpose: str | None, spec: dict):
+        """One Storyteller blow: attack pool, soak pool, remaining successes as damage."""
+        faces = self._storyteller_pool(atk, self._storyteller_pool_size(atk, spec), spec)
         soak_n = self._storyteller_soak_size(tgt, spec)
-        soak_faces = _storyteller_faces(self, soak_n, spec["again"]) if soak_n else []
+        soak_faces = self._storyteller_pool(tgt, soak_n, spec, soak=True) if soak_n else []
         from . import procedures
         numbers = procedures.storyteller_attack_numbers(
             spec, faces, soak_faces, difficulty=spec["difficulty"])
@@ -2360,6 +2561,16 @@ class Engine:
         return outcome
 
     def _storyteller_attack(self, atk, tgt, purpose: str | None):
+        if self.hold_roll_pause:
+            self._park_roll({
+                "kind": "waiting_roll", "route": "attack", "actor": atk.id,
+                "name": "attack",
+                "session": {"pause": {"kind": "waiting_roll",
+                                      "prompt": "Waiting for the roll",
+                                      "participant": atk.id}},
+                "resume": {"actor": atk.id, "target": tgt.id, "purpose": purpose},
+            })
+            raise RollParked()
         spec = _storyteller_spec(self._rules())
         outcome = self._storyteller_blow(atk, tgt, purpose, spec)
         if atk.kind == "pc" and tgt.kind == "enemy" and tgt.alive() and outcome.hit:
@@ -2373,13 +2584,21 @@ class Engine:
         return outcome
 
     def attack(self, attacker: str, target: str, damage_formula: str | None = None,
-               purpose: str | None = None):
+               purpose: str | None = None, command_id: str | None = None):
         """Resolve one attack: to-hit vs AC, then (on a hit) apply damage.
 
         Uses the attacker's ``damage`` field by default. Returns an
         :class:`rules.AttackOutcome`. A natural 1 always misses; a natural 20
         always hits and doubles damage.
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {
+                "type": "attack", "actor": attacker, "target": target,
+                "damage": damage_formula, "purpose": purpose,
+            }
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._attack_from_result)
         atk = self._resolve(attacker)
         self._require_alive(atk)
         if atk.data.get("pending_attack"):
@@ -2391,8 +2610,29 @@ class Engine:
             raise TargetDownError(f"{tgt.name!r} is already down")
         if self._storyteller_family():
             return self._storyteller_attack(atk, tgt, purpose)
-        if (self._check_spec or {}).get("actions", {}).get("attack"):
+        # A seat's own procedure reaches another seat. An enemy keeps its card, so
+        # the blow reads the attacker's bonus and damage and the enemy's armour.
+        if (tgt.kind == "pc" and self.procedure_doc is not None
+                and "attack" in self._procedure_action_ids()):
+            played = self.kernel_action(atk.id, "attack", target=tgt.id)
+            return self._procedure_attack_outcome(played, tgt)
+        # A table with its own rules and no blow of its own still swings on Rust.
+        # Only a save from before pins keeps the Python blow.
+        if self._runs_on_rust():
             return self._seated_attack(atk, tgt, damage_formula, purpose)
+        from .core_bridge import require_python_gameplay
+        require_python_gameplay("attack")
+        if self.hold_roll_pause:
+            self._park_roll({
+                "kind": "waiting_roll", "route": "attack", "actor": atk.id,
+                "name": "attack",
+                "session": {"pause": {"kind": "waiting_roll",
+                                      "prompt": "Waiting for the roll",
+                                      "participant": atk.id}},
+                "resume": {"actor": atk.id, "target": tgt.id,
+                           "damage": damage_formula, "purpose": purpose},
+            })
+            raise RollParked()
         to_hit = atk.data.get("to_hit", (atk.data.get("modifiers") or {}).get("attack", 0))
         roll_formula = "1d20" + (f"+{to_hit}" if to_hit > 0 else (f"{to_hit}" if to_hit < 0 else ""))
         rec = self.roll(roll_formula, actor=attacker, purpose=purpose or f"attack {tgt.name}")
@@ -2441,6 +2681,9 @@ class Engine:
         """
         if actor_ent.data.get("pending_attack"):
             return None
+        from .dicebound_play import begin_pending, pinned
+        if pinned(self) is not None:
+            return begin_pending(self, actor_ent, target_ref)
         foe = self.campaign.entity(target_ref)
         if foe is None or foe.kind != "enemy" or not foe.alive():
             return None
@@ -2519,7 +2762,7 @@ class Engine:
             "ac": ac,
             "defence": 0,
             "effective_ac": ac,
-            "would_hit": attack_hits(natural, to_hit, ac),
+            "would_hit": self._blow_lands(foe, natural, to_hit, ac),
             "used": [],
             "damage": damage,
             "attack_id": attack_id,
@@ -2680,7 +2923,7 @@ class Engine:
                                      kind=str(state["code"]))
 
     @_phased("react")
-    def react(self, actor: str, reaction_id: str) -> dict:
+    def react(self, actor: str, reaction_id: str, command_id: str | None = None) -> dict:
         """Spend one reaction, then roll the player's action die against the blow.
 
         The enemy d20 is already on the table and does not roll again. The cost
@@ -2689,6 +2932,22 @@ class Engine:
         against it. Only ``reactions_per_round`` tries are allowed each round, across
         every blow that round; after that :class:`ReactionSpentError` (D-038).
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {"type": "react", "actor": actor, "reaction": reaction_id}
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._react_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "react", {"actor": actor, "reaction": reaction_id})
+        if routed is not None:
+            pending = routed.get("pending_attack")
+            if routed.get("resolved"):
+                landed = dict(routed.get("resolution") or {})
+                landed["resolved"] = True
+                if routed.get("auto_resolved"):
+                    landed["auto_resolved"] = True
+                return landed
+            return pending if isinstance(pending, dict) else routed
         ent = self._resolve(actor)
         pending = ent.data.get("pending_attack")
         if not pending:
@@ -2706,6 +2965,16 @@ class Engine:
         missing = affordability_gaps(pool, cost)
         if missing:
             raise UnaffordableError(actor, "reaction", reaction_id, missing)
+        if self.hold_roll_pause:
+            self._park_roll({
+                "kind": "waiting_roll", "route": "react", "actor": ent.id,
+                "name": reaction_id,
+                "session": {"pause": {"kind": "waiting_roll",
+                                      "prompt": "Waiting for the roll",
+                                      "participant": ent.id}},
+                "resume": {"actor": ent.id, "reaction": reaction_id},
+            })
+            raise RollParked()
         for attr, n in cost.items():
             pool[attr] = pool.get(attr, 0) - n
             if pool[attr] <= 0:
@@ -2733,9 +3002,8 @@ class Engine:
             applied = int(reaction.get("defence", 0) or 0)
             pending["defence"] = int(pending.get("defence", 0)) + applied
             pending["effective_ac"] = int(pending.get("ac", 10)) + pending["defence"]
-            pending["would_hit"] = attack_hits(
-                enemy_face, pending["to_hit"], pending["effective_ac"],
-                crit=crit, fumble=fumble)
+            pending["would_hit"] = self._blow_lands(
+                ent, enemy_face, pending["to_hit"], pending["effective_ac"])
         # The staged enemy strike is unchanged: same face, same dice, same chrome.
         pending["d20"] = enemy_face
         pending["dice"] = enemy_dice
@@ -2806,6 +3074,10 @@ class Engine:
 
     @_phased("resolve_pending")
     def resolve_pending(self, actor: str) -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "resolve", {"actor": actor})
+        if routed is not None:
+            return routed
         """Commit the staged attack: hit/miss against the final AC, then damage.
 
         The damage die is rolled only now, so a successful dodge produces no damage
@@ -2819,8 +3091,7 @@ class Engine:
         to_hit = int(pending["to_hit"])
         ac = int(pending.get("effective_ac", pending.get("ac", 10)))
         crit, fumble, mult = self._hit_bounds()
-        hit = bool(pending.get("hit_lands")) or attack_hits(
-            natural, to_hit, ac, crit=crit, fumble=fumble)
+        hit = bool(pending.get("hit_lands")) or self._blow_lands(ent, natural, to_hit, ac)
         damage = 0
         damage_dice: list = []
         if hit:
@@ -2852,8 +3123,17 @@ class Engine:
         return result
 
     # -- HP --
-    def apply_damage(self, target: str, amount: int, source: str | None = None) -> int:
+    def apply_damage(self, target: str, amount: int, source: str | None = None,
+                     command_id: str | None = None) -> int:
         """Reduce HP by ``amount`` (floored at 0). Records a damage event. Returns new HP."""
+        if not getattr(self, "_in_seated_command", False):
+            pending = self._open_pause()
+            if pending is not None:
+                raise EngineError("Resolve the open choice before another action")
+            spec = {"type": "damage", "target": target, "amount": amount, "source": source}
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, lambda result: int(result.get("new_hp") or 0))
         if amount <= 0:
             return self._resolve(target).hp or 0
         tgt = self._resolve(target)
@@ -2921,7 +3201,7 @@ class Engine:
     # -- dicebound economy (decision D-013) --------------------------------
     @_phased("roll_round")
     def roll_round(self, actor: str = "pc", purpose: str | None = None,
-                   tick_clock: bool = True) -> dict:
+                   tick_clock: bool = True, command_id: str | None = None) -> dict:
         """Dicebound: roll the actor's dice into a fresh attribute-point pool.
 
         Each die lands on one face; the face's attribute-points are summed into the
@@ -2936,10 +3216,34 @@ class Engine:
         round. A session preamble that only opens a pool for look/spend passes False
         so looking around does not start the slipway's dock clock.
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {
+                "type": "roll_round", "actor": actor, "purpose": purpose,
+                "tick_clock": tick_clock,
+            }
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._pool_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "roll_round", {
+            "actor": actor, "purpose": purpose, "tick_clock": tick_clock,
+        })
+        if routed is not None:
+            return routed["pool"]
         ent = self._resolve(actor)
         self._require_alive(ent)
         if ent.data.get("pending_attack"):
             raise PendingAttackError(actor)
+        if self.hold_roll_pause:
+            self._park_roll({
+                "kind": "waiting_roll", "route": "roll_round", "actor": ent.id,
+                "name": "roll_round",
+                "session": {"pause": {"kind": "waiting_roll",
+                                      "prompt": "Waiting for the roll",
+                                      "participant": ent.id}},
+                "resume": {"actor": ent.id, "purpose": purpose, "tick_clock": tick_clock},
+            })
+            raise RollParked()
         dice = self._aligned_dice(ent)
         pool: dict = {}
         shown: list[dict] = []
@@ -3182,6 +3486,12 @@ class Engine:
 
     @_phased("equip")
     def equip(self, actor: str, item: str, replace: str | None = None) -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "equip", {
+            "actor": actor, "item": item, "replace": replace,
+        })
+        if routed is not None:
+            return routed
         """Ready an item into one of the two hands. It becomes active next round.
 
         Equipping — or swapping one hand item out for another — costs a round: the
@@ -3294,7 +3604,8 @@ class Engine:
 
     @_phased("use_ability")
     def use_ability(self, actor: str, item: str, ability: str, target: str | None = None,
-                    purpose: str | None = None, spend: dict | None = None):
+                    purpose: str | None = None, spend: dict | None = None,
+                    command_id: str | None = None):
         """Play a card: spend its ability's dice-cost from the actor's pool and apply
         the effect. **Validates before mutating**, so a rejected play (not in hand, no
         such ability, or unaffordable) leaves the world unchanged — the same boundary as
@@ -3307,6 +3618,22 @@ class Engine:
         In combat the card must be in an *active* hand: the pack is out of reach, and a
         card readied this round is not active until the next one (D-019).
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {
+                "type": "use_ability", "actor": actor, "item": item,
+                "ability": ability, "target": target, "purpose": purpose,
+                "spend": spend,
+            }
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._card_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "use_ability", {
+            "actor": actor, "item": item, "ability": ability, "target": target,
+            "purpose": purpose, "spend": spend,
+        })
+        if routed is not None:
+            return routed
         ent = self._resolve(actor)
         self._require_alive(ent)
         if ent.data.get("pending_attack"):
@@ -3375,6 +3702,30 @@ class Engine:
             self._results.append({"kind": kind, "actor": actor, "item": item_label,
                                   "rejected": True, "reason": "unaffordable", "missing": missing})
             raise UnaffordableError(actor, item_label, ability, missing)
+        # A damage card aimed at "the foe" with only one enemy here picks them.
+        wants_target = any("damage" in (ab.get(k) or {}) for k in
+                           ("effect", "partial_effect", "fail_effect"))
+        if wants_target and not target:
+            target = self._sole_foe_ref(ent)
+        aim_point: dict | None = None
+        # Hostile targets must share the actor's place — no dock→square telefrag.
+        # A weak-point name resolves to the foe and marks the aimed seal/eye/…
+        if target and wants_target:
+            foe, aim_point = self._resolve_combat_aim(ent, target)
+            target = foe.id
+        if self.hold_roll_pause and isinstance(ab, dict) and ab.get("check"):
+            self._park_roll({
+                "kind": "waiting_roll", "route": kind, "actor": ent.id,
+                "name": str(ability),
+                "session": {"pause": {"kind": "waiting_roll",
+                                      "prompt": "Waiting for the roll",
+                                      "participant": ent.id}},
+                "resume": {
+                    "actor": ent.id, "item": item_label, "ability": ability,
+                    "target": target, "purpose": purpose, "spend": spend,
+                },
+            })
+            raise RollParked()
         # Commit the cost: the dice are spent whether the attempt succeeds or not.
         for attr, n in commit.items():
             pool[attr] = pool.get(attr, 0) - n
@@ -3388,17 +3739,6 @@ class Engine:
         # success vs failure, with an optional near-miss 'partial' band. The dice were
         # already committed above, so the gate only decides *which* effect lands; the
         # cost is paid whichever way it comes down.
-        # A damage card aimed at "the foe" with only one enemy here picks them.
-        wants_target = any("damage" in (ab.get(k) or {}) for k in
-                           ("effect", "partial_effect", "fail_effect"))
-        if wants_target and not target:
-            target = self._sole_foe_ref(ent)
-        aim_point: dict | None = None
-        # Hostile targets must share the actor's place — no dock→square telefrag.
-        # A weak-point name resolves to the foe and marks the aimed seal/eye/…
-        if target and wants_target:
-            foe, aim_point = self._resolve_combat_aim(ent, target)
-            target = foe.id
         check = ab.get("check")
         force = 0
         if check:
@@ -3490,7 +3830,7 @@ class Engine:
 
     @_phased("strike")
     def strike(self, actor: str, target: str, attribute: str | None = None,
-               purpose: str | None = None) -> dict:
+               purpose: str | None = None, command_id: str | None = None) -> dict:
         """A bare-fisted attack: 1 Brawn or 1 Finesse, no bonus, no critical.
 
         The fallback when no weapon is in hand. It costs one attribute-point from the
@@ -3499,6 +3839,20 @@ class Engine:
         1 damage, and a natural 20 is only a hit — never a doubled critical. A hit wakes
         the threat; Dicebound enemies open on the next ``roll_round`` (D-015).
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {
+                "type": "strike", "actor": actor, "target": target,
+                "attribute": attribute, "purpose": purpose,
+            }
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._strike_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "strike", {
+            "actor": actor, "target": target, "attribute": attribute, "purpose": purpose,
+        })
+        if routed is not None:
+            return routed
         ent = self._resolve(actor)
         self._require_alive(ent)
         if ent.data.get("pending_attack"):
@@ -3520,6 +3874,19 @@ class Engine:
         if not attr or int(pool.get(attr, 0) or 0) < cost:
             raise UnaffordableError(actor, "fists", "strike",
                                     [" or ".join(f"{a} x{cost}" for a in names)])
+        if self.hold_roll_pause:
+            self._park_roll({
+                "kind": "waiting_roll", "route": "strike", "actor": ent.id,
+                "name": "strike",
+                "session": {"pause": {"kind": "waiting_roll",
+                                      "prompt": "Waiting for the roll",
+                                      "participant": ent.id}},
+                "resume": {
+                    "actor": ent.id, "target": tgt.id, "attribute": attr,
+                    "purpose": purpose,
+                },
+            })
+            raise RollParked()
         pool[attr] = int(pool[attr]) - cost
         if pool[attr] <= 0:
             del pool[attr]
@@ -3530,7 +3897,7 @@ class Engine:
             ac = max(1, ac + int(aim_point.get("ac_mod") or 0))
         natural, rec = self._player_natural(ent, purpose or f"bare fist at {tgt.name}")
         crit_on, fumble_on, mult = self._hit_bounds()
-        hit = attack_hits(natural, to_hit, ac, crit=crit_on, fumble=fumble_on)
+        hit = self._blow_lands(ent, natural, to_hit, ac)
         rec.outcome = "hit" if hit else "miss"
         damage = 0
         critical = False
@@ -3571,7 +3938,7 @@ class Engine:
     @_phased("improvise")
     def improvise(self, actor: str, item: str, ability: str | None = None,
                   target: str | None = None, purpose: str | None = None,
-                  spend: dict | None = None) -> dict:
+                  spend: dict | None = None, command_id: str | None = None) -> dict:
         """Grab an object in the room and use it this round — a quick action (D-019).
 
         A bottle, a glass, a chair: improvised things are *not* pack items. They are
@@ -3579,6 +3946,22 @@ class Engine:
         readied card. They are spent by the act: an improvised object has ``uses``
         (default 1) and, when the last use is gone, it breaks and leaves the room.
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {
+                "type": "improvise", "actor": actor, "item": item,
+                "ability": ability, "target": target, "purpose": purpose,
+                "spend": spend,
+            }
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._card_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "improvise", {
+            "actor": actor, "item": item, "ability": ability, "target": target,
+            "purpose": purpose, "spend": spend,
+        })
+        if routed is not None:
+            return routed
         ent = self._resolve(actor)
         self._require_alive(ent)
         if ent.data.get("pending_attack"):
@@ -4050,6 +4433,9 @@ class Engine:
         captain = self.campaign.entity("the-captain")
         if captain is not None:
             captain.data["location"] = "gone"
+            if scene.get("npcs"):
+                # The last glance listed him. A reload glances again and does not.
+                scene["npcs"] = [name for name in scene["npcs"] if name != captain.name]
             if status == "overboard":
                 captain.data["hp"] = 0
                 conds = captain.data.setdefault("conditions", [])
@@ -4640,25 +5026,7 @@ class Engine:
             return out
         # Schedule — captain_delay still shifts dock cast_off for legacy feel.
         delay = int(scene.get("captain_delay") or 0) if isinstance(scene, dict) else 0
-        due_raw = clocklib.advance_schedule(clock, runtime)
-        # Re-map due beats when delay pushes cast_off and later beats.
-        if delay:
-            token = int(runtime.get("token") or 0)
-            cast_at = 0
-            for beat in clock.get("beats") or []:
-                if isinstance(beat, dict) and str(beat.get("op") or beat.get("do") or "") == "cast_off":
-                    cast_at = int(beat.get("after") or beat.get("after_round") or 0)
-                    break
-            due_raw = []
-            fired = {str(x) for x in (runtime.get("fired") or [])}
-            for index, beat in enumerate(clock.get("beats") or []):
-                if not isinstance(beat, dict):
-                    continue
-                when = int(beat.get("after") or beat.get("after_round") or 0)
-                due = when + delay if delay and cast_at and when >= cast_at else when
-                key = f"{when}:{beat.get('op') or beat.get('do') or 'note'}"
-                if due == token and key not in fired:
-                    due_raw.append((key, dict(beat)))
+        due_raw = clocklib.advance_schedule(clock, runtime, delay=delay)
         keys = []
         for key, beat in due_raw:
             row = self._fire_clock_beat(actor, owner, clock, beat, scene, ctx)
@@ -4704,6 +5072,9 @@ class Engine:
         # Normalize for legacy runner.
         legacy = dict(beat)
         legacy["do"] = op
+        if ctx.get("kind") in ("place_round", "world_round") and actor is not None:
+            from . import dicebound_play
+            dicebound_play.mark_beat(self, actor.id, op)
         line = self._run_clock_beat(actor, scene if isinstance(scene, dict) else {}, legacy, owner=owner)
         row = {
             "kind": "clock",
@@ -5319,7 +5690,7 @@ class Engine:
         return heal
 
     @_phased("look")
-    def look(self, actor: str = "pc") -> dict:
+    def look(self, actor: str = "pc", command_id: str | None = None) -> dict:
         """Spend one Vision to look harder: find what the place (or foe) is hiding.
 
         Standing somewhere already shows what is openly beside you (D-018). This
@@ -5332,6 +5703,11 @@ class Engine:
         same look can unlock those marks (partial: one; success: all remaining).
         Any foe can carry marks; their hit effects are authored per enemy.
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {"type": "look", "actor": actor}
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._card_from_result)
         ent = self._resolve(actor)
         self._require_alive(ent)
         scene = self._scene(ent, create=True)
@@ -5342,6 +5718,16 @@ class Engine:
         pool = dict(ent.data.get("pool") or {})
         if int(pool.get("Vision", 0) or 0) < 1:
             raise UnaffordableError(actor, where, "look", ["Vision"])
+        if self.hold_roll_pause:
+            self._park_roll({
+                "kind": "waiting_roll", "route": "look", "actor": ent.id,
+                "name": "look",
+                "session": {"pause": {"kind": "waiting_roll",
+                                      "prompt": "Waiting for the roll",
+                                      "participant": ent.id}},
+                "resume": {"actor": ent.id},
+            })
+            raise RollParked()
         pool["Vision"] = int(pool["Vision"]) - 1
         if pool["Vision"] <= 0:
             del pool["Vision"]
@@ -5457,13 +5843,23 @@ class Engine:
         return None
 
     @_phased("study_mark")
-    def study_mark(self, actor: str = "pc", feature: str = "barrel") -> dict:
+    def study_mark(self, actor: str = "pc", feature: str = "barrel",
+                   command_id: str | None = None) -> dict:
         """Spend 1 Vision to read a mark the glance does not show.
 
         Success writes the mark into the scene. Failure still spends the Vision
         and leaves the mark hidden. A second look at a mark already seen does
         not spend again. Opening the place is a separate examine.
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {"type": "study", "actor": actor, "feature": feature}
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._card_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "study", {"actor": actor, "feature": feature})
+        if routed is not None:
+            return routed
         ent = self._resolve(actor)
         self._require_alive(ent)
         scene = self._scene(ent, create=True)
@@ -5495,6 +5891,16 @@ class Engine:
         missing = affordability_gaps(pool, cost)
         if missing:
             raise UnaffordableError(ent.id, fid or "the mark", "study", missing)
+        if self.hold_roll_pause:
+            self._park_roll({
+                "kind": "waiting_roll", "route": "study", "actor": ent.id,
+                "name": fid or "study",
+                "session": {"pause": {"kind": "waiting_roll",
+                                      "prompt": "Waiting for the roll",
+                                      "participant": ent.id}},
+                "resume": {"actor": ent.id, "feature": fid or feature},
+            })
+            raise RollParked()
         for attr, n in cost.items():
             pool[attr] = int(pool.get(attr, 0) or 0) - n
             if pool[attr] <= 0:
@@ -5535,12 +5941,22 @@ class Engine:
         return out
 
     @_phased("recall_mark")
-    def recall_mark(self, actor: str = "pc", feature: str = "barrel") -> dict:
+    def recall_mark(self, actor: str = "pc", feature: str = "barrel",
+                    command_id: str | None = None) -> dict:
         """Spend 1 Insight, once the mark has been seen, and write the journal clue.
 
         No second roll. The authored journal passage is the memory. A second
         recall does not spend again. The mark must already be in the scene.
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {"type": "recall", "actor": actor, "feature": feature}
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._card_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "recall", {"actor": actor, "feature": feature})
+        if routed is not None:
+            return routed
         ent = self._resolve(actor)
         self._require_alive(ent)
         scene = self._scene(ent, create=True)
@@ -7000,12 +7416,26 @@ class Engine:
         return FACE_POINT_COMBAT
 
     def spend_face_point(self, actor: str, die: "int | str", face: int,
-                         attribute: str) -> dict:
+                         attribute: str, command_id: str | None = None) -> dict:
         """Spend one unspent face-point to raise a pip or fill a blank face.
 
         Respects the per-face cap. Cracked (emptied) faces may be rebuilt.
         Does not create a third die — that only comes from Quilp's bargain.
         """
+        if not getattr(self, "_in_seated_command", False):
+            spec = {
+                "type": "spend_face", "actor": actor, "die": die,
+                "face": face, "attribute": attribute,
+            }
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, self._face_from_result)
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "spend_face", {
+            "actor": actor, "die": die, "face": face, "attribute": attribute,
+        })
+        if routed is not None:
+            return routed
         ent = self._resolve(actor)
         if self.campaign.ruleset != "dicebound":
             raise EngineError("face-points belong to the dicebound ruleset")
@@ -7120,6 +7550,10 @@ class Engine:
         return out
 
     def complete_quilp_bargain(self, actor: str = "pc") -> dict:
+        from .dicebound_play import route_engine
+        routed = route_engine(self, "quilp_bargain", {"actor": actor})
+        if routed is not None:
+            return routed
         """Hand Quilp the red-seal scrap; unlock the third die.
 
         Quilp must be present. The scrap leaves the pack. No Coins of Fate.
@@ -8300,6 +8734,12 @@ class Engine:
 
     def order_quorum_actions(self, actions: list[dict]) -> list[dict]:
         """Sort authored protocol moves within a batch, preserving other action slots."""
+        if self._frame_pinned:
+            from .frame_play import project
+
+            order = project(type="order", program=self._frame_program,
+                            moves=[spec.get("type") for spec in actions])["order"]
+            return [actions[i] for i in order]
         if self.runtime_host != kernels.PROTOCOL_HOST:
             return actions
         from .engines import quorum
@@ -8308,11 +8748,17 @@ class Engine:
                                          protocol=self._quorum_protocol))
         return [next(ordered) if move else spec for spec, move in zip(actions, is_move)]
 
-    def quorum_snapshot(self) -> dict:
+    def quorum_snapshot(self, actor: str | None = None) -> dict:
         """Public Quorum block for serve / desk."""
         from . import engines as _eng
         if not self.supports_quorum or self._quorum_meta() is None:
             return {}
+        if self._frame_pinned:
+            from .frame_play import project, snapshot
+
+            view = project(type="inspect", actor=actor, **snapshot(self))
+            view["desk"] = _eng.quorum.desk_find_cues(view["frame"], view["ledger"])
+            return view
         state = self._quorum_state()
         frame = list(state.get("frame") or [])
         ledger = list(state.get("ledger") or [])
@@ -8346,7 +8792,32 @@ class Engine:
         Moves: propose, challenge, cite, revise, retrieve, seal, pass.
         Advances the Pulse when every PC has acted this Pulse.
         """
-        from . import engines as _eng
+        if not getattr(self, "_in_seated_command", False):
+            command_id = kwargs.pop("command_id", None)
+            spec = {"type": str(move or kwargs.get("type") or "").strip().lower(),
+                    "actor": actor, **kwargs}
+            if self.supports_quorum and spec["type"] not in self.quorum_move_ids():
+                raise EngineError(f"unknown Quorum move {spec['type']!r}")
+            if command_id:
+                spec["command_id"] = command_id
+            return self._direct_seated(spec, lambda result: {
+                key: value for key, value in result.items() if key != "ok"
+            })
+        from . import core_bridge, engines as _eng
+
+        if self._frame_pinned:
+            from . import frame_play
+
+            try:
+                return frame_play.move(self, self._resolve(actor),
+                                       str(move or kwargs.get("type") or "").strip().lower(), kwargs)
+            except core_bridge.ProcedureError as exc:
+                raise EngineError(str(exc)) from exc
+
+        try:
+            core_bridge.require_python_gameplay("legacy Frame move")
+        except core_bridge.ProcedureError as exc:
+            raise EngineError(str(exc)) from exc
         protocol = self._quorum_protocol
         if protocol is None:
             raise EngineError("Quorum moves require the Quorum ruleset")
@@ -8379,8 +8850,14 @@ class Engine:
             raise EngineError(f"{ent.name} needs {cost} Attention (has {attention})")
 
         act_pulse = int(state.get("pulse") or 1)
+        from .creation.quorum import role_label
         payload: dict = {
-            "kind": "quorum_move", "move": move, "actor": ent.id, "role": role,
+            "kind": "quorum_move", "move": move, "actor": ent.id, "actor_name": ent.name,
+            "role": role, "role_label": role_label(role), "op": {
+                "cite": "add_cites", "challenge": "open_challenge", "revise": "amend_warrant",
+                "propose": "insert_warrant", "retrieve": "reveal_fact", "seal": "seal_frame",
+                "pass": "wait",
+            }.get(move),
             # Act-time pulse for graph projection (``pulse`` may advance on close).
             "pulse": act_pulse,
             "in_pulse": act_pulse,
@@ -8431,14 +8908,14 @@ class Engine:
         from . import engines as _eng
         text = str(kwargs.get("text") or kwargs.get("warrant") or "").strip()
         if not text:
-            raise EngineError("propose needs warrant text")
+            raise EngineError("the warrant needs text")
         cites = kwargs.get("cites") or []
         if isinstance(cites, str):
             cites = [c.strip() for c in cites.split(",") if c.strip()]
         cites = [str(c).strip() for c in cites if str(c).strip()]
         gap = bool(kwargs.get("gap"))
         if not cites and not gap:
-            raise EngineError("propose needs cites from the Ledger or gap: true")
+            raise EngineError("the warrant needs a Ledger cite or an honest Gap")
         ledger_ids = {str(f.get("id")) for f in (state.get("ledger") or []) if isinstance(f, dict)}
         for cid in cites:
             if cid not in ledger_ids:

@@ -96,6 +96,39 @@ pub fn rules() -> (Vec<Family>, Vec<Book>, KernelCatalog) {
     (file.families, file.books, file.kernel_catalog)
 }
 
+/// Books saved into an isolated overlay directory. Tests reopen a fresh window from this.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub fn books_in_overlay(dir: &std::path::Path) -> Vec<Book> {
+    let file: RulesFile =
+        studio_catalog_with(overlay_catalog_command(dir), None::<(&str, &Book)>).expect("catalog");
+    file.books
+}
+
+/// Write a book into an isolated overlay directory and return the saved book.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub fn save_book_in_overlay(dir: &std::path::Path, book: &Book) -> Book {
+    studio_catalog_with(overlay_catalog_command(dir), Some(("--save", book))).expect("save")
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+fn overlay_catalog_command(dir: &std::path::Path) -> Command {
+    let mut command = crate::hold::python_command();
+    command.args([
+        "-c",
+        r#"
+import runpy, sys
+from pathlib import Path
+from dmcore import systems
+systems.OVERLAY_DIR = Path(sys.argv.pop(1))
+runpy.run_path(sys.argv.pop(1), run_name="__main__")
+"#,
+    ]);
+    command
+        .arg(dir)
+        .arg(crate::hold::source_tree().join("build_catalog.py"));
+    command
+}
+
 pub fn save_rules(book: &Book, as_owner: bool) -> Result<Book, String> {
     if !as_owner {
         return studio_catalog(Some(("--save", book)));
@@ -1707,6 +1740,41 @@ runpy.run_path(sys.argv.pop(1), run_name="__main__")
             .unwrap();
         assert_eq!(book.revision, saved.revision);
         assert_eq!(book.kernels.as_ref(), Some(&edited_wire));
+
+        let mut renamed_wire = saved.kernels.clone().unwrap();
+        assert!(
+            renamed_wire["protocol"]["moves"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["op"].is_string())
+        );
+        for row in renamed_wire["protocol"]["moves"].as_array_mut().unwrap() {
+            if row["id"] == "propose" {
+                row["id"] = "lodge".into();
+            }
+        }
+        let renamed = serde_json::from_value(renamed_wire.clone()).unwrap();
+        let saved = save_kernel_with(&saved, &renamed, command).unwrap();
+        let reloaded: RulesFile = studio_catalog_with(command(), None::<(&str, &Book)>).unwrap();
+        let book = reloaded
+            .books
+            .iter()
+            .find(|book| book.id == saved.id)
+            .unwrap();
+        let moves = book.kernels.as_ref().unwrap()["protocol"]["moves"]
+            .as_array()
+            .unwrap();
+        let lodge = moves.iter().find(|row| row["id"] == "lodge").unwrap();
+        assert_eq!(lodge["op"], "insert_warrant");
+        assert!(moves.iter().all(|row| row["id"] != "propose"));
+        let preview = preview_quorum(
+            &serde_json::from_value(book.kernels.clone().unwrap()).unwrap(),
+            "lodge",
+            "critic",
+        )
+        .unwrap();
+        assert!(preview.blocked.is_none());
     }
 
     #[test]

@@ -43,28 +43,41 @@
       const labels = ((state || {}).system || {}).labels || {};
       const vision = Number((((state || {}).pc || {}).pool || {}).Vision) || 0;
       const look = labels.look || "Look harder";
+      const waiting = String((state || {}).waiting || ((state || {}).authored || {}).waiting || "").trim();
+      const held = !!waiting;
       // Look harder is an engine spend + Vision check — not a free prompt.
       const chips = [
+        held ? null : P.chip("Roll", "", { act: { type: "roll_round" } }),
         vision < 1
           ? P.chip(`${look} · needs Vision 1`, "", { disabled: true, hint: "Spend Vision from the pool" })
-          : P.chip(look, "", { act: { type: "look" }, hint: "Vision 1" }),
+          : P.chip(look, "", { act: { type: "look" }, hint: "Vision 1", disabled: held }),
       ];
       ((state || {}).places || []).forEach((place) => {
         if (!place || !place.closer || !place.id) return;
         const name = place.name || place.id;
         const hint = place.hint || "";
-        const ok = place.affordable !== false;
+        const affordable = place.affordable !== false;
         const label = hint ? `${name} · ${hint}` : name;
         chips.push(P.chip(
-          ok ? label : `Needs ${hint || name}`,
+          affordable ? label : `Needs ${hint || name}`,
           "",
-          ok
+          affordable && !held
             ? { act: { type: "examine", feature: place.id }, hint: hint || "Open" }
-            : { disabled: true, hint: hint || "Missing tool or pool" },
+            : { disabled: true, hint: held ? waiting : (hint || "Missing tool or pool") },
         ));
       });
-      chips.push(P.chip(labels.strike || "Bare fist", "I strike with a bare fist."));
-      return P.appendPlays(parts, P.playsBlock(chips));
+      chips.push(P.chip(
+        labels.strike || "Bare fist",
+        "I strike with a bare fist.",
+        held ? { disabled: true, hint: waiting } : undefined,
+      ));
+      const waitLine = waiting
+        ? `<p class="wait-line" role="status" aria-live="polite">${P.esc(waiting)}</p>`
+        : "";
+      const proceed = waiting === "Waiting for the roll" && state.roll_continue !== false
+        ? P.chip("Continue", "", { act: { type: "continue_roll" } })
+        : "";
+      return P.appendPlays(parts, proceed + waitLine + P.playsBlock(chips.filter(Boolean)));
     },
   });
 })();

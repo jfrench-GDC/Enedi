@@ -1302,7 +1302,7 @@
       "id": "effort",
       "label": "Effort",
       "min": 0,
-      "max": 20,
+      "max": 24,
       "initial": 0,
       "owner": "personal"
     },
@@ -1334,10 +1334,14 @@
       "id": "hp",
       "label": "Hit points",
       "min": 0,
-      "max": 99,
+      "max": 999,
       "initial": 10,
       "owner": "personal",
-      "other_write": true
+      "other_write": true,
+      "sheet": {
+        "hp": true
+      },
+      "read": "linked"
     }
   ],
   "values": [

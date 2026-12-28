@@ -14,6 +14,7 @@ use crate::cards;
 use crate::dice;
 use crate::icons;
 use crate::model::{Book, DeskFace, ScreenBlock, Studio};
+use crate::pickers;
 use crate::shell;
 
 thread_local! {
@@ -366,6 +367,7 @@ fn create_forge(s: &Studio, k: &Kit) -> El {
                 .color(shell::color("#C4B7A4")),
         )
         .child(forge_grid(s, k))
+        .child(face_editor(s, k))
 }
 
 fn vital_row(k: &Kit, label: &str, key: &str, value: i32, budget: i32, hp: bool) -> El {
@@ -462,6 +464,68 @@ fn forge_grid(s: &Studio, k: &Kit) -> El {
     rows
 }
 
+fn face_editor(s: &Studio, k: &Kit) -> El {
+    let (_dies, _sides, cap, _) = s.forge_shape();
+    let names = [
+        "iron", "glass", "bone", "ash", "ember", "slate", "oak", "steel",
+    ];
+    let die_name = names
+        .get(s.forge_die)
+        .copied()
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("die{}", s.forge_die + 1));
+    let sum = s.forge_face_sum();
+    let mut body = col()
+        .key("forge-face-editor")
+        .w_full()
+        .gap(8.0)
+        .padding(10.0)
+        .radius(6.0)
+        .border(1.0, shell::edge(k))
+        .child(shell::kicker(
+            k,
+            &format!("{} · face {}", die_name, s.forge_face + 1),
+        ))
+        .child(shell::prose(
+            k,
+            &if s.status.is_empty() {
+                format!("This face holds {sum} of {cap}.")
+            } else {
+                format!("This face holds {sum} of {cap}. {}", s.status)
+            },
+        ));
+    for attribute in s.forge_attrs() {
+        let count = s.forge_face_count(&attribute);
+        let attr = attribute.clone();
+        body = body.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_end()
+                .child(
+                    shell::prose(k, &attribute)
+                        .grow(1.0)
+                        .key(format!("forge-face-attr-{attribute}")),
+                )
+                .child(pickers::number_opt(
+                    k,
+                    s,
+                    &format!("forge-face-count-{attribute}"),
+                    &attribute,
+                    Some(count),
+                    0..=(cap as i64),
+                    false,
+                    move |s, picked| {
+                        if let Some(n) = picked {
+                            s.set_forge_face_count(&attr, n);
+                        }
+                    },
+                )),
+        );
+    }
+    body
+}
+
 fn die_row_label(k: &Kit, name: &str, sides: usize) -> El {
     row()
         .w_full()
@@ -498,8 +562,6 @@ fn face_chip(s: &Studio, die: usize, face: usize, sides: usize, slots: usize, na
         }
     }
     let set = !attrs.is_empty();
-    // Primary tap cycles the first slot; extra slots (face_cap > 1) show as stacked marks.
-    let primary = die * stride + face * slots;
     let mut marks = row().gap(2.0).justify_center();
     if attrs.is_empty() {
         let (mark, tint) = face_mark("");
@@ -527,7 +589,7 @@ fn face_chip(s: &Studio, die: usize, face: usize, sides: usize, slots: usize, na
         )
         .radius(4.0)
         .child(marks)
-        .on_press(move |s: &mut Studio| s.cycle_forge_slot(primary))
+        .on_press(move |s: &mut Studio| s.select_forge_face(die, face))
         .key(format!("forge-chip-{name}-{face}"))
         .help(if set {
             attrs.join(" · ")
@@ -1963,6 +2025,9 @@ fn rail(s: &Studio, k: &Kit) -> El {
     if s.desk_face == DeskFace::Player {
         if let Some(cue) = state.and_then(|state| quorum_protocol_cue(k, state)) {
             body = body.child(cue);
+        }
+        if let Some(wait) = state.and_then(|state| roll_wait(k, state)) {
+            body = body.child(wait);
         }
     }
     let zone = if current == "you" {
@@ -3438,10 +3503,41 @@ fn authored_roll(action: &Value) -> Option<String> {
     (!bands.is_empty()).then(|| format!("d{} · {}", int_of(roll, "sides"), bands.join(" · ")))
 }
 
+/// A roll holds the table until its seat presses Continue. Every family says so
+/// here, above the page, because most panels have no wait line of their own.
+fn roll_wait(k: &Kit, state: &Value) -> Option<El> {
+    let mine = truth(state, "roll_continue");
+    let waiting = string(state, "waiting");
+    if waiting.is_empty() || (!mine && authored_panel(state).is_some()) {
+        return None;
+    }
+    let mut strip = col()
+        .key("roll-wait")
+        .w_full()
+        .gap(6.0)
+        .child(shell::prose(k, &waiting));
+    if mine {
+        strip = strip.child(
+            Button::new("Continue")
+                .variant(ButtonVariant::Submit)
+                .disabled(crate::table::busy() || truth(state, "turn_pending"))
+                .on_press(|s: &mut Studio| {
+                    s.desk_act("/api/act", serde_json::json!({"type": "continue_roll"}));
+                })
+                .build(k)
+                .key("roll-continue"),
+        );
+    }
+    Some(strip)
+}
+
 fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> El {
     let mut column = col().w_full().gap(8.0).key("authored-actions");
     let pending = preview || crate::table::busy() || truth(state, "turn_pending");
-    if let Some(waiting) = authored["waiting"].as_str().filter(|v| !v.is_empty()) {
+    if let Some(waiting) = authored["waiting"]
+        .as_str()
+        .filter(|v| !v.is_empty() && !truth(state, "roll_continue"))
+    {
         column = column.child(shell::prose(k, waiting));
     }
     for zone in array(authored, "zones") {
@@ -5800,6 +5896,29 @@ fn quorum_desk(q: &Value) -> Option<&Value> {
     q.get("desk").filter(|desk| desk.is_object())
 }
 
+fn quorum_move_id(q: &Value, op: &str, fallback: &str) -> String {
+    q.get("offers")
+        .and_then(Value::as_array)
+        .and_then(|rows| {
+            rows.iter().find_map(|row| {
+                (row.get("op").and_then(Value::as_str) == Some(op))
+                    .then(|| row.get("id").and_then(Value::as_str))
+                    .flatten()
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+            })
+        })
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+fn quorum_move_label(id: &str) -> String {
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 fn quorum_desk_label(q: &Value, key: &str, fallback: &str) -> String {
     quorum_desk(q)
         .map(|desk| string(desk, key))
@@ -5875,6 +5994,7 @@ fn quorum_protocol_cue(k: &Kit, state: &Value) -> Option<El> {
 fn quorum_ledger(k: &Kit, q: &Value) -> El {
     let rows = array(q, "ledger");
     let ledger_label = quorum_desk_label(q, "ledger_label", "Ledger");
+    let retrieve = quorum_move_id(q, "reveal_fact", "retrieve");
     let mut column = col()
         .w_full()
         .gap(4.0)
@@ -5883,7 +6003,7 @@ fn quorum_ledger(k: &Kit, q: &Value) -> El {
     if rows.is_empty() {
         return column.child(shell::prose(
             k,
-            "No citable facts yet. Retrieve from the cache.",
+            &format!("No citable facts yet. {retrieve} from the cache."),
         ));
     }
     for fact in rows {
@@ -5935,6 +6055,19 @@ fn quorum_pulse(k: &Kit, state: &Value, q: &Value) -> El {
         .child(shell::prose(k, &format!("Digest {}", string(q, "digest"))))
 }
 
+/// Why the rules refuse this move now, for a table that sends offers.
+fn quorum_refusal(q: &Value, op: &str) -> Option<String> {
+    let offer = array(q, "offers")
+        .into_iter()
+        .find(|row| string(row, "op") == op && truth(row, "blocked"))?;
+    let reason = string(&offer, "reason");
+    Some(if reason.is_empty() {
+        "Not available now".into()
+    } else {
+        reason
+    })
+}
+
 fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
     let frame = array(q, "frame");
     let frame_label = quorum_desk_label(q, "frame_label", "Frame");
@@ -5944,7 +6077,11 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
         .key("quorum-frame")
         .child(shell::kicker(k, &frame_label));
     if frame.is_empty() {
-        column = column.child(shell::prose(k, "Frame blank — propose a warrant."));
+        let insert = quorum_move_id(q, "insert_warrant", "propose");
+        column = column.child(shell::prose(
+            k,
+            &format!("Frame blank — {insert} a warrant."),
+        ));
     }
     for warrant in &frame {
         let cites = array_strings(warrant.get("cites")).join(", ");
@@ -6000,50 +6137,86 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
             },
         ));
     }
-    let direct = |label: &str, hint: &str, key: &str, body: Value, enabled: bool| {
-        let chip = play_chip(k, label, hint, enabled).key(format!("quorum-{key}"));
+    let write = |op: &str, label: &str, hint: &str, line: &str, key: &str| {
+        let key = format!("quorum-{key}");
+        match quorum_refusal(q, op) {
+            Some(reason) => play_chip(k, label, &reason, false).key(key),
+            None => prompt_chip(k, label, hint, line, &key),
+        }
+    };
+    let direct = |op: &str, label: &str, hint: &str, key: &str, body: Value, enabled: bool| {
+        let refusal = quorum_refusal(q, op);
+        let enabled = enabled && refusal.is_none();
+        let hint = refusal.unwrap_or_else(|| hint.to_string());
+        let chip = play_chip(k, label, &hint, enabled).key(format!("quorum-{key}"));
         if enabled {
             chip.on_press(move |s: &mut Studio| s.desk_act("/api/act", body.clone()))
         } else {
             chip
         }
     };
+    let insert = quorum_move_id(q, "insert_warrant", "propose");
+    let cite = quorum_move_id(q, "add_cites", "cite");
+    let challenge = quorum_move_id(q, "open_challenge", "challenge");
+    let revise = quorum_move_id(q, "amend_warrant", "revise");
+    let retrieve = quorum_move_id(q, "reveal_fact", "retrieve");
+    let seal = quorum_move_id(q, "seal_frame", "seal");
+    let wait = quorum_move_id(q, "wait", "pass");
     let mut moves = vec![
-        prompt_chip(
-            k,
-            "Propose",
+        write(
+            "insert_warrant",
+            &quorum_move_label(&insert),
             "Warrant",
-            "I propose a warrant on the Frame with cites from the Ledger",
-            "quorum-propose",
+            &format!("I {insert} a warrant: "),
+            &insert,
         ),
-        prompt_chip(
-            k,
-            "Cite",
+        write(
+            "add_cites",
+            &quorum_move_label(&cite),
             "Ledger fact",
-            "I cite Ledger facts onto a warrant",
-            "quorum-cite",
+            &format!("I {cite} Ledger facts onto a warrant"),
+            &cite,
         ),
     ];
     if frame.is_empty() {
-        moves.push(prompt_chip(
-            k,
-            "Challenge",
+        moves.push(write(
+            "open_challenge",
+            &quorum_move_label(&challenge),
             "A warrant",
-            "I challenge a warrant on the Frame",
-            "quorum-challenge",
+            &format!("I {challenge} a warrant on the Frame"),
+            &challenge,
+        ));
+        moves.push(write(
+            "amend_warrant",
+            &quorum_move_label(&revise),
+            "New text",
+            &format!("I {revise} a warrant on the Frame"),
+            &revise,
         ));
     } else {
+        let open = array(q, "offers")
+            .iter()
+            .find(|row| string(row, "op") == "open_challenge")
+            .map(|row| array_strings(row.get("targets")));
         for warrant in frame
             .iter()
             .map(|w| string(w, "id"))
             .filter(|id| !id.is_empty())
         {
             moves.push(direct(
-                &format!("Challenge {warrant}"),
+                "open_challenge",
+                &format!("{} {warrant}", quorum_move_label(&challenge)),
                 "Warrant",
-                &format!("challenge-{warrant}"),
-                serde_json::json!({"type":"challenge","warrant":warrant}),
-                true,
+                &format!("{challenge}-{warrant}"),
+                serde_json::json!({"type": challenge, "warrant": warrant}),
+                open.as_ref().is_none_or(|open| open.contains(&warrant)),
+            ));
+            moves.push(write(
+                "amend_warrant",
+                &format!("{} {warrant}", quorum_move_label(&revise)),
+                "New text",
+                &format!("I {revise} warrant {warrant}"),
+                &format!("{revise}-{warrant}"),
             ));
         }
     }
@@ -6052,24 +6225,27 @@ fn quorum_actions(k: &Kit, state: &Value, q: &Value) -> El {
         .and_then(Value::as_i64)
         .is_some_and(|count| count <= 0);
     moves.push(direct(
-        "Retrieve",
+        "reveal_fact",
+        &quorum_move_label(&retrieve),
         "d6 vs opacity",
-        "retrieve",
-        serde_json::json!({"type":"retrieve"}),
+        &retrieve,
+        serde_json::json!({"type": retrieve}),
         !cache_empty,
     ));
     moves.push(direct(
-        "Seal",
+        "seal_frame",
+        &quorum_move_label(&seal),
         "Lock the Frame",
-        "seal",
-        serde_json::json!({"type":"seal"}),
+        &seal,
+        serde_json::json!({"type": seal}),
         !frame.is_empty(),
     ));
     moves.push(direct(
-        "Pass",
+        "wait",
+        &quorum_move_label(&wait),
         "End your turn",
-        "pass",
-        serde_json::json!({"type":"pass"}),
+        &wait,
+        serde_json::json!({"type": wait}),
         true,
     ));
     column
@@ -8529,6 +8705,66 @@ fn authored_desk_uses_kernel_ids_and_optional_target() {
     ] {
         assert!(rt.find(key).is_none(), "unexpected {key}");
     }
+}
+
+#[test]
+fn a_refused_frame_move_is_disabled_with_the_reason_from_the_rules() {
+    let desk = |blocked: bool| {
+        let offer = |id: &str, op: &str| {
+            serde_json::json!({"id": id, "op": op, "blocked": blocked, "targets": ["w1"],
+                               "reason": blocked.then_some("Ada already acted this Pulse")})
+        };
+        let mut studio = Studio::sample();
+        studio.surface = crate::model::Surface::Desk;
+        studio.desk_face = DeskFace::Player;
+        studio.table_state = Some(serde_json::json!({
+            "seated": true,
+            "system": {"id": "quorum", "family": "quorum", "quorum": true},
+            "pc": {"id": "ada", "name": "Ada"},
+            "present": [],
+            "quorum": {
+                "frame": [{"id": "w1", "text": "Carrier holds", "cites": ["L1"]}],
+                "cache_remaining": 2,
+                "offers": [offer("finish", "seal_frame"), offer("dig", "reveal_fact"),
+                           offer("hold", "wait"), offer("doubt", "open_challenge")]
+            }
+        }));
+        studio
+    };
+    let words = |blocked| {
+        let studio = desk(blocked);
+        let k = crate::shell::theme();
+        let state = studio.table_state.clone().unwrap();
+        let shown = quorum_refusal(&state["quorum"], "seal_frame");
+        let _ = quorum_actions(&k, &state, &state["quorum"]);
+        shown
+    };
+    assert_eq!(words(true).as_deref(), Some("Ada already acted this Pulse"));
+    assert_eq!(words(false), None);
+}
+
+#[test]
+fn a_waiting_roll_offers_continue_to_the_rolling_seat_only() {
+    let desk = |mine: bool| {
+        let mut studio = Studio::sample();
+        studio.surface = crate::model::Surface::Desk;
+        studio.desk_face = DeskFace::Player;
+        studio.table_state = Some(serde_json::json!({
+            "seated": true,
+            "pc": {"id": "pc", "name": "Elspeth"},
+            "present": [],
+            "waiting": "Waiting for the roll",
+            "roll_continue": mine,
+        }));
+        let mut rt = rune::Runtime::new(studio, crate::view, (1200.0, 760.0), rune::Env::default());
+        rt.frame(0.0);
+        rt
+    };
+    let rolling = desk(true);
+    assert!(rolling.find("roll-continue").is_some());
+    let watching = desk(false);
+    assert!(watching.find("roll-wait").is_some());
+    assert!(watching.find("roll-continue").is_none());
 }
 
 #[test]

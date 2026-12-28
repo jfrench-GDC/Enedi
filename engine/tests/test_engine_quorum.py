@@ -79,6 +79,36 @@ class TestQuorumPure(unittest.TestCase):
                                           protocol=protocol), 3)
         self.assertEqual(q.attention_cost("composer", "propose", used_free_propose=False), 0)
 
+    def test_protocol_accepts_renamed_moves_when_each_binds_an_operation(self):
+        q = engines.quorum
+        spec = q.default_protocol()
+        ops = {
+            "cite": "add_cites", "challenge": "open_challenge", "revise": "amend_warrant",
+            "propose": "insert_warrant", "retrieve": "reveal_fact", "seal": "seal_frame",
+            "pass": "wait",
+        }
+        for row in spec["moves"]:
+            row["op"] = ops[row["id"]]
+        next(row for row in spec["moves"] if row["id"] == "propose")["id"] = "lodge"
+        compiled = q.validate_protocol(spec)
+        self.assertEqual({name for name, _ in compiled.moves}, {
+            "cite", "challenge", "revise", "lodge", "retrieve", "seal", "pass",
+        })
+        bare = q.default_protocol()
+        bare["moves"][3]["id"] = "lodge"
+        with self.assertRaisesRegex(ValueError, r"moves\[3\]\.id"):
+            q.validate_protocol(bare)
+
+    def test_a_new_protocol_names_each_operation_and_accepts_renamed_ids(self):
+        from dmcore import kernels
+
+        starter = kernels.protocol_starter()["protocol"]
+        self.assertTrue(all(row.get("op") for row in starter["moves"]))
+        next(row for row in starter["moves"] if row["id"] == "propose")["id"] = "lodge"
+        compiled = engines.quorum.validate_protocol(starter)
+        self.assertIn("lodge", {name for name, _ in compiled.moves})
+        self.assertNotIn("propose", {name for name, _ in compiled.moves})
+
     def test_protocol_rejects_bad_schema_and_unsupported_rules(self):
         q = engines.quorum
         cases = [
@@ -157,6 +187,19 @@ class TestQuorumPure(unittest.TestCase):
         })
         self.assertIn("proposes", line)
         self.assertNotIn("{", line)
+        lodged = describe_result({
+            "ok": True, "kind": "quorum_move", "move": "lodge", "op": "insert_warrant",
+            "actor": "pc", "actor_name": "Relay One", "role": "composer",
+            "warrant": {"text": "Carrier holds at 19.2 kHz", "cites": ["seed-carrier"], "gap": False},
+        })
+        self.assertIn("Relay One", lodged)
+        self.assertIn("Carrier holds at 19.2 kHz", lodged)
+        self.assertIn("seed-carrier", lodged)
+        self.assertIn("(Composer)", lodged)
+        self.assertNotIn("(composer)", lodged)
+        self.assertNotIn("pc (composer)", lodged)
+        self.assertNotIn("plays lodge", lodged)
+        self.assertNotIn("{", lodged)
         sealed = describe_result({
             "ok": True, "kind": "quorum_move", "move": "seal",
             "actor": "scout", "role": "scout", "digest": "abc123",

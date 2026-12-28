@@ -99,12 +99,19 @@ def compile_bundle(document: dict) -> dict:
 
 
 def host_plan(document: dict) -> dict:
-    """Lower a saved ``authoring_v2`` document to the plan the host installs.
+    """Lower a saved document to the plan the host installs.
 
-    The Rust compiler report carries that plan. The procedure-only importer is
-    not this path. A missing or unknown format is the same ``UNKNOWN_FORMAT``
-    diagnostic as ``compile_authoring``.
+    An ``authoring_v2`` document keeps the compiler host plan. A version-1
+    procedure document, including pool, face, and strike steps, lowers onto
+    the plan the executor already runs. A missing or unknown format is the
+    same ``UNKNOWN_FORMAT`` diagnostic as ``compile_authoring``.
     """
+    try:
+        from enedi_core import host_plan as lower
+    except ImportError:
+        lower = None
+    if callable(lower):
+        return _call(lower, json.dumps(document, allow_nan=False))
     report = compile_authoring(document)
     diagnostics = list(report.get("diagnostics") or [])
     ruleset = report.get("plan")
@@ -112,6 +119,30 @@ def host_plan(document: dict) -> dict:
     if diagnostics or not isinstance(plan, dict):
         return {"ok": False, "plan": None, "ruleset": ruleset, "diagnostics": diagnostics}
     return {"ok": True, "diagnostics": [], "ruleset": ruleset, "plan": plan}
+
+
+def input_faults(document: dict) -> list:
+    """Each number source the author still has to choose or repair."""
+    return _call(_input_sources("input_faults"), json.dumps(document, allow_nan=False))
+
+
+def unplayable(document: dict) -> list:
+    """Each step that keeps a player action from ever being offered."""
+    return _call(_input_sources("unplayable"), json.dumps(document, allow_nan=False))
+
+
+def lower_inputs(document: dict) -> dict:
+    """Read each player number from its chosen source. An older document is unchanged."""
+    if "binding_version" not in document:
+        return document
+    return _call(_input_sources("lower_inputs"), json.dumps(document, allow_nan=False))
+
+
+def _input_sources(name: str):
+    function = getattr(_core(), name, None)
+    if not callable(function):
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core to check authored actions")
+    return function
 
 
 def import_checks(profile: dict) -> dict:
@@ -136,9 +167,9 @@ def _core():
     try:
         import enedi_core
     except ImportError as exc:
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: the Rust core is not installed") from exc
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: the Rust core is not installed") from exc
     if not rust_available():
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: this core has no executor")
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: this core has no executor")
     return enedi_core
 
 
@@ -150,14 +181,36 @@ def _call(function, *args, **kwargs) -> dict:
         raise ProcedureError(str(exc)) from exc
 
 
+class ExecutorUnavailable(ProcedureError):
+    """The Rust core is missing or too old. That is the host's fault, not the player's."""
+
+
+def host_unavailable(error: BaseException | None) -> bool:
+    """True when this refusal began with a missing executor, so the command may be tried again."""
+    while error is not None:
+        if isinstance(error, ExecutorUnavailable):
+            return True
+        error = error.__cause__
+    return False
+
+
 class SheetBindingError(ProcedureError):
     """One seat cannot initialise an authored resource from its sheet."""
+
+
+def split_outputs(document, procedure, outputs) -> dict:
+    """The outputs the table may see, those only the acting seat may, and whether dice show."""
+    split = getattr(_core(), "split_outputs", None)
+    if not callable(split):
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the core for shared receipts")
+    return _call(split, json.dumps(
+        {"document": document, "procedure": procedure, "outputs": outputs}, allow_nan=False))
 
 
 def resolve_kernel(spec, action, actor, target, state, roller, *, hold=False, face=None):
     resolve = getattr(_core(), "resolve_kernel", None)
     if not callable(resolve):
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for card actions")
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the core for card actions")
     request = dict(spec=spec, action=action, actor=actor, target=target, state=state)
     if face is not None:
         request["face"] = face
@@ -176,7 +229,7 @@ def resolve_check(spec, actor, inputs, roller, opposition=None, *, hold=False, f
     """Supply the requested physical dice. The installed core owns all readings."""
     resolve = getattr(_core(), "resolve_check", None)
     if not callable(resolve):
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for pinned checks")
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the core for pinned checks")
     if request is None:
         request = {"program": spec["program"], "rules": spec["rules"], "sheet": actor.data,
                    "name": actor.name, "inputs": inputs}
@@ -206,15 +259,23 @@ def resolve_check(spec, actor, inputs, roller, opposition=None, *, hold=False, f
     raise ProcedureError("Check exceeded its draw budget")
 
 
-def sheet_seeds(resources: dict, data: dict) -> dict:
-    """Resolve the acting seat's declared field bindings in the installed core."""
-    project = getattr(_core(), "sheet_seeds", None)
+def sheet_read(resources: dict, data: dict) -> dict:
+    """The numbers one sheet gives, and why each of the others cannot be read."""
+    project = getattr(_core(), "sheet_read", None)
     if not callable(project):
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the Rust core for sheet bindings")
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core for sheet bindings")
     try:
         return _call(project, json.dumps(resources, allow_nan=False), json.dumps(data, allow_nan=False))
     except (ProcedureError, ValueError) as exc:
         raise SheetBindingError(str(exc)) from exc
+
+
+def sheet_write(resources: dict, data: dict, values: dict) -> dict:
+    """The sheet fields that one character's finished balances change."""
+    keep = getattr(_core(), "sheet_write", None)
+    if not callable(keep):
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core for sheet bindings")
+    return _call(keep, *(json.dumps(part, allow_nan=False) for part in (resources, data, values)))
 
 
 def check(executor: str) -> str:
@@ -226,7 +287,7 @@ def check(executor: str) -> str:
 def for_new_campaign() -> str:
     """A supported campaign starts on Rust. An older save keeps the pin it already has."""
     if not rust_available():
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: a new campaign needs the Rust core")
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: a new campaign needs the Rust core")
     return RUST
 
 
@@ -499,6 +560,15 @@ def offers(view: dict) -> dict:
     return _call(_core().seat_offers, json.dumps(view, allow_nan=False))
 
 
+def journeys(step: str, document: dict, world: dict | None = None, kit: dict | None = None):
+    """Gather, diagnose, or expand the authored journeys. Rust owns each of them."""
+    run = getattr(_core(), "author_journeys", None)
+    if not callable(run):
+        raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core for journeys")
+    return _call(run, step, json.dumps(document, allow_nan=False),
+                 json.dumps(world or {}, allow_nan=False), json.dumps(kit or {}, allow_nan=False))
+
+
 def _supply_faces(result: dict, roller, command: dict, draws: list) -> dict:
     """Draw the faces a paused command requested, then stamp the finished receipt."""
     for _ in range(100):
@@ -513,7 +583,7 @@ def _supply_faces(result: dict, roller, command: dict, draws: list) -> dict:
             sides = pause.get("tickets")
             project = getattr(_core(), "weighted_faces", None)
             if not callable(project) or not isinstance(sides, int) or sides < 1:
-                raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the Rust core for weighted rolls")
+                raise ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the Rust core for weighted rolls")
             tickets = [roller.roll(f"1d{sides}").total for _ in range(count)]
             faces = _call(project, json.dumps(supply), tickets)
             draws.append((sides, faces))
@@ -525,9 +595,17 @@ def _supply_faces(result: dict, roller, command: dict, draws: list) -> dict:
     raise ProcedureError("Invalid action dice")
 
 
+_LAST_ACTION = frozenset({
+    "events", "trace", "mutations", "explanation", "projection", "snapshots", "tape", "spent",
+})
+
+
 def _python_command(session: dict, command: dict, kind: str) -> dict:
     """The legacy executor, behind the same four commands."""
     require_python_gameplay(kind)
+    if not isinstance(session.get("pause"), dict):
+        # As in Rust: what the last action did is not carried into the next one.
+        session = {key: row for key, row in session.items() if key not in _LAST_ACTION}
     if kind == "end_turn":
         if isinstance(session.get("pause"), dict):
             raise ProcedureError("Resolve the open choice before the turn ends")

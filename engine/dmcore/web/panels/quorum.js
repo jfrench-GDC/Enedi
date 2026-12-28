@@ -54,7 +54,9 @@
       if (list.length) {
         html += P.section("Hooks / gear", P.packCards(list));
       } else if (!ledger.length) {
-        html += `<p class="empty-line">Retrieve from the cache to grow the Ledger.</p>`;
+        const retrieve = ((q.offers || []).find((row) => row && row.op === "reveal_fact") || {}).id
+          || "retrieve";
+        html += `<p class="empty-line">${P.esc(retrieve)} from the cache to grow the Ledger.</p>`;
       }
       return html;
     },
@@ -88,11 +90,22 @@
       const frameHead = frame.length
         ? `${frameLabel} · ${countPhrase(frame.length, "warrant", "warrants")}`
         : frameLabel;
+      const moveId = (op, fallback) => {
+        const offer = (q.offers || []).find((row) => row && row.op === op);
+        return (offer && offer.id) || fallback;
+      };
+      const insert = moveId("insert_warrant", "propose");
+      const cite = moveId("add_cites", "cite");
+      const challenge = moveId("open_challenge", "challenge");
+      const revise = moveId("amend_warrant", "revise");
+      const retrieve = moveId("reveal_fact", "retrieve");
+      const seal = moveId("seal_frame", "seal");
+      const wait = moveId("wait", "pass");
       let block = P.section(
         frameHead,
         frame.length
           ? P.listBlock("", frame.map(warrantLine))
-          : `<p class="empty-line">Frame blank — propose a warrant.</p>`,
+          : `<p class="empty-line">Frame blank — ${P.esc(insert)} a warrant.</p>`,
       );
       block += P.section("Seals", P.listBlock("", sealLines));
       if ((q.challenges || []).length) {
@@ -113,28 +126,34 @@
         const cacheLeft = Number(q.cache_remaining);
         const canRetrieve = !Number.isFinite(cacheLeft) || cacheLeft > 0;
         const firstWarrant = frame[0] && frame[0].id;
+        const label = (id) => id ? id.charAt(0).toUpperCase() + id.slice(1) : id;
         const chips = [
           // Fiction-heavy moves stay as suggest lines.
-          P.chip("Propose", "I propose a warrant on the Frame with cites from the Ledger"),
+          P.chip(label(insert), `I ${insert} a warrant: `),
           firstWarrant
-            ? P.chip("Challenge", `I challenge warrant ${firstWarrant}`, {
+            ? P.chip(label(challenge), `I ${challenge} warrant ${firstWarrant}`, {
               hint: firstWarrant,
-              act: { type: "challenge", warrant: firstWarrant },
+              act: { type: challenge, warrant: firstWarrant },
             })
-            : P.chip("Challenge", "I challenge a warrant on the Frame"),
-          P.chip("Cite", "I cite Ledger facts onto a warrant"),
-          P.chip("Retrieve", "I retrieve from the cache into the Ledger", {
+            : P.chip(label(challenge), `I ${challenge} a warrant on the Frame`),
+          P.chip(label(cite), `I ${cite} Ledger facts onto a warrant`),
+          firstWarrant
+            ? P.chip(label(revise), `I ${revise} warrant ${firstWarrant}`, {
+              hint: firstWarrant,
+            })
+            : P.chip(label(revise), `I ${revise} a warrant on the Frame`),
+          P.chip(label(retrieve), `I ${retrieve} from the cache into the Ledger`, {
             hint: canRetrieve ? "d6 vs opacity" : "Cache empty",
             disabled: !canRetrieve,
-            act: canRetrieve ? { type: "retrieve" } : undefined,
+            act: canRetrieve ? { type: retrieve } : undefined,
           }),
-          P.chip("Seal", "I Seal the current Frame digest", {
+          P.chip(label(seal), `I ${seal} the current Frame digest`, {
             hint: frame.length ? "Lock digest" : "Frame empty",
             disabled: !frame.length,
-            act: frame.length ? { type: "seal" } : undefined,
+            act: frame.length ? { type: seal } : undefined,
           }),
-          P.chip("Pass", "I pass this Pulse", {
-            act: { type: "pass" },
+          P.chip(label(wait), `I ${wait} this Pulse`, {
+            act: { type: wait },
           }),
         ];
         block += `<div class="seen"><div class="who">Protocol moves</div>${P.playsBlock(chips)}</div>`;

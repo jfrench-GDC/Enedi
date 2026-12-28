@@ -6,13 +6,18 @@ const TURN_BLOCKED: &str = "Resolve the open choice before the turn ends";
 
 pub fn offers(view: &str) -> Result<String, String> {
     let view: Value = serde_json::from_str(view).map_err(|err| err.to_string())?;
-    let body = json!({
-        "waiting": seat_waiting(&view),
-        "zones": zone_rows(&view),
-        "actions": action_list(&view)?,
-        "resources": resource_rows(&view),
-        "tracks": track_rows(&view),
+    let view = crate::journeys::offer::seat(&view)?;
+    let view: &Value = &view;
+    let mut body = json!({
+        "waiting": seat_waiting(view),
+        "zones": zone_rows(view),
+        "actions": action_list(view)?,
+        "resources": resource_rows(view),
+        "tracks": track_rows(view),
     });
+    if let Some(journey) = crate::journeys::offer::summary(view) {
+        body["journey"] = journey;
+    }
     serde_json::to_string(&body).map_err(|err| err.to_string())
 }
 
@@ -32,6 +37,8 @@ pub fn action_blocked(view: &Value, action_id: &str) -> Result<String, String> {
     if action_id.is_empty() {
         return Ok("Unknown action".into());
     }
+    let view = crate::journeys::offer::seat(view)?;
+    let view: &Value = &view;
     let Some(row) = procedures(view)
         .into_iter()
         .find(|row| text(row.get("id")) == action_id)
@@ -47,6 +54,9 @@ pub fn action_blocked(view: &Value, action_id: &str) -> Result<String, String> {
     }
     if layout_hides_actions(view) {
         return Ok(SHELVED_ACTIONS.into());
+    }
+    if crate::journeys::offer::hidden(view, text(view.get("actor")).as_str(), &row) {
+        return Ok("That is not possible here".into());
     }
     blocked(view, text(view.get("actor")).as_str(), &row)
 }
@@ -78,6 +88,7 @@ fn resource_rows(view: &Value) -> Vec<Value> {
                 .filter(|(_, meta)| {
                     gm || meta.get("visibility").and_then(Value::as_str) != Some("gm")
                 })
+                .filter(|(rid, _)| unread(&view["unread"], rid, &actor).is_none())
                 .map(|(rid, meta)| {
                     json!({
                         "id": rid,
@@ -121,19 +132,36 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         actions.push(cancel);
     }
     if let Some(pending) = pending {
-        if pending.get("actor").and_then(Value::as_str) == Some(actor.as_str()) {
+        let pause = pending.get("pause").cloned().unwrap_or(json!({}));
+        let simultaneous = pause
+            .get("participants")
+            .and_then(Value::as_array)
+            .is_some_and(|seats| {
+                seats
+                    .iter()
+                    .any(|seat| seat.as_str() == Some(actor.as_str()))
+                    && pause
+                        .get("answers")
+                        .and_then(Value::as_object)
+                        .is_none_or(|rows| !rows.contains_key(&actor))
+            });
+        let voted = pause["answers"]
+            .as_object()
+            .is_some_and(|rows| rows.contains_key(&actor));
+        let acting = pending.get("actor").and_then(Value::as_str) == Some(actor.as_str());
+        if (acting && !voted) || simultaneous {
             let pause = pending.get("pause").cloned().unwrap_or(json!({}));
             if pause.get("kind").and_then(Value::as_str) == Some("waiting_reaction") {
                 let window = pause.get("window").and_then(Value::as_str);
                 if matches!(window, Some("before" | "after")) {
-                    actions.push(chip("play", "Play", json!({}), ""));
+                    actions.push(reaction_chip(view, &actor, &pause, "play", "Play")?);
                     actions.push(chip("pass", "Pass", json!({}), ""));
                 } else if let Some(procedure) = pause
                     .get("procedure")
                     .and_then(Value::as_str)
                     .filter(|name| !name.is_empty())
                 {
-                    actions.push(chip(procedure, procedure, json!({}), ""));
+                    actions.push(reaction_chip(view, &actor, &pause, procedure, "")?);
                     if pause.get("optional") == Some(&json!(true)) {
                         actions.push(chip("pass", "Pass", json!({}), ""));
                     }
@@ -181,11 +209,14 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
             .iter()
             .filter(|row| row.get("player_action") == Some(&json!(true)))
         {
+            if crate::journeys::offer::hidden(view, &actor, row) {
+                continue;
+            }
             let id = text(row.get("id"));
             let mut action = chip(
                 &id,
                 text(row.get("label")).as_str(),
-                cost_of(row),
+                cost_of(view, &actor, row)?,
                 &blocked(view, &actor, row)?,
             );
             let target = target_use(view, row);
@@ -194,7 +225,7 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                     action["target_sheet"] = json!(true);
                 }
                 action["target"] = json!("other");
-                action["targets"] = json!(other_seats(view));
+                action["targets"] = json!(aimable(view, row, target.audience));
             }
             actions.push(action);
         }
@@ -203,22 +234,62 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         .iter()
         .any(|row| row.get("id").and_then(Value::as_str) == Some(END_TURN))
     {
-        let blocked = if pending.is_some() { TURN_BLOCKED } else { "" };
+        let blocked = if pending.is_some() {
+            TURN_BLOCKED
+        } else if crate::journeys::offer::foe_waits(view) {
+            crate::executor::FOE_WAITS
+        } else {
+            ""
+        };
         actions.push(chip(END_TURN, "End turn", json!({}), blocked));
     }
     Ok(actions)
 }
 
+/// Who an action may aim at.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Audience {
+    /// Another party seat.
+    #[default]
+    Party,
+    /// A foe first, then a party seat.
+    Strike,
+    /// Everyone in the scene.
+    Scene,
+}
+
 #[derive(Default)]
 pub(crate) struct TargetUse {
     pub another: bool,
+    pub audience: Audience,
     sheet: bool,
+}
+
+/// The person a topic is asked of.
+pub(crate) fn spoken_to(row: &Value) -> Option<&str> {
+    row.pointer("/journey/with").and_then(Value::as_str)
 }
 
 /// Walk the same call graph for the offer, sheet request and submission.
 /// A literal object is data even if it contains a step-shaped value.
 pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
-    let mut usage = TargetUse::default();
+    // Whoever a topic is asked of is the target, so there is nobody to choose.
+    if spoken_to(row).is_some() {
+        return TargetUse::default();
+    }
+    let scene = row["target"] == "other_actor";
+    let strike = row["steps"]
+        .as_array()
+        .is_some_and(|steps| steps.iter().any(|step| step["op"] == "strike"));
+    let mut usage = TargetUse {
+        another: scene,
+        audience: match (scene, strike) {
+            (true, _) => Audience::Scene,
+            (_, true) => Audience::Strike,
+            _ => Audience::Party,
+        },
+        ..TargetUse::default()
+    };
     let mut seen = std::collections::BTreeSet::new();
     let mut pending = vec![&row["steps"]];
     while let Some(node) = pending.pop() {
@@ -226,6 +297,13 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
             Value::Object(map) if !map.contains_key("lit") => {
                 let op = map.get("op").and_then(Value::as_str);
                 if op == Some("strike") {
+                    usage.another = true;
+                }
+                if (op == Some("advance") && node["target"] == "other")
+                    || node["ref"]
+                        .as_str()
+                        .is_some_and(|r| r.starts_with("aim.zone."))
+                {
                     usage.another = true;
                 }
                 if (op == Some("adjust") && node["target"] == "other")
@@ -256,29 +334,56 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
     usage
 }
 
-// Only the host supplies this scene snapshot. Never trust a client target list.
-pub(crate) fn other_seats(view: &Value) -> Vec<Value> {
-    let Some(here) = view
-        .get("location")
+/// Only the host supplies this scene snapshot. Never trust a client target list.
+fn eligible_targets(view: &Value, audience: Audience) -> Vec<Value> {
+    let scene_actor = audience == Audience::Scene;
+    let rows = view[if scene_actor { "scene_actors" } else { "seats" }]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let origin = if scene_actor {
+        rows.iter()
+            .find(|row| row["id"] == view["actor"] && row["kind"] == "pc" && row["alive"] == true)
+    } else {
+        Some(view)
+    };
+    let Some(here) = origin
+        .and_then(|row| row.get("location"))
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
     else {
         return Vec::new();
     };
-    view.get("seats")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    let mut targets: Vec<Value> = rows
+        .iter()
+        .filter(|seat| match seat["kind"].as_str() {
+            Some("pc") => true,
+            Some("enemy") => audience != Audience::Party,
+            Some("npc") => scene_actor,
+            _ => false,
+        })
         .filter(|seat| {
             seat.get("id")
                 .and_then(Value::as_str)
                 .is_some_and(|id| !id.is_empty() && id != text(view.get("actor")))
-                && seat.get("kind").and_then(Value::as_str) == Some("pc")
                 && seat.get("location").and_then(Value::as_str) == Some(here)
                 && seat.get("alive").and_then(Value::as_bool) == Some(true)
                 && seat.get("hidden").and_then(Value::as_bool) == Some(false)
         })
-        .map(|seat| json!({"id": seat["id"], "name": seat["name"], "kind": "pc"}))
+        .map(|seat| json!({"id": seat["id"], "name": seat["name"], "kind": seat["kind"]}))
+        .collect();
+    if audience == Audience::Strike {
+        targets.sort_by_key(|seat| seat["kind"] != "enemy");
+    }
+    targets
+}
+
+fn aimable(view: &Value, row: &Value, audience: Audience) -> Vec<Value> {
+    eligible_targets(view, audience)
+        .into_iter()
+        .filter(|seat| {
+            crate::journeys::offer::may_aim(view, row, seat["id"].as_str().unwrap_or(""))
+        })
         .collect()
 }
 
@@ -287,13 +392,22 @@ pub(crate) fn permits_other_write(resource: &Value) -> bool {
         && resource.get("other_write").and_then(Value::as_bool) == Some(true)
 }
 
-pub(crate) fn require_target(view: &Value, actor: &str, aim: &str) -> Result<(), String> {
+pub(crate) fn require_target(
+    view: &Value,
+    actor: &str,
+    aim: &str,
+    audience: Audience,
+) -> Result<(), String> {
+    let view = crate::journeys::offer::seat(view)?;
+    let view: &Value = &view;
     if view.get("actor").and_then(Value::as_str) != Some(actor)
         || view.get("kind").and_then(Value::as_str) != Some("pc")
         || view.get("alive").and_then(Value::as_bool) != Some(true)
         || view.get("present").and_then(Value::as_bool) != Some(true)
         || view.get("ended").and_then(Value::as_bool) != Some(false)
-        || !other_seats(view).iter().any(|seat| seat["id"] == aim)
+        || !eligible_targets(view, audience)
+            .iter()
+            .any(|seat| seat["id"] == aim)
     {
         return Err("No available target".into());
     }
@@ -332,11 +446,19 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     let present = view.get("present") == Some(&json!(true));
     let alive = view.get("alive") == Some(&json!(true));
     let kind = view.get("kind").and_then(Value::as_str).unwrap_or("");
+    let alive = alive || (view["down"] == true && asks_about_health(view, row));
     if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
         return Ok("Actor unavailable".into());
     }
-    if target_use(view, row).another && other_seats(view).is_empty() {
+    let target = target_use(view, row);
+    if target.another && aimable(view, row, target.audience).is_empty() {
         return Ok("No available target".into());
+    }
+    if let Some(reason) = unread_reason(view, actor, row) {
+        return Ok(reason);
+    }
+    if let Some(reason) = crate::journeys::offer::reason(view, actor, row) {
+        return Ok(reason);
     }
     if let Some(available) = row.get("available").filter(|node| !node.is_null()) {
         match truth(view, actor, row, available) {
@@ -363,28 +485,139 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     let has_work = steps
         .iter()
         .any(|step| step.get("op").and_then(Value::as_str) != Some("commit"));
-    if !has_work && cost_of(row).as_object().is_none_or(|map| map.is_empty()) {
+    if !has_work
+        && cost_of(view, actor, row)?
+            .as_object()
+            .is_none_or(|map| map.is_empty())
+    {
         return Ok("Add a step in Studio".into());
     }
-    for (rid, need) in cost_pairs(row) {
-        let have = amount(view, &rid, actor);
-        let min = view
-            .get("resources")
-            .and_then(|rows| rows.get(&rid))
-            .and_then(|meta| meta.get("min"))
-            .and_then(i64_of)
-            .unwrap_or(0);
-        if have - need < min {
-            let label = view
-                .get("resources")
-                .and_then(|rows| rows.get(&rid))
-                .and_then(|meta| meta.get("label"))
-                .and_then(Value::as_str)
-                .unwrap_or(rid.as_str());
-            return Ok(format!("Insufficient {label}"));
+    shortage(view, actor, row)
+}
+
+/// An action whose own requirement reads the sheet's hit points decides for itself
+/// whether a character with none left may take it, as a death save does.
+fn asks_about_health(view: &Value, row: &Value) -> bool {
+    fn reads(view: &Value, node: &Value) -> bool {
+        let named = node["ref"]
+            .as_str()
+            .and_then(|name| name.strip_prefix("resource."))
+            .is_some_and(|id| view["resources"][id]["sheet"]["hp"] == true);
+        named
+            || match node {
+                Value::Array(rows) => rows.iter().any(|row| reads(view, row)),
+                Value::Object(map) => map.values().any(|row| reads(view, row)),
+                _ => false,
+            }
+    }
+    reads(view, &row["available"])
+}
+
+/// A number only the GM sees. Neither its name nor its size is told to a player.
+fn for_the_gm(meta: &Value) -> bool {
+    meta["visibility"] == "gm"
+}
+
+/// Why this seat's sheet gives no number for a resource, when it should.
+pub(crate) fn unread<'a>(rows: &'a Value, resource: &str, actor: &str) -> Option<&'a str> {
+    rows.get(actor)?.get(resource)?.as_str()
+}
+
+/// The first number an action, or a helper it calls, needs from a sheet that lacks it.
+fn unread_reason(view: &Value, actor: &str, row: &Value) -> Option<String> {
+    let missing = view["unread"].get(actor)?.as_object()?;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut rows = vec![row.clone()];
+    while let Some(row) = rows.pop() {
+        // An older book fills an input from the resource that shares its name.
+        let named = row["inputs"].as_array().into_iter().flatten();
+        let mut read: Vec<String> = named
+            .map(|slot| match slot["source"]["ref"].as_str() {
+                Some(source) => source.trim_start_matches("resource.").to_string(),
+                None => text(slot.get("name")),
+            })
+            .collect();
+        let mut nodes: Vec<&Value> = ["cost", "available", "steps", "calculate", "effects"]
+            .iter()
+            .map(|part| &row[*part])
+            .collect();
+        while let Some(node) = nodes.pop() {
+            match node {
+                Value::Object(map) if !map.contains_key("lit") => {
+                    if let Some(name) = node["ref"]
+                        .as_str()
+                        .and_then(|name| name.strip_prefix("resource."))
+                    {
+                        read.push(name.into());
+                    }
+                    if node["target"] != "other" {
+                        read.extend(node["resource"].as_str().map(str::to_string));
+                    }
+                    if node["op"] == "call" {
+                        let id = text(node.get("procedure"));
+                        if seen.insert(id.clone()) {
+                            rows.extend(procedures(view).into_iter().find(|r| r["id"] == id));
+                        }
+                    }
+                    nodes.extend(map.values());
+                }
+                Value::Array(items) => nodes.extend(items),
+                _ => {}
+            }
+        }
+        if let Some(rid) = read.iter().find(|rid| missing.contains_key(*rid)) {
+            if for_the_gm(&view["resources"][rid]) {
+                return Some("The GM needs to finish your character sheet".into());
+            }
+            return missing[rid].as_str().map(str::to_string);
+        }
+    }
+    None
+}
+
+/// The first balance this seat cannot pay from, or nothing.
+fn shortage(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
+    for (rid, need) in cost_pairs(view, actor, row)? {
+        let meta = &view["resources"][&rid];
+        let min = meta.get("min").and_then(i64_of).unwrap_or(0);
+        if amount(view, &rid, actor) - need < min {
+            if for_the_gm(meta) {
+                return Ok("Requirement not met".into());
+            }
+            return Ok(format!(
+                "Insufficient {}",
+                meta["label"].as_str().unwrap_or(rid.as_str())
+            ));
         }
     }
     Ok(String::new())
+}
+
+/// One reaction this seat may play. An optional one it cannot pay for is shown with the reason.
+/// A required one stays open, because the table could not go on without an answer.
+fn reaction_chip(
+    view: &Value,
+    actor: &str,
+    pause: &Value,
+    id: &str,
+    label: &str,
+) -> Result<Value, String> {
+    let name = text(pause.get("procedure"));
+    let row = procedures(view)
+        .into_iter()
+        .find(|row| text(row.get("id")) == name)
+        .unwrap_or(Value::Null);
+    let blocked = if pause["optional"] == json!(true) {
+        shortage(view, actor, &row)?
+    } else {
+        String::new()
+    };
+    let label = row["label"]
+        .as_str()
+        .filter(|text| !text.is_empty() && label.is_empty())
+        .unwrap_or(if label.is_empty() { id } else { label });
+    let cost = cost_of(view, actor, &row)?;
+    Ok(chip(id, label, cost, &blocked))
 }
 
 fn seat_waiting(view: &Value) -> String {
@@ -426,10 +659,17 @@ fn zone_rows(view: &Value) -> Vec<Value> {
         .map(|rows| {
             rows.iter()
                 .map(|(id, cards)| {
-                    json!({
+                    let mut pile = json!({
                         "id": id,
                         "count": cards.as_array().map(|cards| cards.len()).unwrap_or(0),
-                    })
+                    });
+                    if let Some(name) = view["presents"]["studio_piles"][id].as_str() {
+                        pile["label"] = json!(name);
+                    }
+                    if let Some(shown) = crate::journeys::offer::cards_shown(view, id, cards) {
+                        pile["cards"] = shown;
+                    }
+                    pile
                 })
                 .collect()
         })
@@ -441,12 +681,34 @@ fn waiting(pending: &Value, actor: &str) -> String {
     if pause.get("participant").and_then(Value::as_str) == Some("gm") {
         return "Waiting for the GM".into();
     }
-    if pending.get("actor").and_then(Value::as_str) == Some(actor) {
+    let voted = pause["answers"]
+        .as_object()
+        .is_some_and(|rows| rows.contains_key(actor));
+    if voted {
+        return "Waiting for the other seats".into();
+    }
+    let mine = pending.get("actor").and_then(Value::as_str) == Some(actor);
+    if mine && pause["kind"] == "waiting_roll" {
+        return "Waiting for the roll".into();
+    }
+    if mine {
         return pause
             .get("prompt")
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty())
             .unwrap_or("Choose how to continue")
+            .to_string();
+    }
+    if pause
+        .get("participants")
+        .and_then(Value::as_array)
+        .is_some_and(|seats| seats.iter().any(|seat| seat.as_str() == Some(actor)))
+    {
+        return pause
+            .get("prompt")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("Choose at the same time.")
             .to_string();
     }
     "Waiting for the acting player".into()
@@ -551,15 +813,19 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             match step.get("target") {
                 None | Some(Value::Null) => {}
                 Some(target) if target == "self" || target == "party" => {}
-                Some(target)
-                    if target == "other" && op == "adjust" && step.get("track").is_none() =>
-                {
-                    let resource = step
-                        .get("resource")
-                        .and_then(Value::as_str)
-                        .and_then(|id| view.get("resources")?.get(id));
-                    if !resource.is_some_and(permits_other_write) {
-                        return Err("This resource cannot be changed by another seat".into());
+                Some(target) if target == "other" => {
+                    let (field, section) = if op == "advance" {
+                        ("track", "tracks")
+                    } else if step.get("track").is_none() {
+                        ("resource", "resources")
+                    } else {
+                        return Err("Choose a self action".into());
+                    };
+                    let balance = step[field]
+                        .as_str()
+                        .and_then(|id| view.get(section)?.get(id));
+                    if !balance.is_some_and(permits_other_write) {
+                        return Err("This balance cannot be changed by another seat".into());
                     }
                 }
                 _ => return Err("Choose a self action".into()),
@@ -666,31 +932,16 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             }
             let actor = text(view.get("actor"));
             let id = text(step.get("die"));
-            let index = step.get("index").and_then(i64_of).unwrap_or(-1);
-            let dice = view
-                .get("dice")
-                .and_then(|dice| dice.get(&actor))
-                .and_then(Value::as_array)
-                .ok_or_else(|| format!("no such die {id}"))?;
-            let die = dice
-                .iter()
-                .find(|die| text(die.get("id")) == id)
-                .ok_or_else(|| format!("no such die {id}"))?;
-            let faces = die
-                .get("faces")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "no such face".to_string())?;
-            if index < 0 || index as usize >= faces.len() {
-                return Err("no such face".into());
-            }
-            let sum = faces[index as usize]
-                .as_object()
-                .map(|pips| pips.values().filter_map(i64_of).sum::<i64>())
-                .unwrap_or(0);
-            let cap = die.get("cap").and_then(i64_of).unwrap_or(1);
-            if sum + 1 > cap {
-                return Err(format!("a face may hold at most {cap} points"));
-            }
+            let index = step
+                .get("index")
+                .and_then(i64_of)
+                .and_then(|n| usize::try_from(n).ok());
+            crate::symbol_dice::saved_raise(
+                view.get("dice").and_then(|dice| dice.get(&actor)),
+                &id,
+                index,
+                &text(step.get("attribute")),
+            )?;
         } else if op == "pool" {
             let actor = text(view.get("actor"));
             let dice = view
@@ -698,21 +949,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 .and_then(|dice| dice.get(&actor))
                 .and_then(Value::as_array)
                 .ok_or_else(|| "no such die".to_string())?;
-            if dice.is_empty() {
-                return Err("no such die".into());
-            }
-            let width = dice
-                .first()
-                .and_then(|die| die.get("faces"))
-                .and_then(Value::as_array)
-                .map(Vec::len)
-                .unwrap_or(0);
-            let same = dice
-                .iter()
-                .all(|die| die.get("faces").and_then(Value::as_array).map(Vec::len) == Some(width));
-            if width < 2 || !same {
-                return Err("dice must share a face count".into());
-            }
+            crate::symbol_dice::pool_draw(dice.iter().map(crate::symbol_dice::saved_die_width))?;
         } else if op == "react" {
             react_room(view, step)?;
         } else if op == "strike" {
@@ -765,14 +1002,53 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             if !known {
                 return Err("Missing scenario fact".into());
             }
-        } else if !matches!(op, "roll" | "read" | "compare" | "set" | "commit") {
+        } else if op == "reroll" {
+            check_reroll(&steps, step)?;
+        } else if op == "effect" {
+            check_effect(view, step)?;
+        } else if !matches!(
+            op,
+            "roll" | "read" | "compare" | "set" | "commit" | "cancel" | "journey"
+        ) {
             return Err("This step needs another table adapter".into());
         }
     }
     Ok(())
 }
 
-fn check_roll(view: &Value, step: &Value) -> Result<(), String> {
+/// A reroll draws plain dice, so it names their size and leaves named dice alone.
+pub(crate) fn check_reroll(steps: &[Value], step: &Value) -> Result<(), String> {
+    if step.get("sides").and_then(i64_of).is_none_or(|n| n < 2) {
+        return Err("Name the die to roll again".into());
+    }
+    if steps.iter().any(|row| {
+        row["op"] == "roll" && row["as"] == step["roll"] && truthy(row.get("instrument"))
+    }) {
+        return Err("A named die cannot be rolled again".into());
+    }
+    Ok(())
+}
+
+/// A lasting effect belongs to the acting seat and watches a balance this table holds.
+fn check_effect(view: &Value, step: &Value) -> Result<(), String> {
+    if step.get("owner").is_some_and(|owner| !owner.is_null()) {
+        return Err("Choose a self action".into());
+    }
+    if !matches!(
+        step.get("listen").and_then(Value::as_str),
+        Some("adjust" | "gain" | "draw")
+    ) {
+        return Err("Missing event consumer".into());
+    }
+    match step.get("resource").filter(|id| !id.is_null()) {
+        Some(id) if view["resources"].get(text(Some(id)).as_str()).is_none() => {
+            Err("Missing resource".into())
+        }
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn check_roll(view: &Value, step: &Value) -> Result<(), String> {
     match step.get("instrument") {
         Some(Value::String(name)) if name == "family" => check_family_roll(step),
         Some(Value::String(name)) if name == "storyteller" => check_storyteller_roll(step),
@@ -878,6 +1154,9 @@ fn check_nested(
 
 fn truth(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<bool, String> {
     if let Some(map) = node.as_object() {
+        if let Some(guard) = map.get("journey") {
+            return Ok(crate::journeys::offer::refusal(view, actor, guard)?.is_none());
+        }
         if let Some(below) = map.get("below") {
             let track = text(below.get("track"));
             let than = eval(
@@ -954,6 +1233,9 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
                     .ok_or_else(|| "a matching reading needs a resource".to_string())?;
                 let want = at.as_ref().and_then(|value| value.as_i64()).unwrap_or(0);
                 return Ok(json!(matching_count(view, resource, want)));
+            }
+            if reference.starts_with("aim.zone.") {
+                return Err("an opposed pile is read when the action resolves".into());
             }
             let doc = json!({
                 "zones": view.get("zone_meta").cloned().unwrap_or_else(|| json!([])),
@@ -1059,7 +1341,11 @@ fn inputs(view: &Value, actor: &str, row: &Value) -> serde_json::Map<String, Val
         if name == "actor" {
             continue;
         }
-        if view
+        if let Some(source) = slot["source"]["ref"].as_str() {
+            if let Ok(value) = resolve(view, actor, row, source) {
+                values.insert(name, value);
+            }
+        } else if view
             .get("resources")
             .and_then(|rows| rows.get(&name))
             .is_some()
@@ -1090,22 +1376,26 @@ fn matching_count(view: &Value, resource: &str, want: i64) -> i64 {
     }
     actors
         .into_iter()
-        .filter(|actor| amount(view, resource, actor) == want)
+        .filter(|actor| {
+            unread(&view["unread"], resource, actor).is_none()
+                && amount(view, resource, actor) == want
+        })
         .count() as i64
 }
 
-fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
+pub(crate) fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
     let owner = view
         .get("resources")
         .and_then(|rows| rows.get(resource))
         .and_then(|meta| meta.get("owner"))
         .and_then(Value::as_str)
         .unwrap_or("personal");
-    let key = if owner == "personal" {
-        py_key(&[json!(actor), json!(resource)])
-    } else {
-        py_key(&[json!(owner), json!(resource)])
-    };
+    let book = (owner == "location")
+        .then(|| crate::journeys::Journeys::of(view).ok().flatten())
+        .flatten();
+    let state = view.get("journey").and_then(Value::as_object);
+    let keeper = crate::journeys::state::keeper(book.as_ref(), state, owner, actor);
+    let key = py_key(&[json!(keeper), json!(resource)]);
     if let Some(value) = view
         .get("values")
         .and_then(|values| values.get(&key))
@@ -1121,14 +1411,34 @@ fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
 }
 
 fn track_value(view: &Value, track: &str) -> i64 {
-    let key = py_key(&[json!("track"), json!(track)]);
+    track_of(view, track, &text(view.get("actor")))
+}
+
+pub(crate) fn track_of(view: &Value, track: &str, actor: &str) -> i64 {
+    let meta = &view["tracks"][track];
+    let keys = track_slot(meta, track, actor);
+    let key = py_key(&keys);
     view.get("values")
         .and_then(|values| values.get(&key))
         .and_then(i64_of)
-        .unwrap_or(0)
+        .unwrap_or_else(|| {
+            if keys.len() == 3 {
+                meta.get("initial").and_then(i64_of).unwrap_or(0)
+            } else {
+                0
+            }
+        })
 }
 
-fn known_fact(view: &Value, fact: &str) -> bool {
+pub(crate) fn track_slot(meta: &Value, track: &str, actor: &str) -> Vec<Value> {
+    if meta["owner"] == "personal" {
+        vec![json!("track"), json!(actor), json!(track)]
+    } else {
+        vec![json!("track"), json!(track)]
+    }
+}
+
+pub(crate) fn known_fact(view: &Value, fact: &str) -> bool {
     view.get("known_facts")
         .and_then(Value::as_array)
         .is_some_and(|rows| rows.iter().any(|item| item.as_str() == Some(fact)))
@@ -1141,15 +1451,17 @@ fn procedures(view: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn cost_of(row: &Value) -> Value {
+fn cost_of(view: &Value, actor: &str, row: &Value) -> Result<Value, String> {
     let mut cost = serde_json::Map::new();
-    for (rid, need) in cost_pairs(row) {
-        cost.insert(rid, json!(need));
+    for (rid, need) in cost_pairs(view, actor, row)? {
+        if !for_the_gm(&view["resources"][&rid]) {
+            cost.insert(rid, json!(need));
+        }
     }
-    Value::Object(cost)
+    Ok(Value::Object(cost))
 }
 
-fn cost_pairs(row: &Value) -> Vec<(String, i64)> {
+fn cost_pairs(view: &Value, actor: &str, row: &Value) -> Result<Vec<(String, i64)>, String> {
     let mut totals: Vec<(String, i64)> = Vec::new();
     for entry in row
         .get("cost")
@@ -1157,6 +1469,11 @@ fn cost_pairs(row: &Value) -> Vec<(String, i64)> {
         .into_iter()
         .flatten()
     {
+        if let Some(when) = entry.get("when") {
+            if !truth(view, actor, row, when)? {
+                continue;
+            }
+        }
         let rid = text(entry.get("resource"));
         let amount = entry.get("amount").and_then(i64_of).unwrap_or(1);
         if let Some(found) = totals.iter_mut().find(|(id, _)| id == &rid) {
@@ -1165,10 +1482,10 @@ fn cost_pairs(row: &Value) -> Vec<(String, i64)> {
             totals.push((rid, amount));
         }
     }
-    totals
+    Ok(totals)
 }
 
-fn py_key(parts: &[Value]) -> String {
+pub(crate) fn py_key(parts: &[Value]) -> String {
     let mut out = String::from("[");
     for (index, part) in parts.iter().enumerate() {
         if index > 0 {

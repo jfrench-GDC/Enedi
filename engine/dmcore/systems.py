@@ -480,7 +480,6 @@ PROFILES = {
     "ember-lite": {
         **_BASE,
         "check_program": "addition",
-        "action_programs": {"attack": "ember_attack"},
         "id": "ember-lite",
         "name": "Ember-Lite",
         "family": "ember",
@@ -772,6 +771,7 @@ PROFILES = {
     "quorum": {
         **_BASE,
         "check_program": "absorb",
+        "frame_program": "frame-v1",
         "id": "quorum",
         "name": "Quorum",
         "family": "quorum",
@@ -1092,17 +1092,25 @@ def _with_catalog_kit(key: str, kit: dict) -> dict:
     return kits.normalize_kit(out)
 
 
-def _studio_document(document: dict) -> dict:
-    """Allow a definition-only draft. It cannot become a campaign plan."""
+def _studio_document(document: dict, profile: dict | None = None) -> dict:
+    """Allow a definition-only draft. It cannot become a campaign plan.
+
+    ``profile`` supplies the World and Kit pages. A journey reads its places,
+    climates and names from there, so they are written once.
+    """
     from . import procedures
+    if document.get("journeys") is not None and profile is not None:
+        from . import core_bridge
+        document = core_bridge.journeys("gather", document, profile.get("world"), profile.get("kit"))
     if document.get("procedures") == [] and (document.get("resources") or document.get("tracks")):
         # Use the same definition checks as a full document without installing a dummy action.
-        errors = [d for d in procedures.diagnose(document)
+        errors = [d for d in procedures.publication_errors(document)
                   if d["message"] != "a ruleset needs a procedure"]
         if errors:
             raise procedures.ProcedureError(errors[0]["message"], errors)
         return copy.deepcopy(document)
-    return procedures.normalize(document)
+    procedures.runnable(document)
+    return copy.deepcopy(document)
 
 
 def _attach_procedures(merged: dict, overlay: dict | None) -> None:
@@ -1117,8 +1125,8 @@ def _attach_procedures(merged: dict, overlay: dict | None) -> None:
     posted = (overlay or {}).get("procedures")
     if isinstance(posted, dict):
         try:
-            merged["procedures"] = _studio_document(posted)
-            if not merged["procedures"]["procedures"]:
+            merged["procedures"] = _studio_document(posted, merged)
+            if not merged["procedures"]["procedures"] and not merged["procedures"].get("journeys"):
                 return
         except procedures.ProcedureError as exc:
             merged["runtime_status"] = "invalid"
@@ -1202,6 +1210,8 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
             base["characters"] = [dict(row) for row in overlay["characters"] if isinstance(row, dict)]
         if isinstance(overlay.get("character"), dict):
             base["character"] = overlay["character"]
+        if isinstance(overlay.get("pinned_check"), dict):
+            base["pinned_check"] = overlay["pinned_check"]
         if "credit" in overlay:
             base["credit"] = _normalize_credit(
                 overlay.get("credit"),
@@ -1305,6 +1315,26 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     if isinstance(stored_groups, list) and stored_groups:
         merged["ruling_sections"] = stored_groups
     _attach_procedures(merged, overlay)
+    pinned = (overlay or {}).get("pinned_check")
+    if (
+        merged.get("runtime_status") == "book_only"
+        and isinstance(pinned, dict)
+        and pinned.get("version") == 1
+    ):
+        # A written check is enough to open a table. Procedures still win when
+        # the book already runs a procedure document.
+        merged["engine"] = True
+        merged["runtime_status"] = "authored"
+    # A pool-spend host with a generated procedure document plays that document.
+    # The kernels spec stays on the profile so an old pin can still resolve.
+    if (
+        merged.get("runtime_status") == "declarative"
+        and isinstance(merged.get("kernels"), dict)
+        and merged["kernels"].get("host") == kernels.HOST
+        and isinstance(merged.get("procedures"), dict)
+        and merged["procedures"].get("procedures")
+    ):
+        merged["runtime_status"] = "procedures"
     if isinstance((overlay or {}).get("procedures_history"), list):
         merged["procedures_history"] = list(overlay["procedures_history"])
     stored_doc = (overlay or {}).get("procedures")
@@ -1337,7 +1367,10 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
             character = merged.get("character") or {}
             for resource in doc.get("resources") or []:
                 key = resource["id"]
-                source = resource.get("sheet_source") or {"light": "tracks", "insight": "fields"}.get(key)
+                source = resource.get("sheet_source")
+                if not source and "binding_version" not in doc:
+                    # Older books read these two sheet numbers by name alone.
+                    source = {"light": "tracks", "insight": "fields"}.get(key)
                 if source not in ("fields", "tracks"):
                     continue
                 initial = next((v.get("initial") for v in character.get(source) or []
@@ -1349,12 +1382,52 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
     return merged
 
 
+SHEET_ATTACK = "sheet_attack"
+
+
+def action_program(name: str, binding: str, settings: dict) -> dict:
+    """Read one declared action program and freeze the numbers it runs with."""
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+        raise ValueError("Invalid action program name")
+    if not isinstance(binding, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", binding):
+        raise ValueError("Invalid action program reference")
+    source = Path(__file__).with_name("checks") / f"{binding}.json"
+    action = json.loads(source.read_text(encoding="utf-8"))
+    return {
+        "program": action["program"],
+        "rules": {k: settings.get(k, v) for k, v in (action.get("defaults") or {}).items()},
+        "effects": list(action.get("effects") or []),
+    }
+
+
 def check_snapshot(ruleset: str) -> dict | None:
     """Freeze the declared check and numeric settings when a new table opens."""
     from .state import _spec_digest
 
-    base = PROFILES.get(ruleset) or _read_overlay(ruleset) or {}
+    overlay = None if ruleset in PROFILES else _read_overlay(ruleset)
+    base = PROFILES.get(ruleset) or overlay or {}
+    authored = (overlay or {}).get("pinned_check")
+    if isinstance(authored, dict):
+        if authored.get("version") != 1:
+            raise ValueError("The pinned check must be a version 1 program.")
+        settings = profile_for(ruleset).get("rules", {})
+        spec = {"ruleset": ruleset, "family": base.get("family") or "blank", "program": authored,
+                "receipt": "outcome", "rules": settings}
+        return {"kind": "checks", "executor": "rust", "spec": spec, "digest": _spec_digest(spec)}
     binding = base.get("check_program")
+    frame_binding = base.get("frame_program")
+    kernels_spec = base.get("kernels")
+    if binding is None and overlay is not None:
+        # A protocol overlay saved before the Frame pin still inherits the
+        # shipped Quorum instruments. New tables pin those bindings; old
+        # campaign pins are not rewritten.
+        merged = profile_for(ruleset)
+        binding = merged.get("check_program")
+        frame_binding = frame_binding or merged.get("frame_program")
+        if kernels_spec is None:
+            kernels_spec = merged.get("kernels")
+        if binding is not None:
+            base = merged
     if binding is None:
         return None
     if not isinstance(binding, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", binding):
@@ -1369,22 +1442,14 @@ def check_snapshot(ruleset: str) -> dict | None:
         spec["costs"] = definition["costs"]
     if definition.get("opposed"):
         spec["opposed"] = True
-    actions = {}
-    for name, binding in (base.get("action_programs") or {}).items():
-        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name):
-            raise ValueError("Invalid action program name")
-        if not isinstance(binding, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*", binding):
-            raise ValueError("Invalid action program reference")
-        action_source = Path(__file__).with_name("checks") / f"{binding}.json"
-        action = json.loads(action_source.read_text(encoding="utf-8"))
-        pinned = {
-            "program": action["program"],
-            "rules": {k: settings.get(k, v) for k, v in (action.get("defaults") or {}).items()},
-            "effects": list(action.get("effects") or []),
-        }
-        actions[name] = pinned
-    if actions:
-        spec["actions"] = actions
+    # Every sheet can swing. A profile names its own blow to replace the shared one.
+    programs = {"attack": SHEET_ATTACK, **(base.get("action_programs") or {})}
+    actions = {name: action_program(name, binding, settings) for name, binding in programs.items()}
+    spec["actions"] = actions
+    if frame_binding is not None:
+        from .frame_play import catalogue_program
+
+        spec["frame"] = catalogue_program(frame_binding, kernels_spec)
     return {"kind": "checks", "executor": "rust", "spec": spec, "digest": _spec_digest(spec)}
 
 
@@ -1574,6 +1639,10 @@ def _save_profile(posted: dict) -> dict:
         # An overlay saved before books existed names a sheet and no family.
         kept = not fresh and sheet == current.get("sheet")
         family = current["family"] if kept else books.family_for_sheet(sheet)
+    if fresh and sheet == "written":
+        # An unknown id reads as a d20 sheet. A new written book has only the
+        # numbers its author declares, so none of that sheet's rules are saved.
+        current = {**current, "attributes": [], "rules": {}, "sanity": False}
     out = {
         "id": ruleset_id,
         "name": str(posted.get("name") or current.get("name") or ruleset_id).strip()[:80],
@@ -1586,8 +1655,23 @@ def _save_profile(posted: dict) -> dict:
             posted["credit"] if "credit" in posted else current.get("credit")
         ),
     }
-    if saved.get("check_program") and family == saved.get("family"):
+    if protocol:
+        # Protocol overlays run the same absorb check and Frame program as
+        # Quorum. Creators change costs and win/lose in kernels.protocol.
+        quorum = PROFILES["quorum"]
+        out["check_program"] = saved.get("check_program") or quorum["check_program"]
+        out["frame_program"] = saved.get("frame_program") or quorum["frame_program"]
+    elif saved.get("check_program") and family == saved.get("family"):
         out["check_program"] = saved["check_program"]
+        if saved.get("frame_program"):
+            out["frame_program"] = saved["frame_program"]
+    pinned = posted.get("pinned_check", saved.get("pinned_check"))
+    if pinned is None:
+        pass
+    elif isinstance(pinned, dict) and pinned.get("version") == 1:
+        out["pinned_check"] = pinned
+    else:
+        raise ValueError("The pinned check must be a version 1 program.")
     for flag in _BOOL_KEYS:
         out[flag] = bool(posted[flag]) if flag in posted else bool(current.get(flag))
     if protocol:
@@ -1707,7 +1791,7 @@ def _save_profile(posted: dict) -> dict:
             out["procedures_history"] = history[-8:]
         stored_rules = None
     elif intent == "replace" and isinstance(posted.get("procedures"), dict):
-        out["procedures"] = _studio_document(posted["procedures"])
+        out["procedures"] = _studio_document(posted["procedures"], out)
         stored_rules = out["procedures"]
     elif isinstance(posted.get("procedures"), dict):
         from . import procedure_sets
@@ -1717,6 +1801,14 @@ def _save_profile(posted: dict) -> dict:
         generated = procedure_sets.for_profile(probe)
         echoed = current.get("procedures") if isinstance(current.get("procedures"), dict) else None
         document = posted["procedures"]
+        if fresh and stored_rules is None:
+            # A new copy has no profile of its own yet. The preview it posts is
+            # the source ruleset's generated document, not the blank fallback.
+            source_id = posted.get("forked_from")
+            if isinstance(source_id, str) and source_id and source_id != ruleset_id:
+                source = profile_for(source_id, book=True)
+                if isinstance(source.get("procedures"), dict):
+                    echoed = source["procedures"]
         if stored_rules is not None and document == stored_rules:
             # The same authored document posted again is not an echo of generated
             # rules. Saving a chapter or a label must never clear it.
@@ -1732,7 +1824,7 @@ def _save_profile(posted: dict) -> dict:
             # save is not permission to replace the stored one.
             out["procedures"] = stored_rules
         else:
-            out["procedures"] = _studio_document(document)
+            out["procedures"] = _studio_document(document, out)
     elif stored_rules is not None:
         out["procedures"] = stored_rules
     if "procedures_history" not in out and isinstance(saved.get("procedures_history"), list):

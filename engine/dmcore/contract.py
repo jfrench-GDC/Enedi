@@ -27,9 +27,9 @@ from .procedures import (
     _STEP_KEYS,
     _calc,
     construct,
-    diagnose,
+    publication_errors,
     document,
-    normalize,
+    runnable,
     run,
 )
 
@@ -91,6 +91,7 @@ _FIELDS = {
     "options": ("list", "list"),
     "external": ("map", "list"),
     "participant": ("entity", "reference"),
+    "participants": ("list", "list"),
     "prompt": ("text", "text"),
     "kind": ("enum", "choice"),
     "procedure": ("procedure", "reference"),
@@ -135,6 +136,7 @@ _FIELDS = {
     "listen": ("enum", "choice"),
     "add": ("number", "number"),
     "when_other": ("boolean", "switch"),
+    "replace": ("number", "number"),
     "owner": ("entity", "reference"),
     "on_expire": ("text", "text"),
     "event": ("text", "text"),
@@ -387,7 +389,7 @@ def _manifest(document: dict) -> list:
 
 
 def _plan_from_v1(document: dict, public: list | None = None) -> dict:
-    checked = normalize(document)
+    checked = runnable(document)
     ids = [row["id"] for row in checked.get("procedures") or [] if isinstance(row, dict) and row.get("id")]
     shown = list(ids if public is None else public)
     body = {
@@ -1045,6 +1047,15 @@ def compile_profile(profile: dict) -> dict:
     if _builtin_profile(profile):
         return {"ok": True, "builtin": True, "plan": None, "document": None, "diagnostics": [], "sources": {}}
     body = profile.get("procedures") if isinstance(profile.get("procedures"), dict) else {"version": 1, "procedures": []}
+    if "binding_version" in body:
+        from . import core_bridge
+        found = core_bridge.input_faults(body)
+        if found:
+            return {
+                "ok": False, "builtin": False, "plan": None, "document": None, "sources": {},
+                "diagnostics": [_diag(row["path"], row["message"], "INVALID") for row in found],
+            }
+        body = core_bridge.lower_inputs(body)
     procedures = [copy.deepcopy(row) for row in body.get("procedures") or [] if isinstance(row, dict)]
     resources = [copy.deepcopy(row) for row in body.get("resources") or [] if isinstance(row, dict)]
     sources: dict[str, str] = {}
@@ -1146,7 +1157,7 @@ def compile_profile(profile: dict) -> dict:
             own(str(row.get("id") or "die"), "sides", row["sides"], f"kit.{row.get('kind')}.{row.get('id')}.sides", low=1, high=max(2, int(row["sides"])))
     _lower_plays(procedures, resources, templates)
     templates = []
-    for key in ("fields", "templates", "places", "tables", "instruments"):
+    for key in ("fields", "templates", "places", "tables"):
         _refuse_stored(diagnostics, body, key)
     _refuse_stored(diagnostics, body, "abilities", root="behaviour")
     for row in conditions:
@@ -1174,6 +1185,9 @@ def compile_profile(profile: dict) -> dict:
         stored["cards"] = cards
     if tokens:
         stored["tokens"] = tokens
+    instruments = _copy_list(body, "instruments")
+    if instruments:
+        stored["instruments"] = instruments
     if facts:
         stored["facts"] = facts
     if time is not None:
@@ -1197,7 +1211,6 @@ def compile_profile(profile: dict) -> dict:
             "tables": tables,
             "zones": zones,
             "tracks": tracks,
-            "instruments": [],
             **stored,
             **limits,
         },
@@ -1217,6 +1230,8 @@ def compile_profile(profile: dict) -> dict:
         "presentation": {},
     }
     compiled = compile_document(document)
+    if body.get("journeys"):
+        _judge_journeys(body, compiled, any_written=bool(procedures))
     compiled["builtin"] = False
     compiled["document"] = document
     compiled["sources"] = sources
@@ -1229,6 +1244,22 @@ def compile_profile(profile: dict) -> dict:
         notes = book.get("advice") if isinstance(book.get("advice"), list) else []
         compiled["reading"] = keep_advice(reading(compiled), notes)
     return compiled
+
+
+def _judge_journeys(body: dict, compiled: dict, *, any_written: bool) -> None:
+    """Rust checks the Play tab's rules and turns them into the table's actions.
+
+    A book may hold only those, so having no written procedure is not a fault then.
+    """
+    from . import core_bridge
+
+    kept = compiled.get("diagnostics") or []
+    if not any_written:
+        kept = [row for row in kept if row.get("path") not in ("behaviour.procedures", "entry.start")]
+    for row in core_bridge.journeys("diagnose", body):
+        kept.append({**_diag(f"procedures.{row['path']}", row["message"], "INVALID"), "repair": row["repair"]})
+    compiled["diagnostics"] = kept
+    compiled["ok"] = not any(row.get("severity") == "error" for row in kept)
 
 
 def project_seats(compiled: dict) -> dict:
@@ -1371,7 +1402,7 @@ def compile_document(document: dict) -> dict:
         return compiled
     if version != 1:
         return {"ok": False, "diagnostics": [_diag("procedures.version", "version 1 or 2 is required", "INVALID")]}
-    found = diagnose(document)
+    found = publication_errors(document)
     if found:
         diagnostics = []
         for row in found:
@@ -1576,7 +1607,7 @@ def _require_public(plan: dict, procedure_id: str) -> None:
 # Anything else in definitions is refused, so a plan cannot publish without it.
 _EXECUTED_DEFINITIONS = {
     "resources", "tracks", "zones", "cards", "tokens", "conditions",
-    "time", "ends", "events", "sheet", "facts", "values",
+    "time", "ends", "events", "sheet", "facts", "values", "instruments",
 }
 
 
@@ -1686,7 +1717,7 @@ def diagnose_v2(document: dict) -> list:
     diags.extend(_unexecutable_definitions(document))
     if not diags:
         lowered = lower_v2(document)
-        for row in diagnose(lowered):
+        for row in publication_errors(lowered):
             item = dict(row)
             item["code"] = code_for(row)
             diags.append(item)
@@ -1708,6 +1739,9 @@ def lower_v2(document: dict) -> dict:
     values = document.get("values")
     if isinstance(values, list) and values:
         lowered["values"] = copy.deepcopy(values)
+    if any(isinstance(slot, dict) and "source" in slot
+           for proc in procedures if isinstance(proc, dict) for slot in proc.get("inputs") or []):
+        lowered["binding_version"] = 2
     return lowered
 
 
@@ -1782,6 +1816,7 @@ def document_from_parts(procedures: list, *, revision: str, definitions: dict) -
         sheet=definitions.get("sheet"),
         facts=definitions.get("facts"),
         values=definitions.get("values"),
+        instruments=definitions.get("instruments"),
     )
 
 

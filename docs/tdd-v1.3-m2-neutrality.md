@@ -4,7 +4,7 @@ Status — required design, implementation incomplete. This amends the [baseline
 
 ## Author contract
 
-A creator starts with a blank Book. In Engine values they declare a scope, type, initial value, constraints, visibility and optional source for each value. A sheet binding specifies the subject, typed source, stable field key, missing-value policy and whether it seeds once or is read at execution. Literal zero is a value. Absent optional bindings leave the authored initial value intact. An absent required value blocks the affected action with an actionable diagnostic. Never guess from a field name.
+A creator starts with a blank Book. In Engine values they declare a scope, type, initial value, constraints, visibility and optional source for each value. A sheet binding specifies the subject, typed source, stable field key, missing-value policy and whether it seeds once, is read at execution, or keeps the number itself. A number kept on the sheet is read before each action and written back when the action finishes. Literal zero is a value. Absent optional bindings leave the authored initial value intact. An absent required value blocks the affected action with an actionable diagnostic. Never guess from a field name.
 
 In the Book the author links a rule to an executable procedure. In Engine the author selects eligible actors and targets, conditions, typed inputs, costs, instruments, outcome branches, interruptions, effects and timing. Editing a reference changes the compiled dependency. Pure explanatory text has no consumer. Overview shows consumers, dangling links and simulated changes by seat. Studio must let authors create, inspect, change and remove every supported binding without hand-editing a file. Renaming a label preserves references. Deleting a referenced value blocks publication until repaired.
 
@@ -29,6 +29,14 @@ A personal resource with `"sheet": {"field": "sounding"}` reads the exact stable
 A live `adjust` step with `"target": "other"` requires its resource to declare both `"owner": "personal"` and `"other_write": true`. This permits that write only through an otherwise legal action. It grants no read access. Submission and resumption require a different living, visible player character at the acting seat’s location. A stale selection must leave the pending decision recoverable. The host must not expose private binding failures through another player’s refusal or replay log.
 
 These live examples remain subject to the publication gate. Unsupported typed imports must fail until Studio and rehearsal can preserve the same meaning.
+
+### Explicit numeric inputs
+
+A document with `"binding_version": 2` names the source of every number a player action takes: `{"name": "force", "type": "number", "source": {"ref": "resource.focus"}}`. The source is a declared resource or a numeric Engine value. A resource, value or sheet field that shares the input's name is unrelated.
+
+Rust checks the sources and resolves them before publication, rehearsal or play. A missing, unknown or repeated source is refused at that input. An action takes its numbers when it starts, before any cost is paid, and every step uses them, as an older document does. An internal procedure takes its numbers from its caller, and a caller cannot override a number that a player action reads for itself.
+
+A document with no binding version keeps its earlier contract, so an existing book or table plays as before. Studio can turn its shared names into chosen sources. New Studio documents start at version 2.
 
 ### Authored numeric checks
 

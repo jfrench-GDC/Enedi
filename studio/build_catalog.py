@@ -235,7 +235,8 @@ def project(profile: dict, says: dict) -> dict:
         "mechanics": {
             **(profile.get("rules") or {}),
             **({"procedures": profile["procedures"]} if isinstance(profile.get("procedures"), dict) else {}),
-            **({"catalogue": profile["mechanic_catalogue"]} if isinstance(profile.get("mechanic_catalogue"), list) else {}),
+            **({"catalogue": profile["mechanic_catalogue"]} if isinstance(profile.get("mechanic_catalogue"), list) and profile["mechanic_catalogue"] else {}),
+            **({"pinned_check": profile["pinned_check"]} if isinstance(profile.get("pinned_check"), dict) else {}),
         },
         "wait_lines": profile.get("wait") or {},
         **ruling_groups(profile),
@@ -522,6 +523,14 @@ def save_studio_book(draft: dict, says: dict) -> dict:
             profile["procedures"] = values.pop("procedures")
         if field == "mechanics":
             values.pop("catalogue", None)
+            if "pinned_check" in values:
+                pinned = values.pop("pinned_check")
+                if pinned is None:
+                    profile["pinned_check"] = None
+                elif not isinstance(pinned, dict) or pinned.get("version") != 1:
+                    raise ValueError("The pinned check must be a version 1 program.")
+                else:
+                    profile["pinned_check"] = pinned
         defaults = dict((current_or_source or {}).get(target) or {})
         author_sheet = str(profile.get("sheet") or family_sheet(str(profile.get("family") or "")) or "")
         # Allow die_kinds when the sheet's ruling defaults include them (Dicebound).
@@ -633,23 +642,46 @@ def preview_quorum(draft: dict) -> dict:
     The catalog's pool preview has no campaign, so the real engine runs on sample seats."""
     from dmcore.dice import Roller
     from dmcore.engine import Engine, EngineError
-    from dmcore.engines.quorum import DEFAULT_ATTENTION, DEFAULT_TICKS, MOVES, ROLES
-    from dmcore.state import Campaign, Entity, pin_declarative_runtime
+    from dmcore.engines.quorum import DEFAULT_ATTENTION, DEFAULT_TICKS, ROLES
+    from dmcore.frame_play import catalogue_program
+    from dmcore.state import Campaign, Entity, _spec_digest, pin_declarative_runtime
+    from dmcore import kernels
 
     move, role = draft["action"], draft["role"]
-    if move not in MOVES or role not in ROLES:
+    spec = kernels.validate(draft["kernels"])
+    rows = {row["id"]: row for row in spec["protocol"]["moves"]}
+    if move not in rows or role not in ROLES:
         raise ValueError("Choose a Quorum move and role to preview.")
+    op = rows[move].get("op") or {
+        "cite": "add_cites", "challenge": "open_challenge", "revise": "amend_warrant",
+        "propose": "insert_warrant", "retrieve": "reveal_fact", "seal": "seal_frame",
+        "pass": "wait",
+    }.get(move)
+    check = None
+    if any("op" in row for row in spec["protocol"]["moves"]):
+        from pathlib import Path
+
+        absorb = json.loads((Path(__file__).resolve().parents[1] / "engine" / "dmcore" / "checks" / "absorb.json").read_text(encoding="utf-8"))
+        pinned = {
+            "ruleset": "studio-quorum-preview", "family": "quorum",
+            "program": absorb["program"], "receipt": absorb.get("receipt", "outcome"),
+            "rules": dict(absorb["defaults"]),
+            "frame": catalogue_program("frame-v1", spec),
+        }
+        check = {"kind": "checks", "executor": "rust", "spec": pinned, "digest": _spec_digest(pinned)}
     campaign = Campaign("studio-preview", "studio-preview", "studio-quorum-preview",
-                        runtime=pin_declarative_runtime(draft["kernels"], "studio-preview"))
+                        runtime=pin_declarative_runtime(spec, "studio-preview", check=check))
     seat = Entity("sample", "pc", "Sample seat", {"role": role, "attention": DEFAULT_ATTENTION})
     partner = Entity("partner", "pc", "Partner seat", {"role": "composer"})
     fact = {"id": "signal", "text": "The relay is online."}
     warrant = {"id": "relay", "text": "The relay answered.", "author": "partner",
                "cites": ["signal"]}
     state = {"frame": [warrant], "ledger": [fact], "ticks": DEFAULT_TICKS, "opacity": 1,
+             "max_drift": 3, "drift": 0, "pulse": 1, "locked": False, "failed": False,
+             "fail_reason": "", "seals": {}, "challenges": [],
              "cache": [{"id": "relay-log", "text": "The relay logged an arrival."}],
              "acted_this_pulse": ["partner"]}
-    if move in ("cite", "revise"):
+    if op in ("add_cites", "amend_warrant"):
         state["challenges"] = [{"warrant": "relay", "by": "partner", "due_pulse": 1}]
     meta = Entity("__quorum__", "meta", "Quorum", state)
     campaign.entities = {entity.id: entity for entity in (seat, partner, meta)}
@@ -664,13 +696,13 @@ def preview_quorum(draft: dict) -> dict:
     before = snapshot()
     blocked = None
     fields = {
-        "propose": {"id": "arrival", "text": "An arrival was logged.", "cites": ["signal"]},
-        "challenge": {"warrant": "relay"},
-        "cite": {"warrant": "relay", "cites": ["signal"]},
-        "revise": {"warrant": "relay", "text": "The relay is online."},
+        "insert_warrant": {"id": "arrival", "text": "An arrival was logged.", "cites": ["signal"]},
+        "open_challenge": {"warrant": "relay"},
+        "add_cites": {"warrant": "relay", "cites": ["signal"]},
+        "amend_warrant": {"warrant": "relay", "text": "The relay is online."},
     }
     try:
-        engine.quorum_move(seat.id, move, **fields.get(move, {}))
+        engine.quorum_move(seat.id, move, **fields.get(op, {}))
     except EngineError as exc:
         blocked = str(exc)
     return {"before": before, "after": snapshot(), "blocked": blocked}

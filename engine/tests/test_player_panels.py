@@ -66,6 +66,11 @@ class TestPlayerPanelScaffold(unittest.TestCase):
             "packCards", "framedPack", "appendPlays", "pairs", "sortedPairs",
         ):
             self.assertIn(name, text)
+        self.assertIn("authored.waiting", text)
+        self.assertIn("wait-line", text)
+        dicebound = (PANELS / "dicebound.js").read_text(encoding="utf-8")
+        self.assertIn("wait-line", dicebound)
+        self.assertIn("waiting", dicebound)
 
     def test_engine_profiles_map_to_a_panel_family(self) -> None:
         family_ids = {family["id"] for family in FAMILIES}

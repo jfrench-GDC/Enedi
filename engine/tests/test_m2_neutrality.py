@@ -22,9 +22,9 @@ class MechanicalNeutrality(unittest.TestCase):
             "builtin": "amber brp coc7 contextbound d20 dicebound ember-lite fate fifth fitd "
                        "fourth gumshoe gurps icrpg ore osr quorum storyteller tiny",
             "authored": "vampire-masquerade world-of-darkness year-zero",
-            "declarative": "lantern-struggle relay-compact",
+            "declarative": "relay-compact",
             "book_only": "deathtodice ui-smoke-rites",
-            "procedures": "ash-ledger",
+            "procedures": "ash-ledger lantern-struggle",
         }
         from tests.test_m2_check_programs import MODES
 
@@ -55,8 +55,6 @@ class MechanicalNeutrality(unittest.TestCase):
                     saved = store.load_campaign(campaign.id)
                     self.assertEqual(saved.ruleset, name)
                     self.assertEqual(saved.runtime, campaign.runtime)
-                    if name == "lantern-struggle":
-                        self.assertEqual(saved.runtime["executor"], core_bridge.RUST)
                     if name in MODES:
                         pin = saved.runtime.get("check", saved.runtime)
                         self.assertEqual(pin["kind"], "checks")
@@ -456,3 +454,147 @@ class MechanicalNeutrality(unittest.TestCase):
                         execute_action({"type": "kernel_action", "actor": "pc", "action": "sail",
                                         "command_id": "depart"}, host)
                         self.assertEqual(panel(host, pc)["resources"][0]["current"], expected - 1)
+
+    def test_party_custom_fields_survive_construction_refusal_and_replay(self):
+        """M2.0: party custom fields seed the seated balance and survive replay."""
+        from tempfile import TemporaryDirectory
+
+        from dmcore.dice import Roller
+        from dmcore.engine import EngineError
+        from dmcore.playtest_stats import replay_playthrough
+
+        spend = _check("sound", "Sound")
+        spend["cost"] = [{"resource": "sounding", "amount": 1}]
+        spend["available"] = {"calc": "gte", "of": [{"ref": "resource.sounding"}, {"lit": 1}]}
+        doc = document([spend], revision="tide-fields", resources=[
+            {"id": "sounding", "label": "Sounding", "owner": "personal", "initial": 0,
+             "min": 0, "max": 9, "sheet": {"field": "tide"}},
+        ])
+        party = [
+            {"id": "mara", "name": "Mara", "fields": {"tide": 1}},
+            {"id": "bo", "name": "Bo", "fields": {"tide": 0}},
+        ]
+        scene = {
+            "id": "tide-fields", "title": "The sounding", "ruleset": "tide-fields",
+            "starting_location": "quay", "locations": [{"id": "quay", "name": "Quay"}],
+            "party": party,
+        }
+        with TemporaryDirectory() as directory, patch.object(
+            systems, "OVERLAY_DIR", Path(directory)
+        ), core_bridge.python_gameplay_disabled():
+            systems.save_profile({
+                "id": "tide-fields", "name": "Tide Fields", "family": "blank",
+                "procedures": doc, "procedures_intent": "replace",
+            })
+            path = str(Path(directory) / "campaign.sqlite")
+            with StateStore(path, enable_mirror=False) as store:
+                campaign = Scenario.from_dict(scene).build_campaign("tide-fields", seed=1)
+                self.assertEqual(campaign.entities["mara"].data.get("fields"), {"tide": 1})
+                self.assertEqual(campaign.entities["bo"].data.get("fields"), {"tide": 0})
+                campaign.seed = 1
+                campaign.deterministic = True
+                campaign.play_source = "human"
+                campaign.scenario_revision = store.upsert_scenario_version(
+                    "tide-fields", scene, source="play")
+                store.create_campaign(campaign)
+                engine = Engine(campaign, store=store, roller=Roller(seed=1))
+                mara = panel(engine, campaign.entities["mara"])
+                bo = panel(engine, campaign.entities["bo"])
+                self.assertEqual(next(r["current"] for r in mara["resources"] if r["id"] == "sounding"), 1)
+                self.assertEqual(next(r["current"] for r in bo["resources"] if r["id"] == "sounding"), 0)
+                self.assertFalse(next(a["blocked"] for a in mara["actions"] if a["id"] == "sound"))
+                self.assertTrue(next(a["blocked"] for a in bo["actions"] if a["id"] == "sound"))
+                before = dict(store.load_campaign("tide-fields").procedure_state or {})
+                with self.assertRaises(EngineError):
+                    execute_action({
+                        "type": "kernel_action", "actor": "bo", "action": "sound",
+                        "command_id": "unaffordable",
+                    }, engine)
+                self.assertEqual(store.load_campaign("tide-fields").procedure_state or {}, before)
+                self.assertEqual(engine.roller.history, [])
+            with StateStore(path, enable_mirror=False) as store:
+                replay = replay_playthrough(store, "tide-fields")
+                self.assertTrue(replay["ok"], replay)
+                restored = Engine(store.load_campaign("tide-fields"), store=store)
+                self.assertEqual(restored.campaign.entities["bo"].data.get("fields"), {"tide": 0})
+                self.assertTrue(next(
+                    a["blocked"] for a in panel(restored, restored.campaign.entities["bo"])["actions"]
+                    if a["id"] == "sound"
+                ))
+
+    def test_party_custom_tracks_survive_construction_and_seed_the_bound_balance(self):
+        """M2.0: party custom tracks seed the seated balance, including zero."""
+        from tempfile import TemporaryDirectory
+
+        from dmcore.procedures import construct
+
+        spend = construct("sail", "Sail", [
+            {"op": "adjust", "resource": "wind", "amount": {"lit": -1}},
+        ], available={"calc": "gte", "of": [{"ref": "resource.wind"}, {"lit": 1}]})
+        spend["player_action"] = True
+        doc = document([spend], revision="track-fields", resources=[
+            {"id": "wind", "label": "Wind", "owner": "personal", "initial": 3,
+             "min": 0, "max": 5, "sheet": {"track": "reserve"}},
+        ])
+        scene = {
+            "id": "track-fields", "title": "Crossing", "ruleset": "track-fields",
+            "starting_location": "quay", "locations": [{"id": "quay", "name": "Quay"}],
+            "party": [
+                {"id": "mara", "name": "Mara", "tracks": {"reserve": 2}},
+                {"id": "bo", "name": "Bo", "tracks": {"reserve": 0}},
+            ],
+        }
+        with TemporaryDirectory() as directory, patch.object(
+            systems, "OVERLAY_DIR", Path(directory)
+        ), core_bridge.python_gameplay_disabled():
+            systems.save_profile({
+                "id": "track-fields", "name": "Track Fields", "family": "blank",
+                "procedures": doc, "procedures_intent": "replace",
+            })
+            campaign = Scenario.from_dict(scene).build_campaign("track-fields", seed=1)
+            self.assertEqual(campaign.entities["mara"].data.get("tracks"), {"reserve": 2})
+            self.assertEqual(campaign.entities["bo"].data.get("tracks"), {"reserve": 0})
+            engine = Engine(campaign, store=StateStore(enable_mirror=False))
+            mara = panel(engine, campaign.entities["mara"])
+            bo = panel(engine, campaign.entities["bo"])
+            self.assertEqual(next(r["current"] for r in mara["resources"] if r["id"] == "wind"), 2)
+            self.assertEqual(next(r["current"] for r in bo["resources"] if r["id"] == "wind"), 0)
+            self.assertFalse(next(a["blocked"] for a in mara["actions"] if a["id"] == "sail"))
+            self.assertTrue(next(a["blocked"] for a in bo["actions"] if a["id"] == "sail"))
+
+    def test_character_choice_keeps_custom_fields_on_the_seated_sheet(self):
+        """M2.0: choosing a blank-book character keeps custom fields the seat reads."""
+        from tempfile import TemporaryDirectory
+
+        spend = _check("sound", "Sound")
+        spend["cost"] = [{"resource": "sounding", "amount": 1}]
+        spend["available"] = {"calc": "gte", "of": [{"ref": "resource.sounding"}, {"lit": 1}]}
+        doc = document([spend], revision="tide-choice", resources=[
+            {"id": "sounding", "label": "Sounding", "owner": "personal", "initial": 0,
+             "min": 0, "max": 9, "sheet": {"field": "tide"}},
+        ])
+        scene = {
+            "id": "tide-choice", "title": "The sounding", "ruleset": "tide-choice",
+            "starting_location": "quay", "locations": [{"id": "quay", "name": "Quay"}],
+            "party": [{"id": "pc", "name": "Traveller", "fields": {"tide": 0}}],
+        }
+        with TemporaryDirectory() as directory, patch.object(
+            systems, "OVERLAY_DIR", Path(directory)
+        ), core_bridge.python_gameplay_disabled():
+            systems.save_profile({
+                "id": "tide-choice", "name": "Tide Choice", "family": "blank",
+                "procedures": doc, "procedures_intent": "replace",
+                "character": {"fields": [
+                    {"id": "tide", "type": "number", "initial": 0, "min": 0, "max": 9},
+                ]},
+                "characters": [{"id": "mara", "name": "Mara", "traits": ["Curious"], "tide": 1}],
+            })
+            campaign = Scenario.from_dict(scene).build_campaign("tide-choice", seed=1)
+            self.assertFalse(campaign.entities["pc"].data.get("sheet_chosen"))
+            engine = Engine(campaign, store=StateStore(enable_mirror=False))
+            engine.choose_character("pc", "premade", premade="mara")
+            chosen = engine.campaign.entities["pc"]
+            self.assertEqual(chosen.data.get("fields"), {"tide": 1})
+            view = panel(engine, chosen)
+            self.assertEqual(next(r["current"] for r in view["resources"] if r["id"] == "sounding"), 1)
+            self.assertFalse(next(a["blocked"] for a in view["actions"] if a["id"] == "sound"))

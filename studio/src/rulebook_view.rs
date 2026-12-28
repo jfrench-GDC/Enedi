@@ -1207,18 +1207,22 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
             content = content.child(if locked {
                 read_field(k, label, &d.size.to_string())
             } else {
-                Field::new()
-                    .label(label)
-                    .control(
-                        NumberField::new(&s.rule_size_edit)
-                            .label(label)
-                            .integer()
-                            .range(range)
-                            .on_edit(|s: &mut Studio| &mut s.rule_size_edit)
-                            .on_change(|s: &mut Studio, _| s.write_rule_size())
-                            .build(k),
-                    )
-                    .build(k)
+                pickers::name_number_focus(
+                    Field::new()
+                        .label(label)
+                        .control(
+                            NumberField::new(&s.rule_size_edit)
+                                .label(label)
+                                .integer()
+                                .range(range)
+                                .on_edit(|s: &mut Studio| &mut s.rule_size_edit)
+                                .on_change(|s: &mut Studio, _| s.write_rule_size())
+                                .build(k),
+                        )
+                        .build(k)
+                        .key("rule-size"),
+                    "rule-size",
+                )
             });
         }
         "card" => {

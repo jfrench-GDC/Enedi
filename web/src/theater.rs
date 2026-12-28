@@ -49,9 +49,13 @@ pub fn face_key(gate: &Value) -> String {
     .to_string()
 }
 
+fn theater_object(value: Option<&Value>) -> Option<Value> {
+    value.filter(|item| item.is_object()).cloned()
+}
+
 pub fn pick_theater(state: &Value) -> Option<Value> {
-    let theater = state.get("last_theater").cloned();
-    let gate = state.get("last_gate").cloned();
+    let theater = theater_object(state.get("last_theater"));
+    let gate = theater_object(state.get("last_gate"));
     match (theater, gate) {
         (None, gate) => gate,
         (theater, None) => theater,
@@ -62,6 +66,115 @@ pub fn pick_theater(state: &Value) -> Option<Value> {
                 Some(gate)
             }
         }
+    }
+}
+
+/// What the theater shows for one die: the player's roll, the blow that answers
+/// it, or the omen it left behind.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Beat {
+    pub key: String,
+    pub face: Value,
+    pub omen: bool,
+}
+
+/// The dice waiting to be seen, in table order. Continue steps through them.
+pub fn beats(state: &Value) -> Vec<Beat> {
+    let mut queue: Vec<Beat> = Vec::new();
+    let faces = [
+        (pick_theater(state), false),
+        (theater_object(state.get("last_incoming")), false),
+        (theater_object(state.get("last_omen")), true),
+    ];
+    for (face, omen) in faces {
+        let Some(face) = face else { continue };
+        let key = if omen {
+            format!(
+                "omen {}",
+                serde_json::json!([face["d20"], face["name"], face["line"]])
+            )
+        } else {
+            // Two rolls can show the same numbers. The event tells them apart.
+            face.get("event_id")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| face_key(&face))
+        };
+        if queue.iter().all(|beat| beat.key != key) {
+            queue.push(Beat { key, face, omen });
+        }
+    }
+    queue
+}
+
+/// The first die this seat has not continued past.
+pub fn next_beat(state: &Value, seen: &[String]) -> Option<Beat> {
+    beats(state)
+        .into_iter()
+        .find(|beat| !seen.contains(&beat.key))
+}
+
+/// Remember a continued die, and forget the ones the table no longer holds.
+pub fn see_beat(state: &Value, seen: &[String]) -> Vec<String> {
+    let current = next_beat(state, seen).map(|beat| beat.key);
+    beats(state)
+        .into_iter()
+        .map(|beat| beat.key)
+        .filter(|key| seen.contains(key) || current.as_ref() == Some(key))
+        .collect()
+}
+
+/// Whose die this is. The player's own needs no label.
+pub fn die_kind(beat: &Beat) -> (&'static str, &'static str) {
+    let word = |key: &str| {
+        beat.face
+            .get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    let flag = |key: &str| beat.face.get(key).and_then(|v| v.as_bool()) == Some(true);
+    if beat.omen || word("die") == "red" {
+        ("red-die", "Red Die")
+    } else if word("die") == "boss" || word("tier") == "boss" {
+        ("boss-die", "Boss Die")
+    } else if flag("incoming") || flag("enemy") || word("kind") == "enemy_attack" {
+        ("enemy-die", "Enemy Die")
+    } else {
+        ("", "")
+    }
+}
+
+/// A boss throws two dice, and so does an omen thrown at a disadvantage.
+pub fn second_face(beat: &Beat) -> Option<String> {
+    let (kind, _) = die_kind(beat);
+    if kind != "boss-die" && kind != "red-die" {
+        return None;
+    }
+    let dice = beat.face.get("dice")?.as_array()?;
+    dice.get(1).map(json_text).filter(|text| !text.is_empty())
+}
+
+pub fn first_face(beat: &Beat) -> String {
+    if second_face(beat).is_some() {
+        return json_text(&beat.face["dice"][0]);
+    }
+    theater_face(&beat.face)
+}
+
+pub fn covered_html(beat: &Beat) -> String {
+    if beat.omen {
+        omen_brief(&beat.face)
+    } else {
+        brief_html(&beat.face, false)
+    }
+}
+
+pub fn settled_html(beat: &Beat) -> String {
+    if beat.omen {
+        omen_brief(&beat.face)
+    } else {
+        gate_html(&beat.face)
     }
 }
 
@@ -126,6 +239,7 @@ pub fn frames(gate: &Value) -> &'static [&'static str] {
                 D20_FRAMES
             }
         }
+        "protocol" => &[],
         _ => D20_FRAMES,
     }
 }
@@ -267,6 +381,17 @@ pub fn math_html(gate: &Value) -> String {
                 .unwrap_or("regular"))
         );
     }
+    if mode == "protocol" {
+        let note = gate
+            .get("note")
+            .and_then(|v| v.as_str())
+            .filter(|text| !text.is_empty())
+            .unwrap_or("The move resolved.");
+        return format!(
+            "<div class=\"gate\"><span class=\"pill\">{outcome}</span> {}</div>",
+            esc(note)
+        );
+    }
     let d20 = json_text(gate.get("d20").unwrap_or(&Value::Null));
     let total = json_text(gate.get("total").unwrap_or(&Value::Null));
     let target = json_text(
@@ -288,10 +413,15 @@ pub fn gate_html(gate: &Value) -> String {
 }
 
 pub fn omen_brief(omen: &Value) -> String {
-    let name = omen.get("name").and_then(|v| v.as_str()).unwrap_or("Omen");
+    let name = omen
+        .get("name")
+        .and_then(|v| v.as_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("Omen");
     let tier = omen
         .get("tier")
         .and_then(|v| v.as_str())
+        .filter(|tier| !tier.is_empty())
         .map(|tier| format!(" · {tier}"))
         .unwrap_or_default();
     format!(
@@ -306,6 +436,26 @@ pub fn omen_brief(omen: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn json_null_rolls_are_not_a_theater() {
+        let state = json!({
+            "last_theater": null,
+            "last_gate": null
+        });
+        assert!(
+            pick_theater(&state).is_none(),
+            "a fresh table with JSON null rolls must not open the theater"
+        );
+        let missing = json!({});
+        assert!(pick_theater(&missing).is_none());
+        let gate_only = json!({
+            "last_theater": null,
+            "last_gate": {"d20": 18, "outcome": "success", "action": "search"}
+        });
+        let picked = pick_theater(&gate_only).expect("a real gate still opens");
+        assert_eq!(picked["d20"], 18);
+    }
 
     #[test]
     fn a_fresh_gate_wins_over_a_stale_theater() {
@@ -331,11 +481,109 @@ mod tests {
     }
 
     #[test]
+    fn continue_keeps_the_same_roll_dismissed() {
+        let roll =
+            |d20: i64| json!({"last_gate": {"d20": d20, "outcome": "fail", "action": "check"}});
+        let seen = see_beat(&roll(4), &[]);
+        assert!(next_beat(&roll(4), &seen).is_none());
+        assert!(next_beat(&roll(18), &seen).is_some());
+        assert!(next_beat(&roll(4), &[]).is_some());
+    }
+
+    #[test]
+    fn continue_steps_from_the_blow_to_its_answer_to_the_omen() {
+        let state = json!({
+            "last_gate": {"d20": 12, "outcome": "success", "action": "Strike"},
+            "last_incoming": {"d20": 17, "outcome": "fail", "action": "Townsman", "event_id": "b"},
+            "last_omen": {"d20": 6, "name": "Fear", "line": "Your hands shake."}
+        });
+        let mut seen = Vec::new();
+        let mut shown = Vec::new();
+        while let Some(beat) = next_beat(&state, &seen) {
+            shown.push((beat.face["d20"].as_i64().unwrap(), beat.omen));
+            seen = see_beat(&state, &seen);
+        }
+        assert_eq!(shown, [(12, false), (17, false), (6, true)]);
+        assert!(
+            next_beat(&state, &seen).is_none(),
+            "a repaint must not reopen them"
+        );
+
+        // A new answer opens alone. The old roll and omen stay put away.
+        let mut later = state.clone();
+        later["last_incoming"]["event_id"] = json!("c");
+        assert_eq!(next_beat(&later, &seen).unwrap().key, "c");
+        let quiet = json!({"last_gate": null});
+        assert!(see_beat(&quiet, &seen).is_empty());
+    }
+
+    #[test]
+    fn an_omen_reads_as_its_own_die() {
+        let state = json!({"last_omen": {
+            "d20": 6, "name": "Fear", "tier": "minor", "line": "Your <hands> shake."}});
+        let beat = next_beat(&state, &[]).unwrap();
+        let html = settled_html(&beat);
+        assert!(
+            html.contains("Red Die") && html.contains("Fear · minor"),
+            "{html}"
+        );
+        assert!(html.contains("Your &lt;hands&gt; shake."), "{html}");
+        assert_eq!(theater_face(&beat.face), "6");
+    }
+
+    #[test]
+    fn each_die_says_whose_it_is() {
+        let state = json!({
+            "last_gate": {"d20": 12, "outcome": "success", "action": "Strike"},
+            "last_incoming": {"d20": 9, "dice": [9, 14], "tier": "boss", "incoming": true},
+            "last_omen": {"d20": 6, "dice": [6], "name": "", "tier": ""}
+        });
+        let shown: Vec<_> = beats(&state)
+            .iter()
+            .map(|beat| (die_kind(beat).1, first_face(beat), second_face(beat)))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("", "12".into(), None),
+                ("Boss Die", "9".into(), Some("14".into())),
+                ("Red Die", "6".into(), None)
+            ]
+        );
+        let omen = settled_html(&beats(&state)[2]);
+        assert!(omen.contains(">Omen</div>"), "{omen}");
+    }
+
+    #[test]
     fn an_older_theater_tick_cannot_overwrite_a_later_render() {
         assert!(theater_tick_applies(3, 3));
         assert!(
             !theater_tick_applies(2, 3),
             "a leaked tumble from an earlier gate must not write the later theater"
         );
+    }
+
+    #[test]
+    fn protocol_theater_does_not_invent_a_d20_line() {
+        let gate = json!({
+            "mode": "protocol",
+            "action": "Lodge",
+            "outcome": "success",
+            "natural": null,
+            "total": null,
+            "target": null,
+            "note": "digest a546d8c8b9a2; Pulse closed"
+        });
+        let html = math_html(&gate);
+        assert!(
+            !html.contains("d20"),
+            "a protocol move has no d20 faces: {html}"
+        );
+        assert!(html.contains("digest a546d8c8b9a2"), "{html}");
+        assert!(
+            frames(&gate).is_empty(),
+            "protocol theater must not tumble d20 faces"
+        );
+        assert_eq!(theater_face(&gate), "◇");
     }
 }

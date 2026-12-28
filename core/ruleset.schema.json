@@ -185,6 +185,14 @@
             "$ref": "#/$defs/BookLink"
           },
           "x-enedi-role": "executable"
+        },
+        "cards": {
+          "description": "Played cards, with the icons a pile reading counts. Empty when none are declared.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Card"
+          },
+          "x-enedi-role": "executable"
         }
       },
       "additionalProperties": false,
@@ -412,6 +420,14 @@
           ],
           "x-enedi-role": "executable"
         },
+        "per_character": {
+          "description": "Tracks are shared unless explicitly stored once per character.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-enedi-role": "executable"
+        },
         "visibility": {
           "description": "Who may see this balance. Absent keeps the current seat view.",
           "anyOf": [
@@ -437,7 +453,7 @@
           "x-enedi-role": "executable"
         },
         "read": {
-          "description": "Whether the sheet seeds once or is read at execution.",
+          "description": "Whether the sheet seeds once, is read at execution, or keeps the number itself.",
           "anyOf": [
             {
               "$ref": "#/$defs/ReadWhen"
@@ -495,7 +511,8 @@
       "type": "string",
       "enum": [
         "seed",
-        "execution"
+        "execution",
+        "linked"
       ]
     },
     "Die": {
@@ -578,6 +595,24 @@
             "symbol"
           ],
           "additionalProperties": false
+        },
+        {
+          "description": "Named pips on one character-die face. Numbers on an instrument still\nuse `Number`; a face's pip count is not its numerical roll value.",
+          "type": "object",
+          "properties": {
+            "pips": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "x-enedi-role": "executable"
+            }
+          },
+          "required": [
+            "pips"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -607,6 +642,25 @@
           "type": "array",
           "items": {
             "type": "string"
+          },
+          "x-enedi-role": "executable"
+        },
+        "opposed_icons": {
+          "description": "Only these icon totals may defend against an action targeting the owner.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-enedi-role": "executable"
+        },
+        "starts": {
+          "description": "Cards each actor starts with. Empty uses `cards` for every actor.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "x-enedi-role": "executable"
         }
@@ -1450,6 +1504,18 @@
             }
           ],
           "x-enedi-role": "executable"
+        },
+        "target": {
+          "description": "An explicit audience for actions that select someone in the scene.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcedureTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-enedi-role": "executable"
         }
       },
       "additionalProperties": false,
@@ -1499,6 +1565,14 @@
               "type": "array",
               "items": {
                 "$ref": "#/$defs/ChoiceOption"
+              },
+              "x-enedi-role": "executable"
+            },
+            "participants": {
+              "description": "Seats that answer together. Empty when only `seat` answers.",
+              "type": "array",
+              "items": {
+                "type": "string"
               },
               "x-enedi-role": "executable"
             }
@@ -1827,6 +1901,12 @@
             "window": {
               "$ref": "#/$defs/Window",
               "x-enedi-role": "executable"
+            },
+            "optional": {
+              "description": "A before or after window can always be passed. A reaction uses this\nflag: true lets the seat pass, false requires the play.",
+              "type": "boolean",
+              "default": true,
+              "x-enedi-role": "executable"
             }
           },
           "additionalProperties": false,
@@ -1911,6 +1991,102 @@
             "pass",
             "fail"
           ]
+        },
+        {
+          "description": "Store a compared margin. Later steps read the named result.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "diff",
+              "x-enedi-role": "executable"
+            },
+            "name": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "left": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            },
+            "right": {
+              "$ref": "#/$defs/Amount",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "name",
+            "left",
+            "right"
+          ]
+        },
+        {
+          "description": "Store a named number or boolean for a later branch.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "hold",
+              "x-enedi-role": "executable"
+            },
+            "name": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "kind": {
+              "type": "string",
+              "x-enedi-role": "executable"
+            },
+            "value": {
+              "$ref": "#/$defs/JsonExpr",
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "name",
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "description": "Run one effect list when a stored condition holds.",
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "when_calc",
+              "x-enedi-role": "executable"
+            },
+            "when": {
+              "$ref": "#/$defs/JsonExpr",
+              "x-enedi-role": "executable"
+            },
+            "pass": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "x-enedi-role": "executable"
+            },
+            "fail": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Effect"
+              },
+              "x-enedi-role": "executable"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "when",
+            "pass",
+            "fail"
+          ]
         }
       ]
     },
@@ -1938,6 +2114,32 @@
         "id",
         "label",
         "effects"
+      ]
+    },
+    "JsonExpr": {
+      "description": "A stored number, boolean, or condition the procedure names.",
+      "oneOf": [
+        {
+          "type": "object"
+        },
+        {
+          "type": "array"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
       ]
     },
     "Guard": {
@@ -2045,6 +2247,12 @@
         "lte"
       ]
     },
+    "ProcedureTarget": {
+      "type": "string",
+      "enum": [
+        "other_actor"
+      ]
+    },
     "Action": {
       "type": "object",
       "properties": {
@@ -2135,6 +2343,36 @@
         "procedure",
         "chapter",
         "entry"
+      ]
+    },
+    "Card": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "owner": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "label": {
+          "type": "string",
+          "x-enedi-role": "executable"
+        },
+        "icons": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "x-enedi-role": "executable"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "owner"
       ]
     },
     "Presentation": {

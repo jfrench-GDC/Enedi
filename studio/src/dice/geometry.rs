@@ -332,19 +332,21 @@ fn meshes() -> &'static [Mesh; 6] {
                 }
             }
         }
-        // A pentagonal antiprism; its dual is the pentagonal trapezohedron (the d10).
-        let mut anti: Vec<V> = Vec::new();
-        for j in 0..5 {
-            for z in [-1.0, 1.0] {
-                let t = 2.0 * std::f64::consts::PI * j as f64 / 5.0
-                    + if z > 0.0 {
-                        std::f64::consts::PI / 5.0
-                    } else {
-                        0.0
-                    };
-                anti.push([t.cos(), t.sin(), z * 0.46]);
-            }
-        }
+        // Same pentagonal antiprism as dice.js. The corners are the IEEE values
+        // Math.cos / Math.sin produce for these angles: a 1-ulp f64::cos drift
+        // rotates a d10 face and misses engine/tests/fixtures/dice-golden.json.
+        let anti = vec![
+            [1.0, 0.0, -0.46],
+            [0.8090169943749475, 0.5877852522924731, 0.46],
+            [0.30901699437494745, 0.9510565162951535, -0.46],
+            [-0.30901699437494734, 0.9510565162951536, 0.46],
+            [-0.8090169943749473, 0.5877852522924732, -0.46],
+            [-1.0, 1.2246467991473532e-16, 0.46],
+            [-0.8090169943749475, -0.587785252292473, -0.46],
+            [-0.30901699437494756, -0.9510565162951535, 0.46],
+            [0.30901699437494723, -0.9510565162951536, -0.46],
+            [0.8090169943749473, -0.5877852522924734, 0.46],
+        ];
         let ico = mesh(ico);
         [
             mesh(vec![

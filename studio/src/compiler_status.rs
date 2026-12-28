@@ -6,17 +6,26 @@
 //! no procedures still publishes the other definitions. A family ruleset is
 //! compiled by the Python profile compiler, which this process cannot call.
 //! Those pages say so. They do not invent a second compiler.
+//!
+//! A written procedure document the pin runs is compiled as that document.
+//! This page asks the Rust procedure diagnose before it calls the book ready.
 
 use enedi_core::document::compile_bundle;
 use rune::{El, col};
 use rune_kit::Kit;
 use serde_json::{Map, Value, json};
+use std::cell::RefCell;
 
 use crate::model::{Book, Studio};
 use crate::shell;
 
+thread_local! {
+    static PROCEDURE_FAULTS: RefCell<Option<(String, Vec<Fault>)>> = const { RefCell::new(None) };
+}
+
 pub const UNAVAILABLE: &str = "This ruleset is compiled by the Python profile compiler. Studio cannot call that compiler from here, so these counts, Runs badges, and offered actions are not taken from a second compiler.";
 
+#[derive(Debug)]
 pub enum CompilerView {
     /// The document compiler published a plan.
     Ready {
@@ -33,7 +42,7 @@ pub enum CompilerView {
     Unavailable,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Fault {
     pub code: String,
     /// Dotted field path. Empty when the importer reported a document error.
@@ -52,9 +61,65 @@ pub fn view(s: &Studio) -> CompilerView {
     let mut procedures = s.mechanic("procedures").unwrap_or_else(|| json!({}));
     if let Some(object) = procedures.as_object_mut() {
         crate::procedure_ui::author::apply_sheet(s, object);
+        // The Play tab's rules have their own checks and become actions of their own.
+        if object
+            .remove("journeys")
+            .is_some_and(|held| !held.is_null())
+        {
+            return with_journeys(s, compile(book, procedures));
+        }
     }
+    compile(book, procedures)
+}
+
+fn with_journeys(s: &Studio, rest: CompilerView) -> CompilerView {
+    match (crate::procedure_ui::journeys_page::compiled(s), rest) {
+        (Err(found), _) => CompilerView::Faults(
+            found
+                .into_iter()
+                .map(|problem| Fault {
+                    code: "INVALID".into(),
+                    message: format!("{} {}", problem.message, problem.repair),
+                    path: problem.path,
+                })
+                .collect(),
+        ),
+        (
+            Ok(made),
+            CompilerView::Ready {
+                procedures,
+                values,
+                mut actions,
+                mut authored,
+            },
+        ) => {
+            let shown = s.open_book_doc().is_some_and(player_shows_actions);
+            if shown {
+                actions.extend(made.iter().cloned());
+            }
+            let procedures = procedures + made.len();
+            authored.extend(made);
+            CompilerView::Ready {
+                procedures,
+                values,
+                actions,
+                authored,
+            }
+        }
+        (Ok(_), refused) => refused,
+    }
+}
+
+fn compile(book: &Book, procedures: Value) -> CompilerView {
     let source = authored_source(book, &procedures);
-    ready_bundle(&compile_bundle(&source))
+    let bundle = compile_bundle(&source);
+    if bundle.get("ok").and_then(Value::as_bool) == Some(true) {
+        if bundle.get("scope").and_then(Value::as_str) == Some("procedure_document") {
+            return procedure_ready(book, &procedures).unwrap_or_else(|| ready_bundle(&bundle));
+        }
+        return ready_bundle(&bundle);
+    }
+    procedure_view(book, &procedures, &bundle).unwrap_or_else(|| ready_bundle(&bundle))
 }
 
 /// Actions a seat can start. `None` when the compiler did not produce a plan.
@@ -193,6 +258,199 @@ fn layout_from_screens(screens: &crate::model::Screens) -> Option<Value> {
     }))
 }
 
+/// A procedure document the pin runs is ready only when the procedure
+/// validator accepts it. Kit, world, and book faults still refuse the plan.
+fn procedure_ready(book: &Book, procedures: &Value) -> Option<CompilerView> {
+    if procedures
+        .get("procedures")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty)
+    {
+        return None;
+    }
+    let diagnosed = diagnose_procedures(procedures)?;
+    if !diagnosed.is_empty() {
+        return Some(CompilerView::Faults(diagnosed));
+    }
+    let authored = player_rows(procedures);
+    let actions = if player_shows_actions(book) {
+        authored.clone()
+    } else {
+        Vec::new()
+    };
+    Some(CompilerView::Ready {
+        procedures: procedures["procedures"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or(0),
+        values: document_values(book, procedures),
+        actions,
+        authored,
+    })
+}
+
+/// When the imported-check compiler is the only refusal, the procedure pin is
+/// the runtime. Kit, world, and book faults still refuse the plan.
+fn procedure_view(book: &Book, procedures: &Value, bundle: &Value) -> Option<CompilerView> {
+    let rows = bundle.get("diagnostics").and_then(Value::as_array)?;
+    if rows.is_empty() {
+        return None;
+    }
+    let faults = faults_from(rows);
+    if faults.iter().any(|fault| !procedure_import_fault(fault)) {
+        return None;
+    }
+    if procedures
+        .get("procedures")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty)
+    {
+        return None;
+    }
+    let diagnosed = diagnose_procedures(procedures)?;
+    if !diagnosed.is_empty() {
+        return Some(CompilerView::Faults(diagnosed));
+    }
+    let authored = player_rows(procedures);
+    let actions = if player_shows_actions(book) {
+        authored.clone()
+    } else {
+        Vec::new()
+    };
+    Some(CompilerView::Ready {
+        procedures: procedures["procedures"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or(0),
+        values: document_values(book, procedures),
+        actions,
+        authored,
+    })
+}
+
+fn procedure_import_fault(fault: &Fault) -> bool {
+    fault.path == "/procedures"
+        || fault.path.starts_with("/procedures/")
+        || fault.path == "procedures"
+        || fault.path.starts_with("procedures.")
+}
+
+fn faults_from(rows: &[Value]) -> Vec<Fault> {
+    rows.iter()
+        .map(|row| {
+            let code = row
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("error")
+                .to_string();
+            let path = row
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let text = row
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("The compiler refused this document.");
+            Fault {
+                code,
+                path: path.clone(),
+                message: if path.is_empty() {
+                    text.to_string()
+                } else {
+                    format!("{path} {text}")
+                },
+            }
+        })
+        .collect()
+}
+
+fn player_rows(procedures: &Value) -> Vec<(String, String)> {
+    procedures["procedures"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("player_action").and_then(Value::as_bool) != Some(false))
+        .filter_map(|row| {
+            let id = row.get("id")?.as_str()?.to_string();
+            let label = row
+                .get("label")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .unwrap_or(id.as_str())
+                .to_string();
+            Some((id, label))
+        })
+        .collect()
+}
+
+fn player_shows_actions(book: &Book) -> bool {
+    if book.screens.player.is_empty() {
+        return true;
+    }
+    book.screens.player.iter().any(|zone| {
+        zone.blocks
+            .iter()
+            .any(|block| block.id == "actions" || block.id == "authored_actions")
+    })
+}
+
+fn document_values(book: &Book, procedures: &Value) -> usize {
+    let mut count = 0;
+    for key in [
+        "resources",
+        "tracks",
+        "zones",
+        "cards",
+        "dice",
+        "values",
+        "facts",
+        "conditions",
+        "tokens",
+    ] {
+        count += procedures[key].as_array().map(Vec::len).unwrap_or(0);
+    }
+    count += book
+        .character
+        .get("fields")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    count
+}
+
+fn diagnose_procedures(document: &Value) -> Option<Vec<Fault>> {
+    let key = document.to_string();
+    if let Some(cached) = PROCEDURE_FAULTS.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|(have, _)| have == &key)
+            .map(|(_, faults)| faults.clone())
+    }) {
+        return Some(cached);
+    }
+    let found = validate_procedures(document);
+    PROCEDURE_FAULTS.with(|slot| {
+        *slot.borrow_mut() = Some((key, found.clone()));
+    });
+    Some(found)
+}
+
+fn validate_procedures(document: &Value) -> Vec<Fault> {
+    enedi_core::procedure_diagnose::diagnose(document)
+        .into_iter()
+        .map(|row| Fault {
+            code: "INVALID".into(),
+            path: row.path.clone(),
+            message: if row.path.is_empty() {
+                row.message
+            } else {
+                format!("{} {}", row.path, row.message)
+            },
+        })
+        .collect()
+}
+
 fn ready_bundle(bundle: &Value) -> CompilerView {
     if bundle.get("ok").and_then(Value::as_bool) != Some(true) {
         let rows = bundle
@@ -296,6 +554,7 @@ mod tests {
     fn glance() -> Value {
         json!({
             "version": 1,
+            "revision": "1",
             "procedures": [{
                 "id": "glance",
                 "label": "Glance",
@@ -503,6 +762,64 @@ mod tests {
         };
         assert_eq!(procedures, 0);
         assert!(values >= 1, "the lamp's light was dropped");
+    }
+
+    fn wave3_score() -> Value {
+        json!({
+            "version": 1,
+            "revision": "studio-1",
+            "resources": [
+                {"id": "mark", "label": "Mark", "min": 0, "max": 4, "initial": 0, "owner": "personal"}
+            ],
+            "procedures": [{
+                "id": "score",
+                "label": "Score",
+                "player_action": true,
+                "steps": [
+                    {"op": "roll", "as": "die", "count": {"lit": 3}, "sides": 10,
+                     "mode": "successes", "success_at": {"lit": 6}, "keep": "highest", "keep_n": 2},
+                    {"op": "set", "name": "hits", "type": "number",
+                     "value": {"read": "die", "reading": "successes"}},
+                    {"op": "set", "name": "half", "type": "number",
+                     "value": {"calc": "half", "of": [{"ref": "hits"}], "round": "floor"}},
+                    {"op": "adjust", "resource": "mark", "set": {"ref": "half"}}
+                ]
+            }]
+        })
+    }
+
+    #[test]
+    fn compiler_keeps_a_wave3_procedure_document_ready() {
+        let mut studio = open_blank("Compiler Wave");
+        studio.set_mechanic("procedures", wave3_score());
+        let actions = ready_actions(&studio);
+        assert_eq!(actions, vec![("score".into(), "Score".into())]);
+        let source = authored_source(
+            studio.open_book_doc().expect("open"),
+            &studio.mechanic("procedures").expect("procedures"),
+        );
+        let imported = compile_bundle(&source);
+        assert_eq!(imported["ok"], json!(true), "{}", imported["diagnostics"]);
+        assert_eq!(imported["scope"], json!("procedure_document"));
+        let narrow = enedi_core::migration::import_checks(&source).expect("procedure document");
+        assert_eq!(narrow["scope"], json!("procedure_document"));
+    }
+
+    #[test]
+    fn compiler_names_a_procedure_fault_the_runtime_refuses() {
+        let mut studio = open_blank("Compiler Fault");
+        let mut document = wave3_score();
+        document["procedures"][0]["steps"][0]["mode"] = json!("sideways");
+        studio.set_mechanic("procedures", document);
+        let CompilerView::Faults(faults) = view(&studio) else {
+            panic!("an unknown die reading is not a plan");
+        };
+        assert!(
+            faults
+                .iter()
+                .any(|fault| fault.message.contains("unknown die reading")),
+            "{faults:?}"
+        );
     }
 
     #[test]

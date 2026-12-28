@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use crate::html::{esc, json_i64, json_text, signed};
-use crate::ui::{self, chip, pack, ratings, stat, track};
+use crate::ui::{self, chip, pack, ratings, stat, suggest_chip, track};
 
 pub const FAMILIES: [&str; 18] = [
     "dicebound",
@@ -205,7 +205,97 @@ pub fn hands(state: &Value) -> Option<String> {
     }
 }
 
+pub fn place_brief(state: &Value) -> String {
+    let location = state.get("location").unwrap_or(&Value::Null);
+    let name = location
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("Here");
+    let desc = location
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let system = system_of(state);
+    let line = if resolve(&system) == Some("quorum") {
+        quorum_place_line(state, desc)
+    } else {
+        desc.to_string()
+    };
+    format!(
+        "<div class=\"room-name\">{}</div><p>{}</p>",
+        esc(name),
+        esc(&line)
+    )
+}
+
+fn quorum_place_line(state: &Value, authored: &str) -> String {
+    let frame = state
+        .pointer("/quorum/frame")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if frame.is_empty() {
+        return authored.to_string();
+    }
+    let lines: Vec<String> = frame.iter().map(quorum_warrant_line).collect();
+    let n = lines.len();
+    let summary = if n == 1 {
+        "Frame: 1 warrant".to_string()
+    } else {
+        format!("Frame: {n} warrants")
+    };
+    if lines.iter().all(|line| line.is_empty()) {
+        summary
+    } else {
+        format!("{summary}. {}", lines.join(" · "))
+    }
+}
+
+fn quorum_warrant_line(warrant: &Value) -> String {
+    let text = warrant
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let id = warrant
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let body = if !text.is_empty() { text } else { id };
+    if body.is_empty() {
+        return String::new();
+    }
+    let cites: Vec<&str> = warrant
+        .get("cites")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_str)
+                .filter(|cite| !cite.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let cite = if !cites.is_empty() {
+        cites.join(", ")
+    } else if warrant.get("gap").and_then(Value::as_bool).unwrap_or(false) {
+        "GAP".to_string()
+    } else {
+        "—".to_string()
+    };
+    format!("{body} [{cite}]")
+}
+
 pub fn play(state: &Value, actions: &str) -> String {
+    // An authored panel carries its own wait line. Every other family gets it here,
+    // so a parked roll always shows the seat how to go on.
+    if state.get("authored").is_some_and(Value::is_object) {
+        return family_strip(state, actions);
+    }
+    format!("{}{}", ui::roll_wait(state), family_strip(state, actions))
+}
+
+fn family_strip(state: &Value, actions: &str) -> String {
     let system = system_of(state);
     let Some(family) = resolve(&system) else {
         return actions.to_string();
@@ -341,15 +431,27 @@ fn dicebound_play(state: &Value) -> String {
         .get("look")
         .and_then(Value::as_str)
         .unwrap_or("Look harder");
-    let mut chips = if vision < 1 {
+    let waiting = state
+        .get("waiting")
+        .and_then(Value::as_str)
+        .or_else(|| state.pointer("/authored/waiting").and_then(Value::as_str))
+        .unwrap_or("")
+        .trim();
+    let held = !waiting.is_empty();
+    let mut chips = if held {
+        String::new()
+    } else {
+        chip("Roll", &serde_json::json!({"type": "roll_round"}), false)
+    };
+    chips.push_str(&if vision < 1 {
         chip(
             &format!("{look} · needs Vision 1"),
             &serde_json::json!({}),
             true,
         )
     } else {
-        chip(look, &serde_json::json!({"type": "look"}), false)
-    };
+        chip(look, &serde_json::json!({"type": "look"}), held)
+    });
     if let Some(places) = state.get("places").and_then(Value::as_array) {
         for place in places {
             if place.get("closer") != Some(&Value::Bool(true)) {
@@ -359,10 +461,16 @@ fn dicebound_play(state: &Value) -> String {
                 continue;
             };
             let name = place.get("name").and_then(Value::as_str).unwrap_or(id);
+            let short = place.get("affordable") == Some(&Value::Bool(false));
+            let label = if short {
+                format!("{name} · {}", closer_cost(place))
+            } else {
+                name.to_string()
+            };
             chips.push_str(&chip(
-                name,
+                &label,
                 &serde_json::json!({"type": "examine", "feature": id}),
-                place.get("affordable") == Some(&Value::Bool(false)),
+                held || short,
             ));
         }
     }
@@ -372,7 +480,7 @@ fn dicebound_play(state: &Value) -> String {
             .and_then(Value::as_str)
             .unwrap_or("Bare fist"),
         &serde_json::json!({"type": "kernel_action", "action": "strike"}),
-        false,
+        held,
     ));
     plays_block(&chips)
 }
@@ -488,21 +596,40 @@ fn ore_you(pc: &Value) -> String {
     body
 }
 
+/// What a closer look is short of, so a greyed-out place says why.
+fn closer_cost(place: &Value) -> String {
+    let mut needs: Vec<String> = place
+        .get("cost")
+        .and_then(Value::as_object)
+        .map(|cost| {
+            cost.iter()
+                .map(|(name, n)| format!("{name} {}", json_i64(n)))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(tool) = place.get("requires_name").and_then(Value::as_str) {
+        needs.push(tool.to_string());
+    }
+    if needs.is_empty() {
+        "not available now".into()
+    } else {
+        format!("needs {}", needs.join(", "))
+    }
+}
+
 fn ore_play(state: &Value) -> String {
     let pc = pc_of(state);
-    let mut chips = chip("Declare set", &serde_json::json!({}), true)
-        + &chip("Strike", &serde_json::json!({}), true);
+    let mut chips = suggest_chip("Declare set", "I declare a set: …")
+        + &suggest_chip("Strike", "I Strike with …");
     for (name, n) in sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)))
         .into_iter()
         .filter(|(_, v)| v.parse::<f64>().unwrap_or(0.0) > 0.0)
         .take(8)
     {
-        chips.push_str(&chip(
+        chips.push_str(&suggest_chip(
             &format!("Declare · {name}"),
-            &serde_json::json!({}),
-            true,
+            &format!("I declare {name} ({n}d) to …"),
         ));
-        let _ = n;
     }
     plays_block(&chips)
 }
@@ -542,11 +669,11 @@ fn fitd_play(state: &Value) -> String {
     let mut chips = String::new();
     for (name, value) in pairs(&raw) {
         if value.parse::<f64>().unwrap_or(0.0) > 0.0 {
-            chips.push_str(&chip(&name, &serde_json::json!({}), true));
+            chips.push_str(&suggest_chip(&name, &format!("I {name} to …")));
         }
     }
-    chips.push_str(&chip("Resist", &serde_json::json!({}), true));
-    chips.push_str(&chip("Push", &serde_json::json!({}), true));
+    chips.push_str(&suggest_chip("Resist", "I resist with …"));
+    chips.push_str(&suggest_chip("Push", "I push myself to …"));
     plays_block(&chips)
 }
 
@@ -583,11 +710,11 @@ fn gumshoe_hands(state: &Value) -> String {
             .unwrap_or(&Value::Null),
     ) {
         let n = raw.parse::<i64>().unwrap_or(0);
-        chips.push_str(&chip(
-            &if n > 0 { format!("{name} ({n})") } else { name },
-            &serde_json::json!({}),
-            n <= 0,
-        ));
+        chips.push_str(&if n > 0 {
+            suggest_chip(&format!("{name} ({n})"), &format!("Spend 1 {name} to …"))
+        } else {
+            chip(&format!("{name} · none left"), &serde_json::json!({}), true)
+        });
     }
     section(
         system_of(state)
@@ -606,10 +733,9 @@ fn gumshoe_play(state: &Value) -> String {
             .or_else(|| pc.get("skills"))
             .unwrap_or(&Value::Null),
     ) {
-        chips.push_str(&chip(
+        chips.push_str(&suggest_chip(
             &format!("Investigate · {name}"),
-            &serde_json::json!({}),
-            true,
+            &format!("Look with {name}"),
         ));
     }
     plays_block(&chips)
@@ -636,10 +762,10 @@ fn osr_you(pc: &Value) -> String {
 
 fn osr_play(_state: &Value) -> String {
     plays_block(
-        &(chip("Attack", &serde_json::json!({}), true)
-            + &chip("Search", &serde_json::json!({}), true)
-            + &chip("Listen", &serde_json::json!({}), true)
-            + &chip("Force door", &serde_json::json!({}), true)),
+        &(suggest_chip("Attack", "Attack …")
+            + &suggest_chip("Search", "Search the room …")
+            + &suggest_chip("Listen", "Listen at the door …")
+            + &suggest_chip("Force door", "Force the door …")),
     )
 }
 
@@ -659,15 +785,15 @@ fn tiny_you(pc: &Value) -> String {
 
 fn tiny_chips() -> String {
     [
-        "Test",
-        "Attack",
-        "Test + Advantage",
-        "Attack + Advantage",
-        "Focus",
-        "Evade",
+        ("Test", "I make a test"),
+        ("Attack", "I attack"),
+        ("Test + Advantage", "I make a test with advantage"),
+        ("Attack + Advantage", "I attack with advantage"),
+        ("Focus", "I focus"),
+        ("Evade", "I evade"),
     ]
     .into_iter()
-    .map(|label| chip(label, &serde_json::json!({}), true))
+    .map(|(label, line)| suggest_chip(label, line))
     .collect()
 }
 
@@ -719,10 +845,9 @@ fn icrpg_play(state: &Value) -> String {
     let mut chips = String::new();
     if let Some(map) = mods.as_object() {
         for key in map.keys() {
-            chips.push_str(&chip(
+            chips.push_str(&suggest_chip(
                 &format!("Attempt {key}"),
-                &serde_json::json!({}),
-                true,
+                &format!("I attempt with {key}"),
             ));
         }
     }
@@ -759,7 +884,7 @@ fn gurps_play(state: &Value) -> String {
         let chips = skills
             .iter()
             .take(12)
-            .map(|(name, _)| chip(name, &serde_json::json!({}), true))
+            .map(|(name, _)| suggest_chip(name, &format!("I use {name}")))
             .collect::<String>();
         block.push_str(&section("Skills", &plays_block(&chips)));
     }
@@ -780,12 +905,12 @@ fn d20_you(pc: &Value) -> String {
 
 fn d20_play(state: &Value) -> String {
     let pc = pc_of(state);
-    let mut chips = chip("Attack", &serde_json::json!({}), true);
+    let mut chips = suggest_chip("Attack", "Attack …");
     for (name, _) in sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)))
         .into_iter()
         .take(12)
     {
-        chips.push_str(&chip(&name, &serde_json::json!({}), true));
+        chips.push_str(&suggest_chip(&name, &format!("Check {name} …")));
     }
     plays_block(&chips)
 }
@@ -808,7 +933,18 @@ fn fourth_hands(state: &Value) -> String {
         &format!(
             "{}<div class=\"hand\">{}</div>",
             track("Healing surges", &Value::from(cur), &Value::from(max), ""),
-            chip("Spend healing surge", &serde_json::json!({}), cur <= 0)
+            if cur > 0 {
+                suggest_chip(
+                    "Spend healing surge",
+                    "Spend a healing surge to regain hit points.",
+                )
+            } else {
+                chip(
+                    "Spend healing surge · none left",
+                    &serde_json::json!({}),
+                    true,
+                )
+            }
         ),
     )
 }
@@ -829,14 +965,14 @@ fn fifth_you(pc: &Value) -> String {
 
 fn fifth_play(state: &Value) -> String {
     let pc = pc_of(state);
-    let mut chips = chip("Check", &serde_json::json!({}), true)
-        + &chip("Attack", &serde_json::json!({}), true)
-        + &chip("Save", &serde_json::json!({}), true);
+    let mut chips = suggest_chip("Check", "Check …")
+        + &suggest_chip("Attack", "Attack …")
+        + &suggest_chip("Save", "Save …");
     for (name, _) in sorted_num(pairs(pc.get("skills").unwrap_or(&Value::Null)))
         .into_iter()
         .take(10)
     {
-        chips.push_str(&chip(&name, &serde_json::json!({}), true));
+        chips.push_str(&suggest_chip(&name, &format!("Check {name} …")));
     }
     plays_block(&chips)
 }
@@ -910,7 +1046,10 @@ fn quorum_you(pc: &Value) -> String {
         esc(pc.get("name").and_then(Value::as_str).unwrap_or("You")),
         stat(
             "Role",
-            pc.get("role").unwrap_or(&Value::String("—".into())),
+            pc.get("role_label")
+                .filter(|value| value.as_str().is_some_and(|label| !label.is_empty()))
+                .or_else(|| pc.get("role"))
+                .unwrap_or(&Value::String("—".into())),
             ""
         ),
         stat(
@@ -978,18 +1117,177 @@ fn quorum_hands(state: &Value) -> String {
     )
 }
 
+fn quorum_offer<'a>(state: &'a Value, op: &str) -> Option<&'a Value> {
+    state
+        .pointer("/quorum/offers")?
+        .as_array()?
+        .iter()
+        .find(|row| row.get("op").and_then(Value::as_str) == Some(op))
+}
+
+fn quorum_move_id(state: &Value, op: &str, fallback: &str) -> String {
+    quorum_offer(state, op)
+        .and_then(|row| row.get("id").and_then(Value::as_str))
+        .filter(|id| !id.is_empty())
+        .unwrap_or(fallback)
+        .to_string()
+}
+
+/// Why the rules refuse this move now. An older table sends no reason.
+fn quorum_refusal<'a>(state: &'a Value, op: &str) -> Option<&'a str> {
+    let offer = quorum_offer(state, op)?;
+    (offer.get("blocked").and_then(Value::as_bool) == Some(true)).then(|| {
+        offer
+            .get("reason")
+            .and_then(Value::as_str)
+            .filter(|reason| !reason.is_empty())
+            .unwrap_or("Not available now")
+    })
+}
+
+fn quorum_move_label(id: &str) -> String {
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 fn quorum_play(state: &Value) -> String {
-    let _ = state;
-    section(
-        "Protocol moves",
-        &plays_block(
-            &(chip("Propose", &serde_json::json!({}), true)
-                + &chip("Challenge", &serde_json::json!({}), true)
-                + &chip("Cite", &serde_json::json!({}), true)
-                + &chip("Retrieve", &serde_json::json!({"type":"retrieve"}), false)
-                + &chip("Pass", &serde_json::json!({"type":"pass"}), false)),
+    let insert = quorum_move_id(state, "insert_warrant", "propose");
+    let cite = quorum_move_id(state, "add_cites", "cite");
+    let challenge = quorum_move_id(state, "open_challenge", "challenge");
+    let revise = quorum_move_id(state, "amend_warrant", "revise");
+    let retrieve = quorum_move_id(state, "reveal_fact", "retrieve");
+    let seal = quorum_move_id(state, "seal_frame", "seal");
+    let wait = quorum_move_id(state, "wait", "pass");
+    let frame = state
+        .pointer("/quorum/frame")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let first_warrant = frame
+        .first()
+        .and_then(|row| row.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let frame_label = state
+        .pointer("/quorum/desk/frame_label")
+        .and_then(Value::as_str)
+        .filter(|label| !label.is_empty())
+        .unwrap_or("Frame");
+    let frame_head = if frame.is_empty() {
+        frame_label.to_string()
+    } else if frame.len() == 1 {
+        format!("{frame_label} · 1 warrant")
+    } else {
+        format!("{frame_label} · {} warrants", frame.len())
+    };
+    let frame_body = if frame.is_empty() {
+        format!(
+            "<p class=\"empty-line\">Frame blank — {} a warrant.</p>",
+            esc(&insert)
+        )
+    } else {
+        list_block(
+            &frame
+                .iter()
+                .map(quorum_warrant_line)
+                .collect::<Vec<String>>(),
+        )
+    };
+    let target = quorum_offer(state, "open_challenge")
+        .and_then(|row| row.get("targets").and_then(Value::as_array))
+        .and_then(|rows| rows.first().and_then(Value::as_str))
+        .unwrap_or(first_warrant);
+    let challenge_spec = if target.is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::json!({"type": challenge, "warrant": target})
+    };
+    let revise_line = if first_warrant.is_empty() {
+        format!("I {revise} a warrant on the Frame")
+    } else {
+        format!("I {revise} warrant {first_warrant}")
+    };
+    let write = |op: &str, id: &str, line: &str| {
+        let label = quorum_move_label(id);
+        if quorum_refusal(state, op).is_some() {
+            chip(&label, &serde_json::json!({}), true)
+        } else {
+            suggest_chip(&label, line)
+        }
+    };
+    let play = |op: &str, id: &str, spec: Value, blocked: bool| {
+        chip(
+            &quorum_move_label(id),
+            &spec,
+            blocked || quorum_refusal(state, op).is_some(),
+        )
+    };
+    let chips = [
+        write(
+            "insert_warrant",
+            &insert,
+            &format!("I {insert} a warrant: "),
         ),
-    )
+        play(
+            "open_challenge",
+            &challenge,
+            challenge_spec,
+            target.is_empty(),
+        ),
+        write(
+            "add_cites",
+            &cite,
+            &format!("I {cite} Ledger facts onto a warrant"),
+        ),
+        write("amend_warrant", &revise, &revise_line),
+        play(
+            "reveal_fact",
+            &retrieve,
+            serde_json::json!({"type": retrieve}),
+            false,
+        ),
+        play(
+            "seal_frame",
+            &seal,
+            serde_json::json!({"type": seal}),
+            false,
+        ),
+        play("wait", &wait, serde_json::json!({"type": wait}), false),
+    ]
+    .concat();
+    // One line per reason, naming the moves it stops.
+    let mut reasons: Vec<(&str, Vec<String>)> = Vec::new();
+    for (op, id) in [
+        ("insert_warrant", &insert),
+        ("open_challenge", &challenge),
+        ("add_cites", &cite),
+        ("amend_warrant", &revise),
+        ("reveal_fact", &retrieve),
+        ("seal_frame", &seal),
+        ("wait", &wait),
+    ] {
+        if let Some(reason) = quorum_refusal(state, op) {
+            let label = quorum_move_label(id);
+            match reasons.iter_mut().find(|(said, _)| *said == reason) {
+                Some((_, moves)) => moves.push(label),
+                None => reasons.push((reason, vec![label])),
+            }
+        }
+    }
+    let hints: String = reasons
+        .iter()
+        .map(|(reason, moves)| {
+            format!(
+                "<div class=\"hint\">{}: {}</div>",
+                esc(&moves.join(", ")),
+                esc(reason)
+            )
+        })
+        .collect();
+    section(&frame_head, &frame_body) + &section("Protocol moves", &(plays_block(&chips) + &hints))
 }
 
 fn storyteller_you(pc: &Value) -> String {
@@ -1016,7 +1314,7 @@ fn storyteller_play(state: &Value) -> String {
     .into_iter()
     .take(10)
     {
-        chips.push_str(&chip(&ability, &serde_json::json!({}), true));
+        chips.push_str(&suggest_chip(&ability, &format!("I roll {ability} to …")));
     }
     plays_block(&chips)
 }
@@ -1078,7 +1376,7 @@ fn amber_play(state: &Value) -> String {
         });
     let chips = names
         .iter()
-        .map(|attr| chip(&format!("Contest · {attr}"), &serde_json::json!({}), true))
+        .map(|attr| suggest_chip(&format!("Contest · {attr}"), &format!("I contest {attr} …")))
         .collect::<String>();
     plays_block(&chips)
 }
@@ -1090,7 +1388,7 @@ fn pool_play(state: &Value) -> String {
         .into_iter()
         .take(10)
     {
-        chips.push_str(&chip(&skill, &serde_json::json!({}), true));
+        chips.push_str(&suggest_chip(&skill, &format!("I roll {skill} to …")));
     }
     plays_block(&chips)
 }
@@ -1099,6 +1397,102 @@ fn pool_play(state: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn button_for(html: &str, label: &str) -> String {
+        let needle = format!(">{label}</div>");
+        let end = html
+            .find(&needle)
+            .unwrap_or_else(|| panic!("{label} missing from {html}"));
+        let start = html[..end]
+            .rfind("<button")
+            .unwrap_or_else(|| panic!("{label} has no button in {html}"));
+        html[start..=end + needle.len()].to_string()
+    }
+
+    #[test]
+    fn every_greyed_out_action_says_why_and_the_rest_can_be_used() {
+        let families = [
+            "brp",
+            "ember",
+            "ore",
+            "fitd",
+            "gumshoe",
+            "osr",
+            "tiny",
+            "icrpg",
+            "gurps",
+            "d20",
+            "fourth",
+            "fifth",
+            "fate",
+            "storyteller",
+            "amber",
+            "pool",
+            "dicebound",
+        ];
+        let state = serde_json::json!({
+            "pc": {
+                "skills": {"Brawl": 2, "Drive": 1}, "actions": {"Prowl": 1},
+                "stats": {"STR": 1}, "surges": 0, "max_surges": 6, "pool": {"Vision": 0}
+            },
+            "system": {},
+            "places": [
+                {"id": "barrel", "name": "Barrel", "closer": true, "affordable": false,
+                 "cost": {"Brawn": 2}, "requires_name": "Crowbar"}
+            ]
+        });
+        for family in families {
+            let mut html = family_play(family, &state);
+            if family == "fourth" {
+                html.push_str(&fourth_hands(&state));
+            }
+            for button in html.split("<button").skip(1) {
+                let label = button
+                    .split("aria-label=\"")
+                    .nth(1)
+                    .and_then(|rest| rest.split('"').next())
+                    .unwrap_or("");
+                if button.contains(" disabled") {
+                    assert!(
+                        label.contains(" · needs ") || label.contains(" · none left"),
+                        "{family}: {label} is off without a reason"
+                    );
+                } else {
+                    assert!(
+                        !button.contains("data-act=\"{}\""),
+                        "{family}: {label} does nothing"
+                    );
+                }
+            }
+        }
+        assert!(family_play("dicebound", &state).contains("Barrel · needs Brawn 2, Crowbar"));
+        assert!(family_play("storyteller", &state).contains("I roll Brawl to …"));
+    }
+
+    #[test]
+    fn a_refused_frame_move_is_disabled_with_the_reason_from_the_rules() {
+        let state = |acted: bool| {
+            let offer = |id: &str, op: &str| {
+                serde_json::json!({"id": id, "op": op, "blocked": acted, "targets": ["w2"],
+                                   "reason": acted.then_some("Ada already acted this Pulse")})
+            };
+            serde_json::json!({"quorum": {
+                "frame": [{"id": "w1", "text": "Carrier holds", "cites": ["L1"]}, {"id": "w2", "text": "It fades", "gap": true}],
+                "offers": [offer("finish", "seal_frame"), offer("dig", "reveal_fact"),
+                           offer("hold", "wait"), offer("doubt", "open_challenge"),
+                           offer("write", "insert_warrant")]
+            }})
+        };
+        let open = quorum_play(&state(false));
+        assert!(!open.contains("disabled"), "{open}");
+        assert!(open.contains("w2") && open.contains("Finish"), "{open}");
+        let refused = quorum_play(&state(true));
+        assert_eq!(refused.matches("disabled").count(), 5, "{refused}");
+        assert!(
+            refused.contains("Write, Doubt, Dig, Finish, Hold: Ada already acted this Pulse"),
+            "{refused}"
+        );
+    }
 
     #[test]
     fn every_catalogue_family_resolves() {
@@ -1134,6 +1528,108 @@ mod tests {
             let played = play(&state, "<button>Act</button>");
             assert!(played.contains("Act"), "{family} dropped the play actions");
         }
+        let ledger = pack_html(
+            &json!([]),
+            &json!({
+                "system": {"id": "lodge-relay", "family": "quorum", "sheet": "quorum"},
+                "quorum": {"ledger": [{"id": "seed-carrier", "text": "Carrier frequency locked at 19.2 kHz"}]}
+            }),
+        );
+        assert!(
+            ledger.contains("seed-carrier") && ledger.contains("Carrier frequency locked"),
+            "the Quorum pack rail must show the Ledger: {ledger}"
+        );
+        let shipped = play(
+            &json!({"system": {"family": "quorum"}, "quorum": {"frame": [{"id": "w1", "text": "Carrier holds at 19.2 kHz", "cites": ["seed-carrier"]}]}}),
+            "",
+        );
+        assert!(shipped.contains("Revise"), "{shipped}");
+        assert!(
+            shipped.contains("Carrier holds at 19.2 kHz") && shipped.contains("seed-carrier"),
+            "Play is the Frame rail and must list warrant text: {shipped}"
+        );
+        let blank = place_brief(&json!({
+            "system": {"family": "quorum"},
+            "location": {"name": "Relay Core", "description": "A glass rack and a blank Beacon Frame."},
+            "quorum": {"frame": []}
+        }));
+        assert!(blank.contains("blank Beacon Frame"), "{blank}");
+        let lodged = place_brief(&json!({
+            "system": {"family": "quorum"},
+            "location": {"name": "Relay Core", "description": "A glass rack and a blank Beacon Frame."},
+            "quorum": {"frame": [{"id": "w1", "text": "Carrier holds at 19.2 kHz", "cites": ["seed-carrier"]}]}
+        }));
+        assert!(
+            !lodged.to_lowercase().contains("blank"),
+            "after Lodge the location line must not still say the Frame is blank: {lodged}"
+        );
+        assert!(lodged.contains("Carrier holds at 19.2 kHz"), "{lodged}");
+        let propose = button_for(&shipped, "Propose");
+        let cite = button_for(&shipped, "Cite");
+        let revise = button_for(&shipped, "Revise");
+        assert!(
+            propose.contains("data-suggest=\"I propose a warrant: \""),
+            "{propose}"
+        );
+        assert!(
+            propose.contains("aria-label=\"Propose\""),
+            "Frame chips need an accessible name: {propose}"
+        );
+        assert!(
+            propose.contains("data-suggest") && !propose.contains("disabled"),
+            "{propose}"
+        );
+        assert!(
+            cite.contains("data-suggest=\"I cite Ledger facts onto a warrant\""),
+            "{cite}"
+        );
+        assert!(!cite.contains("disabled"), "{cite}");
+        assert!(
+            revise.contains("data-suggest=\"I revise warrant w1\""),
+            "{revise}"
+        );
+        assert!(!revise.contains("disabled"), "{revise}");
+        let renamed = play(
+            &json!({
+                "system": {"family": "quorum"},
+                "quorum": {
+                    "frame": [{"id": "w1"}],
+                    "offers": [
+                        {"id": "lodge", "op": "insert_warrant"},
+                        {"id": "contest", "op": "open_challenge"},
+                        {"id": "ground", "op": "add_cites"},
+                        {"id": "rewrite", "op": "amend_warrant"},
+                        {"id": "fetch", "op": "reveal_fact"},
+                        {"id": "bind", "op": "seal_frame"},
+                        {"id": "hold", "op": "wait"}
+                    ]
+                }
+            }),
+            "",
+        );
+        assert!(renamed.contains("Rewrite"), "{renamed}");
+        assert!(!renamed.contains(">Revise</div>"), "{renamed}");
+        let lodge = button_for(&renamed, "Lodge");
+        let ground = button_for(&renamed, "Ground");
+        let rewrite = button_for(&renamed, "Rewrite");
+        assert!(
+            lodge.contains("data-suggest=\"I lodge a warrant: \""),
+            "{lodge}"
+        );
+        assert!(
+            lodge.contains("aria-label=\"Lodge\""),
+            "renamed Frame chips keep the authored accessible name: {lodge}"
+        );
+        assert!(!lodge.contains("disabled"), "{lodge}");
+        assert!(
+            ground.contains("data-suggest=\"I ground Ledger facts onto a warrant\""),
+            "{ground}"
+        );
+        assert!(
+            rewrite.contains("data-suggest=\"I rewrite warrant w1\""),
+            "{rewrite}"
+        );
+        assert!(!rewrite.contains("disabled"), "{rewrite}");
         let gumshoe = json!({
             "system": {"family": "gumshoe", "hands": true},
             "pc": {"investigative": {"Notice": 1}}
@@ -1148,6 +1644,58 @@ mod tests {
         assert!(dicebound_you.contains("Brawn"));
         let fate_you = you(&json!({}), &json!({"family": "fate"}), "");
         assert!(fate_you.contains("Consequences"));
+        let quorum_you_sheet = you(
+            &json!({
+                "name": "Relay One",
+                "role": "composer",
+                "role_label": "Composer",
+                "attention": 3,
+                "refresh_attention": 3
+            }),
+            &json!({"family": "quorum"}),
+            "",
+        );
+        assert!(quorum_you_sheet.contains("Composer"), "{quorum_you_sheet}");
+        assert!(
+            !quorum_you_sheet.contains(">composer<"),
+            "You must print the authored role label: {quorum_you_sheet}"
+        );
+    }
+
+    #[test]
+    fn every_family_shows_one_wait_line_and_continue_to_the_rolling_seat() {
+        for family in FAMILIES.into_iter().chain(["house-rules"]) {
+            let mut state = json!({
+                "system": {"family": family},
+                "pc": {"pool": {"Vision": 1}},
+                "waiting": "Waiting for the roll",
+                "roll_continue": true
+            });
+            let mine = play(&state, "<button>Act</button>");
+            assert_eq!(mine.matches("wait-line").count(), 1, "{family}: {mine}");
+            assert_eq!(mine.matches("continue_roll").count(), 1, "{family}: {mine}");
+            assert!(mine.contains("Act"), "{family} dropped the play actions");
+            state["roll_continue"] = json!(false);
+            state["waiting"] = json!("Waiting for the acting player");
+            let other = play(&state, "");
+            assert_eq!(other.matches("wait-line").count(), 1, "{family}: {other}");
+            assert!(!other.contains("continue_roll"), "{family}: {other}");
+        }
+    }
+
+    #[test]
+    fn dicebound_play_shows_the_wait_line() {
+        let html = play(
+            &json!({
+                "system": {"family": "dicebound"},
+                "pc": {"pool": {"Vision": 1}},
+                "waiting": "Waiting for the roll"
+            }),
+            "",
+        );
+        assert!(html.contains("Waiting for the roll"));
+        assert!(html.contains("wait-line"));
+        assert!(html.contains("disabled"));
     }
 }
 

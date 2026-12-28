@@ -44,24 +44,27 @@ OPS = (
     "advance", "unlock", "target", "reroll",
 )
 MODES = ("sum", "highest", "lowest", "successes", "pool")
-ROUNDS = ("floor", "ceil", "nearest", "zero")
+ROUNDS = ("floor", "ceil", "nearest", "even", "zero")
 CALCS = ("add", "sub", "mul", "div", "half", "cap", "min", "max", "eq", "gt", "lt", "gte", "lte")
 READINGS = (
     "highest", "lowest", "sum", "difference", "count", "successes", "margin",
-    "faces", "hit", "width", "height",
+    "faces", "hit", "width", "height", "symbols",
 )
 PILE_READINGS = ("count", "digest", "icons", "ungrounded")
 MATCH_READINGS = ("matching",)
 
 _DOC_KEYS = {
-    "version", "revision", "resources", "tracks", "conditions", "zones", "dice", "pools", "pool", "blows", "cards",
+    "version", "binding_version", "revision", "resources", "tracks", "conditions", "zones", "dice", "pools", "pool", "blows", "cards",
     "tokens", "procedures", "time", "ends", "events", "sheet",     "presents", "facts", "values",
     # Named dice. A seated roll draws these faces instead of a plain dN.
     "instruments",
+    # Travel, growth, talk, world, kit, fights and card play. The Rust core
+    # checks this section and turns it into procedures when a table opens.
+    "journeys",
 }
 _PROC_KEYS = {
     "id", "label", "player_action", "automation_level", "inputs", "outputs", "actor", "available", "cost", "reads",
-    "steps", "visibility", "group", "when", "sources",
+    "steps", "visibility", "group", "when", "sources", "target",
 }
 _STEP_COMMON = {"op", "as", "scope", "lifetime", "visibility", "label", "source", "version"}
 _STEP_KEYS = {
@@ -76,7 +79,7 @@ _STEP_KEYS = {
     "set": _STEP_COMMON | {"name", "value", "type"},
     "adjust": _STEP_COMMON | {"resource", "track", "amount", "set", "target"},
     "condition": _STEP_COMMON | {"id", "target", "duration", "remove"},
-    "choice": _STEP_COMMON | {"options", "type", "participant", "prompt", "external"},
+    "choice": _STEP_COMMON | {"options", "type", "participant", "participants", "prompt", "external"},
     "wait": _STEP_COMMON | {"kind", "procedure", "optional", "prompt"},
     "call": _STEP_COMMON | {"procedure", "inputs", "max_depth"},
     "repeat": _STEP_COMMON | {"max", "steps", "stop_when", "over"},
@@ -103,11 +106,11 @@ _STEP_KEYS = {
     "token_return": _STEP_COMMON | {"token", "to"},
     "effect": _STEP_COMMON | {
         "id", "priority", "while", "listen", "resource", "add", "duration",
-        "when_other", "owner", "on_expire",
+        "when_other", "owner", "on_expire", "replace",
     },
     "emit": _STEP_COMMON | {"event", "for", "payload"},
     "end": _STEP_COMMON | {"outcome"},
-    "advance": _STEP_COMMON | {"track", "amount"},
+    "advance": _STEP_COMMON | {"track", "amount", "target"},
     "unlock": _STEP_COMMON | {"ability", "target"},
     "target": _STEP_COMMON | {"who", "of"},
     "reroll": _STEP_COMMON | {"roll", "count", "indices", "success_at", "sides"},
@@ -203,7 +206,9 @@ def _unknown(row: dict, path: str, allowed: set, diags: list) -> None:
 _SHEET_NAMED = frozenset({
     "field", "track", "skill", "action", "investigative", "modifier", "stat", "attribute",
 })
-_SHEET_FLAGS = frozenset({"fate_points", "stress", "retrieve_bonus"})
+_SHEET_FLAGS = frozenset({
+    "fate_points", "stress", "retrieve_bonus", "hp", "max_hp", "surges", "hit_dice",
+})
 
 
 def _fact_ids(rows) -> set:
@@ -233,6 +238,12 @@ def _sheet_binding(sheet, path: str, diags: list) -> None:
             diags.append(_diag(path, "sheet flag must be true"))
         return
     diags.append(_diag(path, "unknown sheet binding"))
+
+
+def _symbol_name(at) -> str:
+    """The authored symbol a reading counts. Blank faces are counted as ``blank``."""
+    name = at.get("lit") if isinstance(at, dict) else at
+    return name if isinstance(name, str) else ""
 
 
 def _value_type(node: Any, env: dict, path: str, diags: list) -> str:
@@ -272,7 +283,13 @@ def _value_type(node: Any, env: dict, path: str, diags: list) -> str:
             else:
                 if reading not in PILE_READINGS:
                     diags.append(_diag(path + ".reading", "unknown reading"))
-                if not (name.startswith("zone.") or name.startswith("card.")):
+                if name.startswith("aim.zone."):
+                    if reading != "icons":
+                        diags.append(_diag(path, "an opposed pile reading is icons"))
+                    at = node.get("at")
+                    if not isinstance(at, dict) or not isinstance(at.get("lit"), str) or not at.get("lit"):
+                        diags.append(_diag(path + ".at", "name the opposed icon"))
+                elif not (name.startswith("zone.") or name.startswith("card.")):
                     diags.append(_diag(path, "a pile reading needs a zone or a card"))
                 if reading == "icons" and not node.get("at"):
                     diags.append(_diag(path + ".at", "an icon reading needs the icon name"))
@@ -289,6 +306,8 @@ def _value_type(node: Any, env: dict, path: str, diags: list) -> str:
         reading = node.get("reading", "sum")
         if reading not in READINGS:
             diags.append(_diag(path + ".reading", "unknown reading"))
+        if reading == "symbols" and not _symbol_name(node.get("at")):
+            diags.append(_diag(path + ".at", "name the symbol to count, or blank"))
         return "collection" if reading == "faces" else "number"
     if "all" in node or "any" in node:
         key = "all" if "all" in node else "any"
@@ -317,7 +336,7 @@ def _value_type(node: Any, env: dict, path: str, diags: list) -> str:
                     diags.append(_diag(f"{path}.of.{index}", "arithmetic takes numbers"))
         rounding = node.get("round")
         if rounding is not None and rounding not in ROUNDS:
-            diags.append(_diag(path + ".round", "rounding is floor, ceil, nearest, or zero"))
+            diags.append(_diag(path + ".round", "rounding is floor, ceil, nearest, even, or zero"))
         if op in ("eq", "gt", "lt", "gte", "lte"):
             return "boolean"
         return "number"
@@ -360,6 +379,9 @@ def diagnose(document: dict) -> list:
         diags.append(_diag("procedures.version", f"version {VERSION} is required"))
     if not str(document.get("revision") or "").strip():
         diags.append(_diag("procedures.revision", "a ruleset revision is required"))
+    if _names_sources(document):
+        from . import core_bridge
+        diags.extend(_diag(row["path"], row["message"]) for row in core_bridge.input_faults(document))
 
     resources: dict[str, dict] = {}
     for index, row in enumerate(document.get("resources") or []):
@@ -397,8 +419,13 @@ def diagnose(document: dict) -> list:
             diags.append(_diag(path + ".sheet", "a sheet binding requires a personal resource"))
         if "missing" in row and row.get("missing") not in ("optional", "required"):
             diags.append(_diag(path + ".missing", "keep the starting value or require the sheet"))
-        if "read" in row and row.get("read") not in ("seed", "execution"):
-            diags.append(_diag(path + ".read", "seed once or read the sheet at execution"))
+        if "read" in row and row.get("read") not in ("seed", "execution", "linked"):
+            diags.append(_diag(
+                path + ".read", "seed once, read the sheet at execution, or keep the number on the sheet"))
+        elif row.get("read") == "linked" and isinstance(row.get("sheet"), dict) and (
+                {"modifier", "retrieve_bonus"} & set(row["sheet"])):
+            diags.append(_diag(
+                path + ".read", "this sheet number is worked out from others, so an action cannot change it"))
         if ("missing" in row or "read" in row) and row.get("sheet") is None:
             diags.append(_diag(path, "missing and read need a sheet binding"))
 
@@ -427,6 +454,12 @@ def diagnose(document: dict) -> list:
                 hi is not None and (not _is_int(hi) or start > hi)
             ):
                 diags.append(_diag(path, "check the starting value and track bounds"))
+            if "owner" in row and row.get("owner") not in ("personal", "shared"):
+                diags.append(_diag(path + ".owner", "a track is shared unless it belongs to each character"))
+            if "other_write" in row and type(row["other_write"]) is not bool:
+                diags.append(_diag(path + ".other_write", "choose a personal track and a boolean permission"))
+            elif row.get("other_write") is True and row.get("owner") != "personal":
+                diags.append(_diag(path + ".other_write", "choose a personal track and a boolean permission"))
         else:
             diags.append(_diag(path, "a track needs an id"))
 
@@ -435,13 +468,39 @@ def diagnose(document: dict) -> list:
         if not isinstance(row, dict):
             diags.append(_diag(path, "a zone needs an id"))
             continue
-        _unknown(row, path, {"id", "initial", "owner", "visibility"}, diags)
+        _unknown(row, path, {"id", "initial", "owner", "visibility", "opposed_icons", "starts"}, diags)
         _id(row.get("id"), path + ".id", diags)
         if "owner" in row and not str(row.get("owner") or "").strip():
             diags.append(_diag(path + ".owner", "unknown ownership"))
         visibility = row.get("visibility")
         if visibility is not None and visibility not in VISIBILITY:
             diags.append(_diag(path + ".visibility", "unknown visibility"))
+        if "opposed_icons" in row:
+            icons = row.get("opposed_icons")
+            if (row.get("owner") != "personal" or (visibility or "owner") != "owner"
+                    or not isinstance(icons, list) or not icons):
+                diags.append(_diag(path + ".opposed_icons", "choose icons on an owner-visible personal pile"))
+            else:
+                seen = set()
+                for icon in icons:
+                    name = _id(icon, path + ".opposed_icons", diags)
+                    if name in seen:
+                        diags.append(_diag(path + ".opposed_icons", "duplicate icon"))
+                    seen.add(name)
+        if "starts" in row:
+            starts = row.get("starts")
+            if row.get("owner") != "personal" or not isinstance(starts, dict):
+                diags.append(_diag(path + ".starts", "choose starting cards for each actor on a personal pile"))
+            else:
+                for actor, cards in starts.items():
+                    _id(actor, path + ".starts", diags)
+                    if not isinstance(cards, list):
+                        diags.append(_diag(path + ".starts", "starting cards are a list"))
+                        continue
+                    # A starting deck may hold copies of one card, as a shared pile may.
+                    for card in cards:
+                        name = card.get("id") if isinstance(card, dict) else card
+                        _id(name, path + ".starts", diags)
     for index, row in enumerate(document.get("cards") or []):
         path = f"cards.{index}"
         if isinstance(row, str):
@@ -453,7 +512,53 @@ def diagnose(document: dict) -> list:
         _unknown(row, path, {"id", "label", "icons", "cites", "gap", "text", "plays"}, diags)
         _id(row.get("id"), path + ".id", diags)
 
+    dice_ids = set()
+    for index, row in enumerate(document.get("dice") or []):
+        path = f"dice.{index}"
+        if not isinstance(row, dict):
+            diags.append(_diag(path, "a die needs an id, a cap, and faces"))
+            continue
+        _unknown(row, path, {"id", "cap", "faces"}, diags)
+        did = _id(row.get("id"), path + ".id", diags)
+        if did in dice_ids:
+            diags.append(_diag(path, "duplicate die"))
+        dice_ids.add(did)
+        cap = row.get("cap")
+        if not _is_int(cap) or int(cap) < 1:
+            diags.append(_diag(path + ".cap", "a die needs a positive cap"))
+            cap = 0
+        faces = row.get("faces")
+        if not isinstance(faces, list) or not faces:
+            diags.append(_diag(path + ".faces", "a die needs at least one face"))
+            continue
+        for face_index, face in enumerate(faces):
+            face_path = f"{path}.faces.{face_index}"
+            if not isinstance(face, dict):
+                diags.append(_diag(face_path, "a face is blank or a map of attributes"))
+                continue
+            total = 0
+            for name, count in face.items():
+                if not str(name).strip() or any(ch.isspace() for ch in str(name)):
+                    diags.append(_diag(face_path, "a face attribute needs a short name"))
+                if not _is_int(count) or int(count) < 1:
+                    diags.append(_diag(f"{face_path}.{name}", "a face shows a positive pip count"))
+                else:
+                    total += int(count)
+            if cap and total > int(cap):
+                diags.append(_diag(face_path, f"a face may hold at most {int(cap)} points"))
+
     procedures = document.get("procedures")
+    if document.get("journeys") is not None:
+        from . import core_bridge
+        try:
+            diags.extend(
+                {**_diag(row["path"], row["message"]), "repair": row["repair"]}
+                for row in core_bridge.journeys("diagnose", document)
+            )
+        except ProcedureError as exc:
+            diags.append(_diag("journeys", str(exc)))
+    if procedures == [] and document.get("journeys"):
+        return diags
     if not isinstance(procedures, list) or not procedures:
         diags.append(_diag("procedures", "a ruleset needs a procedure"))
         return diags
@@ -473,6 +578,8 @@ def diagnose(document: dict) -> list:
         _unknown(proc, path, _PROC_KEYS, diags)
         if "player_action" in proc and not isinstance(proc["player_action"], bool):
             diags.append(_diag(path + ".player_action", "choose player action or internal call"))
+        if "target" in proc and (proc.get("target") != "other_actor" or proc.get("player_action") is not True):
+            diags.append(_diag(path + ".target", "select another scene actor on a player action"))
         pid = _id(proc.get("id"), path + ".id", diags)
         path = f"procedures.{pid or index}"
         if pid in by_id:
@@ -528,6 +635,7 @@ def diagnose(document: dict) -> list:
         for zone in document.get("zones") or []:
             if isinstance(zone, dict) and zone.get("id"):
                 env[f"zone.{zone['id']}"] = "collection"
+                env[f"aim.zone.{zone['id']}"] = "collection"
         for card in document.get("cards") or []:
             if isinstance(card, dict) and card.get("id"):
                 env[f"card.{card['id']}"] = "card"
@@ -538,6 +646,12 @@ def diagnose(document: dict) -> list:
             if isinstance(guard, dict) and any(key in guard for key in ("calc", "all", "any")):
                 if _value_type(guard, env, path + ".available", diags) != "boolean":
                     diags.append(_diag(path + ".available", "a requirement must be boolean"))
+            for kind, message in (
+                ("aim.zone.", "an opposed pile is read when the action resolves"),
+                ("aim.resource.", "another seat's number is read when the action resolves"),
+            ):
+                if _mentions_opposed(guard, kind):
+                    diags.append(_diag(path + ".available", message))
         for cost in proc.get("cost") or []:
             cpath = path + ".cost"
             if not isinstance(cost, dict) or cost.get("resource") not in resources:
@@ -556,7 +670,7 @@ def diagnose(document: dict) -> list:
             steps = []
         assigned: set[str] = set()
         calls[pid] = []
-        _walk_steps(steps, env, assigned, calls[pid], f"{path}.steps", diags, resources, known)
+        _walk_steps(steps, env, assigned, calls[pid], f"{path}.steps", diags, resources, known, tracks)
         for out in proc.get("outputs") or []:
             if not isinstance(out, dict) or out.get("type") not in TYPES:
                 diags.append(_diag(path + ".outputs", "an output needs a name and a type"))
@@ -578,7 +692,100 @@ def diagnose(document: dict) -> list:
     return diags
 
 
-def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=None) -> None:
+def _mentions_opposed(node, kind) -> bool:
+    if isinstance(node, dict):
+        if "lit" in node:
+            return False
+        ref = node.get("ref")
+        if isinstance(ref, str) and ref.startswith(kind):
+            return True
+        return any(_mentions_opposed(value, kind) for value in node.values())
+    if isinstance(node, list):
+        return any(_mentions_opposed(item, kind) for item in node)
+    return False
+
+
+_NESTED_STEPS = ("steps", "then", "else", "body")
+
+
+def publication_errors(document: dict) -> list:
+    """What stops a book being published: :func:`diagnose`, a summed total nobody uses, and
+    a player action no player could ever use.
+
+    A single run stays free to roll and look, as a rehearsal of one step does.
+    """
+    diags = diagnose(document)
+    rows = document.get("procedures") if isinstance(document, dict) else None
+    for proc in rows if isinstance(rows, list) else []:
+        steps = proc.get("steps") if isinstance(proc, dict) else None
+        if isinstance(steps, list):
+            _refuse_sum_without_difficulty(proc, steps, f"procedures.{proc.get('id')}.steps", diags)
+    if any(isinstance(proc, dict) and proc.get("player_action") is True for proc in rows or []):
+        from . import core_bridge
+        diags.extend(_diag(row["path"], row["message"]) for row in core_bridge.unplayable(document))
+    return diags
+
+
+def _refuse_sum_without_difficulty(proc: dict, steps: list, path: str, diags: list) -> None:
+    """The Rust compiler's rule: a summed total has to reach something.
+
+    Storing it under a name does not use it. A procedure that only rolls shows
+    its total to the table.
+    """
+    rolls: list[tuple[str, str]] = []
+    stored: list[tuple[str, set]] = []
+    used = {str(out["name"]) for out in proc.get("outputs") or []
+            if isinstance(out, dict) and out.get("name")}
+
+    def refs(node) -> set:
+        if isinstance(node, dict):
+            named = {node[key] for key in ("ref", "read") if isinstance(node.get(key), str)}
+            return named.union(*(refs(value) for value in node.values()))
+        if isinstance(node, list):
+            return set().union(*(refs(value) for value in node))
+        return set()
+
+    def walk(rows: list, at: str) -> int:
+        count = 0
+        for index, step in enumerate(rows):
+            count += 1
+            if not isinstance(step, dict):
+                continue
+            here, read = f"{at}.{index}", set()
+            for key, value in step.items():
+                if key in _NESTED_STEPS and isinstance(value, list):
+                    count += walk(value, f"{here}.{key}")
+                else:
+                    read |= refs(value)
+            if (step.get("op") == "roll" and step.get("mode") in (None, "sum")
+                    and "against" not in step and step.get("instrument") != "family"
+                    and step.get("lifetime") in (None, "temporary")):
+                rolls.append((here, str(step.get("as") or "")))
+            if step.get("op") in ("read", "reroll") and isinstance(step.get("roll"), str):
+                used.add(step["roll"])
+            if step.get("op") == "set" and isinstance(step.get("name"), str):
+                stored.append((step["name"], read))
+            else:
+                used.update(read)
+        return count
+
+    if walk(steps, path) < 2:
+        return
+    grew = True
+    while grew:
+        before = len(used)
+        for name, read in stored:
+            if name in used:
+                used.update(read)
+        grew = len(used) > before
+    for here, name in rolls:
+        if not any(item == name or item.startswith(name + ".") for item in used):
+            diags.append(_diag(
+                here, "a sum roll without a difficulty needs a comparison or another use for its total"))
+
+
+def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=None, tracks=None) -> None:
+    tracks = tracks or {}
     if not isinstance(steps, list):
         diags.append(_diag(path, "steps are a list"))
         return
@@ -631,7 +838,8 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                 env[name] = kind if kind in TYPES else "number"
                 assigned.add(name)
         elif op == "read":
-            _value_type({"read": step.get("roll"), "reading": step.get("reading", "sum")}, env, at, diags)
+            _value_type({"read": step.get("roll"), "reading": step.get("reading", "sum"),
+                         "at": step.get("at")}, env, at, diags)
             if step.get("as"):
                 env[str(step["as"])] = "number"
                 assigned.add(str(step["as"]))
@@ -668,6 +876,12 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
             if step.get("as"):
                 env[str(step["as"])] = kind
                 assigned.add(str(step["as"]))
+            seats = step.get("participants")
+            if seats is not None and (
+                not isinstance(seats, list) or len(seats) < 2
+                or any(not isinstance(seat, str) or not seat.strip() for seat in seats)
+            ):
+                diags.append(_diag(at + ".participants", "a simultaneous choice names at least two seats"))
         elif op == "call":
             callee = str(step.get("procedure") or "")
             calls.append((callee, bool(step.get("max_depth"))))
@@ -683,6 +897,8 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
             if isinstance(callee_proc, dict):
                 mapped = inputs if isinstance(inputs, dict) else {}
                 for spec in callee_proc.get("inputs") or []:
+                    if isinstance(spec, dict) and "source" in spec:
+                        continue
                     if isinstance(spec, dict) and spec.get("name") and spec["name"] not in mapped:
                         diags.append(_diag(
                             at + ".inputs." + str(spec["name"]),
@@ -712,7 +928,7 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                 if step.get("as"):
                     env[str(step["as"])] = "entity"
                     assigned.add(str(step["as"]))
-            _walk_steps(step.get("steps") or [], env, assigned, calls, at + ".steps", diags, resources, procedures)
+            _walk_steps(step.get("steps") or [], env, assigned, calls, at + ".steps", diags, resources, procedures, tracks)
         elif op == "branch":
             when = step.get("when")
             _value_type(when, env, at + ".when", diags) if not isinstance(when, dict) or "fact" not in when else None
@@ -720,16 +936,21 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                 diags.append(_diag(at + ".then", "this branch can never run"))
             if isinstance(when, dict) and when.get("lit") is True and step.get("else"):
                 diags.append(_diag(at + ".else", "this branch can never run"))
-            _walk_steps(step.get("then") or [], env, assigned, calls, at + ".then", diags, resources, procedures)
-            _walk_steps(step.get("else") or [], env, assigned, calls, at + ".else", diags, resources, procedures)
+            _walk_steps(step.get("then") or [], env, assigned, calls, at + ".then", diags, resources, procedures, tracks)
+            _walk_steps(step.get("else") or [], env, assigned, calls, at + ".else", diags, resources, procedures, tracks)
         elif op in ("adjust", "advance"):
             if step.get("target") == "party":
                 pass
             elif step.get("target") == "other":
-                target = resources.get(step.get("resource")) or {}
-                if (op != "adjust" or "track" in step or target.get("owner") != "personal"
-                        or target.get("other_write") is not True):
-                    diags.append(_diag(at + ".target", "allow another seat to write this personal resource"))
+                if op == "advance":
+                    target = tracks.get(step.get("track")) or {}
+                    if target.get("owner") != "personal" or target.get("other_write") is not True:
+                        diags.append(_diag(at + ".target", "allow another seat to write this personal track"))
+                else:
+                    target = resources.get(step.get("resource")) or {}
+                    if ("track" in step or target.get("owner") != "personal"
+                            or target.get("other_write") is not True):
+                        diags.append(_diag(at + ".target", "allow another seat to write this personal resource"))
             if op == "advance" and not step.get("track"):
                 diags.append(_diag(at + ".track", "choose a track"))
             if step.get("track") and "track." + str(step["track"]) not in env:
@@ -738,6 +959,9 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                 diags.append(_diag(at + ".resource", "missing reference " + str(step.get("resource"))))
             if "amount" in step and not (op == "advance" and _is_int(step["amount"])):
                 _value_type(step["amount"], env, at + ".amount", diags)
+        elif op == "face":
+            if step.get("resource") and step["resource"] not in resources:
+                diags.append(_diag(at + ".resource", "missing reference " + str(step["resource"])))
         elif op == "reroll":
             _value_type({"read": step.get("roll"), "reading": "sum"}, env, at, diags)
         elif op == "target":
@@ -794,6 +1018,24 @@ def normalize(document: dict) -> dict:
     return copy.deepcopy(document)
 
 
+def _names_sources(document: dict) -> bool:
+    """True when the document says where an action's numbers come from. Rust checks it."""
+    return "binding_version" in document or any(
+        isinstance(slot, dict) and "source" in slot
+        for proc in document.get("procedures") or [] if isinstance(proc, dict)
+        for slot in proc.get("inputs") or []
+    )
+
+
+def runnable(document: dict) -> dict:
+    """The document a table plays: checked, with each chosen number source resolved."""
+    checked = normalize(document)
+    if "binding_version" not in checked:
+        return checked
+    from . import core_bridge
+    return normalize(core_bridge.lower_inputs(checked))
+
+
 # --- authoring: configure, compose, and construct write the same document ---
 
 
@@ -848,7 +1090,7 @@ def unaffordable_pool(attribute: str, need: int, have: int) -> str:
 def document(procedures: list, *, revision="1", resources=None, tracks=None,
              zones=None, dice=None, pools=None, pool=None, blows=None, cards=None, tokens=None,
              conditions=None, time=None, ends=None, events=None, sheet=None,
-             presents=None, facts=None, values=None) -> dict:
+             presents=None, facts=None, values=None, instruments=None) -> dict:
     doc = {"version": VERSION, "revision": revision, "procedures": procedures}
     for key, value in (
         ("resources", resources), ("tracks", tracks), ("zones", zones),
@@ -856,6 +1098,7 @@ def document(procedures: list, *, revision="1", resources=None, tracks=None,
         ("cards", cards), ("tokens", tokens), ("conditions", conditions),
         ("time", time), ("ends", ends), ("events", events), ("sheet", sheet),
         ("presents", presents), ("facts", facts), ("values", values),
+        ("instruments", instruments),
     ):
         if value is not None:
             doc[key] = value
@@ -1238,6 +1481,8 @@ def _round(value: float, mode: str) -> int:
         return int(math.ceil(value))
     if mode == "zero":
         return int(value)
+    if mode == "even":
+        return round(value)
     if mode == "nearest":
         if value >= 0:
             return int(math.floor(value + 0.5))
@@ -1296,6 +1541,12 @@ def count_at(faces: list, at: int) -> int:
         1 for face in faces
         if isinstance(face, int) and not isinstance(face, bool) and int(face) >= int(at)
     )
+
+
+def symbols_shown(faces: list, name: str) -> int:
+    """How many dice show ``name``. ``blank`` counts the empty faces."""
+    want = None if name == "blank" else name
+    return sum(1 for face in faces if face == want and not isinstance(face, (bool, int)))
 
 
 def matching_set(faces: list, min_height: int = 0) -> tuple[int, int] | None:
@@ -1498,6 +1749,8 @@ class Runner:
             if meta.get("owner", "personal") != "personal":
                 self.values[(meta.get("owner", "shared"), rid)] = int(meta.get("initial", 0))
         for tid, meta in self.tracks_meta.items():
+            if meta.get("owner") == "personal":
+                continue
             self.values[("track", tid)] = int(meta.get("initial", 0))
 
     def ensure_actor(self, actor: str) -> None:
@@ -1507,6 +1760,9 @@ class Runner:
         for rid, meta in self.resources.items():
             if meta.get("owner", "personal") == "personal":
                 self.values.setdefault((actor, rid), int(meta.get("initial", 0)))
+        for tid, meta in self.tracks_meta.items():
+            if meta.get("owner") == "personal":
+                self.values.setdefault(("track", actor, tid), int(meta.get("initial", 0)))
         _seed_personal_zones(self.doc, self.zones, actor)
 
     def slot(self, resource_id: str, actor: str):
@@ -1827,7 +2083,8 @@ class Runner:
         if isinstance(node, dict) and "below" in node:
             track = node["below"]["track"]
             than = self._eval(frame, node["below"].get("than") or {"lit": node["below"].get("than", 0)})
-            return int(self.values.get(("track", track), 0)) < int(than)
+            actor = frame.get("actor") or "table"
+            return int(self._track_value(track, actor)) < int(than)
         if isinstance(node, dict) and "fact" in node and "lit" not in node and "ref" not in node:
             return str(node["fact"]) in self.facts
         if isinstance(node, dict) and "not" in node and "lit" not in node:
@@ -1868,7 +2125,8 @@ class Runner:
                 raise ProcedureError(f"missing reference {ref}")
             return self.profile[key]
         if ref.startswith("track."):
-            return int(self.values.get(("track", ref[6:]), 0))
+            actor = frame.get("actor") or "table"
+            return int(self._track_value(ref[6:], actor))
         if ref in frame["locals"]:
             return frame["locals"][ref]
         if ref in frame["captures"]:
@@ -1894,6 +2152,8 @@ class Runner:
         readings = cap.get("readings") or {}
         if reading == "count" and at is not None:
             return count_at(cap.get("faces") or [], int(at))
+        if reading == "symbols":
+            return symbols_shown(cap.get("faces") or [], _symbol_name(at))
         if reading in ("width", "height"):
             need = 0 if at is None else int(at)
             pair = matching_set(cap.get("faces") or [], need)
@@ -2283,9 +2543,21 @@ class Runner:
             frame["locals_meta"][name]["original"] = self.originals[name]
         return "next"
 
+    def _keepers(self, frame, step) -> list:
+        """One seat for each balance a step on the whole party changes.
+
+        Seats that share a balance change it once between them.
+        """
+        kept: dict = {}
+        for actor in self._party_actors(frame):
+            slot = (self._track_slot(step["track"], actor) if step.get("track")
+                    else self.slot(step.get("resource"), actor))
+            kept.setdefault(slot, actor)
+        return list(kept.values())
+
     def _op_adjust(self, frame, step) -> str:
         if step.get("target") == "party":
-            for actor in self._party_actors(frame):
+            for actor in self._keepers(frame, step):
                 copy_step = dict(step)
                 copy_step["target"] = actor
                 self._op_adjust(frame, copy_step)
@@ -2306,15 +2578,16 @@ class Runner:
             actor = self._target_actor(frame, step.get("target"))
         if step.get("track"):
             tid = step["track"]
-            before = int(self.values.get(("track", tid), 0))
+            slot = self._track_slot(tid, actor)
+            before = int(self._track_value(tid, actor))
             if "set" in step:
                 after = int(self._eval(frame, step["set"]) if isinstance(step["set"], dict) else step["set"])
             else:
                 after = before + int(self._eval(frame, step.get("amount")) or 0)
             meta = self.tracks_meta.get(tid) or {}
             after = max(int(meta.get("min", 0)), min(int(meta.get("max", after)), after))
-            self.values[("track", tid)] = after
-            self._record(frame, "track", "staged", False, ("track", tid), before, after)
+            self.values[slot] = after
+            self._record(frame, "track", "staged", False, slot, before, after)
             self._check_events()
             return "next"
         resource = step.get("resource")
@@ -2340,17 +2613,20 @@ class Runner:
             raise ProcedureError(f"missing reference {resource}")
         self.ensure_actor(actor)
         listeners = sorted(self.effects, key=lambda item: (item.get("priority", 0), item.get("id", "")))
-        extra = 0
         if not getattr(self, "_in_listen", False):
             for effect in listeners:
                 if effect.get("listen") != "adjust":
                     continue
                 if effect.get("resource") not in (None, resource):
                     continue
+                if self._another_seats_balance(effect, resource, actor):
+                    continue
                 if not self._effect_live(effect):
                     continue
-                extra += int(effect.get("add") or 0)
-        delta += extra
+                # Priority decides the order, so a replacement drops only what came before it.
+                if effect.get("replace") is not None:
+                    delta = int(effect["replace"])
+                delta += int(effect.get("add") or 0)
         key = self.slot(resource, actor)
         before = int(self.values.get(key, 0))
         meta = self.resources[resource]
@@ -2387,6 +2663,15 @@ class Runner:
                              group="effect", committed=True, source=effect.get("id", "effect"))
         finally:
             self._in_listen = False
+
+    def _another_seats_balance(self, effect, resource, actor) -> bool:
+        """A lasting effect reaches a personal balance only on the seat it belongs to."""
+        meta = self.resources[resource]
+        return (
+            meta.get("owner", "personal") == "personal"
+            and meta.get("other_write") is not True
+            and effect.get("owner") not in (None, "", actor)
+        )
 
     def _effect_live(self, effect) -> bool:
         guard = effect.get("while")
@@ -2425,6 +2710,14 @@ class Runner:
             else:
                 self._pause_choice(frame, step, key)
                 return "wait"
+        seats = [str(seat) for seat in (step.get("participants") or []) if str(seat).strip()]
+        if len(seats) >= 2:
+            raw = state["value"]
+            answers = raw.get("answers") if isinstance(raw, dict) and "answers" in raw else raw
+            if step.get("as"):
+                self._bind(frame, step["as"], answers, "text", visibility="public")
+            state["phase"] = "done"
+            return "next"
         if step.get("external"):
             value = _external_value(step, state["value"])
             if value is None:
@@ -2444,17 +2737,46 @@ class Runner:
         return "next"
 
     def _pause_choice(self, frame, step, key) -> None:
-        kind = "waiting_participant" if step.get("participant") else "waiting_choice"
+        seats = [str(seat) for seat in (step.get("participants") or []) if str(seat).strip()]
+        kind = "waiting_participant" if step.get("participant") and len(seats) < 2 else "waiting_choice"
         pause = {
             "kind": kind, "options": step.get("options") or [],
             "prompt": step.get("prompt") or "", "procedure": frame["id"],
             "participant": step.get("participant"), "key": key,
         }
+        if len(seats) >= 2:
+            pause["participants"] = seats
+            pause["answers"] = {}
+            pause["prompt"] = step.get("prompt") or "Choose at the same time."
         if isinstance(step.get("external"), dict):
             pause["external"] = copy.deepcopy(step["external"])
             pause["type"] = step.get("type")
         self.pause = self._offer(frame, step, pause)
         frame["waiting_key"] = key
+
+    def _resume_simultaneous(self, choice: dict) -> dict:
+        pause = dict(self.pause or {})
+        seats = [str(seat) for seat in (pause.get("participants") or []) if str(seat).strip()]
+        seat = str(choice.get("actor") or choice.get("seat") or "").strip()
+        if not seat or seat not in seats:
+            raise ProcedureError("Wrong seat")
+        answers = dict(pause.get("answers") or {})
+        if seat in answers:
+            raise ProcedureError("That seat already answered")
+        picked = _choice_value({"options": pause.get("options") or []}, choice)
+        if picked in (None, ""):
+            raise ProcedureError("Unknown option")
+        answers[seat] = picked
+        frame = self.stack[-1]
+        key = frame.get("waiting_key")
+        if len(answers) < len(seats):
+            pause["answers"] = answers
+            self.pause = pause
+            return self._result(frame)
+        if key:
+            frame["mem"].setdefault(key, {"phase": "ready"})["value"] = {"answers": answers}
+        self.pause = None
+        return self._drive()
 
     def _offer(self, frame, step, pause: dict) -> dict:
         """Name this prompt. The answer has to match the seat, the epoch, and a handle."""
@@ -3056,6 +3378,7 @@ class Runner:
             "on_expire": step.get("on_expire"),
             "expired": False,
             "source": frame["id"],
+            **({"replace": int(step["replace"])} if step.get("replace") is not None else {}),
         })
         self.effects.sort(key=lambda item: (item["priority"], item["id"]))
         return "next"
@@ -3072,16 +3395,45 @@ class Runner:
         self.events.append({"id": self.ended, "for": "scenario", "payload": {}})
         return "next"
 
+    def _track_slot(self, track: str, actor: str):
+        meta = self.tracks_meta.get(track) or {}
+        if meta.get("owner") == "personal":
+            return ("track", actor, track)
+        return ("track", track)
+
+    def _event_track(self, track: str) -> int:
+        actor = "table"
+        if self.stack:
+            actor = self.stack[-1].get("actor") or "table"
+        return self._track_value(track, actor)
+
+    def _track_value(self, track: str, actor: str) -> int:
+        slot = self._track_slot(track, actor)
+        if slot in self.values:
+            return int(self.values[slot])
+        meta = self.tracks_meta.get(track) or {}
+        if meta.get("owner") == "personal":
+            return int(meta.get("initial", 0))
+        return 0
+
     def _op_advance(self, frame, step) -> str:
+        if step.get("target") == "other":
+            raise ProcedureError("Other-seat track changes require the Rust executor")
+        everyone = step.get("target") == "party"
+        for actor in self._keepers(frame, step) if everyone else [frame.get("actor") or "table"]:
+            self._advance_for(frame, step, actor)
+        return "next"
+
+    def _advance_for(self, frame, step, actor) -> None:
         tid = step.get("track")
-        before = int(self.values.get(("track", tid), 0))
+        slot = self._track_slot(tid, actor)
+        before = int(self._track_value(tid, actor))
         amount = int(self._eval(frame, step.get("amount")) if isinstance(step.get("amount"), dict) else step.get("amount") or 1)
         meta = self.tracks_meta.get(tid) or {}
         after = max(int(meta.get("min", 0)), min(int(meta.get("max", before + amount)), before + amount))
-        self.values[("track", tid)] = after
-        self._record(frame, f"{frame['id']}:advance", "staged", True, ("track", tid), before, after)
+        self.values[slot] = after
+        self._record(frame, f"{frame['id']}:advance", "staged", True, slot, before, after)
         self._check_events()
-        return "next"
 
     def _op_unlock(self, frame, step) -> str:
         actor = self._target_actor(frame, step.get("target"))
@@ -3226,12 +3578,12 @@ class Runner:
             except (TypeError, ValueError):
                 mark = None
             if mark is not None:
-                return int(self.values.get(("track", when["track"]), 0)) >= mark
+                return int(self._event_track(when["track"])) >= mark
         if "track" in when and "below" in when:
-            return int(self.values.get(("track", when["track"]), 0)) < int(when["below"])
+            return int(self._event_track(when["track"])) < int(when["below"])
         if when.get("at_max") and when.get("track"):
             meta = self.tracks_meta.get(when["track"]) or {}
-            return int(self.values.get(("track", when["track"]), 0)) >= int(meta.get("max", 0))
+            return int(self._event_track(when["track"])) >= int(meta.get("max", 0))
         if when.get("reveal"):
             return self.revealed
         if "resource" in when and when.get("at_min"):
@@ -3621,7 +3973,9 @@ def _seed_personal_zones(doc, zones, actor) -> None:
         if zone_id in zones:
             continue
         key = f"{actor}/{zone_id}"
-        zones.setdefault(key, [copy.deepcopy(item) for item in zone.get("initial") or []])
+        starts = zone.get("starts") if isinstance(zone.get("starts"), dict) else None
+        opening = starts.get(actor) if starts and actor in starts else (zone.get("initial") or [])
+        zones.setdefault(key, [copy.deepcopy(item) for item in opening])
 
 
 def _zone_visible(zone, actor, gm=False) -> bool:
@@ -3801,7 +4155,7 @@ def _checked(doc: dict, revision: str | None) -> dict:
         raise ProcedureError("a ruleset is a procedure document")
     if revision is not None and str(revision) != str(doc.get("revision")):
         raise ProcedureError("This resolution is pinned to a different ruleset revision.")
-    return normalize(doc)
+    return runnable(doc)
 
 
 def run(doc: dict, procedure_id: str, inputs: dict | None = None, *, seed: int = 1,
@@ -3821,11 +4175,21 @@ def resume(session: dict, choice: dict | None = None, *, break_after_pay: bool =
         data = session["session"]
     pause = data.get("pause") or {}
     token = f"{data.get('revision')}:{pause.get('key')}:{len(data.get('mutations') or [])}"
+    seats = [str(seat) for seat in (pause.get("participants") or []) if str(seat).strip()]
+    if len(seats) >= 2 and isinstance(choice, dict):
+        answered = pause.get("answers") if isinstance(pause.get("answers"), dict) else {}
+        token = f"{token}:{len(answered)}:{choice.get('actor') or choice.get('seat') or ''}"
     applied = data.setdefault("applied", {})
     if token in applied:
         return applied[token]
     runner = Runner.from_dict(copy.deepcopy(data))
     runner.break_after_pay = break_after_pay
+    if runner.stack and choice is not None and len(seats) >= 2:
+        result = runner._resume_simultaneous(choice)
+        stored = {key: value for key, value in result.items() if key != "session"}
+        stored["session"] = runner.to_dict()
+        applied[token] = stored
+        return result
     if runner.stack and choice is not None:
         frame = runner.stack[-1]
         key = frame.get("waiting_key")
@@ -4064,12 +4428,19 @@ def run_chain(doc: dict, calls: list, *, seed: int = 1, force: dict | None = Non
 
 def storyteller_attack_numbers(spec: dict, attack_faces: list, soak_faces: list, *, difficulty: int) -> dict:
     """Attack pool, soak pool, and the damage that remains. Faces are already rolled."""
+    from . import core_bridge
+
     doc = storyteller_document(spec)
-    result = run(
-        doc, "attack",
-        {"attack_pool": len(attack_faces), "soak_pool": len(soak_faces), "difficulty": int(difficulty)},
-        force={"attack": list(attack_faces), "soak": list(soak_faces)},
-    )
+    inputs = {
+        "attack_pool": len(attack_faces),
+        "soak_pool": len(soak_faces),
+        "difficulty": int(difficulty),
+    }
+    force = {"attack": list(attack_faces), "soak": list(soak_faces)}
+    if core_bridge.rust_available():
+        result = core_bridge.run(core_bridge.RUST, doc, "attack", inputs, force=force)
+    else:
+        result = run(doc, "attack", inputs, force=force)
     attack = (result.get("captures") or {}).get("attack") or {}
     soak = (result.get("captures") or {}).get("soak") or {}
     return {
@@ -4165,7 +4536,7 @@ def dispatch(payload: dict) -> dict:
     """One JSON command. An authored document is tried through the table host."""
     command = payload.get("command")
     if command == "validate":
-        return {"diagnostics": diagnose(payload.get("document") or {})}
+        return {"diagnostics": publication_errors(payload.get("document") or {})}
     if command == "vocabulary":
         return vocabulary()
     if command == "template":
@@ -4193,7 +4564,7 @@ def dispatch(payload: dict) -> dict:
 
 
 def _sample_profile(payload: dict, doc: dict) -> dict:
-    found = diagnose(doc) if isinstance(doc, dict) else [{"path": "procedures", "message": "no procedures", "severity": "error"}]
+    found = publication_errors(doc) if isinstance(doc, dict) else [{"path": "procedures", "message": "no procedures", "severity": "error"}]
     procedure = payload.get("procedure")
     if not procedure and isinstance(doc, dict):
         rows = doc.get("procedures") or []
@@ -4236,13 +4607,24 @@ def _try_authored(payload: dict) -> dict:
     doc = payload["document"]
     procedure = payload.get("procedure") or doc["procedures"][0]["id"]
     inputs = dict(payload["inputs"]) if isinstance(payload.get("inputs"), dict) else {}
+    if "binding_version" in doc:
+        from . import core_bridge
+        tried = Workbench(doc["procedures"]).closure(procedure)["procedures"]
+        wanted = {row["id"] for row in tried}
+        doc = dict(doc, procedures=[row for row in doc["procedures"] if row.get("id") in wanted])
+        found = core_bridge.input_faults(doc)
+        if found:
+            return {"diagnostics": [_diag(row["path"], row["message"]) for row in found],
+                    "result": None, "procedure": procedure}
+        doc = core_bridge.lower_inputs(doc)
     action = next((p for p in doc["procedures"] if p.get("id") == procedure), {})
     resources = {r["id"]: r.get("initial", 0) for r in doc.get("resources") or []}
     numbers = {v["id"]: v["initial"] for v in doc.get("values") or [] if type(v.get("initial")) is int}
     numbers.update(resources)
     for slot in action.get("inputs") or []:
-        if slot.get("type") == "number" and slot.get("name") in numbers:
-            inputs.setdefault(slot["name"], numbers[slot["name"]])
+        source = str((slot.get("source") or {}).get("ref") or slot.get("name")).split(".")[-1]
+        if slot.get("type") == "number" and source in numbers:
+            inputs.setdefault(slot["name"], numbers[source])
     fixture = None
     if payload.get("fixture") == "shown-faces" and procedure == "open_pool":
         inputs = shown_faces()
@@ -4255,6 +4637,7 @@ def _try_authored(payload: dict) -> dict:
         tracks=doc.get("tracks"),
         zones=doc.get("zones"),
         values=doc.get("values"),
+        cards=doc.get("cards"),
     )
     if not bench.can_try(procedure):
         from .contract import compile_document
@@ -4267,15 +4650,20 @@ def _try_authored(payload: dict) -> dict:
     with tempfile.TemporaryDirectory() as directory:
         archive = Archive(str(Path(directory) / "try.sqlite"))
         try:
-            tried = bench.try_it(archive, {
+            actor = payload.get("actor") or payload.get("seat") or "table"
+            start = {
                 "command_id": "sample-1",
                 "kind": "start",
                 "procedure": procedure,
-                "seat": payload.get("seat") or "table",
+                "seat": actor,
+                "actor": actor,
                 "inputs": inputs,
                 "seed": int(payload.get("seed") or 1),
                 "force": payload.get("force"),
-            }, campaign_id="sample")
+            }
+            if payload.get("target"):
+                start["target"] = payload["target"]
+            tried = bench.try_it(archive, start, campaign_id="sample")
             if not tried.get("ok"):
                 return {"diagnostics": tried.get("diagnostics", []), "result": None, "procedure": procedure}
             stored = archive.command("sample", "sample-1")
@@ -4312,7 +4700,12 @@ def _try_authored(payload: dict) -> dict:
                           if row["id"] == key[1]), key[1])
             changes.append(f"{label} · {mutation['before']} → {mutation['after']}")
     for zone, cards in (session.get("zones") or {}).items():
-        before = next((len(z.get("initial") or []) for z in doc.get("zones") or [] if z["id"] == zone), 0)
+        zone_id = str(zone).rsplit("/", 1)[-1].rsplit(".zone.", 1)[-1]
+        before = next((len(z.get("initial") or []) for z in doc.get("zones") or [] if z["id"] == zone_id), 0)
+        starts = next((z.get("starts") or {} for z in doc.get("zones") or [] if z["id"] == zone_id), {})
+        owner = str(zone).split("/", 1)[0].split(".zone.", 1)[0]
+        if isinstance(starts, dict) and owner in starts:
+            before = len(starts.get(owner) or [])
         if before != len(cards):
             changes.append(f"{zone} · {before} → {len(cards)} cards")
     for event in full.get("events") or []:
@@ -4331,6 +4724,7 @@ def _try_authored(payload: dict) -> dict:
             "events": (result.get("events") or [])[:8],
             "trace": (session.get("trace") or [])[-12:],
             "pool": pool_counts(full.get("values")),
+            "zones": session.get("zones") or {},
         },
     }
     if fixture:

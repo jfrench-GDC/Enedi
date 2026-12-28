@@ -466,40 +466,69 @@ fn workbench_nav(s: &Studio, k: &Kit) -> El {
         ("GM material", &[DesignTool::Scenario, DesignTool::GmDesk]),
         ("Verification", &[DesignTool::TryIt, DesignTool::Review]),
     ];
-    let mut bar = Sidebar::new()
+    // Each design row is its own Tab stop. The kit Sidebar is one stop that
+    // lands on the selected row, which left Engine values off the Engine page.
+    let mut list = col()
+        .key("sidebar-list")
+        .role("list")
         .label("Enedi")
-        .header(sidebar_brand(k))
-        .header_padding(0.0, 8.0);
+        .w_full()
+        .px(8.0)
+        .pb(8.0);
     for (title, tools) in GROUPS {
         let mut section = SidebarSection::new(*title).key(format!("rail-group-{title}"));
         for tool in *tools {
             section = section.row(design_row(s, k, *tool));
         }
-        bar = bar.section(section);
+        list = list.child(section.build(k));
     }
-    bar.footer(
-        col()
-            .w_full()
-            .gap(8.0)
-            .px(8.0)
-            .py(10.0)
-            .child(
-                text("Workbench · v1.3".to_owned())
-                    .font(k.ty.small)
-                    .color(muted()),
-            )
-            .child(nav_row(
-                k,
-                &icons::TOME,
-                "Project files",
-                "nav-my-rules",
-                0,
-                false,
-                |s, _| s.show_rules_book_or_shelf(),
-            )),
-    )
-    .build(k)
-    .w(220.0)
+    col()
+        .key("sidebar")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .child(
+            col()
+                .key("sidebar-header")
+                .w_full()
+                .px(8.0)
+                .pb(8.0)
+                .child(sidebar_brand(k)),
+        )
+        .child(
+            col()
+                .key("sidebar-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(list),
+        )
+        .child(
+            col()
+                .key("sidebar-footer")
+                .w_full()
+                .px(8.0)
+                .py(10.0)
+                .gap(8.0)
+                .child(
+                    text("Workbench · v1.3".to_owned())
+                        .font(k.ty.small)
+                        .color(muted()),
+                )
+                .child(nav_row(
+                    k,
+                    &icons::TOME,
+                    "Project files",
+                    "nav-my-rules",
+                    0,
+                    false,
+                    |s, _| s.show_rules_book_or_shelf(),
+                )),
+        )
+        .w(220.0)
 }
 
 /// Overview through Review, in authoring order. Counts come from the open revision.
@@ -526,7 +555,7 @@ fn design_row(s: &Studio, k: &Kit, tool: crate::model::DesignTool) -> El {
     if let Some(count) = s.design_count(tool) {
         row = row.detail(count.to_string());
     }
-    row.build(k).key(tool.key())
+    row.build(k).key(tool.key()).press_on_return()
 }
 
 fn ruleset_icon(tool: crate::model::DesignTool) -> &'static Icon {
@@ -1068,7 +1097,7 @@ pub fn prose(k: &Kit, value: &str) -> El {
 pub fn kicker(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(label_style(k))
-        .color(brass())
+        .color(if k.dark { dark_kicker() } else { brass() })
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -1112,7 +1141,9 @@ fn sidebar_brand(k: &Kit) -> El {
 /// Kicker for toolbars and other rows. The block `kicker` is `w_full` and will
 /// shove later siblings (zoom +, Fit, Check/Save) out of the band.
 pub fn kicker_inline(k: &Kit, value: &str) -> El {
-    text(value.to_owned()).font(label_style(k)).color(brass())
+    text(value.to_owned())
+        .font(label_style(k))
+        .color(if k.dark { dark_kicker() } else { brass() })
 }
 
 pub fn stack_title(k: &Kit, value: &str) -> El {
@@ -1348,6 +1379,11 @@ pub fn brass() -> rune::Color {
     color("#851F1B")
 }
 
+/// Kickers on ink. Oxblood text on ink is below 4.5:1.
+pub fn dark_kicker() -> rune::Color {
+    color("#C4AA88")
+}
+
 /// Secondary type on an ink plate.
 pub fn muted() -> rune::Color {
     color("#C9BBA8")
@@ -1461,7 +1497,8 @@ fn workbench_actions(s: &Studio, k: &Kit) -> El {
                 .help("Write the draft to disk")
                 .on_press(|studio: &mut Studio| studio.save())
                 .build(k)
-                .key("save"),
+                .key("save")
+                .press_on_return(),
         );
     }
     band.child(crate::paper::command(
@@ -1627,7 +1664,8 @@ fn actions(s: &Studio, k: &Kit) -> El {
             .help("Write the draft to disk")
             .on_press(|s: &mut Studio| s.save())
             .build(k)
-            .key("save"),
+            .key("save")
+            .press_on_return(),
     );
     if s.surface == Surface::Rules && s.book.is_some() {
         return band.child(crate::paper::command(

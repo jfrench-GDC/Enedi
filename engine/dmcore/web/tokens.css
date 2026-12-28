@@ -1,6 +1,6 @@
 /* Player design tokens + layout primitives.
-   Roles follow Carbon; values match Enedi Studio and site/index.html
-   (ink / bone / brass, Fraunces + Outfit). See DESIGN.md. */
+   Roles follow Carbon; values are the ink, bone and oxblood of
+   design/DESIGN.md and design/system/tokens.css. */
 
 @font-face {
   font-family: "Fraunces";
@@ -20,29 +20,32 @@
 :root,
 html[data-theme="enedi"] {
   /* —— Color (roles) —— */
-  --background: #121A24;
-  --layer-01: #1B2838;
-  --layer-02: #243447;
-  --field-01: #1B2838;
-  --text-primary: #E8DCC8;
-  --text-secondary: #C4B7A4;
-  --text-helper: #8A9AAB;
-  --text-on-layer: #121A24;
-  --text-secondary-on-layer: #5C6B7C;
-  --border-subtle: rgba(232, 220, 200, .16);
-  --border-strong: rgba(232, 220, 200, .32);
-  --border-interactive: rgba(198, 161, 90, .70);
-  --icon-primary: #E8DCC8;
-  /* Brass for CTAs and active marks. Bone stays the type color. */
-  --interactive: #C6A15A;
-  --interactive-ink: #121A24;
-  --label-accent: #C6A15A;
-  --brass-rgb: 198, 161, 90;
-  --support-error: #c44a3a;
+  --background: #181511;
+  --layer-01: color-mix(in srgb, #181511 45%, #2A2622);
+  --layer-02: #2A2622;
+  --field-01: #100E0C;
+  --text-primary: #F5E8D0;
+  --text-secondary: #C9BBA8;
+  --text-helper: #C9BBA8;
+  --text-on-layer: #181511;
+  --text-secondary-on-layer: #5C5348;
+  --border-subtle: rgba(245, 232, 208, .16);
+  --border-strong: rgba(245, 232, 208, .32);
+  --border-interactive: rgba(196, 170, 136, .70);
+  --icon-primary: #F5E8D0;
+  /* Oxblood fills a control. On ink it is too dark to read, so accent type uses the kicker. */
+  --action: #851F1B;
+  --interactive: #C4AA88;
+  --interactive-ink: #F5E8D0;
+  --label-accent: #C4AA88;
+  --accent-rgb: 196, 170, 136;
+  --support-error: #8E241C;
+  --text-danger: #F0A090;
+  --text-danger-on-layer: #8E241C;
   --support-info: #3d6f9a;
-  --support-success: #3d7a52;
-  --layer-inverse: #E8DCC8;
-  --layer-inverse-soft: #F4EBDD;
+  --support-success: #7DDBA0;
+  --layer-inverse: #F5E8D0;
+  --layer-inverse-soft: #FBF3E4;
 
   /* —— Spacing (4px base) —— */
   --space-01: 2px;
@@ -92,11 +95,11 @@ html[data-theme="enedi"] {
   --ink: var(--text-on-layer);
   --ink-soft: var(--text-secondary-on-layer);
   --gold: var(--label-accent);
-  --gold-ink: #121A24;
+  --gold-ink: #181511;
   --muted: var(--text-secondary);
   --line: var(--border-subtle);
-  --danger: var(--support-error);
-  --omen: var(--support-error);
+  --danger: var(--text-danger);
+  --omen: var(--text-danger);
   --good: var(--support-success);
   --sans: var(--font-sans);
   --serif: var(--font-serif);
@@ -105,8 +108,8 @@ html[data-theme="enedi"] {
   /* —— Scrollbar —— */
   --scrollbar-size: 10px;
   --scrollbar-track: var(--background);
-  --scrollbar-thumb: #3C4E63;
-  --scrollbar-thumb-hover: #516278;
+  --scrollbar-thumb: #5C5348;
+  --scrollbar-thumb-hover: #715F4D;
 }
 
 /* Thin Enedi scrollbars (Firefox + WebKit). */
@@ -174,7 +177,8 @@ html[data-theme="enedi"] {
 
   button.primary:not(:disabled):hover,
   .composer-actions .primary:not(:disabled):hover {
-    background: #D4B56E;
+    background: var(--action);
+    filter: brightness(1.15);
     color: var(--interactive-ink);
   }
 
@@ -189,7 +193,7 @@ html[data-theme="enedi"] {
   .journal-tab:not(.journal-tab-on):hover,
   .story-switch button:not([aria-pressed="true"]):hover {
     color: var(--text-primary);
-    background: #243447;
+    background: var(--layer-02);
     border-color: var(--border-strong);
   }
 

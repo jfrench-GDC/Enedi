@@ -5,16 +5,21 @@ pub mod archive;
 pub mod assist;
 mod catalogues;
 pub mod checks;
+pub mod clocks;
 mod compiler;
 pub mod content;
+pub mod disclosure;
 pub mod document;
 pub mod executor;
+pub mod frame;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod graph_mirror;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_http;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_store;
+pub mod input_sources;
+pub mod journeys;
 pub mod kernel;
 pub mod media;
 pub mod migration;
@@ -30,6 +35,7 @@ pub mod pack_harvest;
 pub mod pack_launch;
 pub mod piles;
 pub mod platform;
+pub mod procedure_diagnose;
 pub mod protocol;
 pub mod provider;
 #[cfg(feature = "python")]
@@ -43,6 +49,7 @@ pub mod sheet;
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
+mod symbol_dice;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
 pub mod voice;
@@ -206,6 +213,11 @@ mod python {
         Ok(document::compile_bundle(&value).to_string())
     }
     #[pyfunction]
+    fn host_plan(source: &str) -> PyResult<String> {
+        let value: Value = decode(source)?;
+        Ok(document::host_plan(&value).to_string())
+    }
+    #[pyfunction]
     fn margin(total: i64, against: i64) -> PyResult<i64> {
         resolution::margin(total, against).map_err(PyValueError::new_err)
     }
@@ -220,6 +232,30 @@ mod python {
     #[pyfunction]
     fn checked_add(left: i64, right: i64) -> Option<i64> {
         resolution::checked_add(left, right)
+    }
+    /// Where each chosen number source is missing or wrong, as editor paths.
+    #[pyfunction]
+    fn input_faults(source: &str) -> PyResult<String> {
+        let rows: Vec<Value> = procedure_diagnose::input_sources(&decode(source)?)
+            .into_iter()
+            .map(|row| serde_json::json!({"path": row.path, "message": row.message}))
+            .collect();
+        Ok(Value::from(rows).to_string())
+    }
+    /// Steps that keep a player action from ever being offered, as editor paths.
+    #[pyfunction]
+    fn unplayable(source: &str) -> PyResult<String> {
+        let rows: Vec<Value> = procedure_diagnose::unplayable(&decode(source)?)
+            .into_iter()
+            .map(|row| serde_json::json!({"path": row.path, "message": row.message}))
+            .collect();
+        Ok(Value::from(rows).to_string())
+    }
+    #[pyfunction]
+    fn lower_inputs(source: &str) -> PyResult<String> {
+        input_sources::lower(decode(source)?)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
     }
     #[pyfunction]
     fn import_checks(source: &str) -> PyResult<String> {
@@ -277,6 +313,50 @@ mod python {
     #[pyfunction]
     fn resolve_check(request: &str) -> PyResult<String> {
         checks::evaluate(request).map_err(PyValueError::new_err)
+    }
+    /// The authored journeys with the World and Kit pages read in, the checks
+    /// on them, or the document a table plays.
+    #[pyfunction]
+    fn author_journeys(step: &str, document: &str, world: &str, kit: &str) -> PyResult<String> {
+        let read = |raw: &str| decode::<Value>(raw);
+        let document = read(document)?;
+        let out = match step {
+            "gather" => crate::journeys::gather(&document, &read(world)?, &read(kit)?),
+            "diagnose" => serde_json::to_value(crate::journeys::diagnose(&document))
+                .map_err(|err| err.to_string()),
+            "expand" => crate::journeys::expand(&document),
+            // The opening screen of each seat when this document is tried out.
+            "try" => {
+                let table: Value = read(world)?;
+                let people: Vec<crate::journeys::desk::Person> =
+                    serde_json::from_value(table["people"].clone())
+                        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+                let seed = table["seed"].as_str().unwrap_or("");
+                crate::journeys::desk::Desk::new(&document, people, seed).and_then(|desk| {
+                    desk.people()
+                        .iter()
+                        .filter(|person| person.kind == "pc")
+                        .map(|person| Ok((person.id.clone(), desk.panel(&person.id)?)))
+                        .collect::<Result<serde_json::Map<_, _>, String>>()
+                        .map(Value::Object)
+                })
+            }
+            other => Err(format!("unknown journeys step {other}")),
+        };
+        out.map(|value| value.to_string())
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn project_frame(request: &str) -> PyResult<String> {
+        frame::project(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn decide_clock(request: &str) -> PyResult<String> {
+        clocks::decide(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn split_outputs(request: &str) -> PyResult<String> {
+        disclosure::split(request).map_err(PyValueError::new_err)
     }
     #[pyfunction]
     fn seat_offers(view: &str) -> PyResult<String> {
@@ -529,6 +609,18 @@ mod python {
         Ok(graph_mirror::evidence_of_campaign(&campaign, knower))
     }
     #[pyfunction]
+    fn sheet_read(resources: &str, data: &str) -> PyResult<String> {
+        sheet::read(&decode(resources)?, &decode(data)?)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    fn sheet_write(resources: &str, data: &str, values: &str) -> PyResult<String> {
+        sheet::write(&decode(resources)?, &decode(data)?, &decode(values)?)
+            .map(|v| v.to_string())
+            .map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
     fn sheet_seeds(resources: &str, data: &str) -> PyResult<String> {
         sheet::seed(&decode(resources)?, &decode(data)?)
             .map(|v| v.to_string())
@@ -659,15 +751,21 @@ mod python {
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
+        m.add_function(wrap_pyfunction!(sheet_read, m)?)?;
+        m.add_function(wrap_pyfunction!(sheet_write, m)?)?;
+        m.add_function(wrap_pyfunction!(unplayable, m)?)?;
         m.add_function(wrap_pyfunction!(sheet_seeds, m)?)?;
         m.add_function(wrap_pyfunction!(weighted_faces, m)?)?;
         m.add_function(wrap_pyfunction!(wave3_document, m)?)?;
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(compile_bundle, m)?)?;
+        m.add_function(wrap_pyfunction!(host_plan, m)?)?;
         m.add_function(wrap_pyfunction!(margin, m)?)?;
         m.add_function(wrap_pyfunction!(succeeds, m)?)?;
         m.add_function(wrap_pyfunction!(can_afford, m)?)?;
         m.add_function(wrap_pyfunction!(checked_add, m)?)?;
+        m.add_function(wrap_pyfunction!(input_faults, m)?)?;
+        m.add_function(wrap_pyfunction!(lower_inputs, m)?)?;
         m.add_function(wrap_pyfunction!(import_checks, m)?)?;
         m.add_function(wrap_pyfunction!(compile_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(authoring_schema, m)?)?;
@@ -693,7 +791,11 @@ mod python {
         m.add_function(wrap_pyfunction!(complete_command, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_kernel, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_check, m)?)?;
+        m.add_function(wrap_pyfunction!(project_frame, m)?)?;
+        m.add_function(wrap_pyfunction!(split_outputs, m)?)?;
+        m.add_function(wrap_pyfunction!(decide_clock, m)?)?;
         m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
+        m.add_function(wrap_pyfunction!(author_journeys, m)?)?;
         m.add_function(wrap_pyfunction!(compare_state, m)?)?;
         m.add_function(wrap_pyfunction!(fingerprint, m)?)?;
         m.add_function(wrap_pyfunction!(replay_step, m)?)?;

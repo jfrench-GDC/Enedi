@@ -420,6 +420,94 @@
           }
         },
         {
+          "op": "set",
+          "name": "successes",
+          "type": "number",
+          "value": {
+            "lit": 0
+          }
+        },
+        {
+          "op": "set",
+          "name": "failures",
+          "type": "number",
+          "value": {
+            "lit": 1
+          }
+        },
+        {
+          "op": "branch",
+          "when": {
+            "ref": "success"
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "successes",
+              "type": "number",
+              "value": {
+                "lit": 1
+              }
+            },
+            {
+              "op": "set",
+              "name": "failures",
+              "type": "number",
+              "value": {
+                "lit": 0
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 20
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "successes",
+              "type": "number",
+              "value": {
+                "lit": 3
+              }
+            }
+          ]
+        },
+        {
+          "op": "branch",
+          "when": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "total"
+              },
+              {
+                "lit": 1
+              }
+            ]
+          },
+          "then": [
+            {
+              "op": "set",
+              "name": "failures",
+              "type": "number",
+              "value": {
+                "lit": 2
+              }
+            }
+          ]
+        },
+        {
           "op": "branch",
           "when": {
             "ref": "success"
@@ -457,11 +545,30 @@
           "type": "boolean"
         },
         {
+          "name": "successes",
+          "type": "number"
+        },
+        {
+          "name": "failures",
+          "type": "number"
+        },
+        {
           "name": "mark",
           "type": "number"
         }
       ],
-      "player_action": true
+      "player_action": true,
+      "available": {
+        "calc": "gte",
+        "of": [
+          {
+            "ref": "resource.hp"
+          },
+          {
+            "lit": 0
+          }
+        ]
+      }
     },
     {
       "id": "concentration",
@@ -618,7 +725,31 @@
           "op": "adjust",
           "resource": "hp",
           "amount": {
-            "lit": 1
+            "calc": "max",
+            "of": [
+              {
+                "lit": 0
+              },
+              {
+                "calc": "min",
+                "of": [
+                  {
+                    "lit": 1
+                  },
+                  {
+                    "calc": "sub",
+                    "of": [
+                      {
+                        "ref": "resource.max_hp"
+                      },
+                      {
+                        "ref": "resource.hp"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
           }
         },
         {
@@ -783,9 +914,13 @@
       "id": "hit_dice",
       "label": "Hit dice",
       "min": 0,
-      "max": 9,
+      "max": 99,
       "initial": 1,
-      "owner": "personal"
+      "owner": "personal",
+      "sheet": {
+        "hit_dice": true
+      },
+      "read": "linked"
     },
     {
       "id": "spent_dice",
@@ -799,10 +934,26 @@
       "id": "hp",
       "label": "Hit points",
       "min": 0,
-      "max": 99,
+      "max": 999,
       "initial": 10,
       "owner": "personal",
-      "other_write": true
+      "other_write": true,
+      "sheet": {
+        "hp": true
+      },
+      "read": "linked"
+    },
+    {
+      "id": "max_hp",
+      "label": "Maximum hit points",
+      "min": 1,
+      "max": 999,
+      "initial": 10,
+      "owner": "personal",
+      "sheet": {
+        "max_hp": true
+      },
+      "read": "execution"
     }
   ],
   "values": [

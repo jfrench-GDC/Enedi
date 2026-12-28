@@ -194,7 +194,7 @@
             "round": "floor",
             "of": [
               {
-                "ref": "value.max_hp"
+                "ref": "resource.max_hp"
               },
               {
                 "lit": 4
@@ -232,7 +232,7 @@
                 "calc": "sub",
                 "of": [
                   {
-                    "ref": "value.max_hp"
+                    "ref": "resource.max_hp"
                   },
                   {
                     "ref": "resource.hp"
@@ -295,13 +295,28 @@
         }
       ],
       "available": {
-        "calc": "gte",
-        "of": [
+        "all": [
           {
-            "ref": "resource.surges"
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "resource.surges"
+              },
+              {
+                "lit": 1
+              }
+            ]
           },
           {
-            "lit": 1
+            "calc": "gte",
+            "of": [
+              {
+                "ref": "resource.hp"
+              },
+              {
+                "lit": 0
+              }
+            ]
           }
         ]
       },
@@ -321,7 +336,7 @@
             "round": "floor",
             "of": [
               {
-                "ref": "value.max_hp"
+                "ref": "resource.max_hp"
               },
               {
                 "lit": 2
@@ -383,7 +398,18 @@
           "type": "number"
         }
       ],
-      "player_action": true
+      "player_action": true,
+      "available": {
+        "calc": "gte",
+        "of": [
+          {
+            "ref": "resource.hp"
+          },
+          {
+            "lit": 0
+          }
+        ]
+      }
     },
     {
       "id": "skill_challenge",
@@ -1073,9 +1099,13 @@
       "id": "surges",
       "label": "Surges",
       "min": 0,
-      "max": 9,
+      "max": 99,
       "initial": 1,
-      "owner": "personal"
+      "owner": "personal",
+      "sheet": {
+        "surges": true
+      },
+      "read": "linked"
     },
     {
       "id": "successes",
@@ -1121,10 +1151,26 @@
       "id": "hp",
       "label": "Hit points",
       "min": 0,
-      "max": 99,
+      "max": 999,
       "initial": 4,
       "owner": "personal",
-      "other_write": true
+      "other_write": true,
+      "sheet": {
+        "hp": true
+      },
+      "read": "linked"
+    },
+    {
+      "id": "max_hp",
+      "label": "Maximum hit points",
+      "min": 1,
+      "max": 999,
+      "initial": 10,
+      "owner": "personal",
+      "sheet": {
+        "max_hp": true
+      },
+      "read": "execution"
     }
   ],
   "values": [
@@ -1133,12 +1179,6 @@
       "label": "Defence",
       "type": "number",
       "initial": 15
-    },
-    {
-      "id": "max_hp",
-      "label": "Maximum hit points",
-      "type": "number",
-      "initial": 10
     },
     {
       "id": "need",

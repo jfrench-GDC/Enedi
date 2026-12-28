@@ -16,6 +16,9 @@ from .procedures import ProcedureError
 
 CLI_CONNECTION = "cli"
 
+# These requests carry a campaign's event log without reading or showing it.
+_LOG_ONLY_CARRIED = frozenset({"save", "gate", "attach", "claim", "detach"})
+
 
 def _core():
     try:
@@ -51,6 +54,48 @@ def _native_store(store):
     return native
 
 
+def _swap_logs(state: dict, extra: list, swap) -> tuple[dict, list]:
+    """The state and the extra campaigns with ``swap`` applied to each event log."""
+    def one(campaign):
+        if isinstance(campaign, dict) and isinstance(campaign.get("events"), list):
+            return {**campaign, "events": swap(campaign["events"])}
+        return campaign
+
+    out = dict(state)
+    for part in ("campaigns", "previous"):
+        if isinstance(out.get(part), dict):
+            out[part] = {key: one(campaign) for key, campaign in out[part].items()}
+    return out, [one(campaign) for campaign in extra]
+
+
+def _call_without_logs(request: dict) -> dict:
+    """Send a request with a short mark where each event log stood, then put the logs back.
+
+    The log is most of a long game's campaign, and the host only copies it.
+    """
+    held: list = []
+
+    def mark(events):
+        held.append(events)
+        return [f"held-log:{len(held) - 1}"]
+
+    def fill(events):
+        name = events[0] if len(events) == 1 else None
+        if isinstance(name, str) and name.startswith("held-log:"):
+            return held[int(name.partition(":")[2])]
+        return events
+
+    state, (campaign,) = _swap_logs(request["state"], [request.get("campaign")], mark)
+    sent = {**request, "state": state}
+    if "campaign" in request:
+        sent["campaign"] = campaign
+    body = _call(sent)
+    body["state"], (view,) = _swap_logs(body["state"], [body.get("view")], fill)
+    if "view" in body:
+        body["view"] = view
+    return body
+
+
 class SessionHost:
     """One saved campaign and the connections that can see it."""
 
@@ -60,6 +105,19 @@ class SessionHost:
         self.store = store
         self.path = path if path is not None else getattr(store, "path", None)
         self.campaign_id = campaign_id
+        self._restored = True
+
+    def hold(self) -> dict:
+        """This state, to put back if the command does not finish.
+
+        Every request replaces the state. Only roles and receipts are written in
+        place, so those are the parts that need their own copy.
+        """
+        held = dict(self.state)
+        for part in ("roles", "receipts"):
+            if isinstance(held.get(part), dict):
+                held[part] = dict(held[part])
+        return held
 
     def save(self, campaign_id: str, campaign: dict, *, write: bool = True) -> dict:
         self.campaign_id = campaign_id
@@ -69,19 +127,21 @@ class SessionHost:
         return body
 
     def attach(self, connection_id: str, campaign_id: str) -> dict:
+        before = self.state
         body = self._op("attach", connection_id=connection_id, campaign_id=campaign_id)
-        self.persist()
+        self._persist_change(before)
         return body
 
     def claim(self, connection_id: str, seat: str, claim_id: str) -> dict:
         """Record the party seat this connection already proved on the live table."""
+        before = self.state
         body = self._op(
             "claim",
             connection_id=connection_id,
             seat=seat,
             claim_id=claim_id,
         )
-        self.persist()
+        self._persist_change(before)
         return body
 
     def detach(self, connection_id: str) -> dict:
@@ -110,7 +170,10 @@ class SessionHost:
 
     def apply(self, connection_id: str, command: dict, *, write: bool = True) -> dict:
         """Apply an attached procedure command on the native host."""
-        body = self._op("submit", connection_id=connection_id, command=command)
+        body = self._op("submit", connection_id=connection_id, command=command, logs=write)
+        if not write:
+            # The live commit builds each seat's view itself. This one has no event log.
+            body.pop("view", None)
         if write and body.get("applied"):
             self.persist()
         return body
@@ -131,7 +194,7 @@ class SessionHost:
         if not campaign_id:
             return self.submit(connection_id, command)
         self.mark_role(connection_id, role)
-        held = json.loads(json.dumps(self.state))
+        held = self.hold()
         if self._receipt_for(command) is not None:
             applied = self.apply(connection_id, command, write=False)
             if applied.get("duplicate"):
@@ -205,6 +268,11 @@ class SessionHost:
             role=role,
         )
 
+    def _persist_change(self, before: dict) -> None:
+        """Write only when the request changed something. A seat asks again with every request."""
+        if self.state != before:
+            self.persist()
+
     def persist(self) -> dict | None:
         """Write presence through the live store when a campaign file is open."""
         campaign_id = self.campaign_id
@@ -234,6 +302,7 @@ class SessionHost:
                 if not isinstance(state, dict):
                     raise ProcedureError("session host state must be an object")
                 self.state = state
+                self._restored = True
                 return {"ok": True, "code": "RESTORED", "state": self.state}
             return {"ok": True, "code": "RESTORED", "state": self.state}
         path = self.path
@@ -297,8 +366,23 @@ class SessionHost:
         delivered["duplicate"] = True
         return delivered
 
-    def _op(self, op: str, **fields) -> dict:
-        body = _call({"op": op, "state": self.state, **fields})
+    def _op(self, op: str, *, logs: bool = True, **fields) -> dict:
+        """Send one request. Only the receipt it could name goes with it.
+
+        Receipts are most of a long game's save. The first request after a
+        restore sends them all, so the host can trim any an older version wrote.
+        ``logs`` is false when the caller does not need the answer's event log.
+        """
+        send = _call_without_logs if op in _LOG_ONLY_CARRIED or not logs else _call
+        receipts = self.state.get("receipts")
+        if self._restored or not isinstance(receipts, dict) or op == "persist":
+            body = send({"op": op, "state": self.state, **fields})
+            self._restored = False
+        else:
+            stored = self._receipt_for(fields.get("command"))
+            sent = {fields["command"]["id"]: stored} if stored is not None else {}
+            body = send({"op": op, "state": {**self.state, "receipts": sent}, **fields})
+            body["state"]["receipts"] = {**receipts, **(body["state"].get("receipts") or {})}
         self.state = body["state"]
         return body
 

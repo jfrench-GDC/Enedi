@@ -19,12 +19,13 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from .contract import digest_of
-from .dice import DiceError
+from .core_bridge import ExecutorUnavailable, host_unavailable
+from .dice import DiceError, Roll
 from .engine import Engine, EngineError, RollParked
 from .engines.quorum import MOVES as QUORUM_MOVES
 from .gm import GM
-from .provider import (KNOWN_ACTION_TYPES, Provider, ProviderResponse, build_provider,
-                       gate_actions, player_wants_to_glance, player_wants_to_look,
+from .provider import (KNOWN_ACTION_TYPES, Provider, ProviderResponse, SCRIPTED_HOLDING,
+                       build_provider, gate_actions, player_wants_to_glance, player_wants_to_look,
                        player_wants_to_move, player_wants_to_search,
                        player_wants_to_take, text_names_item)
 from .scenario import Scenario
@@ -38,6 +39,10 @@ class TurnResult:
     actions: list = field(default_factory=list)
     results: list = field(default_factory=list)  # engine results, incl. rejections
     rejections: list = field(default_factory=list)
+    remaining: list = field(default_factory=list)
+    injected_look: bool = False
+    injected_move: bool = False
+    parked: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -621,6 +626,18 @@ def _align_narration(narration: str, results: list) -> str:
     return " ".join(s for s in sentences if s.strip()).strip()
 
 
+def _drop_scripted_frame_holding(narration: str, results: list) -> str:
+    """A successful Frame move is the beat. The scripted holding line is leftover."""
+    if not any(r.get("kind") == "quorum_move" and r.get("ok", True) for r in results):
+        return narration or ""
+    text = (narration or "").strip()
+    if not text or text == SCRIPTED_HOLDING:
+        return ""
+    if SCRIPTED_HOLDING in text:
+        return text.replace(SCRIPTED_HOLDING, "").strip()
+    return text
+
+
 def _revealed_item_named(engine: Engine, text: str, actor: str | None = None) -> str | None:
     """The one revealed object here that the player is trying to pick up."""
     if not player_wants_to_take(text):
@@ -798,6 +815,15 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
     """
     # Serialize from the receipt lookup through rollback and refusal recording.
     # A nested action on this thread still belongs to its enclosing turn.
+    previous = getattr(engine, "_in_seated_command", False)
+    engine._in_seated_command = True
+    try:
+        return _execute_action_command(spec, engine, chooser=chooser)
+    finally:
+        engine._in_seated_command = previous
+
+
+def _execute_action_command(spec: dict, engine: Engine, *, chooser: str | None = None) -> dict:
     store = getattr(engine, "store", None)
     with getattr(store, "_writer", nullcontext()):
         command_id, digest = _command_identity(spec)
@@ -812,6 +838,11 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
         pending = _roll_pending(engine)
         if pending is not None:
             if not _same_parked_command(spec, pending):
+                saved = pending.get("spec")
+                if command_id and command_id == _command_identity(saved)[0]:
+                    # The pending command already owns this id. Recording a
+                    # refusal under it would prevent the original from finishing.
+                    raise EngineError("command payload conflict")
                 message = "Waiting for the roll"
                 _commit_refusal(engine, spec, command_id, digest, message, chooser)
                 raise EngineError(message)
@@ -864,9 +895,13 @@ def execute_action(spec: dict, engine: Engine, *, chooser: str | None = None) ->
                     )
         except EngineError as exc:
             _restore_host_state(engine, held_host)
-            if str(exc) != "command payload conflict":
+            # A missing executor is not a ruling. The same command id works once it is back.
+            if str(exc) != "command payload conflict" and not host_unavailable(exc):
                 _commit_refusal(engine, spec, command_id, digest, str(exc), chooser)
             raise
+        except ExecutorUnavailable as exc:
+            _restore_host_state(engine, held_host)
+            raise EngineError(str(exc)) from exc
         except Exception:
             _restore_host_state(engine, held_host)
             raise
@@ -913,10 +948,9 @@ def _settled_request(engine: Engine, spec: dict) -> dict:
 def _hold_host_state(engine: Engine):
     """Copy presence before a command writes a receipt the campaign has not committed."""
     host = getattr(engine, "session_host", None)
-    state = getattr(host, "state", None)
-    if host is None or not isinstance(state, dict):
+    if host is None or not isinstance(getattr(host, "state", None), dict):
         return None
-    return deepcopy(state)
+    return host.hold()
 
 
 def _restore_host_state(engine: Engine, held) -> None:
@@ -1052,6 +1086,7 @@ def _fingerprint(campaign) -> dict | None:
 def _stored_receipt(engine: Engine, result: dict, command_id: str | None = None) -> dict:
     """The outcome this step committed, including an outstanding choice it left open."""
     receipt = dict(result) if isinstance(result, dict) else {"result": result}
+    receipt.pop("own", None)
     campaign = getattr(engine, "campaign", None)
     raw = campaign.procedure_state if campaign is not None else None
     state = raw if isinstance(raw, dict) else {}
@@ -1162,7 +1197,13 @@ def _waiting_roll_receipt(engine: Engine, pending: dict | None, command_id: str 
 def _waiting_action_seq(engine: Engine) -> int | None:
     store = getattr(engine, "store", None)
     campaign = getattr(engine, "campaign", None)
-    if store is None or campaign is None or not hasattr(store, "load_action_log"):
+    if store is None or campaign is None:
+        return None
+    lookup = getattr(store, "waiting_roll_seq", None)
+    if callable(lookup):
+        found = lookup(campaign.id)
+        return None if found is None else int(found)
+    if not hasattr(store, "load_action_log"):
         return None
     for row in reversed(store.load_action_log(campaign.id)):
         receipt = row.get("receipt") if isinstance(row.get("receipt"), dict) else {}
@@ -1171,39 +1212,130 @@ def _waiting_action_seq(engine: Engine) -> int | None:
     return None
 
 
+class _ParkedRoller:
+    """Transport for one parked command's physical draws, not a rules evaluator."""
+
+    def __init__(self, roller, pending, checkpoint):
+        self.roller = roller
+        journal = pending.get("roll_journal") or {}
+        self.draws = list(journal.get("draws") or [])
+        self.index = 0
+        self.checkpoint = checkpoint
+        saved_state = journal.get("roller_state")
+        restore = getattr(roller, "restore", None)
+        if self.draws and isinstance(saved_state, dict) and callable(restore):
+            restore(saved_state)
+
+    def __getattr__(self, name):
+        return getattr(self.roller, name)
+
+    def roll(self, formula):
+        if self.index < len(self.draws):
+            saved = self.draws[self.index]
+            if saved["formula"] != formula:
+                raise EngineError("The saved dice do not match the requested roll")
+            rolled = Roll(formula, tuple(saved["dice"]), saved["modifier"], tuple(saved["kept"]))
+        else:
+            rolled = self.roller.roll(formula)
+            dice = getattr(rolled, "dice", None)
+            if not isinstance(dice, (list, tuple)):
+                dice = (rolled.total,)
+            kept = getattr(rolled, "kept", ())
+            if not isinstance(kept, (list, tuple)):
+                kept = ()
+            modifier = getattr(rolled, "modifier", 0)
+            if not isinstance(modifier, int) or isinstance(modifier, bool):
+                modifier = 0
+            self.draws.append({
+                "formula": formula, "dice": list(dice),
+                "modifier": modifier, "kept": list(kept),
+            })
+            capture = getattr(self.roller, "capture", None)
+            state = capture() if callable(capture) else None
+            self.checkpoint({"draws": self.draws, "roller_state": state})
+        self.index += 1
+        return rolled
+
+
 def _finish_parked_command(
     engine: Engine, spec: dict, pending: dict, *, chooser: str | None,
     command_id: str | None, digest: str | None,
 ) -> dict:
-    """Draw from a committed waiting_roll and replace that log row with the outcome."""
+    """Checkpoint physical dice against the pause before settling the outcome."""
     seq = _waiting_action_seq(engine)
-    with atomic_play(engine):
+    store = engine.store
+    campaign = engine.campaign
+    paused = deepcopy(campaign)
+    roller = engine.roller
+    capture = getattr(roller, "capture", None)
+    roller_state = capture() if callable(capture) else None
+    results = list(engine._results)
+    persist = engine.persist
+
+    def checkpoint(journal):
+        row = paused.procedure_state["pending"]
+        previous = row.get("roll_journal")
+        row["roll_journal"] = deepcopy(journal)
+        try:
+            if persist and store is not None:
+                store.save(paused)
+        except Exception:
+            if previous is None:
+                row.pop("roll_journal")
+            else:
+                row["roll_journal"] = previous
+            raise
+
+    try:
+        # Settlement may stage gameplay before requesting another draw. Save only
+        # the previous pause plus the dice until the outcome and receipt can commit.
+        engine.roller = transport = _ParkedRoller(roller, pending, checkpoint)
+        engine.persist = False
         result = engine.finish_parked_roll()
-        store = getattr(engine, "store", None)
-        campaign = getattr(engine, "campaign", None)
-        receipt = _stored_receipt(engine, result, command_id)
-        later = False
-        if store is not None and campaign is not None and seq is not None and hasattr(store, "load_action_log"):
+        if transport.index != len(transport.draws):
+            raise EngineError("The saved dice do not match the requested roll")
+        engine.roller = roller
+        engine.persist = persist
+        with atomic_play(engine):
+            engine._save()
+            _log_finished_roll(engine, seq, spec, result, chooser, command_id, digest)
+    except Exception:
+        _restore_campaign(campaign, paused)
+        restore = getattr(roller, "restore", None)
+        if roller_state is not None and callable(restore):
+            restore(roller_state)
+        engine._results[:] = results
+        raise
+    finally:
+        engine.roller = roller
+        engine.persist = persist
+    return result
+
+
+def _log_finished_roll(engine, seq, spec, result, chooser, command_id, digest):
+    store = engine.store
+    campaign = engine.campaign
+    receipt = _stored_receipt(engine, result, command_id)
+    if store is not None and seq is not None:
+        last = getattr(store, "last_action_seq", None)
+        if callable(last):
+            later = int(last(campaign.id) or 0) > seq
+        else:
             later = any(int(row["seq"]) > seq for row in store.load_action_log(campaign.id))
-        if (
-            store is not None and campaign is not None and seq is not None
-            and hasattr(store, "finish_waiting_step") and not later
-        ):
+        if not later:
             store.finish_waiting_step(
                 campaign.id, seq, spec,
                 state=_fingerprint(campaign), receipt=receipt,
                 command_id=command_id, kind=spec.get("type") or "",
                 digest=digest, result=result,
             )
-        else:
-            if later and isinstance(receipt, dict) and command_id:
-                receipt = dict(receipt)
-                receipt["id"] = f"{command_id}:resolved"
-            _commit_play_step(
-                engine, spec, ok=True, chooser=chooser, receipt=receipt,
-                command_id=command_id, digest=digest, result=result,
-            )
-    return result
+            return
+        if isinstance(receipt, dict) and command_id:
+            receipt = dict(receipt, id=f"{command_id}:resolved")
+    _commit_play_step(
+        engine, spec, ok=True, chooser=chooser, receipt=receipt,
+        command_id=command_id, digest=digest, result=result,
+    )
 
 
 def _open_decision(engine: Engine, spec: dict) -> dict:
@@ -1224,6 +1356,10 @@ def _open_decision(engine: Engine, spec: dict) -> dict:
 
 def _execute_action_body(spec: dict, engine: Engine) -> dict:
     """Dispatch one action spec. Raises EngineError on rejection."""
+    from .dicebound_play import dispatch
+    routed = dispatch(spec, engine)
+    if routed is not None:
+        return routed
     t = spec.get("type")
     if t == "kernel_action":
         return {"ok": True, **engine.kernel_action(
@@ -1236,6 +1372,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         return {"ok": True, **answer(
             engine, pending.get("decision"), spec.get("value"),
             command_id=spec.get("command_id"), record=False,
+            actor=spec.get("actor"),
         )}
     if t == "procedure_cancel":
         from .procedure_play import cancel
@@ -1252,6 +1389,35 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
                         purpose=spec.get("purpose"))
         return {"ok": True, "kind": "roll", "formula": r.formula, "total": r.total,
                 "dice": r.dice}
+    if t == "system_check":
+        o = engine.system_check(
+            spec["actor"], spec["ability"],
+            difficulty=spec.get("difficulty"),
+            dc=spec.get("dc"),
+            bonus=int(spec.get("bonus") or 0),
+            penalty=int(spec.get("penalty") or 0),
+            spend=int(spec.get("spend") or 0),
+            invokes=int(spec.get("invokes") or 0),
+            pool=spec.get("pool"),
+            position=str(spec.get("position") or "risky"),
+            effect=str(spec.get("effect") or "standard"),
+            focus=bool(spec.get("focus")),
+            footing_changed=bool(spec.get("footing_changed")),
+            target_rank=spec.get("target_rank"),
+            purpose=spec.get("purpose"),
+            versus=spec.get("versus"),
+            aspect=spec.get("aspect"),
+        )
+        out = o.to_dict()
+        out["ability"] = spec["ability"]
+        recorded = engine._results[-1]["result"] if engine._results else {}
+        if isinstance(recorded, dict):
+            for key in ("opposed", "winner", "degree", "opposition",
+                        "opposition_roll", "opposition_value"):
+                if key in recorded:
+                    out[key] = recorded[key]
+        engine._direct_native = o
+        return {"ok": True, "kind": "check", "result": out}
     if t == "check":
         engine.prepare_seated_check(
             spec["actor"], spec["ability"], aspect=spec.get("aspect"),
@@ -1314,6 +1480,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
     if t == "attack":
         o = engine.attack(spec["actor"], spec["target"],
                           damage_formula=spec.get("damage"), purpose=spec.get("purpose"))
+        engine._direct_native = o
         return {"ok": True, "kind": "attack", "result": o.to_dict()}
     if t == "defence":
         result = engine.defence(
@@ -1330,6 +1497,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         return {"ok": True, "kind": t, "result": result}
     if t == "damage":
         new = engine.apply_damage(spec["target"], int(spec["amount"]), source=spec.get("source"))
+        engine._direct_native = new
         return {"ok": True, "kind": "damage", "new_hp": new}
     if t == "heal":
         new = engine.heal(spec["target"], int(spec["amount"]), source=spec.get("source"))
@@ -1460,6 +1628,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
         return {"ok": True, **dealt}
     if t == "react":  # dicebound: spend a reaction die against the pending attack
         pending = engine.react(spec.get("actor", "pc"), spec.get("reaction", ""))
+        engine._direct_native = pending
         counter = pending.get("last_counter") if isinstance(pending, dict) else None
         out = {"ok": True, "kind": "react", "reaction": spec.get("reaction"),
                "pending_attack": pending, "counter": counter}
@@ -1483,6 +1652,12 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
     if t == "move":
         before = engine.campaign.current_location
         actor = spec.get("actor", "pc")
+        from .procedure_play import travel_action
+        way = travel_action(engine, actor, spec["location"])
+        if way:
+            # The book authored this way, with its own cost and conditions.
+            return {"ok": True, **engine.kernel_action(
+                actor, way, command_id=spec.get("command_id"))}
         who = engine.campaign.entity(actor)
         known_before = {
             str(p) for p in ((who.data.get("known_places") if who is not None else None) or [])
@@ -1520,11 +1695,13 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
     if t == "fact":
         engine.record_fact(spec.get("kind", "world"), spec["text"], spec.get("known_by"))
         return {"ok": True, "kind": "fact"}
-    if t in QUORUM_MOVES:
+    quorum_ids = engine.quorum_move_ids() if engine.supports_quorum else QUORUM_MOVES
+    if t in quorum_ids:
         actor = spec.get("actor", "pc")
         r = engine.quorum_move(actor, t, **{
-            k: v for k, v in spec.items() if k not in ("type", "actor")
+            k: v for k, v in spec.items() if k not in ("type", "actor", "command_id")
         })
+        engine._direct_native = r
         return {"ok": True, **r}
     raise EngineError(f"Unknown action type: {t!r}")
 
@@ -1535,7 +1712,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
 _CMD_RE = re.compile(r"^@(\w+)\s*(.*)$")
 
 
-def parse_human_commands(text: str) -> tuple[str, list[dict]]:
+def parse_human_commands(text: str, *, moves=None, ops=None) -> tuple[str, list[dict]]:
     """Parse a human-GM line into (narration, action specs).
 
     Lines starting with @ are engine actions; everything else is free narration
@@ -1544,6 +1721,8 @@ def parse_human_commands(text: str) -> tuple[str, list[dict]]:
     """
     actions: list[dict] = []
     narration_lines: list[str] = []
+    known = set(moves) if moves is not None else set(QUORUM_MOVES)
+    bindings = ops or {}
     for raw in text.splitlines():
         line = raw.strip()
         if not line:
@@ -1553,8 +1732,8 @@ def parse_human_commands(text: str) -> tuple[str, list[dict]]:
             narration_lines.append(line)
             continue
         name, rest = m.group(1), m.group(2).strip()
-        if name in QUORUM_MOVES:
-            actions.append(_parse_quorum_command(name, rest))
+        if name in known:
+            actions.append(_parse_quorum_command(name, rest, op=bindings.get(name)))
             continue
         spec = {"type": name}
         if rest:
@@ -1568,25 +1747,31 @@ def parse_human_commands(text: str) -> tuple[str, list[dict]]:
     return "\n".join(narration_lines), actions
 
 
-def _parse_quorum_command(move: str, rest: str) -> dict:
-    """Propose takes cites (or 'gap') then text; cite/revise name a warrant first."""
+def _parse_quorum_command(move: str, rest: str, op: str | None = None) -> dict:
+    """Insert takes cites (or 'gap') then text; challenge/cite/revise name a warrant first."""
     spec = {"type": move}
     parts = rest.split(maxsplit=1)
     if not parts:
         return spec
     subject = parts[0]
     detail = parts[1] if len(parts) == 2 else ""
-    if move == "propose":
+    shape = op or {
+        "propose": "insert_warrant",
+        "challenge": "open_challenge",
+        "cite": "add_cites",
+        "revise": "amend_warrant",
+    }.get(move)
+    if shape == "insert_warrant":
         spec["text"] = detail
         if subject.lower() == "gap":
             spec["gap"] = True
         else:
             spec["cites"] = subject
-    elif move in ("challenge", "cite", "revise"):
+    elif shape in ("open_challenge", "add_cites", "amend_warrant"):
         spec["warrant"] = subject
-        if move == "cite":
+        if shape == "add_cites":
             spec["cites"] = detail
-        elif move == "revise":
+        elif shape == "amend_warrant":
             if detail == "--strike":
                 spec["strike"] = True
             else:
@@ -1748,9 +1933,10 @@ class Session:
 
     # -- one turn --
     def turn(self, player_text: str, *, log_player: bool = True,
-             actor: str | None = None) -> TurnResult:
+             actor: str | None = None, commands: bool = True) -> TurnResult:
         """Process one player utterance. In manual mode the human types @commands;
-        in AI mode the GM interprets intent and proposes actions.
+        in AI mode the GM interprets intent and proposes actions. ``commands``
+        is false for a player's line at a human-GM table: its ``@`` lines are talk.
 
         Atomicity is **per action**, not per turn: each action either applies or
         lands in ``rejections`` with the world unchanged for that action. If the
@@ -1778,8 +1964,14 @@ class Session:
                 self.turns.append(tr)
                 return tr
 
-        if self.manual:
-            narration, actions = parse_human_commands(player_text)
+        if self.manual and not commands:
+            narration = player_text
+        elif self.manual:
+            narration, actions = parse_human_commands(
+                player_text,
+                moves=self.engine.quorum_move_ids() if self.engine.supports_quorum else None,
+                ops=self.engine.quorum_move_ops() if self.engine.supports_quorum else None,
+            )
         else:
             assert self.gm is not None, "AI mode needs a GM/provider"
             resp = self.gm.turn(player_text, log_player=log_player, phase="decide")
@@ -1808,13 +2000,31 @@ class Session:
                 a["actor"] = who
 
         # Quorum: inject protocol moves from clear player verbs when the small
-        # decider returned nothing (or forgot propose/seal/pass).
-        if not self.manual and self.engine.supports_quorum:
-            from .quorum_intent import quorum_actions_from_text
-            if not any(a.get("type") in QUORUM_MOVES for a in actions):
+        # decider returned nothing (or forgot propose/seal/pass). A human-GM
+        # table still plays a named Frame line; ordinary talk stays narration.
+        if self.engine.supports_quorum:
+            from .quorum_intent import (
+                quorum_actions_from_text,
+                quorum_insert_needs_text,
+            )
+            pinned = set(self.engine.quorum_move_ids())
+            if not any(a.get("type") in pinned for a in actions):
                 injected_q = quorum_actions_from_text(player_text, self.engine, who)
                 if injected_q:
                     actions = list(actions) + injected_q
+                    if self.manual and (narration or "").strip() == (player_text or "").strip():
+                        narration = ""
+                elif quorum_insert_needs_text(player_text, self.engine):
+                    actions = list(actions) + [{
+                        "type": next(
+                            move for move, op in self.engine.quorum_move_ops().items()
+                            if op == "insert_warrant"
+                        ),
+                        "actor": who,
+                        "text": "",
+                    }]
+                    if self.manual and (narration or "").strip() == (player_text or "").strip():
+                        narration = ""
 
         # Looking is an engine roll, not a sentence the model may invent. If the
         # player tried to see and the model forgot the action, roll anyway.
@@ -1887,9 +2097,10 @@ class Session:
         if not self.manual:
             actions = _drop_unasked_departure(player_text, actions)
             # Journal section names and other invented verbs never reach the engine.
+            pinned = set(self.engine.quorum_move_ids()) if self.engine.supports_quorum else set()
             actions = [a for a in actions
                        if isinstance(a.get("type"), str)
-                       and a.get("type") in KNOWN_ACTION_TYPES]
+                       and (a.get("type") in KNOWN_ACTION_TYPES or a.get("type") in pinned)]
             actions = _drop_placeholder_actions(actions)
 
         # Movement is an engine event: the model must emit a `move`, but a small
@@ -1952,24 +2163,72 @@ class Session:
 
         results: list[dict] = []
         rejections: list[dict] = []
+        ordered = self.engine.order_quorum_actions(actions)
+        remaining = self._run_turn_actions(ordered, results, rejections)
+        if remaining is not None:
+            tr = TurnResult(
+                player_text=player_text, narration=narration, actions=actions,
+                results=results, rejections=rejections, remaining=remaining,
+                injected_look=injected_look, injected_move=injected_move, parked=True,
+            )
+            self.turns.append(tr)
+            return tr
+        return self._finish_turn_narration(
+            player_text, narration, actions, results, rejections,
+            injected_look=injected_look, injected_move=injected_move,
+        )
 
-        def _run(specs: list) -> None:
-            for spec in specs:
-                try:
-                    results.append(execute_action(spec, self.engine))
-                    for extra in self.engine._results:
-                        if extra.get("kind") == "omen" and extra not in results:
-                            results.append(extra)
-                except EngineError as e:
-                    # Rejected action: the world is unchanged. Surface it for narration.
-                    rejections.append({"action": spec, "reason": str(e),
-                                       "player": e.player_message})
-                except (KeyError, DiceError, ValueError, TypeError) as e:
-                    # Bad amount/bonus (or other non-numeric LLM fields) must not
-                    # crash the turn — treat like a rejected action.
-                    rejections.append({"action": spec, "reason": f"bad action: {e}"})
+    def _run_turn_actions(self, specs: list, results: list, rejections: list) -> list | None:
+        """Run specs until one parks. Return the unrun tail, or None when all ran."""
+        for index, spec in enumerate(specs):
+            try:
+                result = execute_action(spec, self.engine)
+                results.append(result)
+                for extra in self.engine._results:
+                    if extra.get("kind") == "omen" and extra not in results:
+                        results.append(extra)
+                if result.get("status") == "waiting_roll":
+                    return list(specs[index + 1:])
+            except EngineError as e:
+                # Rejected action: the world is unchanged. Surface it for narration.
+                rejections.append({"action": spec, "reason": str(e),
+                                   "player": e.player_message})
+            except (KeyError, DiceError, ValueError, TypeError) as e:
+                # Bad amount/bonus (or other non-numeric LLM fields) must not
+                # crash the turn — treat like a rejected action.
+                rejections.append({"action": spec, "reason": f"bad action: {e}"})
+        return None
 
-        _run(self.engine.order_quorum_actions(actions))
+    def continue_parked_turn(self, tr: TurnResult, finished: dict) -> TurnResult:
+        """Replace the parked receipt with the finished draw, then run the rest."""
+        results = list(tr.results)
+        for index, result in enumerate(results):
+            if isinstance(result, dict) and result.get("status") == "waiting_roll":
+                results[index] = finished
+                break
+        rejections = list(tr.rejections)
+        remaining = self._run_turn_actions(list(tr.remaining), results, rejections)
+        if remaining is not None:
+            parked = TurnResult(
+                player_text=tr.player_text, narration=tr.narration, actions=tr.actions,
+                results=results, rejections=rejections, remaining=remaining,
+                injected_look=tr.injected_look, injected_move=tr.injected_move, parked=True,
+            )
+            if self.turns:
+                self.turns[-1] = parked
+            return parked
+        finished_turn = self._finish_turn_narration(
+            tr.player_text, tr.narration, tr.actions, results, rejections,
+            injected_look=tr.injected_look, injected_move=tr.injected_move,
+            replace_last=True,
+        )
+        return finished_turn
+
+    def _finish_turn_narration(
+        self, player_text: str, narration: str, actions: list, results: list,
+        rejections: list, *, injected_look: bool, injected_move: bool,
+        replace_last: bool = False,
+    ) -> TurnResult:
         # A check or a look is unresolved fiction until the GM hears the result
         # and answers in character. One follow-up, so this cannot loop.
         looked = any(r.get("kind") == "look" for r in results)
@@ -2017,14 +2276,32 @@ class Session:
                     getattr(getattr(self.engine, "store", None), "mirror", None),
                 )
             actions = actions + list(follow.actions)
-            _run(_drop_unasked_departure(
-                player_text,
-                [a for a in follow.actions if a.get("type") in ("depart", "remain")]))
+            remaining = self._run_turn_actions(
+                _drop_unasked_departure(
+                    player_text,
+                    [a for a in follow.actions if a.get("type") in ("depart", "remain")]),
+                results, rejections,
+            )
+            if remaining is not None:
+                parked = TurnResult(
+                    player_text=player_text, narration=narration, actions=actions,
+                    results=results, rejections=rejections, remaining=remaining,
+                    injected_look=injected_look, injected_move=injected_move, parked=True,
+                )
+                if replace_last and self.turns:
+                    self.turns[-1] = parked
+                else:
+                    self.turns.append(parked)
+                return parked
 
         narration = _align_narration(narration, results)
+        narration = _drop_scripted_frame_holding(narration, results)
         tr = TurnResult(player_text=player_text, narration=narration, actions=actions,
                         results=results, rejections=rejections)
-        self.turns.append(tr)
+        if replace_last and self.turns:
+            self.turns[-1] = tr
+        else:
+            self.turns.append(tr)
         if self.presence is not None:
             from .session_host import publish_cli_campaign
             publish_cli_campaign(self.presence, self.engine)

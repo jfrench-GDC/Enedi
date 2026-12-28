@@ -218,8 +218,15 @@ def _effect_label(effect: dict) -> str:
     return "; ".join(bits)
 
 
+def _with_says(line: str, r: dict) -> str:
+    """A result line, then the author's own words for what happened."""
+    return " ".join([line, *(str(text) for text in r.get("says") or [])])
+
+
 def describe_result(r: dict) -> str:
     """One readable system line for an engine result."""
+    if r.get("status") == "waiting_roll":
+        return "Waiting for the roll"
     kind = r.get("kind")
     if kind == "roll_round":
         shown = r.get("shown") or []
@@ -277,6 +284,11 @@ def describe_result(r: dict) -> str:
         return text + (" It breaks." if r.get("broken") else "") + "."
     if kind == "check":
         res = r.get("result") or {}
+        if res.get("level") and res.get("roll") is None:
+            # Only a percentile check has one roll and a rating. The rest say what fell.
+            faces = ", ".join(str(face) for face in res.get("dice") or [res.get("natural")])
+            level = str(res["level"]).replace("-", " ").capitalize()
+            return f"{res.get('ability', 'check')}: rolled {faces} for {res.get('total')}. {level}."
         if res.get("level"):
             return (f"{res.get('ability', 'check')}: {res.get('roll')} is a {res.get('level')} "
                     f"(rating {res.get('value')}, {res.get('difficulty')} needed).")
@@ -416,7 +428,7 @@ def describe_result(r: dict) -> str:
     if kind == "quilp_bargain":
         return r.get("text") or "Quilp keeps his bargain."
     if kind == "advance_turn":
-        return "Turn ended."
+        return _with_says("Turn ended.", r)
     if kind == "kernel_action":
         label = r.get("label") or "Action"
         face = r.get("roll")
@@ -425,41 +437,70 @@ def describe_result(r: dict) -> str:
             if struggle := r.get("struggle"):
                 return (f"{label} — {result} ({struggle['strength']} to {struggle['opposition']} "
                         f"{struggle['icon']}).")
-            return f"{label} — {face}, {result}." if face is not None else f"{label} — {result}."
+            line = f"{label} — {face}, {result}." if face is not None else f"{label} — {result}."
+            return _with_says(line, r)
         return f"{label} — {face}, {'hit' if r.get('hit') else 'miss'}." if face is not None else f"{label}."
     if kind == "quorum_move":
         return _describe_quorum_move(r)
     return json.dumps(r, ensure_ascii=False)
 
 
+_QUORUM_OPS = {
+    "propose": "insert_warrant",
+    "challenge": "open_challenge",
+    "cite": "add_cites",
+    "revise": "amend_warrant",
+    "retrieve": "reveal_fact",
+    "seal": "seal_frame",
+    "pass": "wait",
+}
+
+
+def _quorum_role_label(r: dict) -> str:
+    """Authored role label for a Frame result. Never the raw stored id."""
+    from .creation.quorum import role_label
+
+    labelled = str(r.get("role_label") or "").strip()
+    if labelled:
+        return labelled
+    return role_label(str(r.get("role") or ""))
+
+
 def _describe_quorum_move(r: dict) -> str:
     """Human line for a Quorum protocol result — never raw JSON in the log."""
     move = str(r.get("move") or "").strip().lower()
-    actor = str(r.get("actor") or "a seat").strip() or "a seat"
-    role = str(r.get("role") or "").strip()
-    who = f"{actor}" + (f" ({role})" if role and role != actor else "")
+    op = str(r.get("op") or _QUORUM_OPS.get(move) or "").strip()
+    if not op and r.get("warrant"):
+        op = "insert_warrant"
+    actor = str(r.get("actor") or "").strip()
+    name = str(r.get("actor_name") or "").strip()
+    who = name or (actor if actor and actor != "pc" else "A player")
+    role = _quorum_role_label(r)
+    if role and role != who:
+        who = f"{who} ({role})"
     bits: list[str] = []
-    if move == "propose":
+    if op == "insert_warrant":
         warrant = r.get("warrant") or {}
         text = str(warrant.get("text") or "").strip() or "a warrant"
         cites = warrant.get("cites") or []
         cite = ", ".join(str(c) for c in cites if str(c).strip()) if cites else (
             "honest Gap" if warrant.get("gap") else "no cites")
-        bits.append(f"{who} proposes: {text} [{cite}].")
-    elif move == "challenge":
+        verb = "proposes" if move == "propose" else "writes a warrant"
+        bits.append(f"{who} {verb}: {text} [{cite}].")
+    elif op == "open_challenge":
         ch = r.get("challenge") or {}
         bits.append(f"{who} challenges warrant {ch.get('warrant') or '?'}.")
-    elif move == "cite":
+    elif op == "add_cites":
         cites = r.get("cites") or []
         bits.append(
             f"{who} cites {', '.join(str(c) for c in cites) or 'Ledger facts'} "
             f"onto {r.get('warrant_id') or 'a warrant'}.")
-    elif move == "revise":
+    elif op == "amend_warrant":
         if r.get("struck"):
             bits.append(f"{who} strikes warrant {r.get('warrant_id') or '?'} from the Frame.")
         else:
             bits.append(f"{who} revises warrant {r.get('warrant_id') or '?'}.")
-    elif move == "retrieve":
+    elif op == "reveal_fact":
         check = r.get("check") or {}
         if check.get("success") and r.get("fact"):
             fact = r.get("fact") or {}
@@ -468,15 +509,15 @@ def _describe_quorum_move(r: dict) -> str:
                 f"{fact.get('id') or '?'} — {fact.get('text') or 'a fact'}.")
         else:
             bits.append(f"{who} retrieves — cache undisturbed.")
-    elif move == "seal":
+    elif op == "seal_frame":
         dig = r.get("digest") or "?"
         seals = r.get("seals") or {}
         n = len(seals) if isinstance(seals, dict) else 0
         bits.append(f"{who} Seals digest {dig} ({n} Seal{'s' if n != 1 else ''} on the Frame).")
-    elif move == "pass":
+    elif op == "wait":
         bits.append(f"{who} passes this Pulse.")
     else:
-        bits.append(f"{who} plays {move or 'a move'}.")
+        bits.append(f"{who} takes a Frame move.")
     if r.get("attention_spent"):
         bits.append(f"Attention −{r.get('attention_spent')} (now {r.get('attention')}).")
     if r.get("struck"):
@@ -510,6 +551,12 @@ def _needs_target(ab: dict) -> bool:
         if "damage" in (ab.get(key) or {}):
             return True
     return False
+
+
+def _for_the_table(result: dict) -> dict:
+    """A kernel receipt without saved state or what only the acting seat may read."""
+    return {key: value for key, value in result.items()
+            if key not in kernels.STATE_FIELDS and key != "own"}
 
 
 # --------------------------------------------------------------------------- #
@@ -586,6 +633,7 @@ class App:
         self.deterministic = bool(deterministic)
         self.public_url = (public_url or "").rstrip("/") or None
         self.session = Session(scenario, engine, provider=provider, manual=manual)
+        self._hold_live_rolls()
         self.presence = SessionHost(
             store=store,
             path=getattr(store, "path", None),
@@ -604,6 +652,8 @@ class App:
         # The most recent item the player gained or lost this turn, surfaced as a
         # callout on the phone ("You found the Brass Key" / "You gave it to Knott").
         self.last_callout: dict | None = None
+        self.last_held_turn: dict | None = None
+        self.last_roll_prior_token: int | None = None
         # Monotonic table revision for remote /api/state polling (ETag).
         self.state_revision = 1
         self.listen_port = 0
@@ -735,6 +785,11 @@ class App:
                 self.last_check = saved["last_check"]
             if isinstance(saved.get("last_attack"), dict):
                 self.last_attack = saved["last_attack"]
+            held = saved.get("last_held_turn")
+            if isinstance(held, dict) and isinstance(held.get("tr"), dict):
+                self.last_held_turn = held
+            if isinstance(saved.get("last_roll_prior_token"), int):
+                self.last_roll_prior_token = saved["last_roll_prior_token"]
 
     def _dump_transcript(self) -> str:
         return json.dumps({
@@ -747,6 +802,10 @@ class App:
             "last_incoming": self.last_incoming,
             "last_check": self.last_check,
             "last_attack": self.last_attack,
+            # The rest of a turn that stopped on a roll. It commits with the parked
+            # roll, so Continue finishes the same turn after a restart.
+            "last_held_turn": self.last_held_turn,
+            "last_roll_prior_token": self.last_roll_prior_token,
         }, ensure_ascii=False)
 
     def _persist_transcript(self) -> None:
@@ -1112,6 +1171,18 @@ class App:
         self.engine._settle_threat()
         in_combat = self.engine.in_combat(pc.id) if c.ruleset == "dicebound" else False
         authored = self._kernel_panel(pc)
+        pending = ((c.procedure_state or {}).get("pending")
+                   if isinstance(c.procedure_state, dict) else None)
+        from .procedure_play import _waiting
+        waiting = _waiting(pending, pc.id) if pending else ""
+        roll_continue = bool(
+            isinstance(pending, dict)
+            and pending.get("kind") == "waiting_roll"
+            and self._may_continue(pending)
+        )
+        if isinstance(authored, dict):
+            authored = dict(authored)
+            authored.setdefault("waiting", waiting)
 
         def _ability_rows(card_abilities) -> list:
             rows = []
@@ -1365,6 +1436,8 @@ class App:
             # The modular UI contract: capabilities and labels, not ruleset names.
             "system": profile,
             "authored": authored,
+            "waiting": waiting,
+            "roll_continue": roll_continue,
             "provider": "human" if self.session.manual else self.provider.name,
             "gm_mode": "human" if self.session.manual else "ai",
             "location": ({
@@ -1499,6 +1572,8 @@ class App:
                 # Family sheet fields for RHSP You / Pack / Hands / Play panels.
                 "actions": dict(pc.data.get("actions") or {}),
                 "attributes": dict(pc.data.get("attributes") or {}),
+                # Numbers a ruleset declares for its own characters.
+                "fields": dict(pc.data.get("fields") or {}),
                 "abilities": dict(pc.data.get("modifiers") or pc.data.get("abilities") or {}),
                 "effort": dict(pc.data.get("effort") or {}),
                 "ranks": dict(pc.data.get("ranks") or {}),
@@ -1520,6 +1595,7 @@ class App:
                 "fate_points": pc.data.get("fate_points"),
                 "refresh": pc.data.get("refresh"),
                 "role": pc.data.get("role") or "",
+                "role_label": _quorum_role_label({"role": pc.data.get("role") or ""}),
                 "attention": pc.data.get("attention"),
                 "refresh_attention": pc.data.get("refresh_attention"),
                 "stance": list(pc.data.get("stance") or [])
@@ -1597,11 +1673,11 @@ class App:
             "last_incoming": self.last_incoming,
             "last_omen": self.last_omen,
             "last_check": self.last_check,
-            "last_shown": self.last_shown,
+            "last_shown": None if self._pool_draw_waiting() else self.last_shown,
             "last_attack": self.last_attack,
             "callout": self.last_callout,
             "last_turn_ms": self.last_turn_ms,
-            "quorum": self.engine.quorum_snapshot() if self.engine.supports_quorum else None,
+            "quorum": self.engine.quorum_snapshot(pc.id) if self.engine.supports_quorum else None,
             "shown": gm_desk.public_show(self),
         }
         sound = self.gm_desk().data.get("sound") or {}
@@ -2404,6 +2480,10 @@ class App:
                  "plays": [play["id"] for play in cards[cid]["plays"]]}
                 for cid in hand
             ]
+        pending = ((self.engine.campaign.procedure_state or {}).get("pending")
+                   if isinstance(self.engine.campaign.procedure_state, dict) else None)
+        from .procedure_play import _waiting
+        panel["waiting"] = _waiting(pending, pc.id) if pending else ""
         return panel
 
     def _answered(self, spec: dict) -> tuple[bool, str | None] | None:
@@ -2428,6 +2508,8 @@ class App:
         """
         spec = dict(body or {})
         act_type = str(spec.get("type") or "").strip()
+        if act_type == "continue_roll":
+            return self._continue_parked_roll(player_only=player_only)
         if not act_type:
             return False, "an act type is required", self.state_payload()
         if act_type == "advance_turn" or (
@@ -2446,7 +2528,7 @@ class App:
                 result = execute_action(command, self.engine)
             except EngineError as exc:
                 return False, str(exc), self.state_payload()
-            public = {key: value for key, value in result.items() if key not in kernels.STATE_FIELDS}
+            public = _for_the_table(result)
             self.transcript.append({"role": "system", "text": describe_result(public), "meta": public})
             return True, None, self.state_payload()
         if act_type == "kernel_action":
@@ -2464,7 +2546,7 @@ class App:
                 result = execute_action(command, self.engine)
             except EngineError as exc:
                 return False, str(exc), self.state_payload()
-            public = {key: value for key, value in result.items() if key not in kernels.STATE_FIELDS}
+            public = _for_the_table(result)
             self.transcript.append({"role": "system", "text": describe_result(public), "meta": public})
             return True, None, self.state_payload()
         if self.engine.runtime_host == kernels.HOST or (
@@ -2564,23 +2646,251 @@ class App:
             })
             return False, str(e), self.state_payload()
 
-        self._remember_theater(r)
-        if r.get("kind") == "check" and r.get("result"):
-            self.last_check = r["result"]
-        if r.get("kind") == "attack" and r.get("result"):
-            self.last_attack = r["result"]
-        if r.get("kind") == "roll_round":
-            self.last_shown = r.get("shown")
-        self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
-        self._append_omens()
-        self._notice([r])
+        if r.get("status") == "waiting_roll":
+            if act_type == "roll_round":
+                self.last_roll_prior_token = int(self._pc().data.get("round_token") or 0)
+                self.last_shown = None
+            self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+            return True, None, self.state_payload()
+        self._present_finished_command(spec, r)
         return True, None, self.state_payload()
 
+    def _pool_draw_waiting(self) -> bool:
+        pending = ((self.engine.campaign.procedure_state or {}).get("pending")
+                   if isinstance(self.engine.campaign.procedure_state, dict) else None)
+        if not isinstance(pending, dict) or pending.get("kind") != "waiting_roll":
+            return False
+        spec = pending.get("spec") if isinstance(pending.get("spec"), dict) else {}
+        return pending.get("route") == "roll_round" or spec.get("type") == "roll_round"
+
+    def _hold_live_rolls(self) -> None:
+        """Live play stops on the parked draw until the acting seat continues."""
+        self.engine.stop_at_roll_pause = True
+        session_engine = getattr(self.session, "engine", None)
+        if session_engine is not None:
+            session_engine.stop_at_roll_pause = True
+
+    def _set_roll_pause(self, held: bool) -> None:
+        self.engine.stop_at_roll_pause = held
+        session_engine = getattr(self.session, "engine", None)
+        if session_engine is not None:
+            session_engine.stop_at_roll_pause = held
+
+    def _park_live_roll(self, result: dict) -> bool:
+        if not isinstance(result, dict) or result.get("status") != "waiting_roll":
+            return False
+        self.transcript.append({"role": "system", "text": describe_result(result), "meta": result})
+        return True
+
+    def _may_continue(self, pending: dict, *, player_only: bool = False) -> bool:
+        """The acting seat continues its own roll. The GM, or a host with no seat,
+        continues a roll they directed, which may belong to a foe."""
+        if pending.get("actor") == self._actor():
+            return True
+        return not player_only and (bool(getattr(_request_ctx, "gm", False))
+                                    or not getattr(_request_ctx, "seat", None))
+
+    def _continue_parked_roll(self, *, player_only: bool = False) -> tuple[bool, str | None, dict]:
+        pending = ((self.engine.campaign.procedure_state or {}).get("pending")
+                   if isinstance(self.engine.campaign.procedure_state, dict) else None)
+        if not isinstance(pending, dict) or pending.get("kind") != "waiting_roll":
+            return False, "No roll is waiting", self.state_payload()
+        if not self._may_continue(pending, player_only=player_only):
+            return False, "Waiting for the acting player", self.state_payload()
+        saved = pending.get("spec")
+        if not isinstance(saved, dict) or not saved.get("type"):
+            return False, "The waiting roll has no command", self.state_payload()
+        held = self.engine.stop_at_roll_pause
+        self._set_roll_pause(False)
+        try:
+            turn = self.last_held_turn
+            if turn and turn.get("decision") == pending.get("decision"):
+                return self._resume_held_turn(dict(saved), pause=held)
+            return self._finish_saved_live_command(dict(saved))
+        finally:
+            self._set_roll_pause(held)
+
+    def _finish_saved_live_command(self, saved: dict) -> tuple[bool, str | None, dict]:
+        try:
+            result = execute_action(saved, self.engine)
+            result = self._enrich(result)
+        except EngineError as exc:
+            self.transcript.append({
+                "role": "system", "text": player_rejection(exc),
+                "meta": {"kind": "rejection", "reason": str(exc)},
+            })
+            return False, str(exc), self.state_payload()
+        if result.get("status") == "waiting_roll":
+            self.transcript.append({"role": "system", "text": describe_result(result), "meta": result})
+            return True, None, self.state_payload()
+        self._present_finished_command(saved, result)
+        return True, None, self.state_payload()
+
+    def _hold_turn(self, text: str, tr) -> None:
+        pending = (self.engine.campaign.procedure_state or {}).get("pending") or {}
+        self.last_held_turn = {"text": text, "tr": vars(tr).copy(),
+                               "decision": pending.get("decision")}
+        self.transcript.append({
+            "role": "system", "text": "Waiting for the roll",
+            "meta": {"kind": "waiting_roll", "status": "waiting_roll"},
+        })
+
+    def _resume_held_turn(self, saved: dict, *, pause: bool) -> tuple[bool, str | None, dict]:
+        from .session import TurnResult
+
+        held = self.last_held_turn or {}
+        parked = TurnResult(**held["tr"])
+        text = str(held.get("text") or "")
+        try:
+            finished = execute_action(saved, self.engine)
+            finished = self._enrich(finished)
+        except EngineError as exc:
+            self.transcript.append({
+                "role": "system", "text": player_rejection(exc),
+                "meta": {"kind": "rejection", "reason": str(exc)},
+            })
+            return False, str(exc), self.state_payload()
+        if finished.get("status") == "waiting_roll":
+            self.transcript.append({"role": "system", "text": describe_result(finished), "meta": finished})
+            return True, None, self.state_payload()
+        # One press settles one roll. The next action that rolls waits for its own.
+        self._set_roll_pause(pause)
+        tr = self.session.continue_parked_turn(parked, finished)
+        if tr.parked or any(
+            isinstance(row, dict) and row.get("status") == "waiting_roll" for row in tr.results
+        ):
+            self._hold_turn(text, tr)
+            return True, None, self.state_payload()
+        self.last_held_turn = None
+        return True, None, self._present_turn(text, tr, player_already=True)
+
+    def _present_finished_command(self, spec: dict, result: dict) -> None:
+        kind = str(spec.get("type") or result.get("kind") or "")
+        if kind == "roll_round":
+            prior = self.last_roll_prior_token
+            if prior is None:
+                prior = max(0, int(self._pc().data.get("round_token") or 0) - 1)
+            self._present_roll_round(result, prior)
+            self.last_roll_prior_token = None
+            return
+        if kind == "use_ability":
+            self._remember_theater(result)
+            self._remember_incoming(None)
+            self.transcript.append({"role": "system", "text": describe_result(result), "meta": result})
+            self._speak_clock_beat(result)
+            self._append_omens()
+            return
+        if kind == "strike":
+            self._remember_theater(result)
+            self._remember_incoming(None)
+            self.transcript.append({"role": "system", "text": describe_result(result), "meta": result})
+            self._speak_clock_beat(result)
+            self._append_omens()
+            return
+        if kind == "improvise":
+            world = self.engine._world_item(str(spec.get("item") or ""))
+            if world is not None:
+                result["item_name"] = world.name
+            self._remember_theater(result)
+            self._remember_incoming(None)
+            self.transcript.append({"role": "system", "text": describe_result(result), "meta": result})
+            return
+        if kind == "look":
+            self._remember_gate(result)
+            self.last_callout = None
+            self._speak_theater([result], "I look harder into the fog.")
+            self._notice([result])
+            self._append_omens()
+            return
+        if kind == "study":
+            self._remember_gate(result)
+            self.last_callout = None
+            self._speak_theater([result], "I examine the mark.")
+            self._notice([result])
+            self._append_omens()
+            return
+        if kind == "examine":
+            self._remember_gate(result)
+            self.last_callout = None
+            label = str(result.get("name") or spec.get("feature") or "it").strip()
+            self._speak_theater([result], f"I examine {label}.")
+            self._notice([result])
+            self._append_omens()
+            return
+        if kind == "talk":
+            self._remember_gate(result)
+            gate = result.get("gate") if isinstance(result.get("gate"), dict) else None
+            action = str((gate or {}).get("action") or "").strip()
+            if action:
+                pc = self._pc()
+                self.transcript.append({
+                    "role": "player", "text": action, "who": pc.name, "seat": pc.id,
+                })
+            if result.get("granted"):
+                self.last_callout = {"kind": "received", "item": result.get("item") or result["granted"],
+                                     "by": result.get("who")}
+            else:
+                self.last_callout = None
+            self._record_speech(result)
+            self._notice([result])
+            return
+        if kind == "react":
+            counter = result.get("counter") if isinstance(result, dict) else None
+            if isinstance(counter, dict):
+                self._remember_theater({
+                    "kind": "react",
+                    "reaction": result.get("reaction"),
+                    "counter": counter,
+                })
+            self.transcript.append({"role": "system", "text": describe_result(result), "meta": result})
+            resolution = result.get("resolution") if isinstance(result, dict) else None
+            if isinstance(resolution, dict):
+                self.last_attack = resolution
+                nxt = resolution.get("next_pending")
+                if not isinstance(nxt, dict):
+                    nxt = self._pc().data.get("pending_attack")
+                self._remember_incoming(nxt if isinstance(nxt, dict) else None)
+                self.transcript.append({
+                    "role": "system", "text": describe_result(resolution), "meta": resolution})
+                self._append_omens()
+            return
+        if kind == "resolve":
+            self.last_attack = result
+            nxt = result.get("next_pending") if isinstance(result, dict) else None
+            if not isinstance(nxt, dict):
+                nxt = self._pc().data.get("pending_attack")
+            self._remember_incoming(nxt if isinstance(nxt, dict) else None)
+            self._remember_theater(result)
+            self.transcript.append({"role": "system", "text": describe_result(result), "meta": result})
+            self._append_omens()
+            return
+        if kind == "kernel_action":
+            public = _for_the_table(result)
+            self.transcript.append({"role": "system", "text": describe_result(public), "meta": public})
+            return
+        self._remember_theater(result)
+        if result.get("kind") == "check" and result.get("result"):
+            self.last_check = result["result"]
+        if result.get("kind") == "attack" and result.get("result"):
+            self.last_attack = result["result"]
+        self.transcript.append({"role": "system", "text": describe_result(result), "meta": result})
+        self._append_omens()
+        self._notice([result])
+
     def roll_round(self) -> dict:
-        # First pool roll of the session: return faces at once. Do not wait on (or
-        # call) the LLM — clock/omen prose stays the authored engine line.
+        # First pool roll of the session parks until the player continues.
+        # Do not wait on (or call) the LLM — clock/omen prose stays the authored engine line.
         prior_token = int(self._pc().data.get("round_token") or 0)
         r = execute_action({"type": "roll_round", "actor": self._actor()}, self.engine)
+        if r.get("status") == "waiting_roll":
+            self.last_roll_prior_token = prior_token
+            self.last_shown = None
+            self.transcript.append({"role": "system", "text": describe_result(r), "meta": r})
+            return self.state_payload()
+        self._present_roll_round(r, prior_token)
+        return self.state_payload()
+
+    def _present_roll_round(self, r: dict, prior_token: int) -> None:
         self.last_shown = r.get("shown") or []
         self.last_gate = None
         self.last_theater = None
@@ -2599,7 +2909,6 @@ class App:
         else:
             self._speak_clock_beat(r)
             self._append_omens()
-        return self.state_payload()
 
     def _remember_omen(self, result: dict) -> None:
         """Surface the Red Die roll for the phone theater, distinct from action d20s."""
@@ -2658,6 +2967,8 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
+        if self._park_live_roll(r):
+            return True, None
         self._remember_theater(r)
         # Dicebound enemies open on roll_round, not on a connecting blow (D-015).
         self._remember_incoming(None)
@@ -2705,6 +3016,8 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
+        if self._park_live_roll(r):
+            return True, None
         self._remember_theater(r)
         # Round-start opens the enemy blow; a fist hit only wakes the threat.
         self._remember_incoming(None)
@@ -2726,6 +3039,8 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
+        if self._park_live_roll(r):
+            return True, None
         world = self.engine._world_item(item)
         if world is not None:
             r["item_name"] = world.name
@@ -2759,6 +3074,8 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
+        if self._park_live_roll(r):
+            return True, None
         self._remember_gate(r)
         self.last_callout = None
         self._speak_theater([r], "I examine the mark.")
@@ -2791,6 +3108,8 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
+        if self._park_live_roll(r):
+            return True, None
         self._remember_gate(r)
         self.last_callout = None
         self._speak_theater([r], "I look harder into the fog.")
@@ -2823,6 +3142,8 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
+        if self._park_live_roll(r):
+            return True, None
         self._remember_gate(r)
         self.last_callout = None
         label = str(r.get("name") or feature or "it").strip()
@@ -2925,6 +3246,8 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
+        if self._park_live_roll(r):
+            return True, None
         self._remember_gate(r)
         gate = r.get("gate") if isinstance(r.get("gate"), dict) else None
         action = str((gate or {}).get("action") or "").strip()
@@ -3089,6 +3412,8 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
+        if self._park_live_roll(r):
+            return True, None
         # The enemy d20 stays where it was staged. The counter is a player die,
         # not a second tumble of the same strike.
         counter = r.get("counter") if isinstance(r, dict) else None
@@ -3123,6 +3448,8 @@ class App:
                 "meta": {"kind": "rejection", "reason": str(e)},
             })
             return False, str(e)
+        if self._park_live_roll(r):
+            return True, None
         self.last_attack = r
         # Multi-foe wave may promote the next pending blow (D-015).
         nxt = r.get("next_pending") if isinstance(r, dict) else None
@@ -3181,7 +3508,7 @@ class App:
         refusal = self._refusal_for_command()
         if refusal is not None:
             raise NoSession(refusal)
-        held_presence = json.loads(json.dumps(self.presence.state))
+        held_presence = self.presence.hold()
         view = copy(self)
         view.lock = threading.RLock()
         view._write_enabled = False
@@ -3264,18 +3591,43 @@ class App:
         self._remember_utterance(entry)
         return self.state_payload()
 
+    def _logs_player_line(self) -> bool:
+        """A human GM's own narration is not a player's line."""
+        return not (self.session.manual and getattr(_request_ctx, "gm", False))
+
+    def _may_command(self) -> bool:
+        """``@`` lines are the human GM's. A player's request never carries that."""
+        return getattr(_request_ctx, "gm", None) is not False
+
     def turn(self, text: str) -> dict:
         start = time.perf_counter()
         pc = self._pc()
-        tr = self.session.turn(text, actor=pc.id)
+        spoken = {} if self._may_command() else {"commands": False}
+        tr = self.session.turn(text, actor=pc.id, **spoken)
         self.last_turn_ms = int((time.perf_counter() - start) * 1000)
+        if tr.parked or any(
+            isinstance(row, dict) and row.get("status") == "waiting_roll" for row in tr.results
+        ):
+            if self._logs_player_line():
+                player_entry = {
+                    "role": "player", "text": text,
+                    "who": pc.name, "seat": pc.id,
+                }
+                self.transcript.append(player_entry)
+                self._remember_utterance(player_entry)
+            self._hold_turn(text, tr)
+            return self.state_payload()
+        return self._present_turn(text, tr)
+
+    def _present_turn(self, text: str, tr, *, player_already: bool = False) -> dict:
+        pc = self._pc()
         if tr.narration:
             self.engine.learn_places_mentioned(pc.id, tr.narration)
         player_entry = {
             "role": "player", "text": text,
             "who": pc.name, "seat": pc.id,
         }
-        if not self.session.manual:
+        if self._logs_player_line() and not player_already:
             self.transcript.append(player_entry)
             self._remember_utterance(player_entry)
         spoken = tr.narration if self.session.manual else self._address_by_name(tr.narration)
@@ -3318,7 +3670,7 @@ class App:
             })
         for r in tr.results:
             if r.get("kind") == "kernel_action":
-                r = {key: value for key, value in r.items() if key not in kernels.STATE_FIELDS}
+                r = _for_the_table(r)
             r = self._enrich(r)
             self._remember_gate(r)
             if r.get("kind") == "check" and r.get("result"):
@@ -3421,6 +3773,7 @@ class App:
             roller=Roller(seed=seed) if self.deterministic else Roller(),
         )
         self.session = Session(self.scenario, self.engine, provider=self.provider, manual=self.session.manual)
+        self._hold_live_rolls()
         self.transcript = [{
             "role": "system",
             "text": f"A new game begins at {self._location_name()}.",
@@ -3434,6 +3787,8 @@ class App:
         self.last_attack = None
         self.last_turn_ms = None
         self.last_callout = None
+        self.last_held_turn = None
+        self.last_roll_prior_token = None
         self.seats = SeatRegistry.for_store(self.store.path, cid)
         self._persist_transcript()
         self._publish_campaign()
@@ -3547,6 +3902,7 @@ class App:
         self.scenario_revision = document_revision(self.scenario_path, scenario.raw)
         self.engine = engine
         self.session = session
+        self._hold_live_rolls()
         self.transcript = [{
             "role": "system",
             "text": f"Launched {scenario.title}. Campaign {campaign.id}.",
@@ -3560,6 +3916,8 @@ class App:
         self.last_attack = None
         self.last_turn_ms = None
         self.last_callout = None
+        self.last_held_turn = None
+        self.last_roll_prior_token = None
         self.seats = seats
         self._transcript_written = None
         self._resume_transcript()
@@ -3927,6 +4285,13 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
         # -- routes --
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
+            if parsed.path in ("/favicon.ico", "/favicon.svg"):
+                icon = WEB_DIR / "favicon.svg"
+                if not icon.is_file():
+                    self._send(404, b"missing icon", "text/plain; charset=utf-8")
+                    return
+                self._send(200, icon.read_bytes(), "image/svg+xml")
+                return
             font_name = parsed.path.removeprefix("/fonts/")
             if parsed.path.startswith("/fonts/") and font_name in FONT_FILES:
                 font = FONT_DIR / font_name
@@ -4541,7 +4906,13 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                         if len(text) > 4000:
                             self._json(400, {"error": "that message is too long"})
                             return
-                        action = App.player_message if app.session.manual and not manual_gm_turn else App.turn
+                        action = (
+                            App.turn
+                            if player_turn_uses_session(
+                                app, text, gm_screen=manual_gm_turn
+                            )
+                            else App.player_message
+                        )
                         self._json(200, app.commit_action(action, text))
                         return
                     if path == "/api/gm/act":
@@ -4930,6 +5301,16 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
     httpd = ThreadingHTTPServer((host, port), Handler)
     app.listen_port = int(httpd.server_address[1])
     return httpd
+
+
+def player_turn_uses_session(app: App, text: str, *, gm_screen: bool) -> bool:
+    """A human-GM player line stays chat unless it names a Frame move."""
+    if not app.session.manual or gm_screen:
+        return True
+    if app.engine.supports_quorum:
+        from .quorum_intent import quorum_line_names_move
+        return quorum_line_names_move(text, app.engine)
+    return False
 
 
 # --------------------------------------------------------------------------- #

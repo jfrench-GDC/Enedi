@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::executor::apply_command;
+use crate::executor::{apply_command, between_actions};
 
 #[derive(Clone, Debug, PartialEq)]
 struct HostState {
@@ -92,9 +92,15 @@ struct Request {
 }
 
 pub fn session_host(request: &str) -> Result<String, String> {
-    let request: Request = serde_json::from_str(request).map_err(|err| err.to_string())?;
+    let request: Value = serde_json::from_str(request).map_err(|err| err.to_string())?;
+    session_host_value(request).map(|body| body.to_string())
+}
+
+/// The same request inside this process, without writing it out as text.
+pub(crate) fn session_host_value(request: Value) -> Result<Value, String> {
+    let request: Request = serde_json::from_value(request).map_err(|err| err.to_string())?;
     let state = parse_state(&request.state)?;
-    let body = match request.op.as_str() {
+    Ok(match request.op.as_str() {
         "save" => save(&state, &request.campaign_id, &request.campaign),
         "attach" => attach(&state, &request.connection_id, &request.campaign_id),
         "detach" => detach(&state, &request.connection_id),
@@ -153,8 +159,7 @@ pub fn session_host(request: &str) -> Result<String, String> {
         "persist" => persist(&state, &request.path, &request.campaign_id),
         "restore" => restore(&request.path, &request.campaign_id),
         other => return Err(format!("unknown session host op {other}")),
-    };
-    serde_json::to_string(&body).map_err(|err| err.to_string())
+    })
 }
 
 fn parse_state(value: &Value) -> Result<HostState, String> {
@@ -233,6 +238,9 @@ fn parse_state(value: &Value) -> Result<HostState, String> {
             return Err("session host receipts must be an object".into());
         };
         state.receipts = receipts.clone();
+        for receipt in state.receipts.values_mut() {
+            slim_receipt(receipt);
+        }
     }
     if let Some(roles) = root.get("roles") {
         let Some(roles) = roles.as_object() else {
@@ -547,7 +555,8 @@ fn apply_attached(
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
     {
-        stamp_traffic_actor(&mut applied, session, actor);
+        let before = between_actions(session.clone());
+        stamp_traffic_actor(&mut applied, &before, actor);
     }
     let mut next = state.clone();
     next.previous = Some(next.campaigns.clone());
@@ -623,6 +632,7 @@ fn apply_attached(
         if let Some(stored_object) = stored.as_object_mut() {
             stored_object.insert("applied".into(), applied.clone());
         }
+        slim_receipt(&mut stored);
         next.receipts.insert(id.to_string(), stored);
         if let Some(object) = body.as_object_mut() {
             object.insert("state".into(), state_value(&next));
@@ -1594,18 +1604,111 @@ fn party_seats(campaign: &Value) -> Vec<String> {
 
 fn restrict_view_seats(command: &mut Value, campaign: &Value) {
     let party = party_seats(campaign);
+    let actor = command
+        .get("actor")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let target = command
+        .get("target")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let keep_foe = foe_at_actor_location(campaign, &actor, &target);
     let Some(view) = command.get_mut("view").and_then(Value::as_object_mut) else {
         return;
     };
+    // The expanded scene audience is opt-in. Unlike the UI projection sent
+    // with an action, these facts come from the saved campaign, not its caller.
+    view.insert(
+        "scene_actors".into(),
+        Value::Array(scene_actors(campaign, &party)),
+    );
     let Some(rows) = view.get("seats").and_then(Value::as_array) else {
         return;
     };
     let kept: Vec<Value> = rows
         .iter()
-        .filter(|row| seat_label(row).is_some_and(|id| party.iter().any(|name| name == &id)))
+        .filter(|row| {
+            seat_label(row).is_some_and(|id| {
+                party.iter().any(|name| name == &id) || (keep_foe && id == target)
+            })
+        })
         .cloned()
         .collect();
     view.insert("seats".into(), json!(kept));
+}
+
+/// A fist names a foe who is not a party seat. Keep that one submitted seat
+/// when the saved campaign still has that foe alive. The host snapshot can
+/// lag the table's location, so the adapter's resolved target is the place check.
+fn foe_at_actor_location(campaign: &Value, actor: &str, target: &str) -> bool {
+    if actor.is_empty() || target.is_empty() || actor == target {
+        return false;
+    }
+    let entities = campaign
+        .get("entities")
+        .or_else(|| campaign.pointer("/session/entities"))
+        .and_then(Value::as_object);
+    let Some(foe) = entities.and_then(|rows| rows.get(target)) else {
+        return false;
+    };
+    let kind = foe.get("kind").and_then(Value::as_str).unwrap_or("");
+    if kind == "pc" || kind.is_empty() {
+        return false;
+    }
+    let hp = foe
+        .get("hp")
+        .or_else(|| foe.pointer("/data/hp"))
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
+    hp > 0 && foe.get("alive").and_then(Value::as_bool) != Some(false)
+}
+
+fn scene_actors(campaign: &Value, party: &[String]) -> Vec<Value> {
+    let mut actors = Vec::new();
+    let mut project = |entity: &Value, key: Option<&str>| {
+        let Some(id) = entity["id"].as_str().or(key).filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let Some(kind @ ("pc" | "npc" | "enemy")) = entity["kind"].as_str() else {
+            return;
+        };
+        if kind == "pc" && !party.iter().any(|seat| seat == id) {
+            return;
+        }
+        let data = &entity["data"];
+        let location = data["location"]
+            .as_str()
+            .filter(|loc| !loc.is_empty())
+            .or_else(|| {
+                if kind == "pc" {
+                    campaign["current_location"].as_str()
+                } else {
+                    None
+                }
+            });
+        let alive = data["hp"].as_i64().is_none_or(|hp| hp > 0)
+            && !data["conditions"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|c| c == "dead"));
+        actors.push(json!({"id":id,"name":entity["name"],"kind":kind,
+            "location":location,"alive":alive,"hidden":data["hidden"].as_bool().unwrap_or(false)}));
+    };
+    match campaign.get("entities") {
+        Some(Value::Object(map)) => {
+            for (key, entity) in map {
+                project(entity, Some(key));
+            }
+        }
+        Some(Value::Array(rows)) => {
+            for entity in rows {
+                project(entity, None);
+            }
+        }
+        _ => {}
+    }
+    actors
 }
 
 fn keep_party_session_seats(session: &mut Value, campaign: &Value) {
@@ -2502,6 +2605,87 @@ fn collect_traffic_names(value: &Value, names: &mut Vec<String>) {
     }
 }
 
+/// Keep only what a retry needs. The state holds every earlier receipt, so a
+/// receipt that kept it would double the save on each action. The view, the
+/// prompt, the result and the document are read again from the campaign.
+fn slim_receipt(receipt: &mut Value) {
+    let Some(kept) = receipt.as_object_mut() else {
+        return;
+    };
+    kept.remove("state");
+    if !kept.contains_key("applied") {
+        return;
+    }
+    for rebuilt in ["view", "prompt", "result"] {
+        kept.remove(rebuilt);
+    }
+    if kept.contains_key("payload") {
+        kept.remove("command");
+    }
+    if let Some(session) = receipt
+        .pointer_mut("/applied/session")
+        .and_then(Value::as_object_mut)
+    {
+        session.remove("document");
+    }
+    if let Some(applied) = receipt.get_mut("applied").and_then(Value::as_object_mut) {
+        for told in TOLD_TWICE {
+            let row = applied.get(*told).cloned();
+            if let Some(session) = applied.get_mut("session").and_then(Value::as_object_mut) {
+                if row.is_some() && session.get(*told) == row.as_ref() {
+                    session.remove(*told);
+                }
+            }
+        }
+    }
+    let log = receipt.pointer_mut("/applied/command_log");
+    for row in log
+        .and_then(Value::as_object_mut)
+        .into_iter()
+        .flat_map(|rows| rows.values_mut())
+    {
+        if let Some(request) = row.get_mut("request").and_then(Value::as_object_mut) {
+            request.remove("view");
+        }
+    }
+}
+
+/// What a result says both for itself and in its session. A receipt keeps one.
+const TOLD_TWICE: &[&str] = &[
+    "events",
+    "trace",
+    "mutations",
+    "explanation",
+    "values",
+    "zones",
+    "conditions",
+];
+
+/// What a command did, with the document its receipt leaves to the campaign.
+fn applied_in_full(applied: &Value, campaign: &Value) -> Value {
+    let mut applied = applied.clone();
+    for told in TOLD_TWICE {
+        let Some(row) = applied.get(*told).cloned() else {
+            continue;
+        };
+        if let Some(session) = applied.get_mut("session").and_then(Value::as_object_mut) {
+            session.entry(*told).or_insert(row);
+        }
+    }
+    let document = campaign
+        .pointer("/session/document")
+        .or_else(|| campaign.get("document"));
+    if let (Some(session), Some(document)) = (
+        applied.get_mut("session").and_then(Value::as_object_mut),
+        document,
+    ) {
+        session
+            .entry("document")
+            .or_insert_with(|| document.clone());
+    }
+    applied
+}
+
 fn duplicate_receipt(
     state: &HostState,
     connection_id: &str,
@@ -2523,7 +2707,7 @@ fn duplicate_receipt(
         if let Some(applied) = stored.get("applied") {
             object.insert(
                 "result".into(),
-                visible_result(applied, campaign, &seat, &role),
+                visible_result(&applied_in_full(applied, campaign), campaign, &seat, &role),
             );
         } else if stored.get("connection_id").and_then(Value::as_str) != Some(connection_id) {
             return refusal(
@@ -6206,14 +6390,14 @@ mod tests {
             .as_array()
             .cloned()
             .unwrap_or_default();
-        assert!(
-            saved_trace.len() >= 4,
-            "play should append the repeated trace: {saved_trace:?}"
+        assert_eq!(
+            saved_trace.len(),
+            2,
+            "the session keeps this play's trace and not the one before: {saved_trace:?}"
         );
         assert!(
             saved_trace
                 .iter()
-                .skip(2)
                 .all(|row| row.get("actor").and_then(Value::as_str) == Some("ada")),
             "repeated trace rows must record the acting seat: {saved_trace:?}"
         );

@@ -12,6 +12,14 @@
   display: flex; flex-direction: column; gap: var(--space-03); min-height: 0;
 }
 .skill:active:not(:disabled) { transform: translateY(1px); }
+.skill:disabled {
+  opacity: 1;
+  color: var(--text-primary);
+  background: var(--layer-01);
+  border: var(--border-width) dashed var(--border-strong);
+  cursor: default;
+}
+.skill:disabled .skill-name { color: var(--text-primary); }
 .skill.ghost {
   background: transparent; color: var(--text-primary); box-shadow: none;
   border: var(--border-width) dashed var(--border-strong);
@@ -33,7 +41,7 @@
   padding: var(--space-01) var(--space-04);
   font-size: .72rem; font-weight: 700;
 }
-.skill .hint { font: 600 .75rem var(--font-sans); color: var(--support-error); }
+.skill .hint { font: 600 .75rem var(--font-sans); color: var(--text-danger); }
 
 .hero-name {
   font: var(--type-display);
@@ -137,7 +145,7 @@ button.pack-card.readable:focus-visible {
   right: var(--space-05);
   font-family: var(--font-gothic);
   font-size: 1.55rem; line-height: 1;
-  color: var(--support-error);
+  color: var(--text-danger-on-layer);
   transform: skewX(-4deg);
   pointer-events: none;
 }
@@ -191,7 +199,7 @@ button.way {
   font-size: var(--type-ui-size);
 }
 button.way:focus-visible {
-  outline: 2px solid var(--interactive);
+  outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
 .tracked {
@@ -289,7 +297,7 @@ button.way:focus-visible {
   margin: 0 0 var(--space-05);
   padding: var(--space-04) var(--space-05);
   border-radius: var(--radius-md);
-  background: rgba(var(--brass-rgb), .12);
+  background: rgba(var(--accent-rgb), .12);
   border: var(--border-width) solid var(--border-interactive);
   color: var(--text-primary);
 }
@@ -362,7 +370,7 @@ button.way:focus-visible {
   top: 6px; right: 6px;
   width: 6px; height: 6px;
   border-radius: var(--radius-pill);
-  background: var(--interactive);
+  background: var(--action);
 }
 .journal-tab-on {
   flex: 2.4 1 0;
@@ -370,7 +378,7 @@ button.way:focus-visible {
   gap: var(--space-03);
   justify-content: center;
   color: var(--interactive-ink);
-  background: var(--interactive);
+  background: var(--action);
   border-color: var(--interactive);
 }
 .journal-tab-on .journal-tab-label { display: inline; }
@@ -438,9 +446,9 @@ button.way:focus-visible {
 .journal-mark {
   width: var(--space-04); height: var(--space-04);
   border-radius: 50%; flex: 0 0 auto;
-  background: var(--interactive);
+  background: var(--action);
 }
-.journal-mark.updated { background: #C6A15A; }
+.journal-mark.updated { background: var(--interactive); }
 .journal-title { flex: 1 1 auto; min-width: 0; }
 .journal-kind {
   font: 650 .58rem var(--font-sans);
@@ -525,8 +533,15 @@ button.pip-spend {
   font: 700 .62rem var(--font-sans);
   letter-spacing: .04em;
 }
+.wait-line {
+  margin: 0 0 var(--space-04);
+  color: var(--text-primary);
+  font: 650 var(--type-ui-size, 1rem) var(--font-sans);
+  scroll-margin-top: 3.5rem;
+  text-align: center;
+}
 button.pip-spend:disabled { opacity: .35; }
 button.pip-spend:not(:disabled):active {
-  background: var(--interactive);
+  background: var(--action);
   color: var(--interactive-ink);
 }

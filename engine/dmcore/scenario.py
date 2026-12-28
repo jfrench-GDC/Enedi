@@ -151,6 +151,11 @@ def pc_sheet_data(member: dict) -> dict:
         "backstory": dict(member.get("backstory") or {})
         if isinstance(member.get("backstory"), dict) else {},
     }
+    # Custom sheet keys live under fields and tracks. Zero is a present value.
+    if isinstance(member.get("fields"), dict):
+        data["fields"] = deepcopy(member["fields"])
+    if isinstance(member.get("tracks"), dict):
+        data["tracks"] = deepcopy(member["tracks"])
     for key in CREATION_KEYS:
         if key in member and member[key] not in (None, ""):
             data[key] = deepcopy(member[key])
@@ -174,7 +179,9 @@ CREATION_KEYS = (
     "bonds", "flaws_text", "human_bonus", "trained", "at_will", "encounter", "daily", "weapon",
     "armour", "shield", "weapon_damage", "weapon_ability", "weapon_proficiency", "skill_dice",
     "special_dice", "mastered", "trade", "belief", "parentage", "items", "rolled", "hp_roll",
-    "thac0", "hunger", "power",
+    "thac0", "hunger", "power", "hit_dice",
+    # Numbers a ruleset declares for its own characters.
+    "fields", "tracks",
 )
 
 
@@ -778,6 +785,12 @@ class Scenario:
                         f"from the starting location {self.locations[start_id].name!r}"]
         return []
 
+    def _foe_in_book(self, template) -> bool:
+        from .systems import profile_for
+        document = profile_for(getattr(self, "ruleset", "") or "").get("procedures") or {}
+        fight = (document.get("journeys") or {}).get("fight") or {}
+        return any(row.get("id") == template for row in fight.get("foes") or [])
+
     def _validate_encounter(self, enc: Encounter) -> list[str]:
         issues: list[str] = []
         if enc.location and self.location(enc.location) is None:
@@ -787,6 +800,11 @@ class Scenario:
         from .engines import family_for
         storyteller = family_for(getattr(self, "ruleset", "") or "") == "storyteller"
         for e in enc.enemies:
+            if "ac" not in e and self._foe_in_book(e.get("template_id") or e.get("template")):
+                # The book's own fight rules give this foe its health and moves.
+                if "name" not in e:
+                    issues.append(f"enemy in {enc.name!r} missing 'name'")
+                continue
             required = ("name", "hp") if storyteller else ("name", "hp", "ac")
             for req in required:
                 if req not in e:
@@ -847,6 +865,17 @@ class Scenario:
                 if check_pin is not None:
                     from .wave3_play import catalog_procedure_pin
                     seated = catalog_procedure_pin(self.ruleset)
+                    if seated is None and runtime["kind"] == "authored":
+                        from .systems import profile_for
+                        profile = profile_for(self.ruleset)
+                        document = profile.get("procedures")
+                        if (
+                            profile.get("procedures_origin") == "authored"
+                            and isinstance(document, dict)
+                            and document.get("procedures")
+                        ):
+                            from .procedure_play import pin
+                            seated = pin(document, profile.get("revision") or document.get("revision"))
                     if seated is not None:
                         check_pin = dict(check_pin, procedures=seated)
         protocol = kernels.quorum_protocol_for(self.ruleset, snapshot["spec"] if snapshot else None)
@@ -856,13 +885,40 @@ class Scenario:
             else:
                 from .procedure_play import pin
                 snapshot = pin(runtime["document"], runtime["revision"])
+                check_pin = check_snapshot(self.ruleset)
+                if check_pin is not None:
+                    check_pin = dict(check_pin, procedures=snapshot)
+                    snapshot = None
 
+        runtime_pin = check_pin or snapshot
+        # New Dicebound tables keep the check pin and add the procedure
+        # document for the pool, faces, marks, hands, clock, and blows.
+        # A replay supplies the saved runtime, so an older save without
+        # that document is not rewritten.
+        if (
+            pinned_runtime is None
+            and self.ruleset == "dicebound"
+            and isinstance(runtime_pin, dict)
+            and runtime_pin.get("kind") == "checks"
+            and "dicebound" not in runtime_pin
+        ):
+            from .dicebound_play import catalog_pin
+            from .systems import profile_for
+            runtime_pin = dict(runtime_pin)
+            profile = profile_for(self.ruleset)
+            held = catalog_pin(profile)
+            from .dicebound_play import bargain_from_rules
+            bargain = bargain_from_rules(profile.get("rules") or {})
+            if bargain:
+                held = dict(held)
+                held["bargain"] = bargain
+            runtime_pin["dicebound"] = held
         c = Campaign(
             id=campaign_id,
             scenario_id=self.id,
             ruleset=self.ruleset,
             current_location=self.starting_location or None,
-            runtime=check_pin or snapshot,
+            runtime=runtime_pin,
         )
         if snapshot is not None:
             hard = [issue for issue in self.validate(campaign=c) if not issue.startswith("warning:")]
@@ -1106,11 +1162,23 @@ class Scenario:
             if "__quorum__" in c.entities:
                 raise ValueError("__quorum__ is reserved for the Quorum protocol")
             cfg = self.raw.get("quorum") if isinstance(self.raw.get("quorum"), dict) else {}
-            seed_ledger = [{"id": f.id, "text": f.text, "source": "seed"} for f in c.facts]
+            check = check_pin or (snapshot or {}).get("check") or {}
+            frame = (check.get("spec") or {}).get("frame")
+            seats = {e.id for e in c.entities.values() if e.kind == "pc"}
+            seed_ledger = [
+                {"id": f.id, "text": f.text, "source": "seed"} for f in c.facts
+                if frame is None or (f.kind == "world" and
+                                     (not f.known_by or seats.issubset(f.known_by)))
+            ]
+            # A built-in scenario may set its limit; Relay pins the profile limit.
+            max_drift = None if snapshot else int(cfg.get("max_drift") or protocol.drift_gte)
+            if frame is not None:
+                max_drift = frame["drift_gte"]
+                if frame["scenario_drift"]:
+                    max_drift = int(cfg.get("max_drift") or max_drift)
             state = quorum_mod.empty_state(
                 ticks=int(cfg.get("ticks") or quorum_mod.DEFAULT_TICKS),
-                # Built-in scenarios set their own limit; authored hosts pin it in lose.drift_gte.
-                max_drift=int(cfg.get("max_drift") or protocol.drift_gte) if not snapshot else None,
+                max_drift=max_drift,
                 opacity=int(cfg.get("opacity") or quorum_mod.DEFAULT_OPACITY),
                 ledger=seed_ledger,
                 cache=cfg.get("cache") if isinstance(cfg.get("cache"), list) else [],
@@ -1129,6 +1197,19 @@ class Scenario:
                     location = self.location(ref) if isinstance(ref, str) else None
                     if location is not None:
                         ent.data["location"] = location.id
+            if (
+                pinned_runtime is None
+                and snapshot.get("kind") == "procedures"
+            ):
+                from .procedure_sets import fill_kernel_starts
+                from .systems import profile_for
+                from .contract import digest_of
+                spec = (profile_for(self.ruleset).get("kernels")
+                        if snapshot.get("document") else None)
+                if isinstance(spec, dict) and spec.get("host") == kernels.HOST:
+                    fill_kernel_starts(snapshot["document"], spec, c.entities.values())
+                    snapshot["digest"] = digest_of(snapshot["document"])
+                    c.runtime = snapshot
 
         # Relationship edges: an NPC's 'reacts_to' field becomes a queryable graph
         # edge, so Halven -> (rescued_wren) can be traversed by the DM. This is the
