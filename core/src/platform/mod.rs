@@ -27,9 +27,11 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use neon::connect as connect_database;
 pub use sign::{
-    b64_decode, b64_encode, sign_object_url, sign_object_url_for, sign_token, verify_object_url,
-    verify_object_url_for, verify_session, verify_token,
+    b64_decode, b64_encode, hex_encode, sign_object_url, sign_object_url_for, sign_token,
+    verify_object_url, verify_object_url_for, verify_session, verify_token,
 };
 
 #[derive(Clone, Debug, Default)]
