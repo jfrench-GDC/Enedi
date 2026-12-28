@@ -44,6 +44,96 @@ def _campaign() -> dict:
 
 @unittest.skipUnless(_installed(), "the Rust session host is not installed")
 class SessionHostTests(unittest.TestCase):
+    def test_live_table_keeps_an_earlier_seated_command_after_a_later_one(self):
+        """A later seated command on the live host must not drop an earlier command id.
+
+        ``commit_action`` detaches the store while the draft mutates. The first
+        command id still has to survive the second write, and a retry of that
+        first id must return the stored success.
+        """
+        from pathlib import Path
+        from unittest.mock import patch
+        from dmcore import procedures, systems
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        content = os.path.join(folder.name, "content")
+        os.makedirs(os.path.join(content, "rulesets"))
+        overlay = patch.object(systems, "OVERLAY_DIR", Path(content) / "rulesets")
+        overlay.start()
+        self.addCleanup(overlay.stop)
+        gain = procedures.construct("gain", "Gain", [
+            {"op": "adjust", "resource": "light", "amount": {"lit": 1}},
+        ])
+        gain["player_action"] = True
+        saved = systems.save_profile({
+            "id": "live-command-keep",
+            "name": "Live command keep",
+            "family": "blank",
+            "procedures": procedures.document(
+                [gain],
+                resources=[{"id": "light", "initial": 1, "max": 4, "owner": "personal"}],
+            ),
+            "procedures_intent": "replace",
+        })
+        self.assertEqual(saved.get("runtime_status"), "procedures", saved)
+        scenario = os.path.join(folder.name, "keep.yaml")
+        with open(scenario, "w", encoding="utf-8") as handle:
+            handle.write("""
+id: live-command-keep
+title: Live Command Keep
+ruleset: live-command-keep
+starting_location: room
+locations:
+- id: room
+  name: Room
+  description: A bare room.
+  exits: []
+party:
+- id: pc
+  name: Player
+  hp: 2
+  max_hp: 2
+""")
+        app = build_app(
+            scenario,
+            db=os.path.join(folder.name, "keep.sqlite"),
+            campaign_id="keep-table",
+            provider=ScriptedProvider(["The room waits."]),
+            seed=1,
+            token="keep-token",
+            manual=True,
+        )
+        self.addCleanup(app.store.close)
+        first = {"type": "kernel_action", "action": "gain", "command_id": "alpha-gain-1"}
+        second = {"type": "kernel_action", "action": "gain", "command_id": "beta-gain-1"}
+        ok, err, state = app.commit_action(App.run_act, first)
+        self.assertTrue(ok, err)
+        light = next(row["current"] for row in state["authored"]["resources"] if row["id"] == "light")
+        self.assertEqual(light, 2)
+        campaign_id = app.engine.campaign.id
+        before = app.store.load_campaign(campaign_id).state_signature()
+        with patch.object(app.store, "crash_after", "receipt", create=True):
+            with self.assertRaises(OSError):
+                app.commit_action(App.run_act, second)
+        self.assertEqual(app.store.load_campaign(campaign_id).state_signature(), before)
+        self.assertIsNone(app.store.seated_command(campaign_id, "beta-gain-1"))
+        ok, err, state = app.commit_action(App.run_act, second)
+        self.assertTrue(ok, err)
+        light = next(row["current"] for row in state["authored"]["resources"] if row["id"] == "light")
+        self.assertEqual(light, 3)
+        log = (app.store.load_campaign(app.engine.campaign.id).procedure_state or {}).get("command_log") or {}
+        self.assertIn("alpha-gain-1", log)
+        self.assertIn("beta-gain-1", log)
+        stored = app.store.seated_command(app.engine.campaign.id, "alpha-gain-1")
+        self.assertIsNotNone(stored)
+        retry_ok, retry_err, retry_state = app.commit_action(App.run_act, first)
+        self.assertTrue(retry_ok, retry_err)
+        retry_light = next(
+            row["current"] for row in retry_state["authored"]["resources"] if row["id"] == "light"
+        )
+        self.assertEqual(retry_light, 3)
+
     def test_a_second_connection_sees_the_same_saved_campaign(self):
         host = SessionHost()
         host.save("dock-campaign", _campaign())
