@@ -640,7 +640,9 @@ def _seat_projection(engine, runner, pc, pending, cancel, executor=None) -> dict
     if pinned == core_bridge.RUST:
         if not core_bridge.rust_available():
             from .engine import EngineError
-            raise EngineError("EXECUTOR_UNAVAILABLE: this campaign is pinned to the Rust core")
+            missing = core_bridge.ExecutorUnavailable(
+                "EXECUTOR_UNAVAILABLE: this campaign is pinned to the Rust core")
+            raise EngineError(str(missing)) from missing
         projected = core_bridge.offers(_offer_view(engine, runner, pc.id, pending))
         return {
             "waiting": projected["waiting"],

@@ -6,13 +6,12 @@ import re
 from pathlib import Path
 
 from . import core_bridge
-from .procedures import ProcedureError
 
 
 def project(**request):
     resolve = getattr(core_bridge._core(), "project_frame", None)
     if not callable(resolve):
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for Frame play")
+        raise core_bridge.ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the core for Frame play")
     return core_bridge._call(resolve, json.dumps(request, allow_nan=False))
 
 
@@ -96,7 +95,7 @@ def move(engine, entity, verb, inputs):
     before = snapshot(engine)
     apply = getattr(core_bridge._core(), "apply_command", None)
     if not callable(apply):
-        raise ProcedureError("EXECUTOR_UNAVAILABLE: rebuild the core for Frame play")
+        raise core_bridge.ExecutorUnavailable("EXECUTOR_UNAVAILABLE: rebuild the core for Frame play")
     before["check"] = engine._check_spec
     wire = json.dumps(before, allow_nan=False)
     command = {

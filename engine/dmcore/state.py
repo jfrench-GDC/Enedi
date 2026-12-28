@@ -1675,6 +1675,7 @@ class StateStore:
             return None
         return {"digest": row["request_digest"], "result": json.loads(row["result"])}
 
+    @_serialized
     def remember_seated_command(
         self, campaign_id: str, command_id: str, kind: str, digest: str, result: dict,
     ) -> None:
@@ -1898,6 +1899,7 @@ class StateStore:
         self.save(campaign)
         return self.load_campaign(campaign.id)
 
+    @_serialized
     def append_action(
         self, campaign_id: str, spec: dict, *, ok: bool = True,
         error: str | None = None, chooser: str | None = None,
@@ -1969,6 +1971,7 @@ class StateStore:
         with self.conn:
             return write()
 
+    @_serialized
     def last_action_seq(self, campaign_id: str) -> int:
         """The latest action-log sequence, without loading campaign fingerprints."""
         row = self.conn.execute(
@@ -2002,6 +2005,7 @@ class StateStore:
                 return int(seq)
         return None
 
+    @_serialized
     def load_action_log(self, campaign_id: str) -> list[dict]:
         if self._native is not None:
             return json.loads(self._native.load_action_log(campaign_id))
@@ -2027,6 +2031,7 @@ class StateStore:
             })
         return out
 
+    @_serialized
     def event_rows(self, campaign_id: str) -> list[dict]:
         if self._native is not None:
             return json.loads(self._native.event_rows(campaign_id))
