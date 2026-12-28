@@ -107,6 +107,8 @@ class SessionHost:
         self.path = path if path is not None else getattr(store, "path", None)
         self.campaign_id = campaign_id
         self._restored = True
+        # A write that failed is owed, even if the next request changes nothing.
+        self._unwritten = False
 
     def hold(self) -> dict:
         """This state, to put back if the command does not finish.
@@ -271,11 +273,17 @@ class SessionHost:
 
     def _persist_change(self, before: dict) -> None:
         """Write only when the request changed something. A seat asks again with every request."""
-        if self.state != before:
+        if self._unwritten or self.state != before:
             self.persist()
 
     def persist(self) -> dict | None:
         """Write presence through the live store when a campaign file is open."""
+        self._unwritten = True
+        written = self._write()
+        self._unwritten = False
+        return written
+
+    def _write(self) -> dict | None:
         campaign_id = self.campaign_id
         if not campaign_id:
             campaigns = self.state.get("campaigns") if isinstance(self.state, dict) else None

@@ -169,6 +169,12 @@ class _DraftStore:
     def load_action_log(self, campaign_id: str):
         return self._store.load_action_log(campaign_id)
 
+    def waiting_roll_seq(self, campaign_id: str):
+        return self._store.waiting_roll_seq(campaign_id)
+
+    def last_action_seq(self, campaign_id: str):
+        return self._store.last_action_seq(campaign_id)
+
 
 def _flush_deferred_play_commits(store, campaign_id: str, pending: list) -> None:
     """Write draft receipts with the campaign snapshot. A parked roll finishes in place."""
@@ -176,25 +182,8 @@ def _flush_deferred_play_commits(store, campaign_id: str, pending: list) -> None
         spec = step.get("spec") if isinstance(step.get("spec"), dict) else {}
         receipt = step.get("receipt") if isinstance(step.get("receipt"), dict) else None
         command_id = step.get("command_id")
-        waiting_seq = None
-        if (
-            step.get("ok")
-            and isinstance(receipt, dict)
-            and receipt.get("status") != "waiting_roll"
-            and hasattr(store, "load_action_log")
-        ):
-            for row in reversed(store.load_action_log(campaign_id)):
-                row_receipt = row.get("receipt") if isinstance(row.get("receipt"), dict) else {}
-                row_spec = row.get("spec") if isinstance(row.get("spec"), dict) else {}
-                if row_receipt.get("status") != "waiting_roll":
-                    continue
-                if command_id and command_id not in {
-                    row_spec.get("command_id"), row_receipt.get("id"),
-                }:
-                    continue
-                waiting_seq = int(row["seq"])
-                break
-        if waiting_seq is not None and hasattr(store, "finish_waiting_step"):
+        waiting_seq = step.get("waiting_seq")
+        if waiting_seq is not None:
             store.finish_waiting_step(
                 campaign_id, waiting_seq, spec,
                 state=step.get("state"), receipt=receipt,

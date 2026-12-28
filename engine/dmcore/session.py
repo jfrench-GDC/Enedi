@@ -1128,9 +1128,12 @@ def _defer_play_commit(
     engine: Engine, spec: dict, *, ok: bool, error: str | None = None,
     chooser: str | None = None, receipt: dict | None = None,
     command_id: str | None = None, digest: str | None = None,
-    result: dict | None = None,
+    result: dict | None = None, waiting_seq: int | None = None,
 ) -> None:
-    """Keep a live-table draft receipt until the campaign commit publishes it."""
+    """Keep a live-table draft receipt until the campaign commit publishes it.
+
+    ``waiting_seq`` names the parked log row that this outcome replaces.
+    """
     pending = getattr(engine, "_deferred_play_commits", None)
     if not isinstance(pending, list):
         return
@@ -1144,6 +1147,7 @@ def _defer_play_commit(
         "digest": digest,
         "result": dict(result) if isinstance(result, dict) else result,
         "state": _fingerprint(getattr(engine, "campaign", None)),
+        "waiting_seq": waiting_seq,
     })
 
 
@@ -1374,6 +1378,12 @@ def _log_finished_roll(engine, seq, spec, result, chooser, command_id, digest):
             later = int(last(campaign.id) or 0) > seq
         else:
             later = any(int(row["seq"]) > seq for row in store.load_action_log(campaign.id))
+        if not later and isinstance(getattr(engine, "_deferred_play_commits", None), list):
+            _defer_play_commit(
+                engine, spec, ok=True, chooser=chooser, receipt=receipt,
+                command_id=command_id, digest=digest, result=result, waiting_seq=seq,
+            )
+            return
         if not later:
             store.finish_waiting_step(
                 campaign.id, seq, spec,
