@@ -1128,8 +1128,8 @@ class Scenario:
                 template = str(
                     enemy.get("template_id") or enemy.get("template") or ""
                 ).strip()
-                # Encounter note is the basic Enemies-tab blurb until intel grows.
-                journal = str(enemy.get("journal") or enc.note or "").strip()
+                # Players read this. The encounter's note is the author's word to the GM.
+                journal = str(enemy.get("journal") or "").strip()
                 trigger = str(enemy.get("trigger") or enc.trigger or "").strip()
                 art = str(enemy.get("art") or "").strip()
                 data = {
