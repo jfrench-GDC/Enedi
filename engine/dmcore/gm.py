@@ -287,20 +287,22 @@ an id, a place, or an object. Journal section names (scenario, locations, eviden
 enemies, gear) are NOT actions. If the words change nothing the engine records,
 output {"actions": []}.
 
-Shapes (use REAL ids from GAME STATE — never copy these examples or angle brackets):
-{"type":"move","location":"the-causeway"}
-{"type":"take","actor":"pc","item":"lantern"}
-{"type":"transfer","from":"pc","to":"the-captain","item":"lantern"}
+Shapes (put a REAL id from GAME STATE in place of every <...>):
+{"type":"glance","actor":"pc"}
+{"type":"move","location":"<id from Ways out>"}
+{"type":"take","actor":"pc","item":"<id from Objects here>"}
+{"type":"transfer","from":"pc","to":"<character id>","item":"<object id>"}
 {"type":"check","actor":"pc","ability":"Spot Hidden","difficulty":"regular","purpose":"why"}
-{"type":"damage","target":"ashward","amount":5}
+{"type":"damage","target":"<character id>","amount":5}
 {"type":"heal","target":"pc","amount":3}
-{"type":"objective","name":"Find Lodgings","status":"complete"}
+{"type":"objective","name":"<objective name>","status":"complete"}
 {"type":"look","actor":"pc"}
-{"type":"examine","actor":"pc","feature":"barrel"}
-{"type":"read","actor":"pc","item":"jamersons-letter"}
+{"type":"examine","actor":"pc","feature":"<place id>"}
+{"type":"read","actor":"pc","item":"<id from Pages they can read>"}
 {"type":"talk","actor":"pc","topic":"ask"}
 {"type":"depart"}
 {"type":"remain"}
+Looking around is glance. Emit move only when the player's words say they go somewhere.
 Getting off the boat to stay on the dock is talk / remain — not move.
 Reading a letter or chart they carry or can see is read, not look and not examine. Do not roll for it.
 Output raw JSON only."""

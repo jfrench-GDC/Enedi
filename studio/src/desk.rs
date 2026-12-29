@@ -8463,6 +8463,21 @@ fn narrative_beat(state: &Value, entries: &[Value]) -> Vec<Value> {
     out
 }
 
+/// Whether the last omen has its own line in the story. An omen is one blow, and
+/// a second card for it reads as a second one.
+fn omen_in_story(state: &Value, entries: &[Value]) -> bool {
+    let last = &state["last_omen"];
+    let told = entries
+        .iter()
+        .rev()
+        .find(|row| row["meta"]["kind"] == "omen");
+    told.is_some_and(|row| {
+        ["d20", "name"]
+            .iter()
+            .all(|key| row["meta"][*key] == last[*key])
+    })
+}
+
 fn check_belongs_to_line(row: &Value, you: &str) -> bool {
     let action = row
         .get("meta")
@@ -8954,8 +8969,10 @@ fn transcript(s: &Studio, k: &Kit) -> El {
             }
         }
         // A closed case is the ending, not another blow. The last omen stays in
-        // the log; it does not keep sitting on the victory screen.
+        // the log; it does not keep sitting on the victory screen. One that is
+        // written in the story is shown there, with the line that told it.
         if campaign_ending(state).is_none()
+            && !omen_in_story(state, &all)
             && let Some(omen) = state.get("last_omen").filter(|value| value.is_object())
         {
             let face = omen.get("d20").and_then(Value::as_i64).unwrap_or(0);
@@ -9070,7 +9087,10 @@ fn story_turn(
         let outcome = string(&meta, "outcome");
         let title = {
             let action = string(&meta, "name");
-            if !action.is_empty() {
+            let tier = string(&meta, "tier");
+            if !action.is_empty() && kind == "omen" && !tier.is_empty() {
+                format!("{action} · {tier}")
+            } else if !action.is_empty() {
                 action
             } else if chrome == DieChrome::Omen {
                 "Red Die".into()
@@ -12139,6 +12159,19 @@ mod die_spend_tests {
     ) {
         let opened = int_map(Some(&json!({"Brawn": 3, "Vision": 1})));
         (int_map(Some(&now)), opened)
+    }
+
+    #[test]
+    fn an_omen_the_story_tells_has_one_card() {
+        let bells = json!({"kind": "omen", "d20": 9, "name": "Sudden Bells", "tier": "Jinx"});
+        let state = json!({"last_omen": bells});
+        let told = json!({"role": "gm", "text": "Bells crash in the skull.", "meta": bells});
+        let look = json!({"role": "gm", "text": "Fog.", "meta": {"kind": "glance"}});
+        assert!(super::omen_in_story(&state, &[told.clone(), look.clone()]));
+        // One with no line of its own keeps the card above the story.
+        assert!(!super::omen_in_story(&state, &[look]));
+        let older = json!({"role": "gm", "text": "Cold.", "meta": {"kind": "omen", "d20": 4, "name": "Chill"}});
+        assert!(!super::omen_in_story(&state, &[told, older]));
     }
 
     #[test]

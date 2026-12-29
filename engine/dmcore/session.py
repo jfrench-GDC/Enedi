@@ -26,7 +26,7 @@ from .engines.quorum import MOVES as QUORUM_MOVES
 from .gm import GM
 from .provider import (KNOWN_ACTION_TYPES, Provider, ProviderResponse, SCRIPTED_HOLDING,
                        build_provider, gate_actions, player_wants_to_glance, player_wants_to_look,
-                       player_wants_to_move, player_wants_to_search,
+                       player_stays_put, player_wants_to_move, player_wants_to_search,
                        player_wants_to_take, text_names_item)
 from .scenario import Scenario
 from .state import StateStore, Campaign
@@ -2191,6 +2191,12 @@ class Session:
             if dest and dest != self.engine.campaign.current_location:
                 actions = [{"type": "move", "actor": who, "location": dest}] + actions
                 injected_move = True
+        # A line that only looks, reads or talks walks nobody out of the place.
+        # What the model told of that walk was a guess, so it is told again.
+        if (not self.manual and player_stays_put(player_text)
+                and any(a.get("type") in ("move", "force_exit") for a in actions)):
+            actions = [a for a in actions if a.get("type") not in ("move", "force_exit")]
+            injected_move = True
 
         # Reading a page is speech, not a search of the fog and not a round roll.
         # The skiff leaves on the third counted roll; opening a letter must not.
