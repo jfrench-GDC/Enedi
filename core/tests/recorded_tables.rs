@@ -2,12 +2,14 @@
 //! as it did when the Python table agreed. `engine/tests/record_table.py` keeps
 //! what the table said. This starts the real host on a computer without Python.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use regex::{Captures, Regex};
 use rusqlite::{types::ValueRef, Connection};
@@ -460,42 +462,56 @@ fn play(name: &str, tape: &Value) -> Result<usize, String> {
     Ok(played)
 }
 
-/// The recordings, in four parts that run beside each other.
-fn part(number: usize) {
-    let mut games = Vec::new();
-    for file in files("recorded_tables") {
-        games.extend(read(&file));
+/// The games of a save, by rulebook.
+fn rulebooks(tape: &Value) -> impl Iterator<Item = &str> {
+    let steps = tape["steps"].as_array().unwrap().iter();
+    let saves = steps.filter_map(|step| step["told"]["campaigns"].as_array());
+    saves.flatten().filter_map(|game| game["ruleset"].as_str())
+}
+
+/// Every shipped game that has rules of its own.
+fn shipped() -> BTreeSet<String> {
+    let rules = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/table_rules.zip");
+    let shelf = zip::ZipArchive::new(File::open(rules).unwrap()).unwrap();
+    let names = shelf.file_names().map(|name| name.unwrap().into_owned());
+    let names = names.filter_map(|name| Some(name.strip_suffix(".json")?.to_string()));
+    names.filter(|name| !name.starts_with('_')).collect()
+}
+
+/// Every shipped game, and rulebooks edited or copied from them, start, play, save and
+/// replay as they did when the Python rules agreed.
+#[test]
+fn requirement_24_every_shipped_game_plays_a_whole_table_without_python() {
+    let games: Vec<_> = files("recorded_tables")
+        .iter()
+        .flat_map(|file| read(file))
+        .collect();
+    let recorded: BTreeSet<&str> = games.iter().flat_map(|game| rulebooks(&game.1)).collect();
+    for name in shipped() {
+        assert!(recorded.contains(&*name), "no table of {name} was recorded");
     }
-    games.sort_by(|a, b| a.0.cmp(&b.0));
-    let (mut played, mut wrong) = (0, Vec::new());
-    for (name, tape) in games.iter().skip(number).step_by(4) {
-        match play(name, tape) {
-            Ok(steps) => played += steps,
-            Err(why) => wrong.push(format!("{name}, {why}")),
+    for copied in ["my-d20", "my-pool", "my-storyteller", "our-relay"] {
+        assert!(
+            recorded.contains(copied),
+            "no table of {copied} was recorded"
+        );
+    }
+    let next = AtomicUsize::new(0);
+    let wrong = Mutex::new(Vec::new());
+    std::thread::scope(|room| {
+        for _ in 0..4 {
+            room.spawn(|| {
+                while let Some((name, tape)) = games.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    match play(name, tape) {
+                        Ok(played) => assert!(played > 0, "{name} asks nothing"),
+                        Err(why) => wrong.lock().unwrap().push(format!("{name}, {why}")),
+                    }
+                }
+            });
         }
-    }
+    });
+    let wrong = wrong.into_inner().unwrap();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    assert!(played > 0, "nothing was recorded");
-}
-
-#[test]
-fn requirement_24_recorded_tables_play_the_same_1_of_4() {
-    part(0);
-}
-
-#[test]
-fn requirement_24_recorded_tables_play_the_same_2_of_4() {
-    part(1);
-}
-
-#[test]
-fn requirement_24_recorded_tables_play_the_same_3_of_4() {
-    part(2);
-}
-
-#[test]
-fn requirement_24_recorded_tables_play_the_same_4_of_4() {
-    part(3);
 }
 
 /// The comparison leaves out new ids and times, and nothing else.

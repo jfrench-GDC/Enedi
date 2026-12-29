@@ -199,10 +199,12 @@ objectives:
 """
 GAMES = ["d20", "fifth", "fourth", "gurps", "icrpg", "ore", "osr", "tiny", "fitd", "gumshoe", "amber",
          "dicebound"]
+# The rest of the shipped games that no scenario above is written for.
+WITHOUT_A_SCENE = ["brp", "fate", "storyteller", "world-of-darkness"]
 
 
 def _scenario(name: str, tmp_path: Path) -> Path:
-    if name not in GAMES:
+    if name not in [*GAMES, *WITHOUT_A_SCENE]:
         return SCENARIOS / f"{name}.yaml"
     path = tmp_path / "yard.yaml"
     path.write_text(FIGHT.format(ruleset=name), encoding="utf-8")
@@ -217,7 +219,7 @@ def _numbered(value, seen: dict):
 
 @pytest.mark.parametrize("name", ["ember_hollow", "the_haunting", "nightmare_dicebound", "vampire_smoke", "year_zero_smoke",
                                   "lattice_handshake", "army-of-the-damned", "signal_accord",
-                                  "fixtures/relay_compact", *GAMES])
+                                  "fixtures/relay_compact", *GAMES, *WITHOUT_A_SCENE])
 def test_a_live_table_plays_without_python_and_saves_what_python_saves(name, tmp_path):
     path = _scenario(name, tmp_path)
     theirs = tmp_path / "python.sqlite"
@@ -414,7 +416,7 @@ def _numbered(value, seen: dict):
 
 @pytest.mark.parametrize("name", ["ember_hollow", "the_haunting", "nightmare_dicebound", "vampire_smoke", "year_zero_smoke",
                                   "lattice_handshake", "army-of-the-damned", "signal_accord",
-                                  "fixtures/relay_compact", *GAMES])
+                                  "fixtures/relay_compact", *GAMES, *WITHOUT_A_SCENE])
 def test_a_gm_runs_a_live_table_without_python(name, tmp_path):
     path = _scenario(name, tmp_path)
     theirs = tmp_path / "python.sqlite"
