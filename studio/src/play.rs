@@ -134,7 +134,7 @@ fn setup(s: &Studio, k: &Kit) -> El {
         .child(table_options(s, k))
         .child(start_button(s, k).w_full())
         .child(status(s, k))
-        .child(new_campaign_button(s, k).w_full())
+        .child(campaign_buttons(s, k))
         .child(desk_actions(s, k));
     col()
         .key("play-inspector")
@@ -322,6 +322,18 @@ fn join_bar(s: &Studio, k: &Kit) -> El {
                         .key("play-join-table"),
                 ),
         )
+}
+
+fn campaign_buttons(s: &Studio, k: &Kit) -> El {
+    let buttons = row()
+        .key("campaign-buttons")
+        .w_full()
+        .gap(8.0)
+        .child(new_campaign_button(s, k).grow(1.0));
+    // The saves are on the host's computer, so a page has none to back up.
+    #[cfg(not(target_arch = "wasm32"))]
+    let buttons = buttons.child(crate::backups::button(s, k).grow(1.0));
+    buttons
 }
 
 fn new_campaign_button(s: &Studio, k: &Kit) -> El {

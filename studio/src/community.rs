@@ -255,7 +255,12 @@ pub fn store_foot(s: &Studio, kind: &str, item_id: &str) -> Option<&'static str>
 
 // ---- Sheets ---------------------------------------------------------------------
 
-fn sheet(window: (f32, f32), key: &str, on_close: impl Fn(&mut Studio) + 'static, panel: El) -> El {
+pub(crate) fn sheet(
+    window: (f32, f32),
+    key: &str,
+    on_close: impl Fn(&mut Studio) + 'static,
+    panel: El,
+) -> El {
     row()
         .key(key.to_string())
         .absolute(0.0, 0.0)
@@ -272,7 +277,7 @@ fn sheet(window: (f32, f32), key: &str, on_close: impl Fn(&mut Studio) + 'static
         .child(panel.w(560.0).shrink().min_w(340.0).h_full())
 }
 
-fn sheet_body(
+pub(crate) fn sheet_body(
     k: &Kit,
     title: &str,
     key: &str,
@@ -320,7 +325,7 @@ fn sheet_body(
         )
 }
 
-fn note(k: &Kit, value: &str, key: &str) -> El {
+pub(crate) fn note(k: &Kit, value: &str, key: &str) -> El {
     text(value.to_owned())
         .font(k.ty.small)
         .color(shell::status_color(value))
