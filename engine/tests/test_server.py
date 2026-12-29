@@ -1889,6 +1889,19 @@ class FakeTranscriber:
         return {"ok": True, "text": "I ease the door open.", "ms": 42}
 
 
+class TestServerStart(unittest.TestCase):
+    def test_starting_a_table_does_not_look_up_the_machine_name(self) -> None:
+        # The lookup can take over 30 seconds on a Mac, and nothing uses the name.
+        app = build_app(
+            DOCK, db=":memory:", campaign_id="start-test",
+            provider=ScriptedProvider([]), seed=1, token=TOKEN,
+        )
+        with patch("socket.getfqdn", side_effect=AssertionError("looked up a name")):
+            httpd = make_server(app, "127.0.0.1", 0)
+        httpd.server_close()
+        self.assertEqual(app.listen_port, httpd.server_port)
+
+
 class TestVoiceRoutes(unittest.TestCase):
     def setUp(self) -> None:
         self.voice = FakeTranscriber()

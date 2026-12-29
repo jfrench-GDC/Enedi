@@ -57,6 +57,7 @@ from contextlib import contextmanager, nullcontext
 from copy import copy, deepcopy
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -4153,6 +4154,18 @@ def _join_bases(host_header: str, port: int = 0) -> list[str]:
 # --------------------------------------------------------------------------- #
 # HTTP
 # --------------------------------------------------------------------------- #
+class TableHTTPServer(ThreadingHTTPServer):
+    """A table server that binds without looking up its own name.
+
+    HTTPServer asks for the address's full host name, which can take over
+    30 seconds on a Mac. Nothing here uses that name.
+    """
+
+    def server_bind(self) -> None:
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> ThreadingHTTPServer:
     @contextmanager
     def readable_state():
@@ -5139,7 +5152,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             # Keep the terminal readable: one line per request, no timestamps.
             sys.stderr.write("  %s\n" % (fmt % args))
 
-    httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd = TableHTTPServer((host, port), Handler)
     app.listen_port = int(httpd.server_address[1])
     app.http_presence = True
     app.drop_all_unheld_presence()
