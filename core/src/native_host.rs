@@ -21,6 +21,7 @@ use crate::catalog_worker::CatalogWorker;
 use crate::catalogue_play::live::{Answer, LiveTable, Opening, Stop};
 use crate::connections::{body_time, read_before, Place, HEAD_TIME, WRITE_TIMEOUT};
 use crate::content;
+use crate::past_commands::Past;
 use crate::scenario_edit;
 use crate::scenario_file::{self, Expect};
 use crate::scenario_seed::{campaign_from_parts, campaign_from_scenario, scenario_is_catalog};
@@ -45,7 +46,9 @@ fn locked<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct NativeHost {
     pub path: String,
     pub campaign_id: String,
+    /// The table without its settled commands. It is locked before `past`.
     state: Mutex<Value>,
+    past: Mutex<Past>,
     catalog: Mutex<Option<Catalogue>>,
     /// What each seat last read from the worker, shown while it is narrating.
     catalog_views: Mutex<BTreeMap<String, Value>>,
@@ -154,10 +157,12 @@ impl NativeHost {
             }
         }
         persist(path, campaign_id, &state)?;
+        let past = Past::split(&mut state);
         Ok(Self {
             path: path.to_string(),
             campaign_id: campaign_id.to_string(),
             state: Mutex::new(state),
+            past: Mutex::new(past),
             catalog: Mutex::new(None),
             catalog_views: Mutex::new(BTreeMap::new()),
             ai: None,
@@ -400,9 +405,9 @@ impl NativeHost {
         let current = state["campaigns"][&self.campaign_id].clone();
         match (scenario_id(&current), scenario_id(&wanted)) {
             (Some(saved), Some(wanted_id)) if saved != wanted_id => {
-                let next = self.next_state(&state, wanted, Launch::Resume)?;
+                let next = self.next_state(&self.whole(&state), wanted, Launch::Resume)?;
                 persist(&self.path, &self.campaign_id, &next)?;
-                *state = next;
+                self.hold(&mut state, next);
                 Ok(())
             }
             _ => Ok(()),
@@ -426,13 +431,14 @@ impl NativeHost {
         };
         let campaign = lift_campaign(campaign);
         let mut state = locked(&self.state);
-        let next = self.next_state(&state, campaign, launch)?;
+        let before = self.whole(&state);
+        let next = self.next_state(&before, campaign, launch)?;
         persist(&self.path, &self.campaign_id, &next)?;
         if let Err(err) = self.launch_catalog(path.as_deref(), launch, &running) {
-            persist(&self.path, &self.campaign_id, &state)?;
+            persist(&self.path, &self.campaign_id, &before)?;
             return Err(err);
         }
-        *state = next;
+        self.hold(&mut state, next);
         {
             let mut views = locked(&self.catalog_views);
             views.clear();
@@ -510,7 +516,7 @@ impl NativeHost {
         let next = scenario_edit::follow(live, &seed(started)?, &seed(&merged)?)?;
         let saved = call(json!({
             "op": "save",
-            "state": *state,
+            "state": self.whole(&state),
             "campaign_id": self.campaign_id,
             "campaign": next,
         }))?;
@@ -529,7 +535,7 @@ impl NativeHost {
             scenario_file::write(&path, &held, Expect::Revision(&revision))?;
             return Err(err);
         }
-        *state = next;
+        self.hold(&mut state, next);
         {
             let mut running = locked(&self.running);
             // A new game starts from the edited file.
@@ -774,13 +780,54 @@ impl NativeHost {
     }
 
     pub fn snapshot(&self) -> Value {
+        self.whole(&locked(&self.state))
+    }
+
+    /// The table as a desk shows it: the snapshot without its settled commands,
+    /// which only answer a repeated one.
+    pub fn table(&self) -> Value {
         locked(&self.state).clone()
     }
 
-    /// The table as a desk shows it: the snapshot without its receipts, which
-    /// only answer a repeated command.
-    pub fn table(&self) -> Value {
-        for_one_request(&locked(&self.state), &Value::Null)
+    fn whole(&self, state: &Value) -> Value {
+        let mut whole = state.clone();
+        locked(&self.past).join(&mut whole);
+        whole
+    }
+
+    /// Save what a request made of the table, and go on from it. A request that was
+    /// shown only the `given` commands adds to the others.
+    fn settle(
+        &self,
+        state: &mut Value,
+        mut next: Value,
+        given: Option<&Past>,
+    ) -> Result<(), String> {
+        let Some(given) = given else {
+            persist(&self.path, &self.campaign_id, &next)?;
+            self.hold(state, next);
+            return Ok(());
+        };
+        let mut past = locked(&self.past);
+        let shown = Past::split(&mut next);
+        if let Some(news) = past.news(given, &shown) {
+            Store::open(&self.path)?.save_session_step(&self.campaign_id, &next, &news)?;
+            news.into_iter().for_each(|row| past.insert(row));
+        } else {
+            let replaced = past.with_receipts(shown);
+            let mut whole = next.clone();
+            replaced.join(&mut whole);
+            persist(&self.path, &self.campaign_id, &whole)?;
+            *past = replaced;
+        }
+        *state = next;
+        Ok(())
+    }
+
+    /// Go on from `next`, which holds all of its settled commands.
+    fn hold(&self, state: &mut Value, mut next: Value) {
+        *locked(&self.past) = Past::split(&mut next);
+        *state = next;
     }
 
     pub fn request(&self, body: Value) -> Result<Value, String> {
@@ -811,10 +858,14 @@ impl NativeHost {
             request["op"].as_str(),
             Some("save" | "launch" | "persist" | "restore" | "reconnect")
         );
+        let id = request.pointer("/command/id").and_then(Value::as_str);
+        let given = locked(&self.past).about(id);
         let held = if whole {
-            state.clone()
+            self.whole(&state)
         } else {
-            for_one_request(&state, &request)
+            let mut held = state.clone();
+            given.join(&mut held);
+            held
         };
         let mut asked = request.clone();
         asked["state"] = held.clone();
@@ -822,12 +873,8 @@ impl NativeHost {
         if let Some(mut next) = response.get_mut("state").map(Value::take) {
             // A request that changed nothing writes nothing.
             if next != held {
-                if !whole {
-                    keep_receipts(&mut next, &state);
-                }
                 next["previous"] = Value::Null;
-                persist(&self.path, &self.campaign_id, &next)?;
-                *state = next;
+                self.settle(&mut state, next, (!whole).then_some(&given))?;
             }
             if !client {
                 response["state"] = state.clone();
@@ -943,34 +990,6 @@ fn persist(path: &str, campaign_id: &str, state: &Value) -> Result<(), String> {
 
 fn call(request: Value) -> Result<Value, String> {
     session_host_value(request)
-}
-
-/// The table as one request needs it: everything but the campaign as it was
-/// before the last change, and the receipts of other commands.
-fn for_one_request(state: &Value, request: &Value) -> Value {
-    let mut out = Map::new();
-    for (key, value) in state.as_object().into_iter().flatten() {
-        let kept = match key.as_str() {
-            "previous" => Value::Null,
-            "receipts" => {
-                let id = request.pointer("/command/id").and_then(Value::as_str);
-                let receipt = id.and_then(|id| Some((id.to_string(), value.get(id)?.clone())));
-                Value::Object(receipt.into_iter().collect())
-            }
-            _ => value.clone(),
-        };
-        out.insert(key.clone(), kept);
-    }
-    Value::Object(out)
-}
-
-/// Put the receipts a request did not see back in front of the ones it made.
-fn keep_receipts(next: &mut Value, state: &Value) {
-    let mut all = state["receipts"].as_object().cloned().unwrap_or_default();
-    if let Some(Value::Object(made)) = next.get_mut("receipts").map(Value::take) {
-        all.extend(made);
-    }
-    next["receipts"] = Value::Object(all);
 }
 
 fn strip_client_fields(request: &mut Value) {
@@ -1150,7 +1169,7 @@ fn client_payload(mut response: Value, state: &Value, request: &Value) -> Value 
         if response.get("view").is_some() && !connection_id.is_empty() {
             let projected = call(json!({
                 "op": "project",
-                "state": for_one_request(state, request),
+                "state": state.clone(),
                 "connection_id": connection_id,
             }))
             .ok();

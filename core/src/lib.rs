@@ -55,6 +55,7 @@ pub mod pack_harvest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pack_launch;
 pub mod packages;
+pub mod past_commands;
 pub mod piles;
 pub mod platform;
 pub mod procedure_diagnose;

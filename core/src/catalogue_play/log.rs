@@ -37,6 +37,16 @@ pub(crate) fn recent(campaign: &mut Value) {
         rolls.drain(..past);
         campaign[EARLIER] = json!(whole(&campaign[EARLIER]) + past as i64);
     }
+    // The save lists every command by its id. These are the game's own notes of them.
+    let commands = campaign.pointer_mut("/procedure_state/command_log");
+    if let Some(commands) = commands.and_then(Value::as_object_mut) {
+        let past = commands.len().saturating_sub(AT_HAND);
+        let mut told: Vec<i64> = commands.values().map(|row| whole(&row["seq"])).collect();
+        told.sort_unstable();
+        if past > 0 {
+            commands.retain(|_, row| whole(&row["seq"]) >= told[past]);
+        }
+    }
     let Some(events) = campaign["event_log"].as_array_mut() else {
         return;
     };

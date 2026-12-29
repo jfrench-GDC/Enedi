@@ -4,6 +4,7 @@
 //! heads, action rows, backup, and the procedure tables used by the live host
 //! run on that handle. A nested host transaction joins the open write.
 
+use crate::past_commands::{Past, Row};
 use crate::store::Store;
 use rusqlite::{params_from_iter, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Map, Value};
@@ -450,14 +451,42 @@ impl Store {
     }
 
     pub fn load_session_host(&self, campaign_id: &str) -> Result<Option<String>, String> {
-        self.conn
+        let state: Option<String> = self
+            .conn
             .query_row(
                 "SELECT state FROM session_host WHERE campaign_id=?1",
                 [campaign_id],
                 |row| row.get(0),
             )
             .optional()
-            .map_err(|err| err.to_string())
+            .map_err(|err| err.to_string())?;
+        let past = past_commands(&self.conn, campaign_id)?;
+        let Some(text) = state else {
+            return Ok(None);
+        };
+        if past.is_empty() {
+            return Ok(Some(text));
+        }
+        let mut state: Value = serde_json::from_str(&text).map_err(|err| err.to_string())?;
+        past.join(&mut state);
+        Ok(Some(state.to_string()))
+    }
+
+    /// Save a table after one request: its state without the commands it settled
+    /// before, and the rows about commands that are new.
+    pub fn save_session_step(
+        &mut self,
+        campaign_id: &str,
+        state: &Value,
+        news: &[Row],
+    ) -> Result<(), String> {
+        self.with_write(|conn| {
+            write_session_state(conn, campaign_id, &state.to_string())?;
+            for (kind, id, row) in news {
+                write_past_command(conn, campaign_id, (kind, id, row))?;
+            }
+            Ok(())
+        })
     }
 
     pub fn save_session_host(&mut self, campaign_id: &str, state: &str) -> Result<(), String> {
@@ -470,13 +499,18 @@ impl Store {
         state: &str,
         crash_after: Option<&str>,
     ) -> Result<(), String> {
+        let mut slim: Value = serde_json::from_str(state).unwrap_or_default();
+        let past = Past::split(&mut slim);
         self.with_write(|conn| {
-            conn.execute(
-                "INSERT INTO session_host (campaign_id, state) VALUES (?1, ?2)
-                 ON CONFLICT(campaign_id) DO UPDATE SET state=excluded.state",
-                rusqlite::params![campaign_id, state],
-            )
-            .map_err(|err| err.to_string())?;
+            if past.is_empty() {
+                write_session_state(conn, campaign_id, state)?;
+            } else {
+                write_session_state(conn, campaign_id, &slim.to_string())?;
+            }
+            clear_past_commands(conn, campaign_id)?;
+            for row in past.rows() {
+                write_past_command(conn, campaign_id, row)?;
+            }
             if crash_after == Some("session") {
                 hold_crash_if_asked("session");
                 return Err("crash after session write".into());
@@ -493,6 +527,7 @@ impl Store {
                 [campaign_id],
             )
             .map_err(|err| err.to_string())?;
+            clear_past_commands(conn, campaign_id)?;
             Ok(())
         })
     }
@@ -1025,6 +1060,82 @@ fn write_snapshot(
             "INSERT INTO campaign_heads (slot, scenario_id, campaign_id) VALUES (?1, ?2, ?3)
              ON CONFLICT(slot, scenario_id) DO UPDATE SET campaign_id=excluded.campaign_id",
             [slot, as_str(campaign, "scenario_id"), id],
+        )
+        .map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+fn write_session_state(conn: &Connection, campaign_id: &str, state: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO session_host (campaign_id, state) VALUES (?1, ?2)
+         ON CONFLICT(campaign_id) DO UPDATE SET state=excluded.state",
+        [campaign_id, state],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+/// A save from before settled commands had their own rows has no such table.
+fn holds_past_commands(conn: &Connection) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_command')",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(|err| err.to_string())
+}
+
+fn past_commands(conn: &Connection, campaign_id: &str) -> Result<Past, String> {
+    let mut past = Past::default();
+    if !holds_past_commands(conn)? {
+        return Ok(past);
+    }
+    let mut stmt = conn
+        .prepare("SELECT kind, id, body FROM session_command WHERE campaign_id=?1 ORDER BY rowid")
+        .map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map([campaign_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?))
+        })
+        .map_err(|err| err.to_string())?;
+    for row in rows {
+        let (kind, id, body) = row.map_err(|err| err.to_string())?;
+        let body = serde_json::from_str(&body).map_err(|err| err.to_string())?;
+        past.insert((kind, id, body));
+    }
+    Ok(past)
+}
+
+fn write_past_command(
+    conn: &Connection,
+    campaign_id: &str,
+    (kind, id, body): (&str, &str, &Value),
+) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS session_command (
+             campaign_id TEXT NOT NULL,
+             kind TEXT NOT NULL,
+             id TEXT NOT NULL,
+             body TEXT NOT NULL,
+             PRIMARY KEY (campaign_id, kind, id)
+         )",
+    )
+    .map_err(|err| err.to_string())?;
+    conn.execute(
+        "INSERT INTO session_command (campaign_id, kind, id, body) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(campaign_id, kind, id) DO UPDATE SET body=excluded.body",
+        rusqlite::params![campaign_id, kind, id, json_text(body)?],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+fn clear_past_commands(conn: &Connection, campaign_id: &str) -> Result<(), String> {
+    if holds_past_commands(conn)? {
+        conn.execute(
+            "DELETE FROM session_command WHERE campaign_id=?1",
+            [campaign_id],
         )
         .map_err(|err| err.to_string())?;
     }
