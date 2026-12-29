@@ -848,7 +848,7 @@ requirements:
   evidence:
     behavioural_test: cargo:core/tests/packages.rs::requirement_53_a_package_goes_from_seller_to_a_campaign_that_keeps_its_version
   status: partial
-  notes: The named test takes one rule set and one scenario from the seller's files through the Shop service into a buyer's library, then updates, rolls back and moves a saved campaign on the native host. tools/check-shop.sh has passed on a temporary copy of the live store. The new shop functions have not been deployed, and the product owner has not signed this off.
+  notes: The named test takes one rule set and one scenario from the seller's files through the Shop service into a buyer's library, then updates, rolls back and moves a saved campaign on the native host. tools/check-shop.sh has passed on a temporary copy of the live store. The new shop and social feed functions, built from 8b44a4a, have been live since 29 December 2026. The same check passed against the new shop on a temporary Neon copy first. A signed-in sale and install on the live shop has not been tried, and the product owner has not signed this off.
 - id: '54'
   title: Final release approval
   acceptance:
