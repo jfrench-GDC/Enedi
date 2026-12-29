@@ -86,7 +86,13 @@ class LiveTable(unittest.TestCase):
 
     def saved(self):
         with sqlite3.connect(self.db) as db:
-            return json.loads(db.execute("select state from session_host").fetchone()[0])
+            (campaign,), = db.execute("select campaign_id from session_host")
+        # The settled commands have rows of their own. This is the save as a table reads it back.
+        store = StateStore(str(self.db), enable_mirror=False)
+        try:
+            return json.loads(store._native.load_session_host(campaign))
+        finally:
+            store.close()
 
     def store(self):
         return next(row["current"] for row in json.loads(self.get("/api/state"))["authored"]["resources"]
