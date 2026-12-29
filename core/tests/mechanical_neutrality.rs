@@ -81,7 +81,6 @@ const ALLOWED: &[(&str, Why, &str, &str)] = &[
     ("studio/src/model/samples.rs", Sample, "sample rows for the pictures of an empty app", "ember-lite"),
     ("studio/src/model/tests.rs", Sample, "tests only", "Finesse dicebound quorum coc7 ember-lite"),
     ("studio/src/model/world.rs", Replace, "an editor or desk rule for one family, until that family's games are rebuilt as steps", "stress"),
-    ("studio/src/native_table.rs", Sample, "tests only", "Brawn"),
     ("studio/src/pictures.rs", Sample, "chooses the artwork of a shipped book", "dicebound quorum storyteller fitd fifth fourth coc7 gurps d20 brp osr icrpg gumshoe amber fate ore tiny year-zero vampire-masquerade world-of-darkness lantern-struggle relay-compact contextbound ember-lite"),
     ("studio/src/procedure_author.rs", Plain, "an example symbol the author can change", "omen"),
     ("studio/src/procedure_ui.rs", Plain, "an example balance in a starter action", "Insight"),
