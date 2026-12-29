@@ -2,7 +2,9 @@
 //! and what to do about it.
 use super::chains::{endless_alarm, endless_arrival};
 use super::expand::{aims_at_target, expand};
-use super::{Boost, Check, Deed, Dice, Effect, Harm, Journeys, Need, Who, AIM_STATUSES, VERSION};
+use super::{
+    Boost, Check, Deed, Dice, Effect, Harm, Journeys, Need, Sharper, Who, AIM_STATUSES, VERSION,
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -396,6 +398,20 @@ impl Report<'_> {
                 path,
                 "The check does not end with the result that doubles this.",
                 "Use a check that gives it, or let the harm stay as it is.",
+            );
+        }
+        if !harm.times.is_empty() && !self.results(uses, "number").contains(&harm.times.as_str()) {
+            self.say(
+                path,
+                "The check does not end with the number that multiplies this.",
+                "Use a check that gives it, or let the harm stay as it is.",
+            );
+        }
+        if harm.sharper != Sharper::All && harm.twice.is_empty() && harm.times.is_empty() {
+            self.say(
+                path,
+                "Nothing makes this blow harder.",
+                "Say when it is doubled, or take this setting out.",
             );
         }
         if !harm.from.is_empty() && !self.results(uses, "number").contains(&harm.from.as_str()) {

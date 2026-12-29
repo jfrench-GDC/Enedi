@@ -207,6 +207,7 @@ fn balance(
             "visibility",
             "missing",
             "read",
+            "aside",
         ]
     } else {
         &[
@@ -314,6 +315,11 @@ fn balance(
     {
         return Err(format!("{path}/read: {}", crate::sheet::NOT_WRITABLE));
     }
+    let aside = match row.get("aside") {
+        None => None,
+        Some(Value::Bool(aside)) => Some(*aside),
+        Some(_) => return Err(format!("{path}/aside: expected true or false")),
+    };
     let owner = if shared { "table" } else { "actor" };
     let key = format!("{owner}.{kind}.{id}");
     if bag.insert(key.clone(), other_write == Some(true)).is_some() {
@@ -326,6 +332,7 @@ fn balance(
         visibility,
         missing,
         read,
+        aside,
         owner: owner.into(),
         id: id.into(),
         min,

@@ -47,6 +47,14 @@ const FORMULAS: &[(&str, &str)] = &[
     ("look", "Looked up in a table"),
     ("text", "Words run together"),
     ("lines", "Several lines as one list"),
+    ("signed", "A bonus with its sign"),
+    ("card", "A card with named parts"),
+];
+/// What a list is asked for.
+const HOLDS: &[(&str, &str)] = &[
+    ("name", "One thing"),
+    ("every", "Everything on another list"),
+    ("some", "Anything on another list"),
 ];
 const SUMS: &[(&str, &str)] = &[
     ("add", "Add"),
@@ -153,11 +161,25 @@ fn key(path: &str) -> String {
 }
 
 fn typed(s: &Studio, k: &Kit, path: &str, label: &str, value: &str) -> El {
+    typed_as(s, k, path, path, label, value, |text| {
+        (!text.trim().is_empty()).then(|| json!(text))
+    })
+}
+
+/// A box of words. What is typed is read by `into` and written at `at`.
+fn typed_as(
+    s: &Studio,
+    k: &Kit,
+    path: &str,
+    at: &str,
+    label: &str,
+    value: &str,
+    into: impl Fn(String) -> Option<Value> + 'static,
+) -> El {
     let draft = format!("@making:{}:{path}", s.book.as_deref().unwrap_or(""));
     let start = TextEdit::new(value);
     let edit = s.drafts.get(&draft).unwrap_or(&start);
-    let (edit_key, read_key, first, at) =
-        (draft.clone(), draft, value.to_string(), path.to_string());
+    let (edit_key, read_key, first, at) = (draft.clone(), draft, value.to_string(), at.to_string());
     rune_kit::Field::new()
         .label(label)
         .control(
@@ -172,8 +194,7 @@ fn typed(s: &Studio, k: &Kit, path: &str, label: &str, value: &str) -> El {
                 })
                 .on_change(move |s: &mut Studio, _| {
                     let text = s.drafts.get(&read_key).map(|edit| edit.text.clone());
-                    let text = text.unwrap_or_default();
-                    write(s, &at, (!text.trim().is_empty()).then(|| json!(text)));
+                    write(s, &at, into(text.unwrap_or_default()));
                 })
                 .build(k)
                 .key(key(path)),
@@ -242,6 +263,7 @@ fn known(plan: &Value) -> Known {
             rows.push((id.into(), label));
         }
     }
+    let (mut each, mut rated) = (Vec::new(), false);
     for part in list(plan, "sections") {
         let (at, title) = (word(part, "key"), word(part, "title"));
         for field in list(part, "fields") {
@@ -260,15 +282,38 @@ fn known(plan: &Value) -> Known {
             "derived" => {
                 for item in list(part, "items") {
                     keep(&mut out.values, word(item, "key"), word(item, "label"));
+                    each.extend(list(item, "each").iter().filter_map(Value::as_object));
                 }
             }
             _ => {}
         }
+        if word(part, "kind") == "ratings" {
+            keep(&mut out.values, at, title);
+            rated = true;
+        }
     }
-    for id in plan["starts"].as_object().into_iter().flat_map(Map::keys) {
-        keep(&mut out.values, id, "");
+    for (id, held) in plan["starts"].as_object().into_iter().flatten() {
+        let kind = if held.is_array() {
+            &mut out.lists
+        } else {
+            &mut out.values
+        };
+        keep(kind, id, "");
+    }
+    if rated || !each.is_empty() {
+        keep(&mut out.values, "each.name", "The one being worked out");
+    }
+    for detail in each.into_iter().flat_map(Map::keys) {
+        let label = format!("Its own detail: {detail}");
+        keep(&mut out.values, &format!("each.{detail}"), &label);
     }
     out
+}
+
+/// What a formula may read, in the order the page lists it.
+#[cfg(test)]
+pub fn readable(plan: &Value) -> Vec<String> {
+    known(plan).values.into_iter().map(|(id, _)| id).collect()
 }
 
 impl Known {
@@ -289,8 +334,26 @@ impl Known {
             list(node, key).iter().map(|row| self.say(row)).collect()
         };
         match kind {
-            "ref" => held("ref"),
-            "has" => format!("{} has {}", held("has"), word(node, "name")),
+            "ref" if node["by"].is_null() => match word(node, "ref").strip_prefix("each.") {
+                Some("name") => "its name".into(),
+                Some(detail) => format!("its “{detail}”"),
+                None => held("ref"),
+            },
+            "ref" => format!("{} for {}", held("ref"), self.say(&node["by"])),
+            "has" => {
+                let what = match (&node["every"], &node["some"]) {
+                    (Value::String(_), _) => format!("all of {}", held("every")),
+                    (_, Value::String(_)) => format!("any of {}", held("some")),
+                    _ => self.say(&node["name"]),
+                };
+                format!("{} has {what}", held("has"))
+            }
+            "signed" => format!("{} with its sign", self.say(&node["signed"])),
+            "card" => {
+                let one = |row: &Value| format!("{} {}", word(row, "key"), self.say(&row["use"]));
+                let parts: Vec<String> = list(node, "card").iter().map(one).collect();
+                parts.join(", ")
+            }
             "count" => format!("how many {}", held("count")),
             "sum" => format!("the total of {}", held("sum")),
             "if" => format!(
@@ -398,6 +461,8 @@ fn blank(kind: &str, known: &Known) -> Value {
                          "rows": [{"at": 1, "use": {"lit": 0}}], "else": {"lit": 0}}),
         "text" => json!({"text": [{"lit": "Words"}]}),
         "lines" => json!({"lines": [{"lit": "A line"}]}),
+        "signed" => json!({"signed": {"ref": first(&known.values)}}),
+        "card" => json!({"card": [{"key": "name", "use": {"lit": "Its name"}}]}),
         _ => json!({"lit": 0}),
     }
 }
@@ -456,8 +521,8 @@ impl Page<'_, '_> {
         let kind = kind_of(node);
         if !matches!(kind, "lit" | "ref") {
             let mut line = format!("{label}: {}", self.known.say(node));
-            if line.chars().count() > 96 {
-                line = line.chars().take(95).chain(['…']).collect();
+            if line.chars().count() > 72 {
+                line = line.chars().take(71).chain(['…']).collect();
             }
             let head = fold(self.s, self.k, path, &line);
             let mut body = col().w_full().min_w(0.0).gap(8.0).child(head);
@@ -494,14 +559,28 @@ impl Page<'_, '_> {
         match kind {
             "ref" => {
                 let rows = self.known.values.clone();
-                body =
-                    body.child(self.pick(&under("ref"), "What to read", &rows, word(node, "ref")));
+                body = body
+                    .child(self.pick(&under("ref"), "What to read", &rows, word(node, "ref")))
+                    .child(self.maybe(
+                        &under("by"),
+                        "Read only the one named",
+                        &node["by"],
+                        json!({"ref": "each.name"}),
+                    ));
             }
             "has" => {
                 let rows = self.known.lists.clone();
                 body = body
                     .child(self.pick(&under("has"), "List", &rows, word(node, "has")))
-                    .child(self.words(&under("name"), "Has", node));
+                    .child(self.holds(path, node))
+                    .child(switch(
+                        self.k,
+                        &under("detail"),
+                        "Leave out what a line says in brackets",
+                        node["detail"] == true,
+                        Value::Null,
+                        json!(true),
+                    ));
             }
             "count" => {
                 let rows = self.known.lists.clone();
@@ -536,6 +615,41 @@ impl Page<'_, '_> {
             }
             "text" | "lines" => {
                 body = body.child(self.several(&under(kind), list(node, kind), "piece"));
+                if kind == "lines" {
+                    body = body
+                        .child(self.words(&under("before"), "Start each line with", node))
+                        .child(switch(
+                            self.k,
+                            &under("sort"),
+                            "Put them in order, each once",
+                            node["sort"] == true,
+                            Value::Null,
+                            json!(true),
+                        ));
+                }
+            }
+            "signed" => {
+                body = body.child(self.formula(&under("signed"), "Bonus", &node["signed"]));
+            }
+            "card" => {
+                for (at, part) in list(node, "card").iter().enumerate() {
+                    let path = format!("{path}/card/{at}");
+                    body = body
+                        .child(self.words(&format!("{path}/key"), "Part", part))
+                        .child(self.formula(&format!("{path}/use"), "Says", &part["use"]))
+                        .child(remove(self.k, &path, "this part of the card"));
+                }
+                let to = format!("{path}/card/{}", list(node, "card").len());
+                body = body.child(pickers::add_row(
+                    self.k,
+                    self.s,
+                    &format!("{}-new", key(path)),
+                    "Name a part of the card",
+                    move |s, name| {
+                        let part = crate::model::slug(&name);
+                        rewrite(s, &to, Some(json!({"key": part, "use": {"lit": ""}})))
+                    },
+                ));
             }
             "look" => {
                 body = body
@@ -574,33 +688,127 @@ impl Page<'_, '_> {
         body
     }
 
+    /// What a list must have: one thing, or the lines of another list.
+    fn holds(&mut self, path: &str, node: &Value) -> El {
+        let how = ["every", "some"]
+            .into_iter()
+            .find(|id| node[*id].is_string());
+        let how = how.unwrap_or("name");
+        let (to, held) = (path.to_string(), node.clone());
+        let other = self.known.lists.first().map(|row| row.0.clone());
+        let chooser = pickers::select(
+            self.k,
+            self.layer,
+            self.s,
+            &format!("{}-what", key(path)),
+            "Has",
+            &own(HOLDS),
+            how,
+            move |s, id| {
+                let mut next = held.clone();
+                if let Some(next) = next.as_object_mut() {
+                    next.retain(|key, _| !HOLDS.iter().any(|(id, _)| id == key));
+                    let empty = json!(if id == "name" {
+                        ""
+                    } else {
+                        other.as_deref().unwrap_or("")
+                    });
+                    next.insert(id.to_string(), empty);
+                }
+                rewrite(s, &to, Some(next));
+            },
+        );
+        let at = format!("{path}/{how}");
+        let body = col().w_full().gap(8.0).child(chooser);
+        if how == "name" {
+            return body.child(self.formula(&at, "Which", &node["name"]));
+        }
+        let rows = self.known.lists.clone();
+        body.child(self.pick(&at, "The other list", &rows, word(node, how)))
+    }
+
+    /// One rule that works out a number for each of several names.
+    fn each(&mut self, path: &str, item: &Value) -> El {
+        let at = format!("{path}/each");
+        let on = item["each"].is_array();
+        let mut body = col().w_full().gap(8.0).child(switch(
+            self.k,
+            &at,
+            "Work out one for each of several names",
+            on,
+            Value::Null,
+            json!([{"name": "First"}]),
+        ));
+        if !on {
+            return body;
+        }
+        let rows = list(item, "each");
+        let mut details: Vec<&str> = Vec::new();
+        for detail in rows.iter().filter_map(Value::as_object).flat_map(Map::keys) {
+            if detail != "name" && !details.contains(&detail.as_str()) {
+                details.push(detail);
+            }
+        }
+        for (n, each) in rows.iter().enumerate() {
+            let path = format!("{at}/{n}");
+            let mut line = self.known.say(&each["name"]);
+            for detail in &details {
+                if !each[*detail].is_null() {
+                    line.push_str(&format!(" · {detail} {}", shown(&each[*detail])));
+                }
+            }
+            body = body.child(fold(self.s, self.k, &path, &line));
+            if !unfolded(self.s, &path) {
+                continue;
+            }
+            let mut inner =
+                inset().child(self.formula(&format!("{path}/name"), "Name", &each["name"]));
+            for detail in &details {
+                inner =
+                    inner.child(self.literal(&format!("{path}/{detail}"), &title(detail), each));
+            }
+            body = body.child(inner.child(remove(self.k, &path, "this name")));
+        }
+        let (to, first) = (format!("{at}/{}", rows.len()), format!("{at}/0"));
+        body = body
+            .child(pickers::add_row(
+                self.k,
+                self.s,
+                &format!("{}-new", key(&at)),
+                "Add a name",
+                move |s, name| rewrite(s, &to, Some(json!({"name": name}))),
+            ))
+            .child(pickers::add_row(
+                self.k,
+                self.s,
+                &format!("{}-detail", key(&at)),
+                "Give every name a detail, such as the ability it uses",
+                move |s, name| {
+                    let to = format!("{first}/{}", crate::model::slug(&name));
+                    unfold(s, &first, true);
+                    rewrite(s, &to, Some(json!("")));
+                },
+            ));
+        body.child(self.maybe(
+            &format!("{path}/only"),
+            "Leave some out: work it out only when",
+            &item["only"],
+            blank("has", self.known),
+        ))
+    }
+
     /// What one row of a table answers to: a number or a word.
     fn literal(&self, path: &str, label: &str, held: &Value) -> El {
-        let draft = format!("@making:{}:{path}", self.s.book.as_deref().unwrap_or(""));
-        let first = shown(&held["at"]);
-        let start = TextEdit::new(&first);
-        let edit = self.s.drafts.get(&draft).unwrap_or(&start);
-        let (edit_key, read_key, at) = (draft.clone(), draft, path.to_string());
-        rune_kit::Field::new()
-            .label(label)
-            .control(
-                rune_kit::TextInput::new(edit)
-                    .label(label)
-                    .width(None)
-                    .on_edit(move |s: &mut Studio| {
-                        if !s.drafts.contains_key(&edit_key) {
-                            s.drafts.insert(edit_key.clone(), TextEdit::new(&first));
-                        }
-                        s.draft_mut(&edit_key)
-                    })
-                    .on_change(move |s: &mut Studio, _| {
-                        let text = s.drafts.get(&read_key).map(|edit| edit.text.clone());
-                        write(s, &at, Some(plain(&text.unwrap_or_default())));
-                    })
-                    .build(self.k)
-                    .key(key(path)),
-            )
-            .build(self.k)
+        let name = path.rsplit('/').next().unwrap_or(path);
+        typed_as(
+            self.s,
+            self.k,
+            path,
+            path,
+            label,
+            &shown(&held[name]),
+            |text| Some(plain(&text)),
+        )
     }
 
     /// Dice the player rolls instead of choosing.
@@ -624,40 +832,11 @@ impl Page<'_, '_> {
 
     /// A number, a word, or yes and no. What is typed says which.
     fn fixed(&self, path: &str, node: &Value) -> El {
-        let held = node.get("lit").unwrap_or(node);
-        let shown = shown(held);
-        let draft = format!(
-            "@making:{}:{path}/lit",
-            self.s.book.as_deref().unwrap_or("")
-        );
-        let start = TextEdit::new(&shown);
-        let edit = self.s.drafts.get(&draft).unwrap_or(&start);
-        let (edit_key, read_key, at) = (draft.clone(), draft, path.to_string());
-        let label = "Number, words, yes or no";
-        rune_kit::Field::new()
-            .label(label)
-            .control(
-                rune_kit::TextInput::new(edit)
-                    .label(label)
-                    .width(None)
-                    .on_edit(move |s: &mut Studio| {
-                        if !s.drafts.contains_key(&edit_key) {
-                            s.drafts.insert(edit_key.clone(), TextEdit::new(&shown));
-                        }
-                        s.draft_mut(&edit_key)
-                    })
-                    .on_change(move |s: &mut Studio, _| {
-                        let text = s.drafts.get(&read_key).map(|edit| edit.text.clone());
-                        write(
-                            s,
-                            &at,
-                            Some(json!({"lit": plain(&text.unwrap_or_default())})),
-                        );
-                    })
-                    .build(self.k)
-                    .key(key(&format!("{path}/lit"))),
-            )
-            .build(self.k)
+        let held = shown(node.get("lit").unwrap_or(node));
+        let (at, label) = (format!("{path}/lit"), "Number, words, yes or no");
+        typed_as(self.s, self.k, &at, path, label, &held, |text| {
+            Some(json!({"lit": plain(&text)}))
+        })
     }
 
     fn several(&mut self, path: &str, rows: &[Value], what: &str) -> El {
@@ -731,7 +910,22 @@ impl Page<'_, '_> {
                 .child(chooser)
                 .child(self.to_what(&path, word(gift, "key"), how));
             body = body.child(if how == "add" {
-                self.words(&format!("{path}/add"), "Line to add", gift)
+                let held = match &gift["add"] {
+                    Value::Array(lines) => lines.iter().map(shown).collect::<Vec<_>>().join("; "),
+                    one => shown(one),
+                };
+                let at = format!("{path}/add");
+                let label = "Lines to add, with a semicolon between them";
+                typed_as(self.s, self.k, &at, &at, label, &held, |text| {
+                    let lines: Vec<&str> = text.split(';').map(str::trim).collect();
+                    let lines: Vec<&str> =
+                        lines.into_iter().filter(|line| !line.is_empty()).collect();
+                    Some(match lines[..] {
+                        [] => json!(""),
+                        [one] => json!(one),
+                        _ => json!(lines),
+                    })
+                })
             } else {
                 self.formula(&format!("{path}/{how}"), "Amount", &gift[how])
             });
@@ -802,8 +996,12 @@ impl Page<'_, '_> {
     fn gives(&self, rows: &[Value]) -> String {
         let one = |gift: &Value| {
             let name = self.known.label(word(gift, "key"));
-            match (gift["add"].as_str(), gift["by"].is_null()) {
-                (Some(text), _) => format!("{text} in {name}"),
+            match (&gift["add"], gift["by"].is_null()) {
+                (Value::String(text), _) => format!("{text} in {name}"),
+                (Value::Array(lines), _) => format!(
+                    "{} in {name}",
+                    lines.iter().map(shown).collect::<Vec<_>>().join(", ")
+                ),
                 (_, false) => format!("{name} +{}", self.known.say(&gift["by"])),
                 _ => format!("{name} is {}", self.known.say(&gift["set"])),
             }
@@ -913,28 +1111,50 @@ impl Page<'_, '_> {
             "ratings" => {
                 for (at, item) in list(part, "items").iter().enumerate() {
                     let path = format!("{path}/items/{at}");
-                    body = body.child(
-                        inset()
-                            .child(self.words(&format!("{path}/name"), "Rating", item))
-                            .child(self.formula(&format!("{path}/min"), "Lowest", &item["min"]))
-                            .child(self.formula(&format!("{path}/max"), "Highest", &item["max"]))
-                            .child(remove(self.k, &path, "this rating")),
-                    );
+                    let mut inner =
+                        inset().child(self.words(&format!("{path}/name"), "Rating", item));
+                    for (limit, label) in [("min", "Lowest"), ("max", "Highest")] {
+                        let at = format!("{path}/{limit}");
+                        // One limit for the whole part can stand in for each.
+                        inner = inner.child(if part[limit].is_null() {
+                            self.formula(&at, label, &item[limit])
+                        } else {
+                            let label = format!("{label}, if not the same as the rest");
+                            self.maybe(&at, &label, &item[limit], json!({"lit": 0}))
+                        });
+                    }
+                    body = body.child(inner.child(remove(self.k, &path, "this rating")));
                 }
                 let to = format!("{path}/items/{}", list(part, "items").len());
+                let (low, high) = (part["min"].is_null(), part["max"].is_null());
                 body = body.child(pickers::add_row(
                     self.k,
                     self.s,
                     &format!("{}-new", key(path)),
                     "Name a rating",
                     move |s, name| {
-                        rewrite(
-                            s,
-                            &to,
-                            Some(json!({"name": name, "min": {"lit": 0}, "max": {"lit": 3}})),
-                        );
+                        let mut new = json!({"name": name});
+                        for (limit, at, own) in [("min", 0, low), ("max", 3, high)] {
+                            if own {
+                                new[limit] = json!({"lit": at});
+                            }
+                        }
+                        rewrite(s, &to, Some(new));
                     },
                 ));
+                for (limit, label, at) in [
+                    ("min", "The same lowest for all of them", 0),
+                    ("max", "The same highest for all of them", 3),
+                    ("start", "Start them all at", 0),
+                ] {
+                    let start = json!({"lit": at});
+                    body = body.child(self.maybe(
+                        &format!("{path}/{limit}"),
+                        label,
+                        &part[limit],
+                        start,
+                    ));
+                }
                 body = body
                     .child(self.budget(&format!("{path}/budget"), &part["budget"]))
                     .child(self.dice(
@@ -987,7 +1207,29 @@ impl Page<'_, '_> {
                         Value::Null,
                         json!(true),
                     ))
-                    .child(self.options(&format!("{path}/options"), list(part, "options")));
+                    .child(switch(
+                        self.k,
+                        &format!("{path}/detail"),
+                        "Players may add a detail in brackets",
+                        part["detail"] == true,
+                        Value::Null,
+                        json!(true),
+                    ));
+                let other: Vec<(String, String)> =
+                    std::iter::once((String::new(), "The options below".into()))
+                        .chain(self.known.lists.iter().cloned())
+                        .collect();
+                let from = word(part, "from");
+                body = body.child(self.pick(
+                    &format!("{path}/from"),
+                    "Players pick from",
+                    &other,
+                    from,
+                ));
+                if from.is_empty() {
+                    body =
+                        body.child(self.options(&format!("{path}/options"), list(part, "options")));
+                }
             }
             "list" => {
                 body = body
@@ -1002,6 +1244,7 @@ impl Page<'_, '_> {
                         inset()
                             .child(self.words(&format!("{path}/label"), "Name", item))
                             .child(self.kept(&format!("{path}/key"), item))
+                            .child(self.each(&path, item))
                             .child(self.maybe(
                                 &format!("{path}/value"),
                                 "Work it out",
@@ -1163,12 +1406,19 @@ impl Page<'_, '_> {
                 json!({"0": 0, "1": 1, "2": 2, "3": 3}),
             ));
         let Some(prices) = budget["prices"].as_object() else {
-            return body.child(self.maybe(
-                &format!("{path}/from"),
-                "Some of each rating is free",
-                &budget["from"],
-                json!({"lit": 0}),
-            ));
+            return body
+                .child(self.maybe(
+                    &format!("{path}/from"),
+                    "Some of each rating is free",
+                    &budget["from"],
+                    json!({"lit": 0}),
+                ))
+                .child(self.maybe(
+                    &format!("{path}/rate"),
+                    "Each step costs more than one point",
+                    &budget["rate"],
+                    json!({"lit": 2}),
+                ));
         };
         let mut rows: Vec<(i64, i64)> = prices
             .iter()

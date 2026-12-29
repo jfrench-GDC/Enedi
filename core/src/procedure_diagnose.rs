@@ -262,6 +262,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                 "visibility",
                 "missing",
                 "read",
+                "aside",
             ],
             &mut diags,
         );
@@ -279,6 +280,9 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         }
         if row.get("type").is_some_and(|value| value != "number") {
             diags.push(diag(&format!("{path}.type"), "expected a number"));
+        }
+        if row.get("aside").is_some_and(|value| !value.is_boolean()) {
+            diags.push(diag(&format!("{path}.aside"), "expected true or false"));
         }
         if let Some(visibility) = row.get("visibility") {
             if !matches!(visibility.as_str(), Some("public" | "owner" | "gm")) {
@@ -703,6 +707,9 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                 };
                 env.insert(format!("value.{id}"), kind.into());
             }
+        }
+        if !document["journeys"]["fight"].is_null() {
+            env.insert(crate::journeys::FOES_NEAR.into(), "number".into());
         }
         for tid in tracks.keys() {
             env.insert(format!("track.{tid}"), "number".into());
@@ -1175,6 +1182,17 @@ fn walk_steps(
                     .get("type")
                     .and_then(Value::as_str)
                     .unwrap_or("boolean");
+                let options = step["options"].as_array();
+                for (n, option) in options.into_iter().flatten().enumerate() {
+                    for (field, want) in [("value", kind), ("when", "boolean")] {
+                        let path = format!("{at}.options.{n}.{field}");
+                        if option[field].is_object()
+                            && value_type(&option[field], env, &path, diags) != want
+                        {
+                            diags.push(diag(&path, &format!("this answer needs a {want}")));
+                        }
+                    }
+                }
                 if !TYPES.contains(&kind) {
                     diags.push(diag(&format!("{at}.type"), "unknown value type"));
                 }

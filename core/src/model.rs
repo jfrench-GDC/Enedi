@@ -148,6 +148,9 @@ pub struct Balance {
     /// Whether the sheet seeds once, is read at execution, or keeps the number itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<ReadWhen>,
+    /// Kept off the play panel, because only the rules use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<bool>,
 }
 record!(Die {id:String,owner:String,faces:Vec<Face>});
 record!(Face {

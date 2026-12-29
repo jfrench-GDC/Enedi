@@ -470,6 +470,11 @@ const BONUS: &[Field] = &[
 fn blank_bonus() -> Value {
     json!({"by": 1})
 }
+const SHARPER: &[(&str, &str)] = &[
+    ("all", "All of the harm"),
+    ("dice", "Only the dice"),
+    ("most", "The dice, at their highest"),
+];
 const HARM: &[Field] = &[
     One("resource", "Number it harms", From::Resources, false),
     Number("amount", "Harm", 0, 999),
@@ -477,6 +482,8 @@ const HARM: &[Field] = &[
     Flag("own", "Add the damage dice written on whoever strikes"),
     Outcome("from", "Add a number the check gives", "number"),
     Outcome("twice", "Doubled when the check gives", "boolean"),
+    Outcome("times", "Multiplied by a number the check gives", "number"),
+    Choice("sharper", "A harder blow makes more of", SHARPER),
 ];
 fn blank_harm() -> Value {
     json!({"resource": "", "amount": 1})

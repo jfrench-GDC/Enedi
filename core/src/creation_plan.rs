@@ -37,6 +37,11 @@ fn word<'a>(node: &'a Value, key: &str) -> &'a str {
     node[key].as_str().unwrap_or_default().trim()
 }
 
+/// Words that keep the space the author left at their end.
+fn words_as_written<'a>(node: &'a Value, key: &str) -> &'a str {
+    node[key].as_str().unwrap_or_default()
+}
+
 fn named<'a>(node: &'a Value, key: &str) -> &'a str {
     match word(node, "label") {
         "" => word(node, key),
@@ -115,19 +120,37 @@ fn value_of(node: &Value, sheet: &Value) -> Result<Value, String> {
         return Ok(value.clone());
     }
     if let Some(path) = map.get("ref").and_then(Value::as_str) {
-        let found = at(sheet, path);
+        // `by` names which entry of a set of numbers to read.
+        let found = match map.get("by") {
+            Some(by) => at(at(sheet, path), &plain(&value_of(by, sheet)?)),
+            None => at(sheet, path),
+        };
         return Ok(match found {
-            Value::Bool(_) => found.clone(),
+            Value::Bool(_) | Value::Array(_) => found.clone(),
             Value::String(text) if whole(found).is_none() => json!(text),
             _ => json!(whole(found).unwrap_or(0)),
         });
     }
     if let Some(key) = map.get("has").and_then(Value::as_str) {
-        let wanted = word(node, "name");
-        return Ok(json!(match at(sheet, key) {
+        let held = at(sheet, key);
+        // `detail` also takes a line that says more in brackets.
+        let has = |wanted: &str| match held {
             Value::Object(held) => held.get(wanted).and_then(whole).unwrap_or(0) != 0,
-            held => lines(held).iter().any(|line| line == wanted),
-        }));
+            held => lines(held).iter().any(|line| {
+                line == wanted
+                    || (node["detail"] == true
+                        && (general(line) == wanted || line == general(wanted)))
+            }),
+        };
+        // Every line of another list, or at least one of them.
+        if let Some(other) = map.get("every").and_then(Value::as_str) {
+            return Ok(json!(lines(at(sheet, other)).iter().all(|line| has(line))));
+        }
+        if let Some(other) = map.get("some").and_then(Value::as_str) {
+            return Ok(json!(lines(at(sheet, other)).iter().any(|line| has(line))));
+        }
+        let wanted = plain(&value_of(&node["name"], sheet)?);
+        return Ok(json!(has(wanted.trim())));
     }
     if let Some(key) = map.get("count").and_then(Value::as_str) {
         return Ok(json!(match at(sheet, key) {
@@ -189,7 +212,28 @@ fn value_of(node: &Value, sheet: &Value) -> Result<Value, String> {
                 held => out.extend(Some(plain(&held)).filter(|text| !text.is_empty())),
             }
         }
+        let before = words_as_written(node, "before");
+        if !before.is_empty() {
+            out.iter_mut().for_each(|line| line.insert_str(0, before));
+        }
+        if node["sort"] == true {
+            out.sort();
+            out.dedup();
+        }
         return Ok(json!(out));
+    }
+    // A number written with its sign, the way a bonus is.
+    if let Some(number) = map.get("signed") {
+        let number = whole(&value_of(number, sheet)?).unwrap_or(0);
+        return Ok(json!(format!("{number:+}")));
+    }
+    // One entry with its own named parts, such as a weapon.
+    if map.contains_key("card") {
+        let mut card = Map::new();
+        for row in rows(node, "card") {
+            card.insert(word(row, "key").into(), value_of(&row["use"], sheet)?);
+        }
+        return Ok(json!([card]));
     }
     // Words and numbers run together, such as "Starting ability: Healer".
     if map.contains_key("text") {
@@ -218,9 +262,18 @@ fn value_of(node: &Value, sheet: &Value) -> Result<Value, String> {
                 .first()
                 .is_some_and(|first| of[1..].contains(first))))
         }
+        Some("eq") => {
+            let of = list("of")?;
+            Ok(json!(of.windows(2).all(|pair| pair[0] == pair[1])))
+        }
         Some(op) => executor::calc(op, &list("of")?, node["round"].as_str().unwrap_or("floor")),
         None => Err("unknown formula".into()),
     }
+}
+
+/// A line without what it says in brackets.
+fn general(line: &str) -> &str {
+    line.split_once(" (").map_or(line, |(name, _)| name)
 }
 
 fn plain(value: &Value) -> String {
@@ -278,10 +331,14 @@ impl Draft {
     fn give(&mut self, option: &Value) {
         for gift in rows(option, "gives") {
             let key = word(gift, "key");
-            if let Some(text) = gift["add"].as_str() {
-                let mut held = lines(at(&self.sheet, key));
-                held.retain(|line| line != text);
-                held.insert(0, text.into());
+            if !gift["add"].is_null() {
+                let mut held = lines(&gift["add"]);
+                let before = lines(at(&self.sheet, key));
+                held.extend(
+                    before
+                        .into_iter()
+                        .filter(|line| !lines(&gift["add"]).contains(line)),
+                );
                 put(&mut self.sheet, key, json!(held));
             } else if !gift["by"].is_null() {
                 let more = number(&gift["by"], &self.sheet, 0);
@@ -375,13 +432,30 @@ impl Draft {
                 ));
             }
         }
+        if section["dice"].is_object()
+            && items
+                .iter()
+                .any(|item| !held.contains_key(word(item, "name")))
+        {
+            self.issue(format!("Roll for your {}.", title.to_lowercase()));
+        }
         let mut kept = Map::new();
         let mut spent = 0;
         for item in items {
             let name = word(item, "name");
-            let low = number(&item["min"], &self.sheet, 0);
-            let high = number(&item["max"], &self.sheet, MOST);
-            let value = held.get(name).and_then(whole).unwrap_or(low);
+            self.sheet["each"] = item.clone();
+            // What the part says for all its ratings holds where one says nothing.
+            let part = |key: &str| {
+                if item[key].is_null() {
+                    &section[key]
+                } else {
+                    &item[key]
+                }
+            };
+            let low = number(part("min"), &self.sheet, 0);
+            let high = number(part("max"), &self.sheet, MOST);
+            let start = number(part("start"), &self.sheet, low);
+            let value = held.get(name).and_then(whole).unwrap_or(start);
             if value < low || value > high {
                 self.issue(format!(
                     "{name} must be {low}–{high} at creation (it is {value})."
@@ -390,10 +464,14 @@ impl Draft {
             // A price list says what each value costs. Otherwise each point costs one.
             spent += match section["budget"]["prices"].as_object() {
                 Some(prices) => prices.get(&value.to_string()).and_then(whole).unwrap_or(0),
-                None => value - number(&section["budget"]["from"], &self.sheet, 0),
+                None => {
+                    (value - number(&section["budget"]["from"], &self.sheet, 0))
+                        * number(&section["budget"]["rate"], &self.sheet, 1)
+                }
             };
             kept.insert(name.into(), json!(value));
         }
+        self.forget_each();
         self.sheet[key] = Value::Object(kept);
         let budget = &section["budget"];
         if budget.is_object() {
@@ -413,6 +491,35 @@ impl Draft {
         }
     }
 
+    fn forget_each(&mut self) {
+        if let Some(sheet) = self.sheet.as_object_mut() {
+            sheet.remove("each");
+        }
+    }
+
+    /// One number of the finished sheet, or one for each of several names.
+    fn derive(&mut self, item: &Value) -> Result<(), String> {
+        let key = word(item, "key");
+        if !item["each"].is_array() {
+            let value = value_of(&item["value"], &self.sheet)?;
+            put(&mut self.sheet, key, value);
+            return Ok(());
+        }
+        if !at(&self.sheet, key).is_object() {
+            put(&mut self.sheet, key, json!({}));
+        }
+        for each in rows(item, "each") {
+            self.sheet["each"] = each.clone();
+            let name = plain(&value_of(&each["name"], &self.sheet)?);
+            self.sheet["each"]["name"] = json!(name);
+            if item["only"].is_null() || truth(&item["only"], &self.sheet)? {
+                let value = value_of(&item["value"], &self.sheet)?;
+                put(&mut self.sheet, &format!("{key}.{name}"), value);
+            }
+        }
+        Ok(())
+    }
+
     fn picks(&mut self, section: &Value, given: &BTreeMap<String, Vec<String>>) {
         let (key, title) = (word(section, "key"), word(section, "title"));
         let gifts = given.get(key).map_or(&[][..], Vec::as_slice);
@@ -420,10 +527,15 @@ impl Draft {
         picked.retain(|name| !gifts.contains(name));
         let low = number(&section["min"], &self.sheet, 0);
         let high = number(&section["max"], &self.sheet, MOST);
-        let options = rows(section, "options");
         if section["own"] != true {
+            let offered = offered(section, &self.sheet);
             for name in &picked {
-                if !options.iter().any(|row| option_id(row) == name) {
+                let name = if section["detail"] == true && !offered.contains(name) {
+                    general(name)
+                } else {
+                    name
+                };
+                if !offered.iter().any(|row| row == name) {
                     self.issue(format!(
                         "{name} is not one of the {}.",
                         title.to_lowercase()
@@ -447,6 +559,18 @@ impl Draft {
         let mut all = gifts.to_vec();
         all.extend(picked);
         self.sheet[key] = json!(all);
+    }
+}
+
+/// What a part lets the player pick: its own options, or the lines of a list
+/// that an earlier choice filled in.
+fn offered(section: &Value, sheet: &Value) -> Vec<String> {
+    match section["from"].as_str() {
+        Some(list) if !list.is_empty() => lines(at(sheet, list)),
+        _ => rows(section, "options")
+            .iter()
+            .map(|option| option_id(option).to_string())
+            .collect(),
     }
 }
 
@@ -495,12 +619,10 @@ pub fn check(plan: &Value, sheet: &Value) -> Value {
                 continue;
             };
             for gift in rows(option, "gives") {
-                if let Some(text) = gift["add"].as_str() {
-                    given
-                        .entry(word(gift, "key").into())
-                        .or_default()
-                        .push(text.into());
-                }
+                given
+                    .entry(word(gift, "key").into())
+                    .or_default()
+                    .extend(lines(&gift["add"]));
             }
             draft.give(option);
         }
@@ -512,7 +634,12 @@ pub fn check(plan: &Value, sheet: &Value) -> Value {
         draft.picks(section, &given);
         let held = lines(&draft.sheet[word(section, "key")]);
         for option in rows(section, "options") {
-            if held.iter().any(|name| name == option_id(option)) {
+            let id = option_id(option);
+            let detail = section["detail"] == true;
+            if held
+                .iter()
+                .any(|name| name == id || (detail && general(name) == id))
+            {
                 draft.give(option);
             }
         }
@@ -541,15 +668,13 @@ pub fn check(plan: &Value, sheet: &Value) -> Value {
                     if item["value"].is_null() {
                         continue;
                     }
-                    match value_of(&item["value"], &draft.sheet) {
-                        Ok(value) => put(&mut draft.sheet, word(item, "key"), value),
-                        Err(why) => {
-                            draft.issue(format!(
-                                "{} could not be worked out: {why}.",
-                                named(item, "key")
-                            ));
-                        }
+                    if let Err(why) = draft.derive(item) {
+                        draft.issue(format!(
+                            "{} could not be worked out: {why}.",
+                            named(item, "key")
+                        ));
                     }
+                    draft.forget_each();
                 }
             }
             "rules" => {
@@ -623,6 +748,7 @@ pub fn form(plan: &Value, sheet: &Value) -> Value {
         .filter(|section| word(section, "kind") != "rules" && applies(section, sheet))
         .map(|section| {
             let mut section = section.clone();
+            let (low, high) = (section["min"].clone(), section["max"].clone());
             for key in ["min", "max"] {
                 if section[key].is_object() {
                     section[key] = json!(number(&section[key], sheet, 0));
@@ -631,9 +757,16 @@ pub fn form(plan: &Value, sheet: &Value) -> Value {
             if let Some(items) = section["items"].as_array_mut() {
                 items.retain(|item| item["hidden"] != true);
                 for item in items {
-                    for key in ["min", "max"] {
-                        if item[key].is_object() {
-                            item[key] = json!(number(&item[key], sheet, 0));
+                    let mut seen = sheet.clone();
+                    seen["each"] = item.clone();
+                    for (key, whole) in [("min", &low), ("max", &high)] {
+                        let limit = if item[key].is_null() {
+                            whole.clone()
+                        } else {
+                            item[key].clone()
+                        };
+                        if !limit.is_null() {
+                            item[key] = json!(number(&limit, &seen, 0));
                         }
                     }
                 }
@@ -642,11 +775,7 @@ pub fn form(plan: &Value, sheet: &Value) -> Value {
                 section["roll"] = json!(true);
             }
             if section["kind"] == "picks" {
-                let names: Vec<Value> = rows(&section, "options")
-                    .iter()
-                    .map(|option| json!(option_id(option)))
-                    .collect();
-                section["options"] = json!(names);
+                section["options"] = json!(offered(&section, sheet));
             }
             section
         })
@@ -707,9 +836,14 @@ pub fn faults(plan: &Value) -> Vec<Fault> {
         .into_iter()
         .flat_map(|map| map.keys().cloned())
         .collect();
-    known.insert("name".into());
+    known.extend(["name".into(), "each.*".into()]);
+    // Anything may be read from a set the starting sheet opens, by its entry.
+    let sets = plan["starts"].as_object().into_iter().flatten();
+    let sets = sets.filter(|(_, held)| held.is_object());
+    known.extend(sets.map(|(key, _)| format!("{key}.*")));
     let mut asked: BTreeSet<&str> = BTreeSet::new();
     let mut formulas: Vec<(String, &Value)> = Vec::new();
+    let mut lists_read: Vec<(String, &str)> = Vec::new();
     for (at, section) in rows(plan, "sections").iter().enumerate() {
         let path = format!("creation.sections.{at}");
         let kind = word(section, "kind");
@@ -724,6 +858,15 @@ pub fn faults(plan: &Value) -> Vec<Fault> {
         if matches!(kind, "picks" | "list") {
             formulas.push((format!("{path}.min"), &section["min"]));
             formulas.push((format!("{path}.max"), &section["max"]));
+        }
+        if kind == "ratings" {
+            for key in ["min", "max", "start"] {
+                formulas.push((format!("{path}.{key}"), &section[key]));
+            }
+            formulas.push((format!("{path}.budget.rate"), &section["budget"]["rate"]));
+        }
+        if let Some(list) = section["from"].as_str().filter(|list| !list.is_empty()) {
+            lists_read.push((format!("{path}.from"), list));
         }
         if matches!(kind, "ratings" | "picks" | "list") {
             let key = word(section, "key");
@@ -741,14 +884,25 @@ pub fn faults(plan: &Value) -> Vec<Fault> {
                     fault(&format!("{path}.name"), "name this rating");
                 }
                 known.insert(format!("{}.{}", word(section, "key"), word(item, "name")));
-                formulas.push((format!("{path}.min"), &item["min"]));
-                formulas.push((format!("{path}.max"), &item["max"]));
+                for key in ["min", "max", "start"] {
+                    formulas.push((format!("{path}.{key}"), &item[key]));
+                }
             } else {
                 if word(item, "key").is_empty() {
                     fault(&format!("{path}.key"), "say where the sheet keeps this");
                 }
                 known.insert(word(item, "key").into());
+                if item["each"].is_array() {
+                    known.insert(format!("{}.*", word(item, "key")));
+                }
                 formulas.push((format!("{path}.value"), &item["value"]));
+                formulas.push((format!("{path}.only"), &item["only"]));
+                for (n, each) in rows(item, "each").iter().enumerate() {
+                    if each["name"].is_null() || each["name"] == "" {
+                        fault(&format!("{path}.each.{n}"), "name each one");
+                    }
+                    formulas.push((format!("{path}.each.{n}.name"), &each["name"]));
+                }
             }
         }
         let mut lists: Vec<(String, &Value)> = Vec::new();
@@ -805,7 +959,7 @@ pub fn faults(plan: &Value) -> Vec<Fault> {
                         );
                     }
                     // Without a start, a second reading of the sheet would add it twice.
-                    if !gift["by"].is_null() && plan["starts"][key].as_i64().is_none() {
+                    if !gift["by"].is_null() && !resets(&plan["starts"], key) {
                         fault(&path, "set the number this adds to in the starting sheet");
                     }
                     known.insert(key.into());
@@ -840,6 +994,11 @@ pub fn faults(plan: &Value) -> Vec<Fault> {
             formulas.push((format!("{path}.must"), &rule["must"]));
         }
     }
+    for (path, list) in lists_read {
+        if !known.contains(list) {
+            fault(&path, &format!("nothing here fills in {list}"));
+        }
+    }
     for (path, node) in formulas {
         if let Some(message) = wrong(node, &known) {
             fault(&path, &message);
@@ -848,11 +1007,40 @@ pub fn faults(plan: &Value) -> Vec<Fault> {
     out
 }
 
+/// Whether the starting sheet sets this number, or empties what holds it.
+fn resets(starts: &Value, key: &str) -> bool {
+    starts[key].is_i64()
+        || key
+            .split_once('.')
+            .is_some_and(|(head, _)| starts[head].is_object())
+}
+
 /// Why a formula cannot be read, if it cannot.
 fn wrong(node: &Value, known: &BTreeSet<String>) -> Option<String> {
     let map = node.as_object()?;
-    let missing =
-        |name: &str| (!known.contains(name)).then(|| format!("nothing here fills in {name}"));
+    let missing = |name: &str| {
+        let set = name.split_once('.').map(|(head, _)| format!("{head}.*"));
+        (!known.contains(name) && !set.is_some_and(|set| known.contains(&set)))
+            .then(|| format!("nothing here fills in {name}"))
+    };
+    for key in ["every", "some"] {
+        if let Some(why) = map.get(key).and_then(Value::as_str).and_then(missing) {
+            return Some(why);
+        }
+    }
+    if let Some(why) = map.get("by").and_then(|by| wrong(by, known)) {
+        return Some(why);
+    }
+    if map.contains_key("has") {
+        if let Some(why) = wrong(&node["name"], known) {
+            return Some(why);
+        }
+    }
+    if map.contains_key("card") {
+        return rows(node, "card")
+            .iter()
+            .find_map(|row| wrong(&row["use"], known));
+    }
     for key in ["ref", "has", "count", "sum"] {
         if let Some(name) = map.get(key) {
             return match name.as_str() {
@@ -877,7 +1065,9 @@ fn wrong(node: &Value, known: &BTreeSet<String>) -> Option<String> {
                     .find_map(|row| wrong(&row["use"], known))
             });
     }
-    let parts: &[&str] = if map.contains_key("lines") {
+    let parts: &[&str] = if map.contains_key("signed") {
+        &["signed"]
+    } else if map.contains_key("lines") {
         &["lines"]
     } else if map.contains_key("text") {
         &["text"]
@@ -1027,6 +1217,68 @@ mod tests {
         assert_eq!(check(&plan, sheet), read);
         let broken = json!({"look": {"lit": 1}, "rows": [{"use": {"lit": 1}}]});
         assert!(wrong(&broken, &BTreeSet::new()).is_some());
+    }
+
+    #[test]
+    fn one_rule_works_out_a_number_for_each_name() {
+        let plan = json!({"version": 1, "starts": {"bonus": {}, "skills": {}, "may": []}, "sections": [
+            {"id": "who", "title": "Who", "kind": "fields", "fields": [
+                {"key": "trade", "type": "choice", "label": "Trade", "options": [
+                    {"id": "Scout", "gives": [{"key": "may", "add": ["Hide", "Spot"]}, {"key": "bonus.Spot", "by": 2}]},
+                    {"id": "Sage", "gives": [{"key": "may", "add": ["Lore"]}]}]}]},
+            {"id": "limbs", "title": "Limbs", "kind": "ratings", "key": "limbs", "start": 2,
+             "items": [{"name": "Eye"}, {"name": "Head", "start": {"ref": "limbs.Eye"}}]},
+            {"id": "ranks", "title": "Ranks", "kind": "ratings", "key": "ranks", "min": 0,
+             "max": {"if": {"has": "may", "name": {"ref": "each.name"}}, "then": {"lit": 4}, "else": {"lit": 1}},
+             "budget": {"total": 6, "spare": true, "rate":
+                {"if": {"has": "may", "name": {"ref": "each.name"}}, "then": {"lit": 1}, "else": {"lit": 2}}},
+             "items": [{"name": "Hide"}, {"name": "Lore"}]},
+            {"id": "picked", "title": "Skills", "kind": "picks", "key": "picked", "from": "may", "detail": true, "max": 2},
+            {"id": "sums", "title": "Sums", "kind": "derived", "items": [
+                {"key": "skills", "each": [{"name": "Hide", "uses": "Eye"}, {"name": "Spot", "uses": "Eye"},
+                                           {"name": "Lore", "uses": "Head"}],
+                 "only": {"has": "may", "name": {"ref": "each.name"}},
+                 "value": {"calc": "add", "of": [{"ref": "limbs", "by": {"ref": "each.uses"}},
+                                                  {"ref": "bonus", "by": {"ref": "each.name"}}]}},
+                {"key": "told", "value": {"before": "May: ", "lines": [{"ref": "may"}]}},
+                {"key": "sorted", "value": {"sort": true, "lines": [{"ref": "picked"}, {"ref": "may"}, {"ref": "may"}]}},
+                {"key": "kit", "value": {"card": [{"key": "name", "use": {"lit": "Bow"}},
+                                                    {"key": "hit", "use": {"signed": {"ref": "skills.Spot"}}}]}}]},
+            {"id": "rules", "kind": "rules", "rules": [
+                {"must": {"has": "may", "every": "picked", "detail": true}, "says": "Out of your trade."},
+                {"must": {"has": "picked", "some": "may"}, "says": "Pick one of your own."}]},
+        ]});
+        assert_eq!(faults(&plan), []);
+        let draft = json!({"trade": "Scout", "limbs": {"Eye": 3}, "ranks": {"Hide": 4, "Lore": 1},
+                           "picked": ["Hide", "Spot (far)"]});
+        let read = check(&plan, &draft);
+        assert_eq!(read["issues"], json!([]));
+        assert_eq!(read["budgets"][0]["used"], json!(6));
+        let sheet = &read["sheet"];
+        assert_eq!(sheet["skills"], json!({"Hide": 3, "Spot": 5}));
+        assert_eq!(sheet["sorted"], json!(["Hide", "Spot", "Spot (far)"]));
+        assert_eq!(sheet["told"], json!(["May: Hide", "May: Spot"]));
+        assert_eq!(sheet["kit"], json!([{"name": "Bow", "hit": "+5"}]));
+        assert_eq!(sheet["each"], Value::Null);
+        assert_eq!(check(&plan, sheet), read);
+        let shown = form(&plan, &draft);
+        assert_eq!(shown["sections"][3]["options"], json!(["Hide", "Spot"]));
+        assert_eq!(shown["sections"][2]["items"][0]["max"], json!(4));
+        assert_eq!(shown["sections"][2]["items"][1]["max"], json!(1));
+        let read = check(
+            &plan,
+            &json!({"trade": "Sage", "ranks": {"Hide": 2}, "picked": ["Spot"]}),
+        );
+        assert_eq!(
+            read["issues"],
+            json!([
+                "Spot is not one of the skills.",
+                "Hide must be 0–1 at creation (it is 2).",
+                "Out of your trade.",
+                "Pick one of your own."
+            ])
+        );
+        assert_eq!(read["sheet"]["limbs"], json!({"Eye": 2, "Head": 0}));
     }
 
     #[test]

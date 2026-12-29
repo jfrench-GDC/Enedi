@@ -168,6 +168,51 @@ fn a_blank_book_rolls_ratings_and_looks_a_number_up() {
     assert_eq!(plan["sections"][1]["locked"], true);
 }
 
+/// One rule gives every skill its number from the ability it uses.
+#[test]
+fn a_blank_book_works_out_one_number_for_each_name() {
+    let mut rt = blank_book();
+    press_key(&mut rt, "making-start");
+    press_key(&mut rt, "making-add-ratings");
+    press_key(&mut rt, "making-sections-1-key-open");
+    write(&mut rt, "making-sections-1-key", "limbs");
+    press_key(&mut rt, "making-sections-1-max");
+    write(&mut rt, "making-sections-1-max-lit", "5");
+    add(&mut rt, "making-sections-1-new", "Eye");
+    add(&mut rt, "making-sections-1-new", "Hand");
+
+    press_key(&mut rt, "making-add-derived");
+    add(&mut rt, "making-sections-2-new", "Skills");
+    let item = "making-sections-2-items-0";
+    press_key(&mut rt, &format!("{item}-each"));
+    add(&mut rt, &format!("{item}-each-detail"), "Uses");
+    write(&mut rt, &format!("{item}-each-0-uses"), "Hand");
+    add(&mut rt, &format!("{item}-each-new"), "Spot");
+    press_key(&mut rt, &format!("{item}-each-1-open"));
+    write(&mut rt, &format!("{item}-each-1-uses"), "Eye");
+    let plan = plan(&rt);
+    assert_eq!(
+        plan["sections"][2]["items"][0]["each"],
+        json!([{"name": "First", "uses": "Hand"}, {"name": "Spot", "uses": "Eye"}])
+    );
+    assert_eq!(plan["sections"][1]["items"][0]["max"], Value::Null);
+    let labels = |id: &str| {
+        let rows = crate::creation_editor::readable(&plan);
+        rows.iter().position(|row| row == id).unwrap()
+    };
+    let value = format!("{item}-value");
+    choose(&mut rt, &format!("{value}-how"), 1);
+    choose(&mut rt, &format!("{value}-ref"), labels("limbs"));
+    press_key(&mut rt, &format!("{value}-by"));
+    choose(&mut rt, &format!("{value}-by-ref"), labels("each.uses"));
+
+    let plan = self::plan(&rt);
+    assert_eq!(enedi_core::creation_plan::faults(&plan), [], "{plan}");
+    let draft = json!({"name": "Ada", "limbs": {"Eye": 4, "Hand": 1}});
+    let read = enedi_core::creation_plan::check(&plan, &draft);
+    assert_eq!(read["sheet"]["skills"], json!({"First": 1, "Spot": 4}));
+}
+
 #[test]
 fn an_unfinished_form_says_what_to_repair() {
     let mut rt = blank_book();
@@ -187,8 +232,10 @@ fn an_unfinished_form_says_what_to_repair() {
 fn the_rebuilt_games_open_in_the_editor_unchanged() {
     let mut rt = blank_book();
     let id = rt.state.book.clone().unwrap();
-    for game in ["tiny", "ember-lite", "icrpg"] {
-        let path = crate::hold::engine_root().join(format!("rulesets/rebuilt/{game}.json"));
+    let shelf = std::fs::read_dir(crate::hold::engine_root().join("rulesets/rebuilt")).unwrap();
+    let shelf = shelf.map(|row| row.unwrap().path());
+    for path in shelf.filter(|path| path.extension().is_some_and(|end| end == "json")) {
+        let game = path.file_stem().unwrap().to_string_lossy().into_owned();
         let book: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let held = rt.state.books.iter_mut().find(|row| row.id == id).unwrap();
         held.creation = book["creation"].clone();
@@ -198,8 +245,8 @@ fn the_rebuilt_games_open_in_the_editor_unchanged() {
                 .set_draft("@making-part", &format!("sections/{at}"));
             rt.invalidate();
             rt.frame(1.0 / 60.0);
-            let title = format!("making-sections-{at}-title");
-            assert!(rt.find(&title).is_some(), "{game} part {at}");
+            let drawn = format!("making-sections-{at}-remove");
+            assert!(rt.find(&drawn).is_some(), "{game} part {at}");
         }
         assert_eq!(plan(&rt), book["creation"]);
         assert!(rt.find("making-faults").is_none());

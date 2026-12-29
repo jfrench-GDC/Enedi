@@ -331,6 +331,14 @@ impl<'a> Editor<'a> {
                 }
             }
         }
+        if kind == "number"
+            && self
+                .doc
+                .get("journeys")
+                .is_some_and(|row| row["fight"].is_object())
+        {
+            refs.push(("fight.foes".into(), "Foes still standing here".into()));
+        }
         for input in self.proc["inputs"].as_array().into_iter().flatten() {
             if let Some(name) = input["name"].as_str().filter(|_| input["type"] == kind) {
                 refs.push((

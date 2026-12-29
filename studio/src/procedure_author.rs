@@ -1358,6 +1358,16 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                 move |studio| patch_value(studio, &vis_kind, &vis_id, "visibility", json!(chosen)),
             ));
         }
+        if kind == "resources" {
+            let (aside, own) = (v["aside"] == true, id.to_string());
+            form = form.child(pickers::switch(
+                k,
+                "Only the rules use this, so leave it off the play panel",
+                &format!("{prefix}-aside"),
+                aside,
+                move |studio| patch_value(studio, "resources", &own, "aside", json!(!aside)),
+            ));
+        }
         for (key, title) in [
             ("initial", "Starting value"),
             ("min", "Minimum"),

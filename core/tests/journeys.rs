@@ -1214,9 +1214,76 @@ fn a_check_can_work_out_the_harm_itself() {
         desk.play("ada", "attack-gaff", Some("beast"), &[]).unwrap();
         assert_eq!(foe(&desk), left);
     }
+    // A harder blow can make more of the dice alone, or let them all show their highest.
+    for (sharper, left) in [("dice", 6 - 1 - 4 * 2), ("most", 6 - 1 - 4)] {
+        let mut doc = doc.clone();
+        doc["journeys"]["fight"]["attacks"][0]["harm"] = json!({"resource": "grit", "amount": 1,
+            "dice": {"count": 1, "sides": 4}, "twice": "critical", "sharper": sharper});
+        assert!(diagnose(&doc).is_empty(), "{}", json!(diagnose(&doc)));
+        let mut desk = Desk::new(doc).with("beast", eel());
+        desk.rolls = vec![6, if sharper == "dice" { 4 } else { 2 }];
+        desk.play("ada", "attack-gaff", Some("beast"), &[]).unwrap();
+        assert_eq!(foe(&desk), left.max(0), "{sharper}");
+    }
+    doc["journeys"]["fight"]["attacks"][0]["harm"] =
+        json!({"resource": "grit", "amount": 1, "times": "force"});
+    let mut desk = Desk::new(doc.clone()).with("beast", eel());
+    desk.rolls = vec![5];
+    desk.play("ada", "attack-gaff", Some("beast"), &[]).unwrap();
+    assert_eq!(foe(&desk), 3, "three times one");
     doc["journeys"]["fight"]["attacks"][0]["harm"]["from"] = json!("critical");
     let found = json!(diagnose(&doc)).to_string();
     assert!(found.contains("the number this harm is"), "{found}");
+}
+
+/// An answer can stand for a number, be offered only when it applies, and a rule
+/// can tell a fight from a quiet moment.
+#[test]
+fn answers_give_numbers_and_rules_see_a_fight() {
+    let mut doc = fighting();
+    doc["resources"].as_array_mut().unwrap().push(json!(
+        {"id": "wits", "label": "Wits", "min": -9, "max": 9, "initial": 4, "owner": "personal", "aside": true}));
+    let has = |least: i64| json!({"calc": "gte", "of": [{"ref": "resource.wits"}, {"lit": least}]});
+    let quiet = json!({"calc": "eq", "of": [{"ref": "fight.foes"}, {"lit": 0}]});
+    let list = doc["procedures"].as_array_mut().unwrap();
+    list.push(json!({"id": "ponder", "label": "Ponder", "player_action": true,
+        "outputs": [{"name": "worth", "type": "number"}], "steps": [
+            {"op": "choice", "as": "worth", "type": "number", "prompt": "With what?", "options": [
+                {"id": "wits", "label": "Wits", "value": {"ref": "resource.wits"}, "when": has(1)},
+                {"id": "lore", "label": "Lore", "value": 7, "when": has(5)},
+                {"id": "luck", "label": "Luck", "value": {"calc": "add", "of": [{"ref": "resource.wits"}, {"lit": 1}]}}]}]}));
+    list.push(json!({"id": "nap", "label": "Nap", "player_action": true, "outputs": [],
+        "available": quiet, "steps": [{"op": "adjust", "resource": "wits", "amount": {"ref": "fight.foes"}}]}));
+    let mut desk = Desk::new(doc.clone()).with("beast", eel());
+    let shown = desk.panel("ada")["resources"].to_string();
+    assert!(!shown.contains("Wits"), "the rules keep it to themselves");
+    for (answer, worth) in [("wits", 4), ("luck", 5)] {
+        let body = desk.play("ada", "ponder", None, &[answer]).unwrap();
+        assert_eq!(body["outputs"]["worth"], worth);
+    }
+    assert!(desk.play("ada", "ponder", None, &["lore"]).is_err());
+    assert_ne!(desk.blocked("ada", "nap"), "");
+    assert_eq!(Desk::new(doc.clone()).blocked("ada", "nap"), "");
+    let at = doc["procedures"].as_array().unwrap().len() - 2;
+    doc["procedures"][at]["steps"][0]["options"][0]["value"] = json!({"ref": "resource.gone"});
+    doc["procedures"][at]["steps"][0]["options"][1]["when"] = json!({"ref": "resource.wits"});
+    let found = enedi_core::procedure_diagnose::diagnose(&doc);
+    let found: Vec<String> = found
+        .iter()
+        .map(|row| format!("{} {}", row.path, row.message))
+        .collect();
+    assert!(
+        found
+            .iter()
+            .any(|row| row.ends_with("missing reference resource.gone")),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|row| row.ends_with("this answer needs a boolean")),
+        "{found:?}"
+    );
 }
 
 #[test]

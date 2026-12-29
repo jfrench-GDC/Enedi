@@ -4,10 +4,12 @@ The rulebook is saved, pinned and opened as a person's own book is. Python
 gameplay is switched off, and results are compared with the game's earlier rules.
 """
 import json
+from copy import deepcopy
 from itertools import combinations_with_replacement, product
 from pathlib import Path
+from unittest.mock import patch
 
-from dmcore import engines
+from dmcore import engines, systems
 from dmcore.engine import attack_hits
 from dmcore.rules import resolve_check
 from tests._util import FakeRoller
@@ -23,6 +25,17 @@ class Rebuilt(Seated):
 
     def table(self, game, rolls=None, enemies=(), **scene):
         name = self.publish(self.book(game)["procedures"], name=f"{game}-rebuilt")
+        # The old table compiles the book again for every press, which no roll changes.
+        read, kept = systems.profile_for, {}
+
+        def once(*args, **how):
+            key = repr((args, how))
+            if key not in kept:
+                kept[key] = read(*args, **how)
+            return deepcopy(kept[key])
+
+        patch.object(systems, "profile_for", once).start()
+        self.addCleanup(patch.stopall)
         fight = [{"id": "fight", "name": "A fight", "location": "quay", "enemies": list(enemies)}]
         return Table(name, rolls=rolls, scene={"encounters": fight if enemies else [], **scene})
 
@@ -162,13 +175,210 @@ class IndexCard(Rebuilt):
                 table.engine.roller.queue = [natural, 5, 7]
                 table.play("ada", "attack-strike", "Dexterity", "A gun (d8)", target="thing")
                 self.assertEqual(held - foe(), work)
-        table.engine.roller.queue = [10, 3]
-        table.play("ada", "foe-turn")
-        self.assertEqual(table.engine.campaign.entities["ada"].data["hp"], 896)
-        table.end_turn()
-        table.engine.roller.queue = [9]
-        table.play("ada", "foe-turn")
-        self.assertEqual(table.engine.campaign.entities["ada"].data["hp"], 896)
+                with self.refused(table, "Insufficient Attacks left this turn"):
+                    table.play("ada", "attack-strike", target="thing")
+                hp = table.engine.campaign.entities["ada"].data["hp"]
+                table.engine.roller.queue = [natural, 3]
+                table.play("ada", "foe-turn")
+                hurt = 4 * engines.icrpg.attempt(natural, 2, 12).success
+                self.assertEqual(hp - table.engine.campaign.entities["ada"].data["hp"], hurt)
+                table.end_turn()
+
+
+class OldSchool(Rebuilt):
+    """THAC0 against falling armour class, saves, odds in six and percentages."""
+
+    def test_every_roll_ends_as_it_did_before(self):
+        party = [{"id": "ada", "name": "Ada", "hp": 900, "ac": 4, "to_hit": 2, "damage": "1d6+1", "thac0": 19,
+                  "stats": {"Wands": 13}, "thief_skills": {"Climb Sheer Surfaces": 87, "Open Locks": 15}},
+                 {"id": "bo", "name": "Bo", "hp": 5}]
+        table = self.table("osr", rolls=[1], party=party, enemies=[_enemy(hp=900, ac=7, to_hit=1, damage="1d8")])
+        old = engines.osr
+        foe = lambda: table.panel("ada")["journey"]["foes"][0]["health"]["current"]
+        hp = lambda: table.engine.campaign.entities["ada"].data["hp"]
+
+        def ends(before, action, *answers, dice, output="success"):
+            table.engine.roller.queue = list(dice)
+            self.assertEqual(table.play("ada", action, *answers)["outputs"][output], before)
+
+        for natural in range(1, 21):
+            with self.subTest(natural=natural):
+                ends(old.save(natural, 13).success, "save", "Wands", dice=[natural])
+                held = foe(), hp()
+                table.engine.roller.queue = [natural, 4]
+                table.play("ada", "attack-strike", target="thing")
+                self.assertEqual(held[0] - foe(), 5 * old.attack(natural, 2, 19 - 7).success)
+                table.engine.roller.queue = [natural, 3]
+                table.play("ada", "foe-turn")
+                self.assertEqual(held[1] - hp(), 3 * old.attack(natural, 1, 19 - 4).success)
+                table.end_turn()
+        for face in range(1, 7):
+            ends(old.chance(face).success, "chance", "1 in 6", dice=[face])
+            ends(old.chance(face, 2).success, "chance", "2 in 6", dice=[face])
+            for other in range(1, 7):
+                ends(old.reaction(face + other).success, "reaction", dice=[face, other])
+        for face in (1, 14, 15, 16, 87, 88, 100):
+            ends(old.thief(face, 15).success, "thief", "Open Locks", dice=[face])
+        with self.refused(table):
+            table.play("bo", "thief")
+
+    def test_light_rest_and_wandering_monsters_follow_the_turns(self):
+        table = self.table("osr", rolls=[])
+        held = lambda name: next(row["current"] for row in table.panel("ada")["resources"] if row["id"] == name)
+        for turn in range(1, 7):
+            due = engines.osr.wandering_due(turn)
+            table.engine.roller.queue = [1 if turn == 4 else 2] if due else []
+            self.assertEqual(table.play("ada", "explore")["outputs"]["appeared"], turn == 4)
+            self.assertEqual(held("light"), engines.osr.torch_clock(turn).total)
+        with self.refused(table):
+            table.play("ada", "explore")
+        self.assertTrue(engines.osr.exploration_turn(6).detail["rest_due"])
+        table.play("ada", "rest")
+        with self.refused(table):
+            table.play("ada", "explore")
+        table.play("ada", "torch")
+        self.assertEqual((held("light"), held("torches"), held("unrested")), (6, 5, 0))
+
+
+class Swords(Rebuilt):
+    """What the three d20 books share: one blow each way, then a new turn."""
+
+    def fight(self, game, **ada):
+        party = [{"id": "ada", "name": "Ada", "hp": 900, "max_hp": 900, "ac": 15, "to_hit": 4, "damage": "2d6+3", **ada},
+                 {"id": "bo", "name": "Bo", "hp": 5, "max_hp": 9}]
+        self.live = self.table(game, rolls=[1], party=party,
+                               enemies=[_enemy(hp=990, ac=16, to_hit=2, damage="1d8+1")])
+        self.live.engine.campaign.entities["ada"].data.update(ada)
+        return self.live
+
+    def foe(self):
+        return self.live.panel("ada")["journey"]["foes"][0]["health"]["current"]
+
+    def sheet(self, name, actor="ada"):
+        return self.live.engine.campaign.entities[actor].data[name]
+
+    def ends(self, action, *answers, dice=()):
+        self.live.engine.roller.queue = list(dice)
+        return self.live.play("ada", action, *answers)["outputs"]
+
+    def blow(self, dice, *answers):
+        """The harm one attack does, with both damage dice showing 2 and 5."""
+        held = self.foe()
+        self.live.engine.roller.queue = [*dice, 2, 5]
+        self.live.play("ada", "attack-strike", *answers, target="thing")
+        return held - self.foe()
+
+    def struck(self, dice):
+        """The harm the foe does back, with its die showing 6. A new turn follows."""
+        held = self.sheet("hp")
+        self.live.engine.roller.queue = [*dice, 6]
+        self.live.play("ada", "foe-turn")
+        self.live.end_turn()
+        return held - self.sheet("hp")
+
+
+class FifthEdition(Swords):
+    ODDS = {"Neither, or both": {}, "Advantage: keep the higher of two dice": {"advantage": True},
+            "Disadvantage: keep the lower of two dice": {"disadvantage": True}}
+
+    def test_every_roll_ends_as_it_did_before(self):
+        table, old = self.fight("fifth", skills={"Stealth": 5}, saves={"Constitution save": 3}), engines.fifth
+        # Each target is just missed and just met, and both ends of the die are here.
+        for natural in (1, 8, 9, 10, 11, 12, 13, 20):
+            for odds, how in self.ODDS.items():
+                for other in (11,) if how else (None,):
+                    dice = [natural] + [other] * bool(how)
+                    with self.subTest(odds, natural=natural, other=other):
+                        before = old.check(natural, 5, 15, other=other, **how)
+                        self.assertEqual(self.ends("check", "Stealth", "Moderate (15)", odds, dice=dice),
+                                         {"success": before.success, "total": before.total})
+                        before = old.concentration(natural, 3, 24, other=other, **how)
+                        self.assertEqual(self.ends("concentrate", "24 or 25", odds, dice=dice)["success"], before.success)
+                        before = old.attack(natural, 4, 16, other=other, **how)
+                        harm = old.damage(7, modifier=3, critical=before.level == "critical").total
+                        self.assertEqual(self.blow(dice, odds), harm * before.success)
+                        before = old.attack(natural, 2, 15)
+                        harm = old.damage(6, modifier=1, critical=before.level == "critical").total
+                        self.assertEqual(self.struck([natural]), harm * before.success)
+        with self.refused(table):
+            table.play("ada", "death-save")
+
+    def test_the_fallen_hold_on_or_slip_away(self):
+        self.fight("fifth", hp=0)
+        held = lambda name: next(row["current"] for row in self.live.panel("ada")["resources"] if row["id"] == name)
+        with self.refused(self.live):
+            self.live.play("ada", "attack-strike", target="thing")
+        with self.refused(self.live):
+            self.live.play("ada", "revive")
+        for natural in (10, 1, 20):
+            before = engines.fifth.death_save(natural)
+            was = held("death-saves"), held("death-fails")
+            self.assertEqual(self.ends("death-save", dice=[natural])["success"], before.success)
+            if natural < 20:
+                now = held("death-saves") - was[0], held("death-fails") - was[1]
+                self.assertEqual(now, (before.detail["successes"], before.detail["failures"]))
+        self.assertEqual((held("hp"), held("death-saves"), held("death-fails")), (1, 0, 0))
+
+
+class FourthEdition(Swords):
+    def test_every_roll_ends_as_it_did_before(self):
+        self.fight("fourth", skills={"Arcana": 6})
+        old = engines.fourth
+        for natural in range(1, 21):
+            with self.subTest(natural=natural):
+                before = old.skill(natural, 6, 15)
+                self.assertEqual(self.ends("skill", "Arcana", "Tricky (15)", dice=[natural]),
+                                 {"success": before.success, "critical": before.level == "critical"})
+                # A critical hit does the most its dice can.
+                before = old.attack(natural, 4, 16)
+                self.assertEqual(self.blow([natural]), (12 if before.level == "critical" else 7) + 3 if before.success else 0)
+                before = old.attack(natural, 2, 15)
+                self.assertEqual(self.struck([natural]), (8 if before.level == "critical" else 6) + 1 if before.success else 0)
+
+    def test_a_surge_heals_a_quarter_and_runs_out(self):
+        self.fight("fourth", hp=5, max_hp=30, surge_value=7, surges=2, max_surges=2)
+        before = engines.fourth.spend_surge(5, 30, 2)
+        self.ends("second-wind")
+        self.assertEqual((self.sheet("hp"), self.sheet("surges")), (before.detail["hp"], before.detail["surges"]))
+        for action in ("second-wind", "breather", "camp"):
+            with self.subTest(action), self.refused(self.live):
+                self.live.play("ada", action)
+
+
+class SystemD20(Swords):
+    def test_every_roll_ends_as_it_did_before(self):
+        table = self.fight("d20", skills={"Climb": 5}, saves={"Will": 2}, threat=19, multiplier=3)
+        old = engines.d20sys
+        for natural in (1, 2, 9, 10, 11, 12, 13, 18, 19, 20):
+            with self.subTest(natural=natural):
+                self.assertEqual(self.ends("check", "Climb", "Tough (15)", dice=[natural])["success"], old.check(natural, 5, 15).success)
+                self.assertEqual(self.ends("save", "Will", "Tough (15)", dice=[natural])["success"], old.save(natural, 2, 15).success)
+            for again in (1, 11, 12, 20):
+                with self.subTest(natural=natural, again=again):
+                    before = old.attack(natural, 4, 16, confirm=again, threat=19)
+                    threat = [again] * (before.success and before.detail["threat"])
+                    harm = old.damage(7, 3, multiply=3 if before.level == "critical" else 1).total
+                    self.assertEqual(self.blow([natural, *threat]), harm * before.success)
+                    before = old.attack(natural, 2, 15, confirm=again)
+                    threat = [again] * (before.success and before.detail["threat"])
+                    harm = old.damage(6, 1, multiply=2 if before.level == "critical" else 1).total
+                    self.assertEqual(self.struck([natural, *threat]), harm * before.success)
+        for steady, words in ((10, "Take 10: nobody is rushing you"), (20, "Take 20: you try until it works")):
+            self.assertEqual(self.ends("take", "Climb", words, "Challenging (20)")["success"], old.take(steady, 5, 20).success)
+        # Nobody tries a trained skill they never learned.
+        table.play("ada", "check")
+        offered = [row["label"] for row in table.panel("ada")["actions"]]
+        self.assertIn("Hide", offered)
+        self.assertNotIn("Tumble", offered)
+
+    def test_only_a_quiet_night_heals(self):
+        self.fight("d20", hp=5, max_hp=9, level=3)
+        with self.refused(self.live):
+            self.live.play("ada", "rest")
+        self.live = self.table("d20", rolls=[], party=[{"id": "ada", "name": "Ada", "hp": 5, "max_hp": 9, "level": 3}])
+        for hp in (8, 9):
+            self.ends("rest")
+            self.assertEqual(self.sheet("hp"), hp)
 
 
 class ScenarioEnemies(Rebuilt):

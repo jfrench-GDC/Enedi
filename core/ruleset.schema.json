@@ -463,6 +463,14 @@
             }
           ],
           "x-enedi-role": "executable"
+        },
+        "aside": {
+          "description": "Kept off the play panel, because only the rules use it.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-enedi-role": "executable"
         }
       },
       "additionalProperties": false,

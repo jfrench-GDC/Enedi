@@ -45,6 +45,33 @@ def _mistakes(draft):
             yield {**draft, key: [*value, "Nobody wrote this"]}
 
 
+def _others(plan, draft):
+    """The draft with every other answer to each choice, and each rating moved."""
+    for section in plan["sections"]:
+        for field in section.get("fields", []):
+            for option in field.get("options", []):
+                yield {**draft, field["key"]: option["id"]}
+        held = draft.get(section.get("key"))
+        if section["kind"] == "ratings" and isinstance(held, dict):
+            for name, by in ((name, by) for name in held for by in (-2, -1, 1, 2)):
+                yield {**draft, section["key"]: {**held, name: held[name] + by}}
+
+
+# Answers the old rules let pass: a word nobody offers read as "none", and a
+# skill picked twice counted once. The form now says what is wrong.
+REFUSED_NOW = {
+    "osr": ("shield",), "fifth": ("shield", "class_skills", "expertise"),
+    "fourth": ("shield", "weapon_ability", "alignment", "trained"),
+}
+
+
+def _let_pass(game, draft):
+    for value in (draft.get(key) for key in REFUSED_NOW.get(game, ())):
+        if value == "Nobody wrote this" or isinstance(value, list) and len(set(value)) < len(value):
+            return True
+    return False
+
+
 class RebuiltCreation(unittest.TestCase):
     def test_every_rebuilt_book_has_nothing_to_repair(self):
         for path in sorted(BOOKS.glob("*.json")):
@@ -56,7 +83,10 @@ class RebuiltCreation(unittest.TestCase):
             plan = _plan(path.stem)
             drafts = creation.catalog_drafts(path.stem)
             self.assertTrue(drafts, path.stem)
-            for draft in [row for whole in drafts for row in (whole, *_mistakes(whole))]:
+            for draft in [row for whole in drafts for row in (whole, *_mistakes(whole), *_others(plan, whole))]:
+                if _let_pass(path.stem, draft):
+                    self.assertFalse(core_bridge.creation_plan("check", plan, draft)["ok"])
+                    continue
                 with self.subTest(path.stem, draft=draft):
                     old = creation.check(path.stem, deepcopy(draft))
                     new = core_bridge.creation_plan("check", plan, draft)

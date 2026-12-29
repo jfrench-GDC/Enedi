@@ -136,6 +136,7 @@ fn upsert_balance(
     }
     rows.push(Balance {
         other_write: None,
+        aside: None,
         per_character: None,
         sheet: None,
         visibility: None,
@@ -1887,6 +1888,9 @@ fn copy_balance_policy(row: &mut Value, balance: &Balance) {
             ReadWhen::Execution => "execution",
             ReadWhen::Linked => "linked",
         });
+    }
+    if let Some(aside) = balance.aside {
+        row["aside"] = json!(aside);
     }
 }
 

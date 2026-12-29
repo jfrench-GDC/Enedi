@@ -1111,7 +1111,7 @@ impl Editor<'_> {
                     },
                 )
             }
-            ("choice", "options") => self.answers(site, step),
+            ("choice", "options") => self.answers(site, step, known),
             ("call", "inputs") => self.passed(site, step, known),
             ("repeat", "steps") => {
                 let mut inside = known.clone();
@@ -1470,7 +1470,7 @@ impl Editor<'_> {
         ))
     }
 
-    fn answers(&self, site: &Site, step: &Value) -> El {
+    fn answers(&self, site: &Site, step: &Value, known: &Bindings) -> El {
         let list = site.child("options");
         let kind = step["type"].as_str().unwrap_or("boolean").to_owned();
         let mut panel = column().child(shell::kicker(self.k, "Answers"));
@@ -1503,7 +1503,34 @@ impl Editor<'_> {
                     on,
                     move |s| place.put(s, "value", json!(!on)),
                 ));
+            } else if kind == "number" && option["value"].is_object() {
+                let (value, was) = (&option["value"], option["value"]["lit"].as_i64());
+                panel = panel
+                    .child(self.expression(
+                        &at,
+                        "value",
+                        "Number it gives",
+                        value,
+                        known,
+                        "number",
+                        0,
+                    ))
+                    .child(press(
+                        self.k,
+                        "Give a fixed number instead",
+                        at.key("fixed"),
+                        false,
+                        move |s| place.put(s, "value", json!(was.unwrap_or(0))),
+                    ));
             } else if kind == "number" {
+                let (own, n) = (at.clone(), option["value"].as_i64().unwrap_or(0));
+                panel = panel.child(press(
+                    self.k,
+                    "Give a number the character has",
+                    at.key("worked"),
+                    false,
+                    move |s| own.put(s, "value", literal("number", n)),
+                ));
                 panel = panel.child(pickers::number(
                     self.k,
                     self.s,
@@ -1513,6 +1540,20 @@ impl Editor<'_> {
                     -9999..=9999,
                     move |s, n| place.put(s, "value", json!(n)),
                 ));
+            }
+            if step["participants"].is_null() {
+                let (now, place) = (&option["when"], at.clone());
+                let (words, rule) = if now.is_null() {
+                    ("Offer this answer only when…", literal("boolean", 1))
+                } else {
+                    let label = "Offered only when";
+                    panel =
+                        panel.child(self.expression(&at, "when", label, now, known, "boolean", 0));
+                    ("Always offer this answer", Value::Null)
+                };
+                panel = panel.child(press(self.k, words, at.key("offered"), false, move |s| {
+                    place.put(s, "when", rule.clone())
+                }));
             }
             if options.len() > 1 {
                 let rows = list.clone();

@@ -398,23 +398,39 @@ impl Runner {
             }
             "part" => return self.pick_part(&book, step, &actor),
             "harm" => {
-                let mut amount = step["amount"]
-                    .as_i64()
-                    .unwrap_or(0)
-                    .saturating_add(self.rolled(step)?.unwrap_or(0));
+                let mut amount = step["amount"].as_i64().unwrap_or(0);
+                let mut dice = self.rolled(step)?.unwrap_or(0);
+                let mut highest = step["highest"].as_i64().unwrap_or(0);
                 if let Some(name) = step["own"].as_str() {
                     let capture = self.capture(name.to_string())?;
                     let faces = capture.pointer("/readings/sum").and_then(i64_of);
-                    amount = amount
-                        .saturating_add(faces.unwrap_or(0))
-                        .saturating_add(int_or_zero(&self.local("own-plus")));
+                    dice = dice.saturating_add(faces.unwrap_or(0));
+                    amount = amount.saturating_add(int_or_zero(&self.local("own-plus")));
+                    highest = highest.saturating_add(
+                        int_or_zero(&self.local("own-dice"))
+                            .saturating_mul(int_or_zero(&self.local("own-sides"))),
+                    );
                 }
                 if let Some(name) = step["from"].as_str() {
                     amount = amount.saturating_add(int_or_zero(&self.local(name)));
                 }
+                let mut times = step["times"]
+                    .as_str()
+                    .map_or(1, |name| int_or_zero(&self.local(name)).max(1));
                 if truthy(step["twice"].as_str().map(|name| self.local(name)).as_ref()) {
-                    amount = amount.saturating_mul(2);
+                    times = times.saturating_mul(2);
                 }
+                if times > 1 {
+                    match step["sharper"].as_str() {
+                        Some("dice") => dice = dice.saturating_mul(times),
+                        Some("most") => dice = highest,
+                        _ => {
+                            dice = dice.saturating_mul(times);
+                            amount = amount.saturating_mul(times);
+                        }
+                    }
+                }
+                let mut amount = amount.saturating_add(dice);
                 let resource = text("resource");
                 let aimed = text("to") == "target";
                 let who = if aimed { self.facing() } else { actor.clone() };

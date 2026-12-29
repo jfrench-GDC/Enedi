@@ -392,7 +392,7 @@ def diagnose(document: dict) -> list:
             continue
         _unknown(row, path, {
             "id", "label", "min", "max", "initial", "owner", "sheet", "other_write",
-            "type", "visibility", "missing", "read",
+            "type", "visibility", "missing", "read", "aside",
         }, diags)
         rid = _id(row.get("id"), path + ".id", diags)
         if rid in resources:
@@ -633,6 +633,8 @@ def diagnose(document: dict) -> list:
                 }.get(row.get("type"), "number")
         for tid in tracks:
             env[f"track.{tid}"] = "number"
+        if (document.get("journeys") or {}).get("fight"):
+            env["fight.foes"] = "number"
         for zone in document.get("zones") or []:
             if isinstance(zone, dict) and zone.get("id"):
                 env[f"zone.{zone['id']}"] = "collection"

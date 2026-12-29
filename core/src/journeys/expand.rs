@@ -1,7 +1,9 @@
 //! Each authored definition becomes one player procedure. The steps are the
 //! ones procedures already have, plus `journey` for state only a journey keeps.
 use super::state::{Guard, Scope};
-use super::{Answer, Check, Cost, Deed, Effect, Fight, Harm, Item, Journeys, Move, Need, Who};
+use super::{
+    Answer, Check, Cost, Deed, Effect, Fight, Harm, Item, Journeys, Move, Need, Sharper, Who,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -255,6 +257,13 @@ fn harm_steps(harm: &Harm, to: &str, names: &mut Names) -> Vec<Value> {
     }
     if !harm.twice.is_empty() {
         land["twice"] = json!(harm.twice);
+    }
+    if !harm.times.is_empty() {
+        land["times"] = json!(harm.times);
+    }
+    if harm.sharper != Sharper::All {
+        land["sharper"] = json!(harm.sharper);
+        land["highest"] = json!(harm.dice.as_ref().map_or(0, |dice| dice.count * dice.sides));
     }
     if harm.own {
         let name = names.next();

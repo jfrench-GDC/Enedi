@@ -1286,6 +1286,7 @@
         "max": 99,
         "initial": 10,
         "owner": "personal",
+        "read": "execution",
         "sheet": {
           "entry": "ac"
         }
@@ -1301,10 +1302,12 @@
       {
         "id": "str",
         "label": "Strength",
-        "min": -9,
-        "max": 20,
+        "min": -20,
+        "max": 50,
         "initial": 0,
         "owner": "personal",
+        "aside": true,
+        "read": "execution",
         "sheet": {
           "entry": "stats.STR"
         }
@@ -1312,10 +1315,12 @@
       {
         "id": "dex",
         "label": "Dexterity",
-        "min": -9,
-        "max": 20,
+        "min": -20,
+        "max": 50,
         "initial": 0,
         "owner": "personal",
+        "aside": true,
+        "read": "execution",
         "sheet": {
           "entry": "stats.DEX"
         }
@@ -1323,10 +1328,12 @@
       {
         "id": "con",
         "label": "Constitution",
-        "min": -9,
-        "max": 20,
+        "min": -20,
+        "max": 50,
         "initial": 0,
         "owner": "personal",
+        "aside": true,
+        "read": "execution",
         "sheet": {
           "entry": "stats.CON"
         }
@@ -1334,10 +1341,12 @@
       {
         "id": "int",
         "label": "Intellect",
-        "min": -9,
-        "max": 20,
+        "min": -20,
+        "max": 50,
         "initial": 0,
         "owner": "personal",
+        "aside": true,
+        "read": "execution",
         "sheet": {
           "entry": "stats.INT"
         }
@@ -1345,10 +1354,12 @@
       {
         "id": "wis",
         "label": "Wisdom",
-        "min": -9,
-        "max": 20,
+        "min": -20,
+        "max": 50,
         "initial": 0,
         "owner": "personal",
+        "aside": true,
+        "read": "execution",
         "sheet": {
           "entry": "stats.WIS"
         }
@@ -1356,10 +1367,12 @@
       {
         "id": "cha",
         "label": "Charisma",
-        "min": -9,
-        "max": 20,
+        "min": -20,
+        "max": 50,
         "initial": 0,
         "owner": "personal",
+        "aside": true,
+        "read": "execution",
         "sheet": {
           "entry": "stats.CHA"
         }
@@ -1367,10 +1380,12 @@
       {
         "id": "basic",
         "label": "Basic effort",
-        "min": -9,
-        "max": 20,
+        "min": -20,
+        "max": 50,
         "initial": 0,
         "owner": "personal",
+        "aside": true,
+        "read": "execution",
         "sheet": {
           "entry": "effort_bonus.Basic"
         }
@@ -1378,10 +1393,12 @@
       {
         "id": "weapons",
         "label": "Weapons effort",
-        "min": -9,
-        "max": 20,
+        "min": -20,
+        "max": 50,
         "initial": 0,
         "owner": "personal",
+        "aside": true,
+        "read": "execution",
         "sheet": {
           "entry": "effort_bonus.Weapons"
         }
@@ -1389,10 +1406,12 @@
       {
         "id": "guns",
         "label": "Guns effort",
-        "min": -9,
-        "max": 20,
+        "min": -20,
+        "max": 50,
         "initial": 0,
         "owner": "personal",
+        "aside": true,
+        "read": "execution",
         "sheet": {
           "entry": "effort_bonus.Guns"
         }
@@ -1400,10 +1419,12 @@
       {
         "id": "magic",
         "label": "Magic effort",
-        "min": -9,
-        "max": 20,
+        "min": -20,
+        "max": 50,
         "initial": 0,
         "owner": "personal",
+        "aside": true,
+        "read": "execution",
         "sheet": {
           "entry": "effort_bonus.Magic"
         }
@@ -1411,10 +1432,12 @@
       {
         "id": "ultimate",
         "label": "Ultimate effort",
-        "min": -9,
-        "max": 20,
+        "min": -20,
+        "max": 50,
         "initial": 0,
         "owner": "personal",
+        "aside": true,
+        "read": "execution",
         "sheet": {
           "entry": "effort_bonus.Ultimate"
         }
@@ -1426,9 +1449,19 @@
         "max": 99,
         "initial": 0,
         "owner": "personal",
+        "aside": true,
+        "read": "execution",
         "sheet": {
           "entry": "to_hit"
         }
+      },
+      {
+        "id": "actions",
+        "label": "Attacks left this turn",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
       }
     ],
     "procedures": [
@@ -1462,305 +1495,76 @@
         "steps": [
           {
             "op": "choice",
-            "as": "stat",
+            "as": "bonus",
             "type": "number",
             "prompt": "Which stat?",
             "options": [
               {
-                "id": "str",
+                "id": "strength",
                 "label": "Strength",
-                "value": 1
+                "value": {
+                  "ref": "resource.str"
+                }
               },
               {
-                "id": "dex",
+                "id": "dexterity",
                 "label": "Dexterity",
-                "value": 2
+                "value": {
+                  "ref": "resource.dex"
+                }
               },
               {
-                "id": "con",
+                "id": "constitution",
                 "label": "Constitution",
-                "value": 3
+                "value": {
+                  "ref": "resource.con"
+                }
               },
               {
-                "id": "int",
+                "id": "intellect",
                 "label": "Intellect",
-                "value": 4
+                "value": {
+                  "ref": "resource.int"
+                }
               },
               {
-                "id": "wis",
+                "id": "wisdom",
                 "label": "Wisdom",
-                "value": 5
+                "value": {
+                  "ref": "resource.wis"
+                }
               },
               {
-                "id": "cha",
+                "id": "charisma",
                 "label": "Charisma",
-                "value": 6
+                "value": {
+                  "ref": "resource.cha"
+                }
               }
             ]
           },
           {
             "op": "choice",
-            "as": "odds",
+            "as": "ease",
             "type": "number",
             "prompt": "How hard is it?",
             "options": [
               {
-                "id": "room",
+                "id": "as-hard-as-the-room",
                 "label": "As hard as the room",
-                "value": 1
+                "value": 0
               },
               {
-                "id": "easy",
+                "id": "easy:-3-less-to-reach",
                 "label": "Easy: 3 less to reach",
-                "value": 2
+                "value": -3
               },
               {
-                "id": "hard",
+                "id": "hard:-3-more-to-reach",
                 "label": "Hard: 3 more to reach",
                 "value": 3
               }
             ]
-          },
-          {
-            "op": "set",
-            "name": "bonus",
-            "type": "number",
-            "value": {
-              "lit": 0
-            }
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "stat"
-                },
-                {
-                  "lit": 1
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "bonus",
-                "type": "number",
-                "value": {
-                  "ref": "resource.str"
-                }
-              }
-            ],
-            "else": []
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "stat"
-                },
-                {
-                  "lit": 2
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "bonus",
-                "type": "number",
-                "value": {
-                  "ref": "resource.dex"
-                }
-              }
-            ],
-            "else": []
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "stat"
-                },
-                {
-                  "lit": 3
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "bonus",
-                "type": "number",
-                "value": {
-                  "ref": "resource.con"
-                }
-              }
-            ],
-            "else": []
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "stat"
-                },
-                {
-                  "lit": 4
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "bonus",
-                "type": "number",
-                "value": {
-                  "ref": "resource.int"
-                }
-              }
-            ],
-            "else": []
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "stat"
-                },
-                {
-                  "lit": 5
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "bonus",
-                "type": "number",
-                "value": {
-                  "ref": "resource.wis"
-                }
-              }
-            ],
-            "else": []
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "stat"
-                },
-                {
-                  "lit": 6
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "bonus",
-                "type": "number",
-                "value": {
-                  "ref": "resource.cha"
-                }
-              }
-            ],
-            "else": []
-          },
-          {
-            "op": "set",
-            "name": "ease",
-            "type": "number",
-            "value": {
-              "lit": 0
-            }
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "odds"
-                },
-                {
-                  "lit": 1
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "ease",
-                "type": "number",
-                "value": {
-                  "lit": 0
-                }
-              }
-            ],
-            "else": []
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "odds"
-                },
-                {
-                  "lit": 2
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "ease",
-                "type": "number",
-                "value": {
-                  "lit": -3
-                }
-              }
-            ],
-            "else": []
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "odds"
-                },
-                {
-                  "lit": 3
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "ease",
-                "type": "number",
-                "value": {
-                  "lit": 3
-                }
-              }
-            ],
-            "else": []
           },
           {
             "op": "roll",
@@ -2186,39 +1990,51 @@
         "steps": [
           {
             "op": "choice",
-            "as": "stat",
+            "as": "bonus",
             "type": "number",
             "prompt": "Which stat?",
             "options": [
               {
-                "id": "str",
+                "id": "strength",
                 "label": "Strength",
-                "value": 1
+                "value": {
+                  "ref": "resource.str"
+                }
               },
               {
-                "id": "dex",
+                "id": "dexterity",
                 "label": "Dexterity",
-                "value": 2
+                "value": {
+                  "ref": "resource.dex"
+                }
               },
               {
-                "id": "con",
+                "id": "constitution",
                 "label": "Constitution",
-                "value": 3
+                "value": {
+                  "ref": "resource.con"
+                }
               },
               {
-                "id": "int",
+                "id": "intellect",
                 "label": "Intellect",
-                "value": 4
+                "value": {
+                  "ref": "resource.int"
+                }
               },
               {
-                "id": "wis",
+                "id": "wisdom",
                 "label": "Wisdom",
-                "value": 5
+                "value": {
+                  "ref": "resource.wis"
+                }
               },
               {
-                "id": "cha",
+                "id": "charisma",
                 "label": "Charisma",
-                "value": 6
+                "value": {
+                  "ref": "resource.cha"
+                }
               }
             ]
           },
@@ -2249,164 +2065,6 @@
                 "value": 4
               }
             ]
-          },
-          {
-            "op": "set",
-            "name": "bonus",
-            "type": "number",
-            "value": {
-              "lit": 0
-            }
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "stat"
-                },
-                {
-                  "lit": 1
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "bonus",
-                "type": "number",
-                "value": {
-                  "ref": "resource.str"
-                }
-              }
-            ],
-            "else": []
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "stat"
-                },
-                {
-                  "lit": 2
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "bonus",
-                "type": "number",
-                "value": {
-                  "ref": "resource.dex"
-                }
-              }
-            ],
-            "else": []
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "stat"
-                },
-                {
-                  "lit": 3
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "bonus",
-                "type": "number",
-                "value": {
-                  "ref": "resource.con"
-                }
-              }
-            ],
-            "else": []
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "stat"
-                },
-                {
-                  "lit": 4
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "bonus",
-                "type": "number",
-                "value": {
-                  "ref": "resource.int"
-                }
-              }
-            ],
-            "else": []
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "stat"
-                },
-                {
-                  "lit": 5
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "bonus",
-                "type": "number",
-                "value": {
-                  "ref": "resource.wis"
-                }
-              }
-            ],
-            "else": []
-          },
-          {
-            "op": "branch",
-            "when": {
-              "calc": "eq",
-              "of": [
-                {
-                  "ref": "stat"
-                },
-                {
-                  "lit": 6
-                }
-              ]
-            },
-            "then": [
-              {
-                "op": "set",
-                "name": "bonus",
-                "type": "number",
-                "value": {
-                  "ref": "resource.cha"
-                }
-              }
-            ],
-            "else": []
           },
           {
             "op": "roll",
@@ -2840,6 +2498,20 @@
     ],
     "journeys": {
       "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 1
+            }
+          ]
+        }
+      ],
       "fight": {
         "attacks": [
           {
@@ -2850,6 +2522,12 @@
                 "is": "resource",
                 "resource": "hp",
                 "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
               }
             ],
             "check": {
@@ -2894,6 +2572,7 @@
             ]
           }
         ],
+        "turn_label": "Let the enemy act",
         "defeat": {
           "resource": "hp",
           "says": "Nobody is left standing."

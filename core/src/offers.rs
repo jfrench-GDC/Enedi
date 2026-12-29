@@ -88,6 +88,8 @@ fn resource_rows(view: &Value) -> Vec<Value> {
                 .filter(|(_, meta)| {
                     gm || meta.get("visibility").and_then(Value::as_str) != Some("gm")
                 })
+                // The rules read a number kept aside. The sheet is where players see it.
+                .filter(|(_, meta)| meta["aside"] != true)
                 .filter(|(rid, _)| unread(&view["unread"], rid, &actor).is_none())
                 .map(|(rid, meta)| {
                     json!({
@@ -1305,6 +1307,12 @@ fn resolve(view: &Value, actor: &str, row: &Value, reference: &str) -> Result<Va
             .and_then(|profile| profile.get(name))
             .cloned()
             .ok_or_else(|| format!("missing reference {reference}"));
+    }
+    if reference == crate::journeys::FOES_NEAR {
+        let book = crate::journeys::Journeys::of(view)?;
+        let near = (book.as_ref().zip(view["journey"].as_object()))
+            .map(|(book, state)| crate::journeys::state::foes_near(book, state, actor));
+        return Ok(json!(near.unwrap_or(0)));
     }
     if let Some(name) = reference.strip_prefix("track.") {
         return Ok(json!(track_value(view, name)));

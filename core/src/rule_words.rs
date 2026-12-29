@@ -1035,6 +1035,9 @@ impl Words<'_> {
 
     /// A name as its label. A setting shows the number it has now.
     fn reference(&self, name: &str) -> String {
+        if name == crate::journeys::FOES_NEAR {
+            return "the number of foes here".into();
+        }
         let (kind, id) = name.split_once('.').unwrap_or(("", name));
         match kind {
             "value" => {

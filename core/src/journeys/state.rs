@@ -269,6 +269,20 @@ fn seen(state: &State, actor: &str) -> bool {
     row.get("alive") != Some(&Value::Bool(false)) && row.get("hidden") != Some(&Value::Bool(true))
 }
 
+/// How many foes still stand beside this character.
+pub(crate) fn foes_near(book: &Journeys, state: &State, actor: &str) -> usize {
+    let place = place_of(book, state, actor);
+    let cast = state.get("cast").and_then(Value::as_object);
+    (cast.into_iter().flatten())
+        .filter(|(id, _)| {
+            foe_of(book, state, id).is_some()
+                && seen(state, id)
+                && !is_out(state, id)
+                && place_of(book, state, id) == place
+        })
+        .count()
+}
+
 /// The next foe beside this character that has moves and has not acted.
 pub(crate) fn ready_foe(book: &Journeys, state: &State, actor: &str) -> Option<String> {
     if book.fight.as_ref()?.answers() {

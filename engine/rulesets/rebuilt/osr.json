@@ -1,0 +1,3448 @@
+{
+  "creation": {
+    "version": 1,
+    "title": "Adventurer (B/X)",
+    "summary": "Roll 3d6 in order, choose a class you qualify for, adjust the prime requisite, roll hit points.",
+    "starts": {
+      "primes": [],
+      "features": [],
+      "class_saves": {},
+      "skills": {},
+      "hit_die": 8,
+      "weapon_die": "1d4",
+      "armour_class": 9,
+      "shield_bonus": 0,
+      "thac0": 19,
+      "level": 1
+    },
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Adventurer",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your adventurer."
+          },
+          {
+            "key": "class",
+            "label": "Class",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Cleric",
+                "label": "Cleric",
+                "help": "d6; prime WIS",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 6
+                    }
+                  },
+                  {
+                    "key": "primes",
+                    "add": [
+                      "WIS"
+                    ]
+                  },
+                  {
+                    "key": "features",
+                    "add": [
+                      "Turn undead",
+                      "Spells from 2nd level",
+                      "No edged weapons"
+                    ]
+                  },
+                  {
+                    "key": "class_saves.Death",
+                    "set": {
+                      "lit": 11
+                    }
+                  },
+                  {
+                    "key": "class_saves.Wands",
+                    "set": {
+                      "lit": 12
+                    }
+                  },
+                  {
+                    "key": "class_saves.Paralysis",
+                    "set": {
+                      "lit": 14
+                    }
+                  },
+                  {
+                    "key": "class_saves.Breath",
+                    "set": {
+                      "lit": 16
+                    }
+                  },
+                  {
+                    "key": "class_saves.Spells",
+                    "set": {
+                      "lit": 15
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Fighter",
+                "label": "Fighter",
+                "help": "d8; prime STR",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 8
+                    }
+                  },
+                  {
+                    "key": "primes",
+                    "add": [
+                      "STR"
+                    ]
+                  },
+                  {
+                    "key": "features",
+                    "add": [
+                      "Any armour and weapon"
+                    ]
+                  },
+                  {
+                    "key": "class_saves.Death",
+                    "set": {
+                      "lit": 12
+                    }
+                  },
+                  {
+                    "key": "class_saves.Wands",
+                    "set": {
+                      "lit": 13
+                    }
+                  },
+                  {
+                    "key": "class_saves.Paralysis",
+                    "set": {
+                      "lit": 14
+                    }
+                  },
+                  {
+                    "key": "class_saves.Breath",
+                    "set": {
+                      "lit": 15
+                    }
+                  },
+                  {
+                    "key": "class_saves.Spells",
+                    "set": {
+                      "lit": 16
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Magic-User",
+                "label": "Magic-User",
+                "help": "d4; prime INT",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 4
+                    }
+                  },
+                  {
+                    "key": "primes",
+                    "add": [
+                      "INT"
+                    ]
+                  },
+                  {
+                    "key": "features",
+                    "add": [
+                      "Spellbook: one 1st-level spell",
+                      "No armour",
+                      "Dagger only"
+                    ]
+                  },
+                  {
+                    "key": "class_saves.Death",
+                    "set": {
+                      "lit": 13
+                    }
+                  },
+                  {
+                    "key": "class_saves.Wands",
+                    "set": {
+                      "lit": 14
+                    }
+                  },
+                  {
+                    "key": "class_saves.Paralysis",
+                    "set": {
+                      "lit": 13
+                    }
+                  },
+                  {
+                    "key": "class_saves.Breath",
+                    "set": {
+                      "lit": 16
+                    }
+                  },
+                  {
+                    "key": "class_saves.Spells",
+                    "set": {
+                      "lit": 15
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Thief",
+                "label": "Thief",
+                "help": "d4; prime DEX",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 4
+                    }
+                  },
+                  {
+                    "key": "primes",
+                    "add": [
+                      "DEX"
+                    ]
+                  },
+                  {
+                    "key": "features",
+                    "add": [
+                      "Thief skills",
+                      "Backstab (+4, ×2 damage)",
+                      "Leather armour only"
+                    ]
+                  },
+                  {
+                    "key": "class_saves.Death",
+                    "set": {
+                      "lit": 13
+                    }
+                  },
+                  {
+                    "key": "class_saves.Wands",
+                    "set": {
+                      "lit": 14
+                    }
+                  },
+                  {
+                    "key": "class_saves.Paralysis",
+                    "set": {
+                      "lit": 13
+                    }
+                  },
+                  {
+                    "key": "class_saves.Breath",
+                    "set": {
+                      "lit": 16
+                    }
+                  },
+                  {
+                    "key": "class_saves.Spells",
+                    "set": {
+                      "lit": 15
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Dwarf",
+                "label": "Dwarf",
+                "help": "d8; prime STR; needs CON 9",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 8
+                    }
+                  },
+                  {
+                    "key": "primes",
+                    "add": [
+                      "STR"
+                    ]
+                  },
+                  {
+                    "key": "features",
+                    "add": [
+                      "Infravision 60'",
+                      "Detect construction tricks",
+                      "Listen at doors 2-in-6"
+                    ]
+                  },
+                  {
+                    "key": "class_saves.Death",
+                    "set": {
+                      "lit": 8
+                    }
+                  },
+                  {
+                    "key": "class_saves.Wands",
+                    "set": {
+                      "lit": 9
+                    }
+                  },
+                  {
+                    "key": "class_saves.Paralysis",
+                    "set": {
+                      "lit": 10
+                    }
+                  },
+                  {
+                    "key": "class_saves.Breath",
+                    "set": {
+                      "lit": 13
+                    }
+                  },
+                  {
+                    "key": "class_saves.Spells",
+                    "set": {
+                      "lit": 12
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Elf",
+                "label": "Elf",
+                "help": "d6; prime INT, STR; needs INT 9",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 6
+                    }
+                  },
+                  {
+                    "key": "primes",
+                    "add": [
+                      "INT",
+                      "STR"
+                    ]
+                  },
+                  {
+                    "key": "features",
+                    "add": [
+                      "Infravision 60'",
+                      "Detect secret doors 2-in-6",
+                      "Immune to ghoul paralysis",
+                      "Spellbook: one 1st-level spell"
+                    ]
+                  },
+                  {
+                    "key": "class_saves.Death",
+                    "set": {
+                      "lit": 12
+                    }
+                  },
+                  {
+                    "key": "class_saves.Wands",
+                    "set": {
+                      "lit": 13
+                    }
+                  },
+                  {
+                    "key": "class_saves.Paralysis",
+                    "set": {
+                      "lit": 13
+                    }
+                  },
+                  {
+                    "key": "class_saves.Breath",
+                    "set": {
+                      "lit": 15
+                    }
+                  },
+                  {
+                    "key": "class_saves.Spells",
+                    "set": {
+                      "lit": 15
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Halfling",
+                "label": "Halfling",
+                "help": "d6; prime DEX, STR; needs DEX 9, CON 9",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 6
+                    }
+                  },
+                  {
+                    "key": "primes",
+                    "add": [
+                      "DEX",
+                      "STR"
+                    ]
+                  },
+                  {
+                    "key": "features",
+                    "add": [
+                      "Hide 90% outdoors",
+                      "+1 missiles",
+                      "−2 AC vs large foes"
+                    ]
+                  },
+                  {
+                    "key": "class_saves.Death",
+                    "set": {
+                      "lit": 8
+                    }
+                  },
+                  {
+                    "key": "class_saves.Wands",
+                    "set": {
+                      "lit": 9
+                    }
+                  },
+                  {
+                    "key": "class_saves.Paralysis",
+                    "set": {
+                      "lit": 10
+                    }
+                  },
+                  {
+                    "key": "class_saves.Breath",
+                    "set": {
+                      "lit": 13
+                    }
+                  },
+                  {
+                    "key": "class_saves.Spells",
+                    "set": {
+                      "lit": 12
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "alignment",
+            "label": "Alignment",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Lawful",
+                "label": "Lawful"
+              },
+              {
+                "id": "Neutral",
+                "label": "Neutral"
+              },
+              {
+                "id": "Chaotic",
+                "label": "Chaotic"
+              }
+            ]
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext"
+          }
+        ]
+      },
+      {
+        "id": "rolled",
+        "title": "Rolled abilities (3d6 in order)",
+        "kind": "ratings",
+        "key": "rolled",
+        "locked": true,
+        "start": {
+          "lit": 10
+        },
+        "dice": {
+          "count": {
+            "lit": 3
+          },
+          "sides": {
+            "lit": 6
+          },
+          "plus": {
+            "lit": 0
+          }
+        },
+        "copies": "scores",
+        "roll_label": "Roll 3d6 in order",
+        "items": [
+          {
+            "name": "STR",
+            "min": 3,
+            "max": 18,
+            "step": 1
+          },
+          {
+            "name": "INT",
+            "min": 3,
+            "max": 18,
+            "step": 1
+          },
+          {
+            "name": "WIS",
+            "min": 3,
+            "max": 18,
+            "step": 1
+          },
+          {
+            "name": "DEX",
+            "min": 3,
+            "max": 18,
+            "step": 1
+          },
+          {
+            "name": "CON",
+            "min": 3,
+            "max": 18,
+            "step": 1
+          },
+          {
+            "name": "CHA",
+            "min": 3,
+            "max": 18,
+            "step": 1
+          }
+        ]
+      },
+      {
+        "id": "scores",
+        "title": "Adjusted scores",
+        "kind": "ratings",
+        "key": "scores",
+        "start": {
+          "ref": "rolled",
+          "by": {
+            "ref": "each.name"
+          }
+        },
+        "help": "Lower STR, INT or WIS by 2 to raise a prime requisite by 1 (not below 9).",
+        "items": [
+          {
+            "name": "STR",
+            "min": 3,
+            "max": 18,
+            "step": 1
+          },
+          {
+            "name": "INT",
+            "min": 3,
+            "max": 18,
+            "step": 1
+          },
+          {
+            "name": "WIS",
+            "min": 3,
+            "max": 18,
+            "step": 1
+          },
+          {
+            "name": "DEX",
+            "min": 3,
+            "max": 18,
+            "step": 1
+          },
+          {
+            "name": "CON",
+            "min": 3,
+            "max": 18,
+            "step": 1
+          },
+          {
+            "name": "CHA",
+            "min": 3,
+            "max": 18,
+            "step": 1
+          }
+        ]
+      },
+      {
+        "id": "hp",
+        "title": "Hit points",
+        "kind": "fields",
+        "roll_label": "Roll hit die",
+        "fields": [
+          {
+            "key": "hp_roll",
+            "label": "Hit die roll",
+            "type": "number",
+            "required": true,
+            "min": 1,
+            "max": {
+              "ref": "hit_die"
+            },
+            "dice": {
+              "count": {
+                "lit": 1
+              },
+              "sides": {
+                "ref": "hit_die"
+              },
+              "plus": {
+                "lit": 0
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "kit",
+        "title": "Arms & armour",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "weapon",
+            "label": "Weapon",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Dagger",
+                "label": "Dagger",
+                "help": "1d4",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d4"
+                  }
+                ]
+              },
+              {
+                "id": "Short sword",
+                "label": "Short sword",
+                "help": "1d6",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  }
+                ]
+              },
+              {
+                "id": "Sword",
+                "label": "Sword",
+                "help": "1d8",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d8"
+                  }
+                ]
+              },
+              {
+                "id": "Two-handed sword",
+                "label": "Two-handed sword",
+                "help": "1d10",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d10"
+                  }
+                ]
+              },
+              {
+                "id": "Mace",
+                "label": "Mace",
+                "help": "1d6",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  }
+                ]
+              },
+              {
+                "id": "War hammer",
+                "label": "War hammer",
+                "help": "1d6",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  }
+                ]
+              },
+              {
+                "id": "Hand axe",
+                "label": "Hand axe",
+                "help": "1d6",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  }
+                ]
+              },
+              {
+                "id": "Battle axe",
+                "label": "Battle axe",
+                "help": "1d8",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d8"
+                  }
+                ]
+              },
+              {
+                "id": "Spear",
+                "label": "Spear",
+                "help": "1d6",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  }
+                ]
+              },
+              {
+                "id": "Staff",
+                "label": "Staff",
+                "help": "1d4",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d4"
+                  }
+                ]
+              },
+              {
+                "id": "Short bow",
+                "label": "Short bow",
+                "help": "1d6",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  }
+                ]
+              },
+              {
+                "id": "Long bow",
+                "label": "Long bow",
+                "help": "1d6",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  }
+                ]
+              },
+              {
+                "id": "Crossbow",
+                "label": "Crossbow",
+                "help": "1d6",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  }
+                ]
+              },
+              {
+                "id": "Sling",
+                "label": "Sling",
+                "help": "1d4",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d4"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "armour",
+            "label": "Armour",
+            "type": "choice",
+            "required": false,
+            "options": [
+              {
+                "id": "None",
+                "label": "None",
+                "help": "AC 9",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 9
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Leather",
+                "label": "Leather",
+                "help": "AC 7",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 7
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Chain mail",
+                "label": "Chain mail",
+                "help": "AC 5",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 5
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Plate mail",
+                "label": "Plate mail",
+                "help": "AC 3",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 3
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "shield",
+            "label": "Shield",
+            "type": "choice",
+            "required": false,
+            "options": [
+              {
+                "id": "No",
+                "label": "No"
+              },
+              {
+                "id": "Yes",
+                "label": "Shield",
+                "help": "AC −1",
+                "gives": [
+                  {
+                    "key": "shield_bonus",
+                    "set": {
+                      "lit": 1
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "workings",
+        "title": "Ability bonuses",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "abilities",
+            "label": "Bonuses",
+            "hidden": true,
+            "each": [
+              {
+                "name": "STR"
+              },
+              {
+                "name": "INT"
+              },
+              {
+                "name": "WIS"
+              },
+              {
+                "name": "DEX"
+              },
+              {
+                "name": "CON"
+              },
+              {
+                "name": "CHA"
+              }
+            ],
+            "value": {
+              "look": {
+                "ref": "scores",
+                "by": {
+                  "ref": "each.name"
+                }
+              },
+              "rows": [
+                {
+                  "at": 3,
+                  "use": {
+                    "lit": -3
+                  }
+                },
+                {
+                  "at": 4,
+                  "use": {
+                    "lit": -2
+                  }
+                },
+                {
+                  "at": 6,
+                  "use": {
+                    "lit": -1
+                  }
+                },
+                {
+                  "at": 9,
+                  "use": {
+                    "lit": 0
+                  }
+                },
+                {
+                  "at": 13,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 16,
+                  "use": {
+                    "lit": 2
+                  }
+                },
+                {
+                  "at": 18,
+                  "use": {
+                    "lit": 3
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "key": "raised",
+            "label": "Points raised",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "scores.STR"
+                        },
+                        {
+                          "ref": "rolled.STR"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "scores.INT"
+                        },
+                        {
+                          "ref": "rolled.INT"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "scores.WIS"
+                        },
+                        {
+                          "ref": "rolled.WIS"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "scores.DEX"
+                        },
+                        {
+                          "ref": "rolled.DEX"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "scores.CON"
+                        },
+                        {
+                          "ref": "rolled.CON"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "scores.CHA"
+                        },
+                        {
+                          "ref": "rolled.CHA"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "hidden": true
+          },
+          {
+            "key": "lowered",
+            "label": "Points lowered",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "rolled.STR"
+                        },
+                        {
+                          "ref": "scores.STR"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "rolled.INT"
+                        },
+                        {
+                          "ref": "scores.INT"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "rolled.WIS"
+                        },
+                        {
+                          "ref": "scores.WIS"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "rolled.DEX"
+                        },
+                        {
+                          "ref": "scores.DEX"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "rolled.CON"
+                        },
+                        {
+                          "ref": "scores.CON"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "rolled.CHA"
+                        },
+                        {
+                          "ref": "scores.CHA"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "hidden": true
+          }
+        ]
+      },
+      {
+        "id": "derived",
+        "title": "Combat & saves",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "max_hp",
+            "label": "HP",
+            "value": {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "hp_roll"
+                    },
+                    {
+                      "ref": "abilities.CON"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "hp",
+            "label": "HP now",
+            "value": {
+              "ref": "max_hp"
+            },
+            "hidden": true
+          },
+          {
+            "key": "ac",
+            "label": "AC",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "armour_class"
+                },
+                {
+                  "ref": "shield_bonus"
+                },
+                {
+                  "ref": "abilities.DEX"
+                }
+              ]
+            }
+          },
+          {
+            "key": "thac0",
+            "label": "THAC0"
+          },
+          {
+            "key": "to_hit",
+            "label": "Attack bonus",
+            "value": {
+              "if": {
+                "calc": "in",
+                "of": [
+                  {
+                    "ref": "weapon"
+                  },
+                  {
+                    "lit": "Short bow"
+                  },
+                  {
+                    "lit": "Long bow"
+                  },
+                  {
+                    "lit": "Crossbow"
+                  },
+                  {
+                    "lit": "Sling"
+                  }
+                ]
+              },
+              "then": {
+                "calc": "add",
+                "of": [
+                  {
+                    "ref": "abilities.DEX"
+                  },
+                  {
+                    "if": {
+                      "calc": "in",
+                      "of": [
+                        {
+                          "ref": "class"
+                        },
+                        {
+                          "lit": "Halfling"
+                        }
+                      ]
+                    },
+                    "then": {
+                      "lit": 1
+                    },
+                    "else": {
+                      "lit": 0
+                    }
+                  }
+                ]
+              },
+              "else": {
+                "ref": "abilities.STR"
+              }
+            }
+          },
+          {
+            "key": "damage",
+            "label": "Damage",
+            "value": {
+              "if": {
+                "calc": "in",
+                "of": [
+                  {
+                    "ref": "weapon"
+                  },
+                  {
+                    "lit": "Short bow"
+                  },
+                  {
+                    "lit": "Long bow"
+                  },
+                  {
+                    "lit": "Crossbow"
+                  },
+                  {
+                    "lit": "Sling"
+                  }
+                ]
+              },
+              "then": {
+                "ref": "weapon_die"
+              },
+              "else": {
+                "die": {
+                  "ref": "weapon_die"
+                },
+                "plus": {
+                  "ref": "abilities.STR"
+                }
+              }
+            }
+          },
+          {
+            "key": "stats",
+            "label": "Saves",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "class_saves",
+                  "by": {
+                    "ref": "each.name"
+                  }
+                },
+                {
+                  "if": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "each.name"
+                      },
+                      {
+                        "lit": "Wands"
+                      },
+                      {
+                        "lit": "Spells"
+                      }
+                    ]
+                  },
+                  "then": {
+                    "ref": "abilities.WIS"
+                  },
+                  "else": {
+                    "lit": 0
+                  }
+                }
+              ]
+            },
+            "hidden": true,
+            "each": [
+              {
+                "name": "Death"
+              },
+              {
+                "name": "Wands"
+              },
+              {
+                "name": "Paralysis"
+              },
+              {
+                "name": "Breath"
+              },
+              {
+                "name": "Spells"
+              }
+            ]
+          },
+          {
+            "key": "saves",
+            "label": "Saves",
+            "value": {
+              "ref": "stats",
+              "by": {
+                "ref": "each.name"
+              }
+            },
+            "each": [
+              {
+                "name": "Death"
+              },
+              {
+                "name": "Wands"
+              },
+              {
+                "name": "Paralysis"
+              },
+              {
+                "name": "Breath"
+              },
+              {
+                "name": "Spells"
+              }
+            ]
+          },
+          {
+            "key": "skills.Attack",
+            "label": "Attack",
+            "value": {
+              "ref": "to_hit"
+            },
+            "hidden": true
+          },
+          {
+            "key": "weapons",
+            "label": "Weapons",
+            "value": {
+              "card": [
+                {
+                  "key": "name",
+                  "use": {
+                    "ref": "weapon"
+                  }
+                },
+                {
+                  "key": "damage",
+                  "use": {
+                    "ref": "damage"
+                  }
+                },
+                {
+                  "key": "attack",
+                  "use": {
+                    "text": [
+                      {
+                        "lit": "THAC0 "
+                      },
+                      {
+                        "ref": "thac0"
+                      },
+                      {
+                        "lit": ", "
+                      },
+                      {
+                        "signed": {
+                          "ref": "to_hit"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "hidden": true
+          }
+        ]
+      },
+      {
+        "id": "skills",
+        "title": "Thief skills",
+        "kind": "derived",
+        "when": {
+          "calc": "in",
+          "of": [
+            {
+              "ref": "class"
+            },
+            {
+              "lit": "Thief"
+            }
+          ]
+        },
+        "items": [
+          {
+            "key": "thief_skills",
+            "label": "Thief skills",
+            "value": {
+              "ref": "each.starts"
+            },
+            "each": [
+              {
+                "name": "Climb Sheer Surfaces",
+                "starts": 87
+              },
+              {
+                "name": "Find/Remove Traps",
+                "starts": 10
+              },
+              {
+                "name": "Hide in Shadows",
+                "starts": 10
+              },
+              {
+                "name": "Move Silently",
+                "starts": 20
+              },
+              {
+                "name": "Open Locks",
+                "starts": 15
+              },
+              {
+                "name": "Pick Pockets",
+                "starts": 20
+              },
+              {
+                "name": "Hear Noise (in 6)",
+                "starts": 2
+              }
+            ]
+          },
+          {
+            "key": "skills",
+            "label": "Chances",
+            "value": {
+              "ref": "each.starts"
+            },
+            "hidden": true,
+            "each": [
+              {
+                "name": "Climb Sheer Surfaces",
+                "starts": 87
+              },
+              {
+                "name": "Find/Remove Traps",
+                "starts": 10
+              },
+              {
+                "name": "Hide in Shadows",
+                "starts": 10
+              },
+              {
+                "name": "Move Silently",
+                "starts": 20
+              },
+              {
+                "name": "Open Locks",
+                "starts": 15
+              },
+              {
+                "name": "Pick Pockets",
+                "starts": 20
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "spells",
+        "title": "Spells",
+        "kind": "list",
+        "key": "spells",
+        "min": 0,
+        "max": 1
+      },
+      {
+        "id": "languages",
+        "title": "Languages",
+        "kind": "list",
+        "key": "languages",
+        "min": 0,
+        "max": 9,
+        "help": "Common and your alignment tongue, unless you write others."
+      },
+      {
+        "id": "tongues",
+        "title": "Languages you start with",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "languages",
+            "label": "Languages",
+            "value": {
+              "if": {
+                "calc": "gt",
+                "of": [
+                  {
+                    "count": "languages"
+                  },
+                  {
+                    "lit": 0
+                  }
+                ]
+              },
+              "then": {
+                "lines": [
+                  {
+                    "ref": "languages"
+                  }
+                ]
+              },
+              "else": {
+                "lines": [
+                  {
+                    "lit": "Common"
+                  },
+                  {
+                    "text": [
+                      {
+                        "ref": "alignment"
+                      },
+                      {
+                        "lit": " alignment tongue"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "hidden": true
+          }
+        ]
+      },
+      {
+        "id": "gear",
+        "title": "Equipment",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 99
+      },
+      {
+        "id": "rules",
+        "kind": "rules",
+        "title": "",
+        "rules": [
+          {
+            "must": {
+              "any": [
+                {
+                  "calc": "lte",
+                  "of": [
+                    {
+                      "ref": "scores.STR"
+                    },
+                    {
+                      "ref": "rolled.STR"
+                    }
+                  ]
+                },
+                {
+                  "has": "primes",
+                  "name": "STR"
+                }
+              ]
+            },
+            "says": "Only a prime requisite may be raised, and STR is not one of yours."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "calc": "lte",
+                  "of": [
+                    {
+                      "ref": "scores.INT"
+                    },
+                    {
+                      "ref": "rolled.INT"
+                    }
+                  ]
+                },
+                {
+                  "has": "primes",
+                  "name": "INT"
+                }
+              ]
+            },
+            "says": "Only a prime requisite may be raised, and INT is not one of yours."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "calc": "lte",
+                  "of": [
+                    {
+                      "ref": "scores.WIS"
+                    },
+                    {
+                      "ref": "rolled.WIS"
+                    }
+                  ]
+                },
+                {
+                  "has": "primes",
+                  "name": "WIS"
+                }
+              ]
+            },
+            "says": "Only a prime requisite may be raised, and WIS is not one of yours."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "calc": "lte",
+                  "of": [
+                    {
+                      "ref": "scores.DEX"
+                    },
+                    {
+                      "ref": "rolled.DEX"
+                    }
+                  ]
+                },
+                {
+                  "has": "primes",
+                  "name": "DEX"
+                }
+              ]
+            },
+            "says": "Only a prime requisite may be raised, and DEX is not one of yours."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "calc": "lte",
+                  "of": [
+                    {
+                      "ref": "scores.CON"
+                    },
+                    {
+                      "ref": "rolled.CON"
+                    }
+                  ]
+                },
+                {
+                  "has": "primes",
+                  "name": "CON"
+                }
+              ]
+            },
+            "says": "Only a prime requisite may be raised, and CON is not one of yours."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "calc": "lte",
+                  "of": [
+                    {
+                      "ref": "scores.CHA"
+                    },
+                    {
+                      "ref": "rolled.CHA"
+                    }
+                  ]
+                },
+                {
+                  "has": "primes",
+                  "name": "CHA"
+                }
+              ]
+            },
+            "says": "Only a prime requisite may be raised, and CHA is not one of yours."
+          },
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "scores.DEX"
+                },
+                {
+                  "ref": "rolled.DEX"
+                }
+              ]
+            },
+            "says": "DEX cannot be lowered."
+          },
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "scores.CON"
+                },
+                {
+                  "ref": "rolled.CON"
+                }
+              ]
+            },
+            "says": "CON cannot be lowered."
+          },
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "scores.CHA"
+                },
+                {
+                  "ref": "rolled.CHA"
+                }
+              ]
+            },
+            "says": "CHA cannot be lowered."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "scores.STR"
+                    },
+                    {
+                      "ref": "rolled.STR"
+                    }
+                  ]
+                },
+                {
+                  "all": [
+                    {
+                      "not": {
+                        "has": "primes",
+                        "name": "STR"
+                      }
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "scores.STR"
+                        },
+                        {
+                          "lit": 9
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "STR can be lowered only to 9, and not when it is a prime requisite."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "scores.INT"
+                    },
+                    {
+                      "ref": "rolled.INT"
+                    }
+                  ]
+                },
+                {
+                  "all": [
+                    {
+                      "not": {
+                        "has": "primes",
+                        "name": "INT"
+                      }
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "scores.INT"
+                        },
+                        {
+                          "lit": 9
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "INT can be lowered only to 9, and not when it is a prime requisite."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "scores.WIS"
+                    },
+                    {
+                      "ref": "rolled.WIS"
+                    }
+                  ]
+                },
+                {
+                  "all": [
+                    {
+                      "not": {
+                        "has": "primes",
+                        "name": "WIS"
+                      }
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "scores.WIS"
+                        },
+                        {
+                          "lit": 9
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "WIS can be lowered only to 9, and not when it is a prime requisite."
+          },
+          {
+            "must": {
+              "calc": "eq",
+              "of": [
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "lit": 2
+                    },
+                    {
+                      "ref": "raised"
+                    }
+                  ]
+                },
+                {
+                  "ref": "lowered"
+                }
+              ]
+            },
+            "says": "Each point of prime requisite costs two points lowered from STR, INT or WIS."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "not": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "class"
+                      },
+                      {
+                        "lit": "Dwarf"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "scores.CON"
+                    },
+                    {
+                      "lit": 9
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "A dwarf needs CON 9."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "not": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "class"
+                      },
+                      {
+                        "lit": "Elf"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "scores.INT"
+                    },
+                    {
+                      "lit": 9
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "An elf needs INT 9."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "not": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "class"
+                      },
+                      {
+                        "lit": "Halfling"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "all": [
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "scores.DEX"
+                        },
+                        {
+                          "lit": 9
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "scores.CON"
+                        },
+                        {
+                          "lit": 9
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "A halfling needs DEX 9 and CON 9."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "not": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "class"
+                      },
+                      {
+                        "lit": "Magic-User"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "all": [
+                    {
+                      "calc": "in",
+                      "of": [
+                        {
+                          "ref": "armour"
+                        },
+                        {
+                          "lit": "None"
+                        },
+                        {
+                          "lit": ""
+                        },
+                        {
+                          "lit": 0
+                        }
+                      ]
+                    },
+                    {
+                      "not": {
+                        "calc": "eq",
+                        "of": [
+                          {
+                            "ref": "shield"
+                          },
+                          {
+                            "lit": "Yes"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "Magic-users wear no armour and carry no shield."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "not": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "class"
+                      },
+                      {
+                        "lit": "Thief"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "all": [
+                    {
+                      "calc": "in",
+                      "of": [
+                        {
+                          "ref": "armour"
+                        },
+                        {
+                          "lit": "None"
+                        },
+                        {
+                          "lit": "Leather"
+                        },
+                        {
+                          "lit": ""
+                        },
+                        {
+                          "lit": 0
+                        }
+                      ]
+                    },
+                    {
+                      "not": {
+                        "calc": "eq",
+                        "of": [
+                          {
+                            "ref": "shield"
+                          },
+                          {
+                            "lit": "Yes"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "Thieves wear leather armour at most, with no shield."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "not": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "class"
+                      },
+                      {
+                        "lit": "Cleric"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": "Mace"
+                    },
+                    {
+                      "lit": "War hammer"
+                    },
+                    {
+                      "lit": "Staff"
+                    },
+                    {
+                      "lit": "Sling"
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "Clerics use only blunt weapons."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "not": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "class"
+                      },
+                      {
+                        "lit": "Magic-User"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": "Dagger"
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "Magic-users may use only a dagger."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "not": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "class"
+                      },
+                      {
+                        "lit": "Halfling"
+                      },
+                      {
+                        "lit": "Dwarf"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "not": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "weapon"
+                      },
+                      {
+                        "lit": "Two-handed sword"
+                      },
+                      {
+                        "lit": "Long bow"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "says": "Halflings and dwarves cannot use two-handed swords or long bows."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "not": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "class"
+                      },
+                      {
+                        "lit": "Magic-User"
+                      },
+                      {
+                        "lit": "Elf"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "count": "spells"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "A starting spellbook holds one 1st-level spell."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "class"
+                    },
+                    {
+                      "lit": "Magic-User"
+                    },
+                    {
+                      "lit": "Elf"
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "count": "spells"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "Only magic-users and elves start with a spell."
+          },
+          {
+            "must": {
+              "calc": "lte",
+              "of": [
+                {
+                  "count": "languages"
+                },
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "lit": 2
+                    },
+                    {
+                      "calc": "max",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "ref": "abilities.INT"
+                        }
+                      ]
+                    },
+                    {
+                      "if": {
+                        "calc": "in",
+                        "of": [
+                          {
+                            "ref": "class"
+                          },
+                          {
+                            "lit": "Dwarf"
+                          },
+                          {
+                            "lit": "Elf"
+                          },
+                          {
+                            "lit": "Halfling"
+                          }
+                        ]
+                      },
+                      "then": {
+                        "lit": 4
+                      },
+                      "else": {
+                        "lit": 0
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "You know two languages, one more for each point of INT bonus, and four more as a dwarf, elf or halfling."
+          }
+        ]
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "osr-1",
+    "resources": [
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 999,
+        "initial": 8,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "hp"
+        }
+      },
+      {
+        "id": "ac",
+        "label": "Armour class",
+        "min": -20,
+        "max": 20,
+        "initial": 9,
+        "owner": "personal",
+        "read": "execution",
+        "sheet": {
+          "entry": "ac"
+        }
+      },
+      {
+        "id": "thac0",
+        "label": "THAC0",
+        "min": -20,
+        "max": 50,
+        "initial": 19,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "thac0"
+        }
+      },
+      {
+        "id": "to-hit",
+        "label": "Attack bonus",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "to_hit"
+        }
+      },
+      {
+        "id": "death",
+        "label": "Death save",
+        "min": -20,
+        "max": 50,
+        "initial": 16,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.Death"
+        }
+      },
+      {
+        "id": "wands",
+        "label": "Wands save",
+        "min": -20,
+        "max": 50,
+        "initial": 16,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.Wands"
+        }
+      },
+      {
+        "id": "paralysis",
+        "label": "Paralysis save",
+        "min": -20,
+        "max": 50,
+        "initial": 16,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.Paralysis"
+        }
+      },
+      {
+        "id": "breath",
+        "label": "Breath save",
+        "min": -20,
+        "max": 50,
+        "initial": 16,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.Breath"
+        }
+      },
+      {
+        "id": "spells",
+        "label": "Spells save",
+        "min": -20,
+        "max": 50,
+        "initial": 16,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.Spells"
+        }
+      },
+      {
+        "id": "climb-sheer-surfaces",
+        "label": "Climb Sheer Surfaces",
+        "min": -20,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "thief_skills.Climb Sheer Surfaces"
+        }
+      },
+      {
+        "id": "find-remove-traps",
+        "label": "Find/Remove Traps",
+        "min": -20,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "thief_skills.Find/Remove Traps"
+        }
+      },
+      {
+        "id": "hide-in-shadows",
+        "label": "Hide in Shadows",
+        "min": -20,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "thief_skills.Hide in Shadows"
+        }
+      },
+      {
+        "id": "move-silently",
+        "label": "Move Silently",
+        "min": -20,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "thief_skills.Move Silently"
+        }
+      },
+      {
+        "id": "open-locks",
+        "label": "Open Locks",
+        "min": -20,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "thief_skills.Open Locks"
+        }
+      },
+      {
+        "id": "pick-pockets",
+        "label": "Pick Pockets",
+        "min": -20,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "thief_skills.Pick Pockets"
+        }
+      },
+      {
+        "id": "actions",
+        "label": "Attacks left this turn",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
+      },
+      {
+        "id": "light",
+        "label": "Turns of light left",
+        "min": 0,
+        "max": 24,
+        "initial": 6,
+        "owner": "shared"
+      },
+      {
+        "id": "torches",
+        "label": "Torches",
+        "min": 0,
+        "max": 99,
+        "initial": 6,
+        "owner": "shared"
+      },
+      {
+        "id": "unrested",
+        "label": "Turns since a rest",
+        "min": 0,
+        "max": 6,
+        "initial": 0,
+        "owner": "shared"
+      },
+      {
+        "id": "quiet",
+        "label": "Turns to the next wandering check",
+        "min": 0,
+        "max": 2,
+        "initial": 2,
+        "owner": "shared"
+      }
+    ],
+    "procedures": [
+      {
+        "id": "save",
+        "label": "Make a saving throw",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "target",
+            "type": "number",
+            "prompt": "Against what?",
+            "options": [
+              {
+                "id": "death",
+                "label": "Death",
+                "value": {
+                  "ref": "resource.death"
+                }
+              },
+              {
+                "id": "wands",
+                "label": "Wands",
+                "value": {
+                  "ref": "resource.wands"
+                }
+              },
+              {
+                "id": "paralysis",
+                "label": "Paralysis",
+                "value": {
+                  "ref": "resource.paralysis"
+                }
+              },
+              {
+                "id": "breath",
+                "label": "Breath",
+                "value": {
+                  "ref": "resource.breath"
+                }
+              },
+              {
+                "id": "spells",
+                "label": "Spells",
+                "value": {
+                  "ref": "resource.spells"
+                }
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": [],
+            "against": {
+              "ref": "target"
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "chance",
+        "label": "Listen, search or force a door",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "odds",
+            "type": "number",
+            "prompt": "How likely?",
+            "options": [
+              {
+                "id": "1-in-6",
+                "label": "1 in 6",
+                "value": 1
+              },
+              {
+                "id": "2-in-6",
+                "label": "2 in 6",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 6,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "lte",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "sum"
+                },
+                {
+                  "ref": "odds"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "thief",
+        "label": "Use a thief skill",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.climb-sheer-surfaces"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "target",
+            "type": "number",
+            "prompt": "Which skill?",
+            "options": [
+              {
+                "id": "climb-sheer-surfaces",
+                "label": "Climb Sheer Surfaces",
+                "value": {
+                  "ref": "resource.climb-sheer-surfaces"
+                }
+              },
+              {
+                "id": "find-remove-traps",
+                "label": "Find/Remove Traps",
+                "value": {
+                  "ref": "resource.find-remove-traps"
+                }
+              },
+              {
+                "id": "hide-in-shadows",
+                "label": "Hide in Shadows",
+                "value": {
+                  "ref": "resource.hide-in-shadows"
+                }
+              },
+              {
+                "id": "move-silently",
+                "label": "Move Silently",
+                "value": {
+                  "ref": "resource.move-silently"
+                }
+              },
+              {
+                "id": "open-locks",
+                "label": "Open Locks",
+                "value": {
+                  "ref": "resource.open-locks"
+                }
+              },
+              {
+                "id": "pick-pockets",
+                "label": "Pick Pockets",
+                "value": {
+                  "ref": "resource.pick-pockets"
+                }
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 100,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "lte",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "sum"
+                },
+                {
+                  "ref": "target"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "reaction",
+        "label": "Meet someone new",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "total",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "roll",
+            "as": "dice",
+            "count": {
+              "lit": 2
+            },
+            "sides": 6,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "read": "dice",
+              "reading": "sum"
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "total"
+                },
+                {
+                  "lit": 6
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "explore",
+        "label": "Explore for ten minutes",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "appeared",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.unrested"
+                },
+                {
+                  "lit": 6
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.light"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.light"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "light",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "adjust",
+            "resource": "unrested",
+            "amount": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "quiet",
+            "amount": {
+              "lit": -1
+            }
+          },
+          {
+            "op": "set",
+            "name": "appeared",
+            "type": "boolean",
+            "value": {
+              "lit": false
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.quiet"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "quiet",
+                "set": {
+                  "lit": 2
+                }
+              },
+              {
+                "op": "roll",
+                "as": "die",
+                "count": {
+                  "lit": 1
+                },
+                "sides": 6,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "appeared",
+                "type": "boolean",
+                "value": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "read": "die",
+                      "reading": "sum"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "rest",
+        "label": "Rest for ten minutes",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.unrested"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "unrested",
+            "set": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.light"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "light",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "torch",
+        "label": "Light a torch",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.light"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.torches"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "light",
+            "set": {
+              "lit": 6
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "torches",
+            "amount": {
+              "lit": -1
+            }
+          }
+        ]
+      },
+      {
+        "id": "blow",
+        "label": "Roll to hit",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": [
+              {
+                "label": "Attack bonus",
+                "value": {
+                  "ref": "resource.to-hit"
+                },
+                "source": "to-hit"
+              }
+            ],
+            "against": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "resource.thac0"
+                },
+                {
+                  "ref": "aim.resource.ac"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "highest"
+                },
+                {
+                  "lit": 20
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "success",
+                "type": "boolean",
+                "value": {
+                  "lit": true
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "highest"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "success",
+                "type": "boolean",
+                "value": {
+                  "lit": false
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 1
+            }
+          ]
+        }
+      ],
+      "fight": {
+        "attacks": [
+          {
+            "id": "strike",
+            "label": "Attack",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "blow"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 0,
+              "own": true
+            }
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "hp",
+            "starts": {
+              "hp": 4,
+              "ac": 7,
+              "thac0": 19,
+              "to-hit": 0
+            },
+            "reads": {
+              "hp": "hp",
+              "ac": "ac",
+              "thac0": "thac0",
+              "to-hit": "to_hit"
+            },
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes",
+                "check": {
+                  "uses": "blow"
+                },
+                "harm": {
+                  "resource": "hp",
+                  "amount": 0,
+                  "own": true
+                }
+              }
+            ]
+          }
+        ],
+        "turn_label": "Let the enemy act",
+        "defeat": {
+          "resource": "hp",
+          "says": "Nobody is left standing."
+        }
+      }
+    }
+  }
+}

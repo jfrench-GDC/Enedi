@@ -210,6 +210,10 @@ pub enum Need {
     },
 }
 
+/// The number of foes still standing beside whoever acts, so a rule can tell a
+/// fight from a quiet moment.
+pub(crate) const FOES_NEAR: &str = "fight.foes";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cost {
@@ -500,6 +504,29 @@ pub struct Harm {
     /// `critical`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub twice: String,
+    /// Multiplies the harm by a number the check ends with.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub times: String,
+    /// What a harder blow makes more of.
+    #[serde(skip_serializing_if = "Sharper::is_all")]
+    pub sharper: Sharper,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sharper {
+    #[default]
+    All,
+    /// Only what the dice show. What is added to them stays as it is.
+    Dice,
+    /// Every die counts as its highest face.
+    Most,
+}
+
+impl Sharper {
+    fn is_all(&self) -> bool {
+        *self == Self::All
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

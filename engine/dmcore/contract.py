@@ -1257,6 +1257,9 @@ def _judge_journeys(body: dict, compiled: dict, *, any_written: bool) -> None:
     kept = compiled.get("diagnostics") or []
     if not any_written:
         kept = [row for row in kept if row.get("path") not in ("behaviour.procedures", "entry.start")]
+    if body["journeys"].get("fight"):
+        # The compiled document leaves the fight out, so it cannot know this name.
+        kept = [row for row in kept if row.get("message") != "missing reference fight.foes"]
     for row in core_bridge.journeys("diagnose", body):
         kept.append({**_diag(f"procedures.{row['path']}", row["message"], "INVALID"), "repair": row["repair"]})
     compiled["diagnostics"] = kept

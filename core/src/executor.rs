@@ -2738,6 +2738,26 @@ impl Runner {
         Ok("next")
     }
 
+    /// The step with only the answers whose rule holds for whoever is asked.
+    fn open_answers(&mut self, step: &Value) -> Result<Value, String> {
+        let rows = step["options"].as_array();
+        if !rows.is_some_and(|rows| rows.iter().any(|row| !row["when"].is_null())) {
+            return Ok(step.clone());
+        }
+        let mut open = vec![];
+        for row in rows.into_iter().flatten() {
+            if row["when"].is_null() || self.truth_top(&row["when"])? {
+                open.push(row.clone());
+            }
+        }
+        if open.is_empty() {
+            return Err("No answer is open here".into());
+        }
+        let mut step = step.clone();
+        step["options"] = open.into();
+        Ok(step)
+    }
+
     fn op_choice(&mut self, step: &Value) -> Result<&'static str, String> {
         let key = self.key_of(self.stack.len() - 1);
         if self.mem_phase(&key) == "done" {
@@ -2748,7 +2768,8 @@ impl Runner {
                 let value = self.queue.remove(0);
                 self.mem_set(&key, "value", value);
             } else {
-                self.pause_choice(step, &key);
+                let step = self.open_answers(step)?;
+                self.pause_choice(&step, &key);
                 return Ok("wait");
             }
         }
@@ -2772,7 +2793,19 @@ impl Runner {
                 }
             }
         } else {
-            choice_value(step, &raw)
+            let picked = raw.get("option").unwrap_or(&raw);
+            let shut = |rows: &Value| {
+                let mut rows = rows.as_array().into_iter().flatten();
+                !rows.any(|row| row["id"] == *picked)
+            };
+            if !shut(&step["options"]) && shut(&self.open_answers(step)?["options"]) {
+                return Err("Unknown option".into());
+            }
+            // An answer can stand for a number the character has, or a sum.
+            match choice_value(step, &raw) {
+                given @ Value::Object(_) => self.eval_maybe(Some(&given))?,
+                given => given,
+            }
         };
         if self.top().map["procedure"].get("journey").is_some() {
             let offered = step.get("options").and_then(Value::as_array);
@@ -4915,6 +4948,12 @@ impl Runner {
                 .get(name)
                 .cloned()
                 .ok_or_else(|| format!("missing reference {refer}"));
+        }
+        if refer == crate::journeys::FOES_NEAR {
+            let actor = frame.map["actor"].as_str().unwrap_or("table");
+            let near = (self.book.as_deref())
+                .map(|book| crate::journeys::state::foes_near(book, &self.journey, actor));
+            return Ok(json!(near.unwrap_or(0)));
         }
         if let Some(name) = refer.strip_prefix("track.") {
             let actor = frame.map["actor"].as_str().unwrap_or("table");
