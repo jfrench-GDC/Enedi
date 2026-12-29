@@ -25,13 +25,16 @@ jobs:
       contents: read
       pull-requests: write
     steps:
+      # test_field_consumers.py compares the acceptance register with main.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
       - name: Python dependencies
         run: |
-          brew install librsvg
+          brew install ffmpeg librsvg
           python -m pip install -r engine/requirements.txt pytest pytest-xdist jsonschema "maturin>=1.7,<2"
           rustup show
       - uses: Swatinem/rust-cache@v2

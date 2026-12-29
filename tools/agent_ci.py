@@ -201,7 +201,7 @@ def _engine_pytest(*args: str) -> Step:
 
 def engine_pytest_step() -> Step:
     ignored = [f"--ignore={path}" for path in BUILDS_STUDIO]
-    return _engine_pytest("--durations=15", *SIDE_BY_SIDE, *ignored)
+    return _engine_pytest("-rs", "--durations=15", *SIDE_BY_SIDE, *ignored)
 
 
 def studio_pytest_step(full: bool) -> Step:
