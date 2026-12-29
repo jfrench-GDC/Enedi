@@ -57,10 +57,7 @@ fn main() {
         }
         _ => {}
     }
-    if resume && !enedi_core::native_host::is_saved(&path, &campaign_id) {
-        eprintln!("no saved table is called {campaign_id}");
-        std::process::exit(1);
-    }
+    // An old save is left as it is, so this comes before anything opens the file to write.
     if !reset && !scenario.is_empty() {
         let scenario = std::path::Path::new(&scenario);
         if let Err(why) =
@@ -69,6 +66,10 @@ fn main() {
             eprintln!("{why}");
             std::process::exit(1);
         }
+    }
+    if resume && !enedi_core::native_host::is_saved(&path, &campaign_id) {
+        eprintln!("no saved table is called {campaign_id}");
+        std::process::exit(1);
     }
     if reset {
         if let Ok(mut store) = enedi_core::store::Store::open(&path) {

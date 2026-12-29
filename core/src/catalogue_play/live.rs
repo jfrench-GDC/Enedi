@@ -17,7 +17,7 @@ use super::table::{now, Refusal, Table};
 use super::value::*;
 use crate::game_files;
 use crate::host_store::{HostAction, SeatedIdentity};
-use crate::scenario_seed::scenario_is_catalog;
+use crate::scenario_seed::{campaign_from_scenario, scenario_is_catalog};
 use crate::store::Store;
 use crate::{content, gm_desk, media, scenario_check};
 
@@ -682,6 +682,15 @@ fn begun(campaign: &Value) -> bool {
 /// writes anything. Whatever else is wrong with the table is said as it opens.
 pub fn refuse_old(scenario: &Path, database: &str, table: &str) -> Result<(), String> {
     if !scenario_is_catalog(scenario).unwrap_or(true) {
+        // Another game's save waits in the file while this one is on the table. A save
+        // whose scenario is only the table's name does not say which game it is.
+        let written = campaign_from_scenario(scenario, table).unwrap_or_default();
+        let id = raw_text(&written["scenario"]["id"]);
+        if !id.is_empty()
+            && saved_scenario(database, table).is_some_and(|saved| saved != id && saved != table)
+        {
+            return Ok(());
+        }
         return match saved_as(database, table)? {
             Some(None) => Err(OLD_SAVE.into()),
             Some(Some(saved)) => {
@@ -725,6 +734,17 @@ fn old_game(database: &str, table: &str, scenario: &str, rules: &Value) -> Resul
         }
         _ => Ok(()),
     }
+}
+
+/// Which scenario the campaign under this name plays.
+fn saved_scenario(file: &str, id: &str) -> Option<String> {
+    if !Path::new(file).is_file() {
+        return None;
+    }
+    let store = Store::look(file).ok()?;
+    let named = "SELECT scenario_id FROM campaigns WHERE id = ?1";
+    let saved = store.connection().query_row(named, [id], |row| row.get(0));
+    saved.ok()
 }
 
 /// The campaign a file holds under this name. The inner nothing is one whose
@@ -775,10 +795,20 @@ pub(super) fn playable(campaign: &Value, rules: &Value) -> Result<(), Stop> {
         return Err(Stop::Old);
     }
     let pending = &campaign["procedure_state"]["pending"];
-    if truthy(pending) && (pending["kind"] != "waiting_roll" || truthy(&pending["resume"])) {
+    if truthy(pending) && !throwable(pending) {
         return Err(Stop::Old);
     }
     Ok(())
+}
+
+/// A roll that waits before any die is thrown is only the player's command, whichever
+/// table kept it. One that stopped half-way through written steps is not.
+fn throwable(pending: &Value) -> bool {
+    let halfway = [&pending["draws"], &pending["resume"]["faces"]];
+    pending["kind"] == "waiting_roll"
+        && truthy(&pending["spec"]["type"])
+        && !halfway.into_iter().any(truthy)
+        && !truthy(&pending["resume"]["result"])
 }
 
 /// Whether the rules that a save names, if it names any, are the ones here.

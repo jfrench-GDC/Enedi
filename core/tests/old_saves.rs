@@ -25,7 +25,7 @@ fn shipped() -> PathBuf {
 
 fn written(folder: &Path) -> PathBuf {
     let path = folder.join("dock.yaml");
-    let text = "id: dock\ntitle: Dock\nstarting_location: dock\nparty:\n- id: ada\nprocedures:\n- id: mark\n  player_action: true\n  steps:\n  - op: set\n    name: note\n    type: boolean\n    value: {lit: true}\n";
+    let text = "id: dock\ntitle: Dock\nstarting_location: dock\nlocations:\n- id: dock\n  name: Dock\nparty:\n- id: ada\nprocedures:\n- id: mark\n  player_action: true\n  steps:\n  - op: set\n    name: note\n    type: boolean\n    value: {lit: true}\n";
     std::fs::write(&path, text).unwrap();
     path
 }
@@ -110,6 +110,34 @@ fn a_save_with_a_decision_the_python_table_left_open_is_refused_and_left_alone()
     });
 }
 
+/// The Python table kept more beside a waiting roll than this one does.
+fn waiting(resume: Value) -> Value {
+    json!({"kind": "waiting_roll", "route": "check", "actor": "pc", "name": "WIS",
+        "session": {"pause": {"kind": "waiting_roll", "prompt": "Waiting for the roll",
+                              "participant": "pc"}},
+        "resume": resume, "decision": "decision_1", "draws": [],
+        "spec": {"type": "check", "ability": "WIS", "dc": 9, "actor": "pc"}})
+}
+
+#[test]
+fn a_roll_that_waited_on_the_python_table_can_still_be_thrown() {
+    let folder = folder("waiting");
+    let database = folder.join("t.sqlite").to_string_lossy().into_owned();
+    saved_with(&database, |campaign| {
+        campaign["procedure_state"]["pending"] =
+            waiting(json!({"actor": "pc", "ability": "WIS", "request": {}, "faces": []}));
+    });
+    refuse_old(&shipped(), &database, TABLE).unwrap();
+    open(&database, false).unwrap();
+}
+
+#[test]
+fn a_roll_half_thrown_on_the_python_table_is_refused_and_left_alone() {
+    refused_and_kept("half", |campaign| {
+        campaign["procedure_state"]["pending"] = waiting(json!({"actor": "pc", "faces": [4]}));
+    });
+}
+
 #[test]
 fn a_file_older_than_the_pins_is_refused_without_being_brought_up_to_date() {
     let folder = folder("schema");
@@ -155,7 +183,8 @@ fn a_written_game_that_the_python_procedures_played_is_refused_and_left_alone() 
     let database = folder.join("t.sqlite").to_string_lossy().into_owned();
     let scenario = written(&folder);
     let save = |state: Value| {
-        let mut campaign = campaign_from_scenario(&scenario, "dock").unwrap();
+        let mut campaign = campaign_from_scenario(&scenario, "table").unwrap();
+        campaign["scenario_id"] = campaign["scenario"]["id"].clone();
         campaign["procedure_state"] = state;
         let mut store = Store::open(&database).unwrap();
         store.save_snapshot(&campaign).unwrap();
@@ -169,16 +198,21 @@ fn a_written_game_that_the_python_procedures_played_is_refused_and_left_alone() 
     ] {
         save(state.clone());
         let before = files(&folder);
-        let refused = refuse_old(&scenario, &database, "dock").unwrap_err();
+        let refused = refuse_old(&scenario, &database, "table").unwrap_err();
         assert_eq!(refused, why, "{state}");
         assert!(before == files(&folder), "a refusal changed the save");
+        // Another written game on the same table does not need this save.
+        let other = folder.join("pier.yaml");
+        let text = std::fs::read_to_string(&scenario).unwrap();
+        std::fs::write(&other, text.replacen("id: dock", "id: pier", 1)).unwrap();
+        refuse_old(&other, &database, "table").unwrap();
     }
     for state in [
         json!({}),
         json!({"executor": "rust", "values": {"note": true}}),
     ] {
         save(state.clone());
-        refuse_old(&scenario, &database, "dock").unwrap_or_else(|err| panic!("{state}: {err}"));
+        refuse_old(&scenario, &database, "table").unwrap_or_else(|err| panic!("{state}: {err}"));
     }
 }
 

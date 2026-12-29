@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
 import threading
 import unittest
+from contextlib import closing
 
 from dmcore.dice import Roll
 from dmcore.engine import Engine
@@ -179,7 +181,13 @@ def refused_unchanged(database, campaign: str) -> str:
 
     folder = Path(database).parent
     scenario = folder / "written-table.yaml"
-    scenario.write_text(WRITTEN_TABLE, encoding="utf-8")
+    with closing(sqlite3.connect(database)) as file:
+        (played,), = file.execute("SELECT scenario_id FROM campaigns WHERE id = ?", (campaign,))
+    if played != campaign:
+        # A table that goes to another written game leaves this save waiting.
+        scenario.write_text(WRITTEN_TABLE.replace("id: room", "id: another-game", 1), encoding="utf-8")
+        enedi_core.refuse_old_save(str(scenario), str(database), campaign)
+    scenario.write_text(WRITTEN_TABLE.replace("id: room", f"id: {played}", 1), encoding="utf-8")
     files = {path: path.read_bytes() for path in folder.iterdir() if path.is_file()}
     try:
         enedi_core.refuse_old_save(str(scenario), str(database), campaign)

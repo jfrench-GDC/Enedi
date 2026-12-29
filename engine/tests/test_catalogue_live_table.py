@@ -6,6 +6,7 @@ import http.cookiejar
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import urllib.error
@@ -578,6 +579,39 @@ def test_python_goes_on_from_a_table_that_rust_saved(name, ability, tmp_path):
         assert theirs["transcript"][:len(ours["transcript"])] == ours["transcript"]
     finally:
         app.store.close()
+
+
+@pytest.mark.parametrize("name,press", [
+    ("ember_hollow", {"type": "check", "ability": "STR", "dc": 9}),
+    ("the_haunting", {"type": "check", "ability": "Spot Hidden"}),
+    ("signal_accord", {"type": "retrieve"}),
+    ("nightmare_dicebound", {"type": "check", "ability": "Vision", "dc": 9}),
+    ("vampire_smoke", {"type": "attack", "target": "hunter-cell"})])
+def test_a_roll_that_waited_on_the_python_table_is_thrown_here(name, press, tmp_path):
+    """The table was closed before the throw. No die had fallen, so both throw the same."""
+    path, player = _scenario(name, tmp_path), Seat("guest-of-this-test")
+    here, there = tmp_path / "table.sqlite.catalog.sqlite", tmp_path / "python.sqlite"
+
+    def python(database, body):
+        app = build_app(str(path), db=str(database), campaign_id="table", seed=5, manual=True,
+                        provider=ScriptedProvider(), validate=True)
+        app._hold_live_rolls()
+        seat = app._party_pcs()[0].id
+        asked = {"method": "POST", "path": "/api/act", "body": body, "gm": False, "seat": seat}
+        status, answer = serve.catalog_dispatch(app, asked)
+        app.store.close()
+        assert status == 200, answer
+        return seat
+
+    seat = python(here, press)
+    assert _campaign(here).procedure_state["pending"]["resume"]
+    shutil.copy(here, there)
+    python(there, {"type": "continue_roll"})
+    with _host(path, tmp_path / "table.sqlite", player):
+        assert player.ask("/api/seats/claim", {"seat": seat})[0] == 200
+        status, answer = player.ask("/api/act", {"type": "continue_roll"})
+        assert status == 200, answer
+    assert not _differences(_saved(here), _saved(there))
 
 
 LANTERN = SCENARIOS / "fixtures" / "lantern_struggle.yaml"

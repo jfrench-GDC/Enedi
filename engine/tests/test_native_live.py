@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
 import urllib.request
+from contextlib import closing
 from pathlib import Path
+
+import pytest
 
 from ._util import save_on_the_python_rules
 
@@ -157,21 +161,30 @@ def test_the_live_server_starts_the_native_host_for_a_catalogue_table(tmp_path):
         _stop(proc)
 
 
-def test_a_save_on_the_python_rules_is_refused_and_left_alone(tmp_path):
+@pytest.mark.parametrize("layout", ["today's", "older"])
+def test_a_save_on_the_python_rules_is_refused_and_left_alone(layout, tmp_path):
     if not _host_ready():
         raise AssertionError("build enedi_host before this test")
     scenario = ROOT / "scenarios" / "nightmare_dicebound.yaml"
     save_on_the_python_rules(tmp_path / "t.sqlite", scenario, "t")
+    if layout == "older":
+        # From before a campaign kept its rules, when both kinds of game shared a file.
+        (tmp_path / "t.sqlite.catalog.sqlite").rename(tmp_path / "t.sqlite")
+        with closing(sqlite3.connect(tmp_path / "t.sqlite")) as file:
+            for column in ("runtime", "procedure_state"):
+                file.execute(f"ALTER TABLE campaigns DROP COLUMN {column}")
+            file.commit()
     before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
     env = {**os.environ, "ENEDI_HOST_TOKEN": "hosttok", "ENEDI_GUEST_TOKEN": "guesttok",
            "DM_ENGINE_DIR": str(ROOT)}
-    refused = subprocess.run(
-        [str(HOST), "--db", str(tmp_path / "t.sqlite"), "--campaign", "t", "--scenario", str(scenario)],
-        env=env, capture_output=True, text=True, timeout=60)
-    assert refused.returncode != 0
-    assert "can no longer be played" in refused.stderr
-    assert refused.stdout == ""
-    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+    for more in ([], ["--resume"]):
+        refused = subprocess.run(
+            [str(HOST), "--db", str(tmp_path / "t.sqlite"), "--campaign", "t", "--scenario", str(scenario), *more],
+            env=env, capture_output=True, text=True, timeout=60)
+        assert refused.returncode != 0
+        assert "can no longer be played" in refused.stderr
+        assert refused.stdout == ""
+        assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
 def test_the_cli_starts_the_native_host_instead_of_the_python_loop(tmp_path):
