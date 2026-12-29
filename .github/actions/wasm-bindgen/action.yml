@@ -19,4 +19,8 @@ runs:
     - shell: bash
       run: |
         rustup target add wasm32-unknown-unknown
-        cp ~/.cargo/wasm-tools/bin/* ~/.cargo/bin/
+        tools=~/.cargo/wasm-tools/bin
+        "$tools/wasm-bindgen" --version
+        # The Mac machines have no ~/.cargo/bin folder, so the tool goes on the path where it is.
+        if [ "$RUNNER_OS" = Windows ]; then tools=$(cygpath -w "$tools"); fi
+        echo "$tools" >> "$GITHUB_PATH"
